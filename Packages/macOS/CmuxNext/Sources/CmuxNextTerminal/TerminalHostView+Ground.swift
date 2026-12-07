@@ -12,7 +12,8 @@ extension TerminalHostView {
     public static func ground(theme: GhosttyThemeConfig?, in view: NSView) -> CGColor? {
         let scope = view.themeScope
         let backdrop = WindowBackdrop(scope.tokens, reduceTransparency: ReduceTransparency.shared.isEnabled,
-                                      selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity)
+                                      selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity,
+                                      windowOpacity: scope.backdropWindowOpacity)
         let tint = Self.sheet(view.themeTokens.surfaceBackground.withAlpha(1), under: backdrop)
         if let fill = view.performWithTheme({ Palette.surfaceOverride(.terminal, overSheet: tint) }) { return fill.cgColor }
         return backdrop.panesPaintBackground ? opaqueGround(theme) : nil
@@ -46,7 +47,8 @@ extension TerminalHostView {
         let (scope, tokens) = (themeScope, themeTokens)
         // The window root's backdrop (`WindowRootView.backdrop`): the scope's art and its own tint.
         let backdrop = WindowBackdrop(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled,
-                                      selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity)
+                                      selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity,
+                                      windowOpacity: scope.backdropWindowOpacity)
         // A pane whose ground a view above paints (a see-through floating pane's card): the surface draws a
         // transparent default background and the host paints none, so the text is solid over that one ground.
         // One walk of the superviews for a paint: the owner is read here and told below.

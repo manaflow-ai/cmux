@@ -307,18 +307,21 @@ import Testing
         #expect(harness.file.contains(work))
     }
 
-    /// Over a background picture the unset slider sits on the tint the window shows (the work's
-    /// own, above the legibility floor), not on the theme's opaque 100%: the click that used to
-    /// jump from 100% now starts where the window is.
-    @Test func overArtTheUnsetSliderSitsOnTheShownTint() throws {
+    /// Over a background picture each unset slider sits where the window is: Window Opacity on
+    /// 100% (the picture covers the desktop), Picture Opacity on the share of the picture the work's
+    /// tint lets through (above the legibility floor). Neither jumps on its first click.
+    @Test func overArtTheUnsetSlidersSitWhereTheWindowIs() throws {
         let scope = ThemeScope(level: .room)
         #expect(scope.shownWindowOpacity == scope.input.backgroundOpacity)
+        #expect(scope.shownPictureOpacity == nil)
         let work = try #require(BackdropSelection(id: "van-gogh-starry-night"))
         scope.setBackdropSelection(work)
         let shown = WindowBackdrop(scope.tokens, art: scope.backdropArt, selection: scope.backdropSelection,
                                    tuning: scope.appearanceTuning, tintOpacity: scope.backdropTintOpacity)
         #expect(!shown.isOpaque)
-        #expect(scope.shownWindowOpacity == shown.tintOpacity)
-        #expect(scope.shownWindowOpacity < 1)
+        #expect(scope.shownWindowOpacity == 1)
+        let picture = try #require(scope.shownPictureOpacity)
+        #expect(abs(picture - (1 - shown.tintOpacity)) < 0.0001)
+        #expect(picture > 0 && picture < 1)
     }
 }

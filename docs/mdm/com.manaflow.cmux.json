@@ -1981,6 +1981,13 @@
       "title" : "Material",
       "type" : "string"
     },
+    "appearance.backgroundBlurRadius" : {
+      "description" : "How much Frosted blurs the desktop and the picture.",
+      "maximum" : 64,
+      "minimum" : 0,
+      "title" : "Blur Radius",
+      "type" : "number"
+    },
     "appearance.backgroundDark" : {
       "description" : "Unset, it shows the light picture.",
       "enum" : [
@@ -2377,10 +2384,10 @@
       "type" : "object"
     },
     "appearance.backgroundOpacity" : {
-      "description" : "How much of the theme color covers the material behind the window.",
+      "description" : "How much the window hides the desktop behind it.",
       "maximum" : 1,
       "minimum" : 0,
-      "title" : "Opacity",
+      "title" : "Window Opacity",
       "type" : "number"
     },
     "appearance.backgroundPlacement" : {
@@ -2417,6 +2424,17 @@
       },
       "title" : "Time of Day Pictures",
       "type" : "object"
+    },
+    "appearance.backgroundVideoPlayback" : {
+      "default" : "visible",
+      "description" : "A paused video shows a still frame. Videos always pause when hidden or in Low Power Mode.",
+      "enum" : [
+        "visible",
+        "focused",
+        "paused"
+      ],
+      "title" : "Play Video Backgrounds",
+      "type" : "string"
     },
     "appearance.borders" : {
       "default" : "default",
@@ -3076,6 +3094,13 @@
       ],
       "title" : "Pane Backgrounds",
       "type" : "string"
+    },
+    "appearance.pictureOpacity" : {
+      "description" : "How strongly the picture or video shows over the theme color.",
+      "maximum" : 1,
+      "minimum" : 0,
+      "title" : "Picture Opacity",
+      "type" : "number"
     },
     "appearance.popover.header" : {
       "default" : "standard",

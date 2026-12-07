@@ -46,8 +46,8 @@ extension SettingsController {
         _ = try? await migrateLegacyWorkspaceRowKeys() // `sidebar.showWorkspaceDirectory` / `showCounts` move to `sidebar.workspaceRow.*`
         _ = try? await migrateLegacyPaneToolbarButtons() // `tabs.hiddenButtons` becomes `tabs.toolbarButtons`
         _ = try? await migrateComputerUseDeniedApps() // a copy of the earlier default deny list drops the terminals and cmux
-        // Classic cmux keys next reads under another name (`ClassicSettingRename`).
-        _ = try? await migrateClassicSettings()
+        _ = try? await migrateClassicSettings() // Classic keys next reads under another name (`ClassicSettingRename`)
+        _ = try? await PictureOpacityMigration.run(file: file, marker: marker) // over a picture, Opacity was its tint
         // Last, so a value the steps above moved counts too.
         _ = try? await forgetStoredDefaults(marker: marker)
         _ = try? await restoreWronglyForgottenDefaults()

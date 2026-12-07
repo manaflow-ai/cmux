@@ -1,10 +1,12 @@
 public import CmuxNextDesign
 
-/// `appearance.backgroundOpacity` (0...1) and `appearance.backgroundBlur`
-/// (`frosted`, `glass`, `glass-clear` or `none` for no blur) in cmux.json: cmux's own
-/// window background over Ghostty's `background-opacity` and
+/// `appearance.backgroundOpacity` (0...1, the window's opacity), `appearance.backgroundBlur`
+/// (`frosted`, `glass`, `glass-clear` or `none` for no blur) and `appearance.backgroundBlurRadius`
+/// in cmux.json: cmux's own window background over Ghostty's `background-opacity` and
 /// `background-blur`. Unset keys keep Ghostty's values, so a window stays
-/// opaque until one of the two configs asks for translucency.
+/// opaque until one of the two configs asks for translucency. `appearance.pictureOpacity` is how
+/// strongly a background picture shows, apart from the window's opacity
+/// (``SettingsController/migratePictureOpacity()`` split it from `backgroundOpacity`).
 public nonisolated enum WindowBackgroundSetting {
     // The paths, the opacity range (as Ghostty's `background-opacity`) and the inactive dim's range
     // and default (0: a window looks the same in front and behind) are generated from
@@ -78,7 +80,30 @@ public nonisolated enum WindowBackgroundSetting {
         }
         let (cellBackgrounds, cellDiagnostic) = TerminalCellBackgroundsSetting.parse(root)
         if let cellDiagnostic { diagnostics.append(cellDiagnostic) }
-        return WindowBackgroundOverride(opacity: opacity, material: material, cellBackgrounds: cellBackgrounds)
+        var blurRadius: Int?
+        if let value = root.value(at: blurRadiusPath) {
+            if let number = value.doubleValue, blurRadiusRange.contains(number) {
+                blurRadius = Int(number.rounded())
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "appearance.backgroundBlurRadius",
+                                                      message: "expected a number of points from 0 to 64, such as 20"))
+            }
+        }
+        // Read where they apply (``pictureOpacity(in:)``, `BackgroundVideoPlaybackSetting.value(in:)`);
+        // a bad value is reported here, with the window background it goes with.
+        if root.value(at: pictureOpacityPath) != nil, pictureOpacity(in: root) == nil {
+            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "appearance.pictureOpacity",
+                                                  message: "expected a number from 0 to 1, such as 0.4"))
+        }
+        if let diagnostic = BackgroundVideoPlaybackSetting.diagnostic(root) { diagnostics.append(diagnostic) }
+        return WindowBackgroundOverride(opacity: opacity, material: material, cellBackgrounds: cellBackgrounds, blurRadius: blurRadius)
+    }
+
+    /// `appearance.pictureOpacity`: how strongly the picture shows over the theme color, apart
+    /// from the window's opacity, 0...1. nil when missing (the theme's tint) or bad.
+    public static func pictureOpacity(in root: JSONValue) -> Double? {
+        guard let number = root.value(at: pictureOpacityPath)?.doubleValue, pictureOpacityRange.contains(number) else { return nil }
+        return number
     }
 
     /// `appearance.inactiveWindowDim`; a missing key is the default (0), a bad value the default plus a diagnostic.

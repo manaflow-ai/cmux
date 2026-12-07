@@ -16,6 +16,9 @@ public nonisolated struct WindowBackgroundOverride: Hashable, Sendable {
     public var opacity: Double?
     /// `appearance.backgroundBlur`; nil keeps Ghostty's.
     public var material: WindowMaterialChoice?
+    /// `appearance.backgroundBlurRadius`, points: the frosted blur's radius, apart from the opacity
+    /// and the material; nil keeps Ghostty's radius (``defaultFrostedRadius`` without one).
+    public var blurRadius: Int?
     /// `appearance.terminalCellBackgrounds`: how a program's explicit cell backgrounds draw over
     /// this background (`GhosttyRuntimeSurfacePolicy.cellBackgroundLines`).
     public var cellBackgrounds: TerminalCellBackgrounds
@@ -36,10 +39,14 @@ public nonisolated struct WindowBackgroundOverride: Hashable, Sendable {
     /// - Parameter material: `appearance.backgroundBlur`; nil (the default)
     ///   keeps the Ghostty config's.
     /// - Parameter cellBackgrounds: `appearance.terminalCellBackgrounds`; opaque by default.
-    public init(opacity: Double? = nil, material: WindowMaterialChoice? = nil, cellBackgrounds: TerminalCellBackgrounds = .opaque) {
+    /// - Parameter blurRadius: `appearance.backgroundBlurRadius`; nil (the default) keeps the
+    ///   Ghostty config's radius.
+    public init(opacity: Double? = nil, material: WindowMaterialChoice? = nil, cellBackgrounds: TerminalCellBackgrounds = .opaque,
+                blurRadius: Int? = nil) {
         self.opacity = opacity.map { min(max($0, 0), 1) }
         self.material = material
         self.cellBackgrounds = cellBackgrounds
+        self.blurRadius = blurRadius.map { max($0, 0) }
     }
 
     /// The opacity and blur the window uses, from the Ghostty config's.
@@ -52,8 +59,9 @@ public nonisolated struct WindowBackgroundOverride: Hashable, Sendable {
     public func resolved(backgroundOpacity: Double, backgroundBlur: Int) -> (backgroundOpacity: Double, backgroundBlur: Int) {
         let blur: Int
         switch material {
-        case nil: blur = backgroundBlur
-        case .frosted?: blur = backgroundBlur > 0 ? backgroundBlur : Self.defaultFrostedRadius
+        // A frosted Ghostty config takes the radius set apart from it.
+        case nil: blur = backgroundBlur > 0 ? blurRadius ?? backgroundBlur : backgroundBlur
+        case .frosted?: blur = blurRadius ?? (backgroundBlur > 0 ? backgroundBlur : Self.defaultFrostedRadius)
         case .glass?: blur = -1
         case .glassClear?: blur = -2
         case .unblurred?: blur = 0

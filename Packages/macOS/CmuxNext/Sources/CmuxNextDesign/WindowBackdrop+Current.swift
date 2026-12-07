@@ -7,7 +7,7 @@ public extension WindowBackdrop {
     @MainActor static func current(_ tokens: ThemeTokens, reduceTransparency: Bool = false) -> WindowBackdrop {
         let scope = ThemeContext.activeScope ?? ThemeScope.app
         return WindowBackdrop(tokens, reduceTransparency: reduceTransparency, selection: ThemeContext.activeBackdropSelection,
-                              tintOpacity: scope.backdropTintOpacity)
+                              tintOpacity: scope.backdropTintOpacity, windowOpacity: scope.backdropWindowOpacity)
     }
 
     /// The tint the active scope's window shows under its surfaces (``tintOpacity``, the picture's
@@ -19,14 +19,23 @@ public extension WindowBackdrop {
 }
 
 public extension ThemeScope {
-    /// The window opacity this scope's window paints, where Settings' unset Opacity slider rests:
-    /// the theme's opacity, or over a background picture the tint the window lays over it (an
-    /// unset slider sat at Ghostty's 100% while the window showed a lighter tint).
+    /// The window opacity this scope's window paints, where Settings' unset Window Opacity slider
+    /// rests: the theme's opacity, or over a background picture how much of the desktop the
+    /// picture and its tint hide together (1 while the picture covers it).
     var shownWindowOpacity: Double {
+        guard let backdrop = shownPictureBackdrop else { return input.backgroundOpacity }
+        return backdrop.isOpaque ? input.backgroundOpacity : backdrop.windowOpacity
+    }
+
+    /// How strongly this scope's picture shows over the theme color, where Settings' unset Picture
+    /// Opacity slider rests; nil without a picture.
+    var shownPictureOpacity: Double? { shownPictureBackdrop?.pictureOpacity }
+
+    /// The backdrop this scope's window draws while it shows a picture; nil without one.
+    private var shownPictureBackdrop: WindowBackdrop? {
         _ = store.backdropRevision.value // Observed: re-read when the picture changes.
-        guard backdropSelection != nil else { return input.backgroundOpacity }
-        let backdrop = WindowBackdrop(tokens, art: backdropArt, selection: backdropSelection,
-                                      tuning: appearanceTuning, tintOpacity: backdropTintOpacity)
-        return backdrop.isOpaque ? input.backgroundOpacity : backdrop.tintOpacity
+        guard backdropSelection != nil else { return nil }
+        return WindowBackdrop(tokens, art: backdropArt, selection: backdropSelection, tuning: appearanceTuning,
+                              tintOpacity: backdropTintOpacity, windowOpacity: backdropWindowOpacity)
     }
 }

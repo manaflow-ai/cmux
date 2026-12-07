@@ -89,7 +89,8 @@ final class TerminalThemeSetting {
         // settings (a Theme File's preview included: `lookFollowed`), so a font size slider's preview never
         // reloads Ghostty per tick. A background step repaints at once and reloads Ghostty after the steps stop (`apply`).
         take(settings.lookFollowed, theme: settings.applied.appTheme, edits: settings.applied.themeEdits,
-             highlight: settings.applied.highlightColor, background: settings.applied.windowBackground, art: settings.applied.backdropSelection,
+             highlight: settings.applied.highlightColor, background: settings.applied.windowBackground,
+             picture: WindowBackgroundSetting.pictureOpacity(in: settings.applied.root), art: settings.applied.backdropSelection,
              shuffle: BackdropSwitch(settings.applied.root), tuning: settings.applied.windowTuning,
              reduced: settings.applied.reducedBackgrounds)
         BackdropLocation.prewarm()
@@ -100,20 +101,20 @@ final class TerminalThemeSetting {
             })
         }
         observation = Task { [weak self] in
-            for await (snapshot, theme, edits, highlight, background, art, shuffle, tuning, reduced) in ObservationStream({
+            for await (snapshot, theme, edits, highlight, background, picture, art, shuffle, tuning, reduced) in ObservationStream({
                 (settings.lookFollowed, settings.applied.appTheme, settings.applied.themeEdits, settings.applied.highlightColor,
-                 settings.applied.windowBackground,
+                 settings.applied.windowBackground, WindowBackgroundSetting.pictureOpacity(in: settings.applied.root),
                  settings.applied.backdropSelection, BackdropSwitch(settings.applied.root), settings.applied.windowTuning,
                  settings.applied.reducedBackgrounds)
             }) {
-                self?.take(snapshot, theme: theme, edits: edits, highlight: highlight, background: background, art: art,
-                           shuffle: shuffle, tuning: tuning, reduced: reduced)
+                self?.take(snapshot, theme: theme, edits: edits, highlight: highlight, background: background, picture: picture,
+                           art: art, shuffle: shuffle, tuning: tuning, reduced: reduced)
             }
         }
     }
 
     private func take(_ snapshot: CmuxConfigSnapshot, theme: String?, edits: ThemeEdits, highlight: String?,
-                      background: WindowBackgroundOverride,
+                      background: WindowBackgroundOverride, picture: Double?,
                       art: BackdropSelection?, shuffle: BackdropSwitch?, tuning: AppearanceTuning, reduced: Bool) {
         // `reduced` (`ui.reducedBackgrounds`, from `applied` so a preview of it repaints): the plain
         // theme background; the person's picks are kept.
@@ -122,8 +123,10 @@ final class TerminalThemeSetting {
         backdropScope.setAppearanceTuning(tuning)
         // Per-surface backgrounds (R55): every owner repaints from them.
         backdropScope.setSurfaceBackgrounds(snapshot.surfaceBackgrounds)
-        // Over a picture the Opacity the user set is the window's tint (unset: the work's own).
-        backdropScope.setWindowBackdropTint(reduced ? nil : background.opacity)
+        // Over a picture, Picture Opacity sets the theme color over it (unset: the work's own) and
+        // Window Opacity how much of the desktop shows through both (unset: none).
+        backdropScope.setWindowBackdropTint(reduced ? nil : picture.map { 1 - $0 })
+        backdropScope.setBackdropWindowOpacity(reduced ? nil : background.opacity)
         var state = State(snapshot)
         state.theme = theme
         state.edits = edits

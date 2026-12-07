@@ -1,5 +1,5 @@
 public import CoreGraphics
-import CmuxNextDesign
+public import CmuxNextDesign
 public import CmuxNextSettings
 
 /// What every unset size row draws now, in the points cmux.json stores, so the Settings row shows a
@@ -19,11 +19,14 @@ public struct SettingsUnsetSizes {
         self.backingScale = backingScale
     }
 
-    /// The page's live values of unset number rows, by schema key: the window opacity the theme
-    /// resolved (when known), then every size row.
-    public func derivedNumbers(windowOpacity: Double?) -> [String: JSONValue] {
+    /// The page's live values of unset number rows, by schema key: the window and picture opacity
+    /// `shown` draws (`ThemeScope.shownWindowOpacity`, `shownPictureOpacity`: the picture's only
+    /// while it shows one), then every size row.
+    public func derivedNumbers(shown: ThemeScope) -> [String: JSONValue] {
         var derived: [String: JSONValue] = [:]
-        let opacity: [([String], Double)] = windowOpacity.map { [(WindowBackgroundSetting.opacityPath, $0)] } ?? []
+        let opacity: [([String], Double)] = [(WindowBackgroundSetting.opacityPath, shown.shownWindowOpacity),
+                                             (WindowBackgroundSetting.pictureOpacityPath, shown.shownPictureOpacity)]
+            .compactMap { path, value in value.map { (path, $0) } }
         for (path, value) in opacity + sizes() {
             guard let id = SettingsSchema.descriptor(for: path)?.id else { continue }
             derived[id] = .number(value)

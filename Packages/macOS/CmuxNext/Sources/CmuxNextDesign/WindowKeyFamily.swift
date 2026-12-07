@@ -18,9 +18,14 @@ final class WindowKeyFamily {
     private weak var window: NSWindow?
     private let environment: WindowKeyEnvironment
     private let views = NSHashTable<WindowMaterialView>.weakObjects()
+    /// The window's moving backdrops (``BackdropPlaybackSignals``), told when the window's focus
+    /// flips: Play Video Backgrounds' While Focused runs them only while it is in front.
+    let playbackSignals = NSHashTable<BackdropPlaybackSignals>.weakObjects()
     private var observers: [MainActorObservation] = []
     /// The keyboard left the window's family after the family held it.
     private(set) var isInactive = false
+    /// The app is active and the keyboard has not left the window's family: the window is in front.
+    var isFocused: Bool { environment.isAppActive() && !isInactive }
     /// The window keeps AppKit's key look while its own page window holds the keys
     /// (``PageWindowKeyLook``): its controls are told when that starts or stops while the window is not key.
     var keepsPageKeyLook = false {
@@ -154,6 +159,7 @@ final class WindowKeyFamily {
             // window may be between a resign and a become that a later pass posts: the wash
             // eases then, so a reversal one pass later does not flash.
             self.forEachView { $0.updateInactiveTint(fades: !settled) }
+            for signals in self.playbackSignals.allObjects { signals.refresh() }
             self.onInactiveChange?(inactive)
         }
     }

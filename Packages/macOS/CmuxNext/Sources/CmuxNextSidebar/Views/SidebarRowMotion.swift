@@ -328,7 +328,8 @@ struct RowMotion {
         list.performWithTheme {
             let scope = list.themeScope, tokens = scope.tokens
             let backdrop = WindowBackdrop(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled,
-                                          selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity)
+                                          selection: scope.backdropSelection, tintOpacity: scope.backdropTintOpacity,
+                                          windowOpacity: scope.backdropWindowOpacity)
             guard backdrop.isOpaque else { return nil }
             var fills: [CGColor] = []
             var ancestor = list.superview

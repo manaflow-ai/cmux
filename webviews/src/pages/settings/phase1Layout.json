@@ -29,6 +29,14 @@
     }
   ],
   "conditionals": {
+    "appearance.pictureOpacity": {
+      "parent": "appearance.background",
+      "notEquals": "none"
+    },
+    "appearance.backgroundBlurRadius": {
+      "parent": "appearance.backgroundBlur",
+      "equals": "frosted"
+    },
     "workspaces.hibernation.idleMinutes": {
       "parent": "workspaces.hibernation.enabled",
       "equals": true
@@ -515,8 +523,23 @@
           "rows": [
             {
               "key": "appearance.backgroundOpacity",
-              "title": "Background visibility",
-              "summary": "Control how strongly the wallpaper shows through surfaces."
+              "title": "Window Opacity",
+              "summary": "How much the window hides the desktop behind it."
+            },
+            {
+              "key": "appearance.pictureOpacity",
+              "title": "Picture Opacity",
+              "summary": "How strongly the picture or video shows over the theme color."
+            },
+            {
+              "key": "appearance.backgroundBlur",
+              "title": "Material",
+              "summary": "Frosted blurs the desktop and the picture; glass refracts them."
+            },
+            {
+              "key": "appearance.backgroundBlurRadius",
+              "title": "Blur Radius",
+              "summary": "How much Frosted blurs the desktop and the picture."
             },
             {
               "key": "appearance.agentGlow",
@@ -524,14 +547,14 @@
               "summary": "Calm while agents are idle; a soft glow in the machine's color when an agent needs you."
             },
             {
-              "key": "appearance.backgroundBlur",
-              "title": "Material",
-              "summary": "Clear Glass shows the desktop through the wallpaper."
-            },
-            {
               "key": "appearance.wallpaperLighting",
               "title": "Wallpaper Lighting",
               "summary": "Treats the wallpaper as a light source so glass edges and chrome catch its hue."
+            },
+            {
+              "key": "appearance.backgroundVideoPlayback",
+              "title": "Play Video Backgrounds",
+              "summary": "While visible, only while its window is focused, or never (a still frame)."
             },
             {
               "key": "appearance.liveWallpaperFrameRate",

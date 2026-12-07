@@ -24,31 +24,9 @@ import {
 import { BackdropLink } from "./BackdropLink";
 
 const BACKGROUND_KEY = "appearance.background";
-const BACKGROUND_OPACITY_KEY = "appearance.backgroundOpacity";
-const DEFAULT_WALLPAPER_OPACITY = 0.8;
-const LAST_WALLPAPER_OPACITY_STORAGE_KEY = "cmux.settings.lastWallpaperOpacity";
 const DESKTOP_ID = "desktop";
 const DAILY_ID = "daily";
 
-function readLastWallpaperOpacity(): number | null {
-  try {
-    const raw = window.localStorage.getItem(LAST_WALLPAPER_OPACITY_STORAGE_KEY);
-    if (raw === null) return null;
-    const parsed = Number(raw);
-    return Number.isFinite(parsed) && parsed > 0 && parsed < 1 ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeLastWallpaperOpacity(opacity: number): void {
-  if (!Number.isFinite(opacity) || opacity <= 0 || opacity >= 1) return;
-  try {
-    window.localStorage.setItem(LAST_WALLPAPER_OPACITY_STORAGE_KEY, String(opacity));
-  } catch {
-    // Ignore storage failures in restricted contexts.
-  }
-}
 const INITIAL_GALLERY_COUNT = 40;
 const GALLERY_STEP = 50;
 const MIN_DOWN_SPACE = 270;
@@ -232,18 +210,9 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const hasHostBackdrops = hostBackdrops.length > 0;
   const bgRow = state.rows.get(BACKGROUND_KEY);
   const current = ((bgRow?.value ?? bgRow?.default) as string | undefined) ?? "none";
-  const opacityRow = state.rows.get(BACKGROUND_OPACITY_KEY);
-  const rawOpacity = opacityRow?.value ?? state.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opacityRow?.default;
-  const currentOpacity = typeof rawOpacity === "number" && Number.isFinite(rawOpacity) ? rawOpacity : 1;
-  const lastWallpaperOpacityRef = useRef<number | null>(readLastWallpaperOpacity());
+  // Picking a picture never moves Window Opacity: the picture's strength is its own row
+  // (appearance.pictureOpacity), so a picture shows at once and None keeps the window as it was.
   const disabled = !state.connected || !state.readable;
-
-  useEffect(() => {
-    if (current !== "none" && currentOpacity > 0 && currentOpacity < 1) {
-      lastWallpaperOpacityRef.current = currentOpacity;
-      writeLastWallpaperOpacity(currentOpacity);
-    }
-  }, [current, currentOpacity]);
 
   // Build normalized catalog from real host backdrops, falling back to schema choices in bare mock mode.
   const catalog = useMemo<BackdropChoice[]>(() => {
@@ -573,47 +542,20 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     };
   }, [open, closePopover]);
 
-  const restoreOpacityIfOpaque = useCallback(async () => {
-    const snap = store.getSnapshot();
-    const bg =
-      ((snap.rows.get(BACKGROUND_KEY)?.value ?? snap.rows.get(BACKGROUND_KEY)?.default) as string | undefined) ??
-      "none";
-    if (bg === "none") return;
-    const opRow = snap.rows.get(BACKGROUND_OPACITY_KEY);
-    const opRaw = opRow?.value ?? snap.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opRow?.default;
-    const op = typeof opRaw === "number" && Number.isFinite(opRaw) ? opRaw : 1;
-    if (op < 0.999) return;
-    const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
-    await store.set(BACKGROUND_OPACITY_KEY, target);
-  }, [store]);
-
   const choose = async (item: BackdropChoice) => {
     if (disabled) return;
     if (item.downloaded === false) {
       await store.openWallpaperSettings();
       return;
     }
-    if (item.id === "none") {
-      if (current !== "none" && currentOpacity > 0 && currentOpacity < 1) {
-        lastWallpaperOpacityRef.current = currentOpacity;
-        writeLastWallpaperOpacity(currentOpacity);
-      }
-      if (current !== "none") await store.set(BACKGROUND_KEY, "none");
-      if (currentOpacity < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
-      return;
-    }
+    if (item.id === "none" && current === "none") return;
     await store.set(BACKGROUND_KEY, item.id);
-    if (currentOpacity >= 0.999) {
-      const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
-      await store.set(BACKGROUND_OPACITY_KEY, target);
-    }
   };
 
   const runAction = async (fn: () => Promise<unknown>) => {
     setBusyAction(true);
     try {
       await fn();
-      await restoreOpacityIfOpaque();
     } finally {
       setBusyAction(false);
     }
@@ -856,7 +798,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     ) : tab === "link" ? (
       <div className="bg-pop-custom-pane" data-bg-pane="link">
         <div className="bg-pop-custom-desc">Paste an image or video URL to use as your window background.</div>
-        <BackdropLink onAdded={() => void restoreOpacityIfOpaque()} onClose={() => closePopover(true)} />
+        <BackdropLink onClose={() => closePopover(true)} />
       </div>
     ) : tab === "folder" ? (
       <div className="bg-pop-custom-pane" data-bg-pane="folder">

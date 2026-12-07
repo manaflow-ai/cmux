@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.appearance.backgroundVideoPlayback.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A paused video shows a still frame. Videos always pause when hidden or in Low Power Mode."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعرض الفيديو المتوقف إطارًا ثابتًا. يتوقف الفيديو دائمًا عند إخفائه أو في وضع الطاقة المنخفضة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pauzirani video prikazuje mirnu sličicu. Videi se uvijek pauziraju kada su skriveni ili u režimu niske potrošnje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pauset video viser et stillbillede. Videoer sættes altid på pause, når de er skjult eller i Strømsparetilstand."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein pausiertes Video zeigt ein Standbild. Videos pausieren immer, wenn sie verdeckt sind oder der Stromsparmodus aktiv ist."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un video en pausa muestra un fotograma fijo. Los videos siempre se pausan cuando están ocultos o en modo de bajo consumo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une vidéo en pause affiche une image fixe. Les vidéos se mettent toujours en pause lorsqu’elles sont masquées ou en mode Économie d’énergie."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un video in pausa mostra un fotogramma fisso. I video si mettono sempre in pausa quando sono nascosti o in modalità risparmio energetico."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一時停止したビデオは静止画を表示します。隠れているときや低電力モードでは常に一時停止します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "វីដេអូដែលបានផ្អាកបង្ហាញស៊ុមនៅស្ងៀម។ វីដេអូតែងតែផ្អាកពេលលាក់ ឬក្នុងមុខងារថាមពលទាប។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일시 정지된 비디오는 정지 프레임을 표시합니다. 비디오는 가려지거나 저전력 모드일 때 항상 일시 정지됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En satt video på pause viser et stillbilde. Videoer settes alltid på pause når de er skjult eller i Strømsparingsmodus."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wstrzymane wideo pokazuje nieruchomą klatkę. Wideo zawsze wstrzymuje się, gdy jest ukryte lub w trybie niskiego zużycia energii."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um vídeo pausado mostra um quadro parado. Os vídeos sempre pausam quando ocultos ou no Modo de Pouca Energia."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приостановленное видео показывает неподвижный кадр. Видео всегда приостанавливается, когда скрыто или в режиме энергосбережения."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วิดีโอที่หยุดชั่วคราวจะแสดงเฟรมนิ่ง วิดีโอจะหยุดชั่วคราวเสมอเมื่อถูกซ่อนหรืออยู่ในโหมดพลังงานต่ำ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duraklatılmış video sabit bir kare gösterir. Videolar gizlendiğinde veya Düşük Güç Modu’nda her zaman duraklar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Призупинене відео показує нерухомий кадр. Відео завжди призупиняється, коли приховане або в режимі низького енергоспоживання."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Video tạm dừng hiển thị một khung hình tĩnh. Video luôn tạm dừng khi bị ẩn hoặc ở Chế độ nguồn điện thấp."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂停的视频显示静止画面。视频在被遮挡或处于低电量模式时始终暂停。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫停的影片會顯示靜止畫面。影片在被遮住或處於低耗電模式時一律暫停。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

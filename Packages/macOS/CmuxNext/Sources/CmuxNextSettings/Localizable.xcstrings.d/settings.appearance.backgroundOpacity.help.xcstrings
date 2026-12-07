@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "How much of the theme color covers the material behind the window."
+            "value" : "How much the window hides the desktop behind it."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مقدار ما يغطيه لون السمة من المادة خلف النافذة."
+            "value" : "مقدار ما تخفيه النافذة من سطح المكتب خلفها."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Koliko boja teme prekriva materijal iza prozora."
+            "value" : "Koliko prozor skriva radnu površinu iza sebe."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hvor meget temafarven dækker materialet bag vinduet."
+            "value" : "Hvor meget vinduet skjuler skrivebordet bag det."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wie stark die Themenfarbe das Material hinter dem Fenster überdeckt."
+            "value" : "Wie stark das Fenster den Schreibtisch dahinter verdeckt."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cuánto cubre el color del tema el material detrás de la ventana."
+            "value" : "Cuánto oculta la ventana el escritorio que tiene detrás."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dans quelle mesure la couleur du thème couvre le matériau derrière la fenêtre."
+            "value" : "Dans quelle mesure la fenêtre masque le bureau derrière elle."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quanto il colore del tema copre il materiale dietro la finestra."
+            "value" : "Quanto la finestra nasconde la scrivania dietro di sé."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ウインドウの背後のマテリアルをテーマの色がどれだけ覆うか。"
+            "value" : "ウインドウが背後のデスクトップをどれだけ隠すか。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "កម្រិតដែលពណ៌ស្បែកគ្របលើសម្ភារៈនៅពីក្រោយបង្អួច។"
+            "value" : "កម្រិតដែលបង្អួចបិទបាំងផ្ទៃតុនៅពីក្រោយវា។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "테마 색상이 윈도우 뒤의 재질을 덮는 정도입니다."
+            "value" : "윈도우가 뒤에 있는 데스크탑을 가리는 정도입니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hvor mye temafargen dekker materialet bak vinduet."
+            "value" : "Hvor mye vinduet skjuler skrivebordet bak det."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Jak bardzo kolor motywu przykrywa materiał za oknem."
+            "value" : "Jak bardzo okno zasłania biurko za sobą."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quanto a cor do tema cobre o material atrás da janela."
+            "value" : "Quanto a janela esconde a mesa atrás dela."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Насколько цвет темы закрывает материал за окном."
+            "value" : "Насколько окно скрывает рабочий стол за ним."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ปริมาณที่สีของธีมปิดทับวัสดุด้านหลังหน้าต่าง"
+            "value" : "ปริมาณที่หน้าต่างบังเดสก์ท็อปด้านหลัง"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tema renginin pencerenin arkasındaki malzemeyi ne kadar örttüğü."
+            "value" : "Pencerenin arkasındaki masaüstünü ne kadar gizlediği."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Наскільки колір теми закриває матеріал за вікном."
+            "value" : "Наскільки вікно приховує робочий стіл за ним."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mức độ màu chủ đề phủ lên chất liệu phía sau cửa sổ."
+            "value" : "Mức độ cửa sổ che màn hình nền phía sau."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "主题颜色覆盖窗口背后材质的程度。"
+            "value" : "窗口遮住其后桌面的程度。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "主題顏色覆蓋視窗背後材質的程度。"
+            "value" : "視窗遮住其後桌面的程度。"
           }
         }
       }

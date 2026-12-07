@@ -21,9 +21,11 @@ public nonisolated struct ReducedBackgroundsSetting {
         reduced ? plainWindowBackground : background
     }
 
-    /// The rows that do not draw while it is on: the window Opacity, Material and picture.
+    /// The rows that do not draw while it is on: the window's Opacity, Material and Blur Radius, and
+    /// the picture and its opacity.
     static let coveredPaths = [WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath,
-                               BackdropSelectionSetting.configPath]
+                               WindowBackgroundSetting.blurRadiusPath, BackdropSelectionSetting.configPath,
+                               WindowBackgroundSetting.pictureOpacityPath]
 
     /// One note at each row it keeps from drawing while `reduced` (none while off), so a change
     /// there says why the window stays plain (#44894).
