@@ -293,8 +293,6 @@ OWNED_EPHEMERAL_LABELS = frozenset({
     # The same gate carriers under the gate's old name: cla.yml and cla-policy-guard.yml keep it until a reviewed CLA
     # policy PR moves them (scripts/ci/validate-cla-policy.rb pins both files byte for byte from base).
     "cmux-gcp-gate-jit-x64",
-    # The size-tier labels (RFD 0106): one owned one-job runner per job, 4 GiB per vCPU.
-    "cmux-linux-2vcpu", "cmux-linux-4vcpu", "cmux-linux-8vcpu", "cmux-linux-16vcpu", "cmux-linux-32vcpu",
 })
 # Values the selector test tries for LINUX_RUNNER: owned and hosted labels, case and list forms.
 ADVERSARIAL_VARIABLE_VALUES = (
@@ -425,7 +423,7 @@ def runner_label_errors(runs_on: str) -> list[str]:
         return []
     expression = re.fullmatch(r"\$\{\{(.*)\}\}", runs_on.strip(), re.DOTALL)
     if expression is None:
-        if (re.fullmatch(r"blacksmith-[a-z0-9-]+|cmux-linux-(?:2|4|8|16|32)vcpu", runs_on) or HOSTED_LITERAL_LABEL.fullmatch(runs_on)
+        if (re.fullmatch(r"blacksmith-[a-z0-9-]+", runs_on) or HOSTED_LITERAL_LABEL.fullmatch(runs_on)
                 or runs_on in OWNED_EPHEMERAL_LABELS):
             return []  # One fixed ephemeral label: a Blacksmith VM, a GitHub-hosted one or a one-job JIT VM of ours.
         return [f"{runs_on!r} is not an ephemeral label"]
@@ -433,8 +431,7 @@ def runner_label_errors(runs_on: str) -> list[str]:
         chain = _alternatives(parse_expression(expression.group(1)))
     except ExpressionSyntaxError as error:
         return [f"cannot parse {runs_on!r}: {error}"]
-    # The size-tier labels (RFD 0106) are one-job runners too.
-    blacksmith = re.compile(r"blacksmith-[a-z0-9-]+|cmux-linux-(?:2|4|8|16|32)vcpu", re.IGNORECASE)
+    blacksmith = re.compile(r"blacksmith-[a-z0-9-]+", re.IGNORECASE)
     errors: list[str] = []
     for index, operand in enumerate(chain):
         conditions, result = (operand[1][:-1], operand[1][-1]) if operand[0] == "and" else ([], operand)
@@ -1737,6 +1734,13 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                     self.assertEqual(runs_on[0].split(" #", 1)[0].strip(),
                                      "runs-on: " + FORK_BRANCH_PREFIX + "'" + GATE_JIT_LABEL + "' }}")
 
+    def test_a_generic_size_tier_cannot_run_a_job_that_needs_a_fresh_machine(self) -> None:
+        tier = "cmux-linux-4vcpu"
+        self.assertTrue(runner_label_errors(tier))
+        self.assertTrue(runner_label_errors(f"${{{{ {FORK_LINUX_BRANCH} || '{tier}' }}}}"))
+        self.assertEqual(runner_label_errors(
+            f"${{{{ {FORK_LINUX_BRANCH} || 'blacksmith-4vcpu-ubuntu-2404' }}}}"), [])
+
     def test_the_gate_label_passes_only_as_the_literal_operand_ahead_of_the_trusted_selector(self) -> None:
         # A trusted-token gate may lead with cmux-need-gate (one VM per job, deleted after it). Only that
         # literal, behind CI_GATE_SKIP_FLEET, ahead of the exact selector passes; anything else still fails.
@@ -1767,8 +1771,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if (workflow, job) in APP_KEY_RUNNER_EXCEPTIONS:
                 continue
             bounded += BOUNDED_LINUX_SELECTOR in runs_on or ("vars." not in runs_on
-                                                             and runs_on.endswith((BOUNDED_LINUX_FROZEN,
-                                                                                   "'cmux-linux-4vcpu' }}")))
+                                                             and runs_on.endswith(BOUNDED_LINUX_FROZEN))
             with self.subTest(workflow=workflow, job=job):
                 self.assertEqual(runner_label_errors(runs_on), [], f"{workflow}:{job} holds an App key")
         self.assertGreater(bounded, 0)

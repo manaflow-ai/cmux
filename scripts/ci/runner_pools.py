@@ -149,8 +149,8 @@ RAW_HOME_KEY = "_raw_home"
 # The smallest size a RAW_LABEL_VARS variable may move to (memory_floor()): the cmux-tui tree build's fat-LTO legs
 # (cmux-tui-build-package.yml plan-build) were SIGKILLed out of memory on 4 and 2 vCPU on 2026-11-18.
 RAW_LABEL_MIN_VCPU = {"LINUX_BUILD_RUNNER": 8, "LINUX_RUNNER_DARWIN_CROSS": 8}
-# The size-tier labels (RFD 0106): cmux-linux-{2,4,8,16,32}vcpu, one owned one-job runner each, 4 GiB per vCPU. A tier
-# label is the same size ladder as blacksmith-Nvcpu-ubuntu-2404, so every size match below reads it as that label.
+# Size tiers use the same vCPU ladder as the Blacksmith labels. A tier identifies machine capacity.
+# EPHEMERAL separately identifies labels whose runners are destroyed after a job.
 TIER_LINUX = re.compile(r"^cmux-linux-(\d+)vcpu$")
 
 
@@ -238,7 +238,7 @@ UTC = dt.timezone.utc
 # moves to the other sponsor. Leo, 2026-12-06: "we should use more of these linux things we're sponsored now AND by
 # blacksmith so we need to use more of them if possible"; "linux is better used on those sponsors i think".
 NAMESPACE_LINUX = re.compile(r"^nscloud-ubuntu-\d+\.\d+-amd64-(\d+)x(\d+)$")
-EPHEMERAL = TierAware(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+EPHEMERAL = re.compile(r"^(?:blacksmith-\d+vcpu-[a-z0-9.-]+|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
 
 
 def namespace(label: object) -> bool:
@@ -464,6 +464,10 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
                 if not any(X64_SIZE.match(other) for other in listed[:listed.index(member)]):
                     found.append(f"{where}: {member} is a Namespace label; it follows the pool's Blacksmith members, "
                                  "the overflow to the second sponsor (NAMESPACE_LINUX)")
+            elif TIER_LINUX.fullmatch(member):
+                if spec.get("ephemeral_only"):
+                    found.append(f"{where}: {member} identifies a size; an ephemeral_only pool's jobs "
+                                 "need a fresh machine")
             elif not EPHEMERAL.match(member):
                 found.append(f"{where}: {member} is not an ephemeral Blacksmith label; owned Macs come only "
                              "through a picker, never a pool")
@@ -647,7 +651,7 @@ def mirror_writes(value: Mapping[str, Any], live: Mapping[str, str | None], *,
     """(variable, label) for each MIRRORS variable that does not hold its pool's live member.
 
     Not a variable the overflow switch's record changed (switch_owned()): the switch moved it and puts
-    it back. A variable is moved only when it is unset or holds a Blacksmith or GitHub-hosted label; any other value is
+    it back. A variable is moved only when it is unset or holds a Blacksmith, capacity-tier, or GitHub-hosted label; any other value is
     a deliberate choice, left alone here and named by --check (mirror_problems()).
     """
     owned = switch_owned(record)
@@ -662,8 +666,8 @@ def mirror_writes(value: Mapping[str, Any], live: Mapping[str, str | None], *,
         if not isinstance(want, str) or not want or current == want:
             continue
         # A GitHub-hosted label (the retired outage override's footprint, HOSTED_OVERRIDE) follows the pool back to
-        # Blacksmith; an owned runner someone set by hand stays.
-        if current and not EPHEMERAL.match(current) and not HOSTED.match(current):
+        # the managed pool; an owned runner someone set by hand stays.
+        if current and not (EPHEMERAL.match(current) or TIER_LINUX.fullmatch(current) or HOSTED.match(current)):
             continue
         writes.append((name, want))
     writes += [(name, target) for name, target, _current, _why in raw_writes(value, live, owned=owned)]
@@ -1049,7 +1053,7 @@ def label_evidence(health: Mapping[str, Any] | None, snapshot: Mapping[str, Any]
         age = max(0.0, (now - generated).total_seconds() / 60)
         started |= recently_started(snapshot, now=now)
         for label, load in (snapshot.get("pools") or {}).items():
-            if not (isinstance(label, str) and (EPHEMERAL.match(label) or owned_lead(label))
+            if not (isinstance(label, str) and (EPHEMERAL.match(label) or TIER_LINUX.fullmatch(label) or owned_lead(label))
                     and isinstance(load, Mapping)):
                 continue
             try:
@@ -1163,8 +1167,8 @@ def recently_started(snapshot: Mapping[str, Any], *, now: dt.datetime) -> set[st
     found = set()
     for label, when in starts.items():
         moment = parse_time(when)
-        if isinstance(label, str) and (EPHEMERAL.match(label) or owned_lead(label)) and moment is not None \
-                and dt.timedelta(minutes=-1) <= now - moment <= RECENT_START:
+        if (isinstance(label, str) and (EPHEMERAL.match(label) or TIER_LINUX.fullmatch(label) or owned_lead(label))
+                and moment is not None and dt.timedelta(minutes=-1) <= now - moment <= RECENT_START):
             found.add(label)
     return found
 
