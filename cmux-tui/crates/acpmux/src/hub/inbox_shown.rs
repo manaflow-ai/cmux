@@ -120,8 +120,8 @@ mod claimed_label_tests {
     #[test]
     fn a_harness_sender_label_gives_its_host_and_conversation() {
         assert_eq!(
-            claimed_harness_label("Claude Code on cosmic-gray \u{b7} b8f1cc08"),
-            Some(("cosmic-gray", "b8f1cc08"))
+            claimed_harness_label("Claude Code on lane-host \u{b7} b8f1cc08"),
+            Some(("lane-host", "b8f1cc08"))
         );
         assert_eq!(claimed_harness_label("Claude Code on h"), None);
         assert_eq!(claimed_harness_label("Claude Code on a b \u{b7} b8f1cc08"), None);
