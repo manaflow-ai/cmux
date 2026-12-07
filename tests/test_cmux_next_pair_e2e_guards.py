@@ -440,7 +440,7 @@ class ReadOnPhoneTestAgent(unittest.TestCase):
         source = inspect.getsource(PAIR.read_on_phone_leg)
         self.assertIn('pane_id = chat_pane.get("id")', source)
         self.assertIn('pane("chat_state", pane=pane_id)), 60, every=1)', source)
-        self.assertIn("if _tab_link_id(t):", source)
+        self.assertIn('if t.get("id") not in before and _tab_link_id(t):', source)
 
 
 class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
@@ -448,27 +448,33 @@ class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
     acpmux log: the rig keeps each daemon.log below the run's acpmux root, and a chat that never connected names
     the daemon log's tail in SUMMARY.md."""
 
-    def test_daemon_logs_are_kept_newest_first_and_redacted(self):
+    def test_daemon_logs_are_this_builds_newest_first_and_redacted(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
+            import os
             shared = Path(root, "daemon.log")
-            build = Path(root, "builds", "b1", "daemon.log")
-            build.parent.mkdir(parents=True)
+            build = Path(root, "builds", "com.x.debug.iospair.1", "daemon.log")
+            other = Path(root, "builds", "com.x.debug.iospair.2", "daemon.log")
+            for path in (build, other):
+                path.parent.mkdir(parents=True)
             shared.write_text("old start\n")
             build.write_text("ready\nlink t=SECRETTOKEN\nexit: profile error\n")
-            import os
+            other.write_text("another run\n")
             os.utime(shared, (1, 1))
-            self.assertEqual(PAIR.acpmux_daemon_logs(root), [str(build), str(shared)])
+            # A HOME shared by runs holds other builds' homes: only this app's is kept.
+            self.assertEqual(PAIR.acpmux_daemon_logs(root, bundle="com.x.debug.iospair.1"), [str(build), str(shared)])
             notes = []
-            PAIR.collect_acpmux(out, "", None, notes.append, root=root)
+            PAIR.collect_acpmux(out, "", None, notes.append, root=root, bundle="com.x.debug.iospair.1")
             first = Path(out, "acpmux-daemon.log").read_text()
-            self.assertIn("builds/b1/daemon.log", first)
+            self.assertIn("builds/com.x.debug.iospair.1/daemon.log", first)
             self.assertIn("exit: profile error", first)
             self.assertNotIn("SECRETTOKEN", first)
             self.assertTrue(Path(out, "acpmux-daemon1.log").is_file())
+            self.assertFalse(Path(out, "acpmux-daemon2.log").exists())
             self.assertIn("acpmux-daemon.log, acpmux-daemon1.log", notes[0])
-            tail = PAIR.acpmux_daemon_tail(root=root)
+            tail = PAIR.acpmux_daemon_tail(root=root, home=str(build.parent))
             self.assertIn("exit: profile error", tail)
             self.assertNotIn("SECRETTOKEN", tail)
+            self.assertNotIn("another run", tail)
 
     def test_no_log_is_said(self):
         with tempfile.TemporaryDirectory() as root, tempfile.TemporaryDirectory() as out:
@@ -478,8 +484,37 @@ class ReadOnPhoneAgentServiceEvidence(unittest.TestCase):
             self.assertEqual(PAIR.acpmux_daemon_tail(root=root), "no acpmux daemon.log")
 
     def test_the_leg_and_the_rig_report_the_agent_service(self):
-        self.assertIn("acpmux_daemon_tail()", inspect.getsource(PAIR.read_on_phone_leg))
-        self.assertIn("collect_acpmux(a.out, tag, rig_started, note)", inspect.getsource(PAIR.main))
+        self.assertIn("acpmux_daemon_tail(home=", inspect.getsource(PAIR.read_on_phone_leg))
+        self.assertIn("collect_acpmux(a.out, tag, rig_started, note, bundle=mac_bundle)", inspect.getsource(PAIR.main))
+
+    def test_the_second_reply_is_waited_for_without_the_pane(self):
+        # Once the chat's workspace is parked, debug.agent_pane finds no pane there: the wait went through it and
+        # always failed, and the log marker read there was 0 (review of #76754).
+        source = inspect.getsource(PAIR.read_on_phone_leg)
+        leave = source.index('"workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})\n    done, why')
+        self.assertLess(source.index("marker = len("), leave)
+        self.assertIn('acpmux_wait_reply(mac_app, where, session, "tick19")', source)
+        self.assertNotIn('"tick19" in str((chat()', source)
+
+    def test_acpmux_wait_names_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as app:
+            done, why = PAIR.acpmux_wait_reply(app, {}, "s1", "tick19")
+            self.assertFalse(done)
+            self.assertIn("no acpmux in the app", why)
+            binary = Path(app, "Contents/Resources/bin/acpmux")
+            binary.parent.mkdir(parents=True)
+            binary.write_text("#!/bin/sh\necho \"$ACPMUX_SOCKET $*\" >> \"$(dirname \"$0\")/calls\"\n")
+            binary.chmod(0o755)
+            done, why = PAIR.acpmux_wait_reply(app, {}, "s1", "tick19")
+            self.assertFalse(done)
+            self.assertIn("no session or app acpmux", why)
+            done, why = PAIR.acpmux_wait_reply(app, {"socket_path": "/tmp/a.sock", "home": app}, "s1", "tick19")
+            self.assertTrue(done, why)
+            calls = Path(binary.parent, "calls").read_text().splitlines()
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(calls[0].startswith("/tmp/a.sock wait s1 --timeout "))
+            self.assertTrue(calls[0].endswith("--match tick19"))
+            self.assertTrue(calls[1].endswith("--until ready"))
 
 
 if __name__ == "__main__":

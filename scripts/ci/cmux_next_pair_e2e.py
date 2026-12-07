@@ -1020,7 +1020,7 @@ def main():
             if read_on_phone and paired:
                 try:
                     read_on_phone_ok = read_on_phone_leg(simctl, a.udid, a.bundle_id, phone_env, phone_log, rpc,
-                                                         a.out, phone_shot, note)
+                                                         a.out, phone_shot, note, mac_app=a.mac_app)
                 except Exception as error:  # noqa: BLE001  the leg fails; the legs after it still run
                     read_on_phone_ok = False
                     note(f"- read-on-phone: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
@@ -1073,7 +1073,7 @@ def main():
                 s.stop()
             collect(support, a.out, note)
             if read_on_phone:
-                collect_acpmux(a.out, tag, rig_started, note)
+                collect_acpmux(a.out, tag, rig_started, note, bundle=mac_bundle)
             teardown.end()
             shutil.rmtree(rig, ignore_errors=True)  # the settings and credential files
             if read_on_phone:
@@ -1863,7 +1863,7 @@ def remove_test_agent_harness(environ=None):
         pass
 
 
-def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, phone_shot, note):
+def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, phone_shot, note, mac_app=None):
     """A reply the Mac never showed is read on the phone; then the Mac comes back to the chat. The phone tells
     the Mac's acpmux it saw it (`_acpmux/seen`), so the Mac's `_acpmux/view` answer on return names no turns
     since (`lastReturn`) and the page draws no "New since you looked" line. Before the fix the phone sent no
@@ -1894,11 +1894,12 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
             if ws.get("id") != workspace:
                 continue
             for p, t in _conversation_tabs({"workspaces": [ws]}):
-                if _tab_link_id(t):
+                if t.get("id") not in before and _tab_link_id(t):
                     return p, t
         return None
 
     had = set(workspace_ids())
+    before = {t.get("id") for _, t in _conversation_tabs(rpc("snapshot.get"))}
     rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
     workspace = wait_for(lambda: next((w for w in workspace_ids() if w and w not in had), None), 30, every=1)
     # The chat as a person starts one in this workspace, with the repo's acpmux test agent picked, not Claude: a fleet
@@ -1925,6 +1926,10 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
              f"({redact(json.dumps(pane('chat_state', pane=pane_id)))[:200]}) -> FAIL")
         return False
 
+    # The app's own acpmux (`agent.acpmux`: its socket and home), for its daemon log and for `acpmux wait`.
+    where = rpc("agent.acpmux")
+    where = where if isinstance(where, dict) and where.get("socket_path") else {}
+
     def chat():
         r = pane("chat_state", pane=pane_id)
         st = r.get("result") if isinstance(r, dict) and isinstance(r.get("result"), dict) else r
@@ -1943,14 +1948,18 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
         note(f"- read-on-phone: first reply not at rest in 120 s (link id {'yes' if link_id else 'NO'}; "
              f"new chat {redact(json.dumps(made))[:200]}; send {redact(json.dumps(sent))[:200]}; "
              f"state {redact(json.dumps({k: st.get(k) for k in ('connection', 'isWorking', 'sessionId', 'error', 'lastAssistant')}))[:300]}; "
-             f"acpmux daemon.log: {acpmux_daemon_tail()[:1500]}) -> FAIL")
+             f"acpmux daemon.log: {acpmux_daemon_tail(home=where.get('home'))[:1500]}) -> FAIL")
         return False
     # The Mac's person goes to another workspace; the next reply arrives while the Mac does not show the chat.
+    # The page's log count is read first: once its workspace is parked, `debug.agent_pane` finds no pane there
+    # (it looks only in each window's shown workspace), so neither the chat state nor its log answers until the
+    # Mac comes back. The reply is waited for on the app's acpmux instead (`acpmux wait`, the app's own binary).
+    marker = len(((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])
     pane("send_prompt", pane=pane_id, text="ticking:20:150")
     rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": True, "origin": "script"})
-    if not wait_for(lambda: at_rest(chat()) and "tick19" in str((chat().get("lastAssistant") or {}).get("text", "")),
-                    120, every=1):
-        note("- read-on-phone: the second reply did not finish in 120 s -> FAIL")
+    done, why = acpmux_wait_reply(mac_app, where, session, "tick19")
+    if not done:
+        note(f"- read-on-phone: the second reply did not finish in 120 s ({redact(why)[:400]}) -> FAIL")
         return False
     # The phone opens the chat (as a tapped link does) and reads it at its newest row.
     subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
@@ -1966,7 +1975,6 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
          f"seen sent: {seen[1].group(0) if seen else 'none in 20 s'}; {phone}")
     subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
     # The Mac comes back to the chat.
-    marker = len(((pane("acp_log", limit=400) or {}).get("result") or {}).get("entries") or [])
     rpc("action.run", {"action": "tab.focus", "origin": "script", "focus": True, "target": f"tab:{tab.get('id')}",
                        "args": {}}, timeout=60)
     def log_after():
@@ -3323,19 +3331,45 @@ def app_acpmux_root(environ=None):
     return os.path.join(home, ".acpmux")
 
 
-def acpmux_daemon_logs(root=None):
-    """Every acpmux `daemon.log` below the rig Mac's acpmux root (app_acpmux_root: the shared home's, and each
-    build home's below `builds/`), newest first."""
+def acpmux_wait_reply(mac_app, where, session, text, timeout=120):
+    """(done, why): `session`'s transcript holds `text` and its turn ended, on the app's own acpmux (`where`:
+    `agent.acpmux`'s socket and home), through the app's bundled `acpmux wait`. It needs no pane on screen."""
+    binary = os.path.join(mac_app or "", "Contents", "Resources", "bin", "acpmux")
+    if not (mac_app and os.access(binary, os.X_OK)):
+        return False, f"no acpmux in the app ({binary})"
+    if not (session and where.get("socket_path") and where.get("home")):
+        return False, f"no session or app acpmux (session {session!r}, agent.acpmux {json.dumps(where)[:200]})"
+    env = dict(os.environ, ACPMUX_SOCKET=where["socket_path"], ACPMUX_HOME=where["home"])
+    started = time.monotonic()
+    for args in (["--match", text], ["--until", "ready"]):
+        left = max(5, int(timeout - (time.monotonic() - started)))
+        try:
+            r = subprocess.run([binary, "wait", session, "--timeout", str(left), *args], env=env,
+                               capture_output=True, text=True, timeout=left + 15)
+        except subprocess.TimeoutExpired:
+            return False, f"acpmux wait {' '.join(args)}: no answer in {left + 15} s"
+        if r.returncode != 0:
+            return False, f"acpmux wait {' '.join(args)}: exit {r.returncode}: {(r.stdout + r.stderr).strip()[-300:]}"
+    return True, ""
+
+
+def acpmux_daemon_logs(root=None, bundle=None, home=None):
+    """The rig Mac's acpmux `daemon.log`s, newest first: the shared home's (app_acpmux_root), and the build home's of
+    this run's app (`builds/<bundle id>*`, or the exact `home`). Never another build's: a HOME shared by slots or runs
+    holds theirs too."""
     root = app_acpmux_root() if root is None else root
-    found = glob.glob(os.path.join(root, "daemon.log")) + glob.glob(os.path.join(root, "**", "daemon.log"),
-                                                                     recursive=True)
+    found = glob.glob(os.path.join(root, "daemon.log"))
+    if home:
+        found += glob.glob(os.path.join(home, "daemon.log"))
+    if bundle:
+        found += glob.glob(os.path.join(glob.escape(os.path.join(root, "builds", bundle)) + "*", "daemon.log"))
     return sorted(set(found), key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
 
 
-def acpmux_daemon_tail(lines=12, root=None):
-    """The last lines of the newest acpmux daemon log, redacted, for a leg's note (a chat that never connected
-    names why in SUMMARY.md, not only in the evidence)."""
-    for path in acpmux_daemon_logs(root):
+def acpmux_daemon_tail(lines=12, root=None, home=None):
+    """The last lines of the app's acpmux daemon log (`home`'s, else the shared home's), redacted, for a leg's
+    note (a chat that never connected names why in SUMMARY.md, not only in the evidence)."""
+    for path in acpmux_daemon_logs(root, home=home):
         try:
             with open(path, errors="replace") as f:
                 tail = [redact(l.rstrip("\n")) for l in f.readlines()[-lines:]]
@@ -3345,14 +3379,14 @@ def acpmux_daemon_tail(lines=12, root=None):
     return "no acpmux daemon.log"
 
 
-def collect_acpmux(out, tag, since, note, root=None, keep=600):
+def collect_acpmux(out, tag, since, note, root=None, keep=600, bundle=None):
     """The rig Mac's agent service evidence: each acpmux daemon log's last `keep` lines (acpmux-daemon*.log) and the
     tagged app's own agent-pane lines from the unified log (mac-acpmux-oslog.log: each daemon start, exit and the
     start cap). Step a49d3275's chat said "cmux couldn't start its agent service: it stopped too often" and its
     evidence held neither, so why the daemon stopped was unknown."""
     root = app_acpmux_root() if root is None else root
     kept = []
-    for i, path in enumerate(acpmux_daemon_logs(root)):
+    for i, path in enumerate(acpmux_daemon_logs(root, bundle=bundle)):
         try:
             with open(path, errors="replace") as f:
                 tail = f.readlines()[-keep:]
