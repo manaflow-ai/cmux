@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, writeSync, rmSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
 import type {
@@ -1176,7 +1177,13 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
   const base = join(api.home, ".cloud-ts", "projection", id);
   const [lower, upper, work, cache] = ["lower", "upper", "work", "cache"].map((d) => join(base, d)) as [string, string, string, string];
   const dest = join(api.chatsDir, "folders", safe(b.sessionId), safe(b.projection.name));
-  for (const d of [lower, upper, work, cache, dest]) mkdirSync(d, { recursive: true });
+  // Shown again by an agent that started anew: what the one before left mounted has no file server behind it
+  // (every call on it waits, then fails), so it is let go of BEFORE touching dest/lower. What the agent wrote (`upper`) is kept.
+  if (o.again) {
+    await root(["umount", "-l", dest]);
+    await root(["umount", "-l", lower]);
+  }
+  for (const d of [lower, upper, work, cache, dest]) await mkdir(d, { recursive: true });
   const transport = projectionTransport(await kernelFilesystems());
   // Said before anything is mounted or asked of the person's computer: the copy takes a folder up to its caps, and nothing here takes this one.
   if (!transport)
@@ -1184,12 +1191,6 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
       `this machine cannot show a folder from the person's computer as it is read (its kernel mounts neither 9p nor NFSv4), and ${b.projection.name} is over what is copied to a machine (${FOLDER_MAX_BYTES / (1024 * 1024)} MB, ${FOLDER_MAX_FILES} files). Start the chat in a smaller folder, or on a repository cloned on the machine.`,
     );
   const me = userInfo();
-  // Shown again by an agent that started anew: what the one before left mounted has no file server behind it
-  // (every call on it waits, then fails), so it is let go of first. What the agent wrote (`upper`) is kept.
-  if (o.again) {
-    await root(["umount", "-l", dest]);
-    await root(["umount", "-l", lower]);
-  }
   const tree = new ProjectedTree(b.projection, fetcher, cache);
   const sock = join(base, "9p.sock");
   const ids = { uid: me.uid, gid: me.gid };
@@ -1347,6 +1348,24 @@ export async function unprojectAll() {
     stops.delete(id);
     mounted.delete(id);
   }
+}
+
+/** Loopback TCP ports of this process's NFSv4 projection servers (excluded from user dev-server ports). */
+export function projectionPorts(): number[] {
+  const ports: number[] = [];
+  for (const m of mounted.values()) {
+    const port = (m.server as { port?: number }).port;
+    if (typeof port === "number" && port > 0) ports.push(port);
+  }
+  return ports;
+}
+
+/** Whether `path` lies at or under any currently mounted projected folder (served by this process's own thread). */
+export function isProjectedPath(path: string): boolean {
+  for (const m of mounted.values()) {
+    if (path === m.dest || path.startsWith(`${m.dest}/`)) return true;
+  }
+  return false;
 }
 
 /** What the projections did so far (for the machine's log and tests). */

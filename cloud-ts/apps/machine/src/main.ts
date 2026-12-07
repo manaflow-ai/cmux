@@ -19,7 +19,11 @@ import { type Identity, ownsIdentity, watchBootFile, watchPausingMark, watchResu
 import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
+import { sshdPort } from "./ext/net.ts";
+import { projectionPorts } from "./ext/projection.ts";
+import { viewedTermPids } from "./ext/term.ts";
 import { termCwd } from "./term-cwd.ts";
+import { probeMachineWorkload } from "./workload.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -318,6 +322,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           warm: warmCounts(),
           harnesses: harnesses(),
           bootMs: Math.round(Date.now() - bootT0),
+          workload: true,
         } satisfies FromMachine),
       );
       connecting = false;
@@ -594,7 +599,10 @@ async function handle(m: ToMachine) {
     case "term.close":
     {
       const o = termOpening.get(m.termId);
-      if (o) o.closed = true;
+      if (o) {
+        o.closed = true;
+        o.input.length = 0;
+      }
       // The hangup a closed terminal sends: an interactive shell ignores SIGTERM, and stayed on the machine for good.
       const t = terms.get(m.termId);
       if (!t || t.closing) return;
@@ -612,6 +620,22 @@ async function handle(m: ToMachine) {
         if (m.id) api.reply(m, { error: (err as Error).message });
       }
       return;
+    }
+    case "workload": {
+      const ownPorts = new Set<number>(projectionPorts());
+      if (modelProxy?.port) ownPorts.add(modelProxy.port);
+      const directPort = modelDirect.port();
+      if (directPort) ownPorts.add(directPort);
+      const ssh = sshdPort();
+      if (ssh) ownPorts.add(ssh);
+      const viewedShellPids = [...viewedTermPids(), ...[...terms.values()].filter((t) => !t.closing && t.proc.pid > 0).map((t) => t.proc.pid)];
+      const result = await probeMachineWorkload({
+        ownPid: process.pid,
+        ownPorts,
+        viewedShellPids,
+        localHome: process.env.CLOUD_TS_LOCAL ? home : undefined,
+      });
+      return send({ op: "workload.result", reqId: m.reqId, ...result });
     }
     case "exec": {
       // env: the live process.env, so what a machine extension set there (e.g. git wiring) reaches exec too.

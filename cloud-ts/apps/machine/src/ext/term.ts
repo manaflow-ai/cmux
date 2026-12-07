@@ -89,7 +89,17 @@ type Term = {
 
 const terms = new Map<string, Term>();
 const byChan = new Map<number, Term>();
+const attaching = new Map<number, { cancelled: boolean }>();
 let heal: Timer | null = null;
+
+/** Shell PIDs of live terminals that currently have an attached viewer (for idle workload checks). */
+export function viewedTermPids(): number[] {
+  const pids: number[] = [];
+  for (const t of terms.values()) {
+    if (!t.exited && t.viewers.size > 0 && t.proc.pid > 0) pids.push(t.proc.pid);
+  }
+  return pids;
+}
 
 function info(t: Term): TermInfo {
   return {
@@ -290,24 +300,31 @@ function resize(t: Term, cols: number, rows: number) {
 }
 
 async function attach(b: TermAttach, api: MachineApi): Promise<TermAttached> {
-  let t = terms.get(b.termId);
-  if (!t && b.create) t = await open({ ...(typeof b.create === "object" ? b.create : {}), termId: b.termId, cols: b.cols, rows: b.rows }, api);
-  if (!t) throw new Error(`no terminal ${b.termId}`);
-  const sized = b.cols !== undefined && b.rows !== undefined && (b.cols !== t.cols || b.rows !== t.rows);
-  if (b.cols !== undefined && b.rows !== undefined) resize(t, b.cols, b.rows);
-  const resume = b.since !== undefined && b.since >= t.ring.start && b.since <= t.ring.head;
-  const start = resume ? b.since! : replayStart(t);
-  const old = byChan.get(b.chan);
-  if (old && old !== t) old.viewers.delete(b.chan);
-  t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), resendMs: RESEND_MS, closed: false });
-  byChan.set(b.chan, t);
-  // A full-screen program repaints on a size change; nudge it when this viewer starts from a replay.
-  if (!resume && t.alt && !sized && !t.exited && t.rows > 1) {
-    const { cols, rows } = t;
-    t.proc.terminal?.resize(cols, rows - 1);
-    setTimeout(() => !t!.exited && t!.cols === cols && t!.rows === rows && t!.proc.terminal?.resize(cols, rows), 30);
+  const pending = { cancelled: false };
+  attaching.set(b.chan, pending);
+  try {
+    let t = terms.get(b.termId);
+    if (!t && b.create) t = await open({ ...(typeof b.create === "object" ? b.create : {}), termId: b.termId, cols: b.cols, rows: b.rows }, api);
+    if (!t) throw new Error(`no terminal ${b.termId}`);
+    if (pending.cancelled) return { info: info(t), start: t.ring.head, reset: false };
+    const sized = b.cols !== undefined && b.rows !== undefined && (b.cols !== t.cols || b.rows !== t.rows);
+    if (b.cols !== undefined && b.rows !== undefined) resize(t, b.cols, b.rows);
+    const resume = b.since !== undefined && b.since >= t.ring.start && b.since <= t.ring.head;
+    const start = resume ? b.since! : replayStart(t);
+    const old = byChan.get(b.chan);
+    if (old && old !== t) old.viewers.delete(b.chan);
+    t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), resendMs: RESEND_MS, closed: false });
+    byChan.set(b.chan, t);
+    // A full-screen program repaints on a size change; nudge it when this viewer starts from a replay.
+    if (!resume && t.alt && !sized && !t.exited && t.rows > 1) {
+      const { cols, rows } = t;
+      t.proc.terminal?.resize(cols, rows - 1);
+      setTimeout(() => !t!.exited && t!.cols === cols && t!.rows === rows && t!.proc.terminal?.resize(cols, rows), 30);
+    }
+    return { info: info(t), start, reset: !resume };
+  } finally {
+    if (attaching.get(b.chan) === pending) attaching.delete(b.chan);
   }
-  return { info: info(t), start, reset: !resume };
 }
 
 export const termExt: MachineExt = {
@@ -326,11 +343,14 @@ export const termExt: MachineExt = {
         const r = await attach(b, api);
         api.reply(msg, r);
         // After the answer, so the viewer knows where the bytes start before they arrive.
-        return pump(byChan.get(b.chan)!, api);
+        const attached = byChan.get(b.chan);
+        return attached ? pump(attached, api) : undefined;
       }
       case "close": {
         // The viewer's channel closed (detach). The terminal keeps running.
         const { chan } = msg.body as { chan: number };
+        const pending = attaching.get(chan);
+        if (pending) pending.cancelled = true;
         byChan.get(chan)?.viewers.delete(chan);
         byChan.delete(chan);
         return;

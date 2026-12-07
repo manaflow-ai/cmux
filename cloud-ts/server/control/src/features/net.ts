@@ -167,4 +167,5 @@ export const netFeature: Feature = {
     if (msg.ns === NET_NS) hubOf(ctx).onMachineExt(machineId, msg);
   },
   onClientClose: (client, ctx) => hubOf(ctx).onClientClose(client),
+  hasActivity: (machineId, ctx) => hubOf(ctx).hasStreams(machineId),
 };

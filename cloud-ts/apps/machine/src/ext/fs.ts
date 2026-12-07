@@ -29,6 +29,7 @@ import {
   type FsWrite,
 } from "@cloud-ts/protocol/ext/index";
 import { MachineStreams } from "../streams.ts";
+import { isProjectedPath } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 const streams = new MachineStreams(FS_NS);
@@ -235,8 +236,11 @@ async function watchPath(api: MachineApi, msg: Ext) {
     end.write(enc.encode(`${JSON.stringify(out)}\n`));
   };
   // fs.watch has no promise form: it is set up right after the stat above, while the kernel still holds what that
-  // stat looked up, so it asks the mount's server nothing on this thread.
-  w = watch(path, { recursive: !!b.recursive && isDir }, (ev, name) => {
+  // stat looked up, so it asks the mount's server nothing on this thread. On Linux, `recursive: true` walks
+  // subdirectories synchronously to attach inotify watches, which would self-deadlock on a projected folder served
+  // by this thread (cmux#76271), so keep projected watches non-recursive there.
+  const recursive = !!b.recursive && isDir && !(process.platform === "linux" && isProjectedPath(path));
+  w = watch(path, { recursive }, (ev, name) => {
     const p = isDir && name ? join(path, name.toString()) : path;
     if (basename(p).includes(".cloud-ts-") && p.endsWith(".part")) return; // our own upload temp files
     pending.set(p, pending.get(p) === "rename" ? "rename" : ev);
