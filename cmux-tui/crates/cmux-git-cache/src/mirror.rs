@@ -450,6 +450,12 @@ const FILL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FILL_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long a filled mirror's incremental fetch may hold a clone before it goes upstream.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How long a clone's own sync fetch (from a peer, or a filled mirror's upstream increment) may run before
+/// the clone goes upstream instead. The caller sees no byte while it runs, and fleet git ends a transfer
+/// after 60 s under 1 B/s (`http.lowSpeedTime`), so this stays well under that. On a heavily loaded
+/// Mac, clones through the cache took 80-150 s and died `curl 28` with the 5 min bound, while the same
+/// clone direct took 10 s.
+const CLONE_SYNC_LIMIT: Duration = Duration::from_secs(20);
 /// How long a clone waits for another clone's pack to be kept before going upstream itself.
 pub const KEEP_WAIT: Duration = Duration::from_secs(10 * 60);
 /// Where a kept pack's wants are named, so the next fill negotiates from them (deleted once a
@@ -680,8 +686,8 @@ impl Mirrors {
             return true;
         }
         let lock = self.lock(dir);
-        // A background fill holds the lock for long; a clone does not wait on it.
-        let Ok(_held) = tokio::time::timeout(SYNC_TIMEOUT, lock.lock()).await else {
+        // A background fill holds the lock for long; a clone does not wait on it (it goes upstream).
+        let Ok(_held) = lock.try_lock() else {
             return false;
         };
         if Self::has_all(dir, wants).await {
@@ -691,14 +697,14 @@ impl Mirrors {
             return false;
         }
         for peer in peer_urls {
-            if Self::fetch(git(), dir, peer, authorization, "fetch peer", SYNC_TIMEOUT).await
+            if Self::fetch(git(), dir, peer, authorization, "fetch peer", CLONE_SYNC_LIMIT).await
                 && Self::has_all(dir, wants).await
             {
                 return true;
             }
         }
         Self::filled(dir)
-            && Self::fetch(git(), dir, upstream_url, authorization, "fetch upstream", SYNC_TIMEOUT)
+            && Self::fetch(git(), dir, upstream_url, authorization, "fetch upstream", CLONE_SYNC_LIMIT)
                 .await
             && Self::has_all(dir, wants).await
     }

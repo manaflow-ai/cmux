@@ -43,9 +43,11 @@ struct LongPressMenusPage: View {
                 }
             }
             Section {
-                Button("Show All Items") {
+                Button {
                     CmuxMobileMenuCustomization.reset()
                     hidden = []
+                } label: {
+                    SettingsLabel("Show All Items", symbol: "arrow.counterclockwise")
                 }
                 .disabled(hidden.isEmpty)
                 .accessibilityIdentifier("settings.menus.reset")
@@ -60,6 +62,28 @@ struct LongPressMenusPage: View {
 /// Help → Copy Logs (the Mac's Copy Logs): this app's own log from this launch, with its version,
 /// on the clipboard for a bug report. Read off the main thread; private values stay redacted.
 enum PhoneLogs {
+    /// The most one line may take: a long message is cut here, with an ellipsis.
+    nonisolated static let maxLineCharacters = 1_000
+    /// The most the whole report may take on the clipboard (UTF-8 bytes), header included. The oldest lines go first.
+    nonisolated static let maxReportBytes = 256 * 1024
+
+    nonisolated static func clip(_ line: String) -> String {
+        line.count > maxLineCharacters ? String(line.prefix(maxLineCharacters)) + "…" : line
+    }
+
+    /// `lines` joined, at most `maxBytes` long: the first `keeping` lines stay (the version header), then the newest of the rest.
+    nonisolated static func capped(_ lines: [String], keeping header: Int = 3, maxBytes: Int = maxReportBytes) -> String {
+        let text = lines.joined(separator: "\n")
+        guard text.utf8.count > maxBytes else { return text }
+        let head = lines.prefix(header).joined(separator: "\n")
+        let note = "\n[older lines left out to keep this report small]\n"
+        let budget = max(0, maxBytes - head.utf8.count - note.utf8.count)
+        var tail = String(decoding: lines.dropFirst(header).joined(separator: "\n").utf8.suffix(budget), as: UTF8.self)
+        // The cut may land mid-line (or mid-character): start at the next whole line.
+        if let nl = tail.firstIndex(of: "\n") { tail = String(tail[tail.index(after: nl)...]) }
+        return head + note + tail
+    }
+
     /// The last hour of `dev.cmux.mobile` entries of this process, newest last, at most `limit`.
     nonisolated static func report(limit: Int = 800) -> String {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -77,7 +101,7 @@ enum PhoneLogs {
             let stamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
             for case let entry as OSLogEntryLog in try store.getEntries(at: store.position(date: since))
             where entry.subsystem == "dev.cmux.mobile" && entry.date >= since {
-                kept.append("\(entry.date.formatted(stamp)) [\(entry.category)] \(entry.composedMessage)")
+                kept.append(clip("\(entry.date.formatted(stamp)) [\(entry.category)] \(entry.composedMessage)"))
             }
             kept = Array(kept.suffix(limit))
             lines += kept.isEmpty ? [String(localized: "No log entries in the last hour.")] : kept
@@ -86,8 +110,8 @@ enum PhoneLogs {
         }
         lines += ["", "Connectivity journal (\(ConnectivityTelemetry.shared.audience.rawValue)):"]
         let journal = ConnectivityJournal.applicationSupport().contents().split(separator: "\n").suffix(limit)
-        lines += journal.isEmpty ? ["(empty)"] : journal.map(String.init)
-        return lines.joined(separator: "\n")
+        lines += journal.isEmpty ? ["(empty)"] : journal.map { clip(String($0)) }
+        return capped(lines)
     }
 }
 

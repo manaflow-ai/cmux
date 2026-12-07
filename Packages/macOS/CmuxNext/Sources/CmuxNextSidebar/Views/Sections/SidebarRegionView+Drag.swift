@@ -67,7 +67,9 @@ extension SidebarRegionView {
 
     func beginDrag(_ subject: SidebarRegionDragSubject, at point: NSPoint) {
         guard reorder == nil, let content, let frame = frame(of: subject) else { return }
-        let card = snapshot(frame)
+        // The glass card is the only shape: the item under the pointer is pictured with no pointer fill.
+        let pressed = subject.itemID.flatMap { itemViews[$0] }
+        let card = pressed.map { item in item.atRest { snapshot(frame) } } ?? snapshot(frame)
         let hidden = views(of: subject)
         for view in hidden { view.alphaValue = 0 }
         let host = liftHost ?? self
@@ -222,8 +224,8 @@ extension SidebarRegionView {
 
     private func frame(of subject: SidebarRegionDragSubject) -> CGRect? {
         switch subject {
-        // Within the band: a row's frame runs past its edge by the row trim (`rowEdgeGap`), its pill does not.
-        case let .item(id): layoutResult.rows.first { SidebarRegionReorder.item(of: $0)?.0 == id }?.frame.clippedX(to: bounds)
+        // An item's card is its fill (`SidebarRegionRow.fillFrame`), as a workspace row's is; within the band's edges.
+        case let .item(id): layoutResult.rows.first { SidebarRegionReorder.item(of: $0)?.0 == id }?.fillFrame.clippedX(to: bounds)
         case let .section(id): SidebarRegionReorder.frame(of: id, in: layoutResult)?.clippedX(to: bounds)
         }
     }

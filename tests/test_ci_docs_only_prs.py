@@ -69,10 +69,6 @@ ALLOWED: dict[str, str] = {
     "docs-only-fallback.yml": "covers what the docs-only block can get wrong (GitHub reads only the first 300 changed "
                               "files; label events are filtered too); its gate skips with no runner for a pull request "
                               "of 300 files or fewer and no full-ci/dev-build label",
-    "cloud-resume-matrix.yml": "runs only on a pull request whose body or label carries its marker; otherwise its "
-                               "plan job's `if:` skips with no runner",
-    "cloud-wake-echo.yml": "runs only on a pull request whose body carries `wake-echo: run`; otherwise its one job's "
-                           "`if:` skips with no runner",
     "ios-e2e.yml": "already routes a prose-only diff past its Mac job (route + status only), and its status is on "
                    "the way to being required (docs/ci/ios-e2e.md): a filter would then block docs pull requests",
 }
@@ -365,7 +361,7 @@ def pull_request_event(action: str, base: str = "feat-cmux-next", label: str | N
     return event
 
 
-def gate_runs(event: dict) -> bool:
+def gate_runs(event: dict, controller_gate: str = "") -> bool:
     """Evaluates the fallback gate's `if` for a pull_request event (its operators only)."""
     text = docs.gate_condition().strip()[3:-2]
     text = re.sub(r"fromJSON\('([^']*)'\)", lambda m: repr(__import__("json").loads(m.group(1))), text)
@@ -376,6 +372,7 @@ def gate_runs(event: dict) -> bool:
         "github.event_name": repr("pull_request"),
         "github.event.action": repr(event["action"]),
         "github.event.label.name": repr((event.get("label") or {}).get("name")),
+        "vars.CI_CONTROLLER_DOCS_FALLBACK_GATE": repr(controller_gate),
     }
     for name, value in values.items():
         text = text.replace(name, value)

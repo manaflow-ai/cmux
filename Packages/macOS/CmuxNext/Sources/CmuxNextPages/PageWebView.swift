@@ -60,7 +60,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// Chromium page shows the document.
     let scriptTarget: PageScriptTarget
     /// The engine the page shows in and, for WebKit, why (``PageEnginePolicy``).
-    public internal(set) var engineDecision: PageEngineDecision
+    public internal(set) var engineDecision: PageEngineDecision { didSet { if oldValue.engine != engineDecision.engine { superview?.needsLayout = true } } }
     /// The Chromium page while one shows the document (PageWebView+Chromium.swift). Its host places the page by its engine: it lays out again.
     var chromiumSession: PageChromiumSession? { didSet { if (oldValue == nil) != (chromiumSession == nil) { superview?.needsLayout = true } } }
     /// App health's feed for this page, from the page host it was made with (``PageChromiumHosting/healthFeed``).
@@ -80,9 +80,10 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The Chromium host this page started in: told when its Chromium page attached
     /// (``PageChromiumHosting/focusViewChanged(_:)``).
     weak var chromiumFocusHost: (any PageChromiumHosting)?
-    /// The Chromium execution context behind the isolated question-key channel was destroyed.
-    /// Owners clear their cached binding and refresh it against the new document context.
-    public var onQuestionKeyChannelInvalidated: (@MainActor () -> Void)?
+    /// The isolated question-key channel changed: its Chromium execution context was destroyed, or
+    /// the channel became ready at the end of the page's Chromium setup. Owners bind again against
+    /// the current channel and document context.
+    public var onQuestionKeyChannelChanged: (@MainActor () -> Void)?
     /// The file of the last drag from outside that entered the Chromium page and that ``fileDrop``
     /// takes, with when it entered; the page's drop opens it once.
     var chromiumDragFile: (url: URL, at: Date)?

@@ -97,6 +97,7 @@ public final class FindPillView: NSView {
     private(set) var showsNoMatches = false
     /// The pill is shown or fading in (it stays unhidden while fading out).
     public private(set) var isPresented = false
+    private var fadeGeneration = 0
 
     /// - Parameters:
     ///   - labels: The localized placeholder and button labels; a nil ``FindPillLabels/matchCase``
@@ -298,13 +299,15 @@ public final class FindPillView: NSView {
     public func setPresented(_ presented: Bool) {
         guard presented != isPresented else { return }
         isPresented = presented
+        fadeGeneration &+= 1
+        let gen = fadeGeneration
         if presented {
             isHidden = false
             Motion.overlays.animate(.fadeIn, in: self) { animator().alphaValue = 1 }
         } else {
             Motion.overlays.animate(.fadeOut, in: self, { animator().alphaValue = 0 }, completion: { [weak self] in
-                // Reopened while fading out: stay visible.
-                guard let self, !self.isPresented else { return }
+                // Reopened (or closed again) while fading out: leave the newer fade alone.
+                guard let self, self.fadeGeneration == gen, !self.isPresented else { return }
                 self.isHidden = true
             })
         }

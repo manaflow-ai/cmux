@@ -98,8 +98,11 @@ enum MacTurnFold {
             let durationMs = segments.count == 1
                 ? workedMs(turn)
                 : (segment.until ?? turn.endedAt).map { max(0, $0.timeIntervalSince(segment.at) * 1000) }
-            // No time and nothing counted would read "0 tool calls": no line, rows in place.
-            let unlabeled = durationMs == nil && callsIn(work) == 0
+            // No time and nothing counted would read "0 tool calls": no line, rows in place. Nor
+            // for work that is only compacting (a /compact): its note stays where its live line
+            // stood, never shut inside a "Worked for 1s" (turns.ts `compactOnly`).
+            let compactOnly = said == nil && !work.isEmpty && work.allSatisfy(isCompaction) && !(final && stopped)
+            let unlabeled = (durationMs == nil && callsIn(work) == 0) || compactOnly
             // A person-sent turn that only replied keeps its line, which holds nothing closed.
             let holdsHeader = !foldsPrompt && first && segments.count == 1 && turn.incoming == nil
                 && turn.status == .completed && hasMessage && steerDialogue.isEmpty && work.allSatisfy(isDialogue)
@@ -137,6 +140,10 @@ enum MacTurnFold {
 
     /// The fold label: "Worked for 1m 16s", "Failed after 40s", "You stopped after 40s"; with no
     /// time, the calls it counted ("3 tool calls"), else nothing.
+    static func isCompaction(_ row: TurnRow) -> Bool {
+        if case .notice(let notice) = row, case .compaction = notice.kind { true } else { false }
+    }
+
     static func label(_ status: AgentTurn.Status, _ ms: Double?, calls: Int) -> String {
         guard let ms else { return calls == 0 ? "" : (calls == 1 ? "1 tool call" : "\(calls) tool calls") }
         let time = formatDuration(ms)
@@ -287,6 +294,9 @@ enum MacTurnFold {
         switch row {
         case .subagents, .question: true
         case .permission(let record): record.resolution == nil
+        // A move to the fallback harness, a policy the harness cannot keep, a host's line; a
+        // compaction is the turn's work and folds with it (turns.ts `staysOut`).
+        case .notice(let notice): notice.staysOutOfFold
         default: false
         }
     }
