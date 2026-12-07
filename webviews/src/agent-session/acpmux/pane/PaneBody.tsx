@@ -45,6 +45,7 @@ import { StyleSwitch } from "../newtab/StyleSwitch";
 import { screenTemplate, shownTemplate, pageStyle, pickNewTabStyle } from "../newtab/templates";
 import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
+import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
 import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
@@ -205,6 +206,8 @@ export type PaneBodyDeps = NewTabShown &
     statusIsland: IslandState | undefined;
     needsYou: ReturnType<typeof useNeedsYou>;
     freshView: boolean;
+    /// A prompt sent while its GitHub repository gets ready here (cmux#76281): the chat shows it with that step.
+    heldGitHubDraft: HeldCloneDraft | undefined;
     emptyChatComposerPosition: EmptyChatComposerPosition;
     reviewing: boolean;
     inspectorOpen: boolean;
@@ -246,6 +249,8 @@ export type PaneBodyDeps = NewTabShown &
     cloudHintShown: boolean;
     cloudHint: CloudChatHintState;
     newTabRunMode: RunModeRows | undefined;
+    /// The project the New Tab page shows (its Cloud options are remembered per project).
+    onNewTabProject: (project: string | undefined) => void;
     cloudWaitsForCheck: boolean;
     cloudHeld: "checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined;
     setCloudHeld: React.Dispatch<
@@ -547,6 +552,7 @@ export function drawPaneBody({
   needsYou,
   showNewTab,
   freshView,
+  heldGitHubDraft,
   emptyChatComposerPosition,
   reviewing,
   inspectorOpen,
@@ -582,6 +588,7 @@ export function drawPaneBody({
   cloudHintShown,
   cloudHint,
   newTabRunMode,
+  onNewTabProject,
   cloudStart,
   cloudWaitsForCheck,
   cloudHeld,
@@ -884,7 +891,9 @@ export function drawPaneBody({
           // Settings' `agentPane.emptyChatComposerPosition`: "center" sits a new chat's composer in the
           // middle of the pane (styles.css); absent, it docks at the bottom as always.
           data-empty-chat-composer={
-            freshView && !showNewTab && emptyChatComposerPosition === "center" ? "center" : undefined
+            freshView && !showNewTab && !heldGitHubDraft && emptyChatComposerPosition === "center"
+              ? "center"
+              : undefined
           }
           // The transcript runs the pane's height under the bottom stack (bottomStack.css) while the
           // stage shows it; a new chat's hero, a handoff review, the diff and the inspector keep it in flow.
@@ -970,12 +979,12 @@ export function drawPaneBody({
                       readChatCommands={readSessionCommands}
                       key={newTabGeneration}
                       environments
-                      {...(newTab.isSplit === true ? { isSplit: true } : {})}
                       onLeaveDraft={leaveNewTabDraft}
                       takeDraft={takeNewTabDraft}
                       initialNewProject={initialNewProject}
                       {...(cloudPickPending ? { cloudPick: takeCloudPick } : {})}
                       {...(cloudHintShown ? { cloudHint: { onClose: cloudHint.close } } : {})}
+                      onProjectShown={onNewTabProject}
                       {...(newTabRunMode
                         ? {
                             runMode: newTabRunMode,
@@ -1702,6 +1711,8 @@ export function drawPaneBody({
                   />
                 ) : freshView && pastTurns && (!pastWaitsForTrust || trustAsk.ask) ? (
                   <PastChat turns={pastTurns} {...(githubRepository ? { githubRepository } : {})} />
+                ) : heldGitHubDraft && freshView && !snapshot.sessionId ? (
+                  <LocalCloneStart draft={heldGitHubDraft} />
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}

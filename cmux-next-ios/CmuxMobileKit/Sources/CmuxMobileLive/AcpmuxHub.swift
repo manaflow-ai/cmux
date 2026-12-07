@@ -734,6 +734,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static let replayEventLimit = 4_096
     /// The most records one history read returns.
     static let pageSize = 400
+    /// Where a page record starts in the log: its own seq, or for a streamed reply's chunks that
+    /// acpmux joined into one record (`joinChunks`, cmux-tui acpmux `hub/chunk_join.rs`) the seq
+    /// of the first of them. The page before a record ends before this. The open and the older
+    /// pages ask for joined chunks: as logged, a few words a record, the open's page of a chat
+    /// whose newest turn was short after one long answer held that short turn alone (Aziz,
+    /// 2026-12-06). An older Mac ignores the ask and sends each chunk, as before.
+    static func firstSeq(_ record: JSONValue) -> Double? {
+        record["msg"]?["_joinedFrom"]?.numberValue ?? record["seq"]?.numberValue
+    }
     /// The open's byte cap, as the Mac's agent pane opens: a long chat draws its newest records
     /// after one small read. It used to read 2000 records in five round trips first (1.3-4.3 MB
     /// on the Mac's long chats), and a page that timed out threw the whole read away.
@@ -2082,6 +2091,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             if read.firstAttach {
                 params["maxBytes"] = .number(Double(openBytes))
                 params["toolOutputMaxBytes"] = .number(Double(toolOutputMaxBytes))
+                params["joinChunks"] = .bool(true)
             } else {
                 params["afterSeq"] = .number(Double(read.after))
                 if read.allowGap, !read.fromKept {
@@ -2624,6 +2634,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     "sessionId": .string(sessionID), "beforeSeq": .number(Double(cursor)),
                     "limit": .number(Double(pageSize)), "maxBytes": .number(Double(olderBytes)),
                     "toolOutputMaxBytes": .number(Double(toolOutputMaxBytes)), "kinds": kinds(hub),
+                    "joinChunks": .bool(true),
                 ]), timeout: pageTimeout)
                 var events = reply["events"]?.arrayValue ?? []
                 let hasMore = reply["hasMore"] == .bool(true)
@@ -2631,7 +2642,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 // non-advancing page is a failed read, never the start of history:
                 // dropping earlierBefore here permanently hides older turns.
                 if hasMore {
-                    guard let oldest = events.first?["seq"]?.numberValue,
+                    guard let oldest = events.first.flatMap(firstSeq),
                           oldest.isFinite, oldest >= 0, oldest < Double(cursor) else {
                         page.failed = true
                         break
@@ -2642,13 +2653,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 if let prompt {
                     // The page starts at its oldest prompt; what is before it is the turn above.
                     page.carry = Array(events[..<prompt])
-                    page.nextBefore = (events.first?["seq"]?.numberValue).map { Int($0) }
+                    page.nextBefore = events.first.flatMap(firstSeq).map { Int($0) }
                     events = Array(events[prompt...])
                 }
                 page.records += events.count
                 let shown = events
                 reads.append(Task.detached(priority: .userInitiated) { shown.flatMap(mapper.map) })
-                guard more, prompt == nil, let oldest = events.first?["seq"]?.numberValue else { break }
+                guard more, prompt == nil, let oldest = events.first.flatMap(firstSeq) else { break }
                 cursor = Int(oldest)
             }
         } catch {

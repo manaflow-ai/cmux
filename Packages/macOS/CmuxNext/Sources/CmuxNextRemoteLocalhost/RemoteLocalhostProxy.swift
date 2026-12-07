@@ -20,7 +20,9 @@ import os
 ///
 /// Loopback destinations open a tunnel to the route's machine. Every other
 /// destination connects directly from this Mac, and a connection whose peer
-/// is this Mac's loopback is refused (DNS rebinding toward this Mac).
+/// is this Mac's loopback is refused (DNS rebinding toward this Mac). A Cloud
+/// browser's route can send every host to the machine or every host, its
+/// localhost too, from this Mac (`CloudBrowserEgress`).
 public final class RemoteLocalhostProxy: Sendable {
     /// One machine a browser store routes to.
     public struct Route: Sendable {
@@ -31,17 +33,45 @@ public final class RemoteLocalhostProxy: Sendable {
         /// Whether every target, not only loopback, opens a tunnel to the machine (the Cloud's browser): the
         /// machine resolves the name and connects, and this Mac never does.
         public var tunnelsEveryHost: Bool
+        /// Whether a loopback name the page used outright (`localhost`, `127.x`, `::1`) connects to this Mac's
+        /// loopback instead of the machine's (a Cloud browser switched to this Mac, ``CloudBrowserEgress/local``).
+        /// A public name that resolves to this Mac's loopback is still refused (DNS rebinding).
+        public var loopbackFromThisMac: Bool
+        /// Whether a direct connection may reach this Mac's private networks (LAN, link-local, Tailscale). False for
+        /// a Cloud browser's default route, whose localhost pages are served by the Cloud machine.
+        public var reachesPrivateNetworks: Bool
 
         public init(
             machineName: String,
             opener: any LoopbackTunnelOpening,
             allowsDirectDestinations: Bool = true,
-            tunnelsEveryHost: Bool = false
+            tunnelsEveryHost: Bool = false,
+            loopbackFromThisMac: Bool = false,
+            reachesPrivateNetworks: Bool = true
         ) {
             self.machineName = machineName
             self.opener = opener
             self.allowsDirectDestinations = allowsDirectDestinations
             self.tunnelsEveryHost = tunnelsEveryHost
+            self.loopbackFromThisMac = loopbackFromThisMac
+            self.reachesPrivateNetworks = reachesPrivateNetworks
+        }
+
+        /// Where a proxy target with literal host `host` goes.
+        public enum Destination: Sendable, Equatable {
+            /// A tunnel to the route's machine.
+            case machine
+            /// A connection from this Mac; `loopback`: to this Mac's own loopback, which the page named outright.
+            case thisMac(loopback: Bool)
+            /// Refused (`403`).
+            case refused
+        }
+
+        public func destination(host: String) -> Destination {
+            let loopback = LoopbackHost(host).isLoopback
+            if tunnelsEveryHost || (loopback && !loopbackFromThisMac) { return .machine }
+            guard allowsDirectDestinations else { return .refused }
+            return .thisMac(loopback: loopback)
         }
     }
 
@@ -73,6 +103,9 @@ public final class RemoteLocalhostProxy: Sendable {
         /// Latest externally owned route generation by machine key.
         var routeVersions: [String: RouteVersion] = [:]
         var stats = Stats()
+        /// Open browser connections by the listener port they came in on, so a route change can end them
+        /// (``dropConnections(for:)``).
+        var live: [UInt16: [ObjectIdentifier: NWConnection]] = [:]
         /// Recent outcomes, newest last (`debug.remote-localhost`).
         var events: [String] = []
     }
@@ -271,6 +304,25 @@ public final class RemoteLocalhostProxy: Sendable {
         for listener in listeners { listener.cancel() }
     }
 
+    /// Whether `port` is one of this proxy's own listeners, which a page never reaches through the proxy.
+    func isOwnListener(port: UInt16) -> Bool {
+        state.withLock { state in state.port == port || state.routesByPort[port] != nil }
+    }
+
+    /// Ends every open browser connection of `machine`'s listener: after its route changed
+    /// (``CloudBrowserEgress``), a tunnel or keep-alive connection Chromium opened before must not keep carrying
+    /// requests the old way. Chromium opens new ones, which take the new route. Returns how many ended.
+    @discardableResult
+    public func dropConnections(for machine: String) -> Int {
+        let open: [NWConnection] = state.withLock { state in
+            guard let port = state.machineListeners[machine]?.port else { return [] }
+            return state.live[port].map { Array($0.values) } ?? []
+        }
+        for connection in open { connection.cancel() }
+        if !open.isEmpty { note("dropped \(open.count) connections of \(machine) for a route change") }
+        return open.count
+    }
+
     // MARK: Connections
 
     private func accept(_ connection: NWConnection, localPort: UInt16, machineListener: Bool) {
@@ -278,6 +330,7 @@ public final class RemoteLocalhostProxy: Sendable {
             guard state.stats.open < Self.maxConnections else { return false }
             state.stats.open += 1
             state.stats.accepted += 1
+            state.live[localPort, default: [:]][ObjectIdentifier(connection)] = connection
             return true
         }
         guard admitted else {
@@ -287,8 +340,12 @@ public final class RemoteLocalhostProxy: Sendable {
         ProxyConnection(client: connection, proxy: self, localPort: localPort, machineListener: machineListener).start()
     }
 
-    func connectionEnded() {
-        state.withLock { $0.stats.open -= 1 }
+    func connectionEnded(_ connection: NWConnection, localPort: UInt16) {
+        state.withLock { state in
+            state.stats.open -= 1
+            state.live[localPort]?.removeValue(forKey: ObjectIdentifier(connection))
+            if state.live[localPort]?.isEmpty == true { state.live.removeValue(forKey: localPort) }
+        }
     }
 
     func count(_ keyPath: WritableKeyPath<Stats, Int>) {
