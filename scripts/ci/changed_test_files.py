@@ -81,7 +81,7 @@ def _registry(read) -> dict[str, dict]:
 
 
 def _route(path: str, kind: str, read):
-    """cmux's own routes: the Python registry's lanes, and webviews tests (ci-web.yml runs a changed one itself)."""
+    """Route tests owned by the Python registry, webview CI, and the PR pipeline."""
     if kind == "py" and path.startswith("tests/"):
         entry = _registry(read).get(path)
         lane = (entry or {}).get("lane", "")
@@ -92,6 +92,8 @@ def _route(path: str, kind: str, read):
         return ("run", "")
     if kind == "js" and path.startswith("webviews/"):
         return ("routed", "ci-web.yml react-apps-check: webviews_affected.py runs a changed test file itself")
+    if kind == "go" and path.startswith("daemon/remote/"):
+        return ("routed", "ci/steps.toml: remote-daemon-behavior runs Go daemon tests")
     return None
 
 
