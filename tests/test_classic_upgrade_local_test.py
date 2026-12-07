@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/cmux-next/classic-upgrade-local-test.py."""
+"""Unit tests for scripts/cmux-next/classic-upgrade-local-lab.py."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts" / "cmux-next" / "classic-upgrade-local-test.py"
+SCRIPT = ROOT / "scripts" / "cmux-next" / "classic-upgrade-local-lab.py"
 SPARKLE_NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 
 
