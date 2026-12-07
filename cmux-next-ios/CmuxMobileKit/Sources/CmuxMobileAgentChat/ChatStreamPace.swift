@@ -85,6 +85,9 @@ final class ChatStreamPace {
     /// Unit tests count a reload for each chunk, at once: nothing waits for a layout there.
     private static let gates = NSClassFromString("XCTestCase") == nil
 
+    /// The turn whose answer trails the stream, or nil: the list lays its rows out as streaming.
+    var trailingTurn: String? { tracked.flatMap { $0.shown < $0.received ? $0.turnID : nil } }
+
     private struct Tracked {
         var turnID: String
         var messageID: String
