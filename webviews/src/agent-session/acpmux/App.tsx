@@ -5052,7 +5052,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [cloudPicksDone, setCloudPicksDone] = useState(0);
   /// This new chat's Cloud environment (Environment chip, CLOUD_ENVIRONMENTS_ENABLED): Auto until picked, and Auto again once its Cloud send goes, a chat starts here or another new chat shows.
   const cloudEnvironment = useChatCloudEnvironment(`${snapshot.sessionId ?? ""}:${newTabGeneration}`);
-  const cloudOptions = useChatCloudOptions(`${snapshot.sessionId ?? ""}:${newTabGeneration}`);
+  /// The project the New Tab page shows (its own pick, NewTabScreen `onProjectShown`), for this page only.
+  const [newTabProject, setNewTabProject] = useState<{ page: number; project?: string }>();
+  const onNewTabProject = useCallback(
+    (project: string | undefined) => setNewTabProject({ page: newTabGeneration, ...(project ? { project } : {}) }),
+    [newTabGeneration],
+  );
+  // Per project too: a new chat in a folder or repository starts with the Cloud options last picked for it (the New
+  // Tab page's project while it shows, else the composer's).
+  const cloudOptions = useChatCloudOptions(
+    `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
+    snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
+  );
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
   const applyRunMode = (mode: RunMode) => {
     if (mode === "cloud") cloudHint.used();
@@ -5282,6 +5293,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const startHarness = autoPicked ? cloudModeHarness : snapshot.summary?.harness;
   const cloudLast = useCloudLastPick();
   const modeFor = useNewChatModes();
+  const modeForRef = useRef(modeFor);
+  modeForRef.current = modeFor;
   const rememberedMode = modeFor(startBucket ?? "local", startHarness);
   const rememberedModeApplied = useRef<string | undefined>(undefined);
   const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
@@ -5313,7 +5326,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const client = directClient.current;
     if (!sessionlessStart || !client || client.startsOnSend) return;
     // The page names its agent only once it draws one; else the start's agent.
-    const mode = rememberedMode ?? modeFor(startBucket, client.startHarness);
+    const mode = startHarness ? rememberedMode : modeFor(startBucket, client.startHarness);
     if (mode) client.holdStartMode(mode);
   }, [
     startBucket,
@@ -9425,6 +9438,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       runPendingAdoption,
       freshRef,
       inheritedFolderRef,
+      modeForRef,
       setHandedFolder,
       automationPick,
       automationCompose,
@@ -12852,6 +12866,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudHintShown,
     cloudHint,
     newTabRunMode,
+    onNewTabProject,
     cloudWaitsForCheck,
     cloudHeld,
     setCloudHeld,

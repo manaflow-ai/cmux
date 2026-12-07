@@ -99,11 +99,8 @@
 .github/workflows/cloud-capture-provision.yml
 .github/workflows/cloud-chat-proof.yml
 .github/workflows/cloud-chief-machine.yml
-.github/workflows/cloud-harness-matrix.yml
 .github/workflows/cloud-journey-pr.yml
-.github/workflows/cloud-journey-prod.yml
 .github/workflows/cloud-ops-served-by-platform.yml
-.github/workflows/cloud-resume-matrix.yml
 .github/workflows/cloud-selftest.yml
 .github/workflows/cloud-vm-dogfood.yml
 .github/workflows/cloud-vm-image-bake.yml
@@ -751,7 +748,6 @@ cmux-tui/crates/cmux-browser-host/js/guide.md
 cmux-tui/crates/cmux-cas/src/lib.rs
 cmux-tui/crates/cmux-classic-import/src/lib.rs
 cmux-tui/crates/cmux-cloud-client/src/lib.rs
-cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs
 cmux-tui/crates/cmux-cloud-machine/src/refusals.rs
 cmux-tui/crates/cmux-cloud-start-core/src/create_flow/tests.rs
 cmux-tui/crates/cmux-cloud-start-core/src/moves/cli.rs
@@ -831,6 +827,8 @@ cmux-tui/crates/cmux-tui-core/src/mux/presentation.rs
 cmux-tui/crates/cmux-tui-core/src/mux/presentation/git_heads.rs
 cmux-tui/crates/cmux-tui-core/src/resource_router/content.rs
 cmux-tui/crates/cmux-tui-core/src/server.rs
+cmux-tui/crates/cmux-tui-core/src/server/agent_session_attach.rs
+cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs
 cmux-tui/crates/cmux-tui-core/src/server/cmd_workspaces.rs
 cmux-tui/crates/cmux-tui-core/src/server/phone_carrier.rs
 cmux-tui/crates/cmux-tui-core/src/state/tabs.rs

@@ -3737,9 +3737,20 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          BUNDLE: ${{ steps.attest_subjects.outputs.bundle-path || steps.attest_subjects_2.outputs.bundle-path || steps.attest_subjects_3.outputs.bundle-path || steps.attest_subjects_4.outputs.bundle-path }}
+          # A failed try still sets bundle-path, to a file it never wrote, so
+          # `a || b` picked try 1's empty path after try 2 attested: owner run
+          # 47729002581 published no bundle for 3b0be0148b and nightly run
+          # 47736886324 sat 26 minutes on the API. Take the first written one.
+          BUNDLE_1: ${{ steps.attest_subjects.outputs.bundle-path }}
+          BUNDLE_2: ${{ steps.attest_subjects_2.outputs.bundle-path }}
+          BUNDLE_3: ${{ steps.attest_subjects_3.outputs.bundle-path }}
+          BUNDLE_4: ${{ steps.attest_subjects_4.outputs.bundle-path }}
         run: |
           set -euo pipefail
+          BUNDLE=""
+          for b in "$BUNDLE_1" "$BUNDLE_2" "$BUNDLE_3" "$BUNDLE_4"; do
+            if [[ -n "$b" && -s "$b" ]]; then BUNDLE="$b"; break; fi
+          done
           [[ -s "$BUNDLE" ]] || { echo "::warning title=no attestation bundle::the attest step gave no bundle; installers use the attestations API"; exit 0; }
           digest="$(sha256sum assets/cmux-tui/manifest.json | awk '{print $1}')"
           # Any valid bundle for these bytes verifies, so a second run's identical
@@ -4799,10 +4810,17 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          BUNDLE: ${{ steps.attest_adopted.outputs.bundle-path || steps.attest_adopted_2.outputs.bundle-path }}
+          # A failed try still sets bundle-path to a file it never wrote: take
+          # the first written one ("Publish the manifest's Sigstore bundle").
+          BUNDLE_1: ${{ steps.attest_adopted.outputs.bundle-path }}
+          BUNDLE_2: ${{ steps.attest_adopted_2.outputs.bundle-path }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
         run: |
           set -euo pipefail
+          BUNDLE=""
+          for b in "$BUNDLE_1" "$BUNDLE_2"; do
+            if [[ -n "$b" && -s "$b" ]]; then BUNDLE="$b"; break; fi
+          done
           upload() { # <file> <key> <content type>
             python3 scripts/ci/upload-r2-object.py --write-once --file "$1" --endpoint-url "$R2_ENDPOINT" \
               --bucket cmux-binaries --key "$2" --content-type "$3" \
