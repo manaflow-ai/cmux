@@ -299,7 +299,7 @@ fn a_lookup_builds_only_the_rows_it_could_name() {
     for n in [300_usize, 3_000] {
         let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
         for i in 0..n {
-            let meta = serde_json::from_value(json!({
+            let mut meta = json!({
                 "schema": crate::store::META_SCHEMA,
                 "id": format!("id-{i:05}"),
                 "name": format!("chat-{i}"),
@@ -309,13 +309,26 @@ fn a_lookup_builds_only_the_rows_it_could_name() {
                 // One chat in ten is live, as on a Mac that has run a while.
                 "status": if i % 10 == 0 { "idle" } else { "closed" },
                 "agentSessionId": format!("native-{i}"),
-                "tags": {"bead:cx-b{i}": {"value": "1"}},
                 "createdAt": i + 1,
                 "updatedAt": i + 1
-            }))
-            .unwrap();
-            hub.insert_test_session(meta);
+            });
+            meta["tags"] = json!({ crate::beads::tag_key(&format!("cx-b{i}")): {"value": "1"} });
+            hub.insert_test_session(serde_json::from_value(meta).unwrap());
         }
+        let solo = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "zz-unique-0001", "name": "team/solo-lane",
+            "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "closed",
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        hub.insert_test_session(solo);
+        let lonely = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "yy-other-0001", "name": "lonely-name",
+            "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "idle",
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        hub.insert_test_session(lonely);
         let built = || LOCATED_OWN_ROWS.with(|c| c.get());
         let mut look = |query: &str| {
             let before = built();
@@ -343,11 +356,17 @@ fn a_lookup_builds_only_the_rows_it_could_name() {
         let (reply, rows) = look("nobody-here");
         assert!(reply.is_err());
         assert_eq!(rows, 0, "{n} chats: a miss built {rows} rows");
-        // A prefix and a short name still find theirs.
-        let (reply, _) = look("chat-299");
-        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00299");
-        let (reply, _) = look("id-0029");
-        assert!(reply.unwrap()["matches"].as_array().unwrap().len() >= 10);
+        // An id's prefix, a whole name, a short name and a name's prefix still find theirs.
+        for (query, id) in [
+            ("zz-uniq", "zz-unique-0001"),
+            ("team/solo-lane", "zz-unique-0001"),
+            ("solo-lane", "zz-unique-0001"),
+            ("lonely-n", "yy-other-0001"),
+        ] {
+            let (reply, rows) = look(query);
+            assert_eq!(reply.unwrap()["session"]["sessionId"], id, "{query}");
+            assert!(rows <= 4, "{n} chats: {query} built {rows} rows");
+        }
     }
     println!("PERF resolve {times:?} (chats, query, ms)");
 }
