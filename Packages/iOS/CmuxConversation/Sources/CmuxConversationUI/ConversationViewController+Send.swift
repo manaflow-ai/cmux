@@ -116,7 +116,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             imageView.contentMode = .scaleAspectFill
             let to = imageFrame.offsetBy(dx: cellOrigin.x, dy: cellOrigin.y)
             imageView.frame = to
-            let tailed = model.showsTail && offset == cellLayout.imageFrames.count - 1 && model.message.text.isEmpty
+            let tailed = model.showsTail && offset == cellLayout.imageFrames.count - 1 && cellLayout.lastPiece == .image
             var maskRect = imageView.bounds
             if tailed { maskRect.size.height -= ConversationTheme.tailDrop }
             let mask = CAShapeLayer()
@@ -138,7 +138,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             let textTo = textFrame.offsetBy(dx: cellOrigin.x, dy: cellOrigin.y)
             let bubble = BubbleBackgroundView()
             bubble.side = .trailing
-            bubble.hasTail = model.showsTail
+            bubble.hasTail = model.showsTail && cellLayout.lastPiece == .bubble
             bubble.fillColor = ConversationTheme.sentFill
             // The landed bubble's screen-fixed gradient, sampled where it lands,
             // so the color doesn't change at the hand-off to the cell.

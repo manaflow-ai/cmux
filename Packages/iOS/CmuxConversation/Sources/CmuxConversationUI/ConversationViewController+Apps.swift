@@ -370,7 +370,7 @@ extension ConversationViewController {
         let model = cell?.model
         let index = cell?.imageViews.firstIndex(of: imageView) ?? 0
         let tailed = model.map {
-            $0.showsTail && index == (cell?.cellLayout?.imageFrames.count ?? 0) - 1 && $0.message.text.isEmpty && $0.message.fileAttachments.isEmpty
+            $0.showsTail && index == (cell?.cellLayout?.imageFrames.count ?? 0) - 1 && cell?.cellLayout?.lastPiece == .image
         } ?? false
         presentPhoto(image, source: ConversationPhotoSource(view: imageView, side: model?.isOutgoing == false ? .leading : .trailing, tailed: tailed), model: model)
     }
