@@ -16,9 +16,10 @@ import UIKit
 /// reaches it), `touch` (it takes touches), its frame in the window.
 struct TabBarProbe: View {
     static let isEnabled = CommandLine.arguments.contains("-cmux-mobile-tabbar-probe")
-    /// From the shell asking to hide the bar (a page pushed on) to the hide applied, the last
-    /// time: the probe's `lag` (one main-queue turn with no finger on the bar).
-    @MainActor static var lastHideLag: Duration?
+    /// The last hide of the bar: from the shell asking for it (a page pushed on) to the hide
+    /// applied (`lag`, the page's own build time included), and whether it waited for a finger
+    /// on the bar (`waited`, ``TabBarHold``). With no finger on the bar it never waits.
+    @MainActor static var lastHide: (lag: Duration, waited: Bool)?
 
     var body: some View {
         if Self.isEnabled { Installer().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
@@ -66,9 +67,10 @@ struct TabBarProbe: View {
             return nil
         }
 
-        /// "drawn tbh=0 ax=1 touch=1 frame=(x,y,w,h) press=0 held=0 lift=ended lag=3" or "gone …":
-        /// `press`, a finger is down on the bar; `held`, the bar is held (``TabBarHold/holds``);
-        /// `lift`, how the last press ended; `lag`, the last hide's ms after the shell asked for it.
+        /// "drawn tbh=0 ax=1 touch=1 frame=(x,y,w,h) press=0 held=0 lift=ended lag=3 waited=0" or
+        /// "gone …": `press`, a finger is down on the bar; `held`, the bar is held
+        /// (``TabBarHold/holds``); `lift`, how the last press ended; `lag` and `waited`, the last
+        /// hide (``TabBarProbe/lastHide``).
         private var state: String {
             guard let tabs, let window else { return "no-tab-bar" }
             let bar = tabs.tabBar
@@ -86,11 +88,11 @@ struct TabBarProbe: View {
                 + "ax=\(bar.accessibilityElementsHidden ? 0 : 1) touch=\(bar.isUserInteractionEnabled ? 1 : 0) "
                 + "frame=(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height))) "
                 + "press=\(watch?.hold.isPressed == true ? 1 : 0) held=\(watch?.hold.holds == true ? 1 : 0) lift=\(watch?.lastEnd ?? "-") "
-                + "lag=\(Self.lagText)"
+                + "lag=\(Self.lagText) waited=\(TabBarProbe.lastHide.map { $0.waited ? "1" : "0" } ?? "-")"
         }
 
         private static var lagText: String {
-            guard let lag = TabBarProbe.lastHideLag else { return "-" }
+            guard let lag = TabBarProbe.lastHide?.lag else { return "-" }
             let (seconds, attoseconds) = lag.components
             return String(seconds * 1000 + attoseconds / 1_000_000_000_000_000)
         }

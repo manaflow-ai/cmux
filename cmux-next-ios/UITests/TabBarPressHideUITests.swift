@@ -64,10 +64,10 @@ final class TabBarPressHideUITests: XCTestCase {
         app.terminate()
     }
 
-    /// No finger on the bar: a row tap opens the page and the bar hides at once, as before the
-    /// fix (the hold adds no delay): nothing is held, and the probe's `lag` (ms from the shell
-    /// asking for the hide to the hide applied) is one main-queue turn, far under the 500 ms a
-    /// held bar waits. Light and dark; back on the list the item rests.
+    /// No finger on the bar: a row tap opens the page and the hide never waits for the hold
+    /// (`waited=0`; the fix adds no delay). The probe's `lag` (ms from the shell asking for the
+    /// hide to the hide applied, the page's own first build included) is printed for the
+    /// before/after comparison. Light and dark; back on the list the item rests.
     @MainActor
     func testPageOpenedWithNoFingerOnTheBarHidesItAtOnce() {
         for dark in [true, false] {
@@ -83,10 +83,11 @@ final class TabBarPressHideUITests: XCTestCase {
             print("CMUX_TABBAR_PRESS nofinger \(look) \(state)")
             attachScreen("nofinger-\(look)-row-tap page=\(page(app).exists ? 1 : 0) \(state)")
             XCTAssertTrue(state.hasPrefix("gone"), "\(look): a row tap hides the bar at once: \(state)")
-            XCTAssertFalse(state.contains("held=1"), "\(look): no finger on the bar, nothing held: \(state)")
-            if let lag = Self.lag(state) {
-                XCTAssertLessThan(lag, 250, "\(look): the hide applied \(lag) ms after the shell asked (a held bar waits 500)")
+            if state.contains("held=") {  // the fix's probe (the base has no hold)
+                XCTAssertTrue(state.contains("held=0"), "\(look): no finger on the bar, nothing held: \(state)")
+                XCTAssertTrue(state.contains("waited=0"), "\(look): the hide did not wait for the hold: \(state)")
             }
+            print("CMUX_TABBAR_PRESS nofinger \(look) lag \(Self.lag(state).map(String.init) ?? "-") ms")
             leaveToList(app)
             check(app, "nofinger-\(look)-workspaces-after", item: "Workspaces", rest: rest)
             app.terminate()

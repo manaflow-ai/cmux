@@ -53,13 +53,18 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
         var hidden = false {
             didSet {
                 #if DEBUG
-                if hidden != oldValue { hideAsked = hidden ? ContinuousClock.now : nil }
+                if hidden != oldValue {
+                    hideAsked = hidden ? ContinuousClock.now : nil
+                    hideWaited = false
+                }
                 #endif
             }
         }
         #if DEBUG
         /// When the shell asked for the hide still to apply (the tab bar probe's `lag`).
         private var hideAsked: ContinuousClock.Instant?
+        /// That hide waited for a finger on the bar (``TabBarHold``; the probe's `waited`).
+        private var hideWaited = false
         #endif
         var pressed: (@MainActor (Bool) -> Void)?
         /// A change from an update waits for the update to end (`applyAfterUpdate`).
@@ -133,6 +138,9 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
                 // the bar nothing is held, and it hides here at once, as before.
                 if hidden, watch.hold.holds {
                     tabBarLog.info("tab bar hide waits for the finger on it to lift and the bar to settle")
+                    #if DEBUG
+                    hideWaited = true
+                    #endif
                     return
                 }
                 tabBarLog.info("tab bar \(self.hidden ? "hidden" : "shown", privacy: .public) by the shell")
@@ -142,7 +150,7 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             }
             #if DEBUG
             if hidden, let asked = hideAsked {
-                TabBarProbe.lastHideLag = ContinuousClock.now - asked
+                TabBarProbe.lastHide = (lag: ContinuousClock.now - asked, waited: hideWaited)
                 hideAsked = nil
             }
             #endif
