@@ -3,6 +3,7 @@ import type { FromControl, MachineInfo, ToMachine } from "@cloud-ts/protocol";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { MachineBoot } from "../server/control/src/drivers/types.ts";
 import { start } from "../server/control/src/main.ts";
+import { Refused } from "../server/control/src/refusal.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
 // A terminal open on a machine its provider paused unasked: the machine's socket stays open and answers nothing,
@@ -14,10 +15,12 @@ class SleepyDriver extends LocalDriver {
   override readonly capabilities = { pause: true, snapshot: true, resize: true, exec: false, pausesIdle: true };
   resumes = 0;
   /** "deaf": a wake that does nothing (the machine stays paused). "fails": the provider refuses it. */
-  wake: "works" | "deaf" | "fails" = "works";
+  wake: "works" | "deaf" | "fails" | "limit" = "works";
   override async resume(providerId: string, boot: MachineBoot) {
     this.resumes++;
     if (this.wake === "fails") throw new Error("provider said no");
+    // The plan's machine minutes are used: the provider's own refusal, with the limit on its details.
+    if (this.wake === "limit") throw new Refused("cloud_hours_exhausted", "the plan's machine minutes are used", { limit: { kind: "machine_minutes", used: 60, limit: 60 } });
     if (this.wake === "deaf") return;
     return super.resume(providerId, boot);
   }
@@ -88,7 +91,7 @@ async function until<T>(f: () => T | undefined | false | null, ms = 20_000): Pro
   }
 }
 
-type Refusal = { status: number; body: { error?: string; code?: string; stdout?: string } };
+type Refusal = { status: number; body: { error?: string; code?: string; stdout?: string; details?: Record<string, unknown> } };
 async function execHttp(a: App, id: string, cmd: string[]): Promise<Refusal> {
   const r = await fetch(`${a.url}/v1/machines/${id}/exec`, { method: "POST", body: JSON.stringify({ cmd }) });
   return { status: r.status, body: (await r.json()) as Refusal["body"] };
@@ -440,6 +443,19 @@ test("a machine that does not come back: a command and a terminal are told so wi
     const noAgain = await execHttp(bound, f.id, ["echo", "never"]);
     expect(noAgain.status).toBe(503);
     expect(noAgain.body.error).toContain("could not be woken");
+
+    // The provider refuses the wake for a limit of the plan: the limit's own code and details reach whoever asked,
+    // the first time and again, never "did not answer" (the chat draws the upgrade and credits card from them).
+    const l = await machine(bound);
+    await d.pause(bound.control.providerId(l.id)!);
+    await Bun.sleep(QUIET + 150);
+    d.wake = "limit";
+    for (let i = 0; i < 2; i++) {
+      const limited = await execHttp(bound, l.id, ["echo", "never"]);
+      expect(limited.status).toBe(402);
+      expect(limited.body.code).toBe("cloud_hours_exhausted");
+      expect(limited.body.details?.limit).toEqual({ kind: "machine_minutes", used: 60, limit: 60 });
+    }
   } finally {
     bound.stop();
     removeDir(boundDir);

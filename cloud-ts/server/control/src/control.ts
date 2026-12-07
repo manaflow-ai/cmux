@@ -17,6 +17,7 @@ import type {
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
+import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
@@ -660,6 +661,12 @@ export class Control {
         this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
       } catch (e) {
         this.log(`machine ${machineId}: not woken: ${(e as Error).message}`);
+        // A limit will not pass by waiting: whoever waits for the link is told it now, not "did not answer" later.
+        if (limitRefusal(e)) {
+          const waiters = this.linkWaiters.get(machineId) ?? [];
+          this.linkWaiters.delete(machineId);
+          for (const w of waiters) w.rej(e);
+        }
       } finally {
         this.waking.delete(machineId);
       }
@@ -982,6 +989,7 @@ export class Control {
         await p;
       } catch (e) {
         this.log(`machine ${m.id}: not woken: ${(e as Error).message}`);
+        if (limitRefusal(e)) throw e;
         throw unreachable(`The machine could not be woken: ${(e as Error).message}`);
       }
     }
@@ -1629,5 +1637,10 @@ export class NotMade extends Error {
 export const MACHINE_DELETED = "cloud_machine_deleted";
 /** What a command may run for on a machine before the machine ends it. */
 const EXEC_TIMEOUT_MS = 120_000;
+/**
+ * A wake the provider refused for a limit of the person's plan (machine minutes used, a spend cap): said as it is,
+ * with its details, so the chat shows the limit and the ways past it instead of "the machine did not answer".
+ */
+const limitRefusal = (e: unknown): e is Refused => e instanceof Refused && (LIMIT_CODES as readonly string[]).includes(e.code);
 const unreachable = (message = "The machine did not answer. Try again in a moment.") => new Refused("cloud_machine_unreachable", message, { retryable: true }, 503);
 const machineDeleted = () => new Refused(MACHINE_DELETED, "This chat's machine was deleted, and the chat ended with it. Start a new chat to go on.", undefined, 410);
