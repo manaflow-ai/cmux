@@ -157,6 +157,7 @@ import { CloudV2TypeWake } from "./cloudV2TypeWake";
 import { cloneFolderPickKept, githubFolder, isCloneFolder, routeGitHubPicker } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
+import type { HeldCloneDraft } from "./localCloneStart";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
@@ -1292,11 +1293,28 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// The checkout Return started (its `folderPick`) and the folder it landed in, where the held prompt goes.
   const heldGitHubSend = useRef<number | undefined>(undefined);
   const [heldGitHubFolder, setHeldGitHubFolder] = useState<string>();
+  /// The prompt Return sent while its repository is cloned (cmux#76281): it leaves the composer at once and shows in the
+  /// chat with the clone as its first step (LocalCloneStart), then goes to the agent once the folder is the chat's.
+  const [heldGitHubDraft, setHeldGitHubDraft] = useState<HeldCloneDraft>();
+  const heldGitHubDraftRef = useRef<HeldCloneDraft | undefined>(undefined);
+  const holdGitHubDraft = useCallback((draft: HeldCloneDraft | undefined) => {
+    heldGitHubDraftRef.current = draft;
+    setHeldGitHubDraft(draft);
+  }, []);
+  /// A held checkout that will not land (failed, replaced, cleared): its prompt goes back into the composer, before
+  /// anything typed meanwhile, so nothing the person sent is lost.
+  const giveBackGitHubDraft = useCallback(() => {
+    const held = heldGitHubDraftRef.current;
+    if (!held) return;
+    holdGitHubDraft(undefined);
+    composerHandle.current?.restore(held.text, held.attachments);
+  }, [holdGitHubDraft]);
   const dropDeferredGitHub = useCallback(() => {
     heldGitHubSend.current = undefined;
     setHeldGitHubFolder(undefined);
     setDeferredGitHub(undefined);
-  }, []);
+    giveBackGitHubDraft();
+  }, [giveBackGitHubDraft]);
   /// The folder the app's start named (`NewTabHost.start`), until the handshake answers: a handshake naming none clears it only if the person hasn't picked another.
   const startedFromHint = useRef(injectedStart?.projectDraft);
   /// Folders an unsent chat sees beside its own (Add folder…, extraFolders.ts), on the machine they were added for; its `session/new` carries them (direct.ts `setNewChatFolders`).
@@ -5052,7 +5070,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [cloudPicksDone, setCloudPicksDone] = useState(0);
   /// This new chat's Cloud environment (Environment chip, CLOUD_ENVIRONMENTS_ENABLED): Auto until picked, and Auto again once its Cloud send goes, a chat starts here or another new chat shows.
   const cloudEnvironment = useChatCloudEnvironment(`${snapshot.sessionId ?? ""}:${newTabGeneration}`);
-  const cloudOptions = useChatCloudOptions(`${snapshot.sessionId ?? ""}:${newTabGeneration}`);
+  /// The project the New Tab page shows (its own pick, NewTabScreen `onProjectShown`), for this page only.
+  const [newTabProject, setNewTabProject] = useState<{ page: number; project?: string }>();
+  const onNewTabProject = useCallback(
+    (project: string | undefined) => setNewTabProject({ page: newTabGeneration, ...(project ? { project } : {}) }),
+    [newTabGeneration],
+  );
+  // Per project too: a new chat in a folder or repository starts with the Cloud options last picked for it (the New
+  // Tab page's project while it shows, else the composer's).
+  const cloudOptions = useChatCloudOptions(
+    `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
+    snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
+  );
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
   const applyRunMode = (mode: RunMode) => {
     if (mode === "cloud") cloudHint.used();
@@ -5282,6 +5311,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const startHarness = autoPicked ? cloudModeHarness : snapshot.summary?.harness;
   const cloudLast = useCloudLastPick();
   const modeFor = useNewChatModes();
+  const modeForRef = useRef(modeFor);
+  modeForRef.current = modeFor;
   const rememberedMode = modeFor(startBucket ?? "local", startHarness);
   const rememberedModeApplied = useRef<string | undefined>(undefined);
   const emptySessionModes = emptyLocalChat ? snapshot.summary?.modes : undefined;
@@ -5313,7 +5344,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     const client = directClient.current;
     if (!sessionlessStart || !client || client.startsOnSend) return;
     // The page names its agent only once it draws one; else the start's agent.
-    const mode = rememberedMode ?? modeFor(startBucket, client.startHarness);
+    const mode = startHarness ? rememberedMode : modeFor(startBucket, client.startHarness);
     if (mode) client.holdStartMode(mode);
   }, [
     startBucket,
@@ -9179,6 +9210,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         // The repo Return checked out: its held prompt goes once this folder is the chat's.
         if (heldGitHubSend.current === pick) {
           setDeferredGitHub(undefined);
+          setWorktreeCreating(false);
           setHeldGitHubFolder(folder);
         }
         // A chat that started meanwhile keeps its folder; the worktree gets its own new chat.
@@ -9207,7 +9239,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           const code = (error as { code?: unknown } | null)?.code;
           const cloneFailure = code === "github.clone_failed" || code === "github.clone_no_folder";
           const message = github && cloneFailure ? errorMessage(error).trim() || undefined : undefined;
-          if (heldGitHubSend.current === pick) heldGitHubSend.current = undefined;
+          if (heldGitHubSend.current === pick) {
+            heldGitHubSend.current = undefined;
+            giveBackGitHubDraft();
+          }
           if (pick === folderPick.current)
             setWorktreeError({
               cwd,
@@ -9221,18 +9256,27 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         });
       return pick;
     },
-    [trustVisit],
+    [trustVisit, giveBackGitHubDraft],
   );
   // Return checked a GitHub repo out first (checkOutGitHubOnSend): the prompt goes once its folder is
   // the chat's, whether the draft's chat or the new chat the checkout started.
   useSendAfterCheckout(
     heldGitHubFolder !== undefined &&
+      !cloningGitHub &&
       freshChat &&
       (snapshot.sessionId ? snapshot.summary?.cwd : projectDraft) === heldGitHubFolder,
     () => {
       heldGitHubSend.current = undefined;
       setHeldGitHubFolder(undefined);
-      void composerHandle.current?.send();
+      const held = heldGitHubDraftRef.current;
+      const handle = composerHandle.current;
+      if (!held || !handle) return void handle?.send();
+      // The prompt already left the composer: it goes alone, and what was typed during the clone comes back after it.
+      holdGitHubDraft(undefined);
+      const typed = handle.take();
+      handle.restore(held.text, held.attachments);
+      startPromptSend.current = { typed, sent: false };
+      setStartPromptSends((count) => count + 1);
     },
   );
   const automationPick = useRef<(cwd: string) => void>(undefined);
@@ -9425,6 +9469,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       runPendingAdoption,
       freshRef,
       inheritedFolderRef,
+      modeForRef,
       setHandedFolder,
       automationPick,
       automationCompose,
@@ -12310,6 +12355,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setShareOpen,
     notices,
     worktreeCreatingHere,
+    heldGitHubDraft,
     worktreeSetupHere,
     worktreeSetupFolder,
     worktreeCreating,
@@ -12415,12 +12461,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     dropDeferredGitHub,
     pendingGitHub: deferredGitHub && !remoteChat && !cloudPicked ? deferredGitHub.repo : undefined,
-    checkOutGitHubOnSend: () => {
+    checkOutGitHubOnSend: (draft: { text: string; attachments: ComposerAttachment[] }) => {
       if (!deferredGitHub || remoteChat || cloudPicked || sandboxPickedNotOffered) return false;
-      // A second Return during the checkout holds that prompt too: one checkout per pick.
-      if (heldGitHubSend.current !== undefined) return true;
+      // A second Return during the checkout holds that prompt in the composer: one checkout per pick.
+      if (heldGitHubSend.current !== undefined) return "waiting";
       heldGitHubSend.current = startInWorktree(githubFolder(deferredGitHub.repo), deferredGitHub);
-      return true;
+      // The chat shows the prompt at once with the clone as its first step; the composer is free meanwhile.
+      if (!draft.text.trim() && draft.attachments.length === 0) return "waiting";
+      holdGitHubDraft({ ...draft, repo: deferredGitHub.repo });
+      return "held";
     },
     pickSourceProject: (cwd: string, peer?: string) => {
       if (peer && sandbox.mode === "cloud") applyRunMode("persistent");
@@ -12818,6 +12867,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     statusIsland,
     needsYou,
     freshView,
+    heldGitHubDraft,
     emptyChatComposerPosition,
     reviewing,
     inspectorOpen,
@@ -12852,6 +12902,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudHintShown,
     cloudHint,
     newTabRunMode,
+    onNewTabProject,
     cloudWaitsForCheck,
     cloudHeld,
     setCloudHeld,
