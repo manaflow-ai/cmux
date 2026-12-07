@@ -371,7 +371,12 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
   const header = useHeaderState();
   // Cloud v2 (cloudV2Place.ts): the row's place and move are the bridge's.
-  const v2Place = useCloudV2Place(header.place, summary?.sessionId, useAutoCloudLab());
+  const v2Place = useCloudV2Place(
+    header.place,
+    summary?.sessionId,
+    useAutoCloudLab(),
+    isCloudV2Chat(summary) ? { onBridge: true, moved: summary?.cloudV2?.moved } : undefined,
+  );
   const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;

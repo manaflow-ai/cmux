@@ -500,10 +500,10 @@
     },
     {
       "id": "list-refresh-keeps-rows",
-      "title": "Pull to refresh on the iPhone's lists (Workspaces, Home's Chiefs, PagedList) never moves the rows: the wheel turns over them under the search field while the rows spring back to their top, then shrinks away",
+      "title": "Pull to refresh on the iPhone's lists (Workspaces, PagedList) no longer holds the rows 60 pt down in one jump and back: since list-refresh-rests-in-slot (Aziz, 2026-12-05, against Mail) the rows spring into the slot under the wheel when the finger lifts and ride back up with it when the refresh ends, never jumping",
       "source": ["regression:30"],
       "kit": ["CmuxMobileWorkspacesTests/WorkspacesPullToRefreshTests"],
-      "ui": ["HomePullToRefreshUITests"],
+      "ui": ["WorkspacesPullToRefreshUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefresh.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ListPullToRefreshModifier.swift",

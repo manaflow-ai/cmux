@@ -48,6 +48,8 @@ import { leaders } from "../leads";
 import { WorktreeFailure } from "../startFolder";
 import { NewProjectName, NewProjectFailure } from "./NewProjectName";
 import { NewProjectUnsupported } from "./newProjectUnsupported";
+import type { NewTabBootPendingSubmit } from "./boot";
+import { activeNewTabBoot, handOffNewTabBoot } from "./bootHandoff";
 import {
   awaitProjectPreview,
   forgetProjectPreview,
@@ -90,13 +92,14 @@ import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
 import { cloudV2On } from "../cloudV2";
+import { includedAsk, useCloudInference } from "../cloudV2Inference";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
 import { useChipPick } from "../lastPick";
 import { holdCloudAgentPick } from "../cloudAgentPick";
 import type { ChatStartPick } from "../chatStartPick";
 import { useDeviceChats } from "./deviceChats";
-import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
+import { listingWanted, omnibarFolders, omnibarFolder, pickedFolderPath } from "./launchRows";
 import { type CompleteFolder, useFolderListing } from "./omnibarReads";
 import { useRecentlyClosed } from "./recentlyClosed";
 import { initialRecentProject } from "./recentProject";
@@ -135,12 +138,14 @@ import { ComposerPlusMenu } from "../ComposerPlusMenu";
 import { ChromeArea } from "../../../ui/HideableChrome";
 import { Popover } from "../../../ui/Popover";
 import { suggestionsAnchor } from "./suggestionsAnchor";
+import { useComposerLift } from "./useComposerLift";
 import { PromptFocusProvider } from "../promptFocus";
 import { tabsToComposer } from "../composerFocus";
 import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
+import { SplitSurfaceDock, type SplitSurfaceId } from "./SplitSurfaceDock";
 import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
 import { useMenuPressGuard } from "../menuPressGuard";
@@ -180,7 +185,6 @@ import type { SuggestionOrder } from "./suggestionOrder";
 import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
 import { newTabIconColumnArm } from "./iconColumn.experiment";
 import { elementBox, reportToastAvoidance } from "../toastAvoidance";
-import { githubIssueLink } from "../../../githubReferences";
 import { reportInputReadyWhenFocused } from "./inputReady";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
@@ -208,9 +212,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
     attachments?: ComposerAttachment[],
     saved?: { peer?: string; cloudEnvironment?: string },
   ): unknown;
-  /// A lone GitHub issue URL starts the fix-from-link flow in a new worktree. `cwd` is the page's
-  /// picked project; it wins over the tab's inherited folder for checkout discovery.
-  onFixFromLink?(url: string, cwd?: string, harness?: string, model?: string): void | Promise<void>;
   /// An address the field or a row opens. Without `how` it navigates this page's own tab (Return, as in a
   /// browser's new tab: Lawrence 2026-11-11); `how.beside` (Option-Return, Option- or Cmd-click) opens a new tab.
   onOpen(url: string, how?: NewTabOpenHow): void;
@@ -278,6 +279,10 @@ export type NewTabScreenActions = NewTabCommandActions & {
   savedEnvironments?: SavedEnvironmentHost;
   /// New terminal / New browser tab (cx-ag5.7): the host replaces this tab with a blank one.
   onCreate?(kind: "terminal" | "browser"): void;
+  /// Open a split surface (File Viewer, Diff Viewer, History, Bookmarks, Tasks) in place.
+  onOpenSurface?(surface: SplitSurfaceId): void;
+  /// True when opened in a split pane (`NewTabPage.split`), which shows surface pills under the composer.
+  isSplit?: boolean;
   /// Now Playing player controls (`nowPlaying.command`); without it no player.
   onNowPlaying?(command: NowPlayingCommand): void;
   /// With `environments`, Run as (Persistent or Sandboxed, hq#3367); in Sandboxed, Enter hands the
@@ -407,8 +412,6 @@ type Props = NewTabScreenActions & {
   localPaths?(kind: DroppedKind, files: File[], gestureAt?: number): Promise<KnownPaths | undefined>;
   /// Saves files from the plus menu when the session has no chat upload yet.
   upload?(files: File[]): Promise<UploadResult>;
-  /// A fix-from-link request failed while the New Tab stays mounted.
-  fixError?: string;
   /// A start failed after the page became the chat (queued harness start, screenActions.ts): the page
   /// returns and shows the failure with Retry, as for a start failing while shown (App.tsx `startLeftNewTab`).
   startFailure?: Omit<NewTabStartFailure, "retry">;
@@ -520,10 +523,6 @@ export function NewTabScreen(props: Props) {
   const [picked, setPicked] = useState(false);
   // No folder (Leo 2026-10-18): no project or start folder until a folder pick.
   const [none, setNone] = useState(false);
-  const [fixing, setFixing] = useState(false);
-  useEffect(() => {
-    if (props.fixError) setFixing(false);
-  }, [props.fixError]);
   // Another machine acpmux lists, picked in the location row: the chat starts there (screenActions
   // onAsk `peer`), in a folder on it once picked.
   const [machine, setMachine] = useState<{ peer: string; folder?: string }>();
@@ -625,6 +624,10 @@ export function NewTabScreen(props: Props) {
   // keeps the screen out of the React Compiler).
   const [readyField, setReadyField] = useState<MarkdownFieldHandle | null>(null);
   const fieldReady = readyField !== null;
+  const suppressAutoFocusOnce = useRef(false);
+  const bootSwapEdited = useRef(false);
+  const [pendingBootSubmit, setPendingBootSubmit] = useState<NewTabBootPendingSubmit | null>(null);
+  const bootActionsRef = useRef({ edit: (_value: string) => {}, touch: () => {} });
   const fieldElement = () => field.current?.element() ?? null;
   const fieldText = useCallback(
     () =>
@@ -922,11 +925,6 @@ export function NewTabScreen(props: Props) {
   // in home, which the pane refuses ("This folder is outside the folders this pane may use",
   // cmux#40938). No folder sends none; the host uses its own start folder.
   const chatFolder = environment ? (environment.kind === "local" ? environment.folder : undefined) : askFolder;
-  // Issue fixes never take the tab's home or private agent-home as a checkout pick. No folder lets
-  // the host search only its approved local checkout roots.
-  const fixFolder = [project, askFolder].find(
-    (folder) => folder && !homeOrAbove(folder) && !isAgentHome(folder) && !isCloneFolder(folder),
-  );
   // The environment card checks the chip's folder, else the tab's own project (never home ~ or an
   // inherited private agent-home).
   const envFolder = none
@@ -1229,6 +1227,7 @@ export function NewTabScreen(props: Props) {
   // The active agent and model drawn on the composer chip: Cloud's own pick when Cloud or Auto is
   // active, else This Mac's pick (useNewTabStart).
   const chipPick = useNewTabChipPick(chipSnapshot);
+  const includedTiers = useCloudInference();
   const harness = chipPick.harness;
   const chipModel = chipPick.model;
   const inline = useInlineAttachments({
@@ -1309,12 +1308,18 @@ export function NewTabScreen(props: Props) {
   // following Cloud's own picker when Cloud or Auto is active so it always matches the model chip.
   // A chip-named harness always has the row: a last pick stands before the catalog lists it
   // (newTabStart); without it Return sent the prompt to web search.
+  // A new Cloud chat on one of the plan's included models (cloudV2Inference.ts) names that model's provider and
+  // draws its mark, as the chip and the picker do, though Claude Code runs it (Austin 2026-12-06, on "Ask Claude
+  // Code" under a chip that read Particle-1: "it still says claude code for some reason").
+  const askIncluded = includedAsk(includedTiers, chipPick.onCloud && cloudV2On(snapshot.catalog), harness, chipModel);
   const ask = harness
-    ? {
-        harness,
-        agent: agentName(harness, chipPick.catalogAgentName),
-        ...(chipPick.modelName ? { model: chipPick.modelName } : {}),
-      }
+    ? askIncluded
+      ? { harness, ...askIncluded }
+      : {
+          harness,
+          agent: agentName(harness, chipPick.catalogAgentName),
+          ...(chipPick.modelName ? { model: chipPick.modelName } : {}),
+        }
     : undefined;
   // Shell mode's text is a command line, where `/` starts a path. `$word` is Codex's skill mark: it
   // opens the menu only for a Codex profile, by family (Lucas 2026-11-24), else it is a price or shell variable.
@@ -1478,17 +1483,6 @@ export function NewTabScreen(props: Props) {
   /// acts on the text as typed, as the chat composer sends it (`agentText`).
   /// Parsed once per value change, not per render.
   const typed = useMemo(() => (readyField ? readyField.agentText(text) : text), [text, readyField]);
-  const fixFromLink = useMemo(
-    () =>
-      !shell &&
-      !machine &&
-      !environment &&
-      (props.runMode?.mode ?? "persistent") === "persistent" &&
-      attachments.length === 0
-        ? githubIssueLink(typed)
-        : undefined,
-    [typed, shell, machine, environment, props.runMode?.mode, attachments.length],
-  );
   const profiles = props.onOpenInProfile && props.onOpenInNewProfile ? omnibar.profiles : undefined;
   // The omnibar's agent sources (launchRows.ts): folders and agents it starts. A typed path's folder
   // listing answers later (omnibarReads.ts), never in the keystroke's turn.
@@ -1698,15 +1692,6 @@ export function NewTabScreen(props: Props) {
   const list = useRef<HTMLDivElement>(null);
   // Rows stay in the page, not the native popup host: it draws text only, so a list with no room lost glyphs, Return hint and create strip (2026-11-16). Short of room, the list scrolls (screen.css --available-height).
   const listEdges = useScrollEdges();
-  const attachList = useCallback(
-    (node: HTMLDivElement | null) => {
-      list.current = node;
-      listEdges(node);
-      // A reopened list may sit under a moved pointer: spot unknown.
-      pointerAt.current = "";
-    },
-    [listEdges],
-  );
   // The suggestions' popover (Leo 2026-10-12) hangs under the composer box on the popup layer, floating over all sections without moving the page.
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   // Emoji table loads on first focus (idle), so a first paste converts.
@@ -1721,11 +1706,23 @@ export function NewTabScreen(props: Props) {
   useLayoutEffect(() => (box ? watchFocusVisible(box, setBoxFocused) : undefined), [box]);
   // With the split, mode/model/effort sit in the quiet row, so rows hang under the whole composer and never cover them.
   const [composer, setComposer] = useState<HTMLDivElement | null>(null);
+  const [screenEl, setScreenEl] = useState<HTMLDivElement | null>(null);
+  const composerLift = useComposerLift(screenEl, composer, minimal || template === "composer");
+  const attachList = useCallback(
+    (node: HTMLDivElement | null) => {
+      list.current = node;
+      listEdges(node);
+      composerLift.attachPopover(node ? node.closest<HTMLElement>(".nt-popover") : null);
+      // A reopened list may sit under a moved pointer: spot unknown.
+      pointerAt.current = "";
+    },
+    [listEdges, composerLift],
+  );
   // At the page's foot (stage) toasts lift above the composer card (toastAvoidance.ts); elsewhere it is clear of them.
   useEffect(() => (stage && composer ? reportToastAvoidance(composer, elementBox) : undefined), [stage, composer]);
   const anchor = useMemo(
-    () => (split && composer && box ? suggestionsAnchor(composer, box) : split ? (composer ?? box) : box),
-    [split, composer, box],
+    () => (split && composer && box ? suggestionsAnchor(composer, box, composerLift) : split ? (composer ?? box) : box),
+    [split, composer, box, composerLift],
   );
   const suggesting = rows.length > 0;
   useEffect(() => {
@@ -1757,6 +1754,41 @@ export function NewTabScreen(props: Props) {
     else if (at.bottom > inner.bottom) box.scrollTop += (at.bottom - inner.bottom) / zoom;
   }, []);
 
+  // Atomic, IME-safe handoff from prerendered `#nt-boot` into hydrated `MarkdownField` (CMUX-2279).
+  useLayoutEffect(() => {
+    suppressAutoFocusOnce.current = false;
+    if (!readyField) return;
+    const view = readyField.element()?.ownerDocument.defaultView;
+    const boot = activeNewTabBoot(view);
+    if (!boot) return;
+    if (boot.inputReadyToken && boot.inputReadyToken === inputToken) {
+      inputReadyReported.current = inputToken;
+    }
+    return handOffNewTabBoot(
+      readyField,
+      {
+        onBeforeSwap: (_state, plan) => {
+          suppressAutoFocusOnce.current = plan.willFocus;
+          bootSwapEdited.current = false;
+        },
+        onText: (value) => {
+          if (!bootSwapEdited.current) bootActionsRef.current.edit(value);
+        },
+        onTouch: () => bootActionsRef.current.touch(),
+        onSubmit: (pending) => setPendingBootSubmit(pending),
+      },
+      view,
+    );
+  }, [readyField, inputToken]);
+
+  useEffect(() => {
+    if (!pendingBootSubmit) return;
+    const pending = pendingBootSubmit;
+    setPendingBootSubmit(null);
+    if (pending.cmd) askNow.current();
+    else submitNow.current(pending.alt);
+  }, [pendingBootSubmit]);
+
   // MarkdownField owns the contenteditable's sizing and scroll; `.nt-field` gives the geometry.
   // Focus on screen appearance (in the commit, so an adopted spare has focus before the next key) and Cmd-L (FOCUS_LOCATION_EVENT) only, so updates or clicks never move the caret or restart its blink.
   useLayoutEffect(() => {
@@ -1766,9 +1798,19 @@ export function NewTabScreen(props: Props) {
       if (field.current?.plainText().trim()) field.current.selectAll();
       else field.current?.setCaret(0);
     };
-    // Not again once the field has focus: the token changes after readiness, and a second focus selected typed keys, which the next key replaced (Lawrence 2026-11-19, Cmd-N then "hello world 123" left "llo world 123").
-    if (fieldReady && focusOnShow && !field.current?.focused()) focus();
     const view = fieldElement()?.ownerDocument.defaultView;
+    const boot = activeNewTabBoot(view);
+    // One-shot suppression right after boot handoff focused & restored exact caret/selection so the
+    // initial layout pass doesn't run `selectAll()`, while subsequent opens/adoptions still focus.
+    const suppressAutoFocus = suppressAutoFocusOnce.current;
+    suppressAutoFocusOnce.current = false;
+    // Not again once the field has focus or while `#nt-boot` is still active (e.g. deferred during IME
+    // composition): the token changes after readiness, and a second focus selected typed keys, which
+    // the next key replaced (Lawrence 2026-11-19).
+    if (fieldReady && focusOnShow && !boot && !suppressAutoFocus && !field.current?.focused()) focus();
+    if (boot?.inputReadyToken && boot.inputReadyToken === inputToken) {
+      inputReadyReported.current = inputToken;
+    }
     // The app replays keys typed after Cmd-T at this readiness; it waits for page focus or an unfocused page loses them (reportInputReadyWhenFocused).
     let cancelReady = () => {};
     if (fieldReady && inputToken && inputReadyReported.current !== inputToken) {
@@ -2084,6 +2126,7 @@ export function NewTabScreen(props: Props) {
     else input.insertTyped(event.key);
   };
   const screen = useCallback((node: HTMLDivElement | null) => {
+    setScreenEl(node);
     const document = node?.ownerDocument;
     if (!document) return;
     const listener = (event: KeyboardEvent) => typeAnywhere.current(event);
@@ -2357,11 +2400,16 @@ export function NewTabScreen(props: Props) {
     if (props.startsRemote || (snapshot.origin !== undefined && snapshot.origin !== "local")) return;
     if (!githubFolderRepo(cwd)) rememberStartedProject(cwd, callNative);
   };
-  const pickProjectByPerson = (cwd?: string) => {
+  const pickProjectByPerson = (typedCwd?: string) => {
+    const cwd = typedCwd === undefined ? undefined : pickedFolderPath(typedCwd, home);
     pickProject(cwd);
     if (cwd) rememberPick(cwd);
   };
-  const pickProject = (cwd?: string, repository?: string) => {
+  const pickProject = (typedCwd?: string, repository?: string) => {
+    // A typed `~/…` (the folder menu's "Use ~/…" row) is the folder under this Mac's home: This Mac's start has
+    // the host expand it, but a Cloud start names only an absolute path (sourcePickerModel.ts cloudV2ChipFolder),
+    // so the chip read the folder and the Cloud chat started in none.
+    const cwd = typedCwd === undefined ? undefined : pickedFolderPath(typedCwd, home);
     placePicked.current = true;
     setLocalGitHubPick(cwd && repository ? { cwd, name: repository } : undefined);
     // A folder here moves the chat off another machine onto This Mac, for the next new chat too.
@@ -2622,6 +2670,9 @@ export function NewTabScreen(props: Props) {
   const folderStrip = (
     <div className="nt-location" data-project-pending={projectPending || undefined} onPointerDownCapture={touch}>
       <ComposerContext
+        // As the chat composer says it (Composer.tsx): without it the New Tab page's strip never listed Cloud v2's
+        // machines under Add project ("None yet") and never read their list for a Cloud draft.
+        cloudV2={cloudV2On(snapshot.catalog)}
         summary={{
           ...chipSnapshot.summary,
           sessionId: chipSnapshot.summary?.sessionId ?? "",
@@ -3099,6 +3150,7 @@ export function NewTabScreen(props: Props) {
                     setText(value);
                     return;
                   }
+                  bootSwapEdited.current = true;
                   inline.edited(value);
                   edit(value);
                 }}
@@ -3158,33 +3210,6 @@ export function NewTabScreen(props: Props) {
             )}
             {split && pickers}
           </div>
-          {fixFromLink && props.onFixFromLink && (
-            <div className="nt-fix-actions">
-              <button
-                type="button"
-                className="nt-fix-chip"
-                disabled={fixing}
-                onMouseDown={(event) => event.stopPropagation()}
-                onClick={() => {
-                  if (fixing) return;
-                  setFixing(true);
-                  void Promise.resolve()
-                    .then(() => props.onFixFromLink?.(fixFromLink.url, fixFolder, harness, chipModel))
-                    .then(
-                      () => setFixing(false),
-                      () => setFixing(false),
-                    );
-                }}
-              >
-                {t("worktree.fixFromLink")}
-              </button>
-              {props.fixError && (
-                <p className="nt-fix-error" role="alert">
-                  {props.fixError}
-                </p>
-              )}
-            </div>
-          )}
           {dropHost && (
             <DropOverlay state={drop} onLanded={dropLanded} container={dropHost} landingTarget={dropLandingTarget} />
           )}
@@ -3250,6 +3275,9 @@ export function NewTabScreen(props: Props) {
           </div>
           {props.above !== undefined && <div className="nt-above-room">{props.above}</div>}
           {composerCard}
+          {props.isSplit && !props.history ? (
+            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
+          ) : null}
           {props.notice}
           {environmentPanel}
         </>
@@ -3264,6 +3292,9 @@ export function NewTabScreen(props: Props) {
             minimal && <div className="nt-composer-room" />
           )}
           {composerCard}
+          {props.isSplit && !props.history ? (
+            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
+          ) : null}
           {props.notice}
           {environmentPanel}
           {widgetGrid}
@@ -3365,6 +3396,7 @@ export function NewTabScreen(props: Props) {
     if (!text.trim()) pickedSkills.current.clear();
     submitNow.current = submit;
     askNow.current = askTyped;
+    bootActionsRef.current = { edit, touch };
     continueAfterSetup.current = continueAfterSetupNow;
     onSetup.current = props.onSetup;
     typeAnywhere.current = typeAnywhereNow;
