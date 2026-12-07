@@ -1,4 +1,4 @@
-#if canImport(AVFoundation)
+#if canImport(CmuxConversationUI)
 import AVFoundation
 #endif
 import CmuxConversationCore
@@ -113,19 +113,23 @@ public struct ChiefMacMovie: Sendable {
         self.keep = keep
     }
 
-    /// The movie at `url` (a copy read from the Mac), or nil when its first bytes are not a movie's.
+    /// The movie at `url` (a copy read from the Mac), or nil when its first bytes are not a movie's or the
+    /// player cannot tell its length (a recording still being written, a damaged file): it stays a link.
     static func read(_ url: URL, keep: (any Sendable)? = nil) async -> ChiefMacMovie? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         let head = (try? handle.read(upToCount: 12)) ?? Data()
         try? handle.close()
         guard ChiefLocalVideo.isMovie(head) else { return nil }
         let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
-        var video = ConversationVideoInfo(durationMs: 0, width: 0, height: 0)
         #if canImport(CmuxConversationUI)
         // The same facts and poster a video sent from the phone gets (one rule for both).
-        video = await ConversationVideoImport.describe(AVURLAsset(url: url))
-        #endif
+        let video = await ConversationVideoImport.describe(AVURLAsset(url: url))
+        guard video.durationMs > 0 else { return nil }
         return ChiefMacMovie(url: url, byteCount: size, video: video, keep: keep)
+        #else
+        // Only the phone plays them (the video bubble is UIKit's).
+        return nil
+        #endif
     }
 
     /// The video bubble for the recording at `path` in message `messageID` (the same path in a later message

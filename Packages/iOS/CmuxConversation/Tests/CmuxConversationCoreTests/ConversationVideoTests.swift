@@ -269,6 +269,39 @@ private final class WaitLog: @unchecked Sendable {
         await #expect(throws: ConversationVideoUnavailable.self) { _ = try await store.videoData(for: remote) }
     }
 
+    /// A video that names a local copy that is gone (a kept transcript after the copy was removed) never
+    /// opens the player on the missing file, and its read fails at once instead of retrying.
+    @Test func aGoneLocalCopyFailsAtOnce() async throws {
+        let store = ConversationStore(backend: ScriptedBackend(total: 0), pageSize: 30)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let there = folder.appendingPathComponent("there.mp4")
+        try Data([0, 0, 0, 8]).write(to: there)
+        let kept = ConversationAttachment(id: "mac-video:m1:/tmp/there.mp4", kind: .video, width: 0, height: 0, url: there)
+        #expect(kept.directVideoURL == there)
+        #expect(!kept.isMissingLocalCopy)
+        let gone = ConversationAttachment(id: "mac-video:m1:/tmp/gone.mp4", kind: .video, width: 0, height: 0,
+                                          url: folder.appendingPathComponent("gone.mp4"))
+        #expect(gone.directVideoURL == nil)
+        #expect(gone.isMissingLocalCopy)
+        await #expect(throws: ConversationVideoUnavailable.self) { _ = try await store.videoData(for: gone) }
+        // A web address plays directly; only a local file can be gone.
+        let web = ConversationAttachment(id: "w", kind: .video, width: 0, height: 0, url: URL(string: "https://example.com/v.mp4"))
+        #expect(web.directVideoURL == web.url)
+        #expect(!web.isMissingLocalCopy)
+    }
+
+    /// A movie header can claim any length; one that is not a real length is 0 (no length), never a trap.
+    @Test func aBrokenLengthNeverTraps() {
+        #expect(ConversationVideoInfo.durationMs(seconds: 3.04) == 3_040)
+        #expect(ConversationVideoInfo.durationMs(seconds: 0) == 0)
+        #expect(ConversationVideoInfo.durationMs(seconds: 4.6e18) == 0)
+        #expect(ConversationVideoInfo.durationMs(seconds: .infinity) == 0)
+        #expect(ConversationVideoInfo.durationMs(seconds: .nan) == 0)
+        #expect(ConversationVideoInfo.durationMs(seconds: -1) == 0)
+    }
+
     /// A read that fails once (the link blinked) plays on the next try, with no prompt in between.
     @Test func playingRetriesAFailedReadOnItsOwn() async throws {
         let backend = FlakyVideoBackend(failures: 1)

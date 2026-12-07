@@ -256,8 +256,8 @@ public enum ConversationVideoImport {
     /// is left out; the video still sends.
     public static func describe(_ asset: AVAsset) async -> ConversationVideoInfo {
         var info = ConversationVideoInfo(durationMs: 0, width: 0, height: 0)
-        if let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds.isFinite {
-            info.durationMs = Int((duration.seconds * 1000).rounded())
+        if let duration = try? await asset.load(.duration), duration.isNumeric {
+            info.durationMs = ConversationVideoInfo.durationMs(seconds: duration.seconds)
         }
         if let track = try? await asset.loadTracks(withMediaType: .video).first,
            let loaded = try? await track.load(.naturalSize, .preferredTransform) {

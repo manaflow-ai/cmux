@@ -19,6 +19,14 @@ public struct ConversationVideoInfo: Sendable, Hashable, Codable {
         self.poster = poster
     }
 
+    /// `seconds` as whole milliseconds; 0 for a length that is not a real one (not finite, negative, or
+    /// beyond a billion seconds, which a damaged or crafted movie header can claim): such a value would
+    /// trap when made an `Int`.
+    public static func durationMs(seconds: Double) -> Int {
+        guard seconds.isFinite, seconds >= 0, seconds < 1e9 else { return 0 }
+        return Int((seconds * 1000).rounded())
+    }
+
     /// The length a video's badge shows: `0:07`, `12:03`, `1:02:03`.
     public var clock: String { Self.clock(ms: durationMs) }
 
@@ -133,6 +141,7 @@ extension ConversationStore {
     /// fails at once.
     public func videoData(for attachment: ConversationAttachment) async throws -> Data {
         if let local = attachment.localData { return local }
+        if attachment.isMissingLocalCopy { throw ConversationVideoUnavailable() }
         let retrying: (any Error) -> Bool = { !($0 is ConversationVideoUnavailable) }
         if let url = attachment.url {
             return try await ConversationRetry.run(retrying: retrying) { try await URLSession.shared.data(from: url).0 }
@@ -141,6 +150,24 @@ extension ConversationStore {
             return try await ConversationRetry.run(retrying: retrying) { try await videos.videoData(for: attachment) }
         }
         throw ConversationVideoUnavailable()
+    }
+}
+
+extension ConversationAttachment {
+    /// The address a video plays from directly, without reading its bytes: its URL when it has no bytes
+    /// of its own, unless that URL is a local file that is gone (a copy a kept transcript still names
+    /// after it was removed). Nil: read the bytes (``ConversationStore/videoData(for:)``).
+    public var directVideoURL: URL? {
+        guard localData == nil, let url else { return nil }
+        if url.isFileURL, !FileManager.default.fileExists(atPath: url.path) { return nil }
+        return url
+    }
+
+    /// Whether this video names a local copy that is gone: no read can bring it back, so playing it
+    /// fails at once (the player would open on a missing file).
+    public var isMissingLocalCopy: Bool {
+        guard localData == nil, let url, url.isFileURL else { return false }
+        return !FileManager.default.fileExists(atPath: url.path)
     }
 }
 

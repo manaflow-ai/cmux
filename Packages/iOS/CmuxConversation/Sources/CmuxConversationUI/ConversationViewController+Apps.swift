@@ -658,7 +658,7 @@ extension ConversationViewController {
         }
         guard presentedViewController == nil else { return }
         view.endEditing(true)
-        if attachment.localData == nil, let url = attachment.url {
+        if let url = attachment.directVideoURL {
             presentVideoPlayer(url: url)
             return
         }
