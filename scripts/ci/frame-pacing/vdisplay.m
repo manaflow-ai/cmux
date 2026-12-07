@@ -1,9 +1,12 @@
 // vdisplay: hold a virtual display at a chosen refresh rate until killed (or HOLD seconds).
-// Usage: VDisplay HZ HOLD_SECONDS [main|mirror|-] [WIDTHxHEIGHT] [hidpi|hidpi-points], or VDisplay probe. `hidpi` makes a
+// Usage: VDisplay HZ HOLD_SECONDS [main|mirror|-] [WIDTHxHEIGHT] [hidpi|hidpi-points] [serial=N], or VDisplay probe. `hidpi` makes a
 // backing-scale-2 display of WIDTHxHEIGHT points (twice the pixels): the Liquid Glass Parity matrix's 2x
 // cells on a host whose own screen is 1x (scripts/measure/glass-parity.sh). A copy of cmuxterm-hq's
 // build-fleet/mini-ops/vdisplay.m (`fleet vdisplay`); keep the two in step (this copy adds `main` and
 // `probe`, 2026-10-23).
+// `serial=N` (any place after HOLD_SECONDS; default 1) is the display's serial number: macOS makes no second virtual
+// display with the vendor, product and serial of one that is up, so beside a kept helper (a host that holds a
+// virtual display for its GUI session) a caller asks for another serial after "CGVirtualDisplay unavailable".
 // `probe` creates no display: it prints "main DISPLAY_ID p50_ms" for the current main display (its measured
 // CVDisplayLink interval, 0 when it does not tick) and exits. scripts/measure/split-spring.sh runs it after a
 // VDISPLAY-FALLBACK, so the report still says which refresh the real display measured at.
@@ -259,7 +262,9 @@ int main(int argc, char **argv) {
     descriptor.maxPixelsWide = width * factor;
     descriptor.maxPixelsHigh = height * factor;
     descriptor.sizeInMillimeters = CGSizeMake(600, 600.0 * height / width);  // about 81 dpi, as 1920x1080 at 600 x 340
-    descriptor.productID = 0x6d6f; descriptor.vendorID = 0x6d6f; descriptor.serialNum = 1;
+    unsigned int serial = 1;
+    for (int i = 3; i < argc; i++) if (strncmp(argv[i], "serial=", 7) == 0) serial = (unsigned int)strtoul(argv[i] + 7, NULL, 10);
+    descriptor.productID = 0x6d6f; descriptor.vendorID = 0x6d6f; descriptor.serialNum = serial;
     CGVirtualDisplay *display = [[CGVirtualDisplay alloc] initWithDescriptor:descriptor];
     if (!display) { printf("error: CGVirtualDisplay unavailable\n"); return 1; }
     CGVirtualDisplaySettings *settings = [CGVirtualDisplaySettings new];
