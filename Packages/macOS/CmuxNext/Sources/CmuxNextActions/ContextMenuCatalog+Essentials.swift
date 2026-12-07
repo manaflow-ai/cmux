@@ -69,10 +69,11 @@ nonisolated enum ContextMenuEssentials {
                    close: ["closeTab", "closeOtherTabsInPane", "closeTabsToRight"],
                    beforeMore: [.action("palette.copySurfaceLink")], more: []),
         // Menu Redesign: 6 everyday pane rows with no 40-row New ▸ matrix, no Split Left/Up, no
-        // Swap/Move ▸, and no More ▸ dumpster (`more: []`).
+        // Swap/Move ▸, and no More ▸ dumpster (`more: []`). Copy Pane Link sits in its own section
+        // above Close Pane (Leo 2026-12-06: "PANE COPY PANE LINK"; Rust `copy_links`).
         .pane: Rows(top: [.action("splitRight"), .action("splitDown"), .separator,
-                          .action("toggleSplitZoom"), .action("equalizeSplits"), .action("renamePane")],
-                    close: ["closePane"], beforeMore: [], more: []),
+                          .action("toggleSplitZoom"), .action("equalizeSplits"), .action("renamePane"), .separator],
+                    close: ["closePane"], beforeMore: [.action("palette.copyPaneLink")], more: []),
     ]
 
     /// The workspace menu opened on one of several selected rows, as Chrome's menu on several

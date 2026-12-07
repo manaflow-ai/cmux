@@ -107,6 +107,7 @@ struct ContextMenuShapeTests {
         #expect(pane.map { $0.isSeparator ? nil : $0.id } == [
             "splitRight", "splitDown", nil,
             "toggleSplitZoom", "equalizeSplits", "renamePane", nil,
+            "palette.copyPaneLink", nil,
             "closePane",
         ])
         #expect(submenu("Split", in: pane) == nil)

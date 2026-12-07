@@ -105,7 +105,7 @@ enum CmuxStrings {
         String(localized: "home.replyQuote.remove", defaultValue: "Remove Quote", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var copyLink: String {
-        String(localized: "home.message.copyLink", defaultValue: "Copy Link", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
+        String(localized: "home.message.copyLink", defaultValue: "Copy Message Link", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
     }
     static var notDelivered: String {
         String(localized: "label.notDelivered", defaultValue: "Not Delivered", table: "CmuxHome", bundle: MessagesLabLocalization.bundle)
