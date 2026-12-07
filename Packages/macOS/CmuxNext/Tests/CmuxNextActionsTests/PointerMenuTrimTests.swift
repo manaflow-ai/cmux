@@ -35,8 +35,9 @@ struct PointerMenuTrimTests {
             "customize.open",
             "disconnectRemoteTab", "duplicateTab", "file.openAsPage",
             "home.messageAbout",
-            // macScreen.open, macScreen.stopViewing: the Screen Sharing rows that #42789 put into the tab menu.
-            "macScreen.open", "macScreen.stopViewing",
+            // macScreen.stopViewing: a Screen Sharing tab's Stop Viewing row (#42789). Its Screen Sharing row is
+            // palette-only (``PaletteOnlyActions``, Lawrence 2026-12-07).
+            "macScreen.stopViewing",
             // moveSurfaceLeft, moveSurfaceRight: the strip reorders by drag (dragGesture, Leo 2026-11-22).
             "moveSurfaceToNextPane", "moveSurfaceToPaneDown", "moveSurfaceToPaneLeft",
             "moveSurfaceToPaneRight", "moveSurfaceToPaneUp", "moveSurfaceToPreviousPane",
@@ -86,8 +87,6 @@ struct PointerMenuTrimTests {
             "pane.setTint", "pane.clearBackground", "reconnectPane", "palette.copyPaneID", "palette.copyPaneLink",
             "pane.screenshot", "equalizeSplits", "pane.toggleTabBar", "agentPaneZoomIn", "agentPaneZoomOut", "agentPaneZoomReset",
             "remote.openRemote",
-            // macScreen.open: Open Screen Sharing, the row that #42789 put into the pane menu.
-            "macScreen.open",
             // customize.open: Customize…, the row #43407 put on each big part's right-click menu.
             "customize.open",
         ]
