@@ -81,12 +81,11 @@ export function ChiefRoutePage({
   const route = state.route;
   if (!route || (route.kind !== "newChief" && route.kind !== "editChief") || !state.ready) return null;
   const chief = route.kind === "editChief" ? state.chiefs.get(route.chief) : undefined;
-  const reason =
-    !state.capabilities.chiefs || (route.kind === "newChief" && !state.canCreateChief)
-      ? t("sheet.unavailable.body")
-      : route.kind === "editChief" && !chief
-        ? t("sheet.chiefMissing")
-        : undefined;
+  const reason = !state.capabilities.chiefs || (route.kind === "newChief" && !state.canCreateChief)
+    ? t("sheet.unavailable.body")
+    : route.kind === "editChief" && !chief
+      ? t("sheet.chiefMissing")
+      : undefined;
   if (reason)
     return (
       <div className="lg-empty" data-chief-page="unavailable">

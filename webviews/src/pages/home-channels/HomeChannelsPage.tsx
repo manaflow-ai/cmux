@@ -579,11 +579,7 @@ export function HomeChannelsPage({
                 onSelect={select}
                 onOpenPalette={() => setPalette(true)}
                 onCompose={online && caps.start ? () => store.sheets.open({ kind: "newMessage" }) : undefined}
-                onNewChief={
-                  online && caps.chiefs && sheetState.canCreateChief
-                    ? () => store.sheets.open({ kind: "newChief" })
-                    : undefined
-                }
+                onNewChief={online && caps.chiefs && sheetState.canCreateChief ? () => store.sheets.open({ kind: "newChief" }) : undefined}
                 onNewCloudMachine={newCloudMachine}
                 cloudEntry={cloudEntry}
                 actions={rowActions}
