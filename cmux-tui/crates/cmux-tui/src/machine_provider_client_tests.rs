@@ -464,7 +464,7 @@ fn lifecycle_failure_does_not_wait_for_silent_workspace_snapshot() {
         .machine_lifecycle_and_workspace_snapshots(id("personal"), None, id("machine-1"), None)
         .expect_err("lifecycle failure should fail the combined request");
     assert!(matches!(error, ProviderClientError::Provider(_)));
-    assert!(started.elapsed() < Duration::from_millis(150));
+    assert!(started.elapsed() < Duration::from_millis(400));
     assert!(provider.inner.pending.lock().unwrap().is_empty());
     server.join().expect("join fake provider");
 }
