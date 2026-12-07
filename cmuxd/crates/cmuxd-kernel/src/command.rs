@@ -34,6 +34,11 @@ pub enum KernelCommand {
         direction: SplitDirection,
         ratio_bps: u16,
     },
+    ResizeSplit {
+        screen_id: ScreenId,
+        split_id: u64,
+        ratio_bps: u16,
+    },
     FocusPane {
         pane_id: PaneId,
     },

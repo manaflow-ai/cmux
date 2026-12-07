@@ -1,19 +1,39 @@
-//! Terminal attachment, I/O, resize, screen/scrollback, and tab lifecycle handlers for v12.
+//! Terminal attachment, I/O, screen/scrollback, and tab lifecycle handlers for `compat_v12`.
 
+use crate::compat_v12::attach_stream::{ActiveAttach, ByteAttachState, SnapshotAttachState};
 use crate::compat_v12::helpers::{
     V12CommandOutcome, V12ConnState, extract_input_bytes, find_tab_by_handle,
     find_terminal_for_surface, resolve_surface_terminal,
 };
 use crate::compat_v12::tree::{V12Meta, terminal_wire_id};
 use crate::runtime::DaemonRuntime;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
 use cmuxd_kernel::KernelCommand;
+use cmuxd_term::{
+    deflate_history_chunks, host_snapshot_version, size_state_json, snapshot_ready_event,
+    vt_state_event,
+};
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
-static LEASE_COUNTER: AtomicU64 = AtomicU64::new(1);
+const TYPED_SUBMIT_GAP: Duration = Duration::from_millis(250);
+const MAX_SEND_ONCE_KEYS: usize = 4096;
+
+static SENT_KEYS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn claim_send_key(key: &str) -> bool {
+    let set = SENT_KEYS.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut guard = set.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.contains(key) {
+        return false;
+    }
+    if guard.len() >= MAX_SEND_ONCE_KEYS {
+        guard.clear();
+    }
+    guard.insert(key.to_string());
+    true
+}
 
 pub(crate) fn handle_attach_surface(
     rt: &Arc<DaemonRuntime>,
@@ -22,76 +42,192 @@ pub(crate) fn handle_attach_surface(
     msg: &Value,
 ) -> V12CommandOutcome {
     let surf_opt = msg.get("surface").and_then(Value::as_u64);
+    let expected_gen = msg.get("expected_generation").and_then(Value::as_str);
     let expected_tid = msg.get("expected_terminal_id").and_then(Value::as_str);
+
+    if let Some(gen_str) = expected_gen
+        && gen_str != rt.generation.to_string()
+    {
+        return V12CommandOutcome::err(
+            "attachment_generation_mismatch",
+            "attachment_generation_mismatch",
+        );
+    }
+    if expected_gen.is_some() != expected_tid.is_some() {
+        return V12CommandOutcome::err(
+            "invalid_params",
+            "attachment identity requires generation and terminal together",
+        );
+    }
+
+    let initial_size = match (
+        msg.get("cols").and_then(Value::as_u64),
+        msg.get("rows").and_then(Value::as_u64),
+    ) {
+        (Some(c), Some(r)) => Some((c.max(1) as u16, r.max(1) as u16)),
+        (None, None) => None,
+        _ => {
+            return V12CommandOutcome::err(
+                "invalid_params",
+                "attach-surface cols and rows must be supplied together",
+            );
+        }
+    };
 
     let (surf_h, tid) = match resolve_surface_terminal(rt, meta, surf_opt, expected_tid) {
         Some(pair) => pair,
         None => return V12CommandOutcome::err("not_found", "surface or terminal not found"),
     };
 
-    if let (Some(c), Some(r)) = (
-        msg.get("cols").and_then(Value::as_u64),
-        msg.get("rows").and_then(Value::as_u64),
-    ) {
-        let _ = rt.terminals.resize(&tid, c as u16, r as u16);
+    // Validate expected_terminal_id agrees with the placed surface when both are supplied.
+    if let Some(raw_expected) = expected_tid {
+        let matches = {
+            let m = meta.lock().unwrap_or_else(|e| e.into_inner());
+            m.resolve_terminal(raw_expected).as_ref() == Some(&tid)
+                || format!("term_{}", terminal_wire_id(&tid, &m)) == raw_expected
+                || terminal_wire_id(&tid, &m) == raw_expected
+        };
+        if !matches {
+            return V12CommandOutcome::err(
+                "attachment_terminal_mismatch",
+                "attachment_terminal_mismatch",
+            );
+        }
     }
 
-    let info = match rt.terminals.info(&tid) {
-        Ok(i) => i,
-        Err(e) => return V12CommandOutcome::err("not_found", e.to_string()),
+    // Check whether caller requested GHOSTSNP snapshots and host version matches.
+    let wants_snapshot = match msg.get("snapshot").and_then(Value::as_str) {
+        None => false,
+        Some("ghostsnp") => {
+            let host_ver = host_snapshot_version();
+            let req_ver = msg
+                .get("snapshot_version")
+                .and_then(Value::as_u64)
+                .map(|v| v as u16);
+            host_ver > 0 && req_ver == Some(host_ver)
+        }
+        Some(other) => {
+            return V12CommandOutcome::err(
+                "invalid_params",
+                format!("invalid: unsupported snapshot encoding {other:?}"),
+            );
+        }
     };
-    let (replay_bytes, _) = rt
-        .terminals
-        .vt_replay_bytes(&tid, 256 * 1024)
-        .unwrap_or_default();
 
-    let lease_n = LEASE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let lease = format!("lease-{lease_n}");
-    let participant = format!("client-{lease_n}");
+    // Cleanly detach any prior attachment on this connection before opening a new one.
+    if let Some(prev) = conn.active_attach.take() {
+        let _ = rt.terminals.detach_view(prev.terminal_id(), prev.lease());
+    }
 
-    conn.attached_surface = Some(surf_h);
-    conn.attached_terminal = Some(tid);
-    conn.attached_lease = Some(lease.clone());
+    let identity = conn.sizing_identity();
+    if wants_snapshot {
+        let local_history = msg
+            .get("snapshot_local_history")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let backlog = msg
+            .get("viewer_backlog_bytes")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
+        let handle = match rt.terminals.attach_snapshot_stream(
+            &tid,
+            &identity,
+            initial_size,
+            local_history,
+            backlog,
+        ) {
+            Ok(h) => h,
+            Err(e) => return V12CommandOutcome::err("internal", e.to_string()),
+        };
+
+        let ready_ev = snapshot_ready_event(surf_h, &handle.initial);
+        let mut pending_history = VecDeque::new();
+        if let Ok(chunks) = deflate_history_chunks(&handle.initial.history) {
+            pending_history.extend(chunks);
+        }
+
+        let mut reply_data = json!({ "lease": handle.lease });
+        if conn.shared_sizing
+            && let Some(map) = reply_data.as_object_mut()
+        {
+            map.insert(
+                "participant".into(),
+                Value::String(handle.participant.clone()),
+            );
+            map.insert(
+                "size_state".into(),
+                size_state_json(&handle.size_state, conn.open_device_kinds),
+            );
+        }
+
+        conn.active_attach = Some(ActiveAttach::Snapshot(SnapshotAttachState {
+            surface: surf_h,
+            terminal_id: tid,
+            lease: handle.lease,
+            participant: handle.participant,
+            last_size_generation: handle.size_state.generation,
+            generation: handle.initial.generation,
+            offset: handle.initial.offset,
+            version: handle.initial.version,
+            receiver: handle.receiver,
+            gate: handle.gate,
+            pending_history,
+            hidden_batch: Vec::new(),
+            hidden_batch_flush_at: None,
+            held_scroll: None,
+            last_output_at: None,
+            digest_sent_at: None,
+        }));
+        conn.visible = true;
+
+        let mut out = V12CommandOutcome::ok(reply_data);
+        out.before_reply_events.push(ready_ev);
+        return out;
+    }
+
+    // Legacy byte-replay attach.
+    let handle =
+        match rt
+            .terminals
+            .attach_byte_stream(&tid, &identity, initial_size, conn.pending_sequence)
+        {
+            Ok(h) => h,
+            Err(e) => return V12CommandOutcome::err("internal", e.to_string()),
+        };
+
+    let vt_ev = vt_state_event(
+        surf_h,
+        &handle.replay,
+        conn.color_overrides,
+        conn.pending_sequence,
+    );
+    let mut reply_data = json!({ "lease": handle.lease });
+    if conn.shared_sizing
+        && let Some(map) = reply_data.as_object_mut()
+    {
+        map.insert(
+            "participant".into(),
+            Value::String(handle.participant.clone()),
+        );
+        map.insert(
+            "size_state".into(),
+            size_state_json(&handle.size_state, conn.open_device_kinds),
+        );
+    }
+
+    conn.active_attach = Some(ActiveAttach::Byte(ByteAttachState {
+        surface: surf_h,
+        terminal_id: tid,
+        lease: handle.lease,
+        participant: handle.participant,
+        last_size_generation: handle.size_state.generation,
+        stream_offset: handle.stream_offset,
+        receiver: handle.receiver,
+    }));
     conn.visible = true;
 
-    let mut out = V12CommandOutcome::ok(json!({
-        "lease": lease,
-        "participant": participant,
-        "size_state": {
-            "generation": 1,
-            "cols": info.cols,
-            "rows": info.rows,
-            "reason": "latest",
-            "owners": [participant],
-            "policy": {
-                "mode": "latest",
-                "priority": [],
-                "fixed": null,
-            },
-            "participants": [{
-                "id": participant,
-                "user_id": null,
-                "display_name": null,
-                "device_kind": "mac",
-                "device_name": null,
-                "device_id": null,
-                "via": null,
-                "viewport": { "cols": info.cols, "rows": info.rows },
-                "counts_override": null,
-                "counts": true,
-                "priority_key": "anon:local/mac",
-            }],
-        }
-    }));
-    // `TerminalAttachment` expects `vt-state` BEFORE the attach reply so unplaced targets
-    // resolve `surface` before the reply returns and before live output begins.
-    out.before_reply_events.push(json!({
-        "event": "vt-state",
-        "surface": surf_h,
-        "cols": info.cols,
-        "rows": info.rows,
-        "replay": B64.encode(&replay_bytes),
-    }));
+    let mut out = V12CommandOutcome::ok(reply_data);
+    out.before_reply_events.push(vt_ev);
     out
 }
 
@@ -105,6 +241,22 @@ pub(crate) fn handle_send_input(
         .get("no_reply")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if let Some(key) = msg.get("key").and_then(Value::as_str) {
+        if key.is_empty() || key.len() > 256 {
+            return V12CommandOutcome::err(
+                "invalid_params",
+                "bad request: key must be 1 to 256 bytes",
+            );
+        }
+        if !claim_send_key(key) {
+            return if no_reply {
+                V12CommandOutcome::silent()
+            } else {
+                V12CommandOutcome::ok(json!({}))
+            };
+        }
+    }
+
     let tid = msg
         .get("terminal_id")
         .and_then(Value::as_str)
@@ -118,7 +270,7 @@ pub(crate) fn handle_send_input(
                 .and_then(Value::as_u64)
                 .and_then(|s| resolve_surface_terminal(rt, meta, Some(s), None).map(|(_, t)| t))
         })
-        .or_else(|| conn.attached_terminal.clone());
+        .or_else(|| conn.attached_terminal());
 
     let Some(tid) = tid else {
         return if no_reply {
@@ -128,16 +280,45 @@ pub(crate) fn handle_send_input(
         };
     };
 
-    let Some(bytes) = extract_input_bytes(msg) else {
+    let paste = msg.get("paste").and_then(Value::as_bool).unwrap_or(false);
+    let submit = msg.get("submit").and_then(Value::as_bool).unwrap_or(false);
+    let bytes = extract_input_bytes(msg);
+    if bytes.is_none() && !submit {
         return V12CommandOutcome::err("invalid_params", "missing bytes or text");
-    };
-    if let Err(e) = rt.terminals.write(&tid, &bytes) {
-        return if no_reply {
-            V12CommandOutcome::silent()
-        } else {
-            V12CommandOutcome::err("io_error", e.to_string())
-        };
     }
+
+    let mut wrote_text = false;
+    if let Some(ref b) = bytes
+        && !b.is_empty()
+    {
+        wrote_text = true;
+        let res = if paste {
+            rt.terminals.write_paste(&tid, b)
+        } else {
+            rt.terminals.write(&tid, b)
+        };
+        if let Err(e) = res {
+            return if no_reply {
+                V12CommandOutcome::silent()
+            } else {
+                V12CommandOutcome::err("io_error", e.to_string())
+            };
+        }
+    }
+    if submit {
+        if !paste && wrote_text {
+            std::thread::sleep(TYPED_SUBMIT_GAP);
+        }
+        if let Err(e) = rt.terminals.write(&tid, b"\r") {
+            return if no_reply {
+                V12CommandOutcome::silent()
+            } else {
+                V12CommandOutcome::err("io_error", format!("submit failed after text: {e}"))
+            };
+        }
+    }
+
+    let _ = rt.terminals.note_size_activity(&tid, conn.client_id);
 
     if no_reply {
         V12CommandOutcome::silent()
@@ -151,53 +332,35 @@ pub(crate) fn handle_send_key(
     conn: &V12ConnState,
     msg: &Value,
 ) -> V12CommandOutcome {
-    let key = msg.get("key").and_then(Value::as_str).unwrap_or("");
-    let bytes: &[u8] = match key {
-        "enter" | "return" => b"\r",
-        "tab" => b"\t",
-        "escape" | "esc" => b"\x1b",
-        "backspace" => b"\x7f",
-        "ctrl+c" | "c-c" => b"\x03",
-        "ctrl+d" | "c-d" => b"\x04",
-        other => other.as_bytes(),
-    };
-    let tid = msg
-        .get("surface")
-        .and_then(Value::as_u64)
-        .and_then(|s| find_terminal_for_surface(rt, s))
-        .or_else(|| conn.attached_terminal.clone());
-    let Some(tid) = tid else {
-        return V12CommandOutcome::err("not_found", "surface not found");
-    };
-    match rt.terminals.write(&tid, bytes) {
-        Ok(()) => V12CommandOutcome::ok(json!({})),
-        Err(e) => V12CommandOutcome::err("io_error", e.to_string()),
+    let mut chords: Vec<String> = Vec::new();
+    if let Some(arr) = msg.get("keys").and_then(Value::as_array) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                chords.push(s.to_string());
+            }
+        }
+    } else if let Some(k) = msg.get("key").and_then(Value::as_str)
+        && !k.is_empty()
+    {
+        chords.push(k.to_string());
     }
-}
-
-pub(crate) fn handle_resize_surface(
-    rt: &Arc<DaemonRuntime>,
-    conn: &V12ConnState,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let cols = msg.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16;
-    let rows = msg.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16;
+    if chords.is_empty() {
+        return V12CommandOutcome::err("invalid_params", "missing keys");
+    }
     let tid = msg
         .get("surface")
         .and_then(Value::as_u64)
         .and_then(|s| find_terminal_for_surface(rt, s))
-        .or_else(|| conn.attached_terminal.clone());
+        .or_else(|| conn.attached_terminal());
     let Some(tid) = tid else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
-    match rt.terminals.resize(&tid, cols, rows) {
-        Ok(()) => V12CommandOutcome::ok(json!({
-            "accepted": true,
-            "outcome": "applied",
-            "cols": cols,
-            "rows": rows,
-        })),
-        Err(e) => V12CommandOutcome::err("io_error", e.to_string()),
+    match rt.terminals.send_key_chords(&tid, &chords) {
+        Ok(()) => {
+            let _ = rt.terminals.note_size_activity(&tid, conn.client_id);
+            V12CommandOutcome::ok(json!({}))
+        }
+        Err(e) => V12CommandOutcome::err("invalid_params", e),
     }
 }
 
@@ -316,15 +479,20 @@ pub(crate) fn handle_read_screen(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12Com
     let Some(tid) = find_terminal_for_surface(rt, surf_h) else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
-    match rt.terminals.snapshot(&tid) {
-        Ok(snap) => V12CommandOutcome::ok(json!({
-            "text": snap.lines.join("\n"),
-            "cols": snap.cols,
-            "rows": snap.rows,
-            "cursor": { "x": snap.cursor_col, "y": snap.cursor_row },
-        })),
-        Err(e) => V12CommandOutcome::err("not_found", e.to_string()),
-    }
+    let text = match rt.terminals.active_text(&tid) {
+        Ok(t) => t,
+        Err(e) => return V12CommandOutcome::err("not_found", e.to_string()),
+    };
+    let snap = rt.terminals.snapshot(&tid).ok();
+    V12CommandOutcome::ok(json!({
+        "text": text,
+        "cols": snap.as_ref().map(|s| s.cols).unwrap_or(80),
+        "rows": snap.as_ref().map(|s| s.rows).unwrap_or(24),
+        "cursor": {
+            "x": snap.as_ref().map(|s| s.cursor_col).unwrap_or(0),
+            "y": snap.as_ref().map(|s| s.cursor_row).unwrap_or(0),
+        },
+    }))
 }
 
 pub(crate) fn handle_read_scrollback(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
@@ -334,17 +502,34 @@ pub(crate) fn handle_read_scrollback(rt: &Arc<DaemonRuntime>, msg: &Value) -> V1
     let Some(tid) = find_terminal_for_surface(rt, surf_h) else {
         return V12CommandOutcome::err("not_found", "surface not found");
     };
-    let limit = msg.get("limit").and_then(Value::as_u64).unwrap_or(500) as usize;
-    let lines = rt
-        .terminals
-        .scrollback_tail(&tid, limit)
-        .unwrap_or_default();
-    let total = lines.len();
-    let rows: Vec<Value> = lines
+    let start = msg.get("start").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let count_u64 = msg
+        .get("count")
+        .or_else(|| msg.get("limit"))
+        .and_then(Value::as_u64)
+        .unwrap_or(500);
+    let Ok(count) = u16::try_from(count_u64) else {
+        return V12CommandOutcome::err("invalid_params", "count out of range");
+    };
+    let page = match rt.terminals.styled_scrollback(&tid, start, count) {
+        Ok(p) => p,
+        Err(e) => return V12CommandOutcome::err("not_found", e.to_string()),
+    };
+    let rows: Vec<Value> = page
+        .rows
         .into_iter()
-        .map(|text| json!({ "runs": [{ "text": text }] }))
+        .enumerate()
+        .map(|(row, runs)| {
+            let run_vals: Vec<Value> = runs.iter().map(|r| r.to_v12_json()).collect();
+            json!({ "row": row as u16, "runs": run_vals })
+        })
         .collect();
-    V12CommandOutcome::ok(json!({ "rows": rows, "start": 0, "total": total }))
+    V12CommandOutcome::ok(json!({
+        "rows": rows,
+        "start": page.start,
+        "total": page.total,
+        "epoch": page.epoch,
+    }))
 }
 
 pub(crate) fn handle_last_command(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {

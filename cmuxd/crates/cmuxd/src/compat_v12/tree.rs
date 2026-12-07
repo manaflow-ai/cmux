@@ -70,7 +70,10 @@ impl V12Meta {
     }
 }
 
-/// Capabilities advertised by `cmuxd v2` in v12 `identify` (all 7 required + core optional).
+/// Static capabilities genuinely implemented and verified by `cmuxd v2`.
+/// Snapshot capabilities (`terminal-snapshot-v1`, `terminal-snapshot-history-v1`,
+/// `terminal-snapshot-local-history-v1`) are appended dynamically in `build_v12_capabilities`
+/// only when `cmuxd_term::host_snapshot_version() > 0` (`--features ghostty`).
 pub const V12_CAPABILITIES: &[&str] = &[
     // 7 required by `cmux-tui/spec/gui-capabilities.json`
     "workspace-registry-v1",
@@ -80,14 +83,19 @@ pub const V12_CAPABILITIES: &[&str] = &[
     "view-attachment-lease-v1",
     "view-attachment-detach-v1",
     "attach-initial-size",
-    // Production optional capabilities implemented by cmuxd v2
+    // Production optional capabilities genuinely implemented by cmuxd v2
     "attach-frames-v1",
     "attach-identity-v1",
     "create-terminal-workspace-v1",
     "daemon-build-v1",
     "shared-sizing-v1",
+    "open-device-kinds-v1",
     "attach-visibility-v1",
     "subscribe-scroll-on-attach-v1",
+    "terminal-pending-sequence-v1",
+    "terminal-color-overrides-v1",
+    "send-key-v1",
+    "send-typed-submit-v1",
     "conversation-tabs-v1",
     "agent-session-tabs-v1",
     "conversation-tab-split-v1",
@@ -96,25 +104,22 @@ pub const V12_CAPABILITIES: &[&str] = &[
     "terminal-placement-env-v1",
     "terminal-shell-args-v1",
     "terminal-frontend-shell-integration-v1",
-    "split-client-keys-v1",
-    "split-client-split-id-v1",
-    "split-before-v1",
-    "split-around-v1",
     "batch-close-v1",
-    "close-reason-v1",
-    "close-workspace-if-empty-v1",
-    "terminal-reap-v1",
-    "terminal-reaper-active-v1",
     "notification-source-v1",
-    "notification-ack-v1",
     "terminal-last-command-v1",
-    "tab-restart-v1",
-    "workspace-metadata-v1",
-    "workspace-name-source-v1",
-    "tab-metadata-v1",
     "session-identity-v1",
-    "tree-selection-deltas-v1",
 ];
+
+/// Full capability list advertised in `identify`, including snapshot capabilities when built with Ghostty.
+pub fn build_v12_capabilities() -> Vec<&'static str> {
+    let mut caps = V12_CAPABILITIES.to_vec();
+    if cmuxd_term::host_snapshot_version() > 0 {
+        caps.push("terminal-snapshot-v1");
+        caps.push("terminal-snapshot-history-v1");
+        caps.push("terminal-snapshot-local-history-v1");
+    }
+    caps
+}
 
 /// Extract stable non-zero numeric handle from a `cmuxd-proto` ID (`ws-1` -> `1`, etc.).
 pub fn numeric_handle(id: &str) -> u64 {
@@ -171,7 +176,7 @@ pub fn build_v12_identify(rt: &DaemonRuntime) -> Value {
         "build_id": CMUXD_BUILD_ID,
         "protocol": 12,
         "min_protocol": 12,
-        "capabilities": V12_CAPABILITIES,
+        "capabilities": build_v12_capabilities(),
         "session": rt.session_name,
         "pid": std::process::id(),
         "registry_id": rt.registry_id,

@@ -31,6 +31,7 @@ async fn real_pty_spawn_echo_resize_and_clean_exit() {
         env: vec![("TERM".into(), "xterm-256color".into())],
         cols: 80,
         rows: 24,
+        ..Default::default()
     };
 
     let info = mgr.spawn(None, spec).expect("spawn /bin/sh PTY");
@@ -133,9 +134,10 @@ fn osc_tracker_parses_title_cwd_notifications_clipboard_and_osc133() {
 #[cfg(feature = "ghostty")]
 #[test]
 fn ghostty_screen_styled_grid_dirty_deltas_modes_osc_and_replay() {
-    use cmuxd_term::GhosttyScreen;
+    use cmuxd_term::{DefaultColors, GhosttyScreen};
 
-    let mut scr = GhosttyScreen::new(80, 24, 10 * 1024 * 1024).expect("init ghostty-vt");
+    let mut scr = GhosttyScreen::new(80, 24, 10 * 1024 * 1024, DefaultColors::default())
+        .expect("init ghostty-vt");
     assert_eq!(scr.backend_name(), "ghostty-vt");
 
     // Feed ANSI 24-bit color text, OSC 2 title, OSC 7 CWD, OSC 133, and modes
@@ -196,6 +198,7 @@ async fn four_pane_50mb_flood_backpressure_keeps_control_rpcs_under_5ms() {
                     env: vec![("TERM".into(), "xterm-256color".into())],
                     cols: 80,
                     rows: 24,
+                    ..Default::default()
                 },
             )
             .expect("spawn flood pane");

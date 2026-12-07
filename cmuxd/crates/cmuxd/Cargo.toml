@@ -34,3 +34,6 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-th
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true

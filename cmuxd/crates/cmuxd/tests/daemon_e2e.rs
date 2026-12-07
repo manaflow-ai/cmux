@@ -538,7 +538,7 @@ async fn v12_compat_control_and_binary_attach_frames_e2e() {
     let sci = send_cmd(
         &mut att_w,
         &mut att_br,
-        json!({"id": 10, "cmd": "set-client-info", "capabilities": ["attach-frames-v1"]}),
+        json!({"id": 10, "cmd": "set-client-info", "capabilities": ["attach-frames-v1", "shared-sizing-v1"]}),
     )
     .await;
     assert_eq!(sci["ok"], true);

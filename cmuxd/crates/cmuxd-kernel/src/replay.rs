@@ -144,6 +144,16 @@ impl KernelState {
                     );
                 }
             }
+            KernelEvent::SplitResized {
+                screen_id,
+                split_id,
+                ratio_bps,
+                ..
+            } => {
+                if let Some(scr) = self.screens.get_mut(screen_id) {
+                    scr.layout.set_ratio_at(*split_id, 1, *ratio_bps);
+                }
+            }
             KernelEvent::PaneFocused {
                 workspace_id,
                 screen_id,

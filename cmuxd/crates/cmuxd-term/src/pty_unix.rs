@@ -68,7 +68,13 @@ impl UnixPtyProcess {
         }
 
         set_cloexec(master);
-        set_winsize(master, spec.cols.max(1), spec.rows.max(1))?;
+        set_winsize(
+            master,
+            spec.cols.max(1),
+            spec.rows.max(1),
+            spec.cell_width_px.max(1),
+            spec.cell_height_px.max(1),
+        )?;
 
         let pid = unsafe { libc::fork() };
         if pid < 0 {
@@ -159,12 +165,37 @@ impl PtySession for UnixPtyProcess {
         Ok(())
     }
 
-    fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
-        set_winsize(self.master_fd, cols.max(1), rows.max(1))?;
-        unsafe {
-            libc::kill(-self.child_pid, libc::SIGWINCH);
+    fn resize(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        cell_width_px: u16,
+        cell_height_px: u16,
+    ) -> io::Result<()> {
+        // TIOCSWINSZ updates kernel winsize (including pixel dimensions) and automatically
+        // delivers SIGWINCH to the tty's actual foreground process group (including subshells
+        // and TUIs like vim/claude). Never send a duplicate kill(-child_pid, SIGWINCH).
+        set_winsize(
+            self.master_fd,
+            cols.max(1),
+            rows.max(1),
+            cell_width_px.max(1),
+            cell_height_px.max(1),
+        )
+    }
+
+    fn try_drain_nonblocking(&mut self, buf: &mut [u8]) -> usize {
+        if self.master_fd < 0 || buf.is_empty() {
+            return 0;
         }
-        Ok(())
+        let n = unsafe {
+            libc::read(
+                self.master_fd,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                buf.len(),
+            )
+        };
+        if n > 0 { n as usize } else { 0 }
     }
 
     fn try_wait(&mut self) -> Option<i32> {
@@ -241,6 +272,21 @@ impl PtySession for UnixPtyProcess {
                     let w = unsafe { libc::waitpid(child_pid, &mut st, libc::WNOHANG) };
                     if w == child_pid {
                         exit_code = Some(decode_wait_status(st));
+                        // Drain any trailing buffered PTY bytes before reporting child exit.
+                        loop {
+                            let n = unsafe {
+                                libc::read(
+                                    master_fd,
+                                    buf.as_mut_ptr() as *mut libc::c_void,
+                                    buf.len(),
+                                )
+                            };
+                            if n > 0 {
+                                on_output(&buf[..n as usize]);
+                            } else {
+                                break;
+                            }
+                        }
                         break;
                     }
                     continue;
@@ -258,6 +304,20 @@ impl PtySession for UnixPtyProcess {
                         continue;
                     }
                     break;
+                }
+            }
+            if exit_code.is_none() && !shutdown.load(Ordering::SeqCst) {
+                for _ in 0..25 {
+                    let mut st: libc::c_int = 0;
+                    let w = unsafe { libc::waitpid(child_pid, &mut st, libc::WNOHANG) };
+                    if w == child_pid {
+                        exit_code = Some(decode_wait_status(st));
+                        break;
+                    }
+                    if w < 0 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
                 }
             }
             on_exit(exit_code);
@@ -287,12 +347,18 @@ fn decode_wait_status(status: libc::c_int) -> i32 {
     }
 }
 
-fn set_winsize(fd: RawFd, cols: u16, rows: u16) -> io::Result<()> {
+fn set_winsize(
+    fd: RawFd,
+    cols: u16,
+    rows: u16,
+    cell_width_px: u16,
+    cell_height_px: u16,
+) -> io::Result<()> {
     let ws = libc::winsize {
         ws_row: rows,
         ws_col: cols,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
+        ws_xpixel: cols.saturating_mul(cell_width_px),
+        ws_ypixel: rows.saturating_mul(cell_height_px),
     };
     let rc = unsafe { libc::ioctl(fd, libc::TIOCSWINSZ as _, &ws) };
     if rc != 0 {

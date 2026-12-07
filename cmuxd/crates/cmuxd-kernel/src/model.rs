@@ -44,6 +44,31 @@ impl SplitNode {
         }
     }
 
+    /// Update `ratio_bps` of the split node at binary-heap index `target_id` (root = 1).
+    pub fn set_ratio_at(&mut self, target_id: u64, cur_id: u64, new_ratio_bps: u16) -> bool {
+        match self {
+            Self::Leaf(_) => false,
+            Self::Split {
+                ratio_bps,
+                first,
+                second,
+                ..
+            } => {
+                if cur_id == target_id {
+                    *ratio_bps = new_ratio_bps.clamp(1_000, 9_000);
+                    true
+                } else {
+                    first.set_ratio_at(target_id, cur_id.saturating_mul(2), new_ratio_bps)
+                        || second.set_ratio_at(
+                            target_id,
+                            cur_id.saturating_mul(2).saturating_add(1),
+                            new_ratio_bps,
+                        )
+                }
+            }
+        }
+    }
+
     /// Replace leaf `target` with a split containing `[target, new_pane]`.
     pub fn split_leaf(
         &mut self,

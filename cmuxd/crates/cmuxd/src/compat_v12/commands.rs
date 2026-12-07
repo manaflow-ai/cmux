@@ -1,25 +1,35 @@
 //! Command dispatcher and workspace/pane/conversation handlers for v12 & `cmux.protocol/2`.
 
 use crate::compat_v12::helpers::{
-    V12CommandOutcome, V12ConnState, default_user_cwd, extract_input_bytes, find_pane_by_handle,
-    find_workspace_by_param, pane_ancestors, resolve_or_create_target_pane,
-    spawn_terminal_tab_in_pane,
+    V12CommandOutcome, V12ConnState, default_user_cwd, extract_input_bytes, pane_ancestors,
+    resolve_or_create_target_pane, spawn_terminal_tab_in_pane,
 };
 use crate::compat_v12::projections::{
     handle_get_frontend_projection, handle_put_frontend_projection,
 };
+use crate::compat_v12::sizing_cmds::{
+    handle_clear_history, handle_copy_surface, handle_detach_attached_view, handle_get_cell_pixels,
+    handle_get_size_state, handle_note_size_activity, handle_reattach_view,
+    handle_release_attached_view_size, handle_release_surface_size, handle_resize_attached_view,
+    handle_resize_split, handle_resize_surface, handle_scroll_surface,
+    handle_set_attach_visibility, handle_set_cell_pixels, handle_set_client_sizing,
+    handle_set_default_colors, handle_set_size_counts, handle_set_size_policy,
+    handle_snapshot_request, handle_vt_state_cmd,
+};
 use crate::compat_v12::surface_cmds::{
     handle_attach_surface, handle_close_tabs, handle_close_terminal, handle_focus_tab,
     handle_last_command, handle_list_notifications, handle_read_screen, handle_read_scrollback,
-    handle_rename_tab, handle_reopen_tab, handle_resize_surface, handle_send_input,
-    handle_send_key,
+    handle_rename_tab, handle_reopen_tab, handle_send_input, handle_send_key,
 };
-use crate::compat_v12::tree::{
-    V12Meta, build_daemon_tree, build_v12_identify, numeric_handle, workspace_uuid,
+use crate::compat_v12::tree::{V12Meta, build_daemon_tree, build_v12_identify, numeric_handle};
+use crate::compat_v12::workspace_cmds::{
+    handle_close_pane, handle_close_workspace, handle_focus_pane, handle_focus_workspace,
+    handle_move_workspace, handle_rename_workspace, workspace_mutation_json,
 };
 use crate::runtime::DaemonRuntime;
 use cmuxd_kernel::KernelCommand;
-use cmuxd_proto::{KernelEvent, SplitDirection, TabKind, TerminalId};
+use cmuxd_proto::{KernelEvent, SplitDirection, TabKind};
+use cmuxd_term::TerminalDeviceKind;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,13 +46,9 @@ pub fn dispatch_v12_command(
     let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("");
     match cmd {
         "identify" => V12CommandOutcome::ok(build_v12_identify(rt)),
+        "ping" => V12CommandOutcome::ok(json!({ "pong": true })),
         "client-hello" => handle_client_hello(msg),
-        "set-client-info" => {
-            if let Some(caps) = msg.get("capabilities").and_then(Value::as_array) {
-                conn.attach_frames_v1 = caps.iter().any(|v| v.as_str() == Some("attach-frames-v1"));
-            }
-            V12CommandOutcome::ok(json!({}))
-        }
+        "set-client-info" => handle_set_client_info(conn, msg),
         "subscribe" => {
             conn.subscribed = true;
             V12CommandOutcome::ok(json!({
@@ -67,33 +73,28 @@ pub fn dispatch_v12_command(
         "list-notifications" => handle_list_notifications(rt),
         "get-frontend-projection" => handle_get_frontend_projection(meta, msg),
         "put-frontend-projection" => handle_put_frontend_projection(meta, msg),
-        "ack-tab-notifications"
-        | "set-default-colors"
-        | "set-client-sizing"
-        | "set-size-counts"
-        | "set-size-policy"
-        | "set-attach-visibility"
-        | "release-attached-view-size"
-        | "terminal-clipboard-subscribe"
-        | "terminal-clipboard-reply"
-        | "set-terminal-keep"
-        | "set-tab-pinned"
-        | "swap-pane"
-        | "resize-split"
-        | "apps-provider-register"
-        | "apps-link-changed"
-        | "flush-launch-snapshot"
-        | "clear-history" => {
-            if cmd == "set-attach-visibility" {
-                conn.visible = msg.get("visible").and_then(Value::as_bool).unwrap_or(true);
-            }
-            V12CommandOutcome::ok(json!({}))
-        }
-        "set-workspace-metadata" => handle_set_workspace_metadata(rt, meta, msg),
+        "set-default-colors" => handle_set_default_colors(rt, msg),
+        "set-client-sizing" => handle_set_client_sizing(rt, conn, msg),
+        "set-size-counts" => handle_set_size_counts(rt, conn, msg),
+        "set-size-policy" => handle_set_size_policy(rt, conn, msg),
+        "get-size-state" => handle_get_size_state(rt, conn, msg),
+        "note-size-activity" => handle_note_size_activity(rt, conn, msg),
+        "reattach-view" => handle_reattach_view(rt, conn, msg),
+        "set-attach-visibility" => handle_set_attach_visibility(conn, msg),
+        "snapshot-request" => handle_snapshot_request(conn, msg),
+        "release-attached-view-size" => handle_release_attached_view_size(rt, conn, msg),
+        "release-surface-size" => handle_release_surface_size(rt, conn, msg),
+        "set-cell-pixels" => handle_set_cell_pixels(rt, msg),
+        "get-cell-pixels" => handle_get_cell_pixels(rt),
+        "clear-history" => handle_clear_history(rt, conn, msg),
+        "scroll-surface" => handle_scroll_surface(rt, conn, msg),
+        "copy" => handle_copy_surface(rt, conn, msg),
+        "vt-state" => handle_vt_state_cmd(rt, conn, msg),
+        "resize-split" | "set-split-ratio" | "set-ratio" => handle_resize_split(rt, msg),
         "move-workspace" => handle_move_workspace(rt, meta, msg),
-        "create-workspace" => handle_create_workspace(rt, meta, msg),
+        "create-workspace" | "new-workspace" => handle_create_workspace(rt, meta, msg),
         "rename-workspace" => handle_rename_workspace(rt, meta, msg),
-        "focus-workspace" => handle_focus_workspace(rt, meta, msg),
+        "focus-workspace" | "select-workspace" => handle_focus_workspace(rt, meta, msg),
         "close-workspace" => handle_close_workspace(rt, meta, msg),
         "new-tab" | "create-terminal" => handle_new_tab(rt, meta, msg, cmd == "create-terminal"),
         "split" | "new-pane" | "new-pane-right" | "new-column" | "new-screen" => {
@@ -103,21 +104,17 @@ pub fn dispatch_v12_command(
         "bind-conversation-tab-session" => handle_bind_conversation_tab(rt, meta, msg),
         "focus-pane" => handle_focus_pane(rt, msg),
         "focus-tab" | "select-tab" => handle_focus_tab(rt, msg),
-        "rename-tab" => handle_rename_tab(rt, msg),
+        "rename-tab" | "rename-surface" => handle_rename_tab(rt, msg),
         "close-surface" | "close-tabs" | "close-tab" => handle_close_tabs(rt, meta, msg),
         "close-pane" | "close-screen" => handle_close_pane(rt, msg),
         "reopen-closed-tab" => handle_reopen_tab(rt),
         "close-terminal" => handle_close_terminal(rt, meta, msg),
         "attach-surface" => handle_attach_surface(rt, meta, conn, msg),
-        "detach-attached-view" => {
-            conn.attached_surface = None;
-            conn.attached_terminal = None;
-            conn.attached_lease = None;
-            V12CommandOutcome::ok(json!({}))
-        }
+        "detach-attached-view" => handle_detach_attached_view(rt, conn, msg),
         "send" => handle_send_input(rt, meta, conn, msg),
         "send-key" => handle_send_key(rt, conn, msg),
-        "resize-attached-view" | "resize-surface" => handle_resize_surface(rt, conn, msg),
+        "resize-attached-view" => handle_resize_attached_view(rt, conn, msg),
+        "resize-surface" => handle_resize_surface(rt, conn, msg),
         "read-screen" => handle_read_screen(rt, msg),
         "read-scrollback" => handle_read_scrollback(rt, msg),
         "terminal-last-command" => handle_last_command(rt, msg),
@@ -171,7 +168,32 @@ pub fn dispatch_protocol_v2_op(
                 }),
             }
         }
-        "terminal.history.clear" => json!({ "id": id, "ok": true, "result": {} }),
+        "terminal.history.clear" => {
+            let raw_tid = params
+                .get("terminal_id")
+                .or_else(|| params.get("terminal"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let tid = meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .resolve_terminal(raw_tid);
+            match tid {
+                Some(t) => match rt.terminals.clear_history(&t, None) {
+                    Ok(()) => json!({ "id": id, "ok": true, "result": {} }),
+                    Err(e) => json!({
+                        "id": id,
+                        "ok": false,
+                        "error": { "code": "not_found", "message": e, "retryable": false }
+                    }),
+                },
+                None => json!({
+                    "id": id,
+                    "ok": false,
+                    "error": { "code": "validation.invalid", "message": "missing terminal_id", "retryable": false }
+                }),
+            }
+        }
         "workspace.agent_start.get" => {
             json!({ "id": id, "ok": true, "result": { "cwd": default_user_cwd() } })
         }
@@ -186,6 +208,37 @@ pub fn dispatch_protocol_v2_op(
             }
         }),
     }
+}
+
+fn handle_set_client_info(conn: &mut V12ConnState, msg: &Value) -> V12CommandOutcome {
+    if let Some(caps) = msg.get("capabilities").and_then(Value::as_array) {
+        let has = |name: &str| caps.iter().any(|v| v.as_str() == Some(name));
+        conn.attach_frames_v1 = has("attach-frames-v1");
+        conn.shared_sizing = has("shared-sizing-v1");
+        conn.open_device_kinds = has("open-device-kinds-v1");
+        conn.color_overrides = has("terminal-color-overrides-v1");
+        conn.pending_sequence = has("terminal-pending-sequence-v1");
+    }
+    if let Some(kind) = msg.get("device_kind").and_then(Value::as_str) {
+        conn.device_kind = TerminalDeviceKind::parse(kind);
+    }
+    if let Some(dn) = msg.get("device_name").and_then(Value::as_str) {
+        conn.device_name = Some(dn.to_string());
+    }
+    if let Some(did) = msg.get("device_id").and_then(Value::as_str) {
+        conn.device_id = Some(did.to_string());
+    }
+    if let Some(uid) = msg.get("user_id").and_then(Value::as_str) {
+        conn.user_id = Some(uid.to_string());
+    }
+    if let Some(pn) = msg
+        .get("person_name")
+        .or_else(|| msg.get("display_name"))
+        .and_then(Value::as_str)
+    {
+        conn.display_name = Some(pn.to_string());
+    }
+    V12CommandOutcome::ok(json!({}))
 }
 
 fn handle_client_hello(msg: &Value) -> V12CommandOutcome {
@@ -210,27 +263,6 @@ fn handle_client_hello(msg: &Value) -> V12CommandOutcome {
             }))
         }
     }
-}
-
-fn workspace_mutation_json(
-    rt: &DaemonRuntime,
-    meta: &Arc<Mutex<V12Meta>>,
-    ws_id: &str,
-    changed: bool,
-) -> Value {
-    let key = {
-        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        workspace_uuid(ws_id, &m)
-    };
-    json!({
-        "workspace": numeric_handle(ws_id),
-        "key": key,
-        "workspace_revision": rt.workspace_revision(),
-        "changed": changed,
-        "replayed": false,
-        "registry_id": rt.registry_id,
-        "generation": rt.generation.to_string(),
-    })
 }
 
 fn handle_create_workspace(
@@ -464,134 +496,4 @@ fn handle_bind_conversation_tab(
     V12CommandOutcome::ok_mutating(
         json!({ "surface": surf_h, "session": session, "replayed": false }),
     )
-}
-
-fn handle_set_workspace_metadata(
-    rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
-        return V12CommandOutcome::err("not_found", "workspace not found");
-    };
-    let key = {
-        let m = meta.lock().unwrap_or_else(|e| e.into_inner());
-        workspace_uuid(ws_id.as_str(), &m)
-    };
-    V12CommandOutcome::ok_mutating(json!({
-        "workspace": numeric_handle(ws_id.as_str()),
-        "key": key,
-        "workspace_revision": rt.workspace_revision(),
-        "changed": true,
-        "replayed": false,
-    }))
-}
-
-fn handle_move_workspace(
-    rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
-        return V12CommandOutcome::err("not_found", "workspace not found");
-    };
-    V12CommandOutcome::ok_mutating(workspace_mutation_json(rt, meta, ws_id.as_str(), false))
-}
-
-fn handle_rename_workspace(
-    rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let title = msg
-        .get("name")
-        .or_else(|| msg.get("title"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
-        return V12CommandOutcome::err("not_found", "workspace not found");
-    };
-    match rt.apply_command(KernelCommand::RenameWorkspace {
-        workspace_id: ws_id.clone(),
-        title,
-    }) {
-        Ok(_) => {
-            V12CommandOutcome::ok_mutating(workspace_mutation_json(rt, meta, ws_id.as_str(), true))
-        }
-        Err(e) => V12CommandOutcome::err(&e.code, e.message),
-    }
-}
-
-fn handle_focus_workspace(
-    rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
-        return V12CommandOutcome::err("not_found", "workspace not found");
-    };
-    match rt.apply_command(KernelCommand::FocusWorkspace {
-        workspace_id: ws_id,
-    }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
-        Err(e) => V12CommandOutcome::err(&e.code, e.message),
-    }
-}
-
-fn handle_close_workspace(
-    rt: &Arc<DaemonRuntime>,
-    meta: &Arc<Mutex<V12Meta>>,
-    msg: &Value,
-) -> V12CommandOutcome {
-    let Some(ws_id) = find_workspace_by_param(rt, meta, msg) else {
-        return V12CommandOutcome::err("not_found", "workspace not found");
-    };
-    let end_terms: Vec<TerminalId> = {
-        let store = rt.lock_kernel();
-        store
-            .state
-            .tabs
-            .values()
-            .filter(|t| t.workspace_id == ws_id)
-            .filter_map(|t| t.terminal_id.clone())
-            .collect()
-    };
-    match rt.apply_command(KernelCommand::CloseWorkspace {
-        workspace_id: ws_id.clone(),
-    }) {
-        Ok(_) => {
-            for tid in end_terms {
-                let _ = rt.terminals.close(&tid);
-            }
-            V12CommandOutcome::ok_mutating(workspace_mutation_json(rt, meta, ws_id.as_str(), true))
-        }
-        Err(e) => V12CommandOutcome::err(&e.code, e.message),
-    }
-}
-
-fn handle_focus_pane(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
-    let Some(pane_h) = msg.get("pane").and_then(Value::as_u64) else {
-        return V12CommandOutcome::err("invalid_params", "missing pane");
-    };
-    let Some(pane_id) = find_pane_by_handle(rt, pane_h) else {
-        return V12CommandOutcome::err("not_found", "pane not found");
-    };
-    match rt.apply_command(KernelCommand::FocusPane { pane_id }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
-        Err(e) => V12CommandOutcome::err(&e.code, e.message),
-    }
-}
-
-fn handle_close_pane(rt: &Arc<DaemonRuntime>, msg: &Value) -> V12CommandOutcome {
-    let Some(pane_h) = msg.get("pane").and_then(Value::as_u64) else {
-        return V12CommandOutcome::err("invalid_params", "missing pane");
-    };
-    let Some(pane_id) = find_pane_by_handle(rt, pane_h) else {
-        return V12CommandOutcome::err("not_found", "pane not found");
-    };
-    match rt.apply_command(KernelCommand::ClosePane { pane_id }) {
-        Ok(_) => V12CommandOutcome::ok_mutating(json!({})),
-        Err(e) => V12CommandOutcome::err(&e.code, e.message),
-    }
 }

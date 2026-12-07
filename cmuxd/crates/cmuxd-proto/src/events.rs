@@ -45,6 +45,12 @@ pub enum KernelEvent {
         direction: SplitDirection,
         ratio_bps: u16,
     },
+    SplitResized {
+        workspace_id: WorkspaceId,
+        screen_id: ScreenId,
+        split_id: u64,
+        ratio_bps: u16,
+    },
     PaneFocused {
         workspace_id: WorkspaceId,
         screen_id: ScreenId,
@@ -309,6 +315,18 @@ impl Serialize for KernelEvent {
                 map.serialize_entry("workspace_id", workspace_id)?;
                 map.serialize_entry("members", members)?;
             }
+            Self::SplitResized {
+                workspace_id,
+                screen_id,
+                split_id,
+                ratio_bps,
+            } => {
+                map.serialize_entry("type", "split_resized")?;
+                map.serialize_entry("workspace_id", workspace_id)?;
+                map.serialize_entry("screen_id", screen_id)?;
+                map.serialize_entry("split_id", split_id)?;
+                map.serialize_entry("ratio_bps", ratio_bps)?;
+            }
         }
         map.end()
     }
@@ -424,6 +442,12 @@ impl<'de> Deserialize<'de> for KernelEvent {
                 room_id: s(&mut o, "room_id")?,
                 workspace_id: WorkspaceId::new(s(&mut o, "workspace_id")?),
                 members: de(&mut o, "members")?,
+            }),
+            "split_resized" => Ok(Self::SplitResized {
+                workspace_id: WorkspaceId::new(s(&mut o, "workspace_id")?),
+                screen_id: ScreenId::new(s(&mut o, "screen_id")?),
+                split_id: de(&mut o, "split_id")?,
+                ratio_bps: u16_f(&mut o, "ratio_bps")?,
             }),
             other => Err(D::Error::custom(format!("unknown KernelEvent `{other}`"))),
         }

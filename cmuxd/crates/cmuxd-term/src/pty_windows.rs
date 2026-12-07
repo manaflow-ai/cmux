@@ -375,7 +375,13 @@ impl PtySession for WindowsPtyProcess {
         Ok(())
     }
 
-    fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
+    fn resize(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        _cell_width_px: u16,
+        _cell_height_px: u16,
+    ) -> io::Result<()> {
         if self.closed || self.hpc.is_null() {
             return Ok(());
         }

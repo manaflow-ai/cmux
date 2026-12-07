@@ -1,24 +1,78 @@
 //! Shared state, outcome types, handle lookups, and PTY tab spawning for `compat_v12`.
 
+use crate::compat_v12::attach_stream::ActiveAttach;
 use crate::compat_v12::tree::{V12Meta, numeric_handle, terminal_wire_id, workspace_uuid};
 use crate::runtime::DaemonRuntime;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use cmuxd_kernel::KernelCommand;
 use cmuxd_proto::{KernelEvent, PaneId, TabId, TabKind, TerminalId, WorkspaceId};
-use cmuxd_term::PtySpawnSpec;
+use cmuxd_term::{PtySpawnSpec, SizingClientIdentity, TerminalDeviceKind};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+static NEXT_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Per-connection mutable state tracked for a v12 client (control or per-surface attach socket).
-#[derive(Debug, Default)]
 pub struct V12ConnState {
+    pub client_id: u64,
     pub subscribed: bool,
     pub attach_frames_v1: bool,
-    pub attached_surface: Option<u64>,
-    pub attached_terminal: Option<TerminalId>,
-    pub attached_lease: Option<String>,
+    pub shared_sizing: bool,
+    pub open_device_kinds: bool,
+    pub color_overrides: bool,
+    pub pending_sequence: bool,
+    pub device_kind: TerminalDeviceKind,
+    pub device_name: Option<String>,
+    pub device_id: Option<String>,
+    pub user_id: Option<String>,
+    pub display_name: Option<String>,
+    pub active_attach: Option<ActiveAttach>,
     pub visible: bool,
+}
+
+impl Default for V12ConnState {
+    fn default() -> Self {
+        Self {
+            client_id: NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed),
+            subscribed: false,
+            attach_frames_v1: false,
+            shared_sizing: false,
+            open_device_kinds: false,
+            color_overrides: false,
+            pending_sequence: false,
+            device_kind: TerminalDeviceKind::Mac,
+            device_name: None,
+            device_id: None,
+            user_id: None,
+            display_name: None,
+            active_attach: None,
+            visible: true,
+        }
+    }
+}
+
+impl V12ConnState {
+    pub fn attached_terminal(&self) -> Option<TerminalId> {
+        self.active_attach.as_ref().map(|a| a.terminal_id().clone())
+    }
+
+    pub fn attached_surface(&self) -> Option<u64> {
+        self.active_attach.as_ref().map(|a| a.surface())
+    }
+
+    pub fn sizing_identity(&self) -> SizingClientIdentity {
+        SizingClientIdentity {
+            client_id: self.client_id,
+            user_id: self.user_id.clone(),
+            display_name: self.display_name.clone(),
+            device_kind: self.device_kind,
+            device_name: self.device_name.clone(),
+            device_id: self.device_id.clone(),
+            open_device_kinds: self.open_device_kinds,
+        }
+    }
 }
 
 /// Result of handling one v12 command line.
@@ -335,13 +389,20 @@ pub(crate) fn pane_ancestors(
 }
 
 pub(crate) fn extract_input_bytes(msg: &Value) -> Option<Vec<u8>> {
-    if let Some(b64) = msg.get("bytes").and_then(Value::as_str) {
-        return B64.decode(b64).ok();
+    let text = msg.get("text").and_then(Value::as_str);
+    let b64 = msg.get("bytes").and_then(Value::as_str);
+    match (text, b64) {
+        (Some(t), Some(b)) => {
+            let mut out = t.as_bytes().to_vec();
+            if let Ok(decoded) = B64.decode(b) {
+                out.extend_from_slice(&decoded);
+            }
+            Some(out)
+        }
+        (None, Some(b)) => B64.decode(b).ok(),
+        (Some(t), None) => Some(t.as_bytes().to_vec()),
+        (None, None) => None,
     }
-    if let Some(text) = msg.get("text").and_then(Value::as_str) {
-        return Some(text.as_bytes().to_vec());
-    }
-    None
 }
 
 pub(crate) fn default_user_cwd() -> String {

@@ -1,38 +1,32 @@
 //! Unified connection server handling BOTH native `cmuxd v2` RPC frames AND `CmuxNextDaemon` v12
-//! (`cmd` / `cmux.protocol/2` + binary `0xFF` `attach-frames-v1` PTY streaming) on one Unix socket.
+//! (`cmd` / `cmux.protocol/2` + binary `0xFF` `attach-frames-v1` + GHOSTSNP snapshots) on one Unix socket.
 
+pub mod attach_stream;
 pub mod commands;
 pub mod helpers;
 pub mod projections;
+pub mod sizing_cmds;
 pub mod surface_cmds;
 pub mod tree;
+pub mod workspace_cmds;
 
+pub use cmuxd_term::encode_attach_output_frame;
+
+use crate::compat_v12::attach_stream::{
+    handle_tap_event, run_snapshot_maintenance, send_one_idle_history_chunk,
+};
 use crate::compat_v12::commands::{dispatch_protocol_v2_op, dispatch_v12_command};
 use crate::compat_v12::helpers::{V12ConnState, find_surface_for_terminal};
 use crate::compat_v12::tree::{V12Meta, build_daemon_tree};
 use crate::runtime::DaemonRuntime;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
 use cmuxd_proto::{MAX_FRAME_BYTES, Request, Response, StreamFrame, decode_json_line};
 use cmuxd_rpc::{RpcContext, RpcRouter, write_json_line};
-use cmuxd_term::{TerminalMetaEvent, TerminalOutputChunk};
+use cmuxd_term::{TerminalMetaEvent, TerminalSizingState, size_state_json};
 use serde_json::{Value, json};
 use std::io;
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::watch;
-
-/// Encode one `attach-frames-v1` 16-byte little-endian binary OUTPUT frame (`0xFF`, kind=1).
-pub fn encode_attach_output_frame(stream: u16, first_byte_offset: u64, payload: &[u8]) -> Vec<u8> {
-    let mut frame = Vec::with_capacity(16 + payload.len());
-    frame.push(0xFF);
-    frame.push(1);
-    frame.extend_from_slice(&stream.to_le_bytes());
-    frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-    frame.extend_from_slice(&first_byte_offset.to_le_bytes());
-    frame.extend_from_slice(payload);
-    frame
-}
 
 /// Serve one local IPC connection, auto-detecting native `cmuxd v2` vs `CmuxNextDaemon` v12 frames.
 pub async fn serve_unified_connection<S>(
@@ -49,8 +43,8 @@ where
     let (read_half, mut write_half) = tokio::io::split(stream);
     let mut reader = BufReader::new(read_half);
     let mut conn = V12ConnState::default();
-    let mut out_rx = rt.terminals.subscribe();
     let mut meta_rx = rt.terminals.subscribe_meta();
+    let mut size_rx = rt.terminals.subscribe_size_state();
     let mut tree_rx = meta
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -58,47 +52,156 @@ where
         .subscribe();
     let mut raw = Vec::new();
 
+    let loop_res = run_connection_loop(
+        &mut reader,
+        &mut write_half,
+        &rt,
+        &router,
+        &meta,
+        &ctx,
+        &mut conn,
+        &mut meta_rx,
+        &mut size_rx,
+        &mut tree_rx,
+        &mut raw,
+        &shutdown_tx,
+    )
+    .await;
+
+    // Release any active shared-sizing lease on socket disconnect so dead viewers never pin grids.
+    if let Some(attach) = conn.active_attach.take() {
+        let _ = rt
+            .terminals
+            .detach_view(attach.terminal_id(), attach.lease());
+    }
+    loop_res
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_connection_loop<R, W>(
+    reader: &mut BufReader<R>,
+    write_half: &mut W,
+    rt: &Arc<DaemonRuntime>,
+    router: &Arc<RpcRouter>,
+    meta: &Arc<Mutex<V12Meta>>,
+    ctx: &RpcContext,
+    conn: &mut V12ConnState,
+    meta_rx: &mut tokio::sync::broadcast::Receiver<TerminalMetaEvent>,
+    size_rx: &mut tokio::sync::broadcast::Receiver<cmuxd_term::TerminalSizeStateEvent>,
+    tree_rx: &mut tokio::sync::broadcast::Receiver<()>,
+    raw: &mut Vec<u8>,
+    shutdown_tx: &watch::Sender<bool>,
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
     loop {
+        let maint_deadline = conn
+            .active_attach
+            .as_ref()
+            .and_then(|a| a.next_maintenance_deadline());
+        let has_idle_history = conn
+            .active_attach
+            .as_ref()
+            .is_some_and(|a| a.has_idle_history_chunk());
+        let has_attach = conn.active_attach.is_some();
+        let wants_size = conn.shared_sizing && has_attach;
+
         tokio::select! {
-            read_res = reader.read_until(b'\n', &mut raw) => {
+            biased;
+            read_res = reader.read_until(b'\n', raw) => {
                 let n = read_res?;
                 if n == 0 {
                     break;
                 }
-                let line_buf = std::mem::take(&mut raw);
+                let line_buf = std::mem::take(raw);
                 if line_buf.len() > MAX_FRAME_BYTES {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "frame exceeds MAX_FRAME_BYTES"));
                 }
                 if line_buf.iter().all(|b| b.is_ascii_whitespace()) {
                     continue;
                 }
-                let stop = handle_incoming_line(
-                    &line_buf, &rt, &router, &meta, &ctx, &mut conn, &mut write_half, &shutdown_tx
-                ).await?;
-                if stop {
+                if handle_incoming_line(
+                    &line_buf, rt, router, meta, ctx, conn, write_half, shutdown_tx
+                ).await? {
                     break;
                 }
             }
-            chunk_res = out_rx.recv(), if conn.attached_terminal.is_some() => {
-                if let Ok(chunk) = chunk_res {
-                    write_attached_chunk(&conn, &chunk, &mut write_half).await?;
+            ev = recv_active_attach(&conn.active_attach), if has_attach => {
+                if let Some(ev) = ev
+                    && let Some(attach) = conn.active_attach.as_mut()
+                {
+                    let ended = handle_tap_event(
+                        attach,
+                        ev,
+                        rt,
+                        conn.attach_frames_v1,
+                        conn.color_overrides,
+                        conn.pending_sequence,
+                        write_half,
+                    ).await?;
+                    if ended
+                        && let Some(old) = conn.active_attach.take()
+                    {
+                        let _ = rt.terminals.detach_view(old.terminal_id(), old.lease());
+                    }
                 }
             }
-            meta_res = meta_rx.recv(), if conn.subscribed || conn.attached_terminal.is_some() => {
+            _ = sleep_until_opt(maint_deadline), if maint_deadline.is_some() => {
+                if let Some(attach) = conn.active_attach.as_mut() {
+                    run_snapshot_maintenance(attach, rt, conn.attach_frames_v1, write_half).await?;
+                }
+            }
+            sz_res = size_rx.recv(), if wants_size => {
+                if let Ok(sz_ev) = sz_res {
+                    let emit_surf = conn.active_attach.as_mut().and_then(|attach| {
+                        (attach.terminal_id() == &sz_ev.terminal_id
+                            && attach.should_emit_size_generation(sz_ev.state.generation))
+                        .then_some(attach.surface())
+                    });
+                    if let Some(surface) = emit_surf {
+                        let line = size_state_event(surface, &sz_ev.state, conn);
+                        write_json_line(write_half, &line).await?;
+                    }
+                }
+            }
+            meta_res = meta_rx.recv(), if conn.subscribed => {
                 if let Ok(ev) = meta_res {
-                    write_meta_event(&rt, &conn, &ev, &mut write_half).await?;
+                    write_meta_event(rt, &ev, write_half).await?;
                 }
             }
             kev_res = tree_rx.recv(), if conn.subscribed => {
                 if kev_res.is_ok() {
-                    let tree = build_daemon_tree(&rt, &meta);
+                    let tree = build_daemon_tree(rt, meta);
                     let line = json!({ "event": "tree-changed", "tree": tree });
-                    write_json_line(&mut write_half, &line).await?;
+                    write_json_line(write_half, &line).await?;
+                }
+            }
+            _ = tokio::task::yield_now(), if has_idle_history => {
+                if let Some(attach) = conn.active_attach.as_mut() {
+                    send_one_idle_history_chunk(attach, write_half).await?;
                 }
             }
         }
     }
     Ok(())
+}
+
+async fn recv_active_attach(
+    attach: &Option<attach_stream::ActiveAttach>,
+) -> Option<cmuxd_term::TapEvent> {
+    match attach {
+        Some(a) => Some(a.recv().await),
+        None => std::future::pending().await,
+    }
+}
+
+async fn sleep_until_opt(deadline: Option<std::time::Instant>) {
+    match deadline {
+        Some(inst) => tokio::time::sleep_until(tokio::time::Instant::from_std(inst)).await,
+        None => std::future::pending().await,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -121,14 +224,12 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
         return Ok(false);
     };
 
-    // 1. `cmux.protocol/2` resource envelope
     if val.get("protocol").and_then(Value::as_str) == Some("cmux.protocol/2") {
         let resp = dispatch_protocol_v2_op(rt, meta, &val);
         write_json_line(write_half, &resp).await?;
         return Ok(false);
     }
 
-    // 2. `CmuxNextDaemon` v12 envelope (`{"id": <u64>, "cmd": "..."}`)
     if val.get("cmd").and_then(Value::as_str).is_some() {
         let id = val.get("id").cloned().unwrap_or_else(|| json!(0));
         let outcome = dispatch_v12_command(rt, meta, conn, &val);
@@ -156,7 +257,6 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
         return Ok(false);
     }
 
-    // 3. Native `cmuxd v2` RPC (`Request` or `StreamFrame::Request`)
     if let Ok(req) = decode_json_line::<Request>(raw) {
         let resp = router.dispatch(ctx.clone(), req).await;
         write_json_line(write_half, &resp).await?;
@@ -173,48 +273,30 @@ async fn handle_incoming_line<W: AsyncWrite + Unpin>(
     Ok(false)
 }
 
-async fn write_attached_chunk<W: AsyncWrite + Unpin>(
-    conn: &V12ConnState,
-    chunk: &TerminalOutputChunk,
-    write_half: &mut W,
-) -> io::Result<()> {
-    if conn.attached_terminal.as_ref() != Some(&chunk.terminal_id) {
-        return Ok(());
+fn size_state_event(surface: u64, state: &TerminalSizingState, conn: &V12ConnState) -> Value {
+    let mut ev = json!({
+        "event": "size-state",
+        "surface": surface,
+        "state": size_state_json(state, conn.open_device_kinds),
+    });
+    if let Some(ref attach) = conn.active_attach
+        && attach.surface() == surface
+        && state.participant(attach.participant()).is_some()
+        && let Some(map) = ev.as_object_mut()
+    {
+        map.insert(
+            "self_participant".into(),
+            Value::String(attach.participant().to_string()),
+        );
     }
-    if conn.attach_frames_v1 {
-        let first_offset = chunk.offset.saturating_sub(chunk.bytes.len() as u64);
-        let frame = encode_attach_output_frame(0, first_offset, &chunk.bytes);
-        write_half.write_all(&frame).await?;
-        write_half.flush().await
-    } else {
-        let line = json!({
-            "event": "output",
-            "surface": conn.attached_surface,
-            "data": B64.encode(&chunk.bytes),
-        });
-        write_json_line(write_half, &line).await
-    }
+    ev
 }
 
 async fn write_meta_event<W: AsyncWrite + Unpin>(
     rt: &DaemonRuntime,
-    conn: &V12ConnState,
     ev: &TerminalMetaEvent,
     write_half: &mut W,
 ) -> io::Result<()> {
-    if !conn.subscribed {
-        if let TerminalMetaEvent::Exited { terminal_id, .. } = ev
-            && conn.attached_terminal.as_ref() == Some(terminal_id)
-        {
-            let line = json!({
-                "event": "detached",
-                "surface": conn.attached_surface,
-                "reason": "exited",
-            });
-            write_json_line(write_half, &line).await?;
-        }
-        return Ok(());
-    }
     let payload = match ev {
         TerminalMetaEvent::TitleChanged { terminal_id, title } => {
             find_surface_for_terminal(rt, terminal_id).map(|surf| {

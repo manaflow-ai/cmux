@@ -116,6 +116,22 @@ impl KernelState {
                     ratio_bps: ratio_bps.clamp(1_000, 9_000),
                 }])
             }
+            KernelCommand::ResizeSplit {
+                screen_id,
+                split_id,
+                ratio_bps,
+            } => {
+                let scr = self
+                    .screens
+                    .get(&screen_id)
+                    .ok_or_else(|| KernelError::NotFound(format!("screen {screen_id}")))?;
+                Ok(vec![KernelEvent::SplitResized {
+                    workspace_id: scr.workspace_id.clone(),
+                    screen_id,
+                    split_id: split_id.max(1),
+                    ratio_bps: ratio_bps.clamp(1_000, 9_000),
+                }])
+            }
             KernelCommand::FocusPane { pane_id } => {
                 let pane = self
                     .panes
