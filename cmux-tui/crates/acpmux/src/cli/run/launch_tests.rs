@@ -40,7 +40,7 @@ fn a_failing_bundled_cli_retries_the_path_cli() {
         }
     }
     let args = ["agent", "open", "session-id"];
-    let (chosen, output) = run_with_fallback(&bundled, &args, &path_cli, None);
+    let (chosen, output) = run_with_fallback(&bundled, &args, &path_cli, None, None);
     assert_eq!(chosen, path_cli);
     assert!(output.unwrap().status.success());
     std::fs::remove_dir_all(root).unwrap();
@@ -226,16 +226,16 @@ fn an_unnamed_launch_names_its_workspace_for_the_session() {
 /// explicit launch name goes as `--name`.
 #[test]
 fn only_an_explicit_name_opts_into_predecessor_reuse() {
-    let unnamed = group_open_args("p/s-1", "k", None, Some("p/codex-1"), "g");
+    let unnamed = group_open_args("p/s-1", Some("k"), None, Some("p/codex-1"), "g");
     assert_eq!(
         unnamed,
         ["agent", "open", "p/s-1", "--default-name", "p/codex-1", "--key", "k", "--group", "g"]
     );
     assert!(!unnamed.iter().any(|word| word == "--name"), "{unnamed:?}");
-    let named = group_open_args("s-1", "k", Some("lane"), Some("lane"), "g");
+    let named = group_open_args("s-1", Some("k"), Some("lane"), Some("lane"), "g");
     assert_eq!(named, ["agent", "open", "s-1", "--name", "lane", "--key", "k", "--group", "g"]);
     assert_eq!(
-        group_open_args("s-1", "k", None, None, "g"),
+        group_open_args("s-1", Some("k"), None, None, "g"),
         ["agent", "open", "s-1", "--key", "k", "--group", "g"]
     );
 }
@@ -302,6 +302,36 @@ fn an_app_without_default_name_still_shows_the_session() {
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert!(calls[0].contains("--default-name peer/lane"), "{calls:?}");
     assert!(!calls[1].contains("--default-name"), "{calls:?}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn qualified_remote_group_open_recovers_a_closed_workspace_key() {
+    let dir = std::env::temp_dir().join(format!("acpmux-group-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cli = dir.join("cmux");
+    let log = dir.join("calls");
+    let id = "peer-1/019c8298-104a-7d1d-87ad-0fc9078cb7c4";
+    let key = workspace_key(id);
+    crate::test_exec::write_executable(
+        &cli,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n\
+             case \" $* \" in *\" --key {key} \"*) \
+             echo 'tombstoned workspace key cannot be reused: {key}' >&2; exit 1;; esac\n",
+            log.display()
+        ),
+    );
+    show_in_group(id, "lane", Some("lane"), None, "Remote", Some(&cli), None).unwrap();
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(
+        calls,
+        format!(
+            "agent open {id} --name lane --key {key} --group Remote\n\
+             agent open {id} --name lane --group Remote\n"
+        )
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

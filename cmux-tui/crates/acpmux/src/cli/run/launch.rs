@@ -422,7 +422,7 @@ pub(super) fn default_workspace_name(
 /// name cannot put its chat in another session's workspace.
 fn group_open_args(
     id: &str,
-    key: &str,
+    key: Option<&str>,
     title: Option<&str>,
     default_name: Option<&str>,
     group: &str,
@@ -433,7 +433,10 @@ fn group_open_args(
     } else if let Some(default_name) = default_name {
         args.extend(["--default-name".to_owned(), default_name.to_owned()]);
     }
-    args.extend(["--key".to_owned(), key.to_owned(), "--group".to_owned(), group.to_owned()]);
+    if let Some(key) = key {
+        args.extend(["--key".to_owned(), key.to_owned()]);
+    }
+    args.extend(["--group".to_owned(), group.to_owned()]);
     args
 }
 
@@ -459,22 +462,31 @@ pub(super) fn show_in_group(
     let primary =
         select_cli(daemon_cli_path, std::env::var_os(crate::login_env::BUNDLED_CLI_ENV).as_deref());
     let path_cli = PathBuf::from("cmux");
-    let named = group_open_args(id, &key, title, default_name, group);
-    let plain = group_open_args(id, &key, None, None, group);
-    let mut args = named.iter().map(String::as_str).collect::<Vec<_>>();
-    let (mut cli, mut result) = run_with_fallback(&primary, &args, &path_cli, deadline);
-    // An app older than `defaultName` refuses the whole open (an unknown argument): once more
-    // without it, so a newer acpmux beside an older app still shows the session, unnamed as before.
-    if title.is_none()
-        && default_name.is_some()
-        && !result.as_ref().is_ok_and(|output| output.status.success())
-        && !result.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
-    {
-        args = plain.iter().map(String::as_str).collect();
-        (cli, result) = run_with_fallback(&primary, &args, &path_cli, deadline);
-    }
+    let mut workspace_key = Some(key.as_str());
+    let mut default_name = default_name;
+    let (words, cli, result) = loop {
+        let words = group_open_args(id, workspace_key, title, default_name, group);
+        let args = words.iter().map(String::as_str).collect::<Vec<_>>();
+        let (cli, result) = run_with_fallback(&primary, &args, &path_cli, deadline, workspace_key);
+        // A closed workspace's key is permanently retired. Reopen the same chat and let
+        // the app choose a new key for the workspace.
+        if workspace_key.is_some_and(|key| workspace_key_retired(&result, key)) {
+            workspace_key = None;
+            continue;
+        }
+        // Older apps refuse `defaultName`. Retry without it if the open already failed.
+        if title.is_none()
+            && default_name.is_some()
+            && !result.as_ref().is_ok_and(|output| output.status.success())
+            && !result.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
+        {
+            default_name = None;
+            continue;
+        }
+        break (words, cli, result);
+    };
     let command = std::iter::once(cli.to_string_lossy().as_ref())
-        .chain(args.iter().copied())
+        .chain(words.iter().map(String::as_str))
         .map(crate::harness_health::channel::quote)
         .collect::<Vec<_>>()
         .join(" ");
@@ -502,16 +514,26 @@ pub(super) fn show_in_group(
     Ok(())
 }
 
+fn workspace_key_retired(result: &std::io::Result<Output>, key: &str) -> bool {
+    result.as_ref().is_ok_and(|output| {
+        !output.status.success()
+            && String::from_utf8_lossy(&output.stderr)
+                .contains(&format!("tombstoned workspace key cannot be reused: {key}"))
+    })
+}
+
 fn run_with_fallback(
     primary: &Path,
     args: &[&str],
     fallback: &Path,
     deadline: Option<Instant>,
-) -> (PathBuf, std::io::Result<std::process::Output>) {
+    workspace_key: Option<&str>,
+) -> (PathBuf, std::io::Result<Output>) {
     let result = run_bounded(primary, args, deadline);
     if primary != fallback
         && !result.as_ref().is_ok_and(|output| output.status.success())
         && !result.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
+        && !workspace_key.is_some_and(|key| workspace_key_retired(&result, key))
     {
         let fallback_result = run_bounded(fallback, args, deadline);
         return (fallback.to_path_buf(), fallback_result);

@@ -87,6 +87,27 @@ fn bound_session_reaches_v2_readers() {
     mux.shutdown();
 }
 
+/// A newly launched peer chat keeps its routing key when the tab is restored.
+#[test]
+fn qualified_remote_conversation_tab_preserves_its_owner() {
+    let mux = test_mux("agent-tabs-wire-peer");
+    let pane = terminal_pane(&mux);
+    let mut request = agent_request(pane, "peer-v2");
+    let session = "peer-1/019c8298-104a-7d1d-87ad-0fc9078cb7c4";
+    for invalid in ["/s-1", "peer-1/", "peer-1/sub/s-1", "scheme://elsewhere/s-1", "peer 1/s-1"] {
+        request["agent_session"]["session"] = json!(invalid);
+        assert!(run(&mux, request.clone()).is_err(), "{invalid}");
+    }
+    request["agent_session"]["session"] = json!(session);
+    let created = run(&mux, request).unwrap();
+    let tab_id = created["tab_resource_id"].as_str().unwrap();
+    let snapshot = crate::resource_api::public_session_snapshot(&mux).unwrap();
+    let tab = agent_tab_extra(&snapshot, tab_id).unwrap();
+    assert_eq!(tab["agent_session"]["host"], "install:mac-test");
+    assert_eq!(tab["agent_session"]["session"], session);
+    mux.shutdown();
+}
+
 /// A connection with `conversation-tabs-v1` only reads an agent session tab
 /// as a browser without its record; a conversation source keeps its kind.
 #[test]

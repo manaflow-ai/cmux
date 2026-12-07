@@ -39,6 +39,9 @@ public extension AgentLaneStore {
             for pane in screen.panes {
                 for tab in pane.tabs {
                     guard let ref = tab.agentSession, ref.host == host, let session = ref.session else { return true }
+                    // A peer-qualified session is routed by this Mac's daemon, so its
+                    // tab host can be local even though the local lane list cannot account for it.
+                    guard !session.contains("/") else { return true }
                     localSessions.append(session)
                 }
             }
