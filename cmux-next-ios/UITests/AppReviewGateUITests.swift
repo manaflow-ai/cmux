@@ -331,8 +331,8 @@ final class AppReviewGateUITests: XCTestCase {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .camera)
         addUIInterruptionMonitor(withDescription: "camera") { alert in
-            for label in ["Don’t Allow", "Don't Allow"] where alert.buttons[label].exists {
-                alert.buttons[label].tap()
+            for label in ["Don’t Allow", "Don't Allow"] where alert.buttons[label].firstMatch.exists {
+                alert.buttons[label].firstMatch.tap()
                 return true
             }
             return false
@@ -345,9 +345,16 @@ final class AppReviewGateUITests: XCTestCase {
             return
         }
         scan.tap()
+        // One tap on the camera alert's Don't Allow. On the Xcode 27.2 iPad simulator
+        // the alert's tree matches that label more than once, so a bare `buttons[label]`
+        // fails "Multiple matching elements found" (every such gate run since 2026-12-07, run
+        // 47879734375): take the first match inside the alert, and tap once.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for label in ["Don’t Allow", "Don't Allow"] where springboard.buttons[label].waitForExistence(timeout: 4) {
-            springboard.buttons[label].tap()
+        for label in ["Don’t Allow", "Don't Allow"] {
+            let dontAllow = springboard.alerts.buttons[label].firstMatch
+            guard dontAllow.waitForExistence(timeout: 4) else { continue }
+            dontAllow.tap()
+            break
         }
         launched.tap()
         let explained = launched.staticTexts["Camera access is off"]
