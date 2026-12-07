@@ -57,10 +57,21 @@ struct PackedDiagramLibraryTests {
         }
         let kept = try FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
         #expect(kept.count == Self.packed.count)
-        // Warm: the kept copy answers, not the packed one (a marker written over it comes back).
-        let mermaid = try #require(kept.first { $0.lastPathComponent.hasPrefix("mermaid.min.js-") })
+        // Warm: the kept copy answers, not the packed one. The packed copy is spoiled with its size and time kept (the
+        // kept copy's key), so only the cache can still give the library.
+        let name = "mermaid.min.js"
+        let original = try Data(contentsOf: Self.libraries.appending(path: name))
+        let packedCopy = PackedResource.packed(folder.appending(path: name))
+        let attributes = try FileManager.default.attributesOfItem(atPath: packedCopy.path)
+        let size = try #require(attributes[.size] as? NSNumber).intValue
+        try Data(repeating: 0, count: size).write(to: packedCopy)
+        try FileManager.default.setAttributes([.modificationDate: try #require(attributes[.modificationDate])], ofItemAtPath: packedCopy.path)
+        #expect(resource.data(folder.appending(path: name)) == original, "warm: the kept copy did not answer")
+        // A kept copy someone else wrote over is never served (it no longer matches the build's digest): with the packed
+        // copy spoiled too, there is nothing to give.
+        let mermaid = try #require(kept.first { $0.lastPathComponent.hasPrefix(name + "-") })
         try Data("kept".utf8).write(to: mermaid)
-        #expect(resource.data(folder.appending(path: "mermaid.min.js")) == Data("kept".utf8))
+        #expect(resource.data(folder.appending(path: name)) == nil, "a kept copy that is not the build's was served")
         #expect(resource.data(folder.appending(path: "no-such.js")) == nil)
         #expect(!resource.exists(folder.appending(path: "no-such.js")))
     }
@@ -74,7 +85,14 @@ struct PackedDiagramLibraryTests {
         try await loads.load { view.loadHTMLString("<!doctype html><html><body></body></html>", baseURL: nil) }
         for name in ["mermaid.js", "ondine.js", "vega.js"] {
             let code = try await library(name, in: folder, cache: cache)
-            _ = try await view.callAsyncJavaScript("(0, eval)(code); return true", arguments: ["code": code], in: nil, contentWorld: .page)
+            // As the page loads it, a classic script: an indirect eval of a bundle that starts with "use strict" keeps its
+            // top-level `var`s (Mermaid's `__esbuild_esm_mermaid_nm`) out of the global object.
+            _ = try await view.callAsyncJavaScript("""
+                const script = document.createElement("script");
+                script.textContent = code;
+                document.head.appendChild(script);
+                return true;
+                """, arguments: ["code": code], in: nil, contentWorld: .page)
         }
         let mermaid = try await view.callAsyncJavaScript("""
             mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });

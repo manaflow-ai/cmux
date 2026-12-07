@@ -276,7 +276,12 @@ async function closeCard() {
 /// The card's other routes of the shown family: its launch entries and transports.
 async function routeItems(): Promise<HTMLElement[]> {
   const opened = await openCard();
-  return [...(opened?.querySelectorAll<HTMLElement>('[role="button"].acpmux-cols-row:not(.acpmux-cols-add)') ?? [])];
+  // The card's Harness section lists the shown route too, checked (#72133): only the others are routes to pick.
+  return [
+    ...(opened?.querySelectorAll<HTMLElement>(
+      '[role="button"].acpmux-cols-row:not(.acpmux-cols-add):not([aria-current="true"])',
+    ) ?? []),
+  ];
 }
 const routeNames = async () => (await routeItems()).map(nameOf);
 /// The route the card is about (its head), when the family has several: the shown one.
@@ -452,7 +457,12 @@ for (const [id, name, family] of [
     await open();
     expect(tabNames()).not.toContain(name);
     await showTab(name!);
-    // A route pick closes the account card, so the models column is what the queries below read.
+    // A route pick keeps the account card open with its check moved (#72133); closed, the models
+    // column is what the queries below read.
+    if (card()) {
+      expect(card()!.querySelector('[aria-current="true"] .acpmux-cols-name')?.textContent).toBe(name!);
+      await closeCard();
+    }
     expect(card()).toBeNull();
     // A launch profile folded into its family (claude-sr) is held from its route at once; one with
     // its own catalog entry (claude-work) lists its models, and a pick of one is held.

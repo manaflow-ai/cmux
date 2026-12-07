@@ -184,6 +184,25 @@ public struct Action: Identifiable {
         ).withEffect(effect)
     }
 
+    /// This action with the parts the app's rules gave `placeholder` (a target reason, a title or state, menu and
+    /// palette visibility: `ActionTargetReasons`, `ActionTargetTitles`, `ActionTargetVisibility`) where it has none.
+    /// What runs the action (its handlers, `isEnabled`, its own unavailable reason, its effect) stays this action's.
+    func keepingRules(of placeholder: Action) -> Action {
+        var copy = self
+        copy.targetUnavailableReason = targetUnavailableReason ?? placeholder.targetUnavailableReason
+        copy.targetTitle = targetTitle ?? placeholder.targetTitle
+        copy.targetState = targetState ?? placeholder.targetState
+        if paletteState == nil, let state = placeholder.paletteState {
+            (copy.paletteState, copy.paletteStateIsSetting) = (state, placeholder.paletteStateIsSetting)
+        }
+        copy.paletteUnavailableReason = paletteUnavailableReason ?? placeholder.paletteUnavailableReason
+        copy.choiceState = choiceState ?? placeholder.choiceState
+        copy.paletteTitle = paletteTitle ?? placeholder.paletteTitle
+        copy.targetHidden = targetHidden ?? placeholder.targetHidden
+        copy.menuHidden = menuHidden ?? placeholder.menuHidden
+        return copy
+    }
+
     /// This action with `effect` as its pipeline handler.
     func withEffect(_ effect: (@MainActor (ActionInvocation) -> ActionEffect)?) -> Action {
         var copy = self
