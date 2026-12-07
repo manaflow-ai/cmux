@@ -72,11 +72,11 @@ public nonisolated struct MLDSA87Verifier: Sendable {
         }
         guard let hint = unpackHint(sig, offset: 64 + l * 640) else { return false }
 
-        var trSponge = KeccakShakeSponge(rateBytes: 136)
+        var trSponge = KeccakShakeSponge(rate: .shake256)
         trSponge.absorb(pk)
         let tr = trSponge.squeeze(count: 64)
 
-        var muSponge = KeccakShakeSponge(rateBytes: 136)
+        var muSponge = KeccakShakeSponge(rate: .shake256)
         muSponge.absorb(tr)
         muSponge.absorb([0x00, UInt8(ctx.count)])
         muSponge.absorb(ctx)
@@ -105,7 +105,7 @@ public nonisolated struct MLDSA87Verifier: Sendable {
         }
         let w1Enc = packW1(w1Prime)
 
-        var cSponge = KeccakShakeSponge(rateBytes: 136)
+        var cSponge = KeccakShakeSponge(rate: .shake256)
         cSponge.absorb(mu)
         cSponge.absorb(w1Enc)
         let cTildePrime = cSponge.squeeze(count: 64)
@@ -245,7 +245,7 @@ public nonisolated struct MLDSA87Verifier: Sendable {
             for s in 0..<l {
                 seed[32] = UInt8(s)
                 seed[33] = UInt8(r)
-                var sponge = KeccakShakeSponge(rateBytes: 168) // SHAKE128
+                var sponge = KeccakShakeSponge(rate: .shake128)
                 sponge.absorb(seed)
                 var poly = [Int32](repeating: 0, count: n)
                 var j = 0
@@ -266,7 +266,7 @@ public nonisolated struct MLDSA87Verifier: Sendable {
     }
 
     private static func sampleInBall(_ cTilde: [UInt8]) -> [Int32] {
-        var sponge = KeccakShakeSponge(rateBytes: 136) // SHAKE256
+        var sponge = KeccakShakeSponge(rate: .shake256)
         sponge.absorb(cTilde)
         var signs: UInt64 = 0
         for i in 0..<8 {

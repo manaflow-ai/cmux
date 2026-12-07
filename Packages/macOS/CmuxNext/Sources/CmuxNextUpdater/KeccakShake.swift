@@ -21,13 +21,17 @@ nonisolated struct KeccakShakeSponge: Sendable {
         0, 10, 20, 5, 15, 16, 1, 11, 21, 6, 7, 17, 2, 12, 22, 23, 8, 18, 3, 13, 14, 24, 9, 19, 4,
     ]
 
-    init(rateBytes: Int) {
-        precondition(rateBytes > 0 && rateBytes < 200, "invalid Keccak sponge rate")
-        self.rate = rateBytes
+    enum Rate: Int, Sendable {
+        case shake128 = 168
+        case shake256 = 136
+    }
+
+    init(rate: Rate) {
+        self.rate = rate.rawValue
     }
 
     mutating func absorb(_ data: [UInt8]) {
-        precondition(!squeezing, "cannot absorb into Keccak sponge after squeezing")
+        guard !squeezing else { return }
         for b in data {
             buf[pos] ^= b
             pos += 1
