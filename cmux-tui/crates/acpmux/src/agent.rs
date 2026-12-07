@@ -1640,7 +1640,9 @@ impl ChildAgent {
                 }
                 // Settle the app-server translator's requests too.
                 if let Some(cx) = &agent_for_exit.codex {
-                    let closed = crate::codex_app_server::split(cx.tr.server_closed("it exited"));
+                    let closed = crate::codex_app_server::split(
+                        cx.tr.server_closed(crate::codex_app_server::EXITED),
+                    );
                     agent_for_exit.codex_to_hub(cx, closed.hub).await;
                 }
                 // Queue stderr first so limit/sign-in deaths are not continued.

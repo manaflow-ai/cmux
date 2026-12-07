@@ -1490,7 +1490,7 @@ impl State {
     /// it, before the exit entry.
     fn codex_closed(&mut self) {
         if let Some(cx) = self.codex.clone() {
-            self.codex_out(cx.server_closed("it exited"));
+            self.codex_out(cx.server_closed(crate::codex_app_server::EXITED));
         }
     }
 
