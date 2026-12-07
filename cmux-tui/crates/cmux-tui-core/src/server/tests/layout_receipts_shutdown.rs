@@ -1276,6 +1276,7 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             keep_layout: false,
             restart: None,
             if_idle: false,
+            hand_listener_to: None,
         },
         &requester_writer,
     )
@@ -1301,6 +1302,7 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             keep_layout: false,
             restart: None,
             if_idle: false,
+            hand_listener_to: None,
         },
         &requester_writer,
     )

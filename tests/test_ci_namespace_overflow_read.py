@@ -23,6 +23,12 @@ BLACKSMITH THEN KEEP THEM THERE". Every other Linux job takes our own pool first
 overflow switch (RFD 0105's owned-first ladder; RFD 0106: GitHub dispatches, we schedule), so a runs-on that names a
 Namespace label outright (nscloud-..., namespace-profile-...) fails here, as does a Namespace macOS label anywhere
 (Namespace is for Linux only).
+
+Leo's order is conditional, and a gate holding an App key or a pool token is not "fine" on a third-party runner. The CI
+owner decided (2026-12-07) that every secret-free small gate stays on the switch, and that a secret holder (CI's
+`changes`, cmux-next `path_route`, private-names `check`, the superseded-run cancel) runs on our own `cmux-linux`
+only. Owned pr-control p90 wait was 33 s, so the cost is low. tests/test_ci_overflow_holds_no_secret.py enforces
+this for both switches.
 """
 
 from __future__ import annotations
@@ -41,13 +47,9 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_L
 
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
-    "ci-pr-superseded-cancel.yml": ("cancel",),
-    "ci.yml": ("changes",),
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks"),
-    "cmux-next.yml": ("path_route",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
-    "private-names.yml": ("check",),
     "rust-workspaces.yml": ("plan",),
 }
 
