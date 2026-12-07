@@ -28,6 +28,8 @@ SURFACE = '22222222-2222-2222-2222-222222222222'
 class ClaudeHookSpoolTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='cl spool-', dir='/tmp')
+        # stop_owner waits for the detached forwarder to exit, so nothing still
+        # retires or removes the spool while this deletes the directory.
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.cli = str(resolve_cmux_cli())
@@ -82,16 +84,16 @@ class ClaudeHookSpoolTests(unittest.TestCase):
         # wrapper's exec. Closing the owner's stdin ends the "session".
         owner = '''import os,subprocess,sys
 os.environ['CMUX_CLAUDE_PID']=str(os.getpid())
-subprocess.Popen([sys.argv[1], 'hooks', 'claude', 'spool-forwarder'],
-                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-print(os.getpid(), flush=True)
+forwarder = subprocess.Popen([sys.argv[1], 'hooks', 'claude', 'spool-forwarder'],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+print(os.getpid(), forwarder.pid, flush=True)
 sys.stdin.read()
 '''
         env = {k: v for k, v in self.env.items() if k != 'CMUX_CLAUDE_HOOK_CMUX_BIN'}
         self.owner = subprocess.Popen([sys.executable, '-c', owner, self.cli],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       env=env, text=True)
-        self.owner_pid = int(self.owner.stdout.readline())
+        self.owner_pid, self.forwarder_pid = map(int, self.owner.stdout.readline().split())
         self.addCleanup(self.stop_owner)
         deadline = time.monotonic() + 15
         while not (self.spool / 'keys').exists():
@@ -103,6 +105,20 @@ sys.stdin.read()
             self.owner.stdin.close()
             self.owner.wait(timeout=10)
             self.owner.stdout.close()
+            # The forwarder outlives its parent while it retires, drains and
+            # removes the spool. Wait for it, or the temp cleanup races it.
+            deadline = time.monotonic() + 15
+            while self.forwarder_alive():
+                self.assertLess(time.monotonic(), deadline,
+                                'spool-forwarder did not exit after its session ended')
+                time.sleep(0.02)
+
+    def forwarder_alive(self):
+        try:
+            os.kill(self.forwarder_pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
 
     def accept(self):
         while not self.stopping.is_set():
