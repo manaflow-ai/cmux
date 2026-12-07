@@ -8,7 +8,7 @@ use super::relayed_name;
 /// The address an authenticated sender's shown name decorates: `HOST/NAME (label: L)` is this
 /// daemon's text around the session's address (`display_sender_name`), never a part of it, and
 /// an agent that replies to the name its inbox showed sends to that whole string (2026-11-29,
-/// leo-relay's reply to `lane-host-b/... (label: ...)` bounced `mesh.unknown_recipient`).
+/// leo-relay's reply to `a-host-b/... (label: ...)` bounced `mesh.unknown_recipient`).
 /// None when `shown` carries no such suffix. A self-declared label is never mapped: it is no
 /// address this daemon vouched for.
 pub(crate) fn address_of_shown(shown: &str) -> Option<&str> {
@@ -62,7 +62,7 @@ pub(crate) fn claimed_harness_label(shown: &str) -> Option<(&str, &str)> {
 }
 
 fn own_session_of_label(hub: &crate::hub::Hub, host: &str, id: &str) -> Option<String> {
-    if !super::own_host::is_own_machine_name(host) {
+    if !hub.names_this_machine(host) {
         return None;
     }
     hub.session_by_claude_prefix(id).map(|s| s.id.clone())
@@ -120,8 +120,8 @@ mod claimed_label_tests {
     #[test]
     fn a_harness_sender_label_gives_its_host_and_conversation() {
         assert_eq!(
-            claimed_harness_label("Claude Code on lane-host \u{b7} b8f1cc08"),
-            Some(("lane-host", "b8f1cc08"))
+            claimed_harness_label("Claude Code on a-host \u{b7} b8f1cc08"),
+            Some(("a-host", "b8f1cc08"))
         );
         assert_eq!(claimed_harness_label("Claude Code on h"), None);
         assert_eq!(claimed_harness_label("Claude Code on a b \u{b7} b8f1cc08"), None);

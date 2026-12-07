@@ -77,6 +77,11 @@ impl Hub {
         }
     }
 
+    /// Whether `host` names this machine (any case).
+    pub(crate) fn names_this_machine(&self, host: &str) -> bool {
+        is_own_machine_name(host)
+    }
+
     /// The session here whose Claude Code conversation id starts with `prefix` (at least 6
     /// characters; the 8 a sender label shows): None when none or several do.
     pub(crate) fn session_by_claude_prefix(&self, prefix: &str) -> Option<Arc<Session>> {
