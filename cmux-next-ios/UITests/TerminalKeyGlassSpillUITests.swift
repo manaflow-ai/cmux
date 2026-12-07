@@ -5,12 +5,15 @@ import XCTest
 /// is highlighted the nearby glass buttons have a reflection of it". With ⌘ armed, ⇧ beside it took a bright
 /// white sliver on its left edge; with ⇧ armed, both ⌘ and ⌃ took one on the edge facing it.
 ///
-/// Each modifier key (⌃ ⌥ ⌘ ⇧) is armed in turn, then locked, then two at once, at rest and scrolled, keyboard
+/// Each modifier key (⌃ ⌥ ⌘ ⇧) is armed in turn, then two at once, at rest and scrolled, keyboard
 /// down and up, light and dark. Every key beside an armed key is read in the 5 pt strip along its edge that faces
 /// the armed key: per pixel column, the mean luma over the key's height, against the same columns with nothing
 /// armed. The largest column change is the spill; it must stay within the change between two captures with
 /// nothing armed (`noise`) plus a small tolerance. The armed key itself must stand out clearly from its rest.
 /// Every capture is attached (full screenshot, the row's frames and the numbers as JSON) for the report.
+///
+/// Locked (two taps within 0.4 s) draws the same fill over the same glass as armed, plus an underline; XCUITest's
+/// taps on the simulator land too far apart to lock a key, so armed stands for both.
 final class TerminalKeyGlassSpillUITests: XCTestCase {
     /// Luma (0-255) a neighbor's edge may change by, over the rest captures' own noise.
     static let tolerance = 2.0
@@ -49,7 +52,7 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
     }
 
     /// For the step's recording (`video`), dark, keyboard up: each modifier armed and let go, two at once, ⌘
-    /// locked, Tab and ⌘ held down (a pressed key lights itself only while held), the joystick dragged and held,
+    /// Tab and ⌘ held down (a pressed key lights itself only while held), the joystick dragged and held,
     /// and ⇧ armed with the row scrolled. Each stop attaches a marker (`recording~~N~~WHAT`) whose timestamp
     /// places it in the video.
     @MainActor
@@ -80,13 +83,6 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         keyRowSettle(0.5)
         key("command").tap()
         keyRowSettle(0.6)
-        let locked = Self.lock(key("command"), test: self)
-        mark(locked ? "locked-command" : "lock-not-reached")
-        keyRowSettle(1.2)
-        if locked {
-            key("command").tap()
-            keyRowSettle(0.6)
-        }
         mark("press-tab")
         key("tab").press(forDuration: 1.5)
         keyRowSettle(0.8)
@@ -151,7 +147,7 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         defer { app.terminate() }
         if keyboard { keyRowRaiseKeyboard(app) }
         let tag = "keyboard-\(keyboard ? "up" : "down")\(start.map { "-scrolled-\($0)" } ?? "")"
-        let readings = Self.readAll(app, tag: tag, look: look, test: self, singles: Self.modifiers, locked: start == nil ? ["command"] : [],
+        let readings = Self.readAll(app, tag: tag, look: look, test: self, singles: Self.modifiers,
                                     pairs: start == nil ? [["control", "command"], ["command", "shift"]] : [])
         var checked = 0
         for reading in readings {
@@ -171,10 +167,10 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
 
     static let modifiers = ["control", "alt", "command", "shift"]
 
-    /// Arms each of `singles` alone, locks each of `locked`, arms each pair of `pairs`, and reads every key beside
+    /// Arms each of `singles` alone and each pair of `pairs`, and reads every key beside
     /// the armed ones against the row with nothing armed.
     @MainActor
-    static func readAll(_ app: XCUIApplication, tag: String, look: String, test: XCTestCase, singles: [String], locked: [String],
+    static func readAll(_ app: XCUIApplication, tag: String, look: String, test: XCTestCase, singles: [String],
                         pairs: [[String]]) -> [StateReading] {
         test.keyRowSettle(1.5)
         let rest = capture(app)
@@ -197,21 +193,13 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
             app.buttons["terminal.key.\(key)"].tap()
             test.keyRowSettle(0.8)
         }
-        for key in locked where rest.keys[key] != nil {
-            guard lock(app.buttons["terminal.key.\(key)"], test: test) else {
-                // Locked draws as armed plus an underline; the armed reads above cover its glass.
-                test.keyRowAttachJSON(["state": "locked-\(key)", "skipped": "two taps within 0.4 s did not lock it"],
-                                      name: "spill~~lock-not-reached~~\(tag)~~\(look)")
-                continue
-            }
-            read("locked-\(key)", [key])
-            app.buttons["terminal.key.\(key)"].tap()
-            test.keyRowSettle(0.8)
-        }
         for pair in pairs where pair.allSatisfy({ rest.keys[$0] != nil }) {
             for key in pair {
                 app.buttons["terminal.key.\(key)"].tap()
                 test.keyRowSettle(0.6)
+            }
+            for key in pair {
+                XCTAssertEqual(app.buttons["terminal.key.\(key)"].value as? String, "armed", "\(look) \(tag): \(key) armed in a pair")
             }
             read("armed-\(pair.joined(separator: "+"))", pair)
             for key in pair {
@@ -224,32 +212,6 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         let after = capture(app)
         attach(after, name: "uistate~~keyglass-spill~~\(tag)-rest-after~~\(look)", test: test)
         return out
-    }
-
-    /// Locks a modifier: a second tap within `TerminalStickyModifiers.doubleTapInterval` (0.4 s) of the first.
-    /// `doubleTap()` first, then two coordinate taps; true once the key says "locked". A try that does not lock
-    /// leaves the key off.
-    @MainActor
-    static func lock(_ key: XCUIElement, test: XCTestCase) -> Bool {
-        let tries: [() -> Void] = [
-            { key.doubleTap() },
-            {
-                let point = key.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                point.tap()
-                point.tap()
-            },
-        ]
-        for attempt in tries {
-            attempt()
-            test.keyRowSettle(0.6)
-            if key.value as? String == "locked" { return true }
-            // Armed (one tap landed) or off: a tap after the interval turns an armed key off.
-            for _ in 0..<2 where (key.value as? String).map({ !$0.isEmpty }) ?? false {
-                key.tap()
-                test.keyRowSettle(0.6)
-            }
-        }
-        return false
     }
 
     @MainActor
