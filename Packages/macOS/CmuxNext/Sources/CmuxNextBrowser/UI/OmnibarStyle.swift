@@ -341,6 +341,9 @@ enum OmnibarStyle {
     /// corners on the search across all densities"): the card's corner less the inset.
     static var rowCornerRadius: CGFloat { max(0, cardCornerRadius - rowSideInset) }
     static var rowDetailFont: NSFont { font }
+    /// The words of a row in the match style (Chrome's bolded match text): the row's font at the emphasis weight. Only
+    /// the weight changes, never the size, so a row's text keeps its line.
+    static var rowMatchFont: NSFont { Typography.system(size: metrics.fontSize, weight: TypeScale.emphasis) }
 
     // MARK: Colors
 

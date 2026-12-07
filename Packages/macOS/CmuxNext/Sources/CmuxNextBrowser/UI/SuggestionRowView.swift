@@ -3,7 +3,8 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// One suggestion: 16 pt icon, then "title – host" on one line with the
-/// host dimmed (``shownDetail(_:)``). The one highlighted row
+/// host dimmed (``shownDetail(_:)``), the typed words or what the row adds to
+/// them in the match weight (`OmniboxEmphasis`, Chrome's bolding). The one highlighted row
 /// (keyboard or mouse, the state machine decides) gets a rounded gray fill
 /// concentric with the card (`OmnibarStyle.rowCornerRadius`). The row itself only reports the pointer and clicks.
 final class SuggestionRowView: NSView {
@@ -25,6 +26,8 @@ final class SuggestionRowView: NSView {
     private var tracking: NSTrackingArea?
     private var title = ""
     private var detail = ""
+    /// The parts of ``title`` and ``detail`` drawn in the match weight.
+    private var emphasis: (title: [NSRange], detail: [NSRange]) = ([], [])
     private var iconKind: IconName?
     /// The match shown now.
     private(set) var suggestion: BrowserSuggestion
@@ -108,9 +111,11 @@ final class SuggestionRowView: NSView {
             icon.image = NSImage.icon(kind, size: OmnibarStyle.iconSide)
         }
         setAccessibilityLabel([suggestion.title, shown].filter { !$0.isEmpty }.joined(separator: ", "))
-        guard force || suggestion.title != title || shown != detail else { return }
+        let marked = (OmniboxEmphasis.ranges(in: suggestion.title, for: suggestion), OmniboxEmphasis.ranges(in: shown, for: suggestion))
+        guard force || suggestion.title != title || shown != detail || marked != emphasis else { return }
         title = suggestion.title
         detail = shown
+        emphasis = marked
         applyColors()
         needsLayout = true
     }
@@ -118,13 +123,17 @@ final class SuggestionRowView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The dimmed text after a row's title: a page's host alone, nothing for a search or the typed address (the glyph
-    /// and the title say what they are), and
+    /// The dimmed text after a row's title: a page's host alone, nothing for a suggested search or the typed address
+    /// (the glyph and the title say what they are), and
     /// an answer's or an extension's own text. A row names what it opens in as few words as it can (Lawrence
     /// 2026-11-21, "drastically simplify all parts of the UI"): no "Google Search" beside every query, no path.
+    /// The search for the typed text itself names its engine, as Chrome's what-you-typed row does
+    /// ("meaning – Google Search"): without it the card's first row read as a copy of the field (Lawrence 2026-12-07,
+    /// "weird stuff in omnibar").
     static func shownDetail(_ suggestion: BrowserSuggestion) -> String {
         switch suggestion.kind {
-        case .search, .navigate: return ""
+        case .search: return suggestion.isWhatYouTyped ? suggestion.detail : ""
+        case .navigate: return ""
         case .history, .bookmark, .switchToTab:
             // A page with no title shows its address as the title, the host first: no second host after it.
             let host = BrowserURLDisplay.restingText(for: suggestion.url)
@@ -223,11 +232,18 @@ final class SuggestionRowView: NSView {
                 .font: OmnibarStyle.font,
                 .foregroundColor: Palette.textPrimary,
             ])
+            let match = OmnibarStyle.rowMatchFont
+            for range in emphasis.title { text.addAttribute(.font, value: match, range: range) }
             if !detail.isEmpty {
-                text.append(NSAttributedString(string: " – " + detail, attributes: [
+                let separator = " – " as NSString
+                let start = text.length + separator.length
+                text.append(NSAttributedString(string: (separator as String) + detail, attributes: [
                     .font: OmnibarStyle.rowDetailFont,
                     .foregroundColor: Palette.textSecondary,
                 ]))
+                for range in emphasis.detail {
+                    text.addAttribute(.font, value: match, range: NSRange(location: start + range.location, length: range.length))
+                }
             }
             label.attributedStringValue = text
         }

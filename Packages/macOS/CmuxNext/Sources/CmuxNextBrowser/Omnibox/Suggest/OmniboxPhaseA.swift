@@ -124,6 +124,7 @@ public nonisolated struct OmniboxPhaseA {
             return nil
         }
         row.inlineCompletable = false
+        row.isWhatYouTyped = true
         return row
     }
 
@@ -134,6 +135,7 @@ public nonisolated struct OmniboxPhaseA {
         var row = BrowserSuggestion(kind: .search, title: alternative.query, detail: Strings.searchWith(engine: resolver.searchEngine.name),
                                     url: alternative.url, score: 999)
         row.inlineCompletable = false
+        row.isWhatYouTyped = true
         return row
     }
 
