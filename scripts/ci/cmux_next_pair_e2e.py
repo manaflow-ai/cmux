@@ -1890,7 +1890,17 @@ def read_on_phone_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, p
         note("- read-on-phone: no new agent chat on the Mac in 30 s -> FAIL")
         return False
     chat_pane, tab = found
-    pane_id, link_id = chat_pane.get("id"), _tab_link_id(tab)
+    link_id = _tab_link_id(tab)
+    # `debug.agent_pane` finds a pane by its layout key, not the topology's public `pane_` id (DebugAgentPane
+    # `paneController(key:)`): with the public id every call answered "pane ... shows no agent tab" (steps
+    # 919862ac, bc63187f). Untargeted, it takes the focused pane's agent tab, which the new chat is now, and
+    # answers that pane's key; every later call names it, so it still reaches the chat from another workspace.
+    keyed = wait_for(lambda: (lambda r: r.get("pane") if isinstance(r, dict) and not r.get("error") else None)(
+        pane("chat_state")), 30, every=1)
+    if not keyed:
+        note(f"- read-on-phone: the new chat's pane answered no layout key in 30 s ({redact(json.dumps(pane('chat_state')))[:200]}) -> FAIL")
+        return False
+    pane_id = keyed
     # The repo's acpmux test agent, not Claude: a fleet Mac has no Claude sign-in, so a real reply never came
     # (step 8e401ccc: "first reply not at rest in 120 s"). Its "ticking:N:MS" turn streams N words and ends.
     made = pane("new_chat", pane=pane_id, harness=TEST_AGENT_HARNESS)

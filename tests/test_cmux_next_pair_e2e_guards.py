@@ -427,6 +427,12 @@ class ReadOnPhoneTestAgent(unittest.TestCase):
             self.assertTrue(str(path).startswith(root))
             PAIR.remove_test_agent_harness(env)
 
+    def test_the_leg_names_the_pane_by_its_layout_key(self):
+        # The public `pane_` id from the topology is not what debug.agent_pane looks up (steps 919862ac, bc63187f).
+        source = inspect.getsource(PAIR.read_on_phone_leg)
+        self.assertNotIn('pane_id, link_id = chat_pane.get("id")', source)
+        self.assertIn('pane_id = keyed', source)
+
     def test_the_leg_starts_the_test_agent_not_claude(self):
         source = inspect.getsource(PAIR.read_on_phone_leg)
         self.assertIn("harness=TEST_AGENT_HARNESS", source)
