@@ -43,10 +43,11 @@ struct SidebarDragSlot: Hashable {
     }
 
     /// `.alignment` for a move to the next place at the same depth; `.levelChange` when the drop changes depth or
-    /// surface: into or out of a group, onto a row (grouping), between the list and a block, into the pin band, or
-    /// into an empty section's zone.
+    /// surface: into or out of a group, onto a row (grouping), between the list and a block, into or out of the pin
+    /// band (or another pin section), or into an empty section's zone.
     static func pattern(_ previous: Self, _ next: Self) -> NSHapticFeedbackManager.FeedbackPattern {
-        guard previous.pin == nil, next.pin == nil,
+        guard previous.pin?.section == next.pin?.section,
+              (previous.pin == nil) == (next.pin == nil),
               previous.zone == next.zone,
               previous.block?.section == next.block?.section,
               (previous.block == nil) == (next.block == nil),

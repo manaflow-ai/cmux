@@ -226,6 +226,9 @@ export function BookmarksPage({
     const ids = snap.selection.includes(node.id) ? [...snap.selection] : [node.id];
     if (!snap.selection.includes(node.id)) store.select(node.id);
     dragged.current = ids;
+    // Seed the dragged row as the starting slot so hovering the first neighbour ticks immediately.
+    haptics.current.reset();
+    haptics.current.update(`before:${node.id}`);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
     if (node.url) event.dataTransfer.setData("text/uri-list", node.url);

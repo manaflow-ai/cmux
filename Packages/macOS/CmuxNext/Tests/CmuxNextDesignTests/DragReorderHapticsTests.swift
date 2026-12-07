@@ -48,9 +48,12 @@ struct DragReorderHapticsTests {
     @Test func resetStartsTheNextDragQuiet() {
         let taps = Taps()
         var h: DragReorderHaptics<Int> = haptics(taps)
+        #expect(h.isIdle)
         h.update(1)
+        #expect(!h.isIdle)
         h.update(2)
         h.reset()
+        #expect(h.isIdle)
         h.update(7)
         #expect(taps.played == [.alignment], "the second drag's first slot tapped")
     }

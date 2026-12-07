@@ -45,6 +45,9 @@ public struct DragReorderHaptics<Slot: Hashable> {
         return played
     }
 
+    /// True before the first slot of a drag has been recorded (or after `reset()`).
+    public var isIdle: Bool { current == nil }
+
     /// The drag ended or was cancelled: the next `update` starts a new drag.
     public mutating func reset() {
         current = nil

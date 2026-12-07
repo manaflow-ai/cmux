@@ -32,6 +32,11 @@ struct SidebarDragSlotHapticsTests {
         let tileA = try #require(slot(block: SidebarBlockGap(section: "pinned", index: 0)))
         let tileB = try #require(slot(block: SidebarBlockGap(section: "pinned", index: 1)))
         #expect(SidebarDragSlot.pattern(tileA, tileB) == .alignment, "a pinned tile past its neighbour")
+        let pinA = try #require(slot(.position(DropPosition(section: section, index: 1)),
+                                     pin: SidebarDragSlot.PinSlot(section: LayoutSectionID("pinned"), index: 0)))
+        let pinB = try #require(slot(.position(DropPosition(section: section, index: 1)),
+                                     pin: SidebarDragSlot.PinSlot(section: LayoutSectionID("pinned"), index: 1)))
+        #expect(SidebarDragSlot.pattern(pinA, pinB) == .alignment, "moving across slots inside the same pin section")
         #expect(SidebarDragSlot.pattern(try #require(slot(groupSlot: 0)), try #require(slot(groupSlot: 1))) == .alignment)
     }
 
@@ -42,8 +47,10 @@ struct SidebarDragSlotHapticsTests {
         let block = try #require(slot(block: SidebarBlockGap(section: "pinned", index: 0)))
         let pin = try #require(slot(.position(DropPosition(section: section, index: 1)),
                                     pin: SidebarDragSlot.PinSlot(section: LayoutSectionID("pinned"), index: 0)))
+        let otherPin = try #require(slot(.position(DropPosition(section: section, index: 1)),
+                                         pin: SidebarDragSlot.PinSlot(section: LayoutSectionID("custom"), index: 0)))
         let zone = try #require(slot(.position(DropPosition(section: section, index: 1)), zone: "empty"))
-        for (a, b) in [(top, inGroup), (inGroup, into), (top, block), (top, pin), (top, zone)] {
+        for (a, b) in [(top, inGroup), (inGroup, into), (top, block), (top, pin), (pin, otherPin), (top, zone)] {
             #expect(SidebarDragSlot.pattern(a, b) == .levelChange)
             #expect(SidebarDragSlot.pattern(b, a) == .levelChange)
         }

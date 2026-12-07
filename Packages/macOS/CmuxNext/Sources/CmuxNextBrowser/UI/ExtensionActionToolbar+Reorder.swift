@@ -16,6 +16,7 @@ extension ExtensionActionToolbar {
 
     func dragMoved(_ id: String, dx: CGFloat) {
         guard let target = dragTarget(id, dx: dx), let from = visibleIDs.firstIndex(of: id) else { return }
+        if dragHaptics.isIdle { dragHaptics.update(from) }
         dragHaptics.update(target)
         let step = OmnibarStyle.buttonSize(scale: OmnibarStyle.scale(of: slot)) + OmnibarStyle.buttonSpacing(scale: OmnibarStyle.scale(of: slot))
         for (index, other) in visibleIDs.enumerated() {

@@ -670,7 +670,9 @@ function LayoutEditor({
       lines: [],
       newLine: null,
     };
-    haptics.current.reset(); // the drag's first caret is quiet
+    // Seed the dragged chip's starting place silently so crossing straight into the next slot ticks.
+    haptics.current.reset();
+    haptics.current.update(from);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
