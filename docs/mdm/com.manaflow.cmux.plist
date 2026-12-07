@@ -13761,7 +13761,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>strip</string>
+			<string>inline</string>
 			<key>pfm_description</key>
 			<string>How pictures and files show in the composer and in sent messages.</string>
 			<key>pfm_name</key>

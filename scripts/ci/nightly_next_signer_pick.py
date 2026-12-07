@@ -21,7 +21,9 @@ The pick, in order:
    (failed_last; read from the newest RECENT_DONE finished loop runs, advisory: a failed read keeps the pick).
 2. Else the host whose holder ends soonest: a host busy only with a signer tail job (keep-published-dsyms,
    the delta jobs; minutes), then a holder at or past FINISH_STEPS (notarizing or publishing), then the holder
-   that started first. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
+   that started first. A tail in LONG_TAIL_JOBS (sign-live-code-variant: a whole-Mac signing job of 20 to 70 min)
+   is no short tail: it ranks with the builds, by its start (LONG_TAIL_IS_A_BUILD). Ties go to HOSTS order
+   (SIGNER_ORDER), never to the host name. A host that already has a nightly-next-one waiting for it is never picked: a second waiting
    job in its group would get GitHub to replace (cancel) the first.
 Before 1 and 2, a pick that started before this one in another open loop run and whose nightly-next-one does not
 exist yet (pending_picks: its pick-nightly-next-signer job running or done, its build job not created) takes its
@@ -133,6 +135,13 @@ FINISH_STEPS = ("Ask main's nightly-next tick at notarization", "Notarize app ti
 RETRY_TITLE = re.compile(r"^Retry nightly-next \([1-9][0-9]* of [1-9][0-9]*\)$")
 RESUME_TITLE = re.compile(r"^Resume nightly-next\b")
 WAITING = ("queued", "pending", "waiting", "requested")
+# LONG_TAIL_IS_A_BUILD (goal nightly-30min, 2026-12-07): sign-live-code-variant takes the whole signer Mac (glaeda's
+# EXCLUSIVE_CLASS) for 22 to 71 min (runs 47855180202, 47848780823, 47842310441: overlay download, graft, notarize,
+# publish), not the minutes a dSYM or delta tail takes. Run 47855180202's pick (15:33Z) read cmux15, held by run
+# 47848780823's sign-live-code-variant, and cmux32, held by a short tail, both as "busy only with a signer tail job";
+# the tie went to the host name, so cmux15 won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while cmux32
+# was free within minutes. Such a host now ranks with the building ones, by the tail's start.
+LONG_TAIL_JOBS = ("sign-live-code-variant",)
 RUNNER_PIN = re.compile(r"^glaeda-runner-[a-z0-9._-]+$")
 READ_TIMEOUT = 10.0
 MAX_RUNS = 6
@@ -312,6 +321,12 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
     idle = {host: [r for r in found if not r.get("busy")] for host, found in online.items()}
     busy = {host: any(r.get("busy") for r in found) for host, found in by_host.items()}
     others = drain_holders(runners, by_host)
+    long_tails: dict[str, list[Mapping[str, Any]]] = {host: [] for host in by_host}
+    for job in holders:  # LONG_TAIL_IS_A_BUILD: a long signer tail running (or set up) on a signer Mac
+        if job.get("name") in LONG_TAIL_JOBS and job.get("status") == "in_progress" and job.get("runner_name"):
+            host = member(str(job.get("runner_name")))
+            if host in long_tails:
+                long_tails[host].append(job)
     for host in sorted(order, key=lambda host: (host in sick, bool(others[host]))):
         if idle[host] and not busy[host] and not claims[host]:
             runner = str(idle[host][0].get("name"))
@@ -325,7 +340,13 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             continue
         runner = str((idle[host] or online[host])[0].get("name"))
         if not claims[host]:
-            ranked.append(((host in sick, 0, ""), host, runner, "busy only with a signer tail job"))
+            if long_tails[host]:
+                tail = min(long_tails[host], key=lambda job: str(job.get("started_at") or "~"))
+                started = str(tail.get("started_at") or "")
+                ranked.append(((host in sick, 2, started or "~"), host, runner,
+                               f"its long tail {tail.get('name')} started first ({started or '?'})"))
+            else:
+                ranked.append(((host in sick, 0, ""), host, runner, "busy only with a signer tail job"))
             continue
         job = claims[host][0]
         started = str(job.get("started_at") or "")
@@ -336,8 +357,8 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             ranked.append(((host in sick, 1, started), host, runner, "its nightly-next-one is notarizing or publishing"))
         else:
             ranked.append(((host in sick, 2, started or "~"), host, runner, f"its nightly-next-one started first ({started or '?'})"))
-    if ranked:
-        _, host, runner, why = sorted(ranked)[0]
+    if ranked:  # a tie goes to HOSTS order (SIGNER_ORDER), never the host name
+        _, host, runner, why = min(ranked, key=lambda entry: (entry[0], order.index(entry[1])))
         return host, pin_for(runner), f"`{runner}` on {host}, no signer is free: {why}"
     return FALLBACK_HOST, FALLBACK_PIN, ("no signer is free and none can take a waiting build without replacing one; "
                                          "the signer label alone, as before")
