@@ -89,7 +89,8 @@ class MoveGoldenTest(unittest.TestCase):
             return write_ok
         with mock.patch.object(golden, "read_golden", side_effect=lambda r: reads.pop(0)), \
                 mock.patch.object(golden, "gh_call", side_effect=gh_call), \
-                mock.patch.object(golden, "gh_json", return_value={"status": compare}):
+                mock.patch.object(golden, "gh_json", side_effect=lambda path: {
+                    "status": compare if f"/compare/{self.A}...{self.B}" in path else "behind"}):
             return golden.move_golden("o/r", self.B), writes
 
     def test_a_write_that_moved_the_ref_is_ok(self):

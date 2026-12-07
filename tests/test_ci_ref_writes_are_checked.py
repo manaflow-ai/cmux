@@ -14,7 +14,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPERS = {"gh_call", "gh", "api", "call"}
+# Helpers that answer True/False instead of raising; the others in scripts (gh, api, call) raise on an HTTP error.
+HELPERS = {"gh_call"}
 SWALLOW = re.compile(r"\|\|\s*(true|:|echo\b)")
 
 
