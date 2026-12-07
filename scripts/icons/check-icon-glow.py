@@ -18,7 +18,8 @@ measures the halo:
    pixels. A crisp shape, with or without a drop shadow, scores almost 0.
 
 Usage (macOS with Xcode 26 or later):
-    scripts/icons/check-icon-glow.py                     # every AppIcons/*.icon, every look, 3 sizes
+    scripts/icons/check-icon-glow.py                     # every AppIcons/*.icon, every look, 3 sizes,
+                                                         # and the appiconset fallback PNGs
     scripts/icons/check-icon-glow.py --png a.png b.png   # score existing renders
 Exit status 1 when any render scores below the floor for its size.
 """
@@ -43,19 +44,16 @@ HALO_REACH = 0.06
 
 
 def floor_for(size: int) -> float:
-    if size in FLOORS:
-        return FLOORS[size]
-    # Between the measured sizes, interpolate on log2(size).
-    import math
+    """The floor for an icon body `size` px wide. The halo grows with the size (it is a fixed share of
+    the icon), so between the measured sizes the floor is interpolated linearly; past them it scales."""
     pts = sorted(FLOORS.items())
     if size <= pts[0][0]:
-        return pts[0][1]
+        return pts[0][1] * size / pts[0][0]
     if size >= pts[-1][0]:
-        return pts[-1][1]
+        return pts[-1][1] * size / pts[-1][0]
     for (s0, f0), (s1, f1) in zip(pts, pts[1:]):
         if s0 <= size <= s1:
-            t = (math.log2(size) - math.log2(s0)) / (math.log2(s1) - math.log2(s0))
-            return f0 + t * (f1 - f0)
+            return f0 + (size - s0) / (s1 - s0) * (f1 - f0)
     return pts[-1][1]
 
 
@@ -121,25 +119,37 @@ def _dist(p, q) -> float:
     return ((p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2) ** 0.5
 
 
-def glow_score(width: int, height: int, pixels) -> tuple[float, str]:
-    """Halo depth in pixels around the glyph (see the module docstring), and a note."""
+def body_box(width: int, height: int, pixels) -> tuple[int, int, int, int]:
+    """The opaque icon body's box (x0, y0, x1, y1), exclusive. ictool fills the image with the body;
+    an .icns or appiconset image keeps the macOS grid's transparent margin around it."""
+    xs = [x for x in range(width) if pixels[(height // 2) * width + x][3] > 0.9]
+    ys = [y for y in range(height) if pixels[y * width + width // 2][3] > 0.9]
+    if not xs or not ys:
+        return 0, 0, width, height
+    return xs[0], ys[0], xs[-1] + 1, ys[-1] + 1
+
+
+def glow_score(width: int, height: int, pixels) -> tuple[float, str, int]:
+    """Halo depth in pixels around the glyph (see the module docstring), a note, and the body width."""
     def at(x, y):
         return pixels[y * width + x]
 
+    bx0, by0, bx1, by1 = body_box(width, height, pixels)
+    bw, bh = bx1 - bx0, by1 - by0
     samples = sorted(
-        (at(min(width - 1, int(fx * width)), min(height - 1, int(fy * height))) for fx, fy in BG_POINTS),
+        (at(min(bx1 - 1, bx0 + int(fx * bw)), min(by1 - 1, by0 + int(fy * bh))) for fx, fy in BG_POINTS),
         key=lambda p: p[0] + p[1] + p[2],
     )
     mid = samples[len(samples) // 2 - 1:len(samples) // 2 + 1]
     bg = tuple((mid[0][k] + mid[1][k]) / 2 for k in range(3))
-    bottom = max(1, int(height * REGION_BOTTOM))
-    region = [(x, y) for y in range(bottom) for x in range(width) if at(x, y)[3] > 0.9]
+    bottom = max(1, by0 + int(bh * REGION_BOTTOM))
+    region = [(x, y) for y in range(by0, bottom) for x in range(bx0, bx1) if at(x, y)[3] > 0.9]
     if not region:
-        return 0.0, "no opaque body"
+        return 0.0, "no opaque body", bw
     dists = sorted(_dist(at(x, y), bg) for x, y in region)
     strength = dists[int(0.95 * (len(dists) - 1))]
     if strength < 0.12:
-        return 0.0, "no glyph"
+        return 0.0, "no glyph", bw
     cut = 0.6 * strength
     glyph = [[False] * width for _ in range(height)]
     for x, y in region:
@@ -166,7 +176,7 @@ def glow_score(width: int, height: int, pixels) -> tuple[float, str]:
                     dist[y][x] = dist[ny][nx] + w
                     near[y][x] = near[ny][nx]
 
-    reach = max(1.5, HALO_REACH * width)
+    reach = max(1.5, HALO_REACH * bw)
     energy = 0.0
     for x, y in region:
         if glyph[y][x] or dist[y][x] > reach or near[y][x] is None:
@@ -199,8 +209,8 @@ def glow_score(width: int, height: int, pixels) -> tuple[float, str]:
             ):
                 outline += 1
     if outline == 0:
-        return 0.0, "no glyph outline"
-    return energy / outline, ""
+        return 0.0, "no glyph outline", bw
+    return energy / outline, "", bw
 
 
 def ictool() -> pathlib.Path:
@@ -221,7 +231,7 @@ def render(tool: pathlib.Path, icon: pathlib.Path, look: str, size: int, out: pa
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--png", nargs="+", type=pathlib.Path, help="score these renders (size = their width)")
+    ap.add_argument("--png", nargs="+", type=pathlib.Path, help="score these images (size = their icon body's width)")
     ap.add_argument("--icons", nargs="+", type=pathlib.Path, help="the .icon documents (default: AppIcons/*.icon)")
     ap.add_argument("--sizes", nargs="+", type=int, default=list(SIZES))
     ap.add_argument("--looks", nargs="+", default=list(LOOKS))
@@ -232,8 +242,8 @@ def main(argv: list[str]) -> int:
     if args.png:
         for png in args.png:
             w, h, px = read_png(png)
-            score, note = glow_score(w, h, px)
-            rows.append((png.name, w, score, floor_for(w), note))
+            score, note, body = glow_score(w, h, px)
+            rows.append((png.name, body, score, floor_for(body), note))
     else:
         root = pathlib.Path(__file__).resolve().parents[2]
         icons = args.icons or sorted((root / "AppIcons").glob("*.icon"))
@@ -245,12 +255,25 @@ def main(argv: list[str]) -> int:
                         out = pathlib.Path(td) / f"{icon.stem}-{size}-{look}.png"
                         render(tool, icon, look, size, out)
                         w, h, px = read_png(out)
-                        score, note = glow_score(w, h, px)
-                        rows.append((f"{icon.stem} {look}", size, score, floor_for(size), note))
+                        score, note, body = glow_score(w, h, px)
+                        rows.append((f"{icon.stem} {look}", body, score, floor_for(body), note))
+        # The flat fallback for macOS 14 to 26 (Assets.xcassets/<icon>.appiconset): the light images whose
+        # icon body is at least 32 px (smaller ones are too small to show a glow).
+        for icon in icons:
+            set_dir = root / "Assets.xcassets" / f"{icon.stem}.appiconset"
+            if not set_dir.is_dir():
+                continue
+            for png in sorted(set_dir.glob("*.png")):
+                if "dark" in png.name.lower():
+                    continue
+                w, h, px = read_png(png)
+                score, note, body = glow_score(w, h, px)
+                if body >= 32:
+                    rows.append((f"{icon.stem} {png.name}", body, score, floor_for(body), note))
     for name, size, score, floor, note in rows:
         ok = score >= floor
         failures += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} {name:<32} {size:>5}px  glow {score:5.2f}  (floor {floor:.2f}) {note}")
+        print(f"{'ok  ' if ok else 'FAIL'} {name:<40} {size:>5}px  glow {score:5.2f}  (floor {floor:.2f}) {note}")
     if failures:
         print(f"{failures} render(s) lost the chevron glow", file=sys.stderr)
     return 1 if failures else 0

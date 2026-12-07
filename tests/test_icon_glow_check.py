@@ -5,7 +5,9 @@ The fixtures are real Icon Composer renders (ictool, macOS looks) of three icons
 - orig-*: the original glowing chevron (manaflow-ai/cmux#1005);
 - aziz-*: a flat neutral chevron (manaflow-ai/cmux#75539, on hold for losing the glow);
 - prev-*: a flat gradient chevron with a glyph-colored drop shadow (an earlier draft of #75648),
-  which must not count as a glow.
+  which must not count as a glow;
+plus ours-icns-256 (the .icns fallback actool built from this branch's AppIcon-Debug.icon) and
+aziz-nightly-appiconset-256 (#75539's flat Nightly fallback), which keep the macOS grid's margin.
 Synthetic images check the same rule without ictool.
 """
 from __future__ import annotations
@@ -28,8 +30,8 @@ spec.loader.exec_module(glow)
 
 def score(path: pathlib.Path) -> tuple[float, float]:
     w, h, px = glow.read_png(path)
-    s, _ = glow.glow_score(w, h, px)
-    return s, glow.floor_for(w)
+    s, _, body = glow.glow_score(w, h, px)
+    return s, glow.floor_for(body)
 
 
 CHEVRON = [(320, 193), (777, 512), (320, 831), (320, 689), (567, 512), (320, 335)]
@@ -105,6 +107,18 @@ class RealRenders(unittest.TestCase):
         for name in ("prev-128-TintedDark", "prev-128-Default", "prev-32-Default"):
             s, floor = score(FIXTURES / f"{name}.png")
             self.assertLess(s, floor, name)
+
+
+class PaddedImages(unittest.TestCase):
+    """An .icns or appiconset image keeps the macOS grid's transparent margin: the check measures the body."""
+
+    def test_the_built_icns_keeps_the_glow(self):
+        s, floor = score(FIXTURES / "ours-icns-256.png")
+        self.assertGreaterEqual(s, floor)
+
+    def test_a_flat_appiconset_image_fails(self):
+        s, floor = score(FIXTURES / "aziz-nightly-appiconset-256.png")
+        self.assertLess(s, floor)
 
 
 class Synthetic(unittest.TestCase):
