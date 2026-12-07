@@ -92,6 +92,26 @@ struct SidebarConformanceTests {
         #expect((report["model_rows"] as? Int ?? 0) >= 20, "the fixture's window lists its space's rows: \(report["model_rows"] ?? "none")")
     }
 
+    /// The oracle is not blind: with the window's row patches thrown away (the feed's `onChange` unset), a rename the
+    /// sidebar never drew is reported, as a stale row of the model and of the list.
+    @Test func theCheckSeesARowTheSidebarDidNotUpdate() async throws {
+        let fixture = try await Fixture(total: 40)
+        defer { fixture.close() }
+        _ = await fixture.diffs()
+        fixture.bench.controller.sidebar.rowFeed.onChange = nil
+        fixture.tree.workspaces[0].name = "never drawn"
+        fixture.apply()
+        for _ in 0..<40 {
+            fixture.bench.drain()
+            await Task.yield()
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        fixture.bench.drain()
+        let report = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 8)
+        let levels = report["levels"] as? [String: Int] ?? [:]
+        #expect((levels["rows"] ?? 0) > 0, "a row the sidebar never patched reads as conformant: \(Fixture.text(report))")
+    }
+
     @Test(arguments: Change.allCases)
     func afterAChangeTheSidebarEqualsItsRebuild(_ change: Change) async throws {
         let fixture = try await Fixture(total: 40)
