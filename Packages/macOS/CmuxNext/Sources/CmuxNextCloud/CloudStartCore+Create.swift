@@ -43,15 +43,6 @@ extension CloudStartCore {
         return call("cloud_create_spare_note", Request(answer: answer), as: Reply.self)?.note ?? "spare=unread"
     }
 
-    /// Whether a pause or start that failed with `code` on try `attempt` (from 1) of `attempts` is asked
-    /// again with the same key. An FFI that does not answer asks no more.
-    public func powerRetries(code: String, attempt: Int, attempts: Int) -> Bool {
-        struct Request: Encodable { var code: String, attempt: Int, attempts: Int }
-        struct Reply: Decodable { var retries: Bool }
-        let request = Request(code: code, attempt: max(attempt, 0), attempts: max(attempts, 0))
-        return call("cloud_power_retries", request, as: Reply.self)?.retries ?? false
-    }
-
     /// The relay call of a create pinned to `team`: every call, the first and each same-key retry after an
     /// approval, checks the install token still bills `team` right before it goes out, and is refused, unsent,
     /// if the install switched teams meanwhile (during the confirmation or a retry's backoff). Only a call that
