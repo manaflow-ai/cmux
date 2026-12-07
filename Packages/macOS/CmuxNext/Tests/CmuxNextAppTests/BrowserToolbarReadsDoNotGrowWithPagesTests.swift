@@ -39,39 +39,44 @@ struct BrowserToolbarReadsDoNotGrowWithPagesTests {
 
     @Test(arguments: [200, 2_000])
     func onePageChangeWakesNoMediaButton(pages count: Int) async {
-        let hub = BrowserToolbarMediaSummary() // BrowserMediaHub.toolbar
+        let cache = TabContentCache(daemon: DaemonService(), cef: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()),
+                                    fileInput: NoFileInput())
         let engine = MockBrowserEngine()
         let pages = (0..<count).map { _ in engine.makeMockTab(BrowserTabConfiguration()) }
-        for (index, page) in pages.enumerated() { hub.follow(page, key: "page-\(index)") }
+        for (index, page) in pages.enumerated() { cache.install(page, for: "page-\(index)") }
+        defer { for index in pages.indices { cache.release("page-\(index)") } }
+        let media = cache.pageRequests.media
+        // What each toolbar's media hub button reads (`BrowserToolbarHandlers.install`, `buttons.media`).
+        let button = { media.toolbar.value }
         pages[0].simulate(.mediaChanged(BrowserMediaState(title: "track 1", isPlaying: true)))
-        for _ in 0..<50 where hub.value != BrowserToolbarMedia(sessions: 1, isPlaying: true) { await Self.drainMain() }
-        #expect(hub.value == BrowserToolbarMedia(sessions: 1, isPlaying: true))
+        for _ in 0..<50 where button() != BrowserToolbarMedia(sessions: 1, isPlaying: true) { await Self.drainMain() }
+        #expect(button() == BrowserToolbarMedia(sessions: 1, isPlaying: true))
 
         // A page-state tick of another page (mute; a load's progress or a title is the same kind of change).
-        let buttons = Self.arm(count) { _ in _ = hub.value }
+        let buttons = Self.arm(count) { _ in _ = button() }
         let walks = Self.arm(count) { _ in for page in pages { _ = page.state.media } } // the read before: every page
         let wakes = ObservationWakes()
         ObservationWakes.$current.withValue(wakes) { pages[1].setAudioMuted(true) }
         await Self.drainMain()
-        print("media, \(count) pages, one page-state tick: toolbars woken \(walks.value) (each walking \(count) pages) before, \(buttons.value) after; follows woken \(wakes.count)")
+        print("media, \(count) pages, one page-state tick: toolbars woken \(walks.value) by the old read (each walking \(count) pages), \(buttons.value) by the button's read; follows woken \(wakes.count)")
         #expect(walks.value == count, "fixture: the old read did not see the tick")
         #expect(buttons.value == 0, "a page-state tick that changes no media woke \(buttons.value) media buttons")
         #expect(wakes.count == 1, "only the changed page's follow wakes: \(wakes.bySite)")
 
         // A media tick that keeps what the button shows (another track, still playing).
-        let again = Self.arm(count) { _ in _ = hub.value }
+        let again = Self.arm(count) { _ in _ = button() }
         pages[0].simulate(.mediaChanged(BrowserMediaState(title: "track 2", isPlaying: true)))
         await Self.drainMain()
         #expect(again.value == 0, "a media tick that keeps the button woke \(again.value) media buttons")
 
-        // A second page's session moves the summary once; closing that page moves it back.
+        // A second page's session moves the summary once; closing the pages moves it back.
         pages[2].simulate(.mediaChanged(BrowserMediaState(title: "video", isPlaying: false)))
-        for _ in 0..<50 where hub.value.sessions != 2 { await Self.drainMain() }
-        #expect(hub.value == BrowserToolbarMedia(sessions: 2, isPlaying: true))
-        hub.stop("page-2")
-        hub.stop("page-0")
-        #expect(hub.value == BrowserToolbarMedia(sessions: 0, isPlaying: false))
-        for index in pages.indices { hub.stop("page-\(index)") }
+        for _ in 0..<50 where button().sessions != 2 { await Self.drainMain() }
+        #expect(button() == BrowserToolbarMedia(sessions: 2, isPlaying: true))
+        cache.release("page-2")
+        cache.release("page-0")
+        for _ in 0..<50 where button().sessions != 0 { await Self.drainMain() }
+        #expect(button() == BrowserToolbarMedia(sessions: 0, isPlaying: false))
     }
 
     // MARK: Downloads
@@ -89,7 +94,7 @@ struct BrowserToolbarReadsDoNotGrowWithPagesTests {
         let buttons = Self.arm(count) { index in _ = list.toolbarSummary(forTab: "page-\(index)") }
         let walks = Self.arm(count) { _ in // the read before: the list, each running download's bytes
             let active = list.items.filter { $0.status == .inProgress }
-            _ = BrowserToolbarDownloadsSummary.progress(of: active)
+            for item in active { _ = (item.receivedBytes, item.totalBytes) }
         }
         let wakes = ObservationWakes()
         ObservationWakes.$current.withValue(wakes) { running.update(received: 4_000, total: 1_000_000) }
