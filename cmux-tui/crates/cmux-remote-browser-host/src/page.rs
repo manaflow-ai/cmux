@@ -44,8 +44,7 @@ impl PageState {
                 self.can_go_back = can_go_back;
                 self.can_go_forward = can_go_forward;
             }
-            // RED STUB: kept in the next commit.
-            PageChange::Background(_) => {}
+            PageChange::Background(color) => self.background = Some(color),
         }
         self.known = true;
         (*self != before).then(|| self.message())

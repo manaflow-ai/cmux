@@ -76,20 +76,44 @@ pub fn scheme_canvas(dark: bool) -> Rgb {
 
 /// The page's background for `facts` (module docs for the order).
 pub fn resolve(facts: &PageColorFacts) -> Rgb {
-    let _ = facts;
-    unimplemented_stub()
-}
-
-// RED STUB: replaced by the resolver in the next commit.
-fn unimplemented_stub() -> Rgb {
-    Rgb(0, 0, 0)
+    let base = scheme_canvas(facts.dark);
+    let painted = |c: &Option<[f64; 4]>| c.filter(|c| alpha(c) > 0.0);
+    if let Some(html) = painted(&facts.html) {
+        return over(&html, base);
+    }
+    if !facts.html_image
+        && let Some(body) = painted(&facts.body)
+    {
+        return over(&body, base);
+    }
+    if let Some([r, g, b, _]) = facts.theme {
+        return over(&[r, g, b, 1.0], base);
+    }
+    base
 }
 
 /// `rb.page`'s `background` for the shim's facts JSON; `None` when it does
 /// not parse (a page script that failed reports `null`).
 pub fn background(facts_json: &str) -> Option<String> {
-    let _ = facts_json;
-    None
+    let facts: Option<PageColorFacts> = serde_json::from_str(facts_json).ok()?;
+    Some(resolve(&facts?).hex())
+}
+
+fn alpha(&[_, _, _, a]: &[f64; 4]) -> f64 {
+    if a.is_finite() { a.clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// `c` over the opaque `base` (source-over).
+fn over(c: &[f64; 4], base: Rgb) -> Rgb {
+    let a = alpha(c);
+    let channel = |v: f64, b: u8| {
+        let v = if v.is_finite() { v.clamp(0.0, 255.0) } else { 0.0 };
+        let mixed = (v * a + f64::from(b) * (1.0 - a)).round().clamp(0.0, 255.0);
+        // In 0...255 after the clamp: the cast keeps the value.
+        mixed as u8
+    };
+    let [r, g, b, _] = *c;
+    Rgb(channel(r, base.0), channel(g, base.1), channel(b, base.2))
 }
 
 #[cfg(test)]

@@ -341,6 +341,12 @@ fn rb_page_carries_the_pages_own_background_from_its_properties_not_its_frames()
         let viewer = viewers.get_mut(id).unwrap();
         viewer.wait_for(id, color, FIRST_WITHIN);
         eprintln!("page_background {id}: {:?}", viewer.changes());
+        assert_eq!(
+            viewer.changes(),
+            vec![color],
+            "{id}: one color, no other first: {:?}",
+            viewer.seen()
+        );
     }
 
     // The scrolling page with a dark header and a hero image: still white, and nothing else,
