@@ -2885,6 +2885,12 @@
   }
 }
 
+:root[data-settings-look="refined"] .settings .accounts-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
 :root[data-settings-look="refined"] .settings .accounts-row > .row-main {
   gap: 12px;
   align-items: center;
@@ -2923,50 +2929,12 @@
   overflow: hidden;
 }
 
-:root[data-settings-look="refined"] .settings .accounts-row-signed-out {
-  padding: var(--ds-space-6) var(--ds-space-5);
-  align-items: center;
-  text-align: center;
-}
-
-:root[data-settings-look="refined"] .settings .accounts-row-signed-out > .row-main {
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ds-space-3);
-  width: 100%;
-}
-
-:root[data-settings-look="refined"] .settings .accounts-row-signed-out .accounts-service-icon-cmux {
-  width: var(--look-px-40);
-  height: var(--look-px-40);
-  border-radius: var(--ds-radius-full, 999px);
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-service-icon-cmux:not(.accounts-avatar) {
   box-shadow: inset 0 0 0 1px var(--look-line);
 }
 
-:root[data-settings-look="refined"] .settings .rows .accounts-row-signed-out > .row-main > .row-label {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  margin-right: 0;
-  max-width: none;
-  text-align: center;
-}
-
-:root[data-settings-look="refined"] .settings .accounts-row-signed-out .accounts-title-line {
-  justify-content: center;
-}
-
-:root[data-settings-look="refined"] .settings .accounts-row-signed-out > .row-main > .row-control {
-  margin-left: 0;
-  justify-content: center;
-  margin-top: var(--ds-space-1);
-}
-
-:root[data-settings-look="refined"] .settings .accounts-row-signed-out > .accounts-body.accounts-body-flush {
-  padding-left: 0;
-  align-items: center;
-  text-align: center;
+:root[data-settings-look="refined"] .settings .accounts-row[data-account="cmux"] > .accounts-body.accounts-body-flush {
+  padding-left: var(--look-px-44);
 }
 
 :root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-photo {

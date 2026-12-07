@@ -154,9 +154,9 @@ test("cmux's row shows the signed-in account and Sign Out runs cmux.signOut", as
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.signOut" });
   expect(row().hasAttribute("data-signed-out")).toBe(true);
   expect(row().querySelector(".accounts-status")).toBeNull();
-  expect(row().querySelector(".row-title")?.textContent).toBe("cmux Account");
+  expect(row().querySelector(".row-title")?.textContent).toBe("Not signed in");
+  expect(row().querySelector(".row-help")).toBeNull();
   expect(row().querySelector('[data-account-avatar="placeholder"]')).not.toBeNull();
-  expect(row().textContent).toContain("Sign in to sync GitHub, teams, and Cloud machines");
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
   page.unmount();
 });
@@ -220,8 +220,9 @@ test("a cmux sign-in in progress offers Open in Browser and Cancel", async () =>
   await settle();
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.signIn"]')!.click());
   await settle();
-  expect(row().textContent).toContain("Signing in…");
-  expect(row().querySelector(".accounts-status")?.hasAttribute("data-busy")).toBe(true);
+  expect(row().querySelector(".row-title")?.textContent).toBe("Signing in…");
+  expect(row().hasAttribute("data-busy")).toBe(true);
+  expect(row().querySelector(".accounts-status")).toBeNull();
   expect(row().textContent).toContain("Finish signing in in your browser");
   await act(async () =>
     row().querySelector<HTMLButtonElement>('[data-account-button="cmux.continueInBrowser"]')!.click(),
@@ -230,7 +231,32 @@ test("a cmux sign-in in progress offers Open in Browser and Cancel", async () =>
   expect(page.provider.accountRuns.at(-1)).toEqual({ action: "cmux.continueInBrowser" });
   await act(async () => row().querySelector<HTMLButtonElement>('[data-account-button="cmux.cancelSignIn"]')!.click());
   await settle();
-  expect(row().querySelector(".accounts-status")).toBeNull();
+  expect(row().hasAttribute("data-busy")).toBe(false);
+  expect(row().querySelector(".row-title")?.textContent).toBe("Not signed in");
   expect(row().querySelector('[data-account-button="cmux.signIn"]')).not.toBeNull();
+  page.unmount();
+});
+
+test("cmux's row promotes email to title when signed in without a display name", async () => {
+  const page = await renderPage({
+    path: "/settings/accounts",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        cmux: {
+          ...provider.accounts.cmux,
+          name: null,
+          detail: "austin@manaflow.ai",
+          avatar: null,
+          initials: "A",
+        },
+      };
+    },
+  });
+  const row = () => page.container.querySelector<HTMLElement>('[data-account="cmux"]')!;
+  expect(row().hasAttribute("data-signed-out")).toBe(false);
+  expect(row().querySelector(".row-title")?.textContent).toBe("austin@manaflow.ai");
+  expect(row().querySelector(".row-help")).toBeNull();
+  expect(row().querySelector('[data-account-avatar="initials"]')?.textContent).toBe("A");
   page.unmount();
 });

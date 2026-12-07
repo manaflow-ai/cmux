@@ -160,17 +160,23 @@ function ActiveTeam({ teams }: { teams: AccountsTeams }) {
 
 function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const store = useStore();
-  const showStatus = cmux.busy;
-  const displayTitle = cmux.name?.trim() || cmux.title;
-  const signedOut = cmux.statusKind !== "success" && !cmux.name?.trim() && !cmux.detail;
-  const subtitle =
-    cmux.detail ??
-    (cmux.statusKind !== "success" && !cmux.name?.trim() ? "Sign in to sync GitHub, teams, and Cloud machines" : null);
+  const name = cmux.name?.trim() || null;
+  const detail = cmux.detail?.trim() || null;
+  const signedOut = cmux.statusKind !== "success" && !name && !detail;
+  const showStatus = cmux.busy && !signedOut;
+  const displayTitle = signedOut
+    ? cmux.busy
+      ? cmux.status || "Signing in…"
+      : "Not signed in"
+    : name || detail || cmux.title;
+  const subtitle = !signedOut && name && detail && detail !== name ? detail : null;
   return (
     <div
-      className={signedOut ? "row accounts-row accounts-row-signed-out" : "row accounts-row"}
+      className="row accounts-row"
       data-account="cmux"
       data-signed-out={signedOut ? "" : undefined}
+      data-busy={cmux.busy || undefined}
+      aria-busy={cmux.busy || undefined}
     >
       <div className="row-main">
         <CmuxAvatar cmux={cmux} />
