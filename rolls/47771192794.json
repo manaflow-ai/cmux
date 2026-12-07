@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47771192794",
+  "recorded_at": "2026-12-07T07:29:39Z",
+  "reason": "cmux-tui 00d1ae025988 changes the image's cmux-tui (pinned 45364d4f26d0)",
+  "dry_run": false,
+  "cmux_tui": "00d1ae025988f5843dbb565fe5fc5d0897a5e61e",
+  "fixes": [
+    {
+      "sha": "d8be825822c08574dc9943b4271112194991dda7",
+      "mergedAt": "2026-12-07T06:53:14Z",
+      "subject": "acpmux: harness lifecycle journey test, Antigravity moved-store sign-out fix, fleet Mac walk (#70576)"
+    },
+    {
+      "sha": "e0ebbb668cc0055858baeb44d3220ab198c26bac",
+      "mergedAt": "2026-12-07T06:38:07Z",
+      "subject": "Skip prompt prefetch for inline executable invocations (#75728)"
+    },
+    {
+      "sha": "bb82d0125a21057814bcc34b007acb4259cd5066",
+      "mergedAt": "2026-12-07T06:35:28Z",
+      "subject": "acpmux v2 hello: negotiate a protocol range and capabilities instead of exact-match (#71249)"
+    },
+    {
+      "sha": "1e4bf21241c95755b8c1325f3018d94686547292",
+      "mergedAt": "2026-12-07T06:13:33Z",
+      "subject": "Move to Cloud starts acpmux on the source Mac when it is down (#76266)"
+    },
+    {
+      "sha": "43f1195c9f897e1c1a74fb105ac4c91a3c1be15e",
+      "mergedAt": "2026-12-07T05:52:31Z",
+      "subject": "acpmux session move: make the folder on the target before the freeze (#76290)"
+    },
+    {
+      "sha": "f76326a8d45fd5e3e038f72043b858590d559af9",
+      "mergedAt": "2026-12-06T21:50:02-08:00",
+      "subject": "acpmux: a starved daemon is not a hung one: hung-holder stall bounds stretch with host load (#76344)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T07:29:39Z",
+    "snapshot_id": "sh-966c1c7a460746bb93d072568be3f6f3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47771192794): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b21193d04de1fb91b27818f464ea3dc3764260a0",
+    "image": "cloud-native-auto-00d1ae02-47771192794-1",
+    "revision": "ci-47771192794-1",
+    "at": "2026-12-07T07:29:39Z"
+  },
+  "rolled_back": false
+}
