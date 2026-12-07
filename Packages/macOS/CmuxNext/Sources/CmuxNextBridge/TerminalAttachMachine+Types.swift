@@ -118,6 +118,18 @@ extension TerminalAttachMachine {
     }
 }
 
+extension TerminalAttachMachine.Event {
+    /// An open that ended with no link, as the input journal names it (`openFailed`, `openRefused`), and its
+    /// attempt; nil for every other event.
+    public nonisolated var openEnd: (name: String, attempt: Int)? {
+        switch self {
+        case .openFailed(let attempt): ("openFailed", attempt)
+        case .openRefused(let attempt): ("openRefused", attempt)
+        default: nil
+        }
+    }
+}
+
 // The machine's limits.
 extension TerminalAttachMachine {
     /// Consecutive attaches that may fail to reach `live` before giving up.

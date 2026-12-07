@@ -95,8 +95,7 @@ nonisolated struct AttachOracle<Link: Hashable & Sendable>: Sendable {
         switch event {
         case .start: "start"
         case .opened(_, let attempt): "opened(\(attempt))"
-        case .openFailed(let attempt): "openFailed(\(attempt))"
-        case .openRefused(let attempt): "openRefused(\(attempt))"
+        case .openFailed, .openRefused: event.openEnd.map { "\($0.name)(\($0.attempt))" } ?? ""
         case .replayDelivered: "replay"
         case .input(let data): "input(\(data.count))"
         case .resize(let size): "resize(\(size.cols)x\(size.rows))"
