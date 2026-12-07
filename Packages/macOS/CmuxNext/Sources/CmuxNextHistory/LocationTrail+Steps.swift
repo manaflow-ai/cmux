@@ -29,6 +29,14 @@ extension LocationTrail {
     /// Returns true when the trail changed.
     @discardableResult
     public mutating func record(_ location: HistoryLocation, at time: Date, scope: HistoryStepScope) -> Bool {
+        // A Back or Forward to a workspace step lands in that workspace, maybe on another tab than the
+        // step remembers (that tab closed, or the workspace kept its own selection): the arrival. Taken
+        // for a new place, it cut every Forward step (Lawrence 2026-12-07: "i swear it's missing some").
+        if scope == .workspaces, let target = pending, let current, current.location.key == target,
+           current.location.isSameSidebarItem(as: location) {
+            arrivePending(location)
+            return false
+        }
         if scope == .workspaces, pending == nil, let current, current.location.isSameSidebarItem(as: location) {
             guard current.location != location else { return false }
             replaceCurrent(location)

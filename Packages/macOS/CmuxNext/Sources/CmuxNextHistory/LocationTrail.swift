@@ -183,6 +183,13 @@ public nonisolated struct LocationTrail: Hashable, Sendable, Codable {
     /// focus inside it) without a new step.
     mutating func replaceCurrent(_ location: HistoryLocation) { refreshCurrent(location) }
 
+    /// A Back or Forward landed: `location` settled where the pending entry is, so it is the
+    /// arrival, not a new step. The entry takes the settled location; nothing is reported.
+    mutating func arrivePending(_ location: HistoryLocation) {
+        pending = nil
+        refreshCurrent(location)
+    }
+
     private mutating func refreshCurrent(_ location: HistoryLocation) {
         guard entries.indices.contains(cursor) else { return }
         entries[cursor].location = location

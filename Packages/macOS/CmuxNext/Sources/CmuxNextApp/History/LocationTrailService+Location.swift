@@ -51,9 +51,28 @@ extension LocationTrailService {
     }
 
     /// Whether the location's tab exists on a connected machine now.
+    ///
+    /// With workspace steps (`navigation.history.scope`, the default) a step is its workspace: it stays a place while
+    /// the workspace is open, also after the tab it remembers closed (an agent or the CLI closed it, a restore gave it
+    /// a new id), unless that workspace is the one shown now. Lawrence 2026-12-07: "i'm doing cmd opt ,. and i swear
+    /// it's missing some": Back and Forward skipped every workspace whose last tab had closed.
     func isAvailable(_ location: HistoryLocation) -> Bool {
+        isAvailable(location, shown: trail.current?.location)
+    }
+
+    /// ``isAvailable(_:)`` from `shown`, the trail's current step read before a Back or Forward moves it (the
+    /// trail is not read again while it changes).
+    func isAvailable(_ location: HistoryLocation, shown: HistoryLocation?) -> Bool {
         if let page = location.page { return TopPageRoute(rawValue: page).map(hasPage) ?? false }
-        return services.locateTab(location.key.tab, onMachine: location.key.machine) != nil
+        if services.locateTab(location.key.tab, onMachine: location.key.machine) != nil { return true }
+        guard stepScope == .workspaces, isWorkspaceOpen(location) else { return false }
+        return shown.map { !$0.isSameSidebarItem(as: location) } ?? true
+    }
+
+    /// Whether the location's workspace is open on its machine.
+    func isWorkspaceOpen(_ location: HistoryLocation) -> Bool {
+        guard location.page == nil, let found = services.machines.workspace(id: location.workspace) else { return false }
+        return found.1.machineID == location.key.machine
     }
 
     /// Whether the location's tab is an agent chat now (Go Back One Session's steps).
