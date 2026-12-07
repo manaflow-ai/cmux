@@ -252,3 +252,97 @@ fn a_registry_with_neither_index_nor_whole_zones_reads_the_rows_and_is_backfille
     drop(registry);
     let _ = fs::remove_dir_all(&root);
 }
+
+/// The move of a large registry of an older build (`CMUX_TEST_SUBJECT_ROWS`,
+/// default 4,000,000 subject rows; the measured Mac held about 17,000,000 in
+/// 670 MB with an index of 639 MB). Not run by default: it writes gigabytes.
+/// It prints what the backfill and the open that drops the index cost.
+///
+/// `cargo test --release -p cmux-tui-core --lib -- --ignored --nocapture a_large_index_of_an_older_build`
+#[test]
+#[ignore = "writes gigabytes; run it by name"]
+fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_the_next_open() {
+    use std::time::{Duration, Instant};
+    let rows: i64 = std::env::var("CMUX_TEST_SUBJECT_ROWS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(4_000_000);
+    let root = root("large-index");
+    let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
+    let path = registry.session_journal_database_path().unwrap();
+    let number = |registry: &WorkspaceRegistry, sql: &str| -> i64 {
+        registry.connection.get().query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    // Eight subjects a record, of 60,000 that the records name again and again, with IDs that sort
+    // nowhere near each other.
+    registry
+        .connection
+        .get()
+        .execute(
+            "WITH RECURSIVE record(sequence) AS (
+               SELECT 1000 UNION ALL SELECT sequence + 1 FROM record WHERE sequence < 1000 + ?1
+             ), subject(n) AS (VALUES(0),(1),(2),(3),(4),(5),(6),(7))
+             INSERT OR IGNORE INTO journal_subject_index(sequence, kind, id)
+             SELECT sequence, 'tab',
+                    printf('tab_%016x%016x',
+                      (((sequence * 8 + n) * 2654435761) % 60000) * 0x9E3779B97F4A7C15,
+                      ((sequence * 8 + n) * 2654435761) % 60000)
+             FROM record, subject",
+            [rows / 8],
+        )
+        .unwrap();
+    as_an_older_build_left_it(&registry);
+    registry.connection.get().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    let subject_rows = number(&registry, "SELECT COUNT(*) FROM journal_subject_index");
+    let file_before = fs::metadata(&path).unwrap().len();
+    drop(registry);
+
+    let opened = Instant::now();
+    let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
+    let first_open = opened.elapsed();
+    assert!(has_legacy_index(&registry));
+    let wal_before = registry.connection.wal_frame_bytes();
+    let reader = open_registry_database_read_only(&path).unwrap();
+    let started = Instant::now();
+    let (mut steps, mut commits, mut longest, mut held) = (0, 0, Duration::ZERO, Duration::ZERO);
+    while let SubjectZoneBackfillStep::Range { after, through } =
+        registry.plan_subject_zone_backfill().unwrap()
+    {
+        let zone_rows = subject_zone_rows(&reader, after, through).unwrap();
+        let mut chunks = zone_rows.chunks(BACKFILL_COMMIT_ROWS).peekable();
+        while let Some(chunk) = chunks.next() {
+            let last = chunks.peek().is_none();
+            let hold = Instant::now();
+            registry.commit_subject_zone_backfill(chunk, last.then_some(through)).unwrap();
+            longest = longest.max(hold.elapsed());
+            held += hold.elapsed();
+            commits += 1;
+        }
+        steps += 1;
+    }
+    let backfill = started.elapsed();
+    let backfill_wal = registry.connection.wal_frame_bytes() - wal_before;
+    let zone_rows = number(&registry, "SELECT COUNT(*) FROM journal_subject_zones");
+    drop(reader);
+    drop(registry);
+
+    let opened = Instant::now();
+    let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
+    let dropping_open = opened.elapsed();
+    assert!(!has_legacy_index(&registry) && registry.subject_zones_complete_for_test());
+    let free_pages = number(&registry, "PRAGMA freelist_count");
+    let page_bytes = number(&registry, "PRAGMA page_size");
+    let read = Instant::now();
+    assert_reads_match_the_rows(&registry, "after the move");
+    println!(
+        "subject_zones_large: subject_rows={subject_rows} registry_file_bytes={file_before} \
+         open_before_the_backfill={first_open:?} backfill: {steps} steps, {commits} commits in \
+         {backfill:?} (registry connection held {held:?} in all, longest hold {longest:?}), \
+         wal_frame_bytes={backfill_wal} zone_rows={zone_rows}; the open that drops the index: \
+         {dropping_open:?}, free_pages_after={free_pages} ({} bytes); reads after: {:?}",
+        free_pages * page_bytes,
+        read.elapsed(),
+    );
+    drop(registry);
+    let _ = fs::remove_dir_all(&root);
+}
