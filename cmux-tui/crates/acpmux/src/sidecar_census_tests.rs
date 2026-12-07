@@ -220,6 +220,48 @@ fn a_native_leaders_own_helper_lets_it_end() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A Codex session started through the link Codex's own installer leaves on PATH
+/// (`~/.local/bin/codex` -> `.../packages/standalone/releases/<version>/bin/codex`): its
+/// `codex-code-mode-host` runs from the release folder, not the link's, and is still the
+/// harness's own helper, so the idle chat ends with its MCP servers. Another program beside the
+/// link, or a helper in a folder that is not a release, still keeps it up.
+#[test]
+fn a_standalone_installs_helper_lets_a_linked_leader_end() {
+    let servers = from_json(Some(&json!({
+        "acpmux": {"command": "/home/u/.local/bin/acpmux", "args": ["acpmux-mcp"]},
+    })));
+    let (root, _) = node_on_path();
+    let release = root.join("packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin");
+    let shared = root.join("local-bin");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    for name in ["codex", "codex-code-mode-host"] {
+        std::fs::write(release.join(name), "").unwrap();
+    }
+    let link = shared.join("codex");
+    std::os::unix::fs::symlink(release.join("codex"), &link).unwrap();
+    let release = std::fs::canonicalize(&release).unwrap();
+    let helper = format!("{}/codex-code-mode-host --listen grpc+stdio://", release.display());
+    let leader = format!("{} -c agents.max_depth=16 app-server", link.display());
+    let idle = vec![under(11, 10, "/home/u/.local/bin/acpmux acpmux-mcp"), under(12, 10, &helper)];
+    assert!(matches!(census_of(&idle, &leader, &servers), Census::Clear));
+
+    let beside_link = format!("{}/codex-code-mode-host", shared.display());
+    std::fs::write(&beside_link, "").unwrap();
+    for extra in [under(13, 12, "/usr/bin/node /tmp/sandbox.js"), under(13, 10, &beside_link)] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(
+            matches!(census_of(&found, &leader, &servers), Census::Busy { pid: 13, .. }),
+            "{:?}",
+            found.last()
+        );
+    }
+    assert!(standalone_install(&release.join("codex")));
+    assert!(!standalone_install(&shared.join("codex")));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The relayed harness and its helpers are told by exact argv and the kernel's executable, as
 /// servers are: a child that names itself the native program or a helper (`exec -a`) is
 /// neither, a leader is a launcher only when it runs the interpreter its argv names (a bare

@@ -20,8 +20,9 @@
 //! after a restart, an update or a crash judges it by the same servers. For a harness another
 //! daemon started with none kept (a build before those were kept), they are read from the
 //! running harness at its adoption: its argv and the environment it started with, as the kernel
-//! has them, and its configs as they are then (`LaunchServers::read_live`). When that read fails
-//! none are known: it ends only when nothing runs under it.
+//! has them, and its configs as they are then (`LaunchServers::read_live`). When its argv cannot
+//! be read none are known: it ends only when nothing runs under it; when only its configs miss the
+//! budget they are read again at idle time (`LaunchServers::retry`).
 //!
 //! Only a child of the harness can be a server, and only when its argv is exactly the server's:
 //! its program (as configured, or what `PATH` runs for a name), or an interpreter running that
@@ -76,8 +77,19 @@ pub(crate) struct Servers {
     pub(crate) path: Option<String>,
 }
 
-/// The most the idle pass waits for the configs to be read, or for `ps`.
+/// The most the idle pass waits for the configs to be read, or for `ps`, on an unloaded host;
+/// each wait stretches it with the host's load ([`under_load`]).
 pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `budget` stretched with this host's load (`hung_holder::load_stretch`, at most 8x). A fixed
+/// 3 s never fit a loaded host: a 15-core Mac at load ~195 (2026-12-07) took 1.8-2.6 s
+/// for `ps -axo` alone, so every pass missed it and 532 of 2,000 idle refusals were "not known",
+/// idle harnesses held up for good (Leo: "if they're idle they shouldn't be taking resources").
+pub(crate) fn under_load(budget: std::time::Duration) -> std::time::Duration {
+    #[cfg(unix)]
+    let budget = budget.mul_f64(crate::daemon::hung_holder::current_stretch());
+    budget
+}
 
 /// Interpreters that run a server as a script (its `#!` line): `node /usr/local/bin/npx`.
 const INTERPRETERS: &[&str] =
@@ -113,7 +125,7 @@ pub(crate) async fn host_census(
             classify(&found, pid, &servers, Some(&path), crate::agent_host::tree::identity);
         Some(matches!(census, Census::Clear))
     });
-    matches!(tokio::time::timeout(CENSUS_BUDGET, found).await, Ok(Ok(Some(true))))
+    matches!(tokio::time::timeout(under_load(CENSUS_BUDGET), found).await, Ok(Ok(Some(true))))
 }
 
 /// What the idle census knows of a harness's MCP servers (`ChildAgent::launch`).
@@ -195,7 +207,7 @@ impl LaunchServers {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
-        match tokio::time::timeout(CENSUS_BUDGET, read).await {
+        match tokio::time::timeout(under_load(CENSUS_BUDGET), read).await {
             Ok(Ok(servers)) => Self::Known { servers, path, cwd },
             _ => Self::Unknown(Box::new(retry)),
         }
@@ -227,7 +239,11 @@ impl LaunchServers {
     /// environment it was started with as the kernel has them (`tree::argv`, `tree::environ`),
     /// in `cwd`, its session's folder, with the configs as they are now. A server since removed
     /// from them keeps the harness up as unknown work does; one since added counts only when a
-    /// child of the harness runs exactly its argv. None when the harness cannot be read in time.
+    /// child of the harness runs exactly its argv. None when the harness cannot be read in time;
+    /// `Unknown` when only its configs miss the budget, so the idle pass reads them again
+    /// (`retry`). Before, that miss left an adopted harness with no servers known, so its own
+    /// `--mcp-config` server (a `python3` script) read as other work and kept it up
+    /// for good after a daemon restart on a loaded host.
     #[cfg(unix)]
     pub(crate) async fn read_live(
         pid: u32,
@@ -241,11 +257,8 @@ impl LaunchServers {
             let (program, args) = argv.split_first()?;
             Some(crate::agent::Launch::new(program, args, &env, &cwd))
         });
-        let launch = tokio::time::timeout(CENSUS_BUDGET, live).await.ok()?.ok()??;
-        match Self::read(&launch, family, kind).await {
-            known @ Self::Known { .. } => Some(known),
-            Self::Unknown(_) => None,
-        }
+        let launch = tokio::time::timeout(under_load(CENSUS_BUDGET), live).await.ok()?.ok()??;
+        Some(Self::read(&launch, family, kind).await)
     }
 }
 
@@ -846,13 +859,36 @@ fn part_of(who: &crate::agent_host::tree::Identity, harness_programs: &[String])
 /// leader was the native program kept it, its `codex-code-mode-host` and its MCP servers up for
 /// good (29 of 42 idle sessions, about 3.6 GB, on one lane VM). A program in a shared folder
 /// (`/usr/local/bin/claude`) gets none: there `claude-*` is any program.
+///
+/// Codex's own installer puts the program in `.../packages/standalone/releases/<version>/bin/`
+/// and links it from a shared `bin` (`~/.local/bin/codex`), so the leader's argv names the link
+/// while its `codex-code-mode-host` runs from the release folder. For such a leader its helpers
+/// are the ones beside the file it runs (`standalone_install`). Before, the helper was never the
+/// harness's, so an idle Codex chat started through the link never hibernated: two such chats
+/// on one Mac kept 115 processes (their MCP servers, one set per agent thread) up for 17 and 36
+/// hours.
 #[cfg(unix)]
 fn native_leader(who: &crate::agent_host::tree::Identity) -> Option<String> {
     let program = who.argv.first().filter(|w| w.starts_with('/'))?;
-    (!is_interpreter(program)
-        && runs_file(who, program)
-        && std::fs::canonicalize(&who.exe).is_ok_and(|exe| npm_install(&exe).is_some()))
-    .then(|| program.clone())
+    if is_interpreter(program) || !runs_file(who, program) {
+        return None;
+    }
+    let exe = std::fs::canonicalize(&who.exe).ok()?;
+    if npm_install(&exe).is_some() {
+        return Some(program.clone());
+    }
+    standalone_install(&exe).then(|| exe.to_string_lossy().into_owned())
+}
+
+/// Whether the canonical `exe` is a program of Codex's standalone install:
+/// `.../packages/standalone/releases/<version>/bin/<program>`. A program there is never a shared
+/// `bin`'s, so `codex-*` beside it is the release's own.
+fn standalone_install(exe: &Path) -> bool {
+    let mut up = exe.ancestors().skip(1).map(Path::file_name);
+    up.next().flatten().is_some_and(|n| n == "bin")
+        && up.next().flatten().is_some()
+        && up.next().flatten().is_some_and(|n| n == "releases")
+        && up.next().flatten().is_some_and(|n| n == "standalone")
 }
 
 /// `Busy` with the first process that is neither a server (a child of the harness), under one, the

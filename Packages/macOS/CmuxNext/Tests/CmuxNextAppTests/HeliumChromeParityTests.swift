@@ -46,8 +46,11 @@ import Testing
             // Lucas 2026-11-15: the tab's ratio on the button's own side, one shape at every density.
             #expect(chrome.reloadButton.layer?.cornerRadius == Metrics.buttonCornerRadius(proportionalTo: drawn),
                     "hover corner \(String(describing: chrome.reloadButton.layer?.cornerRadius))")
-            #expect(abs(OmnibarStyle.toolbarIconSize * DensityTokens.toolbarGlyphInkRatio
-                - Metrics.tokens.toolbarGlyphSize * DensityTokens.toolbarGlyphInkRatio) < 0.001)
+            let toolbarBoxes: [DensityPreset: CGFloat] = [
+                .ultraCompact: 18.5, .compact: 21.0, .cozy: 22.5, .comfortable: 24.0, .spacious: 26.5,
+            ]
+            #expect(OmnibarStyle.toolbarIconSize == toolbarBoxes[preset],
+                    "\(preset): toolbar icon box is \(OmnibarStyle.toolbarIconSize), want \(String(describing: toolbarBoxes[preset]))")
         }
     }
 
