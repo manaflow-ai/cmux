@@ -101,7 +101,7 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
     <option value="30">30 s</option><option value="60" selected>60 s</option><option value="180">3 min</option>
     <option value="600">10 min</option><option value="0">Until stopped</option>
   </select>
-  <label>Scroll for me <select id="scroll"><option value="0">No</option><option value="1">Skim</option><option value="hard">Hard (flings, turns, crawls)</option><option value="knob">By the scroll indicator (drags, jumps)</option></select></label>
+  <label>Scroll for me <select id="scroll"><option value="0">No</option><option value="1">Skim</option><option value="hard">Hard (flings, turns, crawls)</option></select></label>
   <label><input type="checkbox" id="whole"> Every workspace at once (no pages)</label>
   <label>Tabs a workspace <select id="tabs"><option value="1">1</option><option value="4">4, in two panes</option></select></label>
   <button class="primary" id="start">Start</button>
