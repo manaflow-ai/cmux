@@ -1983,6 +1983,20 @@ export function ModelPicker(props: ModelPickerProps) {
           data-label={chipFamily}
         />
       )}
+      {/* An included model's data tier, beside its name: "Non-ZDR" once shared-data mode is on. It leaves with the
+          model's full name in a narrow row; the picker's rows keep saying it. */}
+      {props.tierTag && !switchingTo && (
+        <span
+          className="acpmux-model-tier"
+          data-tier={props.tierTag.tier}
+          data-fit-part="model"
+          data-fit-forms="full"
+          title={props.tierTag.title}
+          data-tooltip-instant=""
+        >
+          {props.tierTag.text}
+        </span>
+      )}
       {/* Fast mode on: a bolt right beside the model, for every harness, Claude included (Leo
           2026-10-23: "even on, I think Claude mode, you just want the lightning bolt to be right
           beside the model"). Only a mark: the toggle stays the menu's Fast mode row. */}

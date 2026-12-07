@@ -646,6 +646,22 @@
   white-space: nowrap;
 }
 
+/* An included model's data tier on the chip: a small outlined word, amber once prompts may be kept. */
+.acpmux-model .acpmux-model-tier {
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, currentcolor 28%, transparent);
+  border-radius: 999px;
+  color: var(--agent-muted);
+  font-size: 0.82em;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.acpmux-model .acpmux-model-tier[data-tier="shared"] {
+  border-color: color-mix(in srgb, var(--agent-warning, #c98a1b) 55%, transparent);
+  color: var(--agent-warning, #c98a1b);
+}
+
 /* The person's own effort level that the start model does not offer (effortUnfit): still named,
    marked with the warning tint and a dotted underline; its title says the level the chat starts on. */
 .acpmux-model .acpmux-model-detail[data-effort-unfit] {

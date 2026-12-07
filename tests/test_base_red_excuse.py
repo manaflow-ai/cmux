@@ -20253,8 +20253,6 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "pool-build-path.yml",
             # The degenerate lab (#57434): one job per daemon part, scale and load; a red is the product's panic.
             "cmux-next-degenerate-lab.yml",
-            # The Windows RD host's build (path-gated on its crates), as cmux-rd-windows.yml.
-            "cmux-rd-windows-host-build.yml",
             # cmux-shotdiff's self-check on real Chrome renders (#57873): reads the tool's own code.
             "shotdiff.yml",
             # The Make cmux Yours intro walk (#60998), path-gated on the onboarding page: a red is that page's.

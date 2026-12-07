@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, useRef } from "react";
 import { experimentArm } from "../../experiments/experiment";
+import { Button } from "../../ui/Button";
 import { usePageNow } from "../../ui/pageClock";
 import { cloudStartLook, cloudStartQuietLook } from "./cloudStart.experiment";
 import { CloudStartAsk } from "./CloudStartAsk";
@@ -1120,7 +1121,8 @@ export function CloudStartView({
           when its facts were known; this button opens it on the person's press when they were not. */}
       {failed && start.code === "cloud_inference_consent_needed" && (
         <span className="acpmux-cloud-ask__actions" data-cloud-consent="">
-          <button
+          <Button
+            bare
             type="button"
             className="acpmux-cloud-ask__button"
             data-action="review-consent"
@@ -1128,7 +1130,7 @@ export function CloudStartView({
             onClick={() => void onReviewConsent()}
           >
             {t("cloudIncluded.review")}
-          </button>
+          </Button>
         </span>
       )}
       {failed && start.code === "cloud_folder_too_big" && start.tooBig && (
