@@ -728,6 +728,9 @@ class GitHub(_evidence.GitHub):
             return _evidence.GitHub.run(self, args, repo=repo)
 
     def log(self, repo: str, job: dict) -> str:
+        if isinstance(job.get("legs"), list):  # a base check's shard legs joined (joined_legs): each leg's log
+            job["leg_logs"] = [self.log(repo, leg) for leg in job["legs"]]  # failed_view places each leg on its own
+            return "\n".join(job["leg_logs"])
         # `gh run view --log` waits for every job in the run. The Actions job
         # endpoint serves a finished job while sibling jobs remain queued.
         route = f"repos/{repo}/actions/jobs/{job['id']}/logs"
@@ -1364,6 +1367,45 @@ BASE_CHECK_FOR = {
     ("feat-cmux-next", "pr-router.yml", "pr pipeline / web-browser"): ("cmux-next-base-linux.yml", "base web-browser"),
     ("feat-cmux-next", "pr-router.yml", "pr web pipeline / web-browser"): ("cmux-next-base-linux.yml", "base web-browser"),
 }
+# A base leg split into shards (2026-12-06). 'base linux' ran ci/steps.toml's 23 `alone` linux steps one at a time on
+# one runner: run 47712777649 (4e7b83a4) spent 15 min on the parallel steps, 40 on the alone ones and 15 on the
+# re-run of its reds, 72.5 min of the 97-min run, so most merge-bases never got a base run of their own. Leo: "the
+# highest priority is just finishing up ci". cmux-next-base-linux.yml now runs the linux job as legs named
+# 'base linux (I/N)' (CI_RUN_SHARD, ci_steps.shard_of), each with its share of the steps. A BASE_CHECK_FOR check is
+# matched by its exact name (a run from before the split) or by its legs 'CHECK (I/N)': a run's verdict joins them
+# (joined_legs), red when any finished leg is red (its red legs' logs are the base log), green only when every leg
+# passed, none yet while a leg runs and none is red. An exact match alone saw no 'base linux' check in any new run, and
+# every red of 'pr pipeline / linux' would have been refused as having no base verdict. The legs' names are read off
+# the jobs list, not the check suite (may_hold asks GraphQL for one exact name). Detector: tests/test_base_red_excuse.py
+# PipelineLinuxBaseVerdict.test_a_red_in_any_split_leg_of_base_linux_is_the_bases.
+LEG_SHARD = re.compile(r" \((\d+)/(\d+)\)")
+SPLIT_BASE_CHECKS = frozenset(check for _, check in BASE_CHECK_FOR.values())
+
+
+def leg_of(job_name, name: str) -> bool:
+    """(pure) Whether a job named JOB_NAME is check NAME or one of its shard legs 'NAME (I/N)'."""
+    return isinstance(job_name, str) and (job_name == name or (
+        job_name.startswith(f"{name} (") and LEG_SHARD.fullmatch(job_name[len(name):]) is not None))
+
+
+def joined_legs(jobs: list[dict], name: str) -> dict | None:
+    """(pure) Job NAME of a run's JOBS: the job of that exact name, else its shard legs (LEG_SHARD) joined into one
+    job named NAME whose `legs` are the legs its log is read from (GitHub.log): the red legs when any finished leg is
+    red, every leg when all passed. While a leg has no verdict and none is red, that leg (no verdict: passed over)."""
+    exact = next((job for job in jobs if job.get("name") == name), None)
+    if exact is not None:
+        return exact
+    legs = sorted((job for job in jobs if leg_of(job.get("name"), name)),
+                  key=lambda job: int(LEG_SHARD.fullmatch(job["name"][len(name):]).group(1)))
+    if len(legs) <= 1:
+        return legs[0] if legs else None
+    done = [job for job in legs if job.get("conclusion") in VERDICTS and not refused_at_setup(job)]
+    red = [job for job in done if job.get("conclusion") == "failure"]
+    if not red and len(done) < len(legs):
+        return next(job for job in legs if job not in done)
+    shown = red or done
+    return {**shown[0], "name": name, "conclusion": "failure" if red else "success",
+            "steps": [step for job in shown for step in job.get("steps") or []], "legs": shown}
 # The post-merge batch tier (2026-11-21, cmux#48662): per-push base workflows move onto cmux-next-post-merge.yml,
 # which every ~2 h calls each suite of .github/post-merge-batch.json whose paths changed, as a caller job named by the
 # suite key, so the base's check of job J of suite S is 'S / J'. A workflow that moved there drops its own
@@ -2092,30 +2134,44 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
     base evidence and next-batch said "no new failures" for a red judge() refuses."""
     if not log.strip():
         return FailedView(job, base, [], [])
-    owned = step_owners(job, log, step_names=step_names)
-    if any(status == AMBIGUOUS for _, _, status in owned):
-        return UNPLACED
-    steps = [step for step in job.get("steps") or [] if step.get("conclusion") != "skipped"]
-    if all(isinstance(step.get("number"), int) for step in steps):
-        steps.sort(key=lambda step: step["number"])
-    # A head keeps every ERRORED section unless its job's own failed rollup proves which checks were red (rollup_named):
-    # then an ERRORED section it does not name (nor a failed gated step: gate_vouched) is a step whose outcome passed
-    # and that merely printed a live `##[error]`, which is no more the head's red than the base's evidence. 2026-11-17:
-    # cmux#45463 and #45212's checks job was red for 'Main-thread concurrency' alone, as feat-cmux-next run 44103410573
-    # was, and was refused with "errors not on feat-cmux-next" for lines its passing "Script tests" step printed: its
-    # tests' fixture output ("could not post ... NO_VERDICT", "not a commit: 'nope'", a missing rustfmt's warning).
-    named = None if base else rollup_named(steps, owned, whole=True)
-    keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
-    vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
-        if keep == (FAILED,) else frozenset()
-    sections: list[tuple[int, str, list[str]]] = []
-    for line, k, status in owned:
-        if status not in keep and not (status == ERRORED and k in vouched):
+    leg_logs = job.get("leg_logs")
+    # A split base check's legs joined (joined_legs): each leg's log maps onto its own steps, never the join of them
+    # (step numbers and times repeat across legs), so each leg is placed alone and their sections joined, in leg order.
+    parts = (list(zip(job["legs"], leg_logs))
+             if isinstance(job.get("legs"), list) and isinstance(leg_logs, list) and log == "\n".join(leg_logs)
+             else [(job, log)])
+    joined_steps: list[dict] = []
+    joined_sections: list[tuple[int, str, list[str]]] = []
+    for part, part_log in parts:
+        if not part_log.strip():
             continue
-        if not sections or sections[-1][0] != k:
-            sections.append((k, status, []))
-        sections[-1][2].append(line)
-    return FailedView(job, base, steps, sections)
+        owned = step_owners(part, part_log, step_names=step_names)
+        if any(status == AMBIGUOUS for _, _, status in owned):
+            return UNPLACED
+        steps = [step for step in part.get("steps") or [] if step.get("conclusion") != "skipped"]
+        if all(isinstance(step.get("number"), int) for step in steps):
+            steps.sort(key=lambda step: step["number"])
+        # A head keeps every ERRORED section unless its job's own failed rollup proves which checks were red
+        # (rollup_named): then an ERRORED section it does not name (nor a failed gated step: gate_vouched) is a step
+        # whose outcome passed and that merely printed a live `##[error]`, which is no more the head's red than the
+        # base's evidence. 2026-11-17: cmux#45463 and #45212's checks job was red for 'Main-thread concurrency' alone,
+        # as feat-cmux-next run 44103410573 was, and was refused with "errors not on feat-cmux-next" for lines its
+        # passing "Script tests" step printed: its tests' fixture output ("could not post ... NO_VERDICT", "not a
+        # commit: 'nope'", a missing rustfmt's warning).
+        named = None if base else rollup_named(steps, owned, whole=True)
+        keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
+        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
+            if keep == (FAILED,) else frozenset()
+        sections: list[tuple[int, str, list[str]]] = []
+        for line, k, status in owned:
+            if status not in keep and not (status == ERRORED and k in vouched):
+                continue
+            if not sections or sections[-1][0] != k:
+                sections.append((k, status, []))
+            sections[-1][2].append(line)
+        joined_sections += [(k + len(joined_steps), status, lines) for k, status, lines in sections]
+        joined_steps += steps
+    return FailedView(job, base, joined_steps, joined_sections)
 
 
 def gate_vouched(steps: list[dict], owned: list[tuple[str, int | None, str]], step_names) -> frozenset[int]:
@@ -6574,17 +6630,20 @@ def base_verdicts(repo: str, workflow, name: str, github, evidence: "Evidence", 
         suites = evidence.cache.setdefault(("suites", repo), SuiteChecks(github, repo))
     runs = evidence.runs(workflow)
     for index, candidate_run in enumerate(runs):
-        if never_carries(candidate_run, name) or cancelled_tier_without_verdict(suites, runs, index, name):
+        # A split base check's legs carry other names than the one the check suite is asked for (joined_legs).
+        split = name in SPLIT_BASE_CHECKS
+        if never_carries(candidate_run, name) or (not split and cancelled_tier_without_verdict(suites, runs, index,
+                                                                                              name)):
             continue
         if base_jobs.get(candidate_run["id"]) is None:
-            if not may_hold(suites, runs, index, name, verdict=True):
+            if not split and not may_hold(suites, runs, index, name, verdict=True):
                 continue  # its suite has no verdict for NAME: no job read, so none counted (the sweep limit's note)
             listed = budgeted_run_jobs(repo, candidate_run, github, workflow, name, job_reads,
                                        reserve=CALL_JOB_READS - search_reads(name))
             if listed is None:
                 break  # runs left unread (search_cut)
             base_jobs[candidate_run["id"]] = listed
-        found = next((found for found in base_jobs[candidate_run["id"]] if found.get("name") == name), None)
+        found = joined_legs(base_jobs[candidate_run["id"]], name)
         if found is not None and replaced_while_waiting(repo, base_jobs[candidate_run["id"]], found, github,
                                                         REPLACED_READS):
             continue
@@ -8790,6 +8849,12 @@ WS_CHECK_STEP_EXIT = re.compile(r" \(exit (-?\d+), ran \d+, skipped \d+, gh call
 # run 43011639090: `every other tools/test_*.py ... [test_ws_deploy_swap.py]`; #4297 at 7c9ae719, run 42997255537).
 WS_CHECK_UNIT = r"(?: \[[^\]\n]+\])?"
 WS_CHECK_SHARD = re.compile(r" \d+/\d+$")  # "[test_lane_place.py 2/4]": a big suite's shard
+# A step ws-check runs in its own process, labelled "ws-check: ..." (leo-workspace tools/ws_check_run.py JSON_STEP),
+# prints only its result line, no group: "ws-check step FAILED: ws-check: every committed JSON file parses (...) [PATH:
+# error] (exit 1, ...)". 2026-12-06: read as a step with a group, every such red was refused "no '##[group]ws-check:
+# every committed JSON file parses ...' line before its result", main's own red too, so it was never excused
+# (leo-workspace#19851, main 17ef48d6 red the same way).
+WS_CHECK_OWN_STEP = "ws-check: "
 # The checkout root a ws-check run's paths start with: fast-checks.yml's workspace, or ws-check-heads.yml's clone.
 WS_CHECK_ROOT = re.compile(r"(?:/[\w.-]+)*/_work/(?:cmuxterm-hq/cmuxterm-hq|_temp/lw)/")
 # A cmux-ci run's run-name (cmuxterm-hq fast-checks.yml): `Fast checks SNAPSHOT`, then ` tests REPO@SHA` (the tested
@@ -9139,12 +9204,18 @@ def ws_check_crash(section: list[str]) -> str | None:
 
 def ws_check_step(lines: list[str], end: int, step: str) -> dict:
     """{"tests", "lines", "failures" ({test: its failure text, unittest_failures'})} for red STEP, whose closing line
-    is LINES[END]; Refused when its output cannot be read."""
+    is LINES[END]: its group's lines, or the result line of ws-check's own groupless step (WS_CHECK_OWN_STEP); Refused
+    when its output cannot be read."""
     start = next((n for n in range(end - 1, -1, -1) if lines[n] in (f"##[group]{step}", f"::group::{step}")), None)
-    if start is None:
-        raise Refused(f"no '##[group]{step}' line before its result")
-    section = [text for text in lines[start + 1:end] if text and text not in ("##[endgroup]", "::endgroup::")]
     code = WS_CHECK_STEP_EXIT.search(lines[end])
+    if start is None and step.startswith(WS_CHECK_OWN_STEP) and code is not None:
+        # ws-check's own in-process check prints no group: its result line, cut at its exit, is all it says (the
+        # finding in its unit, ws_check_run.py json_step), so that line is the step's output, compared as a lint's is.
+        section = [lines[end][:code.start()]]
+    elif start is None:
+        raise Refused(f"no '##[group]{step}' line before its result")
+    else:
+        section = [text for text in lines[start + 1:end] if text and text not in ("##[endgroup]", "::endgroup::")]
     if code is None:
         raise Refused(f"'{step}': its result line names no exit code")
     if int(code[1]) < 0 or int(code[1]) > 128:

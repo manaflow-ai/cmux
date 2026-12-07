@@ -17189,7 +17189,9 @@ export class AcpmuxDirectClient {
       }
     }
     if (latest && this.summary && this.actingSessionId === sessionId) {
-      this.summary = { ...this.summary, cloudV2: { ...this.summary.cloudV2, ...latest } };
+      // The bridge says its whole word each time (bridge.ts `meta`; a cleared start stage is null, so absent here):
+      // the latest replaces the kept one, as a live update does, else a start's stage outlived it and read Waking.
+      this.summary = { ...this.summary, cloudV2: latest };
       this.emit();
     }
     return latest;
