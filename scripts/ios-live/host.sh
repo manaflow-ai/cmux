@@ -579,6 +579,7 @@ ensure_axe_set() {
   key="$(axe_devset_m | shasum -a 256 | cut -c1-12)"
   axe_set_dir="$tools_root/axe-devset-$axe_version-$key"
   [[ -x "$axe_set_dir/axe" && -s "$axe_set_dir/devset.dylib" ]] && return 0
+  [[ ! -e "$axe_set_dir" ]] || rm -rf "$axe_set_dir"  # a half-made copy: every axe_set would fail in dyld on it
   # The pinned release, not a host's own axe on PATH: the copy is re-signed, and its Frameworks are linked from beside it.
   if [[ ! -x "$pinned/axe" ]]; then (PATH="/usr/bin:/bin:/usr/sbin:/sbin"; ensure_axe) || die "no pinned AXe $axe_version"; fi
   pick_xcode
@@ -588,7 +589,8 @@ ensure_axe_set() {
     && codesign --force --sign - "$tmp/devset.dylib" >>"$tmp/build.log" 2>&1 \
     && cp "$pinned/axe" "$tmp/axe" && codesign --force --sign - "$tmp/axe" >>"$tmp/build.log" 2>&1 \
     && ln -s "$pinned/Frameworks" "$tmp/Frameworks" && ln -s "$pinned/AXe_AXe.bundle" "$tmp/AXe_AXe.bundle"; then
-    mv "$tmp" "$axe_set_dir" 2>/dev/null || rm -rf "$tmp"  # a concurrent build won: its copy is the same
+    # rename(2): fails on a finished copy a concurrent build put there first (the same), where mv would nest this one in it
+    python3 -I -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$tmp" "$axe_set_dir" 2>/dev/null || rm -rf "$tmp"
   else
     cat "$tmp/build.log" >&2; rm -rf "$tmp"; die "building the device-set AXe (devset.dylib) failed (above)"
   fi
@@ -601,13 +603,15 @@ ensure_axe_set() {
 # four runtimes on 12-04). This turns the rule off in the host's disk policy; its other rules still run.
 keep_pair_runtimes() {
   local policy="$HOME/.config/glaeda/disk-policy.json"
-  [[ -f "$policy" || -x "$HOME/.local/bin/glaeda-disk" ]] || return 0
+  [[ -f "$policy" || -x "$HOME/.local/bin/glaeda-disk" || -x "$HOME/.local/bin/cmux-disk" ]] || return 0
   python3 -I - "$policy" <<'PY'
-import json, os, sys
+import json, os, stat, sys, tempfile
 p = sys.argv[1]
+mode = 0o600
 try:
     with open(p) as f:
         doc = json.load(f)
+    mode = stat.S_IMODE(os.stat(p).st_mode)
 except FileNotFoundError:
     doc = {}
 except ValueError:
@@ -618,10 +622,12 @@ if doc.get("pressure_sim_runtimes") is False:
     sys.exit(0)
 doc["pressure_sim_runtimes"] = False
 os.makedirs(os.path.dirname(p), exist_ok=True)
-with open(p + ".ios-live.tmp", "w") as f:
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix=".disk-policy.ios-live.")
+with os.fdopen(fd, "w") as f:
     json.dump(doc, f, indent=2)
     f.write("\n")
-os.replace(p + ".ios-live.tmp", p)
+os.chmod(tmp, mode)
+os.replace(tmp, p)
 print("ios-live: %s: pressure_sim_runtimes false (glaeda-disk keeps a pair phone's runtime under pressure)" % p,
       file=sys.stderr)
 PY
@@ -1192,7 +1198,7 @@ app_cache_install() {
   app="$root/app/$(basename "$a")"; build_kind=plain
   bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
   t4=$(now_ms)
-  ensure_device --model 7>&-; install_and_launch 7>&-; t5=$(now_ms)
+  ensure_device ${slot:+--model} 7>&-; install_and_launch 7>&-; t5=$(now_ms)
   rm -f "$root/current.patch"; rm -rf "$root/live-patches"
   state_set base="$sha" patch=none owner="$owner" udid="$udid" bundle_id="$bundle_id" app="$app" \
     build_kind=plain last_kind="$kind" ffi_how="app cache" gen_how="app cache" app_cache="hit $(basename "$d")" \
@@ -1252,14 +1258,17 @@ print("ios-live: no iOS runtime here has %s; falling back to %s" % (want, what(r
 print("%s\t%s\t%s" % (r["identifier"], phones[-1]["identifier"], what(r, phones[-1])))' "$device_model"
 }
 # ensure_device [--model]: udid = this slot's or pair's device (by name, in its own set), made when there is none, booted.
-# --model (the commands that install and launch the app after it: rebuild, the app cache, pair-up): first the set's
+# --model (an agent slot's rebuild and app cache, and pair-up, which pairs the new phone): first the set's
 # devices whose runtime is gone are deleted (cmux29 pair 1's CE16510A after the host lost iOS 27.2, 2026-12-06), and a
 # device of another model or runtime than device_pick's (or a second one of the same name) is deleted and made again, so
 # every phone moves to the iPhone 17 Pro on the newest runtime at its next build (a pair pairs its new phone again at the
-# hold's start). The other commands (shot, tap, tree, video, the hold) take the device as it is, a booted one first.
+# hold's start). The other commands (shot, tap, tree, video, the hold, pair swap) take the device as it is, a booted one
+# first. A person's phone (their sign-in and their Macs' approvals live in it) and the host's default device are never
+# made again, whoever asks: --model is ignored there.
 ensure_device() {
-  local model="" pick="" runtime="" dtype="" what="" u rt ty st keep="" mine=()
+  local model="" pick="" runtime="" dtype="" what="" u rt ty st keep="" mine=() rows
   [[ "${1:-}" != --model ]] || model=1
+  if [[ -n "$person" || -z "$slot$pair" ]]; then model=""; fi
   if [[ -n "$model" ]]; then
     simctl delete unavailable >/dev/null 2>&1 || true  # this set only (simctl is --set "$sims")
     pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"
@@ -1267,12 +1276,15 @@ ensure_device() {
   fi
   # Every available device of this name, booted first: a runtime that comes back brings its old phone back beside the
   # one made while it was gone (cmux29 pair 1, 2026-12-07: CE16510A on iOS 27.2 again next to 1D4DD6FB on 27.0).
-  while IFS=$'\t' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done < <(simctl list devices -j | python3 -I -c '
+  # A listing that fails stops here: read as "no phone", it would make and boot a second phone of the name.
+  rows="$(simctl list devices -j | python3 -I -c '
 import json, sys
 found = [(d.get("state") != "Booted", rt, d) for rt, devs in json.load(sys.stdin)["devices"].items() for d in devs
          if d["name"] == sys.argv[1] and d.get("isAvailable", True)]
 for _, rt, d in sorted(found, key=lambda f: f[0]):
-    print("\t".join([d["udid"], rt, d.get("deviceTypeIdentifier", ""), d.get("state", "")]))' "$device_name")
+    print("\x1f".join([d["udid"], rt, d.get("deviceTypeIdentifier", ""), d.get("state", "")]))' "$device_name")" \
+    || die "simctl list devices failed; $device_name left as it is"
+  while IFS=$'\x1f' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done <<<"$rows"
   udid=""
   if [[ -z "$model" ]]; then
     [[ ${#mine[@]} -eq 0 ]] || udid="${mine[0]%%$'\t'*}"
@@ -1397,7 +1409,7 @@ rebuild() {
   fi
   [[ -z "$cache_sha" ]] || app_cache_unlock
   rm -rf "$root/app"  # a cached app this slot ran before: it runs its own build now
-  ensure_device --model 7>&-; install_and_launch 7>&-; t5=$(now_ms)
+  ensure_device ${slot:+--model} 7>&-; install_and_launch 7>&-; t5=$(now_ms)
   [[ -n "$patch" && -s "$patch" ]] && cp "$patch" "$root/current.patch" || rm -f "$root/current.patch"
   rm -rf "$root/live-patches"  # the new build has none of the live patches in it
   # dd_base: the commit the slot's own DerivedData was last built at (a take prefers a slot whose dd_base is its base).

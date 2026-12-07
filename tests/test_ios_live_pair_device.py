@@ -73,6 +73,8 @@ devs = json.load(open(path))
 def save(): json.dump(devs, open(path, "w"))
 if args[:3] == ["list", "-j", "runtimes"]:
     print(open(os.environ["FAKE_RUNTIMES"]).read())
+elif args[:3] == ["list", "devices", "-j"] and os.environ.get("FAKE_LIST_FAIL"):
+    sys.exit("An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=60)")
 elif args[:3] == ["list", "devices", "-j"]:
     out = {}
     for d in devs:
@@ -176,11 +178,13 @@ class DevicePick(Fixture):
 class EnsureDevice(Fixture):
     NAME = "cmux-ios-live-pair-1"
 
-    def ensure(self, *args):
+    def ensure(self, *args, kind="pair=1", name=NAME, ok=True, **env):
+        """ensure_device ARGS as host.sh runs it for KIND (pair=1, slot=2, person=aziz, or "" for the host default)."""
         text = HOST_SH.read_text()
         model = re.search(r"^device_model=.*$", text, re.M).group(0)
         script = "\n".join([
-            "set -euo pipefail", model, f'sims="{self.tmp}/sims"; device_name={self.NAME}; pooled=1',
+            "set -euo pipefail", model, 'person=""; slot=""; pair=""', kind,
+            f'sims="{self.tmp}/sims"; device_name={name}; pooled=1',
             'die() { echo "ios-live: $*" >&2; exit 1; }', "pick_xcode() { :; }",
             'bounded() { shift; "$@"; }',
             "sim_boot_and_wait() { echo boot >>\"$FAKE_CALLS\"; }", "keyboard_intro_off() { :; }",
@@ -189,7 +193,9 @@ class EnsureDevice(Fixture):
             fn(text, "sim_create"), fn(text, "device_pick"), fn(text, "ensure_device"),
             f"ensure_device {' '.join(args)}", 'echo "udid=$udid"',
         ])
-        r = subprocess.run(["bash", "-c", script], env=self.env(), capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["bash", "-c", script], env=self.env(**env), capture_output=True, text=True, timeout=60)
+        if not ok:
+            return r, None
         self.assertEqual(r.returncode, 0, r.stderr)
         return r, re.search(r"^udid=(.*)$", r.stdout, re.M).group(1)
 
@@ -243,6 +249,37 @@ class EnsureDevice(Fixture):
         self.assertEqual(udid, "OLD-11-PRO")
         self.assertFalse([c for c in self.call_log() if "delete" in c or " create " in c])
         self.assertEqual(len(json.loads(self.devices.read_text())), 2)
+
+    def test_a_persons_phone_and_the_host_default_are_never_made_again(self):
+        # A person's phone holds their sign-in and their Macs' approvals; the host default is air-blue's device.
+        for kind, name in (("person=aziz", "cmux-ios-live-aziz"), ("", "cmux-ios-live")):
+            self.calls.write_text("")
+            self.set_devices([self.phone("THEIRS", "iPhone-11-Pro", "27-0", name=name)])
+            _, udid = self.ensure("--model", kind=kind, name=name)
+            self.assertEqual(udid, "THEIRS", kind)
+            self.assertFalse([c for c in self.call_log() if "delete" in c or " create " in c], kind)
+
+    def test_an_agent_slots_build_makes_its_phone_again(self):
+        self.set_devices([self.phone("SLOT-11-PRO", "iPhone-11-Pro", "27-0", name="cmux-ios-live-2")])
+        _, udid = self.ensure("--model", kind="slot=2", name="cmux-ios-live-2")
+        self.assertNotEqual(udid, "SLOT-11-PRO")
+        self.assertIn("delete SLOT-11-PRO", "\n".join(self.call_log()))
+
+    def test_a_listing_that_fails_stops_and_makes_no_second_phone(self):
+        self.set_devices([self.phone("GOOD", "iPhone-17-Pro", "27-2")])
+        for args in ((), ("--model",)):
+            r, _ = self.ensure(*args, ok=False, FAKE_LIST_FAIL="1")
+            self.assertNotEqual(r.returncode, 0, args)
+            self.assertIn("simctl list devices failed", r.stderr)
+            self.assertFalse([c for c in self.call_log() if " create " in c], args)
+        self.assertEqual(len(json.loads(self.devices.read_text())), 1)
+
+    def test_only_an_agent_slot_rebuild_or_app_cache_passes_model(self):
+        # pair swap (rebuild on a pair) keeps the paired phone: only pair-up, which pairs the new one, remakes it.
+        text = HOST_SH.read_text()
+        self.assertEqual(text.count("  ensure_device ${slot:+--model} 7>&-; install_and_launch 7>&-;"), 2)
+        self.assertEqual(text.count("ensure_device --model"), 1)
+        self.assertIn("build_ffi; gen_project; build_app; ensure_device --model;", text)
 
     def test_with_no_phone_any_command_makes_the_iphone_17_pro(self):
         self.set_runtimes(CMUX12S)
@@ -331,6 +368,21 @@ class KeepPairRuntimes(unittest.TestCase):
         self.assertEqual(json.loads(self.policy.read_text()),
                          {"low": "25%:50-200", "media_tour_warm_slots": 2, "pressure_sim_runtimes": False})
         self.assertIn("pressure_sim_runtimes false", r.stderr)
+
+    def test_the_files_mode_is_kept_and_a_new_one_is_owner_only(self):
+        self.policy.parent.mkdir(parents=True)
+        self.policy.write_text("{}")
+        self.policy.chmod(0o640)
+        self.assertEqual(self.run_fn().returncode, 0)
+        self.assertEqual(self.policy.stat().st_mode & 0o777, 0o640)
+        self.policy.unlink()
+        tool = self.home / ".local" / "bin" / "cmux-disk"
+        tool.parent.mkdir(parents=True)
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(0o755)
+        self.assertEqual(self.run_fn().returncode, 0)
+        self.assertEqual(self.policy.stat().st_mode & 0o777, 0o600)
+        self.assertEqual([x.name for x in self.policy.parent.iterdir()], ["disk-policy.json"])
 
     def test_a_policy_that_has_it_off_is_not_rewritten(self):
         self.policy.parent.mkdir(parents=True)
