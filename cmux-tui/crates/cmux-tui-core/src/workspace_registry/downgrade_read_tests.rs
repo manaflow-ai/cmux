@@ -49,7 +49,7 @@ fn agent_sequences(registry: &WorkspaceRegistry) -> Vec<u64> {
 }
 
 fn check(registry: &WorkspaceRegistry, expected: &serde_json::Value, when: &str) {
-    for subject in expected["subjects"].as_array().into_iter().flatten() {
+    for subject in expected.get("subjects").and_then(|s| s.as_array()).into_iter().flatten() {
         let (kind, id) = (subject["kind"].as_str().unwrap(), subject["id"].as_str().unwrap());
         let wanted: Vec<u64> = serde_json::from_value(subject["sequences"].clone()).unwrap();
         assert_eq!(subject_sequences(registry, kind, id), wanted, "{when}: records of {kind} {id}");
@@ -89,7 +89,11 @@ fn a_registry_another_build_left_is_read_and_written_by_this_one() {
     check(&registry, &expected, "as the other build left it");
 
     // This build's own records: some name the first listed subject, some are agent records; sealed.
-    let first = expected["subjects"].as_array().and_then(|subjects| subjects.first()).cloned();
+    let first = expected
+        .get("subjects")
+        .and_then(|subjects| subjects.as_array())
+        .and_then(|subjects| subjects.first())
+        .cloned();
     let mut records = Vec::new();
     for n in 0..40 {
         let agent = n % 4 == 0;
@@ -111,19 +115,21 @@ fn a_registry_another_build_left_is_read_and_written_by_this_one() {
     }
     let appended = registry.append_journal_records_for_test(&records);
     for (n, sequence) in appended.iter().enumerate() {
-        if n % 2 == 0 {
-            if let Some(list) = expected["subjects"][0]["sequences"].as_array_mut() {
-                list.push((*sequence).into());
-            }
+        let named = expected
+            .get_mut("subjects")
+            .and_then(|subjects| subjects.get_mut(0))
+            .and_then(|subject| subject.get_mut("sequences"))
+            .and_then(serde_json::Value::as_array_mut);
+        if let (0, Some(list)) = (n % 2, named) {
+            list.push((*sequence).into());
         }
-        if n % 4 == 0 {
-            if let Some(list) = expected["agent_sequences"].as_array_mut() {
-                list.push((*sequence).into());
-            }
+        let agents = expected.get_mut("agent_sequences").and_then(serde_json::Value::as_array_mut);
+        if let (0, Some(list)) = (n % 4, agents) {
+            list.push((*sequence).into());
         }
     }
     check(&registry, &expected, "with this build's records in the active journal");
-    let round = expected["rounds"].as_u64().unwrap_or(0) + 1;
+    let round = expected.get("rounds").and_then(serde_json::Value::as_u64).unwrap_or(0) + 1;
     registry.seal_journal_for_test(&format!("downgrade_round_{round}"));
     check(&registry, &expected, "with this build's records sealed");
     drop(registry);
@@ -134,8 +140,8 @@ fn a_registry_another_build_left_is_read_and_written_by_this_one() {
     println!(
         "downgrade_read: round {round}: opened in {open_time:?}; {} subjects and {} agent records \
          read as listed; appended {} records; storage objects at the open: {objects:?}",
-        expected["subjects"].as_array().map_or(0, Vec::len),
-        expected["agent_sequences"].as_array().map_or(0, Vec::len),
+        expected.get("subjects").and_then(|s| s.as_array()).map_or(0, Vec::len),
+        expected.get("agent_sequences").and_then(|s| s.as_array()).map_or(0, Vec::len),
         appended.len(),
     );
 }
