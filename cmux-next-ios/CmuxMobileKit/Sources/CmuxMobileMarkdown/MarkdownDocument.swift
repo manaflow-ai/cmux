@@ -115,8 +115,18 @@ struct MarkdownInlineMath {
             }
             let next = text.index(after: at)
             guard next < text.endIndex, !text[next].isWhitespace, text[next] != "$" else { continue }
-            guard let end = utf8[next...].firstIndex(where: { $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "\n") }),
-                  utf8[end] == UInt8(ascii: "$"), text[end] == "$", !text[text.index(before: end)].isWhitespace else { continue }
+            // The next `$` or line end, as characters: a `\r\n` is one character and not a line end here.
+            var scan = next
+            var close: String.Index?
+            while let found = utf8[scan...].firstIndex(where: { $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "\n") }) {
+                let character = text[found]
+                if character == "$" || character == "\n" {
+                    close = found
+                    break
+                }
+                scan = utf8.index(after: found)
+            }
+            guard let end = close, text[end] == "$", !text[text.index(before: end)].isWhitespace else { continue }
             let after = text.index(after: end)
             if after < text.endIndex, text[after].isLetter || text[after].isNumber { continue }
             return true

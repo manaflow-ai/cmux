@@ -1268,7 +1268,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var turns = source.turns()
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
-            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay || store.isLoadingHistory)
+            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay,
+                                 unpaced: store.isLoadingHistory)
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0

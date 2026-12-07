@@ -79,6 +79,9 @@ final class ChatStreamPace {
     static let heavyCost = 0.006
     /// Off-thread work shorter than this: the next stretches are laid out as they show again.
     static let lightCost = 0.002
+    /// An answer whose text after its last blank line is longer than this (UTF-8 bytes: a long
+    /// table, list or paragraph) is taken for heavy before it is measured.
+    static let heavyBlock = 6000
     /// Unit tests count a reload for each chunk, at once: nothing waits for a layout there.
     private static let gates = NSClassFromString("XCTestCase") == nil
 
@@ -117,11 +120,12 @@ final class ChatStreamPace {
         if let token { FrameClock.shared.unsubscribe(token) }
     }
 
-    /// `turns` as the transcript shows them now. `instant`: nothing trails (Reduce Motion, a
-    /// replayed batch, history loading, the first reload, a held transcript).
-    func present(_ turns: [AgentTurn], instant: Bool) -> [AgentTurn] {
+    /// `turns` as the transcript shows them now. `instant`: nothing trails and nothing waits (a
+    /// replayed batch, the first reload, a held transcript). `unpaced`: the answer shows as it
+    /// arrives, not at the even pace (a page of history loading; Reduce Motion is read here).
+    func present(_ turns: [AgentTurn], instant: Bool, unpaced: Bool = false) -> [AgentTurn] {
         // The even pace: developer builds, with motion. Without it the answer shows as it arrives.
-        let paced = Self.isOn && !Self.reducesMotion
+        let paced = Self.isOn && !Self.reducesMotion && !unpaced
         guard paced || Self.gates, let last = turns.last else {
             reset()
             return turns
@@ -143,6 +147,8 @@ final class ChatStreamPace {
         let before = state.shown
         state.received = text.utf8.count
         state.text = text
+        // A last block this long is laid out off the main thread from its first stretch on.
+        if !heavy, !instant, Self.gates, warm != nil, state.received - MarkdownScan.afterLastBlankLine(text) > Self.heavyBlock { heavy = true }
         if instant || state.received < state.shown {
             state.shown = state.received
         } else if !paced || state.received - state.shown > Self.maxBacklog {
@@ -266,6 +272,7 @@ final class ChatStreamPace {
     /// Shows what `tracked` says.
     private func reveal() {
         ChatPerfSignal.count("chat.reveals")
+        showedMore = true
         onReveal?()
     }
 
@@ -291,12 +298,15 @@ final class ChatStreamPace {
             if made.seconds < Self.lightCost { self.heavy = false }
             // Still the answer followed, and not yet shown this far (a reload in between can have
             // shown all of it: a held transcript, a replayed batch, a message written again).
-            guard var now = self.tracked, now.turnID == state.turnID, now.messageID == state.messageID,
-                  now.shown < shown, shown <= now.received, now.text.utf8.starts(with: text.utf8) else { return }
-            now.shown = shown
-            self.tracked = now
-            self.prefix = nil
-            self.reveal()
+            if var now = self.tracked, now.turnID == state.turnID, now.messageID == state.messageID,
+               now.shown < shown, shown <= now.received, now.text.utf8.starts(with: text.utf8) {
+                now.shown = shown
+                self.tracked = now
+                self.prefix = nil
+            }
+            // The list builds again either way: it shows this stretch, or, when more arrived or the
+            // answer changed meanwhile, starts on the next one (nothing else would).
+            if self.tracked != nil { self.reveal() }
         }
     }
 

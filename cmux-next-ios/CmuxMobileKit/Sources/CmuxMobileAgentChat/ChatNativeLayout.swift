@@ -598,7 +598,7 @@ final class ChatNativeLayouts {
             let start = CACurrentMediaTime()
             var parse = parse
             parse.update(text, isStreaming: true)
-            let changed = parse.displayed.dropFirst(parse.unchangedDisplayed).suffix(3).map(\.kind)
+            let changed = parse.displayed.dropFirst(parse.unchangedDisplayed).suffix(24).map(\.kind)
             ChatLayoutCache.warm(changed, environment: environment)
             return (parse, CACurrentMediaTime() - start)
         }.value
