@@ -139,7 +139,7 @@ export const chromePaneMenu: readonly ChromeMenuRow[] = [
       row("copy", "Copy", "copy", {
         separatorBefore: true,
         children: [
-          row("copyLink", "Copy link", "copy"),
+          row("copyLink", "Copy Chat Link", "copy"),
           row("copyResponse", "Copy last response", "copy"),
           row("copyMarkdown", "Copy as Markdown", "copy"),
           row("saveMarkdown", "Save as Markdown…", "copy"),
