@@ -239,7 +239,7 @@ fn migrate_resource_api_frontend_projection_envelopes(
 /// with every terminal output chunk (millions of rows, gigabytes on a
 /// long-lived machine) and are append-only or sealed archives whose records
 /// are validated when they are read, so the open-time check skips them.
-const JOURNAL_HISTORY_TABLES: [&str; 9] = [
+const JOURNAL_HISTORY_TABLES: [&str; 10] = [
     "session_journal",
     "journal_subject_index",
     "journal_subject_zones",

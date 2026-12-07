@@ -173,7 +173,7 @@ fn disk_margin() -> u64 {
 }
 
 /// Journal tables the swap rebuilds; every other table is copied as is.
-const REBUILT_TABLES: [&str; 8] = [
+const REBUILT_TABLES: [&str; 9] = [
     "session_journal",
     "journal_segments",
     "journal_segment_kinds",
