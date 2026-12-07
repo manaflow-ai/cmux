@@ -5,12 +5,16 @@ import Foundation
 // The chat header's reads that run per open chat (RFD main-thread row-bridge class): each is asked of Rust once per change
 // of its facts, not once per header read, and the hybrid start's disk read runs off the main actor.
 extension CloudPlaceFlows {
+    /// Which Shows a session's kept `start` was read under: every chat's (``startRevision``) and its own (``sessionStartRevisions``).
+    struct StartRevision: Equatable { var all: Int, own: Int }
+
     /// The session's `start` (`{cloud, reason?, sinceMs?}`), as Rust reads its driver's newest Show; nil with none.
     /// Rust reads the driver's Show files from disk, so the read runs off the main actor: until it lands the header keeps the
-    /// last answer, and ``startsLanded`` brings the new one in.
+    /// last answer, and the session's ``landedStarts`` cell brings the new one in. Observes this session's cells only (and
+    /// ``startRevision``, bumped when every chat's start may have changed), so another chat's Show or read wakes no header here.
     func start(of session: String) -> Any? {
-        _ = startsLanded // observed: a read that landed re-reads the header
-        let revision = startRevision
+        _ = landedStarts[session] // observed: this session's read that landed re-reads its header
+        let revision = StartRevision(all: startRevision, own: sessionStartRevisions[session] ?? 0)
         let kept = starts[session]
         if let kept, kept.revision == revision { return kept.start }
         guard let startState else {
@@ -19,15 +23,25 @@ extension CloudPlaceFlows {
         }
         guard startReads.insert(session).inserted else { return kept?.start }
         let core = core, stateDir = startState.path
+        // task-owner: one off-main read of this session's hybrid start; lands on its kept start and its header's cell.
         Task { @MainActor [weak self] in
             let start = await Self.readStart(core, stateDir: stateDir, session: session)
-            guard let self else { return }
-            startReads.remove(session)
-            // A read under an older revision still shows; the header's next read asks again.
-            starts[session] = (revision, start)
-            startsLanded &+= 1
+            self?.landStart(session, revision: revision, start: start)
         }
         return kept?.start
+    }
+
+    /// A start read of `session` under `revision` landed. Its header is woken only when that changes what it shows or the
+    /// session moved past `revision` meanwhile (a read under an older revision still shows; the header's next read asks again).
+    func landStart(_ session: String, revision: StartRevision, start: [String: Any]?) {
+        startReads.remove(session)
+        let shown = starts[session]?.start as? [String: Any]
+        starts[session] = (revision, start)
+        startsLanded &+= 1
+        let now = StartRevision(all: startRevision, own: sessionStartRevisions[session] ?? 0)
+        let changed = (shown == nil) != (start == nil) || !NSDictionary(dictionary: shown ?? [:]).isEqual(to: start ?? [:])
+        guard now != revision || changed else { return }
+        landedStarts[session] = (landedStarts[session] ?? 0) &+ 1
     }
 
     /// `cloud_hybrid_start` off the main actor: Rust reads the session's newest Show from disk, and its
@@ -64,7 +78,7 @@ extension CloudPlaceFlows {
             statuses[session] = nil
             return computerStatus(session: session, place: place)
         }
-        let at = place["at"] as? String ?? "", start = starts[session].map { $0.revision &* 2 &+ ($0.start == nil ? 0 : 1) } ?? -1
+        let at = place["at"] as? String ?? "", start = starts[session].map { StartKey(revision: $0.revision, has: $0.start != nil) }
         if let kept = statuses[session], kept.at == at, kept.start == start { return kept.status }
         let status = computerStatus(session: session, place: place)
         statuses[session] = (at, start, status)

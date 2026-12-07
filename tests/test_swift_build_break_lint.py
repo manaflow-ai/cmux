@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -25,6 +26,7 @@ SCRIPT = ROOT / "scripts" / "ci" / "swift_build_break_lint.py"
 spec = importlib.util.spec_from_file_location("swift_build_break_lint", SCRIPT)
 lint = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
+sys.modules[spec.name] = lint  # Python 3.12's @dataclass looks its module up here
 spec.loader.exec_module(lint)
 
 PACKAGE = """// swift-tools-version: 6.0
@@ -150,6 +152,19 @@ class ReplayTests(unittest.TestCase):
         self.check(machine_link("import Foundation"), machine_link("public import Foundation"),
                    ["AgentPane/AgentPaneMachineLink.swift"], "public-uses-internal-import")
 
+    def test_74919_observable_macro_on_public_class_needs_public_observation(self):
+        def marks(imp):
+            return {"Bridge/CloudTerminalMarks.swift": f"""
+                {imp}
+                @MainActor
+                @Observable
+                public final class CloudTerminalMarks {{
+                    public init() {{}}
+                }}
+            """}
+        self.check(marks("import Observation"), marks("public import Observation"),
+                   ["Bridge/CloudTerminalMarks.swift"], "public-uses-internal-import")
+
     def test_72807_base_drops_nonisolated_deinit(self):
         # The culprit changed only the base class; the subclass that stops compiling is unchanged.
         self.check(live_resize(""), live_resize("nonisolated deinit {}"),
@@ -188,6 +203,18 @@ class PrecisionTests(unittest.TestCase):
         """})
         try:
             self.assertEqual(t.lint(["Daemon/Use.swift"]), [])
+        finally:
+            t.close()
+
+    def test_observable_class_is_fine_when_foundation_is_public(self):
+        t = Tree({"Accounts/Conns.swift": """
+            public import Foundation
+            import Observation
+            @MainActor @Observable
+            public final class Conns { public init() {} }
+        """})
+        try:
+            self.assertEqual(t.lint(["Accounts/Conns.swift"]), [])
         finally:
             t.close()
 
