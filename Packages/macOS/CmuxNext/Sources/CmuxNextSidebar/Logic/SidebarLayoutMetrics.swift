@@ -233,13 +233,10 @@ nonisolated extension SidebarLayoutOptions {
             content.badge = nil
         }
         if !showsTimestamps { (content.time, content.badgeTime) = (nil, nil) }
-        if !showsColors {
-            content.icon = content.icon?.uncolored
-        } else if colorIndicator != .dot, let color = ws.color ?? ws.icon?.color {
-            // The glass, the rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
-            (content.rowColor, content.colorStyle) = (color, colorIndicator)
-            if case .swatch? = content.icon { content.icon = nil }
-        }
+        // The one color rule a pinned workspace's item takes too (`SidebarItemInfo.showingColor`).
+        let look = WorkspaceColorLook(color: ws.color ?? ws.icon?.color, showsColors: showsColors, style: colorIndicator)
+        content.icon = WorkspaceColorLook.icon(content.icon, look: look, showsColors: showsColors)
+        if let look { (content.rowColor, content.colorStyle) = (look.color, look.style) }
         // What the agent needs, for the row's accessibility label only: a row draws no status words
         // (Leo 2026-10-21), its badge's dot says it. Worded on the main actor by the row view.
         if let chip = WorkspaceRowContent.rowChip(ws.agentChip) { content.chip = chip }

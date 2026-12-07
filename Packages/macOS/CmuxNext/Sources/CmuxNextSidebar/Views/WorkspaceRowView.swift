@@ -147,12 +147,12 @@ final class WorkspaceRowView: SidebarRowView {
     /// Archived in the sidebar document: the row draws dimmed (`SidebarStyle.archivedAlpha`).
     var isArchived = false
     var iconKind: WorkspaceIcon?
-    /// The workspace color as a leading rail or a full fill (`WorkspaceRowView+Color`).
-    var rowColor: (color: GroupColor, style: WorkspaceColorIndicatorStyle)?, colorRail = NSView()
+    /// The workspace color as a glass wash, a leading rail or a full fill (`WorkspaceRowView+Color`).
+    var rowColor: WorkspaceColorLook?, colorRail = NSView()
     /// How a `leftRail` row draws its color (`WorkspaceRowContent.railLook`).
     var railLook = WorkspaceRailLook.standard
-    /// A `glass` row's wash (`WorkspaceRowView+Color`), made on first need.
-    var glassLayer: CAGradientLayer?
+    /// Paints `rowColor` (the glass wash, made on first need), as a pinned workspace's item does.
+    let colorPainter = WorkspaceColorPainter()
     /// Selected but not active (the active row paints the selection fill).
     var isSecondarySelected = false {
         didSet {

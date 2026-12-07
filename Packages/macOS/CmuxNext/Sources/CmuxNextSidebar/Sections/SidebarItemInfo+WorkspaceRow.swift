@@ -20,11 +20,27 @@ extension SidebarItemInfo {
         case .pagePlaceholder?: self.init(title: row.title, symbol: WorkspaceIcon.pagePlaceholderSymbol, icon: WorkspaceIcon.pagePlaceholderIcon, color: color)
         case .page(let name)?: self.init(title: row.title, symbol: WorkspaceIcon.pagePlaceholderSymbol, icon: name, color: color)
         case .swatch?, nil:
-            // A color shows as the list row's dot before the title (SidebarItemRowView); no color, the title alone.
+            // A swatch is the dot style's dot before the title (SidebarItemRowView); the glass, rail and fill draw the
+            // color over the row (``showingColor(showsColors:style:)``); no color, the title alone.
             self.init(title: row.title, symbol: "textformat", color: row.icon == nil ? nil : color)
             textOnly = true
         }
         iconFromShownTab = row.iconFromShownTab
+    }
+
+    /// This workspace item with its color drawn as the workspace's list row draws it (``WorkspaceColorLook``, the one
+    /// rule): the glass, rail or fill in `colorLook`, and no swatch dot or colored well beside it, since the look says
+    /// the color; a symbol's or emoji's own color stays. With colors off the item draws no color at all, as the list's
+    /// row draws its icon uncolored. Every other item is returned as it is.
+    public func showingColor(showsColors: Bool, style: WorkspaceColorIndicatorStyle) -> SidebarItemInfo {
+        guard let row = workspaceRow else { return self }
+        var info = self
+        info.colorLook = WorkspaceColorLook(color: row.color ?? row.icon?.color, showsColors: showsColors, style: style)
+        switch row.icon {
+        case .symbol?, .emoji?: if !showsColors { info.color = nil }
+        default: if !showsColors || info.colorLook != nil { info.color = nil }
+        }
+        return info
     }
 
     /// This item as a pinned row draws it: a shown tab's icon gives way to the pin, so the row reads as a workspace

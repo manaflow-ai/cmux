@@ -3,8 +3,9 @@ import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Testing
 
-/// A pinned workspace with no icon draws its color as its list row does: a dot before the title
-/// (2026-10-25: a color picked on a pinned workspace showed nowhere on its tile).
+/// A pinned workspace with no icon draws its color as its list row does: in the dot style, a dot before the title
+/// (2026-10-25: a color picked on a pinned workspace showed nowhere on its tile); the glass, rail and fill styles draw it
+/// over the item (`PinnedColorParityTests`).
 @MainActor
 struct SidebarPinnedTileColorTests {
     private static func row(color: GroupColor?) -> SidebarItemRowView {
