@@ -24,10 +24,9 @@ extension AppServices {
         let onChange: (Bool, NSWindow?) -> Void = { [weak self] open, host in
             guard let self else { return }
             if open { return (host.flatMap { windows.owner(of: $0) } ?? windows.active)?.focus.send(.overlayOpened(.palette)) ?? () }
-            let target = host.flatMap { windows.owner(of: $0) }
-            for c in windows.controllers where c.focus.state.overlays.contains(.palette) && (target == nil || c === target) {
-                let over: (Bool, NSWindow?) -> Bool = { $0 && ($1 == nil || self.windows.owner(of: $1!) === c) }
-                if !over(palette.isVisible, palette.visiblePanel?.parent) && !over(newTabOverlay.isVisible, newTabOverlay.visibleParentWindow) { c.focus.send(.overlayClosed(.palette)) }
+            let target = host.flatMap { windows.owner(of: $0) }, over: (Bool, NSWindow?, WindowController) -> Bool = { $0 && ($1 == nil || self.windows.owner(of: $1!) === $2) }
+            for c in windows.controllers where c.focus.state.overlays.contains(.palette) && (target == nil || c === target) && !over(palette.isVisible, palette.visiblePanel?.parent, c) && !over(newTabOverlay.isVisible, newTabOverlay.visibleParentWindow, c) {
+                c.focus.send(.overlayClosed(.palette))
             }
         }
         palette.onVisibilityChange = onChange; newTabOverlay.onVisibilityChange = onChange
