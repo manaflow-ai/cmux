@@ -73,6 +73,8 @@ args = sys.argv[1:]
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
 UNPACK = 'tar -xzf "$b" -C "$d"'
 POSIX = "exec /bin/sh -c '"
+PROBE = 'command -v python3 >/dev/null'
+READBACK = 'source cleanup requires a physical checkout below the home/root boundary'
 # The host's master (`peer_ssh_channel.rs`): a login (`-f -N`) leaves its socket at `-S` and
 # exits; a forward over it (`-O forward`) is refused, so a stream falls back to `-W` (as on a
 # master that refuses forwards).
@@ -209,6 +211,13 @@ elif UNPACK in command and command.startswith(POSIX):
     data = sys.stdin.buffer.read()
     assert data.split(b'\n', 1)[0].decode().startswith(home + '/')
     sys.exit(subprocess.run(['/bin/sh', '-c', script], input=data).returncode)
+elif command.startswith(POSIX) and (PROBE in command or READBACK in command):
+    # session_move_steps.rs's python3 probe and session_move_cleanup.rs INVENTORY (a checkout's
+    # readback and its Git recovery archive): the target is this machine, so they run here as the
+    # remote /bin/sh would run them, under the target's home (`~/.cache/moves`).
+    import subprocess
+    script = command[len(POSIX):-1].replace("'\\''", "'")
+    sys.exit(subprocess.run(['/bin/sh', '-c', script], env=dict(os.environ, HOME=home)).returncode)
 else:
     sys.exit(1)
 "#,
