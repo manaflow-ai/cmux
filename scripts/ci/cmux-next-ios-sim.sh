@@ -1315,6 +1315,12 @@ if [[ -z "$ui_products_job" ]]; then  # compile only if products were not suppli
 # --- Build ------------------------------------------------------------------
 t0=$SECONDS
 compile_open "FFI, xcodegen and the apps"
+if [[ "${CMUX_CI_IOS_SIM_FFI_ONLY:-0}" == 1 ]]; then
+  # The stress job needs no device or standalone host library. The shared helper uses the
+  # fleet build when available and builds only the simulator slice on a cold Mac.
+  bash scripts/ci/ios_link_ffi.sh "${JOBS:-6}" --simulator-only 2>&1 | tee "$work/ffi.log"
+  ffi_how="simulator consumer"
+else
 # The FFI comes from the worker's source-keyed cache when an earlier step built the same
 # inputs with the same toolchain (scripts/ci/ios_ffi_cache.py: key, verified restore). A
 # miss builds it and publishes it under its own key for the next step with the same inputs,
@@ -1390,6 +1396,7 @@ if [[ -z "$ffi_how" ]]; then
 fi
 grep -h '^ios-ffi cache:' "$ffi_log" || true
 grep -h '^ios-ffi target:' "$work/ffi.log" 2>/dev/null | sed 's/^/- /' | tee -a "$summary" || true
+fi
 note "- FFI: $((SECONDS - t0)) s ($ffi_how)"
 (cd cmux-next-ios && "$xcodegen" generate -q) >"$work/xcodegen.log" 2>&1 || {
   cat "$work/xcodegen.log"; echo "error: xcodegen failed" >&2; exit 1; }

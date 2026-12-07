@@ -97,6 +97,9 @@ jobs:
     # own per-run label; the CI controller grants an owned Mac with that much free a one-job runner carrying it.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
     timeout-minutes: 150
+    env:
+      # Both suites build for the simulator. A cold Mac needs only the simulator slice and bindings.
+      CMUX_CI_IOS_SIM_FFI_ONLY: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
