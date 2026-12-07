@@ -1,7 +1,9 @@
 //! `_acpmux/chat_place_set` and `_acpmux/chat_place`: a new chat's place mode (Auto, Cloud, or
 //! one machine) and where it starts with it, for the composer's place picker and chip
 //! ([`crate::place_mode`]). The pick is the chat's own: it is kept by chat id (the
-//! draft's or the session's) and never becomes the default; a chat with none is Auto. A chat
+//! draft's or the session's) and never becomes the default; a chat with none starts Local, on
+//! this machine, and Auto is only a pick (Leo 2026-12-01: "we're not putting autocloud as THE
+//! DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION."). A chat
 //! that exists and has no pick here reads as its stored pin (`SessionMeta::place_mode`, what
 //! `_acpmux/place_set` and the one-time migration keep: `hub/place_migrate.rs`).
 //!
@@ -21,8 +23,8 @@ use serde_json::{Value, json};
 use crate::hub::Hub;
 use crate::rpc::RpcError;
 
-/// The picks, by chat id. A daemon restart forgets them: the chats go back to Auto, the
-/// default, which is where a chat nobody picked for starts.
+/// The picks, by chat id. A daemon restart forgets them: the chats go back to this machine,
+/// where a chat nobody picked for starts.
 fn picks() -> std::sync::MutexGuard<'static, HashMap<String, PlaceMode>> {
     static PICKS: OnceLock<Mutex<HashMap<String, PlaceMode>>> = OnceLock::new();
     PICKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
@@ -38,19 +40,18 @@ fn chat_of(params: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Keeps `mode` as `chat`'s pick; Auto clears it (Auto is what a chat with none has).
+/// Keeps `mode` as `chat`'s pick, Auto too: Auto is a pick, not what a chat with none has.
 fn keep(chat: &str, mode: PlaceMode) {
-    let mut picks = picks();
-    if mode == PlaceMode::Auto {
-        picks.remove(chat);
-    } else {
-        picks.insert(chat.to_owned(), mode);
-    }
+    picks().insert(chat.to_owned(), mode);
 }
 
-/// `chat`'s mode and whether the person picked it: its pick, else Auto.
-pub(crate) fn mode_of(chat: &str) -> (PlaceMode, bool) {
-    picks().get(chat).cloned().map_or((PlaceMode::Auto, false), |m| (m, true))
+/// `chat`'s mode and whether the person picked it: its pick, else pinned to `here` (this
+/// machine: a chat nobody picked for starts Local).
+pub(crate) fn mode_of(chat: &str, here: &str) -> (PlaceMode, bool) {
+    picks()
+        .get(chat)
+        .cloned()
+        .map_or_else(|| (PlaceMode::Machine { id: here.to_owned() }, false), |m| (m, true))
 }
 
 /// `{"chat": ID, "mode": "auto"|"cloud"|"machine", "machine"?: ID, "account"?: {...}}` → the chat's read ([`read`]) once the pick is kept.
@@ -101,10 +102,12 @@ fn answer(
     stored: Option<(PlaceMode, bool)>,
 ) -> Value {
     let chat = chat_of(params);
+    let local = place_mode::local_of(verdict);
+    let here = || (PlaceMode::Machine { id: local.name.clone() }, false);
     let (mode, picked) = match (PlaceMode::from_params(params), stored) {
         (Ok(mode), _) => (mode, true),
         (Err(_), Some(stored)) => stored,
-        (Err(_), None) => chat.as_deref().map_or((PlaceMode::Auto, false), mode_of),
+        (Err(_), None) => chat.as_deref().map_or_else(here, |c| mode_of(c, &local.name)),
     };
     let account: Account = params
         .get("account")
@@ -128,14 +131,7 @@ fn answer(
     let need =
         params.get("need").and_then(|n| serde_json::from_value(n.clone()).ok()).unwrap_or_default();
     let cloud_pool = params.get("cloudPool").and_then(Value::as_bool).unwrap_or(false);
-    let facts = Facts {
-        local: place_mode::local_of(verdict),
-        account,
-        machines,
-        enrolled,
-        need,
-        cloud_pool,
-    };
+    let facts = Facts { local, account, machines, enrolled, need, cloud_pool };
     let decision = place_mode::decide(&mode, &facts);
     json!({
         "v": CHAT_PLACE_VERSION,
