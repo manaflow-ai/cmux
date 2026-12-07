@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Time first transcript paint on a fresh copy of a published NIGHTLY.
-# cmux-ci run --class exclusive --display --measurement --key workspace-open-nightly \
+# cmux-ci run --class isolated --display --key workspace-open-nightly \
 #   --script scripts/measure/workspace-open-nightly.sh --ref HARNESS_SHA --arg=build=VERSION \
 #   --artifact artifacts/workspace-open-nightly.json --timeout 3600
 set -euo pipefail

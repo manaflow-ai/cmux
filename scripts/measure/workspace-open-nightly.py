@@ -23,6 +23,7 @@ import idle_cost_load as load
 
 PAINT = re.compile(r"chat-open painted ms=(\d+).*\bseen=true\b")
 HISTORY_LIMIT = 400
+ROWS_PER_TURN = 300
 NIGHTLY_URL = "https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-{build}.dmg"
 
 
@@ -50,14 +51,18 @@ def source_commit(embedded):
     return resolved.stdout.strip() if resolved.returncode == 0 else embedded
 
 
-def first_turn(binary, env, prompt):
+def fixture_session(binary, env, rows):
     env = {key: env[key] for key in ("ACPMUX_HOME", "ACPMUX_SOCKET", "HOME", "PATH", "USER", "TMPDIR") if key in env}
     env["ACPMUX_LOGIN_ENV"] = "0"
-    result = subprocess.run([binary, "new", "--no-parent", "--json", "-d", "-m", bm.FAKE_AGENT_ID, prompt],
+    result = subprocess.run([binary, "new", "--no-parent", "--json", "-d", "-m", bm.FAKE_AGENT_ID, "turn: 1"],
                             env=env, text=True, capture_output=True, timeout=30, check=True)
     session = json.loads(result.stdout)["sessionId"]
     subprocess.run([binary, "wait", session, "--timeout", "30"], env=env,
                    capture_output=True, timeout=35, check=True)
+    for offset in range(0, rows, ROWS_PER_TURN):
+        prompt = f"rows: {min(rows - offset, ROWS_PER_TURN)}"
+        subprocess.run([binary, "send", "--wait", "--quiet", "--timeout", "30", session, prompt],
+                       env=env, capture_output=True, timeout=35, check=True)
     return session
 
 
@@ -123,7 +128,6 @@ def measure(side, report_path, pairs, rows, timeout):
     fixture = str(NEXT_SCRIPTS / "chat_open_agent.py")
     local = bm.FakeChats(app, str(bundle), fixture)
     local_socket = local.env["ACPMUX_SOCKET"]
-    prompt = f"rows: {rows}" if rows else "turn: 1"
     load.PEER = f"workspace-open-bench-{uuid.uuid4().hex[:8]}"
     report = {"build": info["CFBundleVersion"], "commit": source_commit(info["CMUXCommit"]),
               "bundle_commit": info["CMUXCommit"], "pairs": pairs,
@@ -135,7 +139,7 @@ def measure(side, report_path, pairs, rows, timeout):
         try:
             peer.start()
             binary = load.bundled_acpmux(str(bundle))
-            sessions = [(first_turn(binary, local.env, prompt), first_turn(peer.binary, peer.env, prompt))
+            sessions = [(fixture_session(binary, local.env, rows), fixture_session(peer.binary, peer.env, rows))
                         for _ in range(pairs)]
             start = time.monotonic()
             attempted_connect = True
@@ -217,7 +221,10 @@ def measure_published(build, report_path, pairs, rows, timeout):
             subprocess.run([side, "agents-ready", name, "--timeout", "120"], env=env, check=True)
             measure(Path(env["CMUX_SIDE_ROOT"]) / name, report_path, pairs, rows, timeout)
         finally:
-            subprocess.run([side, "remove", name], env=env, check=True)
+            command = [side, "remove", name]
+            # A shutdown helper can leave a final client.log while remove clears the copy's state.
+            if subprocess.run(command, env=env).returncode:
+                subprocess.run(command, env=env, check=True)
 
 
 if __name__ == "__main__":
@@ -230,8 +237,9 @@ if __name__ == "__main__":
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
     args = parser.parse_args()
-    if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 20000 and 1 <= args.timeout <= 120):
-        parser.error("expected 1–100 pairs, 0–20000 rows, and a 1–120 second timeout")
+    if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 20000 and args.rows % 2 == 0
+            and 1 <= args.timeout <= 120):
+        parser.error("expected 1–100 pairs, an even row count from 0–20000, and a 1–120 second timeout")
     if args.report.exists():
         parser.error("report path already exists")
     if args.build and not re.fullmatch(r"[0-9]+", args.build):
