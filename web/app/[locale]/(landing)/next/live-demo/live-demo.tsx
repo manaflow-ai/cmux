@@ -80,10 +80,11 @@ export function LiveDemo({ label }: { label: string }) {
 
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const wait = (ms: number) =>
       new Promise<void>((res, rej) => {
         if (!alive) return rej(new Stop());
-        setTimeout(() => {
+        timer = setTimeout(() => {
           if (!alive) return rej(new Stop());
           const v = visible.current;
           if (v.on) return res();
@@ -358,6 +359,7 @@ export function LiveDemo({ label }: { label: string }) {
     });
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, []);
 
