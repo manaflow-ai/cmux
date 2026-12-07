@@ -46,9 +46,20 @@ export async function generateMetadata({
   };
 }
 
-// The order Lawrence set: the engines first, then layout, then notification
-// rings, then programmability; everything else is one line near the bottom.
-const ENGINES = ["ghostty", "chromium", "webkit"] as const;
+// The order follows the cmux 1.0 launch pitch: everything you use in one app
+// (terminals, browser, extensions, sidebar and Spaces, layout, agent chats,
+// the iPhone app, open source), then the layout details, notification rings
+// and programmability; everything else is one line near the bottom.
+const ONE_APP = [
+  "ghostty",
+  "chromium",
+  "extensions",
+  "sidebar",
+  "layout",
+  "agents",
+  "phone",
+  "open",
+] as const;
 const LAYOUT = [
   "workspaces",
   "tabs",
@@ -65,13 +76,11 @@ const PROGRAMMABLE = ["cli", "socket", "mcp", "scripts", "config"] as const;
 const MORE = [
   "chief",
   "home",
-  "agents",
   "floating",
   "search",
   "machines",
   "history",
   "sidebar",
-  "phone",
 ] as const;
 
 // Each demo is a real capture of cmux NEXT NIGHTLY (light and dark) from the
@@ -186,8 +195,8 @@ function Bullets({ items }: { items: { key: string; title: string; body: string 
 /**
  * cmux NEXT landing page, the home page of the cmux NEXT copy of the site
  * (app/lib/next-edition.ts). It keeps the cmux.com home page layout (one text
- * column, bullet one-liners, wide product shots) and leads with the engines,
- * then layout, notification rings and programmability.
+ * column, bullet one-liners, wide product shots) and leads with everything
+ * cmux puts in one app, then layout, notification rings and programmability.
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
@@ -249,6 +258,7 @@ export default function NextLandingPage() {
         >
           {t("landing.subtitle")}
         </p>
+        <p className="mt-3 text-[15px] font-medium text-foreground">{t("landing.proof")}</p>
 
         <div
           className="flex flex-wrap items-center gap-3"
@@ -271,12 +281,12 @@ export default function NextLandingPage() {
         </div>
 
         <section className="mb-10">
-          <SectionTitle>{t("landing.engines.title")}</SectionTitle>
+          <SectionTitle>{t("landing.oneApp.title")}</SectionTitle>
           <Bullets
-            items={ENGINES.map((key) => ({
+            items={ONE_APP.map((key) => ({
               key,
-              title: t(`landing.engines.items.${key}.title`),
-              body: t(`landing.engines.items.${key}.body`),
+              title: t(`landing.oneApp.items.${key}.title`),
+              body: t(`landing.oneApp.items.${key}.body`),
             }))}
           />
         </section>

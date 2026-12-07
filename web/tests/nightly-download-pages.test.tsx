@@ -101,11 +101,11 @@ describe("nightly download pages", () => {
     }
   });
 
-  test("/next leads with the engines, then layout, rings and programmability, and ends with the FAQ", () => {
+  test("/next leads with everything in one app, then layout, rings and programmability, and ends with the FAQ", () => {
     const html = render(NextNightlyPage, "en");
     const landing = enMessages.next.landing;
     const order = [
-      landing.engines.title,
+      landing.oneApp.title,
       landing.layout.title,
       landing.rings.title,
       landing.programmable.title,
@@ -114,6 +114,12 @@ describe("nightly download pages", () => {
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The hero names the one-app pitch and its proof line before the first section.
+    for (const text of [landing.tagline, landing.proof]) {
+      const index = html.indexOf(text);
+      expect(index).toBeGreaterThan(-1);
+      expect(index).toBeLessThan(order[0]);
+    }
     for (const entry of Object.values(landing.faq)) {
       expect(html).toContain(entry.q.replace(/'/g, "&#x27;"));
     }
