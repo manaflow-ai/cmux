@@ -597,7 +597,7 @@ final class TabCell {
             }
         }
 
-        layoutCloseButton(closeRect: closeRect, iconFrame: iconFrame, midY: midY, onPath: onPath, yielding: yielding)
+        layoutCloseButton(closeRect: closeRect, pill: bounds, iconFrame: iconFrame, midY: midY, onPath: onPath, yielding: yielding)
         setCloseButtonRect(closeRect, pill: bounds)
 
         if visibility.showsTitle {

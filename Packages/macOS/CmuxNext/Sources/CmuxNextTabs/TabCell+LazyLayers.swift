@@ -74,7 +74,7 @@ extension TabCell {
         }
     }
 
-    func layoutCloseButton(closeRect: CGRect?, iconFrame: CGRect, midY: CGFloat, onPath: Bool, yielding: Bool) {
+    func layoutCloseButton(closeRect: CGRect?, pill: CGRect, iconFrame: CGRect, midY: CGFloat, onPath: Bool, yielding: Bool) {
         let m = metrics
         if let closeRect {
             let appearing = !hasCloseLayers
@@ -83,7 +83,7 @@ extension TabCell {
             closeFadeGeneration &+= 1
             // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose`): a `closePlateSide` square
             // with its continuous proportional corner, centered on `closeRect`, kept inside the pill and clear of the icon.
-            var plateSide = min(m.closePlateSide, bounds.height, 2 * (bounds.width - closeRect.midX))
+            var plateSide = min(m.closePlateSide, pill.height, 2 * (pill.width - closeRect.midX))
             if visibility.showsIcon, iconFrame.maxX <= closeRect.minX { plateSide = min(plateSide, 2 * (closeRect.midX - iconFrame.maxX - 1)) }
             plateSide = max(closeRect.width, plateSide)
             let plate = CGRect(x: pixel(closeRect.midX - plateSide / 2), y: pixel(midY - plateSide / 2), width: plateSide, height: plateSide)
