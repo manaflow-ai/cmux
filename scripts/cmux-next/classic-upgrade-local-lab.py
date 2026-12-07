@@ -25,12 +25,18 @@ How it works (100% local):
      live cmux NEXT daemon.
 
 Subcommands:
-  run      Prepare, optionally --seed, serve local feed, launch classic, wait & verify
-  prepare  Build the local lab classic app + signed NEXT zip + local appcast only
-  seed     Back up real classic session and write a rich terminal+browser fixture
-  verify   Verify bundle version, ledger, unchanged classic session, terminals & browsers
-  status   Show current lab state, versions, session counts, and backups
-  restore  Restore backed-up classic session / NEXT migration state (and --clean lab)
+  run              Prepare, optionally --seed, serve local feed, launch classic, wait & verify
+  prepare          Build the local lab classic app + signed NEXT zip + local appcast only
+  switch-classic   Stop running stable cmux, swap lab app to Classic 0.65.2, and launch
+  switch-next      Stop running stable cmux, swap lab app to NEXT 2.0.0, and launch
+  reset-fresh      Back up & clear onboarding.v2.finished + classic-migration ledger for fresh test
+  use-real-session Restore backed-up real classic session (without discarding the backup)
+  serve            Serve only the prepared local loopback Sparkle feed (127.0.0.1)
+  menubar          Launch the native macOS menu bar switcher (Classic <-> NEXT 2.0)
+  seed             Back up real classic session and write a rich terminal+browser fixture
+  verify           Verify bundle version, ledger, unchanged classic session, terminals & browsers
+  status           Show current lab state, versions, session counts, and backups (--json supported)
+  restore          Restore backed-up classic session / NEXT migration state (and --clean lab)
 """
 
 from __future__ import annotations
@@ -60,11 +66,28 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 KEYS_SWIFT = REPO_ROOT / "scripts" / "cmux-next" / "update-harness" / "keys.swift"
+MENUBAR_SWIFT = REPO_ROOT / "scripts" / "cmux-next" / "classic-upgrade-menubar.swift"
 CLASSIC_RELEASE_VERSION = "v0.65.2.2"
 CLASSIC_DMG_URL_TEMPLATE = (
     "https://github.com/manaflow-ai/cmux/releases/download/{version}/cmux-macos.dmg"
 )
 STABLE_BUNDLE_ID = "com.cmuxterm.app"
+DEV_LS_ENVIRONMENT_KEYS = frozenset(
+    {
+        "CMUX_TAG",
+        "CMUX_BUNDLE_ID",
+        "CMUX_SOCKET_PATH",
+        "CMUX_DEBUG_LOG",
+        "CMUX_PORT",
+        "CMUX_PORT_END",
+        "CMUX_PORT_RANGE",
+        "CMUX_BUILD_SPACE",
+        "CMUX_NEXT_SOCKET_PATH",
+        "CMUX_NEXT_CONFIG_FILE",
+        "CMUX_NEXT_CLASSIC_IMPORT_DIR",
+        "CMUXD_UNIX_PATH",
+    }
+)
 PRODUCTION_FEED_FRAGMENTS = (
     "github.com/manaflow-ai/cmux/releases/",
     "files.cmux.com/stable/",
@@ -799,6 +822,112 @@ def sign_archive(keys_dir: Path, archive_path: Path) -> str:
     return run_cmd(["swift", str(KEYS_SWIFT), "sign", str(keys_dir), str(archive_path)]).stdout.strip()
 
 
+def sanitize_next_info_plist(
+    next_info: dict[str, Any],
+    *,
+    next_version: str,
+    next_build: int,
+    feed_url: str,
+    public_key: str,
+) -> dict[str, Any]:
+    """Stamp a local cmux NEXT bundle as the stable app without dev LSEnvironment residue."""
+    updated = dict(next_info)
+    updated["CFBundleIdentifier"] = STABLE_BUNDLE_ID
+    updated["CFBundleName"] = "cmux"
+    updated["CFBundleDisplayName"] = "cmux"
+    updated["CFBundleShortVersionString"] = next_version
+    updated["CFBundleVersion"] = str(next_build)
+    updated["SUFeedURL"] = feed_url
+    updated["SUPublicEDKey"] = public_key
+    updated["SUAllowsAutomaticUpdates"] = False
+
+    ls_env = updated.get("LSEnvironment")
+    if isinstance(ls_env, dict):
+        cleaned_env = {
+            k: v
+            for k, v in ls_env.items()
+            if k not in DEV_LS_ENVIRONMENT_KEYS and not str(k).startswith("CMUX_DEV_BACKEND_")
+        }
+        cleaned_env["CMUX_AUTH_CALLBACK_SCHEME"] = "cmux"
+        updated["LSEnvironment"] = cleaned_env
+    else:
+        updated["LSEnvironment"] = {"CMUX_AUTH_CALLBACK_SCHEME": "cmux"}
+
+    url_types = updated.get("CFBundleURLTypes")
+    if isinstance(url_types, list):
+        new_types = []
+        for item in url_types:
+            if not isinstance(item, dict):
+                new_types.append(item)
+                continue
+            entry = dict(item)
+            url_name = str(entry.get("CFBundleURLName") or "")
+            schemes = list(entry.get("CFBundleURLSchemes") or [])
+            if url_name.endswith(".auth") or any(str(s).startswith("cmux-dev-") for s in schemes):
+                entry["CFBundleURLName"] = f"{STABLE_BUNDLE_ID}.auth"
+                entry["CFBundleURLSchemes"] = ["cmux"]
+            new_types.append(entry)
+        updated["CFBundleURLTypes"] = new_types
+
+    return updated
+
+
+def find_running_stable_processes() -> list[dict[str, Any]]:
+    """Return running stable cmux GUI apps and cmux-app daemon PIDs (never Nightly/DEV/RC)."""
+    res = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        return []
+    found: list[dict[str, Any]] = []
+    for raw in res.stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2 or not parts[0].isdigit():
+            continue
+        pid = int(parts[0])
+        cmd = parts[1]
+        if pid == os.getpid():
+            continue
+        if cmd.endswith("/cmux.app/Contents/MacOS/cmux") or "/cmux.app/Contents/MacOS/cmux " in cmd:
+            found.append({"pid": pid, "kind": "app", "command": cmd})
+        elif "--headless" in cmd and " --session cmux-app " in f"{cmd} ":
+            found.append({"pid": pid, "kind": "daemon", "command": cmd})
+    return found
+
+
+def stop_stable_cmux_instances(timeout: float = 4.0) -> list[int]:
+    """Gracefully stop running stable cmux instances and the cmux-app daemon."""
+    procs = find_running_stable_processes()
+    if not procs:
+        return []
+    pids = [p["pid"] for p in procs]
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + timeout
+    remaining = list(pids)
+    while remaining and time.monotonic() < deadline:
+        still: list[int] = []
+        for pid in remaining:
+            try:
+                os.kill(pid, 0)
+                still.append(pid)
+            except OSError:
+                pass
+        remaining = still
+        if remaining:
+            time.sleep(0.15)
+    for pid in remaining:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    return pids
+
+
 def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     lab_dir = Path(args.lab_dir).expanduser().resolve()
     lab_dir.mkdir(parents=True, exist_ok=True)
@@ -812,6 +941,7 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
 
     classic_src = ensure_classic_source(lab_dir, args.classic_app, args.classic_version)
     lab_app = lab_dir / "app" / "cmux.app"
+    staging_classic = lab_dir / "staging-classic" / "cmux.app"
     staging_next = lab_dir / "staging-next" / "cmux.app"
     feed_dir = lab_dir / "feed"
     keys_dir = lab_dir / "keys"
@@ -820,8 +950,8 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     public_key = generate_throwaway_keys(keys_dir)
 
     print(f"[2/4] Preparing isolated classic cmux.app at {lab_app} ...", flush=True)
-    extract_app_from_source(classic_src, lab_app)
-    classic_info = read_info_plist(lab_app)
+    extract_app_from_source(classic_src, staging_classic)
+    classic_info = read_info_plist(staging_classic)
     classic_build = int(str(classic_info.get("CFBundleVersion", "113")))
     classic_short = str(classic_info.get("CFBundleShortVersionString", "0.65.2.2"))
     classic_info["CFBundleIdentifier"] = STABLE_BUNDLE_ID
@@ -831,30 +961,22 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     ats = dict(classic_info.get("NSAppTransportSecurity") or {})
     ats["NSAllowsLocalNetworking"] = True
     classic_info["NSAppTransportSecurity"] = ats
-    write_info_plist(lab_app, classic_info)
-    strip_profile_entitlements_and_adhoc_sign(lab_app)
+    write_info_plist(staging_classic, classic_info)
+    strip_profile_entitlements_and_adhoc_sign(staging_classic)
+    extract_app_from_source(staging_classic, lab_app)
 
     next_build = args.next_build if args.next_build is not None else max(classic_build + 1, 117)
     next_version = args.next_version
 
     print(f"[3/4] Packaging local cmux NEXT {next_version} (build {next_build}) from {next_src} ...", flush=True)
     extract_app_from_source(next_src, staging_next)
-    next_info = read_info_plist(staging_next)
-    next_info["CFBundleIdentifier"] = STABLE_BUNDLE_ID
-    next_info["CFBundleName"] = "cmux"
-    next_info["CFBundleDisplayName"] = "cmux"
-    next_info["CFBundleShortVersionString"] = next_version
-    next_info["CFBundleVersion"] = str(next_build)
-    next_info["SUFeedURL"] = feed_url
-    next_info["SUPublicEDKey"] = public_key
-    next_info["SUAllowsAutomaticUpdates"] = False
-    ls_env = next_info.get("LSEnvironment")
-    if isinstance(ls_env, dict):
-        ls_env.pop("CMUX_TAG", None)
-        if ls_env:
-            next_info["LSEnvironment"] = ls_env
-        else:
-            next_info.pop("LSEnvironment", None)
+    next_info = sanitize_next_info_plist(
+        read_info_plist(staging_next),
+        next_version=next_version,
+        next_build=next_build,
+        feed_url=feed_url,
+        public_key=public_key,
+    )
     write_info_plist(staging_next, next_info)
     strip_profile_entitlements_and_adhoc_sign(staging_next)
 
@@ -882,6 +1004,10 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     state = {
         "lab_dir": str(lab_dir),
         "lab_app": str(lab_app),
+        "staging_classic": str(staging_classic),
+        "staging_next": str(staging_next),
+        "classic_src": str(classic_src),
+        "next_src": str(next_src),
         "feed_dir": str(feed_dir),
         "port": port,
         "feed_url": feed_url,
@@ -980,14 +1106,32 @@ class _QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         print(f"  [local-feed] {self.address_string()} {format % args}", flush=True)
 
+    def handle(self) -> None:
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def copyfile(self, source: Any, outputfile: Any) -> None:
+        try:
+            super().copyfile(source, outputfile)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+class _ReusableTCPServer(socketserver.TCPServer):
+    allow_reuse_address = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
 
 def start_local_feed_server(feed_dir: Path, port: int) -> socketserver.TCPServer:
     handler = functools.partial(_QuietHandler, directory=str(feed_dir))
-
-    class ReusableTCPServer(socketserver.TCPServer):
-        allow_reuse_address = True
-
-    server = ReusableTCPServer(("127.0.0.1", port), handler)
+    server = _ReusableTCPServer(("127.0.0.1", port), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server
@@ -1055,6 +1199,9 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def cmd_run(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir).expanduser().resolve()
+    stopped = stop_stable_cmux_instances()
+    if stopped:
+        print(f"Stopped existing stable cmux / cmux-app processes: {stopped}", flush=True)
     state = prepare_lab(args)
 
     if args.seed:
@@ -1163,53 +1310,309 @@ def cmd_run(args: argparse.Namespace) -> int:
     return cmd_verify(verify_args)
 
 
-def cmd_status(args: argparse.Namespace) -> int:
-    lab_dir = Path(args.lab_dir).expanduser().resolve()
+def reset_fresh_upgrade_state(lab_dir: Path) -> dict[str, Any]:
+    """Stop stable cmux, back up real state, and clear v2.0 onboarding + migration ledger."""
+    lab_dir.mkdir(parents=True, exist_ok=True)
+    stopped = stop_stable_cmux_instances()
+    backup_real_state(lab_dir, backup_session=True, backup_migration=True)
+    mig = next_migration_dir()
+    removed_migration = False
+    if mig.exists():
+        shutil.rmtree(mig)
+        removed_migration = True
+    cleared = clear_v2_onboarding_defaults()
+    sess_path = classic_session_path()
+    if sess_path.is_file():
+        (lab_dir / "pre-upgrade-session.sha256").write_text(sha256_file(sess_path) + "\n", encoding="utf-8")
+    return {
+        "stopped_pids": stopped,
+        "removed_migration_dir": removed_migration,
+        "cleared_defaults": cleared,
+    }
+
+
+def switch_lab_bundle(lab_dir: Path, target: str, *, fresh: bool = False, launch: bool = True) -> dict[str, Any]:
+    """Swap lab app between staged Classic (0.65.2) and staged NEXT (2.0.0) cleanly."""
     state_path = lab_dir / "state.json"
-    print(f"lab_dir:         {lab_dir}")
-    if state_path.is_file():
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-        print(f"lab_app:         {state.get('lab_app')}")
+    if not state_path.is_file():
+        raise FileNotFoundError(f"lab is not prepared yet ({state_path} missing); run `prepare` first")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    lab_app = Path(state["lab_app"])
+    src_key = "staging_classic" if target == "classic" else "staging_next"
+    staged = Path(state.get(src_key) or (lab_dir / f"staging-{target}" / "cmux.app"))
+    if not staged.is_dir():
+        raise FileNotFoundError(f"staged {target} bundle not found at {staged}; re-run `prepare`")
+
+    if fresh:
+        reset_fresh_upgrade_state(lab_dir)
+    else:
+        stop_stable_cmux_instances()
+
+    extract_app_from_source(staged, lab_app)
+    sess_path = classic_session_path()
+    if sess_path.is_file():
+        (lab_dir / "pre-upgrade-session.sha256").write_text(sha256_file(sess_path) + "\n", encoding="utf-8")
+
+    info = read_info_plist(lab_app)
+    if launch:
+        subprocess.run(["open", "-n", str(lab_app)], check=False)
+    result = {
+        "target": target,
+        "lab_app": str(lab_app),
+        "version": str(info.get("CFBundleShortVersionString", "")),
+        "build": str(info.get("CFBundleVersion", "")),
+        "fresh": fresh,
+        "launched": launch,
+    }
+    print(f"Switched to cmux {target.upper()} {result['version']} (build {result['build']}): {lab_app}")
+    return result
+
+
+def use_real_classic_session(lab_dir: Path) -> dict[str, Any]:
+    """Restore backed-up real classic session (keeping the backup intact) after stopping stable cmux."""
+    stop_stable_cmux_instances()
+    manifest_path = lab_dir / "backup" / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError("no backup manifest found; already using current classic session")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    backup_file = Path(manifest.get("classic_session_backup") or "")
+    if not manifest.get("had_classic_session") or not backup_file.is_file():
+        raise FileNotFoundError("no real classic session backup found")
+    sess = classic_session_path()
+    sess.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(backup_file, sess)
+    sha = sha256_file(sess)
+    (lab_dir / "pre-upgrade-session.sha256").write_text(sha + "\n", encoding="utf-8")
+    exp = extract_expected_from_classic_session(json.loads(sess.read_text(encoding="utf-8")))
+    print(
+        f"Restored real classic session ({len(exp)} workspaces, "
+        f"{sum(len(w['terminals']) for w in exp)} terminals, "
+        f"{sum(len(w['browsers']) for w in exp)} browsers)"
+    )
+    return {"workspaces": len(exp), "sha256": sha}
+
+
+def gather_status(lab_dir: Path) -> dict[str, Any]:
+    state_path = lab_dir / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else None
+    installed: dict[str, Any] | None = None
+    feed_reachable = False
+    if state:
         lab_app = Path(state["lab_app"])
         if (lab_app / "Contents" / "Info.plist").is_file():
             info = read_info_plist(lab_app)
+            short = str(info.get("CFBundleShortVersionString", ""))
+            build = str(info.get("CFBundleVersion", ""))
+            next_build = int(state.get("next_build", 117))
+            build_num = int(build) if build.isdigit() else 0
+            installed = {
+                "bundle_id": str(info.get("CFBundleIdentifier", "")),
+                "version": short,
+                "build": build,
+                "kind": "next" if build_num >= next_build else "classic",
+                "feed_url": str(info.get("SUFeedURL", "")),
+            }
+        port = int(state.get("port", 0))
+        if port > 0:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                    feed_reachable = True
+            except OSError:
+                feed_reachable = False
+
+    sess_path = classic_session_path()
+    classic_sess: dict[str, Any] | None = None
+    if sess_path.is_file():
+        try:
+            raw_sess = json.loads(sess_path.read_text(encoding="utf-8"))
+            exp = extract_expected_from_classic_session(raw_sess)
+            keys = {w.get("key") for w in exp}
+            is_seeded = keys == {"classic-lab-ws-terminals", "classic-lab-ws-browsers", "classic-lab-ws-mixed"}
+            classic_sess = {
+                "path": str(sess_path),
+                "workspaces": len(exp),
+                "terminals": sum(len(w["terminals"]) for w in exp),
+                "browsers": sum(len(w["browsers"]) for w in exp),
+                "seeded": is_seeded,
+            }
+        except (OSError, ValueError):
+            classic_sess = {"path": str(sess_path), "error": "unreadable"}
+
+    ledger_path = next_migration_dir() / "ledger.json"
+    ledger_info: dict[str, Any] | None = None
+    if ledger_path.is_file():
+        try:
+            ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+            ws_map = ledger.get("workspaces") or {}
+            done_count = sum(1 for v in ws_map.values() if isinstance(v, dict) and v.get("stage") == "done")
+            ledger_info = {
+                "state": ledger.get("state"),
+                "runs": ledger.get("runs"),
+                "workspaces_total": len(ws_map),
+                "workspaces_done": done_count,
+                "app_version": ledger.get("appVersion"),
+            }
+        except (OSError, ValueError):
+            ledger_info = {"error": "unreadable"}
+
+    onboard_res = subprocess.run(
+        ["defaults", "read", STABLE_BUNDLE_ID, "onboarding.v2.finished"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    onboarding_finished = onboard_res.returncode == 0 and onboard_res.stdout.strip() in ("1", "true", "YES")
+
+    running = find_running_stable_processes()
+    running_app = next((p for p in running if p["kind"] == "app"), None)
+    running_kind = None
+    if running_app:
+        cmd = running_app["command"]
+        if cmd.startswith("/Applications/cmux.app/"):
+            running_kind = "system-classic"
+        elif installed:
+            running_kind = installed["kind"]
+        else:
+            running_kind = "unknown"
+
+    manifest_path = lab_dir / "backup" / "manifest.json"
+    return {
+        "lab_dir": str(lab_dir),
+        "prepared": state is not None,
+        "state": state,
+        "installed": installed,
+        "feed_reachable": feed_reachable,
+        "running_app": running_app,
+        "running_kind": running_kind,
+        "daemon_running": any(p["kind"] == "daemon" for p in running),
+        "classic_session": classic_sess,
+        "next_ledger": ledger_info,
+        "onboarding_v2_finished": onboarding_finished,
+        "has_backup": manifest_path.is_file(),
+    }
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    lab_dir = Path(args.lab_dir).expanduser().resolve()
+    info = gather_status(lab_dir)
+    if getattr(args, "json", False):
+        print(json.dumps(info, indent=2))
+        return 0
+    print(f"lab_dir:         {info['lab_dir']}")
+    if info["state"]:
+        state = info["state"]
+        print(f"lab_app:         {state.get('lab_app')}")
+        inst = info["installed"]
+        if inst:
             print(
-                f"installed:       {info.get('CFBundleIdentifier')} "
-                f"{info.get('CFBundleShortVersionString')} (build {info.get('CFBundleVersion')})"
+                f"installed:       {inst['bundle_id']} {inst['version']} (build {inst['build']}, {inst['kind']})"
             )
-            print(f"feed:            {info.get('SUFeedURL')}")
+            print(f"feed:            {inst['feed_url']} ({'running' if info['feed_reachable'] else 'stopped'})")
         print(f"target:          NEXT {state.get('next_version')} (build {state.get('next_build')})")
     else:
         print("lab_app:         not prepared")
 
-    sess_path = classic_session_path()
-    if sess_path.is_file():
-        exp = extract_expected_from_classic_session(json.loads(sess_path.read_text(encoding="utf-8")))
+    if info["running_app"]:
+        print(f"running:         pid={info['running_app']['pid']} ({info['running_kind']})")
+    else:
+        print("running:         none")
+
+    cs = info["classic_session"]
+    if cs and "workspaces" in cs:
+        mode = "seeded fixture" if cs["seeded"] else "real session"
         print(
-            f"classic_session: {sess_path} ({len(exp)} workspaces, "
-            f"{sum(len(w['terminals']) for w in exp)} terminals, "
-            f"{sum(len(w['browsers']) for w in exp)} browsers)"
+            f"classic_session: {cs['path']} ({mode}: {cs['workspaces']} workspaces, "
+            f"{cs['terminals']} terminals, {cs['browsers']} browsers)"
         )
     else:
-        print(f"classic_session: none ({sess_path})")
+        print(f"classic_session: none ({classic_session_path()})")
 
-    ledger_path = next_migration_dir() / "ledger.json"
-    if ledger_path.is_file():
-        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    nl = info["next_ledger"]
+    if nl and "state" in nl:
         print(
-            f"next_ledger:     state={ledger.get('state')} runs={ledger.get('runs')} "
-            f"workspaces={len(ledger.get('workspaces') or {})}"
+            f"next_ledger:     state={nl['state']} runs={nl['runs']} "
+            f"done={nl['workspaces_done']}/{nl['workspaces_total']}"
         )
     else:
-        print(f"next_ledger:     none ({ledger_path})")
+        print(f"next_ledger:     none ({next_migration_dir() / 'ledger.json'})")
 
-    manifest_path = lab_dir / "backup" / "manifest.json"
-    print(f"backup:          {'present (' + str(manifest_path) + ')' if manifest_path.is_file() else 'none'}")
+    print(f"v2_onboarding:   {'finished' if info['onboarding_v2_finished'] else 'pending'}")
+    print(f"backup:          {'present' if info['has_backup'] else 'none'}")
     return 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    lab_dir = Path(args.lab_dir).expanduser().resolve()
+    state_path = lab_dir / "state.json"
+    if not state_path.is_file():
+        raise FileNotFoundError(f"lab is not prepared yet ({state_path} missing); run `prepare` first")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    port = args.port if args.port > 0 else int(state["port"])
+    server = start_local_feed_server(Path(state["feed_dir"]), port)
+    print(f"Serving local Sparkle feed at http://127.0.0.1:{port}/appcast.xml", flush=True)
+    stop_event = threading.Event()
+
+    def _sig(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _sig)
+    signal.signal(signal.SIGTERM, _sig)
+    try:
+        while not stop_event.is_set():
+            stop_event.wait(0.5)
+    finally:
+        server.shutdown()
+        server.server_close()
+    return 0
+
+
+def cmd_menubar(args: argparse.Namespace) -> int:
+    lab_dir = Path(args.lab_dir).expanduser().resolve()
+    if args.next_app:
+        prepare_args = argparse.Namespace(
+            lab_dir=str(lab_dir),
+            next_app=args.next_app,
+            classic_app=args.classic_app,
+            classic_version=args.classic_version,
+            next_version=args.next_version,
+            next_build=args.next_build,
+            port=args.port,
+            universal=args.universal,
+        )
+        prepare_lab(prepare_args)
+    if not MENUBAR_SWIFT.is_file():
+        raise FileNotFoundError(f"menu bar switcher script missing: {MENUBAR_SWIFT}")
+    cmd = [
+        "swift",
+        str(MENUBAR_SWIFT),
+        "--lab-dir",
+        str(lab_dir),
+        "--lab-script",
+        str(Path(__file__).resolve()),
+        "--python",
+        sys.executable,
+    ]
+    if args.background:
+        log_path = lab_dir / "menubar.log"
+        lab_dir.mkdir(parents=True, exist_ok=True)
+        with log_path.open("ab") as log_fh:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=log_fh,
+                start_new_session=True,
+            )
+        print(f"Started cmux Classic <-> NEXT menu bar switcher (pid={proc.pid}, log={log_path})")
+        return 0
+    return subprocess.run(cmd, check=False).returncode
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir).expanduser().resolve()
+    stopped = stop_stable_cmux_instances()
+    if stopped:
+        print(f"Stopped lab stable cmux / cmux-app processes: {stopped}")
     manifest_path = lab_dir / "backup" / "manifest.json"
     if manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1273,6 +1676,30 @@ def build_parser() -> argparse.ArgumentParser:
     sp_run.add_argument("--keep-next-state", action="store_true", help="Do not clear/back up existing com.cmuxterm.app NEXT migration ledger")
     sp_run.add_argument("--json", action="store_true", help="Print verification report as JSON")
 
+    sp_sw_c = sub.add_parser("switch-classic", help="Stop stable cmux, swap lab app to Classic 0.65.2, and launch")
+    sp_sw_c.add_argument("--fresh", action="store_true", help="Reset v2.0 onboarding & NEXT migration ledger before switching")
+    sp_sw_c.add_argument("--no-launch", action="store_true", help="Swap bundle without launching")
+
+    sp_sw_n = sub.add_parser("switch-next", help="Stop stable cmux, swap lab app to cmux NEXT 2.0.0, and launch")
+    sp_sw_n.add_argument("--fresh", action="store_true", help="Reset v2.0 onboarding & NEXT migration ledger before switching")
+    sp_sw_n.add_argument("--no-launch", action="store_true", help="Swap bundle without launching")
+
+    sub.add_parser("reset-fresh", help="Back up & clear onboarding.v2.finished + classic-migration ledger")
+    sub.add_parser("use-real-session", help="Restore backed-up real classic session without removing backup")
+
+    sp_serve = sub.add_parser("serve", help="Serve the prepared local 127.0.0.1 Sparkle feed")
+    sp_serve.add_argument("--port", type=int, default=0, help="Override port from state.json")
+
+    sp_mb = sub.add_parser("menubar", help="Launch the macOS menu bar switcher (Classic <-> NEXT 2.0)")
+    sp_mb.add_argument("--next-app", help="Optional: prepare lab from this cmux NEXT .app/.dmg before starting")
+    sp_mb.add_argument("--classic-app", help="Optional: classic cmux .app or .dmg for prepare")
+    sp_mb.add_argument("--classic-version", default=CLASSIC_RELEASE_VERSION)
+    sp_mb.add_argument("--next-version", default="2.0.0")
+    sp_mb.add_argument("--next-build", type=int)
+    sp_mb.add_argument("--port", type=int, default=0)
+    sp_mb.add_argument("--universal", action="store_true")
+    sp_mb.add_argument("--background", action="store_true", help="Detach menu bar app into the background")
+
     sp_seed = sub.add_parser("seed", help="Back up real classic session and write sample terminals + browser tabs")
     sp_seed.add_argument("--keep-next-state", action="store_true", help="Keep existing NEXT migration ledger")
 
@@ -1281,7 +1708,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ver.add_argument("--daemon-socket", help="Override path to live cmux NEXT daemon socket")
     sp_ver.add_argument("--json", action="store_true", help="Print verification report as JSON")
 
-    sub.add_parser("status", help="Show lab state, versions, classic session counts, and backups")
+    sp_st = sub.add_parser("status", help="Show lab state, versions, classic session counts, and backups")
+    sp_st.add_argument("--json", action="store_true", help="Print status as JSON")
 
     sp_res = sub.add_parser("restore", help="Restore backed-up classic session and NEXT migration ledger")
     sp_res.add_argument("--clean", action="store_true", help="Also delete the lab directory after restoring")
@@ -1294,7 +1722,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "prepare":
         prepare_lab(args)
         return 0
+    if args.command == "switch-classic":
+        switch_lab_bundle(
+            Path(args.lab_dir).expanduser().resolve(),
+            "classic",
+            fresh=args.fresh,
+            launch=not args.no_launch,
+        )
+        return 0
+    if args.command == "switch-next":
+        switch_lab_bundle(
+            Path(args.lab_dir).expanduser().resolve(),
+            "next",
+            fresh=args.fresh,
+            launch=not args.no_launch,
+        )
+        return 0
+    if args.command == "reset-fresh":
+        res = reset_fresh_upgrade_state(Path(args.lab_dir).expanduser().resolve())
+        print(json.dumps(res, indent=2))
+        return 0
+    if args.command == "use-real-session":
+        use_real_classic_session(Path(args.lab_dir).expanduser().resolve())
+        return 0
+    if args.command == "serve":
+        return cmd_serve(args)
+    if args.command == "menubar":
+        return cmd_menubar(args)
     if args.command == "seed":
+        stop_stable_cmux_instances()
         seed_classic_session(Path(args.lab_dir).expanduser().resolve(), fresh_next_state=not args.keep_next_state)
         return 0
     if args.command == "run":

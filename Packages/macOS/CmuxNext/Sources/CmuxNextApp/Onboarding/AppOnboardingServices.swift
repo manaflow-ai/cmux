@@ -203,9 +203,14 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func markCursorCompletedAndFadeOut(session: String) { for c in services.windows.controllers { c.agentCursor.stack?.host.cursorLayer(for: session)?.markCompletedAndFadeOut() } }
 
     func probeClassicImport() async -> ImmersiveClassicImportAvailability {
-        guard let reply = try? await AppOnboardingServices(owner: self).classicImportClient().probe(.manual),
-              reply.available else { return .unavailable }
-        return reply.alreadyImported ? .alreadyImported : .available
+        do {
+            let reply = try await AppOnboardingServices(owner: self).classicImportClient().probe(.manual)
+            guard reply.available else { return .unavailable }
+            return reply.alreadyImported ? .alreadyImported : .available
+        } catch {
+            services.daemon.logger.error("immersive classic import probe failed: \(String(describing: error), privacy: .public)")
+            return .unavailable
+        }
     }
 
     func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {

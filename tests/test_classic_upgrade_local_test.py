@@ -247,6 +247,49 @@ class MigrationVerificationTests(unittest.TestCase):
             ["defaults", "delete", "com.example.test", "onboarding.immersive.demoWorkspaceIDs"], calls
         )
 
+    def test_sanitize_next_info_plist_strips_dev_env_and_normalizes_auth_scheme(self):
+        mod = load_module()
+        raw = {
+            "CFBundleIdentifier": "com.cmuxterm.app.debug.cmux.v2.upgrade.test",
+            "CFBundleName": "cmux DEV cmux-v2-upgrade-test",
+            "CFBundleShortVersionString": "0.1.0",
+            "CFBundleVersion": "1",
+            "LSEnvironment": {
+                "CMUX_TAG": "cmux-v2-upgrade-test",
+                "CMUX_BUNDLE_ID": "com.cmuxterm.app.debug.cmux.v2.upgrade.test",
+                "CMUX_SOCKET_PATH": "/tmp/cmux-debug-cmux-v2-upgrade-test.sock",
+                "CMUX_AUTH_CALLBACK_SCHEME": "cmux-dev-cmux-v2-upgrade-test",
+                "CMUX_DEBUG_LOG": "/tmp/cmux-debug.log",
+                "CMUX_PORT": "3935",
+                "CMUX_DEV_BACKEND_MODE": "prod",
+                "MallocNanoZone": "0",
+            },
+            "CFBundleURLTypes": [
+                {
+                    "CFBundleURLName": "com.cmuxterm.app.debug.cmux.v2.upgrade.test.auth",
+                    "CFBundleURLSchemes": ["cmux-dev-cmux-v2-upgrade-test"],
+                }
+            ],
+        }
+        cleaned = mod.sanitize_next_info_plist(
+            raw,
+            next_version="2.0.0",
+            next_build=117,
+            feed_url="http://127.0.0.1:54321/appcast.xml",
+            public_key="PUBKEY==",
+        )
+        self.assertEqual(cleaned["CFBundleIdentifier"], "com.cmuxterm.app")
+        self.assertEqual(cleaned["CFBundleShortVersionString"], "2.0.0")
+        self.assertEqual(cleaned["CFBundleVersion"], "117")
+        self.assertEqual(
+            cleaned["LSEnvironment"],
+            {"MallocNanoZone": "0", "CMUX_AUTH_CALLBACK_SCHEME": "cmux"},
+        )
+        self.assertEqual(
+            cleaned["CFBundleURLTypes"],
+            [{"CFBundleURLName": "com.cmuxterm.app.auth", "CFBundleURLSchemes": ["cmux"]}],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

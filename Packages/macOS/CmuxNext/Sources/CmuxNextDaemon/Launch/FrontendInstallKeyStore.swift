@@ -1,11 +1,13 @@
 public import Foundation
 import Security
 
-/// Where the app keeps its `FrontendInstallKey`, one per tagged daemon
-/// session. Only unsigned or ad-hoc development builds have one: a 0600 file
-/// in the tag's 0700 state directory (the known DEV gap in identity.md).
-/// A signed build has none: its daemon accepts only the code signature, so
-/// a key would grant nothing, and no Keychain item or file is created.
+/// Where the app keeps its `FrontendInstallKey`, one per daemon session.
+/// Only unsigned or ad-hoc builds have one: a 0600 file in the build's 0700
+/// state directory (or `<nextSupport>/sessions/<session>` when the daemon uses
+/// cmux-tui's default root, as an unsigned `com.cmuxterm.app` does; the known
+/// DEV gap in identity.md). A signed build has none: its daemon accepts only
+/// the code signature, so a key would grant nothing, and no Keychain item or
+/// file is created.
 public protocol FrontendInstallKeyStore: Sendable {
     /// The stored key, created on first use. Nil when it cannot be read or
     /// written: the app then proves nothing.
@@ -18,9 +20,20 @@ public struct FrontendInstallKeyStores {
     /// The store for this app process, or nil. `team` is this process's Team
     /// ID: a signed build gets no store, whatever sits in its state directory.
     public static func forApp(stateDirectory: URL?,
+                              session: String? = nil,
+                              nextSupport: URL? = nil,
                               team: String? = CodeSigningTeam.current()) -> (any FrontendInstallKeyStore)? {
-        guard team == nil, let stateDirectory else { return nil }
-        return FileFrontendInstallKeyStore(file: stateDirectory.appendingPathComponent("frontend-install-key"))
+        guard team == nil else { return nil }
+        let directory: URL?
+        if let stateDirectory {
+            directory = stateDirectory
+        } else if let session, let nextSupport {
+            directory = nextSupport.appendingPathComponent("sessions/\(session)", isDirectory: true)
+        } else {
+            directory = nil
+        }
+        guard let directory else { return nil }
+        return FileFrontendInstallKeyStore(file: directory.appendingPathComponent("frontend-install-key"))
     }
 }
 
