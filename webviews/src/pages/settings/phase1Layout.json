@@ -526,7 +526,7 @@
             {
               "key": "appearance.backgroundBlur",
               "title": "Material",
-              "summary": "Frosted blurs the desktop and the picture; glass refracts them."
+              "summary": "Clear Glass shows the desktop through the wallpaper."
             },
             {
               "key": "appearance.backgroundBlurRadius",
