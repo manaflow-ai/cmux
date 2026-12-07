@@ -30,6 +30,14 @@ impl Hub {
         steer: bool,
         mut opts: PromptOptions,
     ) -> Result<Value, RpcError> {
+        // A chat that moved to another daemon (its tombstone, `transfer_out.rs`) never runs a
+        // prompt here: it answers where it went at once, so a sender follows it (the outbox's
+        // `Next::Moved`). Before this, a prompt waited for admission behind the tombstone's own
+        // inbox notice first and was refused `retry.busy` (2026-12-07: a message to `chief`,
+        // whose chat had moved to another machine, bounced as busy).
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
+            return Err(crate::hub::transfer_out::moved_error(&to));
+        }
         let mut blocks = blocks;
         // A person's own prompt opens the task a fresh reviewer reads at its end (`fresh_review.rs`).
         if client != "acpmux" && opts.provenance.is_none() && opts.agent.is_none() {
