@@ -173,7 +173,6 @@ extension PageWebView {
         #endif
         webView.isHidden = true
         chromiumFocusHost = hosting
-        let scripts = PageChromiumDocumentScripts(controller: webView.configuration.userContentController)
         let descriptor = descriptor
         #if DEBUG || CMUX_BENCH_HOOKS
         let traced = ChatOpenTrace.shared.isTraced(page: self)
@@ -198,11 +197,11 @@ extension PageWebView {
             #if DEBUG || CMUX_BENCH_HOOKS
             traceMark(.browserCreated)
             #endif
-            await self.attachChromium(page, scripts: scripts)
+            await self.attachChromium(page)
         }
     }
 
-    private func attachChromium(_ page: any PageChromiumPage, scripts: PageChromiumDocumentScripts) async {
+    private func attachChromium(_ page: any PageChromiumPage) async {
         let handlers = Self.chromiumFireAndForget + chromiumMessageHandlers.keys.sorted()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: handlers)
         let session = PageChromiumSession(page: page, bridge: bridge, clock: chromiumClock)
@@ -238,7 +237,7 @@ extension PageWebView {
         var questionKeys: ChromiumQuestionKeyChannel?
         var documentGuard: (@MainActor () async throws -> Void)?
         do {
-            awaitSetUp = try bridge.startSetUp(documentScripts: scripts.sources)
+            awaitSetUp = try bridge.startSetUp(documentScripts: currentChromiumDocumentScripts().sources)
         } catch {
             session.end()
             guard chromiumStart?.isCancelled == false else { return }
@@ -267,12 +266,12 @@ extension PageWebView {
         scriptTarget.bridge = bridge
         bridge.evaluate(chromiumZoomScript + DesignSettings.shared.interfaceScaleScript(pageZoom: pageZoom))
         page.setZoom(pageZoom)
-        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
-        page.setSeeThrough(true)
         page.setAnswersFileChooser(onFilesChosen != nil)
         page.contentView.frame = bounds
         page.contentView.autoresizingMask = [.width, .height]
         addSubview(page.contentView)
+        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
+        page.setSeeThrough(true)
         applyNativeRects()
         setChromiumVisibility(true)
         #if DEBUG || CMUX_BENCH_HOOKS

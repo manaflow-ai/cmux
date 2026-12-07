@@ -428,7 +428,9 @@ impl Hub {
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
                 {
-                    crate::recovery::start_sign_in(&mut e, &meta.harness);
+                    if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                        self.record_probe_error(&meta.harness, e.message.clone()).await;
+                    }
                 }
                 return Err(e);
             }
@@ -441,7 +443,9 @@ impl Hub {
         }) && let Err(e) = child.request(method::AUTHENTICATE, params).await
         {
             let mut e = Self::explain_start_failure(session, e).await;
-            crate::recovery::start_sign_in(&mut e, &meta.harness);
+            if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                self.record_probe_error(&meta.harness, e.message.clone()).await;
+            }
             return Err(e);
         }
         let supports_load = init
@@ -551,6 +555,7 @@ impl Hub {
             self.note_start_level(session, &child, true);
             self.save_meta(session);
             let meta_now = session.meta();
+            self.clear_probe_error(&meta_now.harness).await;
             self.remember_models(&meta_now.harness, &meta_now);
             return Ok(child);
         }
@@ -684,7 +689,9 @@ impl Hub {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
                     {
-                        crate::recovery::start_sign_in(&mut e, &meta.harness);
+                        if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                            self.record_probe_error(&meta.harness, e.message.clone()).await;
+                        }
                     }
                     return Err(e);
                 }
@@ -738,6 +745,7 @@ impl Hub {
         self.note_start_level(session, &child, true);
         self.save_meta(session);
         let meta_now = session.meta();
+        self.clear_probe_error(&meta_now.harness).await;
         self.remember_models(&meta_now.harness, &meta_now);
         Ok(child)
     }

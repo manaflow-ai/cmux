@@ -45,6 +45,7 @@ export interface ProviderCatalog {
 export type ProviderCallInput =
   | { readonly kind: "hand"; readonly provider: string; readonly method: "probe" | "create" | "exec" | "pause" | "remove" | "list"; readonly args: ReadonlyArray<unknown> }
   | { readonly kind: "teamVm"; readonly snapshot: string; readonly method: string; readonly args: ReadonlyArray<unknown> }
+  | { readonly kind: "chiefVm"; readonly method: string; readonly args: ReadonlyArray<unknown> }
 
 type CallResult = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly final: boolean } }
 

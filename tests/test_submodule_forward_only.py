@@ -26,6 +26,15 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def git(*args: str, cwd: Path) -> str:
     result = subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True)
     if result.returncode:
@@ -428,20 +437,6 @@ class SlowTransportTests(unittest.TestCase):
             except (ProcessLookupError, PermissionError):
                 pass
 
-    @staticmethod
-    def alive(pid: int) -> bool:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        # A zombie no one reaped yet is gone for this purpose.
-        try:
-            return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
-        except (OSError, IndexError):
-            return True
-
     def test_a_timed_out_clone_is_stopped_whole_and_the_retry_succeeds(self) -> None:
         env = self.slow_remote()
         self.pointer(self.commit_sub("forward subject"))
@@ -460,7 +455,7 @@ class SlowTransportTests(unittest.TestCase):
             os.chdir(here)
         pids = self.transport_pids()
         self.assertTrue(pids, f"the clone never reached the transport:\n{err.getvalue()}")
-        self.assertFalse(self.alive(pids[0]), "the timed-out clone's transport is still running after the guard")
+        self.assertTrue(process_gone.died(pids[0]), "the timed-out clone's transport is still running after the guard")
         self.assertEqual(code, 0, err.getvalue())
         self.assertIn("timed out after 2 s", err.getvalue())
 
