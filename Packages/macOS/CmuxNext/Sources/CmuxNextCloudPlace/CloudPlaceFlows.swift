@@ -445,7 +445,7 @@ public final class CloudPlaceFlows {
     /// and one short read per changed file.
     @concurrent nonisolated static func showListing(_ folder: URL, since before: [String: ShowFile], newerThan: Date?) async
         -> (shows: [String: ShowFile], changed: Set<String>?) {
-        let manager = FileManager.default
+        let manager = FileManager.checked
         let names = ((try? manager.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".show") }
         var shows: [String: ShowFile] = [:]
         var changed: Set<String>? = []
@@ -471,7 +471,7 @@ public final class CloudPlaceFlows {
 
     /// The session a Show line names (`{"show": {"session", ...}}`, cmux-cloud-start-core `hybrid_show::show_line`).
     nonisolated static func showSession(_ file: URL) -> String? {
-        guard let data = try? Data(contentsOf: file),
+        guard let data = try? Data(blockingContentsOf: file),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return (object["show"] as? [String: Any])?["session"] as? String
     }
