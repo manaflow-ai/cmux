@@ -66,10 +66,6 @@ struct AgentPaneCloudMachineRequestTests {
         #expect(!model.userTouched)
         _ = await model.respond(to: .cloudMachine(.recoveryList))
         #expect(!model.userTouched)
-        machines.prewarm = { _ in true }
-        model.cloudMachines = machines
-        _ = await model.respond(to: .cloudMachine(.prewarm(id: "vm-1")))
-        #expect(!model.userTouched)
     }
 
     @Test func aSignedOutAccountListsNothing() async throws {

@@ -6,6 +6,7 @@ import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
 import type { LooksRun } from "./ops";
 import { installDom } from "./testDom";
+import { cloudV1Only } from "./cloudBackendGates";
 import { labsGateOf } from "./labsGates";
 import type { Rendered } from "./testing";
 
@@ -202,6 +203,12 @@ describe("editors", () => {
         if (labsGateOf(row.key)) {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: drawn with its Labs flag off`);
+          continue;
+        }
+        // A Cloud v1-only row (cloudBackendGates.ts) is never drawn on Cloud v2.
+        if (cloudV1Only(row.key)) {
+          if (page.container.querySelector(`[data-row-key="${row.key}"]`))
+            failures.push(`${row.key}: drawn despite being Cloud v1-only`);
           continue;
         }
         if (row.key === "appearance.themeEdits" || row.key === "appearance.favoriteThemes") {
