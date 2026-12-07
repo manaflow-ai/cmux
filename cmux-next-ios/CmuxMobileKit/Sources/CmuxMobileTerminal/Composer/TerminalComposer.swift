@@ -12,8 +12,8 @@ import UniformTypeIdentifiers
 /// The composer row (classic cmux iOS's terminal composer): a paperclip
 /// menu (Photo Library, Choose Files, Paste, Camera) and voice mode in 40 pt
 /// glass circles, then the growing field in a rounded container with the send
-/// circle inside it, riding the last line. The field is Liquid Glass on iOS 27 and
-/// draws the one-line glass's look on iOS 26 (`ComposerFieldSurface`). Send delivers the draft as one
+/// circle inside it, riding the last line. The field is Liquid Glass, except over a dark
+/// theme on iOS 26, where it draws the one-line glass's look (`ComposerFieldSurface`). Send delivers the draft as one
 /// paste plus Return (`ComposerSubmit`); Return in the field starts a new line.
 /// It sits below the key row, nearest the keyboard, and is open by default.
 /// Jump to bottom is its own row above the key row (`TerminalJumpToBottomRow`).
@@ -166,8 +166,8 @@ struct TerminalComposer: View {
         .frame(minHeight: TerminalDockMetrics.control, alignment: .top)
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
         // The one-line glass look at every height (`ComposerFieldSurface`): iOS 26's glass changes
-        // with the field's height.
-        .composerFieldSurface(cornerRadius: TerminalDockMetrics.fieldCornerRadius)
+        // with the field's height over a dark theme's backing.
+        .composerFieldSurface(cornerRadius: TerminalDockMetrics.fieldCornerRadius, backing: model.pageBackground)
     }
 
     private var sendButton: some View {
