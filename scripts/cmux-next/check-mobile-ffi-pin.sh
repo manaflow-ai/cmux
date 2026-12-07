@@ -64,7 +64,7 @@ ffi_crates() {
     's/^[[:space:]]*([A-Za-z0-9_-]+)[[:space:]]*=[[:space:]]*\{[^}]*path[[:space:]]*=[[:space:]]*"([^"]+)".*/\1 cmux-tui\/\2/p' \
     "$root/cmux-tui/Cargo.toml")"
   while [[ -n "${queue// /}" ]]; do
-    dir="$(awk '{print $1}' <<<"$queue")"
+    dir="$(awk '{print $1}' < <(printf '%s\n' "$queue"))"
     queue=" ${queue#*" $dir "} "
     [[ "$seen" == *" $dir "* || ! -f "$root/$dir/Cargo.toml" ]] && continue
     seen+="$dir "
@@ -74,12 +74,12 @@ ffi_crates() {
       queue+="${resolved#"$root"/} "
     done < <(built_manifest "$root/$dir/Cargo.toml" | grep -oE 'path[[:space:]]*=[[:space:]]*"[^"]+"' | sed -E 's/.*"([^"]+)"$/\1/')
     while IFS= read -r dep; do
-      resolved="$(awk -v name="$dep" '$1 == name { sub(/\/$/, "", $2); print $2; exit }' <<<"$workspace_paths")"
+      resolved="$(awk -v name="$dep" '$1 == name { sub(/\/$/, "", $2); print $2; exit }' < <(printf '%s\n' "$workspace_paths"))"
       [[ -n "$resolved" ]] && queue+="$resolved "
     done < <(grep -oE '^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*(\.workspace[[:space:]]*=[[:space:]]*true|=[[:space:]]*\{[^}]*workspace[[:space:]]*=[[:space:]]*true)' <(built_manifest "$root/$dir/Cargo.toml") \
       | sed -E 's/^[[:space:]]*([A-Za-z0-9_-]+).*/\1/')
   done
-  tr ' ' '\n' <<<"$seen" | sed '/^$/d' | sort
+  tr ' ' '\n' < <(printf '%s\n' "$seen") | sed '/^$/d' | sort
 }
 paths=()
 while IFS= read -r crate; do paths+=("$crate"); done < <(ffi_crates)
@@ -106,7 +106,7 @@ if [[ "$pinned" == unpinned ]]; then
   echo "note: cmux-mobile-ffi is not pinned yet: cmux-mobile-ffi.yml publishes the first release from a feat-cmux-next push and its repin job pins it"
   exit 0
 fi
-read -r sha checksum <<<"$pinned"
+read -r sha checksum < <(printf '%s\n' "$pinned")
 [[ -f "$bindings" ]] || { echo "error: $pin_file pins cmux-mobile-ffi-$sha but $bindings is missing (repin-mobile-ffi.sh writes both)" >&2; exit 1; }
 
 cd "$root"

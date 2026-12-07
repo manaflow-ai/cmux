@@ -194,7 +194,7 @@ class SigningOnCmux15Test(unittest.TestCase):
                                                                                   "glaeda-runner-ultra1-")), label)
 
     def test_nightly_next_one_takes_any_signer(self) -> None:
-        """No host pin (Leo, 2026-11-30 21:58Z: "just stop fuking only fucking havbing one bottleneck"): whatever the
+        """No host pin (Leo, 2026-11-30 21:58Z: "just stop only havbing one bottleneck"): whatever the
         pick says, nightly-next-one asks for the signer label alone, so any signer Mac takes it."""
         source = manaflow_route("nightly-next-one")
         pick = "needs.pick-nightly-next-signer.outputs"

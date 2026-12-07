@@ -485,13 +485,23 @@ async fn queue_prompt_once(
 }
 
 /// A held message's deadline (`hub/inbox.rs` "Deadlines") as `send` and `send --status` print
-/// it: "due in 14m" (the receiver is woken for it by then), or "due 3m ago" past it.
+/// it: what happens by then and how to make it sooner. Leo, 2026-12-01, on the bare "due in
+/// 60m" it printed before: "If you don't know what due in 60m means it should be more obvious".
+/// Words for people only: `--json` carries the deadline as `dueAt`.
 pub(crate) fn due_words(due_ms: u64, now_ms: u64) -> String {
     let mins = |ms: u64| ms.div_ceil(60_000);
     if due_ms > now_ms {
-        format!("due in {}m", mins(due_ms - now_ms))
+        format!(
+            "the receiver reads it within {}m at the latest: it is woken for it then (an FYI \
+             waits up to 60m, a result 15m). To wake it sooner: send with --within 90s; at once: \
+             --class question",
+            mins(due_ms - now_ms)
+        )
     } else {
-        format!("due {}m ago", mins(now_ms - due_ms))
+        format!(
+            "its deadline passed {}m ago: the receiver is being woken for it",
+            mins(now_ms - due_ms)
+        )
     }
 }
 
@@ -547,8 +557,8 @@ pub(crate) fn sent_lines_to(accepted: &Value, supersede: bool, key: &str) -> Vec
 /// for it (`hub/inbox.rs` `wakes`).
 pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";
 /// What a send held so prints.
-pub(crate) const HELD_LINE: &str = "held in its inbox: the receiver is idle and this message does \
-    not wake it, so it goes with its next turn (--class question wakes it)";
+pub(crate) const HELD_LINE: &str = "held in the receiver's inbox: the receiver is idle and this \
+    message does not wake it now; it reads it with its next turn or by its deadline";
 
 /// A session record as `new --json` and `ensure --json` print it: without the catalogs a client
 /// reads once (`availableCommands`, `tools`, `configOptions`, about 23 of its 27 KB on a Claude
@@ -964,91 +974,7 @@ async fn stream_prompt_once(
     }
 }
 
-/// Plain streaming attach: prints everything that happens in the session.
-pub(crate) async fn plain_attach(client: Arc<Client>, id: &str) -> Result<()> {
-    let mut notes =
-        client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
-    // Shown in the person's terminal: an open (`server/requests.rs` `attach_shows`).
-    let page = json!({"sessionId": id, "limit": 200, "visible": true});
-    let v = client.request(method::MUX_ATTACH, page).await?;
-    let mut t = Transcript::default();
-    for e in v.get("events").and_then(Value::as_array).cloned().unwrap_or_default() {
-        t.apply_event(&e);
-    }
-    let mut printed = t.items.len();
-    let mut assistant_len = 0usize;
-    for (i, item) in t.items.iter().enumerate() {
-        match item {
-            // A trailing assistant item may still be streaming: leave its
-            // line open so the deltas below continue it.
-            Item::Assistant { text } if i + 1 == t.items.len() && !text.is_empty() => {
-                print!("\x1b[1massistant:\x1b[0m {text}");
-                let _ = std::io::stdout().flush();
-                printed = i;
-                assistant_len = text.len();
-            }
-            _ => print_item(item),
-        }
-    }
-    // A chat read through the mesh hub (`server/mesh_read.rs`) is its newest page, with no stream
-    // to follow: the attach ends after it rather than waiting on events that never come.
-    if v.get("via").and_then(Value::as_str) == Some("hub") {
-        if assistant_len > 0 {
-            println!();
-        }
-        return Ok(());
-    }
-    while let Some(m) = notes.recv().await {
-        let Message::Notification { method: m, params } = m else { continue };
-        if m == method::MUX_DISCONNECTED {
-            return Err(client.closed("streaming the session"));
-        }
-        let p = params.unwrap_or(Value::Null);
-        if crate::cli::resolve::routed_id(&p).ok().as_deref() != Some(id) {
-            continue;
-        }
-        match m.as_str() {
-            method::SESSION_UPDATE => t.apply_update(&p),
-            method::MUX_EVENT => t.apply_event(&p),
-            _ => continue,
-        }
-        // Print new whole items, and stream the trailing assistant item.
-        while printed < t.items.len().saturating_sub(1) {
-            match &t.items[printed] {
-                // The streamed assistant item: finish its open line.
-                Item::Assistant { text } if assistant_len > 0 => {
-                    println!("{}", text.get(assistant_len..).unwrap_or(""));
-                }
-                item => print_item(item),
-            }
-            printed += 1;
-            assistant_len = 0;
-        }
-        if let Some(last) = t.items.last()
-            && printed == t.items.len() - 1
-        {
-            match last {
-                Item::Assistant { text } => {
-                    if assistant_len == 0 {
-                        print!("\x1b[1massistant:\x1b[0m ");
-                    }
-                    if text.len() > assistant_len {
-                        print!("{}", &text[assistant_len..]);
-                        let _ = std::io::stdout().flush();
-                        assistant_len = text.len();
-                    }
-                }
-                Item::Thought { .. } => {}
-                other => {
-                    print_item(other);
-                    printed += 1;
-                    assistant_len = 0;
-                }
-            }
-        }
-    }
-    Ok(())
-}
+pub(crate) use super::plain_attach::plain_attach;
 
 pub(crate) fn print_item(item: &Item) {
     match item {
@@ -1611,6 +1537,25 @@ mod prompt_tests {
         drop(dir);
     }
 
+    /// Leo, 2026-12-01: "If you don't know what due in 60m means it should be more obvious".
+    /// A held send's deadline line says what happens by then and how to make it sooner.
+    #[test]
+    fn a_held_sends_deadline_says_what_happens_and_how_to_hurry_it() {
+        let now = 1_000_000_000;
+        let fyi = due_words(now + crate::prompt_class::FYI_DEADLINE_MS, now);
+        assert!(fyi.starts_with("the receiver reads it within 60m at the latest"), "{fyi}");
+        assert!(fyi.contains("--within 90s") && fyi.contains("--class question"), "{fyi}");
+        assert!(!fyi.starts_with("due "), "{fyi}");
+        let result = due_words(now + crate::prompt_class::RESULT_DEADLINE_MS - 30_000, now);
+        assert!(result.contains("within 15m"), "{result}");
+        let late = due_words(now - 3 * 60_000, now);
+        assert_eq!(late, "its deadline passed 3m ago: the receiver is being woken for it");
+        let held = json!({"heldInInbox": true, "dueAt": crate::store::now_ms() + 3_600_000});
+        let lines = sent_lines(&held, false);
+        assert_eq!(lines[0], HELD_LINE);
+        assert!(lines[1].starts_with("the receiver reads it within"), "{lines:?}");
+    }
+
     /// A daemon that predates the key says nothing about it: the count is unknown, not 0.
     #[test]
     fn an_unreported_count_is_unknown() {
@@ -1632,7 +1577,7 @@ mod prompt_tests {
         let held = json!({"heldInInbox": true, "displayName": "Mango"});
         let line = &sent_lines_to(&held, false, "coord-old")[0];
         assert!(
-            line.starts_with("held in its inbox (to Mango · coord-old): the receiver"),
+            line.starts_with("held in the receiver's inbox (to Mango · coord-old): the receiver"),
             "{line}"
         );
         assert_eq!(sent_lines_to(&json!({"queued": true}), false, "coord-old"), ["queued"]);

@@ -25,7 +25,7 @@ import Foundation
 ///   `message.send`, `message.edit`, `message.retract`, `reaction.add`,
 ///   `reaction.remove`, `read_cursor.set`. Messages use the local owner's JSON
 ///   (``ChiefWire``), which the Cloud shares.
-public final class ChiefCloudBackend: ConversationBackend, ConversationFileBackend, ChiefLiveSource, @unchecked Sendable {
+public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unchecked Sendable {
     let core: Core
     public let liveFeed: ChiefLiveFeed
 
@@ -85,12 +85,6 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
         let ext = ["image/png": "png", "image/heic": "heic", "image/gif": "gif", "image/webp": "webp"][mimeType] ?? "jpg"
         return try await core.upload(data, mimeType: mimeType, name: "IMG_\(Int(Date().timeIntervalSince1970)).\(ext)",
                                      width: size.width, height: size.height)
-    }
-
-    /// A file or video through the same routes as a photo. Until now a Cloud Chief refused every
-    /// non-image ("file attachments are not supported"); a large one goes up in parts.
-    public func uploadFileAttachment(_ data: Data, info: ConversationFileInfo) async throws -> ConversationAttachment {
-        try await core.upload(data, mimeType: info.mimeType, name: info.name, width: 0, height: 0, file: info)
     }
 
     /// Hide Alerts and Send Read Receipts belong to this phone (``ChiefPreferences``).
@@ -153,35 +147,26 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
         private var known: [String: ConversationMessage] = [:]
         /// Each uploaded photo's `attachment` part, by the attachment id the composer holds.
         private var uploadedParts: [String: [String: Any]] = [:]
+        /// Photo bytes by hash: uploaded here or downloaded once (``hydrate(_:)``). A message
+        /// names its photos by hash only, so without these a photo row is an empty balloon.
+        private var photoBytes = ChiefPhotoBytes()
 
-        /// `/v1/home/attachments/intent` (with `multipart: true`, as the Mac's `WireHomeSource.upload`),
-        /// then the bytes as it answers: one PUT through the Worker (`stream`), one presigned PUT and
-        /// `commit` (`presigned`), or parts (`multipart`) and `multipart/complete`. Then the part a
-        /// message sends. Every hop is bounded (``ChiefUpload``) and reports progress
-        /// (``ConversationUploadProgress``); a PUT that stalls or drops is tried again (a part resumes
-        /// where the Worker has it).
-        func upload(_ data: Data, mimeType: String, name: String, width: Int, height: Int,
-                    file: ConversationFileInfo? = nil) async throws -> ConversationAttachment {
-            do {
-                return try await transfer(data, mimeType: mimeType, name: name, width: width, height: height, file: file)
-            } catch let failure as ChiefUpload.Failure {
-                // A bound that ran out: the person's text names the hop that went quiet.
-                throw ConversationBackendError(code: -32000, message: failure.message)
-            }
-        }
-
-        private func transfer(_ data: Data, mimeType: String, name: String, width: Int, height: Int,
-                              file: ConversationFileInfo?) async throws -> ConversationAttachment {
-            ConversationUploadProgress.send(0)
+        /// `/v1/home/attachments/intent`, the PUT it answers with (and `commit` after a
+        /// presigned one), then the part a message sends.
+        func upload(_ data: Data, mimeType: String, name: String, width: Int, height: Int) async throws -> ConversationAttachment {
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             var intent: [String: Any] = [
                 "conversation": conversationID, "sha256": hash, "byte_count": data.count, "mime_type": mimeType, "name": name,
-                "multipart": true,
             ]
             if width > 0 { intent["width"] = width }
             if height > 0 { intent["height"] = height }
-            let answer = try await Self.answer(try await http.sendBounded("the upload request", "POST", "/v1/home/attachments/intent",
-                                                                           body: try ChiefCloudHTTP.json(intent)))
+            let answer: [String: Any]
+            do {
+                let reply = try await http.send("POST", "/v1/home/attachments/intent", body: try ChiefCloudHTTP.json(intent))
+                answer = try ChiefCloudHTTP.value(reply) as? [String: Any] ?? [:]
+            } catch let error as ChiefCloudError {
+                throw ConversationBackendError(code: -32000, message: error.description)
+            }
             switch answer["state"] as? String {
             case "exists":
                 break
@@ -189,147 +174,40 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
                 guard let url = (answer["upload_url"] as? String).flatMap(URL.init(string:)) else {
                     throw ConversationBackendError(code: -4, message: "attachment.bad_answer")
                 }
-                let mode = answer["mode"] as? String
-                let headers = (answer["headers"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
-                let method = answer["method"] as? String ?? "PUT"
-                let slot = answer["slot"] as? String
-                switch mode {
-                case "stream", "presigned":
-                    let presigned = mode == "presigned"
-                    let total = Double(max(1, data.count))
-                    let http = http
-                    let put = try await Self.retrying {
-                        try await http.upload(url, method: method, headers: headers, body: data, toWorker: !presigned,
-                                                   hop: "PUT") { ConversationUploadProgress.send(Double($0) / total) }
-                    }
-                    // 412: a retried presigned PUT whose first attempt landed (`if-none-match: *`).
-                    guard (200..<300).contains(put.status) || (presigned && put.status == 412) else {
-                        // The status stays out of the person's text (the upload's own log has it).
-                        // retry-prompt-ok: a send the person made; the composer keeps it for them to send again
-                        throw ConversationBackendError(code: -32000, message: String(localized: "The attachment couldn't upload. Try again."))
-                    }
-                    if presigned {
-                        guard let slot else { throw ConversationBackendError(code: -4, message: "attachment.bad_answer") }
-                        _ = try await Self.answer(try await http.sendBounded("the upload's commit", "POST", "/v1/home/attachments/commit",
-                                                                              body: try ChiefCloudHTTP.json(["conversation": conversationID, "slot": slot])))
-                    }
-                case "multipart":
-                    let size = Self.int(answer["part_size"]) ?? 0
-                    guard size > 0, let slot else { throw ConversationBackendError(code: -4, message: "attachment.bad_answer") }
-                    let parts = try await putParts(data, url: url, method: method, headers: headers, size: size,
-                                                   direct: answer["transport"] as? String == "direct")
-                    let complete = try ChiefCloudHTTP.json(["conversation": conversationID, "slot": slot, "parts": parts])
-                    // Direct parts never passed the Worker: it hashes the joined file one bounded step per call.
-                    var verifying = true
-                    while verifying {
-                        try Task.checkCancellation()
-                        let value = try await Self.answer(try await http.sendBounded("the upload's completion", "POST",
-                                                                                     "/v1/home/attachments/multipart/complete", body: complete))
-                        verifying = value["state"] as? String == "verifying"
-                    }
-                default:
+                let presigned = answer["mode"] as? String == "presigned"
+                guard answer["mode"] as? String == "stream" || presigned else {
                     throw ConversationBackendError(code: -4, message: "attachment.bad_answer")
+                }
+                let headers = (answer["headers"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+                let put = try await http.upload(url, method: answer["method"] as? String ?? "PUT", headers: headers, body: data,
+                                                toWorker: !presigned)
+                // 412: a retried presigned PUT whose first attempt landed (`if-none-match: *`).
+                guard (200..<300).contains(put.status) || (presigned && put.status == 412) else {
+                    // The status stays out of the person's text (the upload's own log has it).
+                    throw ConversationBackendError(code: -32000, message: String(localized: "The attachment couldn't upload. Try again."))
+                }
+                if presigned {
+                    guard let slot = answer["slot"] as? String else { throw ConversationBackendError(code: -4, message: "attachment.bad_answer") }
+                    do {
+                        _ = try ChiefCloudHTTP.value(try await http.send("POST", "/v1/home/attachments/commit",
+                                                                          body: try ChiefCloudHTTP.json(["conversation": conversationID, "slot": slot])))
+                    } catch let error as ChiefCloudError {
+                        throw ConversationBackendError(code: -32000, message: error.description)
+                    }
                 }
             default:
                 throw ConversationBackendError(code: -4, message: "attachment.bad_answer")
             }
-            ConversationUploadProgress.send(1)
             var part: [String: Any] = [
                 "type": "attachment", "hash": hash, "name": name, "mime_type": mimeType, "byte_count": data.count,
             ]
             if width > 0 { part["width"] = width }
             if height > 0 { part["height"] = height }
             let attachment = wire.attachment(part, bytes: data)
-                ?? ConversationAttachment(id: "att:\(hash)", kind: file == nil ? .image : .file, width: width, height: height,
-                                          url: nil, localData: data, file: file)
+                ?? ConversationAttachment(id: "att:\(hash)", kind: .image, width: width, height: height, url: nil, localData: data)
             uploadedParts[attachment.id] = part
+            photoBytes.keep(data, hash: hash)
             return attachment
-        }
-
-        /// The parts of a `multipart` slot, in order, each a slice of `data` (no copy). `worker`: each
-        /// part is a PUT to `url` with `x-cmux-part-number` (a retried part the Worker already has
-        /// answers with it, so a retry resumes). `direct`: a POST to `url` signs the part's R2 URL and
-        /// the part goes there, named by its ETag.
-        private func putParts(_ data: Data, url: URL, method: String, headers: [String: String], size: Int,
-                              direct: Bool) async throws -> [[String: Any]] {
-            let count = (data.count + size - 1) / size
-            let total = Double(max(1, data.count))
-            var parts: [[String: Any]] = []
-            for index in 0..<max(1, count) {
-                try Task.checkCancellation()
-                let number = index + 1
-                let start = index * size
-                let piece = data[start..<min(data.count, start + size)]
-                let hop = String(format: String(localized: "PUT part %1$d of %2$d"), number, count)
-                let partHeaders = headers.merging(["x-cmux-part-number": String(number)]) { _, part in part }
-                let report: @Sendable (Int64) -> Void = { ConversationUploadProgress.send((Double(start) + Double($0)) / total) }
-                let http = http
-                let reply: ChiefCloudHTTP.Reply
-                if direct {
-                    let ask = try await Self.retrying {
-                        try await ChiefUpload.bounded("the signed URL for part \(number)", limit: http.uploadRequestLimit) {
-                            try await http.upload(url, method: "POST", headers: partHeaders, body: Data(), toWorker: true, hop: "part \(number)'s URL")
-                        }
-                    }
-                    let signed = try Self.answer(ask)
-                    guard Self.int(signed["part_number"]) == number,
-                          let target = (signed["url"] as? String).flatMap(URL.init(string:)) else {
-                        throw ConversationBackendError(code: -4, message: "attachment.bad_answer")
-                    }
-                    let signedHeaders = (signed["headers"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
-                    let signedMethod = signed["method"] as? String ?? "PUT"
-                    reply = try await Self.retrying {
-                        try await http.upload(target, method: signedMethod, headers: signedHeaders, body: Data(piece), toWorker: false,
-                                              hop: hop, progress: report)
-                    }
-                    guard (200..<300).contains(reply.status), let etag = reply.etag else {
-                        throw ConversationBackendError(code: -32000, message: String(localized: "The attachment couldn't upload. Try again."))
-                    }
-                    parts.append(["part_number": number, "byte_count": piece.count, "etag": etag])
-                } else {
-                    reply = try await Self.retrying {
-                        try await http.upload(url, method: method, headers: partHeaders, body: Data(piece), toWorker: true,
-                                              hop: hop, progress: report)
-                    }
-                    let value = try Self.answer(reply)
-                    guard Self.int(value["part_number"]) == number, Self.int(value["byte_count"]) == piece.count else {
-                        throw ConversationBackendError(code: -4, message: "attachment.bad_answer")
-                    }
-                    var entry: [String: Any] = ["part_number": number, "byte_count": piece.count]
-                    if let etag = value["etag"] as? String { entry["etag"] = etag }
-                    parts.append(entry)
-                }
-            }
-            return parts
-        }
-
-        /// One PUT, tried up to ``ChiefUpload/attempts`` times while it fails in a way another try
-        /// may fix (a stall, a dropped connection, a 5xx). The last failure is thrown with its hop.
-        static func retrying(_ put: @Sendable () async throws -> ChiefCloudHTTP.Reply) async throws -> ChiefCloudHTTP.Reply {
-            var attempt = 1
-            while true {
-                do {
-                    let reply = try await put()
-                    if reply.status >= 500, attempt < ChiefUpload.attempts {
-                        attempt += 1
-                        continue
-                    }
-                    return reply
-                } catch let failure as ChiefUpload.Failure where attempt >= ChiefUpload.attempts {
-                    throw ConversationBackendError(code: -32000, message: failure.message)
-                } catch where ChiefUpload.isTransient(error) && attempt < ChiefUpload.attempts {
-                    attempt += 1
-                }
-            }
-        }
-
-        /// The `value` object of an attachment route's reply, or its refusal (or bound) as the person's error.
-        static func answer(_ reply: ChiefCloudHTTP.Reply) throws -> [String: Any] {
-            do {
-                return try ChiefCloudHTTP.value(reply) as? [String: Any] ?? [:]
-            } catch let error as ChiefCloudError {
-                throw ConversationBackendError(code: -32000, message: error.description)
-            }
         }
 
         init(http: ChiefCloudHTTP, conversationID: String, identity: ChiefIdentity, preferences: ChiefPreferences,
@@ -376,11 +254,70 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
             }
         }
 
+        /// A wire message, its photos' bytes downloaded first: the Cloud stores a photo by
+        /// hash and serves it only through a signed URL, never inline in the message.
+        func decode(_ object: [String: Any]) async -> ConversationMessage? {
+            await hydrate([object])
+            return wire.message(object, peerReadSeq: peerReadSeq, bytes: photoBytes.bytes)
+        }
+
+        /// Downloads the bytes of every photo part in `objects` not held yet, at once.
+        /// A photo that fails stays without bytes (the row shows its placeholder) and is
+        /// asked again only after ``ChiefPhotoBytes/retryAfter``.
+        func hydrate(_ objects: [[String: Any]]) async {
+            var wanted: [ChiefPhotoBytes.Want] = []
+            for object in objects where object["retracted_at"] == nil || object["retracted_at"] is NSNull {
+                guard let messageID = object["id"] as? String else { continue }
+                for (index, part) in (object["parts"] as? [[String: Any]] ?? []).enumerated() {
+                    guard part["type"] as? String == "attachment", let hash = part["hash"] as? String,
+                          (part["mime_type"] as? String ?? "").hasPrefix("image/"),
+                          (Self.int(part["byte_count"]) ?? 0) <= ChiefPhotoBytes.maxBytes,
+                          photoBytes.wants(hash, now: Date()), !wanted.contains(where: { $0.hash == hash }) else { continue }
+                    wanted.append(.init(hash: hash, messageID: messageID, partIndex: index))
+                }
+            }
+            guard !wanted.isEmpty else { return }
+            let http = http
+            let conversation = conversationID
+            let fetched = await withTaskGroup(of: (String, Data?).self) { group in
+                for want in wanted {
+                    group.addTask { (want.hash, await Self.download(want, conversation: conversation, http: http)) }
+                }
+                var results: [(String, Data?)] = []
+                for await result in group { results.append(result) }
+                return results
+            }
+            let now = Date()
+            for (hash, data) in fetched {
+                if let data { photoBytes.keep(data, hash: hash) } else { photoBytes.failed(hash, at: now) }
+            }
+        }
+
+        /// One photo's bytes: `POST /v1/home/attachments/url` signs a short-lived GET on the
+        /// Worker, which needs no bearer (the signature names this caller).
+        static func download(_ want: ChiefPhotoBytes.Want, conversation: String, http: ChiefCloudHTTP) async -> Data? {
+            let body: [String: Any] = [
+                "conversation": conversation, "hash": want.hash, "message_id": want.messageID, "part_index": want.partIndex,
+            ]
+            guard let request = try? ChiefCloudHTTP.json(body),
+                  let reply = try? await http.send("POST", "/v1/home/attachments/url", body: request),
+                  let value = (try? ChiefCloudHTTP.value(reply)) as? [String: Any],
+                  let url = (value["url"] as? String).flatMap({ URL(string: $0, relativeTo: http.base)?.absoluteURL }) else { return nil }
+            var get = URLRequest(url: url)
+            get.timeoutInterval = 30
+            // Same Worker: the same data space (a presigned bucket URL would get nothing).
+            if url.host == http.base.host { try? http.buildSpace.apply(to: &get) }
+            guard let (data, response) = try? await http.session.data(for: get),
+                  let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
+                  !data.isEmpty else { return nil }
+            return data
+        }
+
         /// An op that makes or changes a message, and that message.
         func messageOp(_ kind: String, _ fields: sending [String: Any], key: String = UUID().uuidString) async throws -> ConversationMessage {
             let value = try await op(kind, fields, key: key)
             let object = (value["change"] as? [String: Any])?["message"] as? [String: Any] ?? value["message"] as? [String: Any]
-            guard let object, let message = wire.message(object, peerReadSeq: peerReadSeq) else {
+            guard let object, let message = await decode(object) else {
                 throw ConversationBackendError(code: -4, message: "\(kind) returned no message")
             }
             remember(message)
@@ -391,7 +328,6 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
             // A photo the message names that this connection did not upload: never sent without it.
             var parts: [[String: Any]] = try draft.attachmentIDs.map { id in
                 guard let part = uploadedParts[id] else {
-                    // retry-prompt-ok: a send the person made; the composer keeps it for them to send again
                     throw ConversationBackendError(code: -4, message: String(localized: "The photo didn't finish uploading. Try again."))
                 }
                 return part
@@ -474,7 +410,8 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
                     ? (rows?["rows"] as? [[String: Any]] ?? []).compactMap { $0["row"] as? [String: Any] } : []
             }
             objects.sort { (Self.int($0["seq"]) ?? 0) < (Self.int($1["seq"]) ?? 0) }
-            let messages = objects.compactMap { wire.message($0, peerReadSeq: peerReadSeq) }
+            await hydrate(objects)
+            let messages = objects.compactMap { wire.message($0, peerReadSeq: peerReadSeq, bytes: photoBytes.bytes) }
             messages.forEach(remember)
             return ConversationHistoryPage(messages: messages, hasMore: hasMore ?? ((messages.first?.seq ?? 1) > 1))
         }
@@ -805,7 +742,7 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
             if let named = object["stream"] as? String, named != stream { return }
             guard !awaitingSnapshot, let seq = Self.int(object["seq"]), let last = streamSeq, seq > last else { return }
             subscribeOutstanding = false
-            guard seq == last + 1, apply(object) else {
+            guard seq == last + 1, await apply(object) else {
                 try await requestSnapshot(on: task)
                 return
             }
@@ -814,7 +751,7 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
 
         /// One committed op as store events (the Mac daemon's `conversation_change`);
         /// false when the frame carries nothing to map (the caller resyncs).
-        private func apply(_ object: [String: Any]) -> Bool {
+        private func apply(_ object: [String: Any]) async -> Bool {
             guard let op = object["op"] as? String, !op.hasPrefix("conversation.import"),
                   let effects = object["effects"] as? [String: Any], let head = effects["state"] as? [String: Any] else { return false }
             absorb(head, peer: false)
@@ -824,8 +761,9 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
                 .filter { $0["table"] as? String == "msg" && $0["op"] as? String == "upsert" }
                 .compactMap { $0["row"] as? [String: Any] }
             if !rows.isEmpty {
+                await hydrate(rows)
                 for row in rows {
-                    if let message = wire.message(row, peerReadSeq: peerReadSeq) { yieldMessage(message) }
+                    if let message = wire.message(row, peerReadSeq: peerReadSeq, bytes: photoBytes.bytes) { yieldMessage(message) }
                 }
             } else if op == "read_cursor.set" {
                 guard let who = Self.participant(object["actor"]) else { return false }
@@ -917,5 +855,50 @@ public final class ChiefCloudBackend: ConversationBackend, ConversationFileBacke
             eventSeq += 1
             continuation?.yield(.message(message, eventSeq: eventSeq))
         }
+    }
+}
+
+/// The Cloud Chief's photo bytes by hash, bounded: the newest kept first, so a long
+/// scroll back never holds every photo of the conversation. Failures wait before a retry.
+struct ChiefPhotoBytes {
+    struct Want: Sendable {
+        var hash: String
+        var messageID: String
+        var partIndex: Int
+    }
+
+    /// The largest photo downloaded for a row (the service caps uploads below this).
+    static let maxBytes = 25 * 1024 * 1024
+    static let budget = 64 * 1024 * 1024
+    static let retryAfter: TimeInterval = 60
+
+    private(set) var bytes: [String: Data] = [:]
+    private var order: [String] = []
+    private var total = 0
+    private var failedAt: [String: Date] = [:]
+
+    func wants(_ hash: String, now: Date) -> Bool {
+        guard bytes[hash] == nil else { return false }
+        guard let failed = failedAt[hash] else { return true }
+        return now.timeIntervalSince(failed) >= Self.retryAfter
+    }
+
+    mutating func keep(_ data: Data, hash: String) {
+        failedAt[hash] = nil
+        if let old = bytes[hash] {
+            total -= old.count
+            order.removeAll { $0 == hash }
+        }
+        bytes[hash] = data
+        order.append(hash)
+        total += data.count
+        while total > Self.budget, order.count > 1 {
+            let oldest = order.removeFirst()
+            total -= bytes.removeValue(forKey: oldest)?.count ?? 0
+        }
+    }
+
+    mutating func failed(_ hash: String, at date: Date) {
+        failedAt[hash] = date
     }
 }
