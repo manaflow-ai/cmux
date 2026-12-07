@@ -403,12 +403,15 @@ final class SidebarFooterBand {
             }
             let glass = GlassMenu(menu: menu)
             let control = anchor as? SidebarItemRowView
+            let bottomControl = anchor as? SidebarBottomControl
             glass.onClose = {
                 control?.showsMenu = false
                 control?.pressTracker = nil
+                bottomControl?.showsMenu = false
             }
             guard glass.show(from: anchor, preferred: .above) else { return }
             control?.showsMenu = true
+            bottomControl?.showsMenu = true
             // Opened by a press still held: the drag and the release pick a row, as on an NSMenu.
             if let control, control.holdsPress { control.pressTracker = { [weak glass] in glass?.trackPress($0) } }
             self?.openProfileMenu = glass
