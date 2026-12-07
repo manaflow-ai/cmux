@@ -59,6 +59,11 @@ use crate::workspace_registry::relaunch_store::{
 
 /// The longest wait for the new shell's prompt.
 const PROMPT_WAIT: Duration = Duration::from_secs(10);
+/// How long a respawned shell that is not at its own prompt yet is watched
+/// for one ([`Prefill::type_on_prompt`]).
+pub(in crate::mux) const PROMPT_RETRY_WAIT: Duration = Duration::from_secs(120);
+/// The longest wait between two looks at a shell not at its prompt yet.
+const PROMPT_RETRY_BEAT: Duration = Duration::from_secs(2);
 /// How long before its terminal was lost an agent may have gone idle (or
 /// blocked, or done) and still resume by itself: a turn that ended seconds
 /// before a crash is mid-loop (background tasks wake it), one that ended
@@ -148,12 +153,39 @@ impl Prefill {
     /// Wait for the new shell's prompt, then write the text there when the
     /// prompt is the shell's own and empty; else write nothing. `Err` names
     /// why nothing was written (the session ledger records it).
+    ///
+    /// A prompt that is not ready yet (the shell does not hold the
+    /// foreground, or shell integration has not marked its prompt) is
+    /// checked again at each burst of output, and at least every
+    /// [`PROMPT_RETRY_BEAT`], for up to [`PROMPT_RETRY_WAIT`]: when a
+    /// whole session's shells start at once the machine is slow, and a
+    /// shell's startup files can take longer than [`PROMPT_WAIT`]
+    /// (2026-12-07: 432 shells started in one second, and three agents
+    /// that were at work got `shell_not_foreground` or `no_marked_prompt`
+    /// and were never tried again). Text the person typed on the prompt
+    /// ends the wait at once.
     pub(in crate::mux) fn type_on_prompt(
         &self,
         surface: &Surface,
         before_write: impl FnOnce(),
     ) -> Result<(), &'static str> {
-        let deadline = Instant::now() + PROMPT_WAIT;
+        let mut before_write = Some(before_write);
+        type_when_ready(Instant::now() + PROMPT_RETRY_WAIT, |wait| {
+            self.type_once(surface, wait, || {
+                if let Some(before_write) = before_write.take() {
+                    before_write();
+                }
+            })
+        })
+    }
+
+    fn type_once(
+        &self,
+        surface: &Surface,
+        wait: Duration,
+        before_write: impl FnOnce(),
+    ) -> Result<(), &'static str> {
+        let deadline = Instant::now() + wait;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         let mut output = false;
         loop {
@@ -180,7 +212,7 @@ impl Prefill {
         // What the person typed while the shell started is echoed only after
         // the prompt is drawn: the prompt settles (one quiet interval) before
         // it is checked for input.
-        let settle = Instant::now() + PROMPT_WAIT;
+        let settle = Instant::now() + wait;
         while let Ok(Some(revision)) = surface
             .wait_for_terminal_stream_change(seen, Some((Instant::now() + QUIET).min(settle)))
         {
@@ -234,6 +266,32 @@ impl Prefill {
         (shell_foreground && at_empty_prompt)
             .then(|| if self.run { format!("{erase}{}\r", self.text) } else { self.text.clone() })
     }
+}
+
+/// Try `attempt` (given how long to wait for a prompt) until it types, or
+/// fails for a reason that does not pass ([`prompt_not_ready_yet`]), or
+/// `give_up` passes. The first try waits [`PROMPT_WAIT`]; each later one
+/// [`PROMPT_RETRY_BEAT`], ended sooner by output.
+pub(in crate::mux) fn type_when_ready(
+    give_up: Instant,
+    mut attempt: impl FnMut(Duration) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut wait = PROMPT_WAIT;
+    loop {
+        match attempt(wait) {
+            Err(why) if prompt_not_ready_yet(why) && Instant::now() < give_up => {
+                wait = PROMPT_RETRY_BEAT.min(give_up.saturating_duration_since(Instant::now()));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Whether nothing was typed only because the new shell was not at its own
+/// prompt yet: a later look may find it there. Text the person typed, a
+/// terminal that ended or a write that failed are final.
+pub(in crate::mux) fn prompt_not_ready_yet(why: &str) -> bool {
+    matches!(why, "shell_not_foreground" | "no_marked_prompt")
 }
 
 /// Why [`Prefill::input`] wrote nothing on `term`.

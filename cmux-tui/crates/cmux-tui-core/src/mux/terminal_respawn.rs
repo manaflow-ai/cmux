@@ -477,7 +477,8 @@ impl Mux {
             return None;
         }
         // Lazy start: a plain shell nobody shows waits for its first need.
-        if self.lazy_restore_parks(registry, state, terminal_id, slot) {
+        let lost_at_ms = end.exit().exited_at_ms;
+        if self.lazy_restore_parks(registry, state, (terminal_id, &public_id), slot, lost_at_ms) {
             return Some(RespawnDecision::Park(public_id));
         }
         let admitted = self
