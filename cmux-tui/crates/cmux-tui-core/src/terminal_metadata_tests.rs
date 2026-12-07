@@ -623,3 +623,53 @@ fn cmux_next_terminal_notification_osc9_progress_text_is_still_retained() {
     assert_eq!(metadata.osc_progress(), "4;1;50");
     assert!(notes(&mut metadata).is_empty());
 }
+
+/// A holder prologue's OSC 7578 hands the adopting daemon the shell's state, which the screen
+/// replay cannot carry (2026-12-06: no adopted shell was at a prompt, so none could be parked).
+#[test]
+fn a_prologue_hands_on_the_prompt_and_only_before_the_shells_own_marks() {
+    let state = crate::terminal_activity::ShellActivitySnapshot {
+        prompt_since_ms: Some(1_000),
+        ..Default::default()
+    };
+    let osc = state.osc().expect("a prompt is state to hand on");
+    assert_eq!(osc, b"\x1b]7578;p=1000\x1b\\");
+
+    let mut adopted = TerminalMetadata::default();
+    adopted.observe_output(b"$ screen replay\r\n");
+    adopted.observe_output(&osc);
+    assert_eq!(adopted.activity.prompt_since(), Some(1_000));
+    assert_eq!(adopted.activity.snapshot(), state);
+
+    // A command that runs hands on its start, and the adopting daemon sees it run.
+    let busy = crate::terminal_activity::ShellActivitySnapshot {
+        busy_since_ms: Some(2_000),
+        interactive: true,
+        ..Default::default()
+    };
+    let mut adopted = TerminalMetadata::default();
+    adopted.observe_output(&busy.osc().unwrap());
+    assert_eq!(adopted.activity.snapshot(), busy);
+
+    // Once the shell's own marks are in the stream, a later one changes nothing.
+    let mut live = TerminalMetadata::default();
+    live.observe_output(b"\x1b]133;C\x07");
+    let running = live.activity.snapshot();
+    live.observe_output(&osc);
+    assert_eq!(live.activity.snapshot(), running, "a program cannot fake a prompt mid-command");
+    // Nor does a second handoff.
+    adopted.observe_output(&osc);
+    assert_eq!(adopted.activity.snapshot(), busy);
+}
+
+#[test]
+fn a_shell_state_osc_takes_only_what_osc_writes() {
+    use crate::terminal_activity::ShellActivitySnapshot as State;
+    let now = 10_000;
+    assert_eq!(State::parse_osc(b"p=20000", now).unwrap().prompt_since_ms, Some(now));
+    assert_eq!(State::parse_osc(b"b=5;i;l", now).unwrap().busy_since_ms, Some(5));
+    for bad in [&b""[..], b"p=1;b=2", b"p=1;i", b"x=1", b"p=", b"p=-1", b"p=1;b"] {
+        assert_eq!(State::parse_osc(bad, now), None, "{}", String::from_utf8_lossy(bad));
+    }
+    assert_eq!(State::default().osc(), None);
+}

@@ -201,22 +201,27 @@ impl Surface {
 /// (`HolderSink::confirm_parsed`), so what it reads there matches the
 /// replay byte for byte.
 fn holder_prologue(pty: &PtySurface, max_bytes: usize, at_point: &mut dyn FnMut()) -> Vec<u8> {
-    let (replay, progress) = {
+    let (replay, progress, shell_state) = {
         let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         at_point();
-        // The reader updates the progress under the terminal lock too.
-        let progress = pty
-            .terminal_metadata
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .osc_progress()
-            .to_owned();
-        (term.vt_replay_bounded(max_bytes), progress)
+        // The reader updates the progress and the shell state under the terminal lock too.
+        let metadata =
+            pty.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let progress = metadata.osc_progress().to_owned();
+        let shell_state = metadata.activity.snapshot().osc();
+        drop(metadata);
+        (term.vt_replay_bounded(max_bytes), progress, shell_state)
     };
     let Ok(replay) = replay else { return Vec::new() };
     let mut bytes = replay.bytes;
     if !progress.is_empty() {
         bytes.extend_from_slice(format!("\x1b]9;{progress}\x1b\\").as_bytes());
+    }
+    // The prompt or command the shell is at: the replay carries no OSC 133 marks, and a daemon
+    // that adopts the shell after an update must see it at its prompt to park it when PTYs run
+    // low ([`crate::terminal_activity::ShellActivitySnapshot::osc`]).
+    if let Some(shell_state) = shell_state {
+        bytes.extend_from_slice(&shell_state);
     }
     // Last, right before the live stream that completes it: an escape
     // sequence or UTF-8 character the holder's crash cut in two.

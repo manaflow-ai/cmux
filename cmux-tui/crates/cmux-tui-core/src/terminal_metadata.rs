@@ -664,6 +664,10 @@ pub(crate) struct TerminalMetadata {
     /// OSC 7577 report bodies (after `7577;`) since the last take, raw: only
     /// the daemon, which holds the pane's token, can check them.
     program_resume: crate::program_resume::PendingReports,
+    /// The stream already showed the shell's state (an OSC 133 mark, or a holder prologue's
+    /// OSC 7578): a later OSC 7578 is ignored, so only the prologue at a stream's start, before
+    /// the shell's own marks, sets it.
+    shell_state_shown: bool,
 }
 
 impl TerminalMetadata {
@@ -706,6 +710,7 @@ impl TerminalMetadata {
             shell_marks: &mut self.shell_marks,
             activity: &mut self.activity,
             program_resume: &mut self.program_resume,
+            shell_state_shown: &mut self.shell_state_shown,
         };
         (&mut self.osc, sink)
     }
@@ -719,6 +724,7 @@ struct OscBodySink<'m> {
     shell_marks: &'m mut Vec<crate::shell_history::ShellMark>,
     activity: &'m mut crate::terminal_activity::ShellActivity,
     program_resume: &'m mut crate::program_resume::PendingReports,
+    shell_state_shown: &'m mut bool,
 }
 
 impl OscBodySink<'_> {
@@ -753,8 +759,20 @@ impl OscBodySink<'_> {
                 self.program_resume.push(data);
                 None
             }
+            crate::terminal_activity::SHELL_STATE_OSC => {
+                let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
+                if !*self.shell_state_shown
+                    && let Some(state) =
+                        crate::terminal_activity::ShellActivitySnapshot::parse_osc(data, now_ms)
+                {
+                    *self.shell_state_shown = true;
+                    activity.restore(state);
+                }
+                None
+            }
             b"133" => {
                 if let Some(mark) = crate::shell_history::ShellMark::parse(data) {
+                    *self.shell_state_shown = true;
                     match mark {
                         crate::shell_history::ShellMark::PromptStart => {
                             self.program_resume.prompt_after_command |=

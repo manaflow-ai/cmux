@@ -114,7 +114,61 @@ pub struct ShellActivitySnapshot {
     pub(crate) prompt_since_ms: Option<u64>,
 }
 
+/// The OSC number of a holder prologue's shell state ([`ShellActivitySnapshot::osc`]).
+pub(crate) const SHELL_STATE_OSC: &[u8] = b"7578";
+
 impl ShellActivitySnapshot {
+    /// The shell state as a cmux-private OSC (`ESC ] 7578 ; p=MS ; b=MS ; i ; l ST`), for the
+    /// end of a holder prologue: the screen replay carries no OSC 133 marks, so without it a
+    /// daemon that adopts the holder's shells after an update or restart saw no prompt in any
+    /// shell that printed 64 KiB since its last prompt (the holder's snapshot is past the mark),
+    /// and the PTY reclaim could park none of them (`NoPrompt`): on 2026-12-06 a holder kept
+    /// 434 shells of untouched tabs and the machine's 511 PTYs ran out. `None` when there is
+    /// no state to hand on. Terminals ignore an OSC they do not know.
+    pub(crate) fn osc(&self) -> Option<Vec<u8>> {
+        if self.busy_since_ms.is_none() && self.prompt_since_ms.is_none() {
+            return None;
+        }
+        let mut body = String::from("\x1b]7578");
+        if let Some(prompt) = self.prompt_since_ms {
+            body.push_str(&format!(";p={prompt}"));
+        }
+        if let Some(busy) = self.busy_since_ms {
+            body.push_str(&format!(";b={busy}"));
+            if self.interactive {
+                body.push_str(";i");
+            }
+            if self.line_modes_armed {
+                body.push_str(";l");
+            }
+        }
+        body.push_str("\x1b\\");
+        Some(body.into_bytes())
+    }
+
+    /// Reads [`Self::osc`]'s data (after `7578;`); times later than `now_ms` become `now_ms`.
+    /// `None` for anything else, a prompt and a command together included.
+    pub(crate) fn parse_osc(data: &[u8], now_ms: u64) -> Option<Self> {
+        let mut state = Self::default();
+        for field in std::str::from_utf8(data).ok()?.split(';') {
+            match field.split_once('=') {
+                Some(("p", ms)) => {
+                    state.prompt_since_ms = Some(ms.parse::<u64>().ok()?.min(now_ms))
+                }
+                Some(("b", ms)) => state.busy_since_ms = Some(ms.parse::<u64>().ok()?.min(now_ms)),
+                None if field == "i" => state.interactive = true,
+                None if field == "l" => state.line_modes_armed = true,
+                _ => return None,
+            }
+        }
+        let valid = match (state.busy_since_ms, state.prompt_since_ms) {
+            (Some(_), None) => true,
+            (None, Some(_)) => !state.interactive && !state.line_modes_armed,
+            _ => false,
+        };
+        valid.then_some(state)
+    }
+
     /// The OSC 133 phase this state shows: `Some(true)` at a prompt,
     /// `Some(false)` while a command runs, `None` when no mark was seen.
     pub(crate) fn at_prompt(&self) -> Option<bool> {
