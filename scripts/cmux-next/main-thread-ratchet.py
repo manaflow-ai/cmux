@@ -203,7 +203,9 @@ def check(repo: Path, rev: str, base_rev: str | None, out=sys.stdout) -> int:
 def update(repo: Path, rev: str) -> int:
     found = hits(repo, rev)
     old = read_ratchet(repo, None) or []
-    (repo / RATCHET_PATH).write_text(render(found))
+    target = repo / RATCHET_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(render(found))
     had = collections.Counter(row.rule for row in old)
     has = collections.Counter(row.rule for row in found)
     grew = [rule for rule in RULES if has[rule] > had[rule]] if old else []
