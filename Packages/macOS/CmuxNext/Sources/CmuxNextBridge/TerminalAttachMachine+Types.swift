@@ -10,7 +10,7 @@ extension TerminalAttachMachine {
         public var attempt: Int
         /// Consecutive attaches that have not reached `live`, this one included.
         public var failures: Int
-        public var size: CellSize
+        public var size: CellSize?
         public var link: Link?
         /// Failed re-attaches before this attempt when it is a re-attach of
         /// a disconnected view; nil for the first attach and overflow.
@@ -19,7 +19,7 @@ extension TerminalAttachMachine {
         /// may cut it short.
         public var waitsBackoff = false
 
-        public init(attempt: Int, failures: Int, size: CellSize, link: Link?, reconnects: Int? = nil) {
+        public init(attempt: Int, failures: Int, size: CellSize?, link: Link?, reconnects: Int? = nil) {
             self.attempt = attempt
             self.failures = failures
             self.size = size
@@ -90,10 +90,10 @@ extension TerminalAttachMachine {
         /// An open is never abandoned mid-handshake: when the machine moved
         /// on, the link it returns is detached at once, with its lease, so
         /// the daemon frees the view attachment explicitly.
-        case open(attempt: Int, size: CellSize)
+        case open(attempt: Int, size: CellSize?)
         /// Like `open`, after the capped backoff for `failedReconnects`
         /// failed re-attaches in a row.
-        case openAfterBackoff(attempt: Int, size: CellSize, failedReconnects: Int)
+        case openAfterBackoff(attempt: Int, size: CellSize?, failedReconnects: Int)
         case send(Link, Data)
         /// Report `size` on `link`, then claim canonical geometry.
         case claim(Link, CellSize)

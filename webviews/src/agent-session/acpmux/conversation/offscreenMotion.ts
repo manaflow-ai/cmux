@@ -1,8 +1,8 @@
 // A CSS animation or transition that starts outside the view is drawn at its end
 // (cmuxterm-hq docs/design/transcript-animation-rules.md, rule 1: "inside the view only").
 //
-// Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some bullshit ABOVE folds...? and plays an
-// animation!? so there's some bullshit animation where i dont expect it to be, which is horrendous."
+// Leo, 2026-11-22: "your chat folds or whatever, i scroll down, some nonsense ABOVE folds...? and plays an
+// animation!? so there's some nonsense animation where i dont expect it to be, which is horrendous."
 //
 // The transcript's CSS motions (a row's entrance, the streamed words' fade, the Thinking line's roll, the
 // Worked for clock's roll) start from a class or a mount, whatever the view: the overscan holds up to

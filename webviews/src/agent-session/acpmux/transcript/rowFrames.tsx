@@ -113,6 +113,9 @@ type RowFramesView = {
   /// (conversation/offscreenRows.ts). `viewHeight` 0 skips none.
   viewTop: number;
   viewHeight: number;
+  /// The view's height for an arrival out of view (`entersUnseen`), where that is not `viewHeight`: a
+  /// list that skips no row's contents still draws an arrival under a scrolled-up view in place.
+  enterViewHeight?: number;
   /// Rows that end above this offset (the geometry's) are shelved (conversation/shelvedRows.ts);
   /// -Infinity shelves none.
   shelfAbove: number;
@@ -122,6 +125,7 @@ type RowFramesView = {
   rowWidth: number;
   expanded: Folds;
   observer: ResizeObserver | undefined;
+  measureRef?: (node: HTMLElement | null) => void;
   queueDrawn: QueueDrawn;
   sentPromptIds: ReadonlySet<string>;
   /// Rows may enter (`RowFrameSources.entering`): not while a session switch loads.
@@ -206,6 +210,7 @@ export function drawRowFrames(
     view.registry,
     view.rowWidth,
     view.observer,
+    view.measureRef,
     view.queueDrawn,
     view.onEntered,
     view.onLoadFaded,
@@ -290,6 +295,7 @@ export function drawRowFrames(
           rowWidth={view.rowWidth}
           expanded={isExpanded}
           observer={view.observer}
+          measureRef={view.measureRef}
           queueDrawn={view.queueDrawn}
           sendThinking={inputs.sendThinking}
           enter={inputs.enter}
@@ -319,7 +325,13 @@ export function drawRowFrames(
           placedHeight={geometry.heightAt(absoluteIndex)}
           // An arrival out of view draws in place (read on the first mount only, like `offscreen`).
           enterUnseen={
-            inputs.enter && entersUnseen(inputs.top, geometry.heightAt(absoluteIndex), view.viewTop, view.viewHeight)
+            inputs.enter &&
+            entersUnseen(
+              inputs.top,
+              geometry.heightAt(absoluteIndex),
+              view.viewTop,
+              view.enterViewHeight ?? view.viewHeight,
+            )
           }
         >
           <RowContent

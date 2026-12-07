@@ -1,0 +1,387 @@
+{
+  "about": [
+    "The four Cloud account routes' answers, replayed by cmux-cloud-api tests/account.rs (through owner.account) and",
+    "CmuxNextCloudUITests/CloudAccountRouteFixtureTests.swift (through CloudAccountAPI and CloudIncludedInference).",
+    "source server_code: the control plane's handlers in cloud-ts/server/control/src/features/model-route.ts",
+    "(GET /v1/model-route/inference, PUT /v1/model-route/retention, GET /v1/account/usage,",
+    "POST /v1/model-route/credits/checkout) over the router answers of cloud-ts/test/model-route-tiers.test.ts's fake",
+    "(a Pro account, zero data retention, nothing agreed; PRICING_VERSION 2026-12-05.11), no machine plan bars.",
+    "source recorded: the shared dev Worker cmux-api-development's answer to a request with no live session,",
+    "recorded 2026-12-06 with the old Swift request shape (curl) and through the daemon's owner.account: the same bytes.",
+    "No signed-in dev account was available to an agent, so no 2xx was recorded live."
+  ],
+  "answers": [
+    {
+      "name": "inference",
+      "source": "server_code",
+      "method": "GET",
+      "path": "v1/model-route/inference",
+      "request": null,
+      "status": 200,
+      "body": {
+        "state": "included",
+        "tier": "zdr",
+        "default": {
+          "agent": "claude",
+          "model": "particle-ai/particle-1",
+          "tier": "retained",
+          "consent_needed": true
+        },
+        "offer": [
+          {
+            "id": "included:particle-ai/particle-1",
+            "agent": "claude",
+            "model": "particle-ai/particle-1",
+            "name": "Particle-1",
+            "provider": "Particle",
+            "tier": "retained",
+            "rank": 0,
+            "preselect": "no_login"
+          }
+        ],
+        "included": {
+          "state": "included",
+          "plan": "next_pro",
+          "plan_label": "Pro",
+          "models": [
+            {
+              "id": "particle-ai/particle-1",
+              "name": "Particle-1"
+            }
+          ],
+          "monthly_usd": 13.64,
+          "daily_usd": 2.73,
+          "used_usd": 1,
+          "used_today_usd": 0.5,
+          "monthly_credits": 1500,
+          "daily_credits": 300,
+          "used_credits": 110,
+          "used_today_credits": 55,
+          "resets_at": 1798761600000
+        },
+        "retention": {
+          "available": true,
+          "providers": [
+            "Particle"
+          ],
+          "models": [
+            {
+              "id": "particle-ai/particle-1",
+              "name": "Particle-1"
+            }
+          ],
+          "consented_at": null,
+          "team_required": false,
+          "team_enabled": false,
+          "can_manage_team": false,
+          "active": false,
+          "quota": [
+            {
+              "kind": "five_hours",
+              "used_usd": 0,
+              "limit_usd": 12.5,
+              "resets_at": null
+            },
+            {
+              "kind": "week",
+              "used_usd": 0,
+              "limit_usd": 37.5,
+              "resets_at": null
+            },
+            {
+              "kind": "month",
+              "used_usd": 0,
+              "limit_usd": 100,
+              "resets_at": 1798761600000
+            }
+          ],
+          "zdr_quota": [
+            {
+              "kind": "five_hours",
+              "used_usd": 0.2,
+              "limit_usd": 2.5,
+              "resets_at": null
+            },
+            {
+              "kind": "week",
+              "used_usd": 0.2,
+              "limit_usd": 7.5,
+              "resets_at": null
+            },
+            {
+              "kind": "month",
+              "used_usd": 1,
+              "limit_usd": 20,
+              "resets_at": 1798761600000
+            }
+          ],
+          "retained_multiplier": 5,
+          "estimated_prompts": {
+            "zdr": 200,
+            "retained": 1000
+          },
+          "overage": {
+            "available": true,
+            "cap_usd": 25,
+            "default_cap_usd": 25,
+            "max_cap_usd": 250,
+            "used_usd": 0,
+            "resets_at": 1798761600000
+          }
+        }
+      }
+    },
+    {
+      "name": "retention",
+      "source": "server_code",
+      "method": "PUT",
+      "path": "v1/model-route/retention",
+      "request": {
+        "consent": false
+      },
+      "status": 200,
+      "body": {
+        "available": true,
+        "providers": [
+          "Particle"
+        ],
+        "models": [
+          {
+            "id": "particle-ai/particle-1",
+            "name": "Particle-1"
+          }
+        ],
+        "consented_at": null,
+        "team_required": false,
+        "team_enabled": false,
+        "can_manage_team": false,
+        "active": false,
+        "quota": [
+          {
+            "kind": "five_hours",
+            "used_usd": 0,
+            "limit_usd": 12.5,
+            "resets_at": null
+          },
+          {
+            "kind": "week",
+            "used_usd": 0,
+            "limit_usd": 37.5,
+            "resets_at": null
+          },
+          {
+            "kind": "month",
+            "used_usd": 0,
+            "limit_usd": 100,
+            "resets_at": 1798761600000
+          }
+        ],
+        "zdr_quota": [
+          {
+            "kind": "five_hours",
+            "used_usd": 0.2,
+            "limit_usd": 2.5,
+            "resets_at": null
+          },
+          {
+            "kind": "week",
+            "used_usd": 0.2,
+            "limit_usd": 7.5,
+            "resets_at": null
+          },
+          {
+            "kind": "month",
+            "used_usd": 1,
+            "limit_usd": 20,
+            "resets_at": 1798761600000
+          }
+        ],
+        "retained_multiplier": 5,
+        "estimated_prompts": {
+          "zdr": 200,
+          "retained": 1000
+        },
+        "overage": {
+          "available": true,
+          "cap_usd": 25,
+          "default_cap_usd": 25,
+          "max_cap_usd": 250,
+          "used_usd": 0,
+          "resets_at": 1798761600000
+        }
+      }
+    },
+    {
+      "name": "usage",
+      "source": "server_code",
+      "method": "GET",
+      "path": "v1/account/usage",
+      "request": null,
+      "status": 200,
+      "body": {
+        "version": "2026-12-05.11",
+        "plan": {
+          "id": "next_pro",
+          "label": "Pro",
+          "price_usd": 50,
+          "upgrade_to": "next_max"
+        },
+        "bars": [
+          {
+            "kind": "inference_zdr",
+            "scope": "person",
+            "unit": "usd",
+            "used": 0.2,
+            "limit": 2.5,
+            "window_hours": 5,
+            "resets_at": null
+          },
+          {
+            "kind": "inference_zdr",
+            "scope": "person",
+            "unit": "usd",
+            "used": 0.2,
+            "limit": 7.5,
+            "window_hours": 168,
+            "resets_at": null
+          },
+          {
+            "kind": "inference_zdr",
+            "scope": "person",
+            "unit": "usd",
+            "used": 1,
+            "limit": 20,
+            "resets_at": 1798761600000
+          },
+          {
+            "kind": "inference_retained",
+            "scope": "person",
+            "unit": "usd",
+            "used": 0,
+            "limit": 12.5,
+            "window_hours": 5,
+            "resets_at": null
+          },
+          {
+            "kind": "inference_retained",
+            "scope": "person",
+            "unit": "usd",
+            "used": 0,
+            "limit": 37.5,
+            "window_hours": 168,
+            "resets_at": null
+          },
+          {
+            "kind": "inference_retained",
+            "scope": "person",
+            "unit": "usd",
+            "used": 0,
+            "limit": 100,
+            "resets_at": 1798761600000
+          }
+        ],
+        "credits": {
+          "balance": 0,
+          "can_buy": true,
+          "expires_at": null
+        },
+        "retained": {
+          "available": true,
+          "providers": [
+            "Particle"
+          ],
+          "agreed_at": null,
+          "team_required": false,
+          "team_enabled": false,
+          "can_manage_team": false,
+          "active": false
+        },
+        "retained_multiplier": 5,
+        "estimated_prompts": {
+          "zdr": 200,
+          "retained": 1000
+        },
+        "auto_top_up": {
+          "available": false,
+          "enabled": false,
+          "cap_usd": 25,
+          "default_cap_usd": 25,
+          "max_cap_usd": 250,
+          "used_usd": 0
+        },
+        "packs": [
+          {
+            "id": "pack_10",
+            "price_usd": 10,
+            "credits": 1000,
+            "grants": 1050,
+            "inference_credits": 1050
+          },
+          {
+            "id": "pack_25",
+            "price_usd": 25,
+            "credits": 2500,
+            "grants": 2625,
+            "inference_credits": 2625
+          },
+          {
+            "id": "pack_100",
+            "price_usd": 100,
+            "credits": 10000,
+            "grants": 10500,
+            "inference_credits": 10500
+          }
+        ],
+        "can_buy": true,
+        "can_grant": true
+      }
+    },
+    {
+      "name": "checkout",
+      "source": "server_code",
+      "method": "POST",
+      "path": "v1/model-route/credits/checkout",
+      "request": {
+        "kind": "inference",
+        "pack": "pack_10",
+        "success_url": "https://cmux.com/billing",
+        "cancel_url": "https://cmux.com/billing"
+      },
+      "status": 200,
+      "body": {
+        "id": "cs_test_1",
+        "url": "https://checkout.stripe.com/c/pay/cs_test_1"
+      }
+    },
+    {
+      "name": "checkout_not_sold_here",
+      "source": "server_code",
+      "method": "POST",
+      "path": "v1/model-route/credits/checkout",
+      "request": {
+        "kind": "inference",
+        "pack": "pack_10",
+        "success_url": "https://cmux.com/billing",
+        "cancel_url": "https://cmux.com/billing"
+      },
+      "status": 403,
+      "body": {
+        "error": "purchases are not available here",
+        "code": "credits.purchases_unavailable"
+      }
+    },
+    {
+      "name": "signed_out",
+      "source": "recorded",
+      "method": "GET",
+      "path": "v1/account/usage",
+      "request": null,
+      "status": 401,
+      "body": {
+        "error": "the sign-in is missing, expired or revoked; sign in again",
+        "code": "not_signed_in",
+        "platform_code": "auth.required"
+      }
+    }
+  ]
+}

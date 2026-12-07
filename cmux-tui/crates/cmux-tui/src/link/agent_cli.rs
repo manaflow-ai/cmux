@@ -827,6 +827,9 @@ fn fresh(
         });
     }
     let manifest = begun.get("manifest").unwrap_or(&Value::Null);
+    // A login for another agent than the chat runs stays here: the chat lands on the machine's own
+    // route instead of the target refusing the whole move (`credentials.family`).
+    let login = login.filter(|(login, _)| login_serves(login, manifest));
     // The begin took the staged prefix: the bundle holds only what follows it.
     let staged = staged.filter(|_| begun["staged"] == json!(true));
     let stage_id = staged.as_ref().map(|staged| staged.stage_id.as_str());
@@ -1166,6 +1169,18 @@ fn login_gate(args: &Args, login: &Login) -> Result<(), Failed> {
         return Err(refused_login(login::Refusal::Outdated));
     }
     Ok(())
+}
+
+/// Whether `login` serves the agent of the chat `manifest` moves (its `asHarness`, else its
+/// harness). A Codex chat moved with the person's Claude login was refused by the target, "this
+/// credential does not serve this chat's agent", and the chat stayed here. A harness whose family
+/// this cannot name keeps the login: the target decides, as before.
+fn login_serves(login: &Login, manifest: &Value) -> bool {
+    use acpmux::agent_credentials::{AgentCredential, Family};
+    let harness =
+        manifest["asHarness"].as_str().or_else(|| manifest["session"]["harness"].as_str());
+    let Some(family) = harness.and_then(Family::of_harness) else { return true };
+    AgentCredential::parse(&login.wire()).map_or(true, |credential| credential.family() == family)
 }
 
 fn refused_login(refusal: login::Refusal) -> Failed {

@@ -31,7 +31,8 @@ import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
 import { WaitSpinner } from "../conversation/WaitSpinner";
 import { PANE_MARK_DELAY_MS } from "../paneLoadingTiming";
-import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
+import { OlderLoadingMark } from "./OlderLoadingMark";
+import { OLDER_SPINNER_BOX, showsOlderLoadingMark } from "./olderLoadingMarkModel";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 
@@ -50,6 +51,8 @@ export type TranscriptShellDeps = {
   t: ReturnType<typeof useT>;
   onScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   onWheel: (event: React.WheelEvent<HTMLDivElement>) => void;
+  /** Initial scroll position is pending (shadcn MessageScroller data-pending-scroll). */
+  pendingScroll?: boolean;
   renderScroll: { top: number };
   origin: number;
   renderFollowing: boolean;
@@ -85,6 +88,9 @@ export type TranscriptShellDeps = {
   paneWidth: number;
   width: number;
   minimapPlaced: MinimapProps["placed"];
+  /// The list's own mover for the rail's jumps, when the list writes its scroll offset itself (the
+  /// anchored list). Not given: the rail moves the scroller, as on the shipped list.
+  mover?: MinimapProps["mover"];
   endReserve: number;
   find: ChatFind | undefined;
   countReveal: React.ContextType<typeof FindReveal> | undefined;
@@ -128,6 +134,7 @@ export function drawTranscriptShell({
   t,
   onScroll,
   onWheel,
+  pendingScroll,
   renderScroll,
   origin,
   renderFollowing,
@@ -159,6 +166,7 @@ export function drawTranscriptShell({
   paneWidth,
   width,
   minimapPlaced,
+  mover,
   endReserve,
   find,
   countReveal,
@@ -204,6 +212,8 @@ export function drawTranscriptShell({
             data-read-only-transcript={readOnly ? "" : undefined}
             // A short cut chat waiting out of sight for the older fill read (transcript/openHold.ts).
             data-open-hold={openHeld || undefined}
+            // Initial chat open/switch hidden until positioned at end/anchor (shadcn MessageScroller).
+            data-pending-scroll={pendingScroll ? "" : undefined}
             // Its place comes back after a web update's reload (reportAnchor, pages/shared/webSwap.ts).
             {...(onAnchor ? { [WEB_SWAP_KEPT_SCROLL]: "kept" } : {})}
             aria-label={t("transcript.label")}
@@ -256,6 +266,7 @@ export function drawTranscriptShell({
                 width={paneWidth}
                 columnWidth={width}
                 placed={minimapPlaced}
+                mover={mover}
                 topInset={topInset}
               />
             )}

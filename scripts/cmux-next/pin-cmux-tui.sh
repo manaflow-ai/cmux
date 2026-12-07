@@ -1869,8 +1869,8 @@ verify_key_command() {
 # No commit needs a green "cmux-next Release compile (Xcode 26)": the nightly
 # compiles the app at the resolved commit itself and publishes nothing when
 # that fails, so the feed keeps its last good build (the same rule as the
-# promote guard since #25786). Leo, 2026-10-26: "SKIP THE OLD FUCKING NIGHTLY
-# BUILDS THEN WE'RE JSUT BUILDING FROM THE TIP" and "Just fucking compile on
+# promote guard since #25786). Leo, 2026-10-26: "Skip the old nightly
+# builds then we're jsut building from the tip" and "Just compile on
 # Linux." CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN, which nightly.yml set to make a
 # fallback commit wait for that Mac job, is ignored with a notice: nightly-next
 # run 40427307041 failed here when the only published tree in the window,
