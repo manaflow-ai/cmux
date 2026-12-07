@@ -1,4 +1,5 @@
 public import CmuxNextDesign
+public import CoreGraphics
 
 /// How a colored workspace says its color (`workspaceColors.indicatorStyle`), on every row that draws a workspace: the
 /// list's row (`WorkspaceRowView`, from ``SidebarLayoutOptions/rowContent``) and a pinned workspace's band item
