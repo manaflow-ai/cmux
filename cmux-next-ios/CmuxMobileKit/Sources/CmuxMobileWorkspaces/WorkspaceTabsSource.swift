@@ -980,12 +980,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// (`TabNotice`). `WorkspaceScreen` draws it as a `cmuxMobileDismissibleToast` above the
     /// bottom chrome; it clears after `ToastDismissal.lifetime(for:)`, on a swipe or on a tap.
     public private(set) var toastText: String?
+    /// The symbol before ``toastText``: the warning triangle for a tab that could not be opened,
+    /// closed or moved (most of what it says), a checkmark or an info circle for a line that
+    /// reports what was done ("Moved “zsh” to “cmux”.") or a plain fact (T64).
+    public private(set) var toastSymbol = ToastSymbol.warning
     /// TabsKit's own toast is never used: it draws at the top, over the title and Back
     /// (upstream request U6), so the kit always sees no notice.
     public var notice: String? { nil }
     public func clearNotice() { toastText = nil }
 
-    func show(_ text: String) {
+    /// `symbol`: ``ToastSymbol/warning`` unless the line reports something done or a plain fact.
+    func show(_ text: String, symbol: String = ToastSymbol.warning) {
+        toastSymbol = symbol
         toastText = text
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: ToastDismissal.lifetime(for: text))
@@ -997,6 +1003,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// `-cmux-mobile-toast-demo`: a workspace toast that stays until dismissed (placement and
     /// gesture captures). Never a refusal: a refused tab shows no toast (I37).
     func showDemoToast() {
+        toastSymbol = ToastSymbol.done
         toastText = "Opened in a new tab."
     }
     #endif
@@ -1334,7 +1341,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
             if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
             if request.opensInBackground {
-                show("Opened in a new tab.")
+                show("Opened in a new tab.", symbol: ToastSymbol.done)
             } else {
                 activate(opened.id)
                 openedTab = opened.id
@@ -2098,7 +2105,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             surfaces[id] = nil
             if selectedTabID == id { selectedTabID = next?.id }
-            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").")
+            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
             if self.workspace?.tabs.isEmpty ?? true { exitOnce() }
         } catch let error as WorkspaceCreationError where error.isForPerson {
@@ -2150,11 +2157,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             if case .moveToWorkspace(let destination) = edit, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").")
+                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             } else if edit == .moveToNewWorkspace, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to a new workspace.")
+                show("Moved \(group.displayName) to a new workspace.", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             }
         } catch {

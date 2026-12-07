@@ -152,6 +152,18 @@ struct AgentPaneCloudMachineRequestTests {
         #expect(rows[2]["size"] == nil)
     }
 
+    /// The size menu tags Settings > Cloud > Default Machine Size's row Default (https://github.com/manaflow-ai/cmux/issues/76080):
+    /// the list says it as `defaultSize`, and an App that does not wire it says none.
+    @Test func theListCarriesTheDefaultMachineSize() async throws {
+        let machines = AgentPaneCloudMachines()
+        machines.list = { .init(signedIn: true, loaded: true, machines: []) }
+        let unwired = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(unwired["defaultSize"] == nil)
+        machines.defaultMachineSize = { "lg" }
+        let value = try #require(await AgentPaneCloudMachineRequest.freshList.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])
+        #expect(value["defaultSize"] as? String == "lg")
+    }
+
     @Test func aMachineTheAppRefusesIsAVisibleFailure() async {
         let machines = AgentPaneCloudMachines()
         let gestures = AgentPaneUserGestures()
