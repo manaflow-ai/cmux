@@ -1,0 +1,14 @@
+# Part 2 of 4 of the linux-guard Python tests that read a file this change edits. One step ran them all: a pull
+# request that edits .github/workflows/pr-checks.yml selects about 300 tests (every reader of the workflows folder),
+# measured at about 4800 s of test time, and it ran past its 900 s (cmux#75058, 2026-12-06). Each part is balanced by
+# measured seconds (scripts/ci/python-test-lane-seconds.json; python_tests_reading_changes.py --shard), so a sharded
+# linux job spreads them over machines. Detector: tests/test_python_tests_reading_changes.py ShardTests.
+[step.python-tests-reading-changes-2]
+job = "linux"
+land_gate = true
+timeout = 900
+title = "Python tests that read a changed file 2 of 4, judged against the base"
+about = "part 2 of 4 (balanced by measured seconds) of the linux-guard Python tests that name, import or read a path this change edits (scripts/ci/python_tests_reading_changes.py); fails only on a red the base passes"
+inputs = ["ci/steps.d/python-tests-reading-changes-2.toml", "scripts/ci/new_red_only.sh"]
+inputs_from = "ci/test-reads.txt"
+run = "scripts/ci/new_red_only.sh python-tests-reading-changes-2 -- python3 scripts/ci/python_tests_reading_changes.py --shard 2/4"
