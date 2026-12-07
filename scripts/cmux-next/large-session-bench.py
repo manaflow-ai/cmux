@@ -546,11 +546,15 @@ def process_rows():
 
 def agent_processes(mock: str | None, app: str) -> dict:
     """{pid: {"kind", "rss_kb"}} of this run's agent processes: the mock (by its own path) and the bundle's acpmux agent
-    hosts. Read only: nothing here signals a process."""
+    hosts. With --mock-pool the chats share mock servers through acpmux's Codex pool: a shared server is the mock with
+    `--listen` (`mock_pool_server`), and each chat's process is acpmux's relay to it (`codex_link`, which names the
+    mock after `codex-link --`). Read only: nothing here signals a process."""
     found = {}
     for pid, rss, command in process_rows():
         if mock and command.startswith(mock):
-            found[pid] = {"kind": "mock_codex", "rss_kb": rss}
+            found[pid] = {"kind": "mock_pool_server" if " --listen " in command else "mock_codex", "rss_kb": rss}
+        elif mock and f" codex-link -- {mock}" in command:
+            found[pid] = {"kind": "codex_link", "rss_kb": rss}
         elif app in command and "__agent-host" in command:
             found[pid] = {"kind": "agent_host", "rss_kb": rss}
     return found
@@ -746,6 +750,10 @@ class Arm:
             # step's HOME is a scratch folder: with it the mock's profile was never loaded ("unknown harness codex").
             import bench_launch
             env["HOME"] = bench_launch.account_home()
+            # --mock-pool: acpmux's daemon asks the mock whether it can be shared (`app-server --help`) with its own
+            # environment, the app's, so the knob is set here as well as in the profile (`stress-mock seed --pool`).
+            # Unset otherwise, whatever this script was started with: the report says which path ran.
+            env["CMUX_MOCK_CODEX_POOL"] = "1" if self.opts.mock_pool else None
         else:
             env = {"CMUX_NEXT_HANG_THRESHOLD_MS": str(HANG_THRESHOLD_MS), "CMUX_MOCK_KEYCHAIN": "1"}
         self.bench = BenchApp(self.opts.app, out=self.out, config=self.fixture.big_config(self.opts.config_bytes),
@@ -763,6 +771,8 @@ class Arm:
         agents = self.report["agents"]
         agents.setdefault("phases", {})[phase] = {
             "mock_codex": sum(1 for p in now.values() if p["kind"] == "mock_codex"),
+            "mock_pool_server": sum(1 for p in now.values() if p["kind"] == "mock_pool_server"),
+            "codex_link": sum(1 for p in now.values() if p["kind"] == "codex_link"),
             "agent_host": sum(1 for p in now.values() if p["kind"] == "agent_host"),
             "rss_mb": round(sum(p["rss_kb"] for p in now.values()) / 1024, 1), "gone_since_last": len(gone)}
         # Not deaths: acpmux stops an idle chat's process. A death is a turn that failed or was cut (`turn_runs`).
@@ -783,8 +793,8 @@ class Arm:
                              # default 120 s such a turn held its chat for two minutes, so a phase measured approval
                              # timeouts, and the small arm's churn finished no turn at all (all its chats were waiting).
                              "--approval-timeout", str(self.opts.approval_timeout), "--json",
-                             timeout=self.opts.seed_timeout)
-            seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error")}
+                             *(["--pool"] if self.opts.mock_pool else []), timeout=self.opts.seed_timeout)
+            seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error", "pool")}
             seed["mock"]["seconds"] = round(time.monotonic() - started, 1)
             self.say(f"mock chats: {json.dumps(seed['mock'])}")
         mock_chats = int((seed.get("mock") or {}).get("chats") or 0)
@@ -1284,6 +1294,9 @@ class Arm:
                 lines = handle.read().splitlines()
             done = next((json.loads(l) for l in reversed(lines) if l.startswith("{")), {})
             out = dict({k: done.get(k) for k in ("turns", "failed", "cut", "reconnects", "error")}, exit=driver.returncode)
+            # Since cmux#76698 the driver says why: each refused start's text, turns ended by an unanswered approval,
+            # how every turn ended, chats still mid-turn from an earlier run. An older app's driver has none of these.
+            out.update({k: done[k] for k in ("failures", "approval_timeouts", "ends", "carried_over") if k in done})
         except (OSError, ValueError):
             out = {"exit": driver.returncode}
         # Every run of turns, by its name: what "no agent died" is read from (a turn that failed or was cut).
@@ -1906,6 +1919,8 @@ def run(opts) -> dict:
         report["skipped"] = f"no GUI session on this Mac ({session.get('reason') or session})"
         return report
     mock, built = build_mock(opts.out, opts.mock)
+    # Which Codex path this run measured: an app-server per chat (false), or acpmux's Codex pool (true).
+    built["pool"] = bool(opts.mock_pool)
     report["mock"] = built
     print(f"large-session: mock agent: {json.dumps(built)}", flush=True)
     sizes = {"small": (opts.small_workspaces, opts.small_agents), "large": (opts.large_workspaces, opts.large_agents),
@@ -1962,6 +1977,10 @@ def main(argv=None) -> int:
     ap.add_argument("--no-kinds", action="store_true", help="skip the per-kind rows (a shorter run for one question)")
     ap.add_argument("--tick-lanes", type=int, default=20)
     ap.add_argument("--mock", help=f"a built {MOCK_NAME} (default: cargo build of the crate at this checkout)")
+    ap.add_argument("--mock-pool", action="store_true",
+                    help="the mock chats go through acpmux's Codex pool (shared mock servers, a relay per chat) instead of "
+                         "an app-server per chat; the report's mock.pool says which ran, and agents.phases counts the "
+                         "shared servers (mock_pool_server) and relays (codex_link)")
     ap.add_argument("--no-relaunch", action="store_true")
     ap.add_argument("--symbols", help="a folder of this app's dSYMs: the stalls' frames are named with them (atos)")
     ap.add_argument("--gate", action="store_true", help="exit 1 on fail or crashed, 2 on blind (default: always 0)")

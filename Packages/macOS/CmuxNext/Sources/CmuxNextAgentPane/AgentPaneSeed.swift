@@ -186,6 +186,19 @@ public final class AgentPaneSeedSource {
             && !value.picksCloud && value.cloudStartHandoff == nil
     }
 
+    /// A page that answered its handshake already can take this seed (``AgentPaneSeedAdopter``): it is known now
+    /// (no read from another tab, no hand-off still to come) and holds only what such a page takes from its adopt
+    /// event: a folder, a draft, a prompt with its attachments, a harness, a model, an effort. Anything a handshake
+    /// alone carries or starts (an outside chat to resume, past turns, another machine, a surface, a Cloud pick or
+    /// hand-off, a missing folder, the workspace context, a first-prompt hold) keeps the chat on a page of its own.
+    public var handsAfterHandshake: Bool {
+        guard read == nil, lateDraft == nil, sandboxResult == nil, cloudChatEnded == nil, firstPromptHold == nil,
+              !workspaceContext, folderNeeded == nil, surface == nil, let value else { return false }
+        return value.adopt == nil && value.surface == nil && value.host == nil && value.mode == nil && value.hostedMcpServers == nil
+            && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses && !value.picksCloud
+            && value.cloudStartHandoff == nil && value.autoCloudStartKey == nil && value.sandboxResult == nil && value.revealTurn == nil
+    }
+
     /// The seed names a chat of this Mac: an outside chat it resumes (`adopt`) or a past chat of
     /// this Mac's chat list (`pastChat`). Such a seed never opens in a tab of another machine
     /// (cx-k21v). A seed still to be read (another tab's selection) names neither.

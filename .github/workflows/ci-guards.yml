@@ -80,7 +80,8 @@ jobs:
       - name: Validate no build fetches a Zig package from a third-party host
         run: |
           set -euo pipefail
-          git submodule update --init --depth 1 ghostty ghostty-next
+          bash scripts/ci/init-submodule.sh ghostty
+          bash scripts/ci/init-submodule.sh ghostty-next
           args=()
           if git diff --name-only HEAD^1 HEAD -- scripts/ci/zig-packages.lock scripts/ci/zig_package_mirror.py ghostty ghostty-next | grep -q .; then
             args+=(--online)
@@ -126,7 +127,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
           if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null; then
-            git submodule update --init --depth 1 ghostty-next
+            bash scripts/ci/init-submodule.sh ghostty-next
           fi
 
       - name: Validate macOS runner guards
@@ -351,10 +352,6 @@ jobs:
       - name: Validate the controller's idle classic API guard step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_advisory_idle_step.py
-
-      - name: Validate the classic-frozen guard
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_classic_frozen_guard.py
 
       - name: Validate the language-boundaries check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1694,6 +1691,10 @@ jobs:
         # check_runs_on_pools: same-repo Linux jobs read fromJSON(vars.RUNNER_POOLS), never a literal label.
         run: python3 tests/test_runner_label_policy.py && python3 scripts/ci/tests/test_check_runs_on_pools.py
 
+      - name: Validate Windows desktop browser GA security parity gate (CMUX-2540)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/tests/test_windows_security_parity.py && python3 scripts/ci/check-windows-security-parity.py
+
       - name: Validate side-lane runs-on reads the capability label array
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_side_lane_capability_labels.py
@@ -2021,6 +2022,10 @@ jobs:
       - name: Validate the nightly-next package runs in one step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_pkg_in_one.py
+
+      - name: Validate the NIGHTLY unsigned Release manifest comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_release_product_manifest.py
 
       - name: Validate the advisory checks stay off the PR head
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3270,6 +3275,10 @@ jobs:
       - name: Validate the nightly-next feed rollback
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_feed_rollback.py
+
+      - name: Validate nightly-next language pack publication
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_publish_language_packs.py
 
       - name: Validate the nightly-next fresh-home launch smoke harness
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

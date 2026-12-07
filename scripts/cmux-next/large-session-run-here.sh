@@ -232,7 +232,7 @@ worktree() {
 
 # resolve REF: the full commit id of a commit or branch of the repository, fetched now.
 resolve() {
-  git -C "$ROOT/src" fetch -q origin "$1" 2>/dev/null || return 1
+  git -C "$ROOT/src" fetch -q --no-recurse-submodules origin "$1" 2>/dev/null || return 1
   git -C "$ROOT/src" rev-parse --verify -q 'FETCH_HEAD^{commit}'
 }
 

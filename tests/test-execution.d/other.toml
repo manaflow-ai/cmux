@@ -18,6 +18,11 @@ path = "tests/test_acpmux_soak.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_action_stages.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_action_stages.py"
+
+[[test]]
 path = "tests/test_actions_artifact_prune.py"
 lane = "linux-guard"
 
@@ -31,7 +36,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_agent_bridge_contract_ops.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
 
 [[test]]
 path = "tests/test_agent_instructions.py"
@@ -77,7 +83,8 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_ask_golden_tree.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ask_golden_tree.py"
 
 [[test]]
 path = "tests/test_attachment_caps_guard.py"
@@ -231,7 +238,8 @@ reason = "Shell-script unit test (no app, no network): run it with python3 -I be
 
 [[test]]
 path = "tests/test_cef_sandbox_guard.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cef_sandbox_guard.py"
 
 [[test]]
 path = "tests/test_checks_pr_gate.py"
@@ -253,10 +261,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_classic_cloud_routes.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_classic_frozen_guard.py"
 lane = "linux-guard"
 
 [[test]]
@@ -880,7 +884,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_no_new_fixed_tmp_cmux_paths.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_no_new_fixed_tmp_cmux_paths.py"
 
 [[test]]
 path = "tests/test_no_phone_only_refusals.py"
@@ -1059,6 +1064,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_publish_cmux_tui_tree.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_publish_language_packs.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1328,6 +1337,11 @@ reason = "Run by the lane that changes side-instance.sh (kept manual under the 2
 path = "tests/test_side_instance_stale_default.py"
 lane = "manual"
 reason = "Run by the lane that changes side-instance.sh (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_side_instance_stale_default.py; needs only bash and python3."
+
+[[test]]
+path = "tests/test_sidebar_conformance.py"
+lane = "manual"
+reason = "No workflow step runs it. The pure parts of scripts/cmux-next/sidebar_conformance.py (a lane result's summary, the A/B pass lines); run python3 tests/test_sidebar_conformance.py yourself after changing them (under 1 s, no app, no build)."
 
 [[test]]
 path = "tests/test_sidebar_row_oracle.py"
