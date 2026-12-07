@@ -139,7 +139,8 @@ extension AgentPaneRequest {
                               handoff: a["handoff"] as? String, app: a["app"] as? String, repo: a["repo"] as? String,
                               returnTo: a["returnTo"] as? String, org: a["org"] as? String, mode: a["mode"] as? String,
                               queued: (a["queued"] as? NSNumber)?.intValue, hasDraft: a["hasDraft"] as? Bool,
-                              sessions: a["sessions"] as? [String], priority: a["priority"] as? String)
+                              sessions: a["sessions"] as? [String], priority: a["priority"] as? String,
+                              section: a["section"] as? String)
         default: self = .unsupported(method)
         }
     }

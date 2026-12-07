@@ -529,10 +529,10 @@ class NightlyGateTest(unittest.TestCase):
         # web-typecheck stayed red on feat-cmux-next until #62788.
         start, why, (jobs, only) = self.landing(["web/tests/vm-image-pin-cmux-tui.test.ts"])
         self.assertIn("pr-pipeline.yml", start)
-        self.assertIn("runs only python-tests-reading-changes, web-typecheck", why["pr-pipeline.yml"])
-        # python-tests-reading-changes: a Python test reads this web test file (ci/test-reads.txt).
+        self.assertIn("runs only web-typecheck", why["pr-pipeline.yml"])
+        # No Python test reads this web test file (ci/test-reads.txt), so python-tests-reading-changes stays out.
         # The web test shards read web/ too (#67105).
-        self.assertEqual((jobs, only), (["linux"], ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
+        self.assertEqual((jobs, only), (["linux"], ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
@@ -767,10 +767,11 @@ class NightlyGateTest(unittest.TestCase):
                 # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
                 # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
                 # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
-                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file,
+                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file
+                # (two read Cargo.lock; none reads the crate's lib.rs),
                 # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) when a shell guard does.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
-                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
+                                ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
@@ -4093,6 +4094,44 @@ class StepFilesTest(unittest.TestCase):
                     with self.subTest(workflow=workflow.name, line=index + 1):
                         self.assertIn("ci/steps.d/", block, "a checkout of ci/steps.toml checks out ci/steps.d/ too")
 
+
+
+class BaseLinuxShards(unittest.TestCase):
+    """cmux-next-base-linux.yml runs the linux job as shard legs (2026-12-06). One leg ran the 23 `alone` steps one at
+    a time: run 47712777649 spent 40 of its 72.5 min there and 5 runs took 1 to 3.5 h. Leo: "the highest priority is
+    just finishing up ci". Each leg's alone steps' bounds stay under ALONE_LEG_CAP_S, every shard runs once, and each
+    leg records its own tip and marker; base_red_excuse.py joins the legs back into 'base linux' (joined_legs)."""
+
+    ALONE_LEG_CAP_S = 4 * 3600  # one leg held 653 min of alone-step bounds before the split
+
+    def legs(self) -> list[dict]:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        return [leg for leg in wf["jobs"]["linux"]["strategy"]["matrix"]["include"] if leg["job"] == "linux"]
+
+    def test_no_base_linux_leg_runs_more_alone_bounds_than_the_cap(self) -> None:
+        legs = self.legs()
+        shards = [ci_steps.parse_shard(leg.get("shard")) for leg in legs]
+        count = len(legs)
+        self.assertGreater(count, 1)
+        self.assertEqual(sorted(shards), [(i, count) for i in range(1, count + 1)])
+        tab = ci_steps.load()
+        owner = ci_steps.shard_of(tab, "linux", count)
+        alone = [s for s in tab.steps.values() if s.job == "linux" and s.alone and not s.remote]
+        load = [sum(s.timeout for s in alone if owner[s.name] == i) for i in range(1, count + 1)]
+        self.assertLessEqual(max(load), self.ALONE_LEG_CAP_S, load)
+        # every step of the job is on exactly one leg
+        self.assertEqual(set(owner), {s.name for s in tab.steps.values() if s.job == "linux"})
+
+    def test_each_leg_records_its_own_tip_and_names_its_shard(self) -> None:
+        legs = self.legs()
+        self.assertEqual(len({leg["key"] for leg in legs}), len(legs))
+        for leg in legs:
+            self.assertEqual(leg["name"], f"base linux ({leg['shard']})")
+        wf = (ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text()
+        self.assertIn("CI_RUN_SHARD: ${{ matrix.shard }}", wf)
+        self.assertIn('green-tip-$TIP_KEY"', wf)
+        self.assertIn("name: base-green-${{ matrix.key }}", wf)
+        self.assertIn('"base-$TIP_KEY-tip" "base-$TABLE_JOB-tip"', wf)
 
 if __name__ == "__main__":
     unittest.main()

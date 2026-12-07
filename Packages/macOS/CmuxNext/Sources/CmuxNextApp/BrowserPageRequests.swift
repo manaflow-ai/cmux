@@ -309,7 +309,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         guard BrowserNewTabPage.isNewTabPage(page.state.url), let (key, pane) = home(of: page) else { return false }
         return pane.tabs.last?.id == key
     }
-    private func home(of page: any BrowserTab) -> (String, PaneModel)? { services.flatMap { services in services.cache.key(of: page).flatMap { key in services.locateTabOnAnyMachine(key).map { (key, $0.1) } } } } // `page`'s tab key and the pane that lists it: the one lookup of both typed-navigation rules
+    private func home(of page: any BrowserTab) -> (String, PaneModel)? { services.flatMap { services in services.cache.key(of: page).flatMap { key in services.locateTab(key).map { (key, $0.1) } } } } // `page`'s tab key and the pane that lists it: the one lookup of both typed-navigation rules
 
     /// The omnibar's modified commit (Cmd-Return, Shift-Cmd-Return,
     /// Option-Return, Shift-Return, a modified suggestion click) takes the
