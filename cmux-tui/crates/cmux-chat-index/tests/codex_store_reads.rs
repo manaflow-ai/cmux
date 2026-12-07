@@ -208,10 +208,17 @@ fn a_change_without_a_bump_beside_a_bumped_write_shows_at_once() {
         ("archived", "update threads set archived = 1 where id = ?1"),
         ("a cwd", "update threads set cwd = '/work/api' where id = ?1"),
         ("deleted", "delete from threads where id = ?1"),
+        // SQLite restarts the WAL after a full checkpoint: the reader's mark names frames that are
+        // gone, and it reads every key.
+        ("a rename after a WAL restart", "update threads set name = 'After restart' where id = ?1"),
     ];
     for (n, (what, sql)) in steps.iter().enumerate() {
+        let restart = what.contains("restart");
+        if restart {
+            writer.execute_batch("pragma wal_checkpoint(truncate)").unwrap();
+        }
         bump(40 + n);
-        writer.execute(sql, [id(60)]).unwrap();
+        writer.execute(sql, [id(if restart { 61 } else { 60 })]).unwrap();
         let changes = index.paths_changed(&wal(&codex));
         assert!(!changes.is_empty(), "{what}");
         assert_eq!(chats(&index), fresh(&codex), "after {what} beside a bumped write");
