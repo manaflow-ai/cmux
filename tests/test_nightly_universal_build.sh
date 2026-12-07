@@ -994,7 +994,8 @@ SIGN_FALLBACK="!cancelled() && needs.decide.result == 'success' && needs.build-n
 # only more conjuncts, so the build_only exclusion still holds.
 # A nightly-next publish also needs the macOS VM matrix job's pass (035b06996c6); it is one more
 # top-level conjunct, so the build_only exclusion on publish-nightly still holds.
-MATRIX_PASS="(needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass')"
+# #73956: the matrix only holds the publish while vars.MACOS_MATRIX_BLOCKS is set (tests/test_ci_macos_matrix_gate.py).
+MATRIX_PASS="(needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || !vars.MACOS_MATRIX_BLOCKS)"
 APP_NEEDS_OK="\"!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success'"
 HELPER_NEEDS_OK="$APP_NEEDS_OK && needs.resolve-nightly-ghostty-cli-helper.result == 'success'"
 PREPARE_NEEDS_OK="\"!cancelled() && needs.decide.result == 'success' && needs.build-nightly-ghostty-cli-helper.result == 'success' && needs.build-nightly-app.result == 'success' && needs.build-nightly-remote-daemon.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success'"
