@@ -36,7 +36,7 @@ fn legacy_registry(name: &str) -> (PathBuf, WorkspaceRegistry, Vec<(String, Stri
         let db = registry.connection.get();
         db.execute_batch(
             "DELETE FROM journal_segment_kinds;
-             DELETE FROM journal_segment_reducer_records;
+             DELETE FROM journal_segment_reducer_packs;
              DELETE FROM meta WHERE key IN (
                'journal_segment_kinds_backfill', 'journal_segment_kinds_backfill_through',
                'journal_segment_kinds_backfill_end', 'journal_segment_reducer_records_backfill'
