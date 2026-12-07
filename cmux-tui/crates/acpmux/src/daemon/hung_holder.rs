@@ -108,7 +108,7 @@ impl Bounds {
         Bounds { serving: SERVING_STALL, starting: STARTING_STALL, probe: PROBE_BOUND };
 
     /// The bounds on a host whose 1-minute load is `load` over `cores` cores: [`Bounds::DEFAULT`]
-    /// stretched by [`load_stretch`]. A starved daemon is not a hung one: cosmic-gray, 2026-12-02
+    /// stretched by [`load_stretch`]. A starved daemon is not a hung one: a 15-core Mac, 2026-12-02
     /// to 12-06, at load 110-330 on 15 cores, logged 62 runtime stalls of its own (p50 18 s,
     /// max 45 s, 44 of them at or over the 15 s serving bound), each a window in which any CLI's
     /// connect judged it hung and replaced it; each replace re-adopts every agent host and

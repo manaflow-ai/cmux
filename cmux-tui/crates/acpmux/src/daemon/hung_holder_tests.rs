@@ -37,7 +37,7 @@ fn bounds_are_the_stated_ones() {
 }
 
 // A starved daemon is not a hung one: on a loaded host the stall bounds stretch with the runnable
-// threads per core, so a runtime stall of 18-45 s at load 290 on 15 cores (cosmic-gray,
+// threads per core, so a runtime stall of 18-45 s at load 290 on 15 cores (a 15-core Mac,
 // 2026-12-06) is waited out, not replaced by the next CLI that dials.
 #[test]
 fn stall_bounds_stretch_with_load_per_core() {
@@ -51,7 +51,7 @@ fn stall_bounds_stretch_with_load_per_core() {
     assert_eq!(b.serving, S(30));
     assert_eq!(b.starting, S(240));
     assert_eq!(b.probe, PROBE_BOUND);
-    // cosmic-gray at load 290 on 15 cores: stretched to the cap.
+    // Load 290 on 15 cores: stretched to the cap.
     let b = Bounds::for_load(Some(290.0), 15);
     assert_eq!(b.serving, S(120));
     assert_eq!(b.starting, MAX_STARTING_STALL);
