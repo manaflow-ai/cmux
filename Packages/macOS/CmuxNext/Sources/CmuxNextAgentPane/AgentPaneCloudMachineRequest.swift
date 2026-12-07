@@ -6,7 +6,7 @@ public import Foundation
 /// state, and the person can resume or open it from there. Fixed param keys (any other is
 /// refused); a machine id is checked here and again by the App against the machines it loaded.
 ///
-/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [{id, name, stage, evictAt?, size?: {cpu?, memoryMb?, diskMb?}}], lastSeenAt?}`, read-only.
+/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [{id, name, stage, evictAt?, size?: {cpu?, memoryMb?, diskMb?}}], lastSeenAt?, defaultSize?}`, read-only.
 ///   `lastSeenAt` (epoch ms) marks a list kept from an earlier launch, shown before the first fresh one lands.
 ///   `cloudMachine.list {fresh: true}` (``freshList``) reads the Cloud plan again, past the kept read: a Send the plan
 ///   would hold, and the pricing card's re-read back from checkout, never act on a minute-old plan. On a cold start it
@@ -48,11 +48,13 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
     case prewarm(id: String)
     /// Wake on intent: `version` is the sender's (`v`), `signal` the raw event name Rust reads.
     case wakeHint(id: String, signal: String, version: Int)
+    /// The MCP servers a Cloud chat may get, for the composer's Cloud options (``AgentPaneCloudMcpServers``).
+    case mcpServers
 
     /// The methods, for ``AgentPageOps`` and ``AgentPaneRequest``.
     public static let methods: Set<String> = [
         "cloudMachine.list", "cloudMachine.recoveryList", "cloudMachine.open", "cloudMachine.resume", "cloudMachine.attach", "cloudMachine.pause", "cloudMachine.delete", "cloudMachine.prewarm",
-        "cloudMachine.wakeHint",
+        "cloudMachine.wakeHint", "cloudMachine.mcpServers",
     ]
     /// Longest id the page may send back (the API's ids are far shorter).
     static let maximumIDLength = 128
@@ -69,6 +71,9 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
         case "cloudMachine.list", "cloudMachine.recoveryList":
             guard params.isEmpty else { return nil }
             self = method == "cloudMachine.list" ? .list : .recoveryList
+        case "cloudMachine.mcpServers":
+            guard params.isEmpty else { return nil }
+            self = .mcpServers
         case "cloudMachine.open", "cloudMachine.resume", "cloudMachine.attach", "cloudMachine.pause", "cloudMachine.delete", "cloudMachine.prewarm":
             guard Set(params.keys) == ["id"], let id = Self.machineID(params["id"]) else { return nil }
             switch method {
@@ -113,6 +118,7 @@ public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
         case .delete: "cloudMachine.delete"
         case .prewarm: "cloudMachine.prewarm"
         case .wakeHint: "cloudMachine.wakeHint"
+        case .mcpServers: "cloudMachine.mcpServers"
         }
     }
 }
@@ -199,23 +205,8 @@ public final class AgentPaneCloudMachines {
         }
     }
 
-    /// A team as the page reads it (`team` and each of `teams` of a `cloudMachine.list` reply).
-    public struct Team: Equatable, Sendable {
-        public var id: String?
-        public var name: String
-        public var personal: Bool
-        public init(id: String? = nil, name: String, personal: Bool) {
-            (self.id, self.name, self.personal) = (id, name, personal)
-        }
-
-        var reply: [String: Any] {
-            var value: [String: Any] = ["name": name, "personal": personal]
-            if let id { value["id"] = id }
-            return value
-        }
-    }
-
     public var list: (@MainActor () async -> Inventory)?
+    public var defaultMachineSize: (@MainActor () -> String?)? // the list's `defaultSize`: `cloud.defaultMachineSize` (`auto`, `sm` … `2xl`), tagged Default in the size menu
     /// The list for `cloudMachine.list {fresh: true}`: on a cold start it waits for a fresh read instead
     /// of answering the kept list at once (``CloudLastSeenMachines``), so Retry and a pick of a kept row
     /// act on what the server says now. Nil: ``list``.
@@ -291,6 +282,9 @@ public final class AgentPaneCloudMachines {
     /// Forwards a wake-on-intent hint (machine, raw signal, sender version) to the rules; true when it
     /// resumed the machine. Never a gesture.
     public var wakeHint: (@MainActor (String, String, Int) async -> Bool)?
+    /// The account's connected MCP servers for the composer's Cloud options (``AgentPaneCloudMcpServers``).
+    /// Read only, never a gesture.
+    public var mcpServers: (@MainActor () async -> AgentPaneCloudMcpServers)?
 
     /// A raw wake-on-intent signal the Mac shell saw (a paused machine's terminal tab shown), sent like
     /// the page's `cloudMachine.wakeHint`; the rules (debounce, cap, re-pause) are Rust's.
@@ -359,6 +353,7 @@ extension AgentPaneCloudMachineRequest {
             }
             var value: [String: Any] = ["signedIn": inventory.signedIn, "loaded": inventory.loaded, "machines": rows, "complete": inventory.complete && inventory.machines.count <= Self.maximumListed]
             if let account = inventory.account { value["account"] = account.map { $0 as Any? ?? NSNull() } }
+            if let size = machines?.defaultMachineSize?() { value["defaultSize"] = size }
             if inventory.signedIn, let team = inventory.team { value["team"] = team.reply }
             if inventory.signedIn, !inventory.teams.isEmpty { value["teams"] = inventory.teams.map(\.reply) }
             value["plan"] = (inventory.signedIn ? inventory.plan : .unknown).reply
@@ -385,6 +380,9 @@ extension AgentPaneCloudMachineRequest {
             guard let wakeHint = machines?.wakeHint else { return AgentPaneModel.unsupported(method) }
             // A skipped hint is an answer, not a failure: the page never retries a hint.
             return AgentPaneReply.success(["resume": await wakeHint(id, signal, version)])
+        case .mcpServers:
+            guard let mcpServers = machines?.mcpServers else { return AgentPaneModel.unsupported(method) }
+            return AgentPaneReply.success(await mcpServers().reply)
         }
     }
 

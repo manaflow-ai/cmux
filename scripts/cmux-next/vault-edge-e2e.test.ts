@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import {
-  carriers, echoCommand, OTHER_ECHO, parseCli, PINNED_ECHO, redact, scanPasses, scanReadCommand, scanStartCommand, sha256,
+  carriers, echoCommand, findWorkspaceMachines, OTHER_ECHO, parseCli, PINNED_ECHO, redact, scanPasses, scanReadCommand, scanStartCommand, sha256,
 } from "./vault-edge-e2e"
 
 const parses = (script: string) => spawnSync("sh", ["-n"], { input: script }).status
@@ -44,5 +44,21 @@ describe("vault-edge-e2e harness", () => {
     expect(() => parseCli(["--backend", "prod", "--out", "/tmp/o"])).toThrow()
     expect(() => parseCli(["--backend", "dev"])).toThrow()
     expect(() => parseCli(["--out", "/tmp/o", "--run-id", "Bad Id"])).toThrow()
+  })
+
+  test("findWorkspaceMachines finds and deduplicates non-deleted machines for the workspace", () => {
+    expect(
+      findWorkspaceMachines(
+        "vault-edge-e2e-r1",
+        { machine: { id: "vm_1" } },
+        [
+          { id: "vm_1", workspace: "vault-edge-e2e-r1", state: "running" },
+          { id: "vm_2", workspace: "vault-edge-e2e-r1", state: "error" },
+          { id: "vm_3", workspace: "vault-edge-e2e-r1", state: "deleted" },
+          { id: "vm_other", workspace: "other-ws", state: "running" },
+        ],
+      ),
+    ).toEqual(["vm_1", "vm_2"])
+    expect(findWorkspaceMachines("vault-edge-e2e-r1", null, null)).toEqual([])
   })
 })

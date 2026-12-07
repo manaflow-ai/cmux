@@ -32,6 +32,9 @@ struct Entry {
     id: Id,
     generation: u64,
     method: String,
+    /// When it was read: a request running longer than a restart waits is a long one (a wait,
+    /// a stream), [`InFlight::recent_methods`].
+    began: std::time::Instant,
     /// Its key among requests sent on two paths (`dual_requests.rs`): a cancel stops whichever
     /// copy runs.
     dual: Option<super::dual_requests::Key>,
@@ -50,6 +53,9 @@ pub(crate) struct InFlight {
     gauge: Arc<AtomicUsize>,
     /// The ids answered lately, oldest first, at most [`ANSWERED_KEPT`] ([`InFlight::states`]).
     answered: Mutex<VecDeque<Id>>,
+    /// Requests [`Self::finish`] took off the map to send their answer, whose ticket has not
+    /// dropped yet: the answer may not be queued yet ([`Self::owed`]).
+    owed: Arc<AtomicUsize>,
 }
 
 /// How many answered ids a connection keeps for `_acpmux/request_state`: far more than a client
@@ -65,6 +71,36 @@ pub(crate) struct Ticket {
     _slot: Option<OwnedSemaphorePermit>,
     /// Begun after the stop drained its table: the request answers the restart error at once.
     refused: bool,
+    owed: Owed,
+}
+
+/// A ticket's part in [`InFlight::owed`]: counted from the [`InFlight::finish`] that takes its
+/// entry to send the answer until the ticket drops, after the task queued that answer. A
+/// notification, a cancelled request or a refused one is never counted: it queues no answer of
+/// its own.
+struct Owed {
+    count: Arc<AtomicUsize>,
+    on: AtomicBool,
+}
+
+impl Owed {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        Self { count: count.clone(), on: AtomicBool::new(false) }
+    }
+
+    fn mark(&self) {
+        if !self.on.swap(true, Ordering::SeqCst) {
+            self.count.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Drop for Owed {
+    fn drop(&mut self) {
+        if *self.on.get_mut() {
+            self.count.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 /// What takes a request's entry for its own answer ([`InFlight::claim`]): its key and
@@ -98,6 +134,7 @@ impl InFlight {
             drained: AtomicBool::new(false),
             gauge,
             answered: Mutex::default(),
+            owed: Arc::default(),
         }
     }
 
@@ -145,10 +182,22 @@ impl InFlight {
         let key = id.to_string();
         let mut map = self.map();
         if self.drained.load(Ordering::SeqCst) {
-            return Ticket { claim: None, cancel: rx, _slot: slot, refused: true };
+            return Ticket {
+                claim: None,
+                cancel: rx,
+                _slot: slot,
+                refused: true,
+                owed: Owed::new(&self.owed),
+            };
         }
         if id.is_null() || map.contains_key(&key) {
-            return Ticket { claim: None, cancel: rx, _slot: slot, refused: false };
+            return Ticket {
+                claim: None,
+                cancel: rx,
+                _slot: slot,
+                refused: false,
+                owed: Owed::new(&self.owed),
+            };
         }
         let generation = self.next.fetch_add(1, Ordering::Relaxed);
         map.insert(
@@ -157,6 +206,7 @@ impl InFlight {
                 id: id.clone(),
                 generation,
                 method: method.to_owned(),
+                began: std::time::Instant::now(),
                 dual,
                 cancel: tx,
                 _slot: slot,
@@ -169,7 +219,24 @@ impl InFlight {
             cancel: rx,
             _slot: None,
             refused: false,
+            owed: Owed::new(&self.owed),
         }
+    }
+
+    /// The methods of this connection's requests in flight that began less than `within` ago,
+    /// but `except` (`shutdown_drain::holding_a_restart`).
+    pub(crate) fn recent_methods(
+        &self,
+        within: std::time::Duration,
+        except: &[&str],
+    ) -> Vec<String> {
+        let map = self.map();
+        map.values()
+            .filter(|entry| {
+                entry.began.elapsed() < within && !except.contains(&entry.method.as_str())
+            })
+            .map(|entry| entry.method.clone())
+            .collect()
     }
 
     /// The daemon stops: take every request in flight as a cancel takes it (its slot freed, its
@@ -222,7 +289,25 @@ impl InFlight {
     /// The request's task has its answer: true when it still owns it and sends it (or sent it
     /// already, [`Self::claim`]), false when a cancel answered the request already.
     pub(crate) fn finish(&self, ticket: &Ticket) -> bool {
-        ticket.claim.as_ref().is_none_or(|claim| self.claim(claim))
+        let Some(claim) = ticket.claim.as_ref() else {
+            return true;
+        };
+        let sends = self.claim(claim);
+        if sends {
+            ticket.owed.mark();
+        }
+        sends
+    }
+
+    /// How many answers [`Self::finish`] took off the map are not queued yet: each counts until
+    /// its ticket drops, after its task queued it (`prompt_carry::settled`).
+    pub(crate) fn owed(&self) -> usize {
+        self.owed.load(Ordering::SeqCst)
+    }
+
+    /// Whether no request is in flight.
+    pub(crate) fn is_idle(&self) -> bool {
+        self.map().is_empty()
     }
 
     /// How many requests are in flight now.

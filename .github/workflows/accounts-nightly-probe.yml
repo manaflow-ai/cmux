@@ -1,10 +1,9 @@
 name: Accounts NIGHTLY probe
 
+# Manual only: its hourly schedule never fired (the file is not on the default branch, 0 scheduled runs on record).
 # Non-gating evidence run: it exercises the published signed NIGHTLY and uploads the person-path receipt.
 # It never promotes, rolls back, or changes the NIGHTLY feed.
 on:
-  schedule:
-    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       build:
@@ -17,6 +16,12 @@ on:
         required: false
         default: ''
         type: string
+      flow:
+        description: github (connect GitHub, pick a repository) or cmux-sign-in (sign in, relaunch, sign out, sign back in)
+        required: false
+        default: github
+        type: choice
+        options: [github, cmux-sign-in]
 
 permissions:
   contents: read
@@ -35,7 +40,7 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || (github.run_attempt < 3 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || (github.run_attempt < 3 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 35
     env:
       CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_ACCOUNTS_PROBE_STACK_EMAIL }}
@@ -64,14 +69,16 @@ jobs:
           cp scripts/measure/accounts-nightly-probe.py runtime/scripts/measure/accounts-nightly-probe.py
           cp scripts/measure/accounts-nightly-probe.sh runtime/scripts/measure/accounts-nightly-probe.sh
           cp scripts/measure/accounts-nightly-launch.py runtime/scripts/measure/accounts-nightly-launch.py
+          cp scripts/measure/accounts-cmux-signin-probe.py runtime/scripts/measure/accounts-cmux-signin-probe.py
       - name: Run fresh-install Accounts probe
         working-directory: runtime
         env:
           BUILD: ${{ inputs.build }}
           DMG: ${{ inputs.dmg }}
+          FLOW: ${{ inputs.flow || 'github' }}
         run: |
           set -euo pipefail
-          args=()
+          args=("flow=$FLOW")
           if [ -n "$DMG" ]; then args+=("dmg=$DMG"); elif [ -n "$BUILD" ]; then args+=("build=$BUILD"); fi
           scripts/measure/accounts-nightly-probe.sh ${args[@]+"${args[@]}"}
       - name: Upload Accounts evidence

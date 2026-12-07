@@ -7,7 +7,8 @@ cmux-next-guards.yml's ci-guard-group, a pull_request_skip job (scripts/ci/affec
 one of them checks (a workflow, a setup script it greps) merged green and the guard went red on the next push.
 python_tests_reading_changes.py closes this for the linux-guard Python tests; this is its shell twin.
 
-A guard reads: itself, every tracked file it spells as a repo-relative path (`scripts/ci/install-zig.sh`,
+A guard reads: itself, every tracked file it spells as a repo-relative path (and one under tests/, scripts/, ci/ or
+.github/ that is not tracked yet, so the change that adds it routes here) (`scripts/ci/install-zig.sh`,
 `"$ROOT/.github/workflows/nightly.yml"`), and, through every tests/ or scripts/ shell file it spells, what that file
 spells in turn. A guard whose path in a spelled file is built from a variable is not followed; its own file and
 whatever else it spells still route it.
@@ -33,6 +34,29 @@ GUARD = re.compile(r"tests/test_[A-Za-z0-9_]+\.sh")
 PATH = re.compile(r"(?<![\w./-])(?:\.?/)?((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+)")
 VAR_PREFIX = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\"?/")
 FOLLOWED = (".sh", ".bash")
+# A submodule a guard reads (`"$ROOT_DIR/ghostty/build.zig.zon"`) is not in the step's checkout: ci-guards.yml
+# initializes it before the guard (its "Initialize Ghostty for Zig version guard" step), so this step does too. Without
+# it, tests/test_ghostty_zig_version_sync.sh failed every pull request that reached it (sed: can't read
+# ghostty/build.zig.zon, exit 2; base red 2026-12-07, run 47726843953).
+def submodules(root: Path) -> list[str]:
+    try:
+        text = (root / ".gitmodules").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return re.findall(r"^\s*path\s*=\s*(\S+)\s*$", text, re.M)
+
+
+def needed_submodules(guard: str, root: Path = ROOT) -> list[str]:
+    """The submodules GUARD spells a file in whose work tree is not checked out here."""
+    try:
+        text = VAR_PREFIX.sub(" ", (root / guard).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return []
+    spelled_paths = {m.group(1) for m in PATH.finditer(text)}
+    return [sub for sub in submodules(root)
+            if any(p.startswith(sub + "/") for p in spelled_paths) and not any((root / sub).iterdir() if (root / sub).is_dir() else [])]
+
+
 # One guard may not eat the step: a hang fails that guard, and the rest still run.
 GUARD_TIMEOUT = int(os.environ.get("SHELL_GUARD_TIMEOUT", "240"))
 
@@ -48,10 +72,22 @@ def guards(root: Path = ROOT) -> list[str]:
     return sorted({g for g in GUARD.findall(text) if (root / g).is_file()})
 
 
+# A spelled path no file has yet still counts under these trees, when it names a file (an extension): the pull
+# request that adds it then routes the step, and its drift test, on its own run. Before, only tracked paths
+# counted, so a change that made a spelled path real changed the map with no step to say so (cmux#70115 and
+# #70777 landed a minute apart on 2026-12-01; the map missed scripts/ci/check_runs_on_pools.py and every
+# pull request's Linux checks went red).
+PENDING_TREES = ("tests/", "scripts/", "ci/", ".github/")
+PENDING_NAME = re.compile(r"/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+$")
+
+
 def spelled(text: str, files: set[str]) -> set[str]:
-    """The tracked files a shell source spells as repo-relative paths."""
+    """The files a shell source spells as repo-relative paths: tracked ones, and ones not tracked yet under
+    PENDING_TREES that name a file."""
     text = VAR_PREFIX.sub(" ", text)
-    return {m.group(1) for m in PATH.finditer(text) if m.group(1) in files}
+    return {m.group(1) for m in PATH.finditer(text)
+            if m.group(1) in files or (m.group(1).startswith(PENDING_TREES) and PENDING_NAME.search(m.group(1))
+                                       and "*" not in m.group(1))}
 
 
 def reads(root: Path = ROOT, files: set[str] | None = None) -> dict[str, set[str]]:
@@ -121,8 +157,13 @@ def main(argv: list[str]) -> int:
     status = 0
     for guard, _ in chosen:
         print(f"::group::{guard}", flush=True)
+        code = 0
+        for sub in needed_submodules(guard):
+            print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
+            code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
         try:
-            code = subprocess.run(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
+            if not code:
+                code = subprocess.run(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
         except subprocess.TimeoutExpired:
             print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
             code = 124

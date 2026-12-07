@@ -1,7 +1,7 @@
 // The agent pane does not load ui/ui.css (main.tsx), so a ui/Menu popup draws only what the pane's
 // own stylesheets give it. A MenuPopup without a class of the pane's shows its rows bare: the
 // browser's font at its size, no row insets or hover, the check run into the name (Leo 2026-10-20,
-// Retry's model menu: "why the FUCK is this still unstyled???"; the preview card's Open in menu too).
+// Retry's model menu: "why is this still unstyled???"; the preview card's Open in menu too).
 // Every MenuPopup in the pane names its look (.acpmux-quick-menu is the composer menus' one), a
 // class the bundled pane's stylesheet styles (scripts/cmux-next/build-agent-pane-web.sh writes it;
 // the gallery frame loads ui.css too, so a gallery shot never shows a bare menu); a Submenu wears

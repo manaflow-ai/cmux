@@ -31,11 +31,16 @@ Two engines run a turn (`OPTCHAT_CHIEF_ENGINE`):
 
 A message sent while a turn works is steered into it at once (user
 2026-10-21: "we need to immediately interrupt and steer"; it replaces the
-2026-10-09 "a message never stops a turn"). When a person's message cannot
-go in now (acpmux refuses the steer), or Claude Code has not read it within
-`OPTCHAT_STEER_DEADLINE_SECONDS` (default 3; 0 waits for the next tool
-boundary), the turn is stopped at once, even mid-tool; its end posts
-nothing and the next turn starts with the message. The host never posts a
+2026-10-09 "a message never stops a turn"). A message never kills a tool
+call that runs (issue 74440: a cut `gh issue create` had filed its issue
+and the next turn filed it again). When a person's message cannot go in now
+(acpmux refuses the steer), the turn is stopped once no tool call runs.
+When Claude Code has not read it within `OPTCHAT_STEER_DEADLINE_SECONDS`
+(default 3; 0 waits for the next tool boundary), the running call first
+moves to the background; when it cannot move, the message waits for the
+call's end, where Claude Code reads it and the same turn answers it, and a
+long think with no call running is stopped at once. A stopped turn's end
+posts nothing and the next turn starts with the message. The host never posts a
 message of its own about it (the old front desk receipt "Got it. The Chief
 is busy with a turn ..." is gone: "no fake messages"). On the acpmux engine the brain steers the message into the running
 session (`brain/steer.rs`): acpmux's Claude Code adapter writes it to
@@ -208,8 +213,14 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
   its acpmux session, one `i|kind: text` line per entry (its task and later
   prompts as `user`, replies `talk`, tool calls `tool`, results `echo`; never
   the view it got), in pages of 30,000 characters that say where to go on.
-  Every report ends with `Full chat: zoom("a<N>")`. Subagents may zoom a
-  subagent too.
+  Every report in the Chief log ends with `Full chat: zoom("a<N>")`.
+  Subagents may zoom a subagent too.
+- A finished result no Chief post told is posted by the host once its
+  batching window passes (`brain/outcome_ledger.rs`): one message, one line
+  per subagent, `a<N> (title): what happened`, from its report, else its
+  kept last report, else its plain state. It never shows the log's `zoom`
+  footer, never posts an empty line, and skips a subagent a Chief post
+  already told or that runs again.
 - Before it starts a subagent in its own subagent directory, the host
   records that folder as trusted in acpmux (`acp.trust.set`, level
   trusted), so the user's first message in the subagent's pane is not held
@@ -609,6 +620,7 @@ $MUX_HOME/optchat/chat/           the chat's single-writer lock and the memory's
 $MUX_HOME/optchat/memory-jsonl-backup-<stamp>/  the old JSONL files of a migrated home, copied before the import
 $MUX_HOME/optchat/backup.json     the last backup outcome (ok, held with its text, retrying, off)
 $MUX_HOME/optchat/backup-allow.txt  message ids or summary names whose possible secret the user allowed
+$MUX_HOME/optchat/backup-kept-out.txt  file<TAB>owner of each export line kept out of the backup (a possible secret)
 $MUX_HOME/optchat/settings.json   per-Chief settings: {"backup": {"remote": true|false}}
 $MUX_HOME/optchat/person.md       the person profile: who the user is and how they want work done; written once with a default, then the user's (read at host start)
 $MUX_HOME/optchat/AGENTS.md       the user's own instructions, the end of the system prompt (read at host start)
@@ -754,13 +766,15 @@ pushed to a private `manaflow-ai/chief-memory-<home id>` repository, which
 `gh repo create --private` makes on the first push. If another Chief moves the
 branch, the persister fetches it and merges append-only `main/` and `tree/`
 JSONL lines before retrying, so neither writer's memory is replaced. Before
-each push the lines added since the last pushed commit are scanned (gitleaks
-when it is on PATH, else built-in shapes: GitHub, Anthropic, OpenAI, AWS,
-Slack, Stripe, Google and npm tokens, private keys). A hit holds the backup:
-nothing is pushed, `optchat/backup.json` says `(backup held: possible secret
-in message N)`, a `backup_held` trace event is written, host.log says how to
-release it (the message id or summary name on a line of
-`optchat/backup-allow.txt`). A failed push is retried by the persister thread
+each push the lines added since the last scanned commit
+(`refs/optchat/backup-scanned`) are scanned (gitleaks when it is on PATH, else
+built-in shapes: GitHub, Anthropic, OpenAI, AWS, Slack, Stripe, Google and npm
+tokens, private keys). A hit is kept out and the backup goes on: its file and
+message id go to `optchat/backup-kept-out.txt`, a `backup_kept_out` trace
+event names the message (never the secret), and every later push is a commit
+of HEAD's tree without the kept-out lines, so no pushed commit holds them.
+`optchat/backup.json` counts them (`kept_out`). To push a line anyway, put its
+message id or summary name on a line of `optchat/backup-allow.txt`. A failed push is retried by the persister thread
 with bounded jittered backoff and becomes a visible `blocked` status after its
 retry window; a turn never waits on it. On by default when `gh auth status`
 succeeds, except for tagged dev homes (`.../tags/<tag>`), which would each

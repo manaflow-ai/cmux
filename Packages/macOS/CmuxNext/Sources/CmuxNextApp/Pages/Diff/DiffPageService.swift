@@ -421,13 +421,21 @@ final class DiffPageService: InternalPageProvider {
         let provider = DiffPageProvider(ready: ready, sidecar: chat != nil ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
                                         stores: stores, git: tabGit, machine: tab.machine.map { machineName($0) }, chatPatch: chat != nil)
         let native = AppPageNativeProvider(services: services, page: .diff)
+        // The page keeps its annotations of selected code until its send dock sends them (ViewerSendPageProvider).
+        let send = services.agentTabs.paneShared.viewerAnnotations.map {
+            ViewerSendPageProvider(services: services, relay: $0, namespace: "cmux.diff", key: key,
+                                   scope: { [weak self] in self?.tabs[key]?.repository.map { .diff(root: $0.root) } },
+                                   owner: { [weak self] in self?.tabs[key]?.chat.map { .session($0.session) } })
+        }
         let routes = [PageRoute(prefix: "cmux.diff.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+            + (send.map { [PageRoute(prefix: "cmux.diff.send", provider: $0)] } ?? [])
         guard let page = PageWebView(descriptor: .diff, routes: routes, options: Self.engineOptions, surface: .diff,
                                      dynamicResources: DiffPatchSource { [weak provider] in provider?.ready }) else {
             ready?.cancel()
             return NSView()
         }
         native.anchor = { [weak page] in page }
+        send?.window = { [weak page] in page?.window }
         provider.confirmRevert = { [weak page] prompt in await DiffPageService.confirmRevert(prompt, over: page) }
         page.fileDrop = provider.folderDrop(page: page)
         provider.timeline = timeline

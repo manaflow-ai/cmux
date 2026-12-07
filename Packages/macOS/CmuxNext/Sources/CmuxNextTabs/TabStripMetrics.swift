@@ -150,14 +150,28 @@ public struct TabStripMetrics: Equatable, Sendable {
 
     /// Title room a crowded tab keeps beyond ``faviconCloseWidth``: about four characters of its title,
     /// faded, at rest (Lawrence msg 19596: 26 tabs showed "…" alone, "not very helpful"). The default
-    /// minimum tab width is the sum (`MetricTunables.tabMinInactiveWidth`). 32, not 24 (Leo 2026-11-27, ask ask-3729c9c563:
-    /// "why dont your tabs have any names/letters showing up?"): the x (hover) and a status mark (a working agent) each
-    /// take the trailing slot, which left 18 pt of a 24 pt room, under the 3-character floor that hides a sliver
-    /// (`TabCell.layoutTitle`), so a busy or hovered tab at the minimum never showed its title.
-    public static let crowdedTitleRoom: CGFloat = 32
+    /// minimum tab width is the sum (`MetricTunables.tabMinInactiveWidth`). 32 at Default, not 24 (Leo 2026-11-27, ask
+    /// ask-3729c9c563: "why dont your tabs have any names/letters showing up?"): the x (hover) and a status mark (a working
+    /// agent) each take the trailing slot, so the room left must pass ``titleFloor(fontSize:)``, which hides a sliver.
+    public static let crowdedTitleRoomAtDefault: CGFloat = 32
+
+    /// ``crowdedTitleRoomAtDefault`` at this density (Default's times its factor, as every size), and never less than the
+    /// icon-to-title gap and ``titleFloor(fontSize:)``: a flat 32 left Comfortable's hovered tab 24.5 pt beside the x,
+    /// under its 26 pt floor, so the title went blank on hover (Lucas 2026-12-03).
+    public var crowdedTitleRoom: CGFloat
+
+    /// The narrowest title a tab shows (`TabCell.layoutParts`): ``titleMinCharacters`` at `fontSize`, at least
+    /// ``titleMinVisibleWidth``. Less room hides the title: the icon alone, never a sliver.
+    public func titleFloor(fontSize: CGFloat) -> CGFloat {
+        Self.titleFloor(fontSize: fontSize, minVisibleWidth: titleMinVisibleWidth, characters: titleMinCharacters)
+    }
+
+    static func titleFloor(fontSize: CGFloat, minVisibleWidth: CGFloat, characters: CGFloat) -> CGFloat {
+        max(minVisibleWidth, ceil(fontSize * 0.55 * characters))
+    }
 
     /// The default narrowest inactive tab: the favicon, the close button and ``crowdedTitleRoom``.
-    public var crowdedMinimumWidth: CGFloat { faviconCloseWidth + Self.crowdedTitleRoom }
+    public var crowdedMinimumWidth: CGFloat { faviconCloseWidth + crowdedTitleRoom }
 
     /// Vertical inset of tabs inside the strip.
     public var stripVerticalPadding: CGFloat { max(0, (stripHeight - tabHeight) / 2) }
@@ -209,14 +223,20 @@ public struct TabStripMetrics: Equatable, Sendable {
         // passes the active one.
         let activeFloor = 2 * Metrics.tabBackgroundInset + contentLeadingInset + iconSize + titleCloseSpacing + closeButtonSize
             + contentTrailingInset
+        titleMinVisibleWidth = TabTunables.titleMinVisibleWidth.value
+        let densityRoom = Self.crowdedTitleRoomAtDefault * (Metrics.densityToken("densityScale") ?? Metrics.scale(1))
+        // A point over the floor: the cell snaps the icon and the x to pixels, which can take up to a point from the title.
+        let floorRoom = iconTitleSpacing + Self.titleFloor(fontSize: Typography.tabTitle.pointSize, minVisibleWidth: titleMinVisibleWidth,
+                                                           characters: titleMinCharacters) + 1
+        crowdedTitleRoom = max(densityRoom, floorRoom).rounded(.up)
         overflow = DesignSettings.shared.tabOverflow
         switch overflow {
         case .shrink:
             // Unset, the inactive minimum is `crowdedMinimumWidth` at this density's parts, not the tunable's
             // compact/comfortable pair: Default (level 0.5, #37274) draws Comfortable's 16 pt favicon, where the
-            // pair's 73 left 23 of `crowdedTitleRoom`'s 24. A larger inactive minimum (a user's) raises the active
+            // pair's 73 left 23 of the crowded title room's 24. A larger inactive minimum (a user's) raises the active
             // one, never the other way round.
-            let inactiveMinimum = MetricTunables.tabMinInactiveWidth.explicitValue ?? activeFloor + Self.crowdedTitleRoom
+            let inactiveMinimum = MetricTunables.tabMinInactiveWidth.explicitValue ?? activeFloor + crowdedTitleRoom
             minInactiveTabWidth = min(inactiveMinimum, maxTabWidth)
             minActiveTabWidth = min(max(Metrics.tabMinActiveWidth, activeFloor, minInactiveTabWidth), maxTabWidth)
         case .scroll:
@@ -225,7 +245,6 @@ public struct TabStripMetrics: Equatable, Sendable {
             minInactiveTabWidth = minActiveTabWidth
         }
         closeMinContentsWidth = TabTunables.closeMinContentsWidth.value
-        titleMinVisibleWidth = TabTunables.titleMinVisibleWidth.value
         stripHeight = Metrics.tabStripHeight
         tabHeight = Metrics.tabHeight
         // The first and last pills keep one gap to the strip's ends at every density (`Metrics.tabStripEndGap`).

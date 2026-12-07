@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "browserSignIn.signedOut" : {
+      "comment" : "Agent pane, browser sign-in: the card's explanation when the hub revoked or refused this browser's device",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This browser was signed out. Sign in again to open your chats."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تم تسجيل خروج هذا المتصفح. سجّل الدخول مرة أخرى لفتح محادثاتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ovaj preglednik je odjavljen. Ponovo se prijavite da otvorite razgovore."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne browser blev logget ud. Log ind igen for at åbne dine chats."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Browser wurde abgemeldet. Melde dich erneut an, um deine Chats zu öffnen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Se cerró la sesión en este navegador. Vuelve a iniciar sesión para abrir tus chats."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ce navigateur a été déconnecté. Reconnectez-vous pour ouvrir vos conversations."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Questo browser è stato disconnesso. Accedi di nuovo per aprire le tue chat."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "このブラウザはサインアウトされました。チャットを開くには再度サインインしてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "កម្មវិធីរុករកនេះត្រូវបានចាកចេញ។ ចូលម្តងទៀតដើម្បីបើកការជជែករបស់អ្នក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "이 브라우저는 로그아웃되었습니다. 채팅을 열려면 다시 로그인하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Denne nettleseren ble logget av. Logg på igjen for å åpne chattene dine."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ta przeglądarka została wylogowana. Zaloguj się ponownie, aby otworzyć czaty."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Este navegador foi desconectado. Entre novamente para abrir seus chats."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Этот браузер вышел из аккаунта. Войдите снова, чтобы открыть чаты."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เบราว์เซอร์นี้ออกจากระบบแล้ว ลงชื่อเข้าใช้อีกครั้งเพื่อเปิดแชทของคุณ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu tarayıcının oturumu kapatıldı. Sohbetlerinizi açmak için yeniden giriş yapın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Цей браузер вийшов з облікового запису. Увійдіть знову, щоб відкрити чати."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Trình duyệt này đã bị đăng xuất. Hãy đăng nhập lại để mở các cuộc trò chuyện."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此浏览器已退出登录。请重新登录以打开你的聊天。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "此瀏覽器已登出。請重新登入以開啟你的聊天。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

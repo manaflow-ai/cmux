@@ -900,9 +900,12 @@ pub(crate) fn persons_cmux_entry_under(
         let effective = crate::login_env::effective_for(Some("codex"), &env);
         let app_server = crate::codex_app_server::is_profile_launch(launch.argv);
         let program = if app_server {
+            // A gateway launcher (`sr2 codex app-server`) runs its own codex: it is asked.
             effective
                 .get("CODEX_PATH")
-                .filter(|p| !p.is_empty())
+                .filter(|p| {
+                    !p.is_empty() && !crate::codex_app_server::is_profile_launcher(launch.argv)
+                })
                 .cloned()
                 .or_else(|| launch.argv.first().cloned())
         } else {
@@ -1506,6 +1509,21 @@ impl AgentTools {
         if let Some(keep) = keep {
             let keep: Vec<&str> = keep.split(',').map(str::trim).collect();
             self.servers.retain(|s| keep.contains(&s.name.as_str()));
+        }
+        // The chat's chosen hosted MCP servers (`hosted_mcp_select.rs`, the composer's Cloud
+        // options): none chosen takes `cmux-hosted` out; else its server filters by the list.
+        let hosted_env = crate::hosted_mcp_select::SESSION_SERVERS_ENV;
+        if let Some(chosen) = session_env.get(hosted_env) {
+            let selection = crate::hosted_mcp_select::Selection::parse(Some(chosen.as_str()));
+            if selection.is_some_and(|s| !s.keeps_any()) {
+                self.servers.retain(|s| s.name != crate::hosted_mcp::SERVER_NAME);
+            }
+            for server in
+                self.servers.iter_mut().filter(|s| s.name == crate::hosted_mcp::SERVER_NAME)
+            {
+                server.env.retain(|(k, _)| k != hosted_env);
+                server.env.push((hosted_env.to_owned(), chosen.clone()));
+            }
         }
         let tools = session_env.get(MCP_TOOLS_ENV);
         let engine = session_env.get(CHIEF_ENGINE_ENV);

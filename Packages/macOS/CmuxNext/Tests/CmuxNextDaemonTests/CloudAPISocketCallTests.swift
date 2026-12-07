@@ -4,7 +4,7 @@ import Testing
 
 /// A Cloud API call on the app's own daemon connection (``CloudAPISocketCall``) is the `cmux cloud api` child's call
 /// without the child: the same operation and params (`cli/cloud_api.rs` `params`), the same answer line, and the same
-/// failure mapping (`from_error`). No child process and no temp file is made per call (fseventsd, 2026-11-30).
+/// failure mapping (`from_error`). No child process and no temp file is made per call (fseventsd).
 struct CloudAPISocketCallTests {
     private static func object(_ json: String) throws -> [String: JSONValue] {
         guard case .object(let value) = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)) else {

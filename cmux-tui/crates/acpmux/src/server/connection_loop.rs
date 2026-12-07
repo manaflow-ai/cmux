@@ -88,6 +88,8 @@ pub(super) async fn serve_connection_from(
         sent_rows: StdMutex::default(),
         omit_time_breakdown: AtomicBool::new(false),
         rows_left_out: AtomicU64::new(0),
+        page_hidden: AtomicBool::new(false),
+        list_hidden_at: AtomicU64::new(0),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
@@ -161,6 +163,11 @@ pub(super) async fn serve_connection_from(
     let cancel_waiters = Arc::new(Semaphore::new(NOTIFICATION_WAIT_LIMIT));
     let mut cancel_waits: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let dropped_notifications = Arc::new(AtomicU64::new(0));
+    // A take-over may capture this connection once its reader parks (`conn_capture.rs`).
+    let capturable = match &conn.transport {
+        Transport::LocalStream { movable: Some(movable), .. } => Some(movable.clone()),
+        _ => None,
+    };
     loop {
         // A reader past its byte bound is disconnected (`outbound.rs`): it reads again from its
         // cursor on a new connection, so nothing this one would still ask is answered. So is one
@@ -168,6 +175,7 @@ pub(super) async fn serve_connection_from(
         // fan-out task ended (a panic, the hub's feed closed): it would answer requests and never
         // push another record, so an attached client would wait on a chat that never moves. Its
         // reader sees the connection end and attaches again from its cursor.
+        let mut capture_now = false;
         let line = tokio::select! {
             biased;
             () = conn.out.closed() => None,
@@ -177,7 +185,24 @@ pub(super) async fn serve_connection_from(
                 None
             }
             line = inbound.recv() => line,
+            () = async {
+                match &capturable {
+                    Some(movable) => movable.capture_asked().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                capture_now = true;
+                None
+            }
         };
+        if capture_now {
+            if let Some(movable) = &capturable
+                && conn_capture::capture(&conn, movable, &mut fan, &inbound).await
+            {
+                break;
+            }
+            continue;
+        }
         let Some(line) = line else { break };
         if line.trim().is_empty() {
             continue;
@@ -288,6 +313,7 @@ pub(super) async fn serve_connection_from(
                 // The host's sender token (`sender_token.rs`) leaves the request here, before
                 // anything reads, stores, logs or forwards it; only a send's checks see it.
                 let sender_token = params.as_mut().and_then(crate::sender_token::take);
+                conn_capture::note_request(&conn, &id, &m, params.as_mut());
                 conn.bind_person(&hub, &m, &mut params);
                 if m == method::INITIALIZE {
                     requests::note_initialize(&conn, params.as_ref().unwrap_or(&Value::Null));
@@ -467,6 +493,16 @@ pub(super) async fn serve_connection_from(
                     }
                     let error = crate::request_cancel::cancelled_error();
                     conn.send_replying(&Message::err(id.clone(), error), Some(&cancelled));
+                }
+            }
+            // Page-level visibility hint from the host (`_acpmux/view {visible}` notification):
+            // pauses pushing other chats' list updates while hidden and sends one catch-up on show.
+            Message::Notification { method: m, params } if m == method::MUX_VIEW => {
+                if let Some(params) = params.as_ref()
+                    && crate::author::author(params).ok().flatten().is_none()
+                    && let Some(visible) = params.get("visible").and_then(Value::as_bool)
+                {
+                    view::set_page_visible(&hub, &conn, visible);
                 }
             }
             // A `_acpmux/v2` notification not in a frame line's form is no frame (`link_v2.rs`).

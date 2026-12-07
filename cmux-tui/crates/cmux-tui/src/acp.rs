@@ -6,6 +6,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use acpmux::cli::entry::{self, Invocation};
+use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
+use cmux_tui_core::server::agent_transfer::agent_update::MuxAgentUpdateExt;
+use cmux_tui_core::server::feed_client_ops::MuxFeedClientOpsExt;
 
 /// `cmux acp <args>`.
 pub(crate) fn run(args: Vec<OsString>) -> i32 {
@@ -143,6 +146,13 @@ pub(crate) fn install_daemon_acpmux(mux: &cmux_tui_core::Mux, socket: &Path) {
     mux.set_acpmux_handoff(daemon_acpmux_handoff(socket));
     // A shared chat's fork bundle goes through acpmux's secret masker (RFD 0115 step 4).
     mux.set_share_fork_masker(acpmux::secret_scan::mask);
+    // The offer to turn on an agent CLI's hooks reads cmux-tui-hooks' agents.
+    mux.set_agent_resume_matcher(cmux_tui_core::AgentResumeMatcher {
+        agent: |program| {
+            cmux_tui_hooks::resume_offer_agent(program).map(|agent| (agent.id, agent.name))
+        },
+        needed: cmux_tui_hooks::resume_offer_needed,
+    });
     if let Some(sender) = daemon_feed_reply_sender() {
         mux.set_feed_reply_sender(sender);
     }

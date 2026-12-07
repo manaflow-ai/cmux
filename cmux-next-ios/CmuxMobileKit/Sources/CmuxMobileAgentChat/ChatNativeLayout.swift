@@ -36,7 +36,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         var frame: CGRect
         var fill: UIColor
         var radius: CGFloat
-        /// A 1 px border in the card level's line (`CmuxMobileContentSurface.line(.card)`).
+        /// A 0.5 pt border in the separator color at half opacity.
         var bordered = false
     }
 
@@ -67,8 +67,6 @@ struct ChatNativeLayout: @unchecked Sendable {
         var file: Int?
         /// The region is a disclosure ("collapsed" until opened).
         var isDisclosure = false
-        /// The identifier UI tests find the region by.
-        var identifier: String?
     }
 
     /// Text runs, SF symbols, boxes, separators and tap regions, positioned in the row.
@@ -538,6 +536,30 @@ final class ChatNativeLayouts {
         let layout = ChatNativeLayout.make(row.kind, id: row.id, expanded: expanded, environment: environment)
         entries[row.id] = Entry(revision: revision, expanded: expanded, layout: layout)
         return layout
+    }
+
+    /// The layouts of `jobs`, made before this returns: rows the list shows in this frame (a jump
+    /// to the newest turn puts two screens of them in at once).
+    ///
+    /// One after another on the calling (main) thread, never on every core at once while the main
+    /// thread waits (`DispatchQueue.concurrentPerform`, as this did): the first text layout of a
+    /// launch initializes TextKit (`+[NSParagraphArbitrator initialize]` registers defaults and
+    /// posts a notification that waits for the main thread), so on a worker it waited for the main
+    /// thread while the main thread waited for it, and the app hung for good on opening a chat
+    /// (spindump, 2026-12-07, a gallery chat's first frame). All cores at once had measured no faster.
+    func makeTogether(_ jobs: [Job]) {
+        guard let environment else { return }
+        let fresh = jobs.filter { !has($0.id, revision: $0.revision, expanded: $0.expanded) }
+        guard fresh.count > 1 else { return }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        defer { ChatRowCost.add("together", "sync", CACurrentMediaTime() - start) }
+        #endif
+        for job in fresh {
+            entries[job.id] = Entry(revision: job.revision, expanded: job.expanded,
+                                    layout: ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
+        }
+        madeNow += fresh.count
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).
