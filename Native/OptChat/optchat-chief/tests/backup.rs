@@ -66,8 +66,13 @@ fn setup() -> Setup {
 }
 
 fn init_bare(bare: &Path) {
+    // The backup pushes `main`, and GitHub makes that first pushed branch the
+    // repository's default, so a clone checks it out. Name it here too: with
+    // stock git (the CI runners) a bare repository's HEAD is `master`, and a
+    // clone of it checks out nothing. The `-c` keeps every machine on stock git.
     let out = Command::new("git")
-        .args(["init", "-q", "--bare"])
+        .args(["-c", "init.defaultBranch=master", "init", "-q", "--bare"])
+        .arg("--initial-branch=main")
         .arg(bare)
         .output()
         .unwrap();

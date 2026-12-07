@@ -39,6 +39,7 @@ extension DevSwitches {
         .tabsQuickSlideLanding,
         .featuresVoice,
         .browserKeybar,
+        .chatTelegram,
         .perfDashboard,
         .chatList,
         .chatPace,
@@ -54,5 +55,6 @@ extension DevSwitches {
         .onboardingPermissions,
         .paletteStyle,
         .workspacesKnob,
+        .tabsPageMenu,
     ]
 }
