@@ -1156,8 +1156,8 @@ private nonisolated struct DockPreviewPage: View, Equatable {
     }
 }
 
-/// The card page's scale, handed to `content` (the placed card, which scales its page by it about
-/// the middle of what the card shows): the `phaseAnimator([0.95, 1.0], trigger: entry)` it replaces,
+/// The card's scale, handed to `content` (the placed card, which scales by it as one: its page,
+/// rounded corners, hairline and label): the `phaseAnimator([0.95, 1.0], trigger: entry)` it replaces,
 /// drawn frame by frame. The page rests at 0.95; when another tab's page swaps in
 /// (`entry` changes) it springs to 1, and back to rest once its spring has run and the card has
 /// stopped moving (`cardMoves`); a swap while it is up sends it back to rest. That is what the phase
@@ -1176,11 +1176,12 @@ private nonisolated struct DockPreviewPage: View, Equatable {
 /// its runs started during the glide or with nothing moving were drawn. No pop (Reduce Motion, the
 /// landing): 1.
 ///
-/// The scale goes to the placement, not onto the page here: on iPhone Duo's inner display the card
-/// shows the page's band, and the page is cut to the band before it is scaled, so at 0.95 the card
-/// shows the band inset as the iPhone's card shows its page, not 2.5 % more page each side from
-/// under the Workspaces list or the side strip (27de267c: 11-23 page points). The band is the
-/// placement's span, which it animates.
+/// The scale goes to the placement, not onto the page here: the placement cuts the page to the
+/// card's rounded shape first and scales the cut card, so at rest the page fills the card to its
+/// rounded corners. Scaled inside the card (the phase animator), the page rested square inside a
+/// hairline the size of the peak. On iPhone Duo's inner display the card shows the page's band,
+/// and the cut keeps it to the band at every scale: a page scaled on its own showed 2.5 % more page
+/// each side, from under the Workspaces list or the side strip (27de267c: 11-23 page points).
 private struct DockPagePop<Content: View>: View {
     var entry: Int
     /// Pops at all (no Reduce Motion, not while the card lands).
@@ -1289,7 +1290,7 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
     var shownWidth: CGFloat
     var seenMinX: CGFloat
     var cardSize: CGSize
-    /// The page's scale in the card (`DockPagePop`): 0.95 at rest, 1 at a pop's peak and landing.
+    /// The card's scale (`DockPagePop`): 0.95 at rest, 1 at a pop's peak and landing.
     var pop: CGFloat
     var focus: CGFloat
     var open: CGFloat
@@ -1335,21 +1336,8 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
         let span = OverviewLayout.pageSpan(seenMinX: seenMinX, shownMinX: shownMinX, shownWidth: shownWidth,
                                            pageWidth: size.width, cardward: 1 - toPage)
         let k = span.width > 0 ? r.width / span.width : 1
-        let page = content.frame(width: max(1, size.width * k), height: max(1, r.height))
-        // The span's middle, the pop's anchor: the page's middle on iPhone.
-        let anchor = UnitPoint(x: size.width > 0 ? (span.minX + span.width / 2) / size.width : 0.5, y: 0.5)
-        let card = Group {
-            // Banded (iPhone Duo's inner display; fixed for the layout, so the page keeps its identity
-            // through a landing): the page cut to the span, then scaled, so the band is inset at rest.
-            if shownMinX > 0 || shownWidth < size.width {
-                page.mask(alignment: .topLeading) {
-                    Rectangle().frame(width: max(1, span.width * k), height: max(1, r.height)).offset(x: span.minX * k)
-                }
-            } else {
-                page
-            }
-        }
-            .scaleEffect(pop, anchor: anchor)
+        let card = content
+            .frame(width: max(1, size.width * k), height: max(1, r.height))
             .offset(x: -span.minX * k)
             .frame(width: max(1, r.width), height: max(1, r.height), alignment: .topLeading)
             .overlay(alignment: .bottom) {
@@ -1372,6 +1360,8 @@ private nonisolated struct DockPreviewPlacement<Label: View>: ViewModifier, Anim
                     .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(hairline, lineWidth: 1) }
             }
         }
+        // The card pops as one, cut to its shape first: at rest its page reaches its rounded corners.
+        .scaleEffect(pop)
         .opacity(Double(open))
         .position(x: r.midX, y: r.midY)
     }
