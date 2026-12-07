@@ -10,11 +10,13 @@ from pathlib import Path
 import plistlib
 from queue import Empty, Queue
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from threading import Event, Thread
 import time
+from urllib.request import Request, urlopen
 import uuid
 
 NEXT_SCRIPTS = Path(__file__).resolve().parents[1] / "cmux-next"
@@ -365,6 +367,20 @@ def measure_relaunch(side, bundle, socket, pid, session, events, launch, daemon_
     return sample
 
 
+def download_build(digest, destination):
+    controller = os.environ.get("CMUX_CI_CONTROLLER", "").rstrip("/")
+    if not controller:
+        raise RuntimeError("--artifact requires the managed worker’s CMUX_CI_CONTROLLER")
+    headers = {"User-Agent": "cmux-fleet-recipe"}
+    lookup = Request(f"{controller}/v1/artifacts/sha256:{digest}/url", headers=headers)
+    with urlopen(lookup, timeout=30) as response:
+        url = json.load(response)["url"]
+    if not url.startswith(("https://", "http://")):
+        raise RuntimeError("the managed build store returned no download URL")
+    with urlopen(Request(url, headers=headers), timeout=600) as response, destination.open("xb") as out:
+        shutil.copyfileobj(response, out)
+
+
 def measure_copy(args):
     side = NEXT_SCRIPTS / "side-instance.sh"
     name = "wsopen-" + uuid.uuid4().hex[:8]
@@ -388,14 +404,18 @@ def measure_copy(args):
             finally:
                 subprocess.run(["hdiutil", "detach", mount], check=True)
         else:
+            archive = args.app_zip
+            if args.artifact:
+                archive = root / "managed.zip"
+                download_build(args.sha256, archive)
             digest = hashlib.sha256()
-            with args.app_zip.open("rb") as handle:
+            with archive.open("rb") as handle:
                 for block in iter(lambda: handle.read(1024 * 1024), b""):
                     digest.update(block)
             if digest.hexdigest() != args.sha256:
                 raise RuntimeError("the app zip does not match the requested SHA-256")
             unpacked = root / "artifact"
-            subprocess.run(["ditto", "-x", "-k", args.app_zip, unpacked], check=True)
+            subprocess.run(["ditto", "-x", "-k", archive, unpacked], check=True)
             source, = unpacked.glob("*.app")
             with (source / "Contents/Info.plist").open("rb") as handle:
                 commit = plistlib.load(handle).get("CMUXCommit", "")
@@ -428,6 +448,7 @@ if __name__ == "__main__":
     source.add_argument("--side", type=Path, help="directory of a disposable, running Nightly side instance")
     source.add_argument("--build", help="published Nightly build number")
     source.add_argument("--app-zip", type=Path, help="exact managed build zip already materialized on the worker")
+    source.add_argument("--artifact", help="managed build artifact digest in sha256:HEX form")
     parser.add_argument("--sha256", help="expected SHA-256 of --app-zip")
     parser.add_argument("--source", help="exact source commit expected in --app-zip")
     parser.add_argument("--relaunch", action="store_true", help="also measure relaunch into the same live daemon")
@@ -449,11 +470,15 @@ if __name__ == "__main__":
         parser.error("report path already exists")
     if args.build and not re.fullmatch(r"[0-9]+", args.build):
         parser.error("build must be the numeric Nightly build number")
-    if args.app_zip:
+    if args.artifact:
+        if args.sha256 or not re.fullmatch(r"sha256:[0-9a-f]{64}", args.artifact):
+            parser.error("--artifact takes its SHA-256 in sha256:HEX form")
+        args.sha256 = args.artifact.removeprefix("sha256:")
+    if args.app_zip or args.artifact:
         if not re.fullmatch(r"[0-9a-f]{64}", args.sha256 or "") or not re.fullmatch(r"[0-9a-f]{40}", args.source or ""):
-            parser.error("--app-zip requires the expected --sha256 and full --source commit")
+            parser.error("a managed build needs the expected SHA-256 and full --source commit")
     elif args.sha256 or args.source:
-        parser.error("--sha256 and --source apply to --app-zip")
+        parser.error("--sha256 and --source apply to a managed build")
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if args.side:
         measure(args.side, args.report, args.pairs, args.rows, args.timeout, args.workspace_fill, args.streaming)
