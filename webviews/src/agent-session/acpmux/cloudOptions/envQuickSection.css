@@ -5,11 +5,13 @@
 
 .ui-popup.ui-menu.acpmux-cloud-options-env-submenu {
   padding: 0;
-  max-height: min(460px, calc(100vh - 32px));
+  width: min(460px, calc(100vw - 32px));
+  height: min(360px, calc(100vh - 32px));
 }
 
 .ui-popup.ui-menu.acpmux-cloud-options-env-submenu > .ui-popup-scroll {
   flex: 1 1 auto;
+  height: 100%;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -18,9 +20,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(456px, calc(100vw - 32px));
-  max-width: 100%;
-  padding: 10px 12px 8px;
+  width: 100%;
+  min-height: 100%;
+  padding: 10px 12px 10px;
   box-sizing: border-box;
   color: var(--ds-color-fg, var(--agent-text));
 }
