@@ -27,7 +27,7 @@ const dotenv = [
   "API_BASE_URL=https://api.example.com",
   "OPENAI_API_KEY=sk-example",
   "export SENTRY_DSN='https://key@o0.ingest.sentry.io/1'",
-  "9INVALID=x",
+  "BAD-NAME=x",
 ].join("\n");
 
 async function load() {

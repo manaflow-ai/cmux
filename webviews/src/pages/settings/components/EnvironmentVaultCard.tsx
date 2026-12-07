@@ -250,7 +250,7 @@ export function VaultLists({
   // One form at a time is open besides the two add rows: an entry's edit or the .env import.
   const [editing, setEditing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [importing, setImporting] = useState<{ text: string } | null>(null);
+  const [importing, setImporting] = useState<{ text: string; at: number } | null>(null);
   // A refused variable's name and value move into the Secrets add row as they were: nothing is retyped.
   const [carried, setCarried] = useState<{ name: string; value: string; at: number } | null>(null);
   const [lastDraft, setLastDraft] = useState<{ name: string; value: string } | null>(null);
@@ -404,7 +404,7 @@ export function VaultLists({
           onDotenv={(text) => {
             clearFailure();
             setEditing(null);
-            setImporting({ text });
+            setImporting({ text, at: Date.now() });
           }}
         />
       </div>
@@ -416,6 +416,7 @@ export function VaultLists({
       {errorRow}
       {importing ? (
         <DotenvImport
+          key={importing.at}
           initialText={importing.text}
           saved={names}
           busy={busy}
@@ -434,7 +435,7 @@ export function VaultLists({
               onClick={() => {
                 clearFailure();
                 setEditing(null);
-                setImporting({ text: "" });
+                setImporting({ text: "", at: Date.now() });
               }}
             >
               {t("settingsPage.vault.importDotenv")}
@@ -626,7 +627,7 @@ export function EditForm({
   return (
     <div className="host-form environment-form" data-vault-policy={entry.name}>
       <label className="host-field">
-        <span>{t("settingsPage.vault.newValue")}</span>
+        <span className="row-help">{t("settingsPage.vault.newValue")}</span>
         <ValueField
           value={value}
           masked={delivery === "proxy"}
@@ -637,7 +638,7 @@ export function EditForm({
         />
       </label>
       <label className="host-field">
-        <span>{t("settingsPage.vault.kind")}</span>
+        <span className="row-help">{t("settingsPage.vault.kind")}</span>
         <Select
           label={t("settingsPage.vault.kind")}
           value={delivery}
@@ -650,18 +651,20 @@ export function EditForm({
         />
       </label>
       {delivery === "proxy" && (
-        <label className="host-field">
-          <span>{t("settingsPage.vault.hosts")}</span>
-          <Input
-            className="field"
-            data-vault-field="hosts"
-            value={hosts}
-            spellCheck={false}
-            placeholder="api.example.com"
-            onChange={(event) => setHosts(event.currentTarget.value)}
-          />
-          <span className="row-help">{t("settingsPage.vault.hostsHelp")}</span>
-        </label>
+        <>
+          <label className="host-field">
+            <span className="row-help">{t("settingsPage.vault.hosts")}</span>
+            <Input
+              className="field"
+              data-vault-field="hosts"
+              value={hosts}
+              spellCheck={false}
+              placeholder="api.example.com"
+              onChange={(event) => setHosts(event.currentTarget.value)}
+            />
+          </label>
+          <div className="row-help">{t("settingsPage.vault.hostsHelp")}</div>
+        </>
       )}
       <div className="host-actions">
         <Button type="button" data-vault="save" disabled={busy} onClick={save}>
@@ -836,18 +839,20 @@ export function DotenvImport({
             })}
           </div>
           {newSecrets && (
-            <label className="host-field">
-              <span>{t("settingsPage.vault.hosts")}</span>
-              <Input
-                className="field"
-                data-vault-field="hosts"
-                value={hosts}
-                spellCheck={false}
-                placeholder="api.example.com"
-                onChange={(event) => setHosts(event.currentTarget.value)}
-              />
-              <span className="row-help">{t("settingsPage.vault.importHostsHelp")}</span>
-            </label>
+            <>
+              <label className="host-field">
+                <span className="row-help">{t("settingsPage.vault.hosts")}</span>
+                <Input
+                  className="field"
+                  data-vault-field="hosts"
+                  value={hosts}
+                  spellCheck={false}
+                  placeholder="api.example.com"
+                  onChange={(event) => setHosts(event.currentTarget.value)}
+                />
+              </label>
+              <div className="row-help">{t("settingsPage.vault.importHostsHelp")}</div>
+            </>
           )}
         </>
       )}
