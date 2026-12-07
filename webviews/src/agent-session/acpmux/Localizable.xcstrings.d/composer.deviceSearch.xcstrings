@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.userComment" : {
-      "comment" : "Agent pane: label over an annotation's comment in the annotations list",
+    "composer.deviceSearch" : {
+      "comment" : "Agent pane",
       "extractionState" : "manual",
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "User comment:"
-          }
-        },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "تعليق المستخدم:"
+            "value" : "البحث في الأجهزة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Komentar korisnika:"
+            "value" : "Pretraži uređaje"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Brugerkommentar:"
+            "value" : "Søg i enheder"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kommentar:"
+            "value" : "Geräte durchsuchen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search devices"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Comentario del usuario:"
+            "value" : "Buscar dispositivos"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Commentaire de l’utilisateur :"
+            "value" : "Rechercher des appareils"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Commento dell’utente:"
+            "value" : "Cerca dispositivi"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ユーザーのコメント:"
+            "value" : "デバイスを検索"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "មតិអ្នកប្រើ៖"
+            "value" : "ស្វែងរកឧបករណ៍"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "사용자 댓글:"
+            "value" : "기기 검색"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Brukerkommentar:"
+            "value" : "Søk i enheter"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Komentarz użytkownika:"
+            "value" : "Szukaj urządzeń"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Comentário do usuário:"
+            "value" : "Buscar dispositivos"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Комментарий пользователя:"
+            "value" : "Поиск устройств"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "ความคิดเห็นของผู้ใช้:"
+            "value" : "ค้นหาอุปกรณ์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Kullanıcı yorumu:"
+            "value" : "Cihazlarda ara"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Коментар користувача:"
+            "value" : "Пошук пристроїв"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bình luận của người dùng:"
+            "value" : "Tìm thiết bị"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "用户评论："
+            "value" : "搜索设备"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "使用者留言："
+            "value" : "搜尋裝置"
           }
         }
       }
