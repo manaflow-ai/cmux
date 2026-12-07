@@ -1048,23 +1048,35 @@ mod endpoint_lifecycle_tests {
 
     #[tokio::test]
     async fn a_completed_endpoint_cleanup_accepts_independent_writer_exit() {
-        let cmd = command(None, "exit 0").unwrap();
-        let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
-        assert!(
-            tokio::time::timeout(Duration::from_secs(2), endpoint.child.wait())
+        use tokio::io::AsyncReadExt;
+
+        for diagnostics in ["", "buffered diagnostics"] {
+            let cmd = command(None, &format!("printf %s {} >&2", quote(diagnostics))).unwrap();
+            let mut endpoint = Endpoint::spawn(cmd, None).unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), endpoint.child.wait())
+                    .await
+                    .expect("fixture exit is bounded")
+                    .unwrap()
+                    .success()
+            );
+            assert!(endpoint.child.id().is_none());
+            // Observe writer closure even with unread diagnostics and after
+            // Darwin refuses a repeated signal to the already-ended group.
+            tokio::time::timeout(Duration::from_secs(2), endpoint.shutdown())
                 .await
-                .expect("fixture exit is bounded")
-                .unwrap()
-                .success()
-        );
-        assert!(endpoint.child.id().is_none());
-        // Cleanup must observe closed relay pipes even when Darwin refuses a
-        // repeated signal to the already-ended group. No cached PID is used.
-        tokio::time::timeout(Duration::from_secs(2), endpoint.shutdown())
+                .expect("completed endpoint cleanup is bounded")
+                .unwrap();
+            let mut observed = Vec::new();
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                endpoint.child.stderr.as_mut().unwrap().read_to_end(&mut observed),
+            )
             .await
-            .expect("completed endpoint cleanup is bounded")
+            .expect("diagnostics reach EOF")
             .unwrap();
-        drop(endpoint);
+            assert_eq!(observed, diagnostics.as_bytes());
+        }
     }
 
     #[test]
