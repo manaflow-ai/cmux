@@ -44,6 +44,38 @@ struct AgentPaneQuestionReturnGestureTests {
         #expect(view.questionKeyBinding == cached)
     }
 
+    /// A page built again (a release under memory pressure, a cold chat open) with a question already
+    /// waiting: the owner's bind came before the Chromium setup ended, found no channel, and no later
+    /// question change asked again. Return in the typed answer then reached the page as a plain key
+    /// and came back "Couldn't send your answer. Click the choice again to apply it." (2026-12-06).
+    @Test func aQuestionWaitingBeforeTheChromiumSetupEndsIsBoundWhenTheChannelIsReady() async throws {
+        let server = AcpmuxStandInServer()
+        try await server.start()
+        defer { server.stop() }
+        let source = try #require(AgentPageTestRoot.page)
+        let hosting = FakeChromiumHosting()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        hosting.beforeMaking = { for await _ in gate { return } }
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s"),
+                                             source: .bundled(source), pageHost: true, chromium: hosting))
+        let page = try #require(view.page)
+        let window = NSWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { view.close(); window.close() }
+        _ = try await view.model.transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
+        let pending = try #require(try JSONSerialization.jsonObject(
+            with: Data(AgentPaneRelayedAllowTests.pendingQuestion().utf8)) as? [String: Any])
+        view.model.transport.decisions.observe(pending, replyTo: nil)
+        let targets = [PageQuestionKeyTarget(sessionID: "s", permissionID: "p1")]
+        view.refreshQuestionKeyBinding()
+        #expect(!page.hasQuestionKeyTargets(targets), "the Chromium page is still being made")
+        release.yield()
+        await page.chromiumStart?.value
+        for _ in 0..<100 where !page.hasQuestionKeyTargets(targets) { await Task.yield() }
+        #expect(page.hasQuestionKeyTargets(targets), "the channel became ready and nothing bound the waiting question")
+    }
+
     @Test func pageVisibilityRevokesTheOwnersCachedBindingAndRequiresANewReturn() throws {
         let source = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s"),
