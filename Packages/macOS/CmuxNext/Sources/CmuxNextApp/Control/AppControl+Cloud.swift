@@ -134,7 +134,7 @@ extension AppControl {
             "missing_required": .array((compat?.missingRequired ?? []).map(JSONValue.string)),
             "missing_features": .array((compat?.missingOptional ?? []).map(JSONValue.string)),
             "file_ops": fileOps.map(JSONValue.bool) ?? .null,
-            "workspaces": .array(store.workspaces.map { $0.cloudMachineWorkspaceRow }),
+            "workspaces": .array(store.cloudMachineWorkspaceRows),
         ]
     }
 }
