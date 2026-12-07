@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47719786151",
+  "recorded_at": "2026-12-07T00:30:15Z",
+  "reason": "cmux-tui 9ea3a5138270 changes the image's cmux-tui (pinned 4d5c0d4b4880)",
+  "dry_run": false,
+  "cmux_tui": "9ea3a5138270e5c82f995a24b4613e68ee624e3c",
+  "fixes": [
+    {
+      "sha": "83770cddbfc471e0ccf0d4906eb7aacbc4bbb08c",
+      "mergedAt": "2026-12-06T15:39:33-08:00",
+      "subject": "acpmux: the phone's prompt on a peer stops with its access on the Mac (T45) (#76049)"
+    },
+    {
+      "sha": "7895304280945bc6f5c5a2757eecb5012adde38a",
+      "mergedAt": "2026-12-06T23:39:25Z",
+      "subject": "notices: send a User-Agent on source cache crate reads (#76032)"
+    },
+    {
+      "sha": "5caa2bf5871843285d9636e02e9394584e5350a5",
+      "mergedAt": "2026-12-06T23:36:28Z",
+      "subject": "Billing card: plan names line up with Austin's cmux NEXT Plus/Pro/Max (#72049)"
+    },
+    {
+      "sha": "3932d02cc03f49a567463d1a3b846c880b1434d7",
+      "mergedAt": "2026-12-06T23:16:23Z",
+      "subject": "cmux-tui: re-bless the api registry for acpmux's 545 methods (api-compat base red) (#76013)"
+    },
+    {
+      "sha": "f9b2abe6eb7487a0e0f745e190ee8dd0d06e7e08",
+      "mergedAt": "2026-12-06T15:14:36-08:00",
+      "subject": "acpmux: turning a phone's Full access off ends its running turn again (T45) (#76046)"
+    },
+    {
+      "sha": "8d1c420196bc7d1afb6aa62747d62e42d56eefa4",
+      "mergedAt": "2026-12-06T23:09:18Z",
+      "subject": "cmux-tui: per-commit build stamps are read by binaries only (relay, browser-host, cmux-tui-lib) (#75367)"
+    },
+    {
+      "sha": "83e385420ee1780ff061cb736fbe65303e2815ad",
+      "mergedAt": "2026-12-06T14:56:58-08:00",
+      "subject": "acpmux: an idle harness whose wrapper or agent an update moved hibernates again (#76031)"
+    },
+    {
+      "sha": "94bb3c1ff6a4c19513371255c497be3492244706",
+      "mergedAt": "2026-12-06T14:52:02-08:00",
+      "subject": "Cloud picker: Particle's own mark, short data-tier notes, the included model as Cloud's default; consent opens on the press (#75611)"
+    },
+    {
+      "sha": "af86e37df8c62f6c73f1d2aff755736192f0b5ca",
+      "mergedAt": "2026-12-06T14:38:39-08:00",
+      "subject": "acpmux: a phone's Full access off serves it as the Web again (T45) (#75993)"
+    },
+    {
+      "sha": "819ce71e3c5aa080343dcb69b15aa8d0d7d50794",
+      "mergedAt": "2026-12-06T22:24:52Z",
+      "subject": "AutoCloud e2e: Move to Cloud of Auto chats, Codex's Cloud 401, bounded Auto folder walk, move --json (#73632)"
+    },
+    {
+      "sha": "444730ff1732c18d72c56d8a586ba20fcd04ce4e",
+      "mergedAt": "2026-12-06T14:22:13-08:00",
+      "subject": "Carry checkout and registered lane data during session moves (RFD 0251) (#75725)"
+    },
+    {
+      "sha": "a4a16cf9742d93c109f978179049573ba1b91f65",
+      "mergedAt": "2026-12-06T13:41:51-08:00",
+      "subject": "acpmux: the Full-access phone is the app again for its mode picks (T45) (#75989)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-07T00:30:15Z",
+    "snapshot_id": "sh-d59ee36bccae4aba90caf049dc123e96",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47719786151): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c908f3d7adc12ab1d09165e97e1e4fa96adbbfe6",
+    "image": "cloud-native-auto-9ea3a513-47719786151-1",
+    "revision": "ci-47719786151-1",
+    "at": "2026-12-07T00:30:15Z"
+  },
+  "rolled_back": false
+}
