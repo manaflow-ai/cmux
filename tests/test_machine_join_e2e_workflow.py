@@ -240,6 +240,11 @@ class MachineJoinE2EWorkflow(unittest.TestCase):
         prep = step("Prepare the share")["run"]
         self.assertIn('sudo install -o root -g root -m 0755 "$CMUX_RD_BIN" "$JOIN_BASE/bin/cmux-rd"', prep)
         self.assertIn('ln -s "$1" "$HOME/.local/bin/cmux-rd"', prep)
+        # Hardened fleet runners deny opening PID 1's mount namespace from the job. A transient system unit
+        # still writes the host manager's /tmp without relying on nsenter or a runner-specific capability.
+        self.assertNotIn("nsenter", prep)
+        self.assertIn("sudo -n systemd-run --system --quiet --collect --wait --pipe", prep)
+        self.assertIn("--property=PrivateTmp=no -- /usr/bin/install -d -o root -g root -m 1777 /tmp/.X11-unix", prep)
         # The viewer is a disposable user of its own, recorded before it exists so its removal always runs.
         self.assertLess(prep.index('echo "viewer=$viewer"'), prep.index("sudo useradd"))
         self.assertIn('sudo loginctl enable-linger "$JOIN_USER"', prep)
