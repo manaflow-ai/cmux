@@ -41,7 +41,7 @@ nonisolated struct CEFDocumentScripts: Equatable, Sendable {
     /// protected media probe (page world), protected media relay (media world); the web notification wrapper (page
     /// world) and its relay (media world), main frame only.
     var media: [Script]
-    /// The email verification detector (its own world, main frame).
+    /// The email verification detector and the one-time code field watcher (their own world, main frame).
     var verification: [Script]
     /// The first contentful paint report (its own world, main frame); the page-channel path only:
     /// the DevTools path reads Page.lifecycleEvent instead (`CEFFirstPaintBridge`).
@@ -80,6 +80,10 @@ nonisolated struct CEFDocumentScripts: Equatable, Sendable {
         verification = [Script(world: VerificationPageScripts.world,
                                source: VerificationPageScripts.detectorScript(post: post.send(verifyChannel, "JSON.stringify(report)"),
                                                                               ready: post.ready(verifyChannel)),
+                               allFrames: false),
+                        Script(world: VerificationPageScripts.world,
+                               source: OneTimeCodeFieldScript.watcherScript(post: post.send(verifyChannel, "JSON.stringify(report)"),
+                                                                            ready: post.ready(verifyChannel)),
                                allFrames: false)]
         let paintChannel = BrowserFirstPaintScript.channel
         firstPaint = post == .pageChannel
