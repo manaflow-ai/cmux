@@ -2867,6 +2867,8 @@ class PipelineTest(unittest.TestCase):
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
             "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
             "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+        # #76204 gave web-browser the unguarded overflow tail while linux took the pull_request-only one.
+        self.assertEqual(wf["jobs"]["web-browser"]["runs-on"], wf["jobs"]["linux"]["runs-on"])
 
     def test_the_shim_step_runs_every_cpp_script(self) -> None:
         run = ci_steps.load().steps["shim-cpp"].run
