@@ -29,9 +29,9 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     private let queue: DispatchQueue
     /// Keeps the newest save per file for one coalescing window, then writes on ``queue``.
     private let writer: CoalescingFileWriter
-    private let limitFiles: Int
     private let limitBytes: Int
-    private let limitTotal: Int
+    private let retention: Retention
+
     /// Most files one folder keeps, so a trim's listing stays small whatever the chats weigh.
     public static let files = 500
     /// Most bytes one folder's files add up to: twenty full files, the bound when it was by count.
@@ -52,14 +52,17 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
                 accepts: (@Sendable (JSONValue) -> Bool)? = nil,
                 readQueued: @escaping @Sendable () -> Void = {}) {
         self.directory = directory
-        limitFiles = files
         limitBytes = bytes
-        limitTotal = totalBytes
+        let retention = Retention(directory: directory, files: files, bytes: totalBytes)
+        self.retention = retention
         self.accepts = accepts ?? { AgentPaneTailCache.holds($0) }
         self.readQueued = readQueued
         let queue = DispatchQueue(label: "com.cmuxterm.app.next.agent-pane.tail-disk", qos: qos)
         self.queue = queue
-        writer = CoalescingFileWriter(queue: queue, window: qos == .utility ? CoalescingFileWriter.defaultWindow : 0.02)
+        writer = CoalescingFileWriter(
+            queue: queue, window: qos == .utility ? CoalescingFileWriter.defaultWindow : 0.02,
+            onDrained: { retention.didDrain() }
+        )
     }
 
     /// The file chat `sessionId`'s tail is kept in.
@@ -76,7 +79,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
             return
         }
         let limitBytes = limitBytes, directory = directory
-        writer.save(to: file, then: { [self] in trim() }) {
+        writer.save(to: file, then: { [retention] in retention.didWrite(file) }) {
             var text = ""
             tail.appendCompactText(to: &text)
             let data = Data(text.utf8)
@@ -183,25 +186,80 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         return tail
     }
 
-    /// Keeps the newest files, by modification date, while there are at most ``limitFiles`` of them
-    /// and their sizes add up to at most ``limitTotal``; the newest is always kept. On the queue only.
-    private func trim() {
-        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-        guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
-        else { return }
-        let dated = files.map { file in
-            let values = try? file.blockingResourceValues(forKeys: keys)
-            return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
-        }
-        var kept = 0
-        var total = 0
-        for (file, _, size) in dated.sorted(by: { $0.1 > $1.1 }) {
-            if kept == 0 || (kept < limitFiles && total + size <= limitTotal) {
-                kept += 1
-                total += size
-            } else {
-                try? FileManager.checked.removeItem(at: file)
+    /// Keeps the newest files that fit the caps. All disk access here runs on the writer's queue.
+    private final class Retention: Sendable {
+        private struct Usage: Sendable {
+            var sizes: [String: Int] = [:]
+            var bytes = 0
+
+            mutating func record(_ file: URL, size: Int) {
+                bytes += size - (sizes.updateValue(size, forKey: file.lastPathComponent) ?? 0)
             }
+        }
+
+        private struct Batch: Sendable {
+            var usage: Usage?
+            var skippedScan = false
+        }
+
+        private let directory: URL
+        private let limitFiles: Int
+        private let limitBytes: Int
+        private let batch = Mutex(Batch())
+
+        init(directory: URL, files: Int, bytes: Int) {
+            self.directory = directory
+            limitFiles = files
+            limitBytes = bytes
+        }
+
+        func didWrite(_ file: URL) {
+            if let size = (try? file.blockingResourceValues(forKeys: [.fileSizeKey]))?.fileSize {
+                let fits = batch.withLock { batch in
+                    guard batch.usage != nil else { return false }
+                    batch.usage?.record(file, size: size)
+                    let fits = batch.usage.map { $0.sizes.count <= limitFiles && $0.bytes <= limitBytes } ?? false
+                    if fits { batch.skippedScan = true }
+                    return fits
+                }
+                if fits { return }
+            }
+            let usage = scanAndTrim()
+            batch.withLock { $0 = Batch(usage: usage) }
+        }
+
+        func didDrain() {
+            let skippedScan = batch.withLock { batch in
+                let skipped = batch.skippedScan
+                batch = Batch()
+                return skipped
+            }
+            // Same-profile app processes can overlap at relaunch. Recheck the live folder
+            // once after a batch that used its local sizes before releasing queued reads.
+            if skippedScan { _ = scanAndTrim() }
+        }
+
+        private func scanAndTrim() -> Usage? {
+            let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+            guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+            else { return nil }
+            let dated = files.map { file in
+                let values = try? file.blockingResourceValues(forKeys: keys)
+                return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize)
+            }
+            var usage = Usage()
+            var reliable = true
+            for (file, _, measuredSize) in dated.sorted(by: { $0.1 > $1.1 }) {
+                let size = measuredSize ?? 0
+                if usage.sizes.isEmpty || (usage.sizes.count < limitFiles && usage.bytes + size <= limitBytes) {
+                    usage.record(file, size: size)
+                    if measuredSize == nil { reliable = false }
+                } else {
+                    do { try FileManager.checked.removeItem(at: file) }
+                    catch { reliable = false }
+                }
+            }
+            return reliable ? usage : nil
         }
     }
 }
