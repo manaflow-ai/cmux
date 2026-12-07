@@ -39,7 +39,7 @@ jobs:
     # frozen-label: CI_COMPILE_CHECK_GATEWAY, written out as RFD 0185's unified gateway label as on
     # feat-cmux-next (#54437, #61222; goal linux-pickers-gone: no runs-on reads a variable). The if: still
     # skips the job when the variable is unset.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-mac","cmux-m","cmux-gateway"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gateway' }}
     permissions:
       statuses: write
     timeout-minutes: 35  # the client waits up to 600 + 1200 s plus its own slack
