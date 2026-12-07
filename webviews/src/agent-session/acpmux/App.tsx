@@ -1139,6 +1139,20 @@ function newestSettledForkSeq(settled: AcpmuxSnapshot["settled"]): number | unde
   return Math.max(...settled.forkSeqs);
 }
 
+/// This machine's folders' repositories name themselves in a chat's replies too (`hq#50346` for
+/// cmuxterm-hq, githubReferences.ts), not only on New Tab: read once per page (Leo 2026-12-07:
+/// "i feel like the chat should be able to predict them tho").
+let machineRepositoriesRead = false;
+function rememberMachineRepositories() {
+  if (machineRepositoriesRead) return;
+  machineRepositoriesRead = true;
+  void callNative<{ projects?: string[]; repos?: unknown; machine?: boolean }>("project.list")
+    .then((result) => rememberRepositories(listedProjects(result).map((project) => project.repo?.github)))
+    .catch(() => {
+      machineRepositoriesRead = false;
+    });
+}
+
 export function AcpmuxApp({ initialChat }: { initialChat?: InitialChat } = {}) {
   const [queryClient] = useState(createPaneQueryClient);
   return (
@@ -1865,6 +1879,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         const repository = typeof value?.repository === "string" && value.repository ? value.repository : undefined;
         knownGithubRepositories.set(cwd, repository);
         rememberRepositories([repository]);
+        rememberMachineRepositories();
         if (current) setGithubRepository(repository);
       })
       .catch(() => {});

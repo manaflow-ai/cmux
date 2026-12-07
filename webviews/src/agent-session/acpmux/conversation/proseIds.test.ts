@@ -43,3 +43,25 @@ test("an id inside a URL or a path is part of it", () => {
   ).toEqual([]);
   expect(ids("https://x.test/app.js?v=3a7bd3e2 then run 42709495104", "o/r").map((id) => id.kind)).toEqual(["run"]);
 });
+
+test("a bare #N carries the repository of the nearest named reference before it (rule 7)", () => {
+  const refs = proseIds("acme/x#3 then manaflow-ai/cmux#1 and #74561, #74564", { repository: "o/r" });
+  expect(refs.map((id) => (id.kind === "reference" ? [id.text, id.near ?? null] : null))).toEqual([
+    ["acme/x#3", null],
+    ["manaflow-ai/cmux#1", null],
+    ["#74561", "manaflow-ai/cmux"],
+    ["#74564", "manaflow-ai/cmux"],
+  ]);
+  // Nothing named before it: no hint.
+  const alone = proseIds("#5 first", { repository: "o/r" })[0]!;
+  expect(alone.kind === "reference" && alone.near).toBeFalsy();
+});
+
+test("a prose word before #N carries the hint; a glued unknown name does not", () => {
+  const refs = proseIds("Merged manaflow-ai/cmux#74550; its follow-ups #74561. Then x-y#5", { repository: "o/r" });
+  expect(refs.map((id) => (id.kind === "reference" ? [id.text, id.near ?? null] : null))).toEqual([
+    ["manaflow-ai/cmux#74550", null],
+    ["follow-ups #74561", "manaflow-ai/cmux"],
+    ["x-y#5", null],
+  ]);
+});

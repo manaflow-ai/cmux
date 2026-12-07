@@ -52,11 +52,48 @@ export function shortNames(repositories: readonly string[]): Map<string, string>
 /// Short repository names agents write in place of `owner/repo` (`cmux#12`), in agent replies only.
 export const REPOSITORY_ALIASES: ReadonlyMap<string, string> = shortNames(KNOWN_REPOSITORIES);
 
+/// Words an abbreviation never is: prose glued to a number ("PR#12", "CI#3") stays prose.
+const NOT_ABBREVIATIONS = new Set(["pr", "ci", "id", "no", "nr", "gh", "is", "it", "issue", "pull", "run", "build"]);
+
+/// The short forms a dashed repository name is written as (Leo 2026-12-07, of "hq#50346" and
+/// "cmux-infra#1470" drawn as text: "i feel like the chat should be able to predict them tho"):
+/// its last word (`cmuxterm-hq` is `hq`, `cmux-infra` is `infra`) and its initials
+/// (`leo-workspace` is `lw`). Derived from the person's own repositories, never a list in the app.
+export function abbreviations(name: string): string[] {
+  const words = name.toLowerCase().split(/[-_.]/).filter(Boolean);
+  if (words.length < 2) return [];
+  const out = [words.at(-1)!, words.map((word) => word[0]).join("")];
+  return [...new Set(out)].filter((short) => short.length >= 2 && !NOT_ABBREVIATIONS.has(short));
+}
+
+/// Each abbreviation (abbreviations) of `repositories` that exactly one of them has and that is no
+/// repository's own name: two repositories that shorten alike are named by neither.
+export function abbreviationNames(repositories: readonly string[]): Map<string, string> {
+  const full = new Set(repositories.map((repository) => repository.slice(repository.indexOf("/") + 1).toLowerCase()));
+  const out = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const repository of repositories)
+    for (const short of abbreviations(repository.slice(repository.indexOf("/") + 1))) {
+      if (full.has(short)) continue;
+      const kept = out.get(short);
+      if (kept && kept.toLowerCase() !== repository.toLowerCase()) shared.add(short);
+      else out.set(short, repository);
+    }
+  for (const short of shared) out.delete(short);
+  return out;
+}
+
 /// The GitHub repositories of this machine's folders (`project.list`'s and each chat folder's
 /// `origin`), which name their own short names (`hq#12`, `dev-notes #12`): the person's own
 /// checkouts, never a list shipped in the app. Only added to while the page lives.
 const machineRepositories = new Set<string>();
 let machineAliases: ReadonlyMap<string, string> = REPOSITORY_ALIASES;
+/// This machine's repositories by abbreviation (`hq#12` for `cmuxterm-hq`), after their full names.
+let machineAbbreviations: ReadonlyMap<string, string> = new Map();
+/// Bumped each time the names change, for drawn messages to read their references again
+/// (repositoryNamesVersion): history drawn before the names arrived links once they do.
+let namesVersion = 0;
+const namesListeners = new Set<() => void>();
 /// Names two of them share (`a/tools`, `b/tools`): `tools #3` names neither, so it is text.
 let sharedNames: ReadonlySet<string> = new Set();
 
@@ -76,17 +113,40 @@ export function rememberRepositories(repositories: Iterable<string | undefined>)
   for (const repository of machineRepositories)
     if (!all.some((known) => known.toLowerCase() === repository.toLowerCase())) all.push(repository);
   machineAliases = shortNames(all);
+  machineAbbreviations = abbreviationNames(all);
   const names = all.map((repository) => repository.slice(repository.indexOf("/") + 1).toLowerCase());
   sharedNames = new Set(names.filter((name, index) => names.indexOf(name) !== index));
+  namesVersion += 1;
+  for (const listener of namesListeners) listener();
 }
+
+/// Subscribes to the names' changes (useSyncExternalStore), with the version to compare.
+export function subscribeRepositoryNames(listener: () => void): () => void {
+  namesListeners.add(listener);
+  return () => void namesListeners.delete(listener);
+}
+export const repositoryNamesVersion = (): number => namesVersion;
 
 /// The short names agent replies may use: cmux's and this machine's (rememberRepositories).
 export const repositoryAliases = (): ReadonlyMap<string, string> => machineAliases;
+
+/// This machine's repositories (rememberRepositories), with cmux's: whose owners a bare
+/// `name#N` is looked up under (bareReferences.ts ownerCandidates).
+export const machineRepositoryList = (): readonly string[] => [...KNOWN_REPOSITORIES, ...machineRepositories];
+
+/// The repository a short name (`cmux`, `hq`, `cmux-infra`) names on this machine: one whose own
+/// name it is, else the one it abbreviates; undefined when none, or two, have it.
+function machineRepositoryNamed(name: string): string | undefined {
+  const key = name.toLowerCase();
+  if (sharedNames.has(key)) return undefined;
+  return machineAliases.get(key) ?? machineAbbreviations.get(key);
+}
 
 /** Forgets the machine's repositories (tests). */
 export function forgetRepositories(): void {
   machineRepositories.clear();
   machineAliases = REPOSITORY_ALIASES;
+  machineAbbreviations = new Map();
   sharedNames = new Set();
 }
 
@@ -107,7 +167,6 @@ export function githubReferences(
   aliases = false,
 ): GithubReference[] {
   const out: GithubReference[] = [];
-  const names = aliases ? machineAliases : undefined;
   for (const match of text.matchAll(REFERENCE)) {
     const groups = match.groups!;
     const start = match.index!;
@@ -121,7 +180,9 @@ export function githubReferences(
         ? shaped || machineRepositories.has(spaced)
           ? spaced
           : undefined
-        : names?.get(spaced.toLowerCase());
+        : aliases
+          ? machineRepositoryNamed(spaced)
+          : undefined;
       if (known) {
         out.push({ start, end, text: match[0], href: `https://github.com/${known}/${kind}/${number}` });
       } else if (aliases && sharedNames.has(spaced.toLowerCase())) {
@@ -143,8 +204,22 @@ export function githubReferences(
       continue;
     }
     const alias = groups.alias;
-    const repo = alias ? names?.get(alias.toLowerCase()) : (groups.repository ?? repository);
-    if (!repo) continue;
+    const repo = alias ? (aliases ? machineRepositoryNamed(alias) : undefined) : (groups.repository ?? repository);
+    if (!repo) {
+      // `cmux-infra#1470` with no repository of that name on this machine: kept with its name, for
+      // the transcript and the person's organizations to resolve (BareReferenceChip); it links only
+      // to a repository that has that pull request. A plain word glued to a number (`foo#12`) is text.
+      if (alias && aliases && /[A-Za-z]/.test(alias) && REPOSITORY_SHAPED.test(alias))
+        out.push({
+          start,
+          end,
+          text: match[0],
+          href: "",
+          bare: Number(groups.aliasNumber!.slice(1)),
+          named: alias,
+        });
+      continue;
+    }
     const number = groups.qualifiedNumber ?? groups.aliasNumber ?? groups.bareNumber;
     if (!number) continue;
     out.push({
