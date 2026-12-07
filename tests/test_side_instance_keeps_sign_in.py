@@ -40,21 +40,41 @@ class SideInstanceKeepsSignInTests(remake.SideInstanceRemakeTests):
         ident = self.make(nightly)
         files = self.sign_in(ident)
         before = [f.read_text() for f in files]
+        config = self.tmp / "side/pr-1/config/cmux-next.json"
+        settings = '{"experiments":{"cloudToggle":true},"cloud":{"autoCloud":true}}\n'
+        config.write_text(settings)
         self.run_side("remove", "pr-1", "--keep-sign-in")
         self.assertEqual([f for f in files if f.exists()], [])
+        self.assertFalse(config.exists())
         self.assertEqual(self.make(nightly), ident)
         self.assertEqual([f.read_text() for f in files], before)
         self.assertEqual([oct(f.stat().st_mode & 0o777) for f in files], ["0o600", "0o600"])
+        self.assertEqual(config.read_text(), settings)
         self.assertFalse((files[0].parent / "settings.json").exists())
+        self.assertFalse((self.tmp / "side/.kept-sign-in/pr-1").exists())
+
+    def test_remake_after_keep_sign_in_keeps_settings_even_when_signed_out(self):
+        nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
+        ident = self.make(nightly)
+        config = self.tmp / "side/pr-1/config/cmux-next.json"
+        settings = '{"cloud":{"autoCloud":true}}\n'
+        config.write_text(settings)
+        self.run_side("remove", "pr-1", "--keep-sign-in")
+        self.assertFalse(config.exists())
+        self.assertEqual(self.make(nightly), ident)
+        self.assertEqual(config.read_text(), settings)
         self.assertFalse((self.tmp / "side/.kept-sign-in/pr-1").exists())
 
     def test_a_different_identity_gets_nothing(self):
         ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
         files = self.sign_in(ident)
+        config = self.tmp / "side/pr-1/config/cmux-next.json"
+        config.write_text('{"cloud":{"autoCloud":true}}\n')
         self.run_side("remove", "pr-1", "--keep-sign-in")
         other = self.make(self.app("dev", "com.cmuxterm.app.debug.next", "next"))
         self.assertNotEqual(other["bundle"], ident["bundle"])
         self.assertEqual([f for f in files if f.exists()], [])
+        self.assertFalse(config.exists())
         support = self.home / "Library/Application Support"
         self.assertEqual(list(support.rglob("credentials.json")), [])
         self.assertFalse((self.tmp / "side/.kept-sign-in/pr-1").exists())

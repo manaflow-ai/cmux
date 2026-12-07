@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { type AnyRouter, createLink } from "@tanstack/react-router";
 import { useSettingsState } from "../context";
 import { categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
@@ -61,7 +61,17 @@ const SectionLink = createLink(function SectionAnchor({
  * so it never marks a section the page is not showing. The last section, More, starts closed (one
  * settings area, David Beyer 2026-11-20: Settings felt overwhelming), so the top level stays short;
  * it opens on a click, and while one of its categories is shown. */
-export function SectionList({ current, onSelect }: { current: string | null; onSelect: (section: string) => void }) {
+export const SectionList = memo(function SectionList({
+  current,
+  onSelect,
+  hidden = false,
+}: {
+  current: string | null;
+  onSelect: (section: string) => void;
+  /** Hidden while a search shows its results in its place (SettingsApp): it stays mounted, so the
+   * key that ends the search draws no list (searchKeepsList.test). */
+  hidden?: boolean;
+}) {
   const state = useSettingsState();
   const betaChips = useBetaChips();
   // A narrow pane's strip (sectionStrip.ts): its edges fade where categories are past them, a wheel
@@ -83,52 +93,45 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
       stopEdges?.();
     };
   }, []);
+  // Also as the list shows again after a search: a result may have opened another category while
+  // the list was hidden, where the strip has no size to scroll in.
   useEffect(() => {
+    if (hidden) return;
     const node = strip.current;
     const link = node?.querySelector<HTMLElement>(".section-link[aria-current]");
     if (node && link) revealInStrip(node, link);
-  }, [current]);
+  }, [current, hidden]);
   const link = (category: Category) => {
     const mark = badge(state, category.id);
     return (
-      <SectionLink<AnyRouter, string, string>
+      <SectionEntry
         key={category.id}
-        to="/settings/$section"
-        params={{ section: category.id }}
-        activeOptions={{ exact: true }}
-        activeProps={{}}
-        className="section-link"
-        draggable={false}
-        data-section-link={category.id}
+        category={category}
         currentPage={category.id === current}
-        onClick={() => onSelect(category.id)}
-      >
-        <span className="section-icon" data-category={category.id}>
-          <CategoryIcon categoryId={category.id} symbol={category.symbol} />
-        </span>
-        <span className="section-name">{text(category.title)}</span>
-        {betaChips && isExperimentalCategory(category.id) && <BetaChip />}
-        {mark && (
-          <span className={`badge badge-${mark}`} data-badge={mark}>
-            <Icon name={mark} />
-            <span className="visually-hidden">
-              {mark === "warning" ? t("settingsPage.problems", settingsFileName(state.host)) : t(BADGE_TEXT[mark])}
-            </span>
-          </span>
-        )}
-      </SectionLink>
+        beta={betaChips && isExperimentalCategory(category.id)}
+        mark={mark}
+        markLabel={
+          mark === "warning"
+            ? t("settingsPage.problems", settingsFileName(state.host))
+            : mark
+              ? t(BADGE_TEXT[mark])
+              : ""
+        }
+        onSelect={onSelect}
+      />
     );
   };
   // Each run of categories sits under its small header (Look and Feel, AI, ...), the layout the
   // Swift `SettingsPageLayout.sidebarSections` exports; the lead run (General, Updates) has none.
   return (
-    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")}>
+    <nav ref={stripRef} className="section-list" aria-label={t("settingsPage.sections")} hidden={hidden}>
       {shownSidebarSections(state.host?.dev_build === true).map(({ section, categories }) =>
         section.collapsed ? (
           <CollapsedSection
             key={section.id}
             section={section}
             holdsCurrent={categories.some((category) => category.id === current)}
+            listHidden={hidden}
           >
             {categories.map(link)}
           </CollapsedSection>
@@ -152,7 +155,52 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
       )}
     </nav>
   );
-}
+});
+
+/** One category's link. A memo: a search's first key (and the key that ends it) unmarks the shown
+ * category, which drew all ~30 router links again for the one whose mark changed (each builds its
+ * location: Chromium profile, 2026-12-03). */
+const SectionEntry = memo(function SectionEntry({
+  category,
+  currentPage,
+  beta,
+  mark,
+  markLabel,
+  onSelect,
+}: {
+  category: Category;
+  currentPage: boolean;
+  beta: boolean;
+  mark: "warning" | "lock" | null;
+  markLabel: string;
+  onSelect: (section: string) => void;
+}) {
+  return (
+    <SectionLink<AnyRouter, string, string>
+      to="/settings/$section"
+      params={{ section: category.id }}
+      activeOptions={{ exact: true }}
+      activeProps={{}}
+      className="section-link"
+      draggable={false}
+      data-section-link={category.id}
+      currentPage={currentPage}
+      onClick={() => onSelect(category.id)}
+    >
+      <span className="section-icon" data-category={category.id}>
+        <CategoryIcon categoryId={category.id} symbol={category.symbol} />
+      </span>
+      <span className="section-name">{text(category.title)}</span>
+      {beta && <BetaChip />}
+      {mark && (
+        <span className={`badge badge-${mark}`} data-badge={mark}>
+          <Icon name={mark} />
+          <span className="visually-hidden">{markLabel}</span>
+        </span>
+      )}
+    </SectionLink>
+  );
+});
 
 /**
  * A section drawn closed (More): its header is a button with the count of its categories and a
@@ -163,15 +211,24 @@ export function SectionList({ current, onSelect }: { current: string | null; onS
 function CollapsedSection({
   section,
   holdsCurrent,
+  listHidden,
   children,
 }: {
   section: SidebarSection;
   holdsCurrent: boolean;
+  /** The list is hidden while a search shows; as it shows again the section opens as it would on a
+   * fresh list: open only while it holds the shown category. */
+  listHidden: boolean;
   children: ReactNode;
 }) {
   const id = useId();
   const [open, setOpen] = useState(holdsCurrent);
   const [held, setHeld] = useState(holdsCurrent);
+  const [wasHidden, setWasHidden] = useState(listHidden);
+  if (wasHidden !== listHidden) {
+    setWasHidden(listHidden);
+    if (!listHidden && open !== holdsCurrent) setOpen(holdsCurrent);
+  }
   if (held !== holdsCurrent) {
     setHeld(holdsCurrent);
     if (holdsCurrent && !open) setOpen(true);

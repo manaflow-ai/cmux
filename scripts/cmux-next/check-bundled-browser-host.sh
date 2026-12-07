@@ -103,8 +103,8 @@ if (( hardened )); then
   host_sig="$(/usr/bin/codesign -d --verbose=2 "$host" 2>&1 || true)"
   daemon_sig="$(/usr/bin/codesign -d --verbose=2 "$daemon" 2>&1 || true)"
   [[ "$host_sig" =~ flags=[^$'\n']*runtime ]] || fail "$host is not signed with the hardened runtime"
-  host_authority="$(grep -m1 '^Authority=' <<<"$host_sig" || true)"
-  daemon_authority="$(grep -m1 '^Authority=' <<<"$daemon_sig" || true)"
+  host_authority="$(grep -m1 '^Authority=' < <(printf '%s\n' "$host_sig") || true)"
+  daemon_authority="$(grep -m1 '^Authority=' < <(printf '%s\n' "$daemon_sig") || true)"
   if [[ "$host_sig" == *$'\nSignature=adhoc'* && "$daemon_sig" == *$'\nSignature=adhoc'* ]]; then
     # An ad-hoc dry run (sign-cmux-bundle.sh with identity "-") has no authority to compare.
     echo "browser host and bin/cmux are both ad-hoc signed"

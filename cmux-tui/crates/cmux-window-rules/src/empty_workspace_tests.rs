@@ -393,3 +393,38 @@ fn the_state_round_trips_as_json() {
         serde_json::json!({"populating": 2})
     );
 }
+
+#[test]
+fn successful_populate_clears_kept_after_failed_close_for_future_failures() {
+    let mut repair = Repair::default();
+    assert_eq!(repair.phase_label(), "idle");
+    assert_eq!(repair.workspace_phase("w1"), WorkspacePhase::Empty);
+    assert_eq!(repair.workspace_phase_label("w1"), "empty");
+
+    repair.begin_populating("w1");
+    repair.keep_after_failed_close("w1");
+    assert_eq!(
+        repair.workspace_phase("w1"),
+        WorkspacePhase::Populating { depth: 1, kept_after_failed_close: true }
+    );
+    assert_eq!(repair.workspace_phase_label("w1"), "populating");
+    assert_eq!(repair.phase_label(), "settling");
+
+    repair.finish_populating("w1", true, None, LIVE);
+    assert_eq!(repair.states.get("w1"), Some(&FirstTerminal::AwaitingPane));
+    assert_eq!(repair.workspace_phase("w1"), WorkspacePhase::AwaitingPane);
+    assert_eq!(repair.workspace_phase_label("w1"), "awaiting_pane");
+    assert!(
+        !repair.kept_after_failed_close.contains("w1"),
+        "successful populate must consume kept_after_failed_close"
+    );
+
+    // A later populate failure without a fresh keep_after_failed_close closes instead of leaking.
+    repair.begin_populating("w1");
+    repair.finish_populating("w1", false, Some("later-error"), LIVE);
+    assert_eq!(repair.states.get("w1"), Some(&FirstTerminal::Closing));
+    assert_eq!(repair.workspace_phase("w1"), WorkspacePhase::Closing);
+    assert_eq!(repair.workspace_phase_label("w1"), "closing");
+    assert_eq!(repair.failure("w1"), None);
+    assert_eq!(FirstTerminal::Closing.phase_label(), "closing");
+}
