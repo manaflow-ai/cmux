@@ -164,25 +164,105 @@ async function authorize(api: MachineApi, b: SshAuthorize): Promise<SshAuthorize
 
 // ---------- tunnels ----------
 
+function egressAllowedIPv4(a: number, b: number, loopbackOk: boolean): boolean {
+  if (a === 127) return loopbackOk;
+  return !(a === 0 || (a === 169 && b === 254) || a >= 224);
+}
+
+function parseIPv6Bytes(ip: string): Uint8Array | undefined {
+  const parts = ip.toLowerCase().split("::");
+  if (parts.length > 2) return undefined;
+  const parseHalf = (text: string, allowIPv4: boolean): number[] | undefined => {
+    if (!text) return [];
+    const groups = text.split(":");
+    const words: number[] = [];
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i]!;
+      if (g.includes(".")) {
+        if (!allowIPv4 || i !== groups.length - 1) return undefined;
+        const octets = g.split(".");
+        if (octets.length !== 4) return undefined;
+        const nums = octets.map((o) => (/^\d{1,3}$/.test(o) ? Number(o) : NaN));
+        if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return undefined;
+        words.push((nums[0]! << 8) | nums[1]!, (nums[2]! << 8) | nums[3]!);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(g)) return undefined;
+        words.push(parseInt(g, 16));
+      }
+    }
+    return words;
+  };
+  const left = parseHalf(parts[0]!, parts.length === 1);
+  if (!left) return undefined;
+  let words: number[];
+  if (parts.length === 1) {
+    if (left.length !== 8) return undefined;
+    words = left;
+  } else {
+    const right = parseHalf(parts[1]!, true);
+    if (!right || left.length + right.length >= 8) return undefined;
+    words = [...left, ...new Array<number>(8 - left.length - right.length).fill(0), ...right];
+  }
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 8; i++) {
+    bytes[i * 2] = (words[i]! >> 8) & 0xff;
+    bytes[i * 2 + 1] = words[i]! & 0xff;
+  }
+  return bytes;
+}
+
 /**
  * Whether a tunnel may end at `ip`. Never the link-local range (169.254.0.0/16 and fe80::/10: the cloud's
  * metadata service lives there), the unique-local IPv6 range some clouds serve metadata on (fc00::/7), the
  * unspecified address, or multicast. Loopback only when the caller named it (`loopbackOk`): a public name that
  * resolves to this machine's loopback is DNS rebinding.
+ *
+ * Parses IPv6 into its 16 raw bytes so hex IPv4-mapped (`::ffff:a9fe:a9fe`, which WHATWG URL emits),
+ * non-compressed (`0::1`, `0:0:0:0:0:0:0:0`), NAT64 (`64:ff9b::/96`), IPv4-translated (`::ffff:0:0:0/96`),
+ * and 6to4 (`2002::/16`) forms cannot bypass string prefix checks.
  */
 export function egressAllowed(ip: string, loopbackOk: boolean): boolean {
   const kind = isIP(ip);
   if (kind === 4) {
     const [a = 0, b = 0] = ip.split(".").map(Number);
-    if (a === 127) return loopbackOk;
-    return !(a === 0 || (a === 169 && b === 254) || a >= 224);
+    return egressAllowedIPv4(a, b, loopbackOk);
   }
   if (kind !== 6) return false;
-  const v = ip.toLowerCase();
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
-  if (mapped) return egressAllowed(mapped[1]!, loopbackOk);
-  if (v === "::1") return loopbackOk;
-  if (v === "::" || /^fe[89ab]/.test(v) || /^f[cd]/.test(v) || v.startsWith("ff")) return false;
+  const b = parseIPv6Bytes(ip);
+  if (!b) return false;
+  const zeroThrough = (end: number) => {
+    for (let i = 0; i < end; i++) if (b[i] !== 0) return false;
+    return true;
+  };
+  // Unspecified (::) and loopback (::1) in any representation.
+  if (zeroThrough(15)) {
+    if (b[15] === 0) return false;
+    if (b[15] === 1) return loopbackOk;
+  }
+  // IPv4-mapped (::ffff:0:0/96), whether dotted-quad or hex (::ffff:a9fe:a9fe, ::ffff:7f00:1).
+  if (zeroThrough(10) && b[10] === 0xff && b[11] === 0xff) {
+    return egressAllowedIPv4(b[12]!, b[13]!, loopbackOk);
+  }
+  // IPv4-translated (::ffff:0:0:0/96), NAT64 well-known (64:ff9b::/96), and deprecated IPv4-compatible (::/96).
+  if (
+    (zeroThrough(8) && b[8] === 0xff && b[9] === 0xff && b[10] === 0 && b[11] === 0) ||
+    (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b[4] === 0 && b[5] === 0 && b[6] === 0 && b[7] === 0 && b[8] === 0 && b[9] === 0 && b[10] === 0 && b[11] === 0) ||
+    zeroThrough(12)
+  ) {
+    return egressAllowedIPv4(b[12]!, b[13]!, false);
+  }
+  // NAT64 local-use (64:ff9b:1::/48).
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && b[4] === 0x00 && b[5] === 0x01) {
+    return false;
+  }
+  // 6to4 (2002::/16) embeds an IPv4 address in bytes 2..5.
+  if (b[0] === 0x20 && b[1] === 0x02) {
+    return egressAllowedIPv4(b[2]!, b[3]!, false);
+  }
+  // Link-local (fe80::/10), deprecated site-local (fec0::/10), unique-local (fc00::/7), multicast (ff00::/8).
+  if ((b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) || (b[0] === 0xfe && (b[1]! & 0xc0) === 0xc0) || (b[0]! & 0xfe) === 0xfc || b[0] === 0xff) {
+    return false;
+  }
   return true;
 }
 

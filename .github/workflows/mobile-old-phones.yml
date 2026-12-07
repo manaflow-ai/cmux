@@ -154,8 +154,8 @@ jobs:
       fail-fast: false
       matrix:
         api: ${{ fromJSON(needs.phones.outputs.apis) }}
-    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-only: needs cmux-has-netem, an owned-only label
+    # Why: needs Docker (container); cmux-has-docker keeps it in a one-job VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-docker"]') }} # owned-only: needs cmux-has-docker, an owned-only label
     timeout-minutes: 60
     environment:
       name: ${{ matrix.api == 'prod' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}

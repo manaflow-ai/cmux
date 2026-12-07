@@ -1622,10 +1622,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: scripts/cmux-next/release
-      # Right before the deploy: hold released, 6 h spacing, and production's backend changes are
+      # Right before the deploy: hold released, and production's backend changes are
       # in the candidate by ancestry or patch-equivalent cherry-pick (an older job never downgrades).
       # Exit 3 = hold: the job fails.
-      - name: Recheck the hold, the spacing and the lineage
+      - name: Recheck the hold and the lineage
         working-directory: .
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -1730,7 +1730,7 @@ jobs:
       - name: Smoke production after the rollback
         run: |
           curl -fsS https://cloud-api.cmux.dev/v1/health
-          echo "::warning title=cmux-api rolled back::automatic promotes hold the rolled-back commit; the next newer staging-proven commit promotes itself after the 6 h spacing. To stop that too, set CMUX_NEXT_PRODUCTION_HOLD to a hold value."
+          echo "::warning title=cmux-api rolled back::automatic promotes hold the rolled-back commit; the next newer staging-proven commit promotes itself. To stop that too, set CMUX_NEXT_PRODUCTION_HOLD to a hold value."
 
   # The Chief brain's off switch on production: the serving commit again with CHIEF_BRAIN_ENABLED "0"
   # (deploy-worker.sh CMUX_DEPLOY_CHIEF_OFF). Same code, so no lifecycle change: target=rollback turns
