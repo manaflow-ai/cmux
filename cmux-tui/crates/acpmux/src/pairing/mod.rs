@@ -16,8 +16,10 @@
 //!   (cmux-mobile-host) splices to this daemon. Never from a ticket: only
 //!   the person issues one (`_acpmux/pair_issue`), and the app holds it in
 //!   memory for that phone's link. Its connections are served as
-//!   `Origin::Web`, with every rule the shared dashboard token has, but they
-//!   name the phone, so its own Full-access setting (below) can cover them.
+//!   `Origin::Web` and name the phone. With its Full-access setting on (the
+//!   default) it is held to what the Mac app is held to
+//!   (`Hub::owner_phone_as_app`, T45); turned off, to every rule the shared
+//!   dashboard token has.
 //!
 //! A ticket is a bearer secret: single use, short-lived (15 minutes by
 //! default), revocable, and stored here only as its SHA-256. A device
@@ -34,7 +36,8 @@
 //! which is an attack vector you opt in to"); phones moved to on by default
 //! (Aziz, 2026-11-13: "Make it so that the default for all iphones is full
 //! access"), since only the person issues a phone's credential and a phone
-//! the person paired is the person's own. A chat a remote connection
+//! the person paired is the person's own. A chat a remote connection (but
+//! that phone with the setting on, which starts chats as the Mac app does)
 //! starts has the policy `ask` (`server/remote_guard.rs`), which holds it in
 //! a mode that asks (`hub/policy_mode.rs`). The person may let one `client`
 //! machine or `phone` move such a chat out of it (not one held by deny-all, and not a
@@ -134,6 +137,16 @@ pub struct DeviceAuth {
 /// record's id starts with this prefix.
 pub const VOUCHED_PHONE_PREFIX: &str = "vouched-phone:";
 
+/// The device a prompt from the owner's own phone carries when it comes over this machine's unix
+/// socket stamped `via: cloud-mobile` (`server/remote_guard.rs` `sending_device`): cmux-tui's
+/// owner-scoped Cloud mobile client and the Mac's mobile chat relay stamp it, for the owner's
+/// phone only (a teammate's prompt comes through the carrier as a Web connection). The socket
+/// already controls every chat here, so naming it the owner's phone gives nothing the socket
+/// lacks: it passes D13 (`Hub::local_claude_refusal`) for a Claude chat this machine started,
+/// such as the one the phone just started, and it never grants Full access, so the Cloud mobile
+/// asking-mode floor still holds. No store id (`dv-…`) is this.
+pub const CLOUD_MOBILE_OWNER: &str = "cloud-mobile-owner";
+
 /// The id of the phone `device` (its id on the vouching daemon) that the owner's peer daemon
 /// vouches for on connection `conn` ([`VOUCHED_PHONE_PREFIX`]).
 pub fn vouched_phone_id(conn: &str, device: &str) -> String {
@@ -179,6 +192,38 @@ pub fn host_label() -> String {
     if crate::session_name::validate(&first).is_ok() { first } else { "host".into() }
 }
 
+/// This machine's name on the mesh hub: what its heartbeat lists and the host other machines
+/// address (`cmux chat --on NAME`). A machine joined by a pasted line or by Door A
+/// (`cmux device add HOST --yes --hub --name NAME`, which runs that line over ssh) uses the name it
+/// joined with, so two fresh VMs whose host names are both `ubuntu` are two hosts. A sign-in
+/// join does too: an untagged build signs in as its host name, so nothing changes for it, and a
+/// tagged build (`<host>-<tag>`, `enroll_name`) is a host of its own, so two builds signed in on
+/// one Mac are two hosts. It used to keep the host name, and then both heartbeat `mac` while
+/// `cmux chat --on` named the one it meant by its join name, which the hub never heard
+/// (`mesh.unknown_recipient`, own-machine-parity run 45761196106). No join, or a revoked or
+/// copied one, keeps the host name.
+pub fn mesh_host() -> String {
+    mesh_host_of(crate::machine_record::load().ok().flatten().as_ref(), machine_name())
+}
+
+/// [`mesh_host`] for the join record `record`, with `machine` the host name's.
+pub(crate) fn mesh_host_of(
+    record: Option<&crate::machine_record::MachineCredential>,
+    machine: String,
+) -> String {
+    record
+        .filter(|record| !record.revoked && !record.cloned)
+        .map(|record| record.name.trim().to_ascii_lowercase())
+        .filter(|name| name != "host" && crate::session_name::validate(name).is_ok())
+        .unwrap_or(machine)
+}
+
+/// Whether `host` names this machine: its [`mesh_host`] or its [`machine_name`] (never the
+/// "host" stand-in for an unusable one).
+pub fn is_this_machine(host: &str) -> bool {
+    [machine_name(), mesh_host()].iter().any(|own| own != "host" && host.eq_ignore_ascii_case(own))
+}
+
 /// 32 random bytes as 64 lowercase hex digits.
 pub fn random_secret() -> Result<String, RpcError> {
     let mut bytes = [0u8; 32];
@@ -191,8 +236,10 @@ pub fn random_secret() -> Result<String, RpcError> {
 /// it a file), its open device connections, and a revocation signal.
 pub struct Pairing {
     inner: StdMutex<Inner>,
-    /// Revoked device ids, read by the `revoked` futures of open connections.
+    /// Revoked device ids, read by the `ended` futures of open connections.
     revoked_ids: Arc<StdMutex<HashSet<String>>>,
+    /// Bumped on each revocation and each Full-access change, which the `ended` futures of open
+    /// connections wait on.
     revoked: tokio::sync::watch::Sender<u64>,
     /// The phones the owner's peer daemons vouch for ([`vouched_phone_id`] to their Full-access
     /// setting there), in memory only. Each forwarded request carrying the vouching daemon's
@@ -458,6 +505,9 @@ impl Pairing {
     /// from the store on every call, so turning it off or revoking the
     /// machine counts for its very next request.
     pub fn full_access(&self, id: &str) -> bool {
+        if id == CLOUD_MOBILE_OWNER {
+            return false;
+        }
         if id.starts_with(VOUCHED_PHONE_PREFIX) {
             return self.vouched().get(id).copied().unwrap_or(false);
         }
@@ -470,9 +520,21 @@ impl Pairing {
     /// (cmux-mobile-host `host.rs` `admitted`); removing the phone there revokes it. Read from the
     /// store on every call, as `full_access` is, so a removed phone's very next request is not.
     pub fn own_phone(&self, id: &str) -> bool {
+        if id == CLOUD_MOBILE_OWNER {
+            return true;
+        }
         if id.starts_with(VOUCHED_PHONE_PREFIX) {
             return self.vouched().contains_key(id);
         }
+        self.paired_phone(id)
+    }
+
+    /// Whether device `id` is a live `phone` record of this machine's own store: the phone the
+    /// person paired here, on its own credential. Neither the Cloud mobile owner
+    /// ([`CLOUD_MOBILE_OWNER`]) nor a phone another daemon vouches for
+    /// ([`VOUCHED_PHONE_PREFIX`]) is one. Read from the store on every call, as
+    /// [`Pairing::own_phone`] is.
+    pub fn paired_phone(&self, id: &str) -> bool {
         self.lock()
             .store
             .devices
@@ -480,9 +542,13 @@ impl Pairing {
             .any(|d| d.id == id && d.role == Role::Phone && d.revoked_ms.is_none())
     }
 
-    /// Turn the Full-access setting of a live device (by id or name) on or off.
+    /// Turn the Full-access setting of a live device (by id or name) on or off. A phone's open
+    /// connection, served by the setting it had (`server/pairing.rs` `origin_of`), ends
+    /// ([`Pairing::ended`]).
     pub fn set_full_access(&self, key: &str, on: bool) -> Result<Device, RpcError> {
-        self.change(|s| s.set_full_access(key, on))
+        let device = self.change(|s| s.set_full_access(key, on))?;
+        self.revoked.send_modify(|n| *n += 1);
+        Ok(device)
     }
 
     /// Revoke a ticket or a device by id (or a device by name). Returns the
@@ -527,15 +593,23 @@ impl Pairing {
         OpenGuard { pairing: self.clone(), id: id.to_owned() }
     }
 
-    /// Resolves once device `id` is revoked (at once when it already is).
-    /// Subscribed before it reads the set, so no revocation falls between.
-    pub fn revoked(&self, id: &str) -> impl std::future::Future<Output = ()> + Send + 'static {
+    /// Resolves once the connection of device `id`, served as the app's pane when `as_app`
+    /// (`server/pairing.rs` `origin_of`), ends: the device is revoked, or it is a phone whose
+    /// Full-access setting no longer says how it is served (at once when either holds already).
+    /// Subscribed before it reads the store, so no change falls between.
+    pub fn ended(
+        self: &Arc<Self>,
+        id: &str,
+        as_app: bool,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
         let mut rx = self.revoked.subscribe();
-        let ids = self.revoked_ids.clone();
+        let pairing = self.clone();
         let id = id.to_owned();
         async move {
             loop {
-                if ids.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+                let revoked =
+                    pairing.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+                if revoked || (pairing.paired_phone(&id) && pairing.full_access(&id) != as_app) {
                     return;
                 }
                 if rx.changed().await.is_err() {
@@ -564,5 +638,5 @@ impl Drop for OpenGuard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;

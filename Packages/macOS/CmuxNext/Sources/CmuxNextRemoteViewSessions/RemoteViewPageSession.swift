@@ -113,15 +113,13 @@ public final class RemoteViewPageSession {
         keepsSessionWhenHidden = record.cloudDesktop
         pane = RemoteDesktopPane(hostName: displayName ?? record.host, source: rdSource,
                                  inputSink: RemoteRdDebugInputSink(source: rdSource),
-                                 initialMode: Self.startsInControl(record) ? .control : .view,
+                                 initialMode: Self.startsInControl(record) ? .control : .view, scaling: Self.scaling(record),
                                  viaCloudTunnel: record.cloudDesktop, modeControl: record.cloudDesktop ? .takeOver : .toggle)
         pane.handlers.stop = { [weak self] in
             self?.rdStopped = true
-            rdSource.transport.stop()
+            rdSource.transport.stop(reason: "pane stop pressed")
         }
         pane.handlers.reconnect = { [weak self] in self?.reconnect() }
-        // A Cloud desktop whose path closed comes back by itself (conn-quiet): no Connection lost card first.
-        pane.autoReconnectsLost = record.cloudDesktop
         pane.handlers.close = closeTab
         if let personInput { pane.handlers.personInput = personInput }
         if record.cloudDesktop {
@@ -149,7 +147,7 @@ public final class RemoteViewPageSession {
         guard visible, !rdStopped else {
             if liveWhileHidden {
                 hiddenStop?.cancel()
-                endHiddenSession()
+                endHiddenSession(reason: "mode switched while hidden")
             }
             return
         }
@@ -168,6 +166,17 @@ public final class RemoteViewPageSession {
         guard pane.state.modeControl == .takeOver else { return false }
         pane.selectMode(mode)
         return true
+    }
+
+    /// A quality preset for this session, as the toolbar's Quality menu sets it (`remote.setQuality`).
+    public func selectQuality(_ preset: RemoteQualityPreset) {
+        pane.selectQuality(preset)
+    }
+
+    /// What a row of the toolbar's Quality menu runs instead of applying itself (the App's `remote.setQuality`).
+    public var pickQuality: ((RemoteQualityPreset) -> Void)? {
+        get { pane.handlers.pickQuality }
+        set { pane.handlers.pickQuality = newValue }
     }
 
     /// The pane (tests).
@@ -216,7 +225,8 @@ public final class RemoteViewPageSession {
     public func useLoginKeychain(_ loginKeychain: LoginKeychain) {}
     #endif
 
-    /// Reconnect on an ended session: a new transport, a new subscription.
+    /// A new session (the pane's retry of a lost path, or the person's Reconnect after an end
+    /// they chose to resume): a new transport, a new subscription.
     private func reconnect() {
         rdStopped = false
         pane.stop()
@@ -280,6 +290,7 @@ public final class RemoteViewPageSession {
         if liveWhileHidden {
             liveWhileHidden = false
             pane.start()
+            pane.resumeInterruptedReconnect()
             return
         }
         #if DEBUG
@@ -312,29 +323,29 @@ public final class RemoteViewPageSession {
                 // wakeup-allow: one cancellable deadline per hide; showing the tab again cancels it.
                 try? await Task.sleep(for: Self.cloudHideGrace)
                 guard !Task.isCancelled else { return }
-                self?.endHiddenSession()
+                self?.endHiddenSession(reason: "cloud hide grace expired")
             }
             return
         }
-        endHiddenSession()
+        endHiddenSession(reason: "tab hidden")
     }
 
     /// The tab closed: drawing and the session end now, with no hide grace.
     public func end() {
         pause()
         hiddenStop?.cancel()
-        endHiddenSession()
+        endHiddenSession(reason: "tab ended")
     }
 
     /// Ends the session of a hidden tab: the host stops streaming to it.
-    private func endHiddenSession() {
+    private func endHiddenSession(reason: String) {
         hiddenStop = nil
         liveWhileHidden = false
         #if DEBUG
         vnc?.stop()
         #endif
         // A hidden or closed tab ends its rd session: the host stops streaming to it.
-        rd?.source.transport.stop()
+        rd?.source.transport.stop(reason: reason)
     }
 
     /// A session for `record`, or nil when this build cannot show it. `cloudTransport` makes the

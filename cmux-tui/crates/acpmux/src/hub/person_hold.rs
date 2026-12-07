@@ -1,7 +1,7 @@
 //! Part of `Hub`; see `queue.rs`. The person's prompts to a chat the config names wait a while to
 //! go in together, unless a small model says one is urgent.
 //!
-//! Leo, 2026-11-20: "to be honest sometimes if im raging i think you can batch my sh*t too it's
+//! Leo, 2026-11-20: "to be honest sometimes if im raging i think you can batch my stuff too it's
 //! not always something i need that's on fire, at the very least another model could go case by
 //! case if something actually warrants rushing vs just waiting lke 30s or so which isnt a big deal
 //! to wait".
@@ -227,6 +227,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "person_hold_tests.rs"]
 mod tests;

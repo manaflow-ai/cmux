@@ -25,6 +25,7 @@ final class ChromeIconButton: ClickableButton {
     /// A menu for right-click and long-press (Back / Forward entries).
     var menuProvider: (() -> NSMenu?)?
     var onPointerEnter: (() -> Void)?  // the pointer came onto it (the Extensions button's bubble is made then)
+    var onDensityChange: (() -> Void)?  // the density changed (the profile button sizes its avatar again)
     private let holdTimer = DemandTimer(owner: "ChromeIconButton.hold")
     private var showedHoldMenu = false
     /// A press opens the button's menu at once instead of on the release (the toolbar's media,
@@ -63,6 +64,7 @@ final class ChromeIconButton: ClickableButton {
             // The tab's ratio on its own side (Lucas 2026-11-15: one shape at every density).
             layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: side(toolbar: toolbar))
             applyIcon()
+            onDensityChange?(); updateFill()
         }
         density.start()
         hover = PointerHover(self) { [weak self] in self?.updateFill(animated: true); if $0 { self?.onPointerEnter?() } }
@@ -105,6 +107,21 @@ final class ChromeIconButton: ClickableButton {
         return view
     }()
 
+    /// A view the button draws in place of its glyph, centered (the profile button's avatar): the glyph hides
+    /// while it is set, and the button keeps the press, the hover fill, the tooltip and the label.
+    var glyphReplacement: NSView? {
+        didSet {
+            guard glyphReplacement !== oldValue else { return }
+            oldValue?.removeFromSuperview()
+            if let view = glyphReplacement {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(view)
+                NSLayoutConstraint.activate([view.centerXAnchor.constraint(equalTo: centerXAnchor), view.centerYAnchor.constraint(equalTo: centerYAnchor)])
+            }
+            if isToolbar { glyphView.isHidden = glyphReplacement != nil }
+        }
+    }
+
     /// The glyph the button draws: the toolbar's in ``glyphView``, an overlay's as the cell's image.
     var drawnGlyph: NSImage? { isToolbar ? glyphView.glyph : image }
     /// The image the button shows, centered in its square: a toolbar button's is the box's size, its ink centered.
@@ -129,7 +146,6 @@ final class ChromeIconButton: ClickableButton {
     override var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
-            alphaValue = isEnabled ? 1 : 0.35
             hover?.refresh()
             updateFill()
         }
@@ -229,7 +245,7 @@ final class ChromeIconButton: ClickableButton {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        menuProvider?() ?? super.menu(for: event)
+        isEnabled ? NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event)) : nil
     }
 
     /// A right-click presses a button whose press opens a menu (the toolbar's
@@ -286,7 +302,7 @@ final class ChromeIconButton: ClickableButton {
         showedHoldMenu = true
         // From a run-loop callout, not the timer's main-actor job: a menu tracking inside a main-queue
         // job holds the main queue until it closes, and the click that closes it waits on everything
-        // queued meanwhile (Leo, 2026-10-29: "clicking out of a fucking context menu is sometimes slow").
+        // queued meanwhile (Leo, 2026-10-29: "clicking out of a context menu is sometimes slow").
         MainRunLoopBlock.perform { [weak self] in
             guard let self, window != nil else { return }
             isMenuOpen = true
@@ -306,7 +322,9 @@ final class ChromeIconButton: ClickableButton {
         updateFill()
     }
 
-    private func updateFill(animated: Bool = false) {
+    func updateFill(animated: Bool = false) {
+        let newTab = isToolbar && isInNewTabRow
+        alphaValue = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledAlpha(isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
         performWithTheme {
             let color: NSColor = if !isEnabled {
                 .clear
@@ -317,12 +335,11 @@ final class ChromeIconButton: ClickableButton {
             } else {
                 .clear
             }
-            // Hover eases in and clears at once; a press shows at once (ChromeHover.fade).
             if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
-            contentTintColor = isToolbar ? Palette.textPrimary : Palette.textSecondary
+            let active = isHovering || isHighlighted || isOn || isMenuOpen
+            contentTintColor = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarRestTint(isNewTab: newTab)) : Palette.textSecondary
             if isToolbar { glyphView.contentTintColor = contentTintColor }
         }
-        // The ring's colors follow the theme with the fill.
         if progress != nil { updateProgressRing() }
     }
 }

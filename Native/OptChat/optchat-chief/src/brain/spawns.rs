@@ -14,7 +14,7 @@
 use cmux_chief::acp::{AcpmuxEvent, SessionStatus, SessionSummary};
 use serde_json::{Value, json};
 
-use super::children::{ended_replies, report_of};
+use super::children::{NO_REPLY_TEXT, ended_replies, has_task_prompt, report_of};
 use super::{Brain, Queued, Source};
 use crate::daemon::OpError;
 use crate::fold::TurnFold;
@@ -770,6 +770,8 @@ impl Brain {
         // Never below an id already handed out: a reset or unreadable
         // counter must not give `a<N>` twice (persistent-ids-DESIGN.md).
         let prior = self.state.next_subagent;
+        // Queued before this spawn: its own queued ids come after them.
+        let queued_ahead = self.queued_count();
         let first = free_subagent_run(
             self.state
                 .next_subagent
@@ -896,6 +898,7 @@ impl Brain {
             spawn,
             ids,
             queued,
+            queued_ahead,
             limit: self.live_cap_source(),
             engine: self.spawn_engine(),
             peer: chosen.iter().flatten().next().cloned(),
@@ -923,8 +926,11 @@ impl Brain {
         made: Option<crate::action_lifetime::Made>,
         goal: bool,
     ) {
+        let daemon = self.agents.daemon();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.session_id = Some(session_id);
+            // A peer's session lives on that peer, never on this daemon.
+            sub.daemon = daemon.filter(|_| sub.peer.is_none());
             sub.policy = policy;
             sub.goal = goal;
             if made.is_some() {
@@ -1157,6 +1163,12 @@ impl Brain {
             self.save();
             self.flush_outbox();
         }
+        if self.state.sub(&id).is_some_and(|(_, sub)| sub.cancelled) {
+            if !busy(session.status) {
+                self.cancelled_settled(&id);
+            }
+            return true;
+        }
         if busy(session.status) {
             // Running again: a tell, or the user writing in its chat.
             if matches!(status, SubStatus::Done | SubStatus::Reported) {
@@ -1275,6 +1287,10 @@ impl Brain {
     /// words count as replies, and while its goal goes on it is held for the
     /// tick (`goal_held`) instead of reported.
     pub(super) fn finish_sub(&mut self, id: &str, session_id: &str) {
+        if self.state.sub(id).is_some_and(|(_, sub)| sub.cancelled) {
+            self.cancelled_settled(id);
+            return;
+        }
         let floor = self.state.sub(id).map_or(0, |(_, s)| s.floor);
         let events = match self.agents.events(session_id, floor) {
             Ok(events) => events,
@@ -1352,7 +1368,9 @@ impl Brain {
         // CI wait, a monitor), which wakes it again: its words reach the
         // Chief quietly, with no turn and no outcome owed (Nov 12-18: 51% of
         // Chief turns had nothing else to wake them). Its next run reports.
-        let waits = !cancelled && !background.is_empty() && crate::sub_watch::waits(&report);
+        // An end its inbox holds (`mux` `inbox`) wakes it too, at that hold's deadline.
+        let pending = !background.is_empty() || super::children::held_wake_due(&events).is_some();
+        let waits = !cancelled && pending && crate::sub_watch::waits(&report);
         if waits {
             (self.log)(&format!(
                 "subagent {id}: waits on {} background task(s), its report goes in quietly",
@@ -1383,6 +1401,52 @@ impl Brain {
         self.save();
     }
 
+    /// A cancel is already the user-visible outcome. Late idle/close events
+    /// from the harness must not manufacture a second report or an untold
+    /// outcome.
+    fn cancelled_settled(&mut self, id: &str) {
+        let now = self.now();
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.status = SubStatus::Reported;
+            sub.report = None;
+            sub.stopped = true;
+            sub.waiting_ms = 0;
+            sub.waiting_checked_ms = 0;
+            sub.reported_ms = now;
+            sub.told_ms = now;
+            sub.resume_attempts = 0;
+            sub.reopened = false;
+        }
+        self.save();
+        self.mark_workspace(id, true);
+        self.start_queued();
+    }
+
+    fn settle_without_report(&mut self, id: &str, floor: Option<u64>, reason: &str) {
+        if let Some(sub) = self.state.sub_mut(id) {
+            if let Some(floor) = floor {
+                sub.floor = sub.floor.max(floor);
+            }
+            sub.status = if sub.report.is_some() {
+                SubStatus::Done
+            } else {
+                SubStatus::Reported
+            };
+            sub.reopened = false;
+            sub.closed_resumed = false;
+            sub.awaiting_task = false;
+            sub.resume_attempts = 0;
+            sub.auto_continues = 0;
+            sub.continued_ms = 0;
+        }
+        self.save();
+        (self.log)(&format!("subagent {id}: ignored {reason}"));
+        self.mark_workspace(id, true);
+        self.flush_inbox(id);
+        self.start_queued();
+        self.pause_own_vm(id);
+    }
+
     pub(super) fn sub_done(
         &mut self,
         id: &str,
@@ -1398,11 +1462,6 @@ impl Brain {
         else {
             return;
         };
-        // Every run end starts as no wait; `finish_sub` marks a wait after.
-        if let Some(sub) = self.state.sub_mut(id) {
-            sub.waiting_ms = 0;
-            sub.waiting_checked_ms = 0;
-        }
         // A cancelled subagent's sign-ins wait on nobody now (every stop path ends here).
         if self.state.sub(id).is_some_and(|(_, s)| s.cancelled) {
             self.sign_ins.abandoned(id);
@@ -1416,6 +1475,8 @@ impl Brain {
                     sub.floor = floor;
                 }
                 sub.status = SubStatus::Done;
+                sub.waiting_ms = 0;
+                sub.waiting_checked_ms = 0;
             }
             self.save();
             match self.tell(id, &message) {
@@ -1429,6 +1490,39 @@ impl Brain {
                     self.keep_tell(id, message, &e);
                 }
             }
+        }
+        if report.trim().is_empty() || report.trim() == NO_REPLY_TEXT {
+            self.settle_without_report(id, floor, "an empty report");
+            return;
+        }
+        let previously_told = self.state.sub(id).is_some_and(|(_, sub)| {
+            sub.reopened
+                && sub.waiting_ms == 0
+                && sub.reported_ms > 0
+                && sub.told_ms >= sub.reported_ms
+        });
+        let late_retry_error = !held
+            && !stopped
+            && previously_told
+            && !events.is_some_and(has_task_prompt)
+            && crate::auto_resume::error_line(&report).is_some_and(|line| report.trim() == line)
+            && matches!(
+                crate::auto_resume::classify(&report, false),
+                crate::auto_resume::StopKind::Transient(_)
+                    | crate::auto_resume::StopKind::Network(_)
+            );
+        if late_retry_error {
+            self.settle_without_report(
+                id,
+                floor,
+                "a late retryable error after its outcome was told",
+            );
+            return;
+        }
+        // Every run end starts as no wait; `finish_sub` marks a wait after.
+        if let Some(sub) = self.state.sub_mut(id) {
+            sub.waiting_ms = 0;
+            sub.waiting_checked_ms = 0;
         }
         // A run that stopped on an error: its report becomes "stopped: ..."
         // (quiet while an auto-resume is planned) and the continue is set up.
@@ -1659,6 +1753,32 @@ impl Brain {
                 sub.moving = None;
             }
             return None;
+        }
+        let claude_session = self
+            .state
+            .sub(id)
+            .and_then(|(_, sub)| sub.session_id.as_deref())
+            .and_then(|session| self.session_summary(session))
+            .is_some_and(|session| session.harness.starts_with("claude"));
+        if claude_session
+            && crate::gateway::is_refusal(report)
+            && let Some(gateway) = &self.gateway
+        {
+            let event = gateway.record_refusal(id, report);
+            if matches!(event, crate::gateway::GatewayEvent::EnteredFallback { .. })
+                && let Some(text) = gateway.take_notice()
+            {
+                self.notice("gateway-wide".into(), text);
+            }
+        }
+        if self.gateway.as_ref().is_some_and(|gateway| {
+            gateway.refresh();
+            matches!(
+                gateway.route_for_subagent(self.settings.families.contains_key("codex")),
+                crate::gateway::GatewayRoute::Harness(_)
+            )
+        }) {
+            return Some(self.plan_move(id, "the Claude gateway is unavailable"));
         }
         // A network stop always waits on the probe (off this thread); it
         // returns at once when the endpoint answers.
@@ -2133,7 +2253,12 @@ impl Brain {
         for (id, text, floor, requires_approval, quiet) in done {
             // A stopped run (the person's own stop) owes no outcome.
             if !quiet {
-                self.note_finished(&id);
+                let (report, policy) = self
+                    .state
+                    .sub(&id)
+                    .map(|(_, sub)| (sub.report.clone().unwrap_or_default(), sub.policy.clone()))
+                    .unwrap_or_default();
+                self.note_finished(&id, &report, policy.as_deref());
             }
             let source = Source::Spawn(SpawnRef {
                 spawn: spawn.to_owned(),
@@ -2771,6 +2896,16 @@ impl Brain {
             .state
             .sub(id)
             .is_some_and(|(_, s)| matches!(s.status, SubStatus::Running | SubStatus::Starting));
+        // A read-now tell stops the agent's current step, and while it waits
+        // on the person's approval that step is the request: acpmux would
+        // cancel it, and the person's card would read "no longer open" with
+        // nobody told (Leo, 2026-10-20: "no silent auto-deny on newer
+        // messages"). Such a tell waits for the step instead.
+        let awaits_approval = self
+            .state
+            .sub(id)
+            .is_some_and(|(_, s)| s.permission.is_some());
+        let interrupt = !queue && !awaits_approval;
         let (agents, forward, sub_id) = (self.agents.clone(), self.tx.clone(), id.to_owned());
         let text = message.to_owned();
         let steered = if running {
@@ -2785,13 +2920,13 @@ impl Brain {
                 // for it, as the pane's Send now does (Lawrence 2026-10-26: "interrupt by
                 // default"; a long `cmux-ci wait` no longer holds it). A `queue` tell (a
                 // peer's message, an FYI) waits for the step.
-                let steered = if queue {
-                    agents.steer(&session, blocks.clone(), &prompt_id)
-                } else {
+                let steered = if interrupt {
                     agents.steer_now(&session, blocks.clone(), &prompt_id)
+                } else {
+                    agents.steer(&session, blocks.clone(), &prompt_id)
                 };
                 if let Err(e) = steered {
-                    if !queue {
+                    if interrupt {
                         log(&format!(
                             "subagent {sub_id}: the tell could not be steered ({e}); its turn is interrupted"
                         ));
@@ -2847,7 +2982,11 @@ impl Brain {
             "tell",
             json!({"id": id, "spawn": spawn, "from": "chief", "steered": steered, "queue": queue, "message": self.trace.text(message)}),
         );
-        let answer = if steered && queue {
+        let answer = if steered && awaits_approval && !queue {
+            format!(
+                "sent to {id}; it waits on the person's approval card in Home, so it reads this once that approval is answered (the approval stays open)"
+            )
+        } else if steered && queue {
             format!("sent to {id}; read between tool calls or after its turn")
         } else if steered {
             format!(
@@ -2882,6 +3021,9 @@ impl Brain {
             return;
         }
         let pending = sub.after_stop.is_some();
+        // Interrupting a turn that waits on the person's approval cancels the
+        // request behind their back: the tell goes after the turn instead.
+        let awaits_approval = sub.permission.is_some();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.after_stop = Some(match sub.after_stop.take() {
                 Some(earlier) => format!("{earlier}\n\n{message}"),
@@ -2894,7 +3036,12 @@ impl Brain {
                 .emit("tell.interrupt", json!({"id": id, "joined": true}));
             return;
         }
-        match self.agents.cancel(session) {
+        let cancelled = if awaits_approval {
+            Err("it waits on the person's approval".to_owned())
+        } else {
+            self.agents.cancel(session)
+        };
+        match cancelled {
             Ok(()) => self
                 .trace
                 .emit("tell.interrupt", json!({"id": id, "joined": false})),
@@ -3009,15 +3156,15 @@ impl Brain {
             self.sub_prompted(&id);
             self.stop_if_cancelled(&id);
         }
-        let open: Vec<(String, Option<String>)> = self
+        let open: Vec<(String, Option<String>, Option<String>)> = self
             .state
             .spawns
             .values()
             .flat_map(|r| r.subs.iter())
             .filter(|s| matches!(s.status, SubStatus::Starting | SubStatus::Running))
-            .map(|s| (s.id.clone(), s.session_id.clone()))
+            .map(|s| (s.id.clone(), s.session_id.clone(), s.daemon.clone()))
             .collect();
-        for (id, session) in open {
+        for (id, session, daemon) in open {
             match session {
                 None => self.sub_done(
                     &id,
@@ -3032,6 +3179,19 @@ impl Brain {
                     }
                     // A handed-over session: its own link reports it.
                     None if self.reported_elsewhere.contains(&session) => {}
+                    // Made on another daemon of this Chief home: absent here
+                    // is not gone (2026-12-01: a `cmux chief` host on the
+                    // home's own acpmux called six live subagents of the
+                    // app's `~/.acpmux` gone, and the app's next host called
+                    // the seven it had started gone; a1390 found the same).
+                    // That daemon is asked: busy there, it stays at work; ended
+                    // there, it reports from there; gone there, it is gone.
+                    None if daemon.as_deref().is_some_and(|d| !self.is_this_daemon(d))
+                        && self.reconcile_on_other_daemon(
+                            &id,
+                            &session,
+                            daemon.as_deref().unwrap_or_default(),
+                        ) => {}
                     None => self.sub_done(
                         &id,
                         "(gone: its session no longer exists, so no report will come)".into(),
@@ -3052,12 +3212,97 @@ impl Brain {
             .values()
             .flat_map(|r| r.subs.iter())
             .filter(|s| s.status == SubStatus::Running && s.session_id.is_some())
+            // Its session is on another daemon: a flush here would fail.
+            .filter(|s| s.daemon.as_deref().is_none_or(|d| self.is_this_daemon(d)))
             .map(|s| s.id.clone())
             .collect();
         for id in running {
             self.flush_queued_tells(&id);
         }
         self.start_queued();
+    }
+
+    /// Whether socket `daemon` (a subagent's record) is this host's daemon,
+    /// or this port cannot say which daemon it talks to.
+    pub(super) fn is_this_daemon(&self, daemon: &str) -> bool {
+        self.agents
+            .daemon()
+            .is_none_or(|here| here == daemon || here == crate::acpmux::same_daemon_key(daemon))
+    }
+
+    /// Subagent `id`, whose `session` was made on acpmux `daemon` (not this
+    /// host's), read there. True when settled here (kept at work, or done
+    /// with what that daemon holds); false: that daemon has no such session,
+    /// and it is gone.
+    fn reconcile_on_other_daemon(&mut self, id: &str, session: &str, daemon: &str) -> bool {
+        let here = self.agents.daemon().unwrap_or_default();
+        match self.agents.session_on(daemon, session) {
+            Ok(None) => false,
+            Ok(Some(s)) if matches!(s.status, SessionStatus::Running | SessionStatus::Waiting) => {
+                self.sub_on_other_daemon(id, daemon);
+                true
+            }
+            Ok(Some(s)) if matches!(s.status, SessionStatus::Ready | SessionStatus::Idle) => {
+                let floor = self.state.sub(id).map_or(0, |(_, sub)| sub.floor);
+                let report = match self.agents.events_on(daemon, session, floor) {
+                    Ok(events) => {
+                        let (replies, _, _) = super::children::ended_replies(&events);
+                        replies
+                            .last()
+                            .cloned()
+                            .unwrap_or_else(|| super::children::NO_REPLY_TEXT.to_owned())
+                    }
+                    Err(e) => format!("(its report could not be read: {e})"),
+                };
+                (self.log)(&format!(
+                    "subagent {id} finished on acpmux {daemon} while this host ran on {here}"
+                ));
+                self.sub_done(id, report, false, None, None);
+                true
+            }
+            Ok(Some(s)) => {
+                self.sub_done(
+                    id,
+                    format!(
+                        "(stopped without a report: its session is {:?} on acpmux {daemon})",
+                        s.status
+                    ),
+                    false,
+                    None,
+                    None,
+                );
+                true
+            }
+            Err(e) => {
+                // Unreadable now: kept, and read again at the next connect.
+                (self.log)(&format!(
+                    "subagent {id} on acpmux {daemon}: {e}; kept at work"
+                ));
+                true
+            }
+        }
+    }
+
+    /// Subagent `id` runs on acpmux `daemon`, not this host's: kept at work,
+    /// and the Chief hears it once per host run (never "gone"), so it neither
+    /// tells the person the work was lost nor starts it again.
+    fn sub_on_other_daemon(&mut self, id: &str, daemon: &str) {
+        let here = self.agents.daemon().unwrap_or_default();
+        if self.on_other_daemon.insert(id.to_owned()) {
+            (self.log)(&format!(
+                "subagent {id} runs on acpmux {daemon}, not this host's {here}: still at work, not gone"
+            ));
+            self.trace.emit(
+                "subagent.other_daemon",
+                json!({"id": id, "daemon": daemon, "here": here}),
+            );
+            self.queue(
+                format!(
+                    "[{id}] runs on another acpmux daemon ({daemon}) than this Chief host's ({here}): it is not gone and still at work; its report comes once the Chief host runs on that daemon again. Do not start its task again."
+                ),
+                Source::Note,
+            );
+        }
     }
 
     /// The live cap: `control cap` (0: none) over the env's.
@@ -3071,8 +3316,51 @@ impl Brain {
         match self.state.live_cap {
             Some(0) => None,
             Some(n) => Some(LiveCap::Control(n)),
-            None => self.max_live.map(LiveCap::Env),
+            None => self.max_live.map(LiveCap::Env).or_else(|| {
+                // The machine's own limit (machine_limits.rs): its ceiling,
+                // and while it is over budget no new start past the floor.
+                let m = self.machine_limit.as_ref()?;
+                let over = self.machine_over.is_some();
+                let n = crate::machine_limits::allowed(m.ceiling, self.live_subs(), over);
+                Some(if over {
+                    LiveCap::Busy(n)
+                } else {
+                    LiveCap::Machine(n)
+                })
+            }),
         }
+    }
+
+    /// Reads the machine's load again (each subagent tick); a machine back
+    /// within budget starts its queued helpers.
+    pub(super) fn read_machine_load(&mut self) {
+        let Some(m) = self.machine_limit.as_ref() else {
+            return;
+        };
+        let over = (m.load)();
+        if over != self.machine_over {
+            match &over {
+                Some(why) => (self.log)(&format!(
+                    "machine over budget ({why}): new helpers wait in the queue"
+                )),
+                None => (self.log)("machine within budget again: queued helpers start"),
+            }
+        }
+        let freed = self.machine_over.is_some() && over.is_none();
+        self.machine_over = over;
+        if freed {
+            self.start_queued();
+        }
+    }
+
+    /// Helpers queued now, in the order they will start (`start_queued`'s).
+    pub(super) fn queued_count(&self) -> usize {
+        self.state
+            .spawns
+            .values()
+            .flat_map(|r| r.subs.iter())
+            .filter(|s| s.status == SubStatus::Queued && !s.cancelled && !s.paused)
+            .count()
     }
 
     /// Subagents starting or running now on this machine (cloud ones, on a
@@ -3410,6 +3698,7 @@ impl Brain {
                 );
                 if *status == SubStatus::Queued {
                     s.cancelled = true;
+                    s.told_ms = now_ms();
                 }
             }
         }
@@ -3452,6 +3741,7 @@ impl Brain {
                     // session never ends the turn (#7).
                     if let Some(s) = self.state.sub_mut(&id) {
                         s.cancelled = true;
+                        s.told_ms = now_ms();
                     }
                 }
                 // Its session is not made yet: cancelled now, so its turn
@@ -3459,6 +3749,7 @@ impl Brain {
                 (_, None) => {
                     if let Some(s) = self.state.sub_mut(&id) {
                         s.cancelled = true;
+                        s.told_ms = now_ms();
                     }
                     starting.push(id.clone());
                 }
@@ -3726,11 +4017,13 @@ impl Brain {
             }
             self.cancel_home_approval(&id);
             if let Some(sub) = self.state.sub_mut(&id) {
+                let asked_by = Some(sub.title.trim().to_owned()).filter(|t| !t.is_empty());
                 sub.permission = Some(crate::state::PendingPermission {
                     id: permission_id.to_owned(),
                     request: request.clone(),
                     home_message: None,
                     home_closed: false,
+                    asked_by,
                 });
             }
         }

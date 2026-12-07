@@ -1,3 +1,4 @@
+import Foundation
 import CmuxNextSettings
 import Testing
 @testable import CmuxNextAgentPane
@@ -92,6 +93,48 @@ struct AgentPageSourceCountsTests {
         #expect(object["cold"] == .number(1))
         #expect(object["cold_why"] == .object(["seeded": .number(1)]))
         #expect(object["refused_why"] == .object([:]))
+        #expect(object["empty_why"] == .object([:]))
+        #expect(object["unready_why"] == .object([:]))
+    }
+
+    /// An open that got no page says why: the bare counts could not tell a pool that was one open behind from one
+    /// that may make no page (memory pressure, a slow host), nor a page that still connects from a hot Mac.
+    @Test func anOpenThatGotNoPageCountsWhy() {
+        #expect(AgentPaneSpareGap.empty(pressured: true, held: true, webKitReady: false) == .memoryPressure)
+        #expect(AgentPaneSpareGap.empty(pressured: false, held: true, webKitReady: false) == .rendererRecycle)
+        #expect(AgentPaneSpareGap.empty(pressured: false, held: false, webKitReady: false) == .webKitSetup)
+        #expect(AgentPaneSpareGap.empty(pressured: false, held: false, webKitReady: true) == .notMadeYet)
+        func gap(handshake: Bool = true, painted: Bool = true, clientReady: Bool = true, lowPower: Bool = false,
+                 thermal: ProcessInfo.ThermalState = .nominal) -> AgentPaneSpareGap? {
+            AgentPaneSpareReadiness(handshake: handshake, painted: painted, clientReady: clientReady, lowPower: lowPower, thermal: thermal).gap
+        }
+        #expect(gap() == nil)
+        #expect(gap(handshake: false, painted: false, clientReady: false) == .noHandshake)
+        #expect(gap(painted: false, clientReady: false) == .notPainted)
+        #expect(gap(clientReady: false, lowPower: true) == .clientConnecting)
+        #expect(gap(lowPower: true, thermal: .critical) == .lowPower)
+        #expect(gap(thermal: .serious) == .thermal)
+        #expect(gap(thermal: .fair) == nil)
+    }
+
+    @Test @MainActor func theSparesOutcomeCountsItsGap() {
+        let sources = AgentPageSources()
+        AgentPaneSpareOutcome.empty.trace(gap: .memoryPressure, into: sources)
+        AgentPaneSpareOutcome.empty.trace(gap: .notMadeYet, into: sources)
+        AgentPaneSpareOutcome.empty.trace(gap: .notMadeYet, into: sources)
+        AgentPaneSpareOutcome.unready.trace(gap: .clientConnecting, into: sources)
+        AgentPaneSpareOutcome.unready.trace(into: sources)
+        // An adopted or refused open has no gap to count.
+        AgentPaneSpareOutcome.adopted.trace(gap: .thermal, into: sources)
+        #expect(sources.counts.spareEmpty == 3 && sources.counts.spareUnready == 2)
+        #expect(sources.counts.emptyWhy == ["memory_pressure": 1, "not_made_yet": 2])
+        #expect(sources.counts.unreadyWhy == ["client_connecting": 1])
+        guard case .object(let object) = sources.counts.json else {
+            Issue.record("the report is not an object")
+            return
+        }
+        #expect(object["empty_why"] == .object(["memory_pressure": .number(1), "not_made_yet": .number(2)]))
+        #expect(object["unready_why"] == .object(["client_connecting": .number(1)]))
     }
 
     /// The app's instance: the adoption decision, the spare's outcome and the retirer's kept page count into the
@@ -128,6 +171,33 @@ struct AgentPageSourceCountsTests {
         #expect(object["cold"] == .number(1))
         #expect(sources.counts == AgentPageSourceCounts(), "reset zeroes the counts after the read")
         #expect(AgentChatPerfControl.pageSourceReport(nil, reset: false) == .object(["page_source": AgentPageSourceCounts().json]))
+    }
+
+    /// `page_source: true` reads the counts and the app's page counts without a tab: it never looks a tab
+    /// up, so a chat whose page is not loaded (or asleep) is no refusal and is not woken.
+    @Test @MainActor func pageSourceReadsWithoutATabAndAddsPageCounts() async throws {
+        let sources = AgentPageSources()
+        sources.record(.cold(.relaunchWake))
+        let pages = AgentChatPerfControl.PageCounts(chat: 4, newTab: 1, frozen: 2, released: 3)
+        let read = try await AgentChatPerfControl.run(
+            ["page_source": true],
+            find: { _ in
+                Issue.record("the page-source read looked a tab up")
+                return .notLoaded
+            },
+            sources: { sources }, pages: { pages })
+        guard case .object(let report) = read, case .object(let counts)? = report["page_source"],
+              case .object(let held)? = report["pages"] else {
+            Issue.record("the read has no page_source or pages object: \(read)")
+            return
+        }
+        #expect(counts["cold"] == .number(1))
+        #expect(held == ["chat": .number(4), "new_tab": .number(1), "frozen": .number(2), "released": .number(3)])
+        #expect(sources.counts.cold == 1, "without reset the read leaves the counts")
+        // An app with no tabs yet answers the zero counts and no pages object.
+        let empty = try await AgentChatPerfControl.run(["page_source": true], find: { _ in .notLoaded })
+        #expect(empty == .object(["page_source": AgentPageSourceCounts().json]))
+        #expect(AgentChatPerfControl.PageCounts(views: 5, newTab: 1, frozen: 0, released: 0).chat == 4, "New Tab pages are not chat pages")
     }
 
     @Test func resetZeroesTheCounts() {

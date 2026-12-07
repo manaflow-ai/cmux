@@ -11,6 +11,16 @@ lead with the one-job GCP JIT label (tests/test_ci_write_token_jit_label.py on m
 Every job marked `# ephemeral-required` (a write token or App key) leads, right after the fork branches, with a
 one-job GCP JIT label (cmuxterm-hq runner_pool.py JIT_ONLY_LABELS: no persistent runner carries them) behind that
 label's own switch variable; `=1` puts the job back on the Blacksmith selector after it, which is the overflow.
+
+Where the switch is written out (goal linux-pickers-gone: no Linux `runs-on` reads a variable), the job names one
+one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-need-secret for a
+token or key, cmux-need-gate-control for untrusted input, cmux-need-gate-queue for the queue-management jobs
+only. A literal is never a persistent-pool label.
+
+A pr-control or gate literal may follow the overflow switch (`vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control'`)
+when the job holds no secret. The CI owner's call (2026-12-07): "ephemeral-required: untrusted
+input" is met by the overflow label, a fresh VM per job. tests/test_ci_overflow_holds_no_secret.py refuses a secret
+on such a runs-on.
 """
 from __future__ import annotations
 
@@ -25,27 +35,38 @@ FORK_PR = re.compile(r"(?:github\.event_name == 'pull_request' && )?github\.even
                      r"!= github\.repository && 'blacksmith-[0-9]+vcpu-ubuntu-2404' \|\| ")
 # switch variable -> the one JIT label it may turn off
 SWITCHES = {
-    "CI_REPAIR_SKIP_FLEET": "cmux-gcp-repair-jit-x64",
-    "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
-    "CI_GATE_SKIP_FLEET": "cmux-gcp-gate-jit-x64",
+    "CI_REPAIR_SKIP_FLEET": "cmux-need-secret-repair",
+    "CI_PR_CONTROL_SKIP_FLEET": "cmux-need-gate-control",
 }
-LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-gcp-[a-z-]+-jit-x64)' \|\| ")
+# A literal JIT label with no switch: the label's warm floor and the runner_pool reconciler are its fallback. The gate
+# label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
+LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-need-gate))?"
+                          r"'(cmux-need-(?:secret|gate-control|gate-queue|gate))' }}")
+QUEUE_LABEL = "cmux-need-gate-queue"
+QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml"})
+FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
+               "github.repository && 'ubuntu-24.04' || ")
+LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*)' \|\| ")
 # workflow -> (marked lines that do not lead with a JIT label yet, why). A count, so a new unmoved job still fails.
 EXCEPTIONS = {
-    "backend-migrations.yml": (4, "the required migration checks move to the gate label with their own policy PR, as on main"),
-    "cmux-next-base-autofix.yml": (3, "reads the ephemeral_only linux_4 pool (tests/test_ci_ephemeral_pool_readers.py)"),
-    "cmux-next-generated-catch-up.yml": (2, "reads the ephemeral_only linux_4 pool"),
-    "cmux-next-package-deps-heal.yml": (1, "reads the ephemeral_only linux_4 pool"),
-    "cmux-next-pr-autofix.yml": (1, "reads the ephemeral_only linux_4 pool"),
-    "pr-checks.yml": (1, "the advisory comment job left the PR control label when it backed up (tests/test_ci_runner_set.py)"),
-    "cmux-next.yml": (4, "reads the ephemeral_only linux_4 pool, or the push/PR control arms (tests/test_cmux_next_pr_control_on_jit.py)"),
+    "cmux-next.yml": (2, "the push/PR control arms (tests/test_cmux_next_pr_control_on_jit.py)"),
+    "machine-vault-e2e.yml": (1, "a macOS job (adds a macOS user as root): no GCP Linux JIT label can run it"),
+    "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
+    "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
+    "ios-e2e.yml": (2, "a macOS job and the Linux backend (each joins the tailnet as a fresh host; the backend runs "
+                        "Docker and sudo, which owned JIT runners refuse, run 47393547622): hosted one-job labels"),
+    # #70115 marked these one-job macOS runs-on lines `# ephemeral-required`; a GCP Linux JIT label cannot run them.
+    "ci-macos.yml": (1, "a macOS job whose last fallback is a hosted macOS 15 image (the SDK 15 Ghostty helper Xcode)"),
+    "cmux-next-frame-pacing.yml": (1, "a macOS job (bench_memory.py uses sudo): no GCP Linux JIT label can run it"),
+    "cmux-tui-team-signed.yml": (2, "macOS sign jobs outside SIGNING_JOBS (signing-runner-claim.sh): no Linux JIT label"),
+    "ios-asc-subscription-records.yml": (1, "leads with the one-job nightly JIT label on the first attempt, the Linux pool on a retry; no skip switch"),
 }
 
 
 def after_fork_branches(runs_on: str) -> str | None:
     if not runs_on.startswith(FORK_BRANCH):
         return None
-    rest = runs_on[len(FORK_BRANCH):]
+    rest = runs_on[len(FORK_BRANCH):].removeprefix(FORK_HOSTED)
     fork = FORK_PR.match(rest)
     return rest[fork.end():] if fork else rest
 
@@ -70,6 +91,11 @@ class WriteTokenJitLabelTests(unittest.TestCase):
         unmoved: dict[str, int] = {}
         for name, number, runs_on in marked_jobs():
             rest = after_fork_branches(runs_on)
+            literal = LITERAL_LEAD.fullmatch(rest) if rest is not None else None
+            if literal is not None:
+                if literal.group(1) == QUEUE_LABEL and name not in QUEUE_WORKFLOWS:
+                    failures.append(f"{name}:{number} names the queue label outside the queue-management jobs")
+                continue
             matched = LEAD.match(rest) if rest is not None else None
             if matched is None:
                 unmoved[name] = unmoved.get(name, 0) + 1
@@ -86,7 +112,7 @@ class WriteTokenJitLabelTests(unittest.TestCase):
         unmoved: dict[str, int] = {}
         for name, _, runs_on in marked_jobs():
             rest = after_fork_branches(runs_on)
-            if rest is None or LEAD.match(rest) is None:
+            if rest is None or (LEAD.match(rest) is None and LITERAL_LEAD.fullmatch(rest) is None):
                 unmoved[name] = unmoved.get(name, 0) + 1
         for name, (count, _) in EXCEPTIONS.items():
             self.assertEqual(unmoved.get(name, 0), count, f"{name}: update its exception count")
@@ -95,6 +121,14 @@ class WriteTokenJitLabelTests(unittest.TestCase):
         rest = after_fork_branches(FORK_BRANCH + "contains(fromJSON('[\"blacksmith-4vcpu-ubuntu-2404\"]'), "
                                    "vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}")
         self.assertIsNone(LEAD.match(rest or ""))
+        self.assertIsNone(LITERAL_LEAD.fullmatch(rest or ""))
+
+    def test_a_literal_lead_is_never_a_persistent_pool_label(self) -> None:
+        self.assertIsNone(LITERAL_LEAD.fullmatch("'cmux-linux' }}"))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch(after_fork_branches(FORK_BRANCH + FORK_HOSTED + "'cmux-need-secret' }}") or ""))
+        self.assertIsNotNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control' }}"))
+        # The secret label never takes the overflow switch.
+        self.assertIsNone(LITERAL_LEAD.fullmatch("vars.CI_OVERFLOW_LINUX || 'cmux-need-secret' }}"))
 
 
 if __name__ == "__main__":

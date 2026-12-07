@@ -15,8 +15,10 @@ import Foundation
 extension HomeService {
     var composer: HomeComposer {
         let store = homeStore
-        return HomeComposer(perform: { op in try await store.perform(op) }, describe: { RefusalStrings.describe($0) })
+        return HomeComposer(perform: { try await store.perform($0) }, describe: { RefusalStrings.describe($0) }, peopleMessagingEnabled: { HomeTunables.peopleMessaging.value })
     }
+
+    func visibleHomeRows(_ rows: [InboxRow]) -> [InboxRow] { ChiefProfilePagePolicy.visibleRows(rows, archived: directory.archivedChiefs, me: homeStore.me?.id, mainChief: TopHomePageView.chief(self).map(ConversationID.init(rawValue:)) ?? chiefRoster.main) }
 
     /// The people New Message offers: team members, then people of the
     /// user's DMs, then the user's Chiefs (not archived ones, which the list
@@ -25,9 +27,9 @@ extension HomeService {
         let me = homeStore.me?.id ?? homeSource.me.id
         let team = directory.teamMembers
         cloudSource.remember(team.map { Participant(id: $0.id, kind: .human, displayName: $0.name) })
-        let rows = HomeArchivedChiefs(directory.archivedChiefs, me: me).visible(homeStore.rows)
-        return HomeContact.merged(team: team, connections: HomeContact.connections(in: rows, me: me),
-                                  agents: HomeContact.agents(in: rows, me: me))
+        let rows = visibleHomeRows(homeStore.rows)
+        return HomeMessagingPolicy.visibleContacts(HomeContact.merged(team: team, connections: HomeContact.connections(in: rows, me: me),
+                                                                      agents: HomeContact.agents(in: rows, me: me)))
     }
 
     /// New Message's list before anything is typed: its Chiefs (main first), then the team
@@ -66,6 +68,7 @@ extension HomeService {
     /// invocation, so concurrent Home actions cannot cross their result ids.
     /// It makes the Chief where ``createChief(named:backend:onThisMac:)`` does.
     func createChiefForAction(named name: String, backend: ChiefBackend, onThisMac: Bool = false) async -> HomeActionChiefResult {
+        guard HomeTunables.multipleChiefs.value else { return .failure(.refused(HomeMessagingPolicy.multipleChiefsDisabledMessage)) }
         if backend.createsOnThisMac || onThisMac {
             guard let creator = localChiefCreator() else { return .failure(.offline) }
             do {
@@ -111,13 +114,14 @@ extension HomeService {
     }
 
     /// The one path every "Send Message…" entry point resolves its chat through (right-click
-    /// rows, Send to Chief, Forward…, `cmux chat send`, MCP): AppActions+HomeMessaging.
+    /// rows, Send To…, Forward…, `cmux chat send`, MCP): AppActions+HomeMessaging.
     var messageRouting: HomeMessageRouting {
         HomeMessageRouting(store: homeStore, actions: groupActions,
                            chief: { [weak self] in
             guard let self, let chief = TopHomePageView.chief(self) else { return nil }
             return ConversationID(chief)
-        }, chiefNames: { [weak self] in self?.chiefNames ?? [:] })
+        }, chiefNames: { [weak self] in self?.chiefNames ?? [:] },
+                           visibleRows: { [weak self] rows in self?.visibleHomeRows(rows) ?? rows })
     }
 
     /// The Home sidebar's data source (the vendored MessagesLab sidebar reads it):
@@ -128,7 +132,7 @@ extension HomeService {
         let store = homeStore
         let source = HomeSidebarSource(
             store: HomePinStore(), inboxes: [homeInbox, homeCloudInbox], account: { [weak self] in self?.pinAccount ?? "local" },
-            rows: { [weak self] in HomeArchivedChiefs(self?.directory.archivedChiefs ?? [], me: store.me?.id).visible(store.rows) },
+            rows: { [weak self] in self?.visibleHomeRows(store.rows) ?? [] },
             me: { store.me?.id }, contacts: { [weak self] in self?.contacts() ?? [] },
             chiefAvatars: { [weak self] in self?.chiefFaces ?? [:] },
             defaultChiefAvatar: { .chiefDefault },  // never the default Chief's pick on another Chief's row
@@ -172,26 +176,22 @@ extension HomeService {
     /// Chief's `chief.list` entry, a Chief of this Mac its registry name from `home-inbox`; nil
     /// for a conversation that is no Chief's own (a group, a DM with a person) or a Chief with no name.
     func chiefRecord(of conversation: ConversationID) -> String? {
-        if let cloud = directory.chiefs.first(where: { $0.mainConversation == conversation.rawValue }),
-           let name = HomeChiefNames.trimmed(cloud.name) { return name }
-        return HomeChiefNames.localRecord(of: conversation, in: homeInbox.rows)
+        HomeChiefNameCache.record(of: conversation, rows: homeInbox.rows, cloud: directory.chiefs)
     }
 
     /// Each Chief's one name by its conversation, for the list's tiles (``chiefName(of:)``).
     var chiefNames: [ConversationID: String] {
-        var records = HomeChiefNames.localRecords(homeInbox.rows)
-        for chief in directory.chiefs {
-            guard let conversation = chief.mainConversation, let name = HomeChiefNames.trimmed(chief.name) else { continue }
-            records[ConversationID(conversation)] = name
-        }
-        return chiefRenames.all(records)
+        chiefNameCache.names(
+            rows: homeInbox.rows, rowsRevision: homeInbox.revision, cloud: directory.chiefs, renames: chiefRenames)
     }
 
     /// The name `conversation`'s Chief shows everywhere: the list's tile, the chat header, the
     /// settings card, the tab strip, banners and Send Message… (its record's, or a rename being
     /// saved); nil when it is no Chief's, and the conversation's title shows.
     func chiefName(of conversation: ConversationID) -> String? {
-        chiefRenames.name(of: conversation, record: chiefRecord(of: conversation))
+        chiefNameCache.name(
+            of: conversation,
+            rows: homeInbox.rows, rowsRevision: homeInbox.revision, cloud: directory.chiefs, renames: chiefRenames)
     }
 
     /// Renames conversation `conversation` from its header card. A Chief's own conversation renames
@@ -209,7 +209,7 @@ extension HomeService {
         // The owner's row says whether this is a Chief's own conversation; before its first answer, the store's row.
         let row = homeInbox.rows?.first { $0.id == conversation }
         let isChiefs = row.map { $0.kind == "chief" } ?? (homeStore.rows.first { $0.id == id }?.kind == .chief)
-        guard isChiefs, let chief = row?.chief ?? homeStore.summary(id).flatMap({ Self.soleChief(of: $0.participants) }) else {
+        guard isChiefs, let chief = row?.chief ?? homeStore.summary(id).flatMap({ HomeMessagingPolicy.soleChief(of: $0.participants) }) else {
             return await HomeConversationRename(conversation: conversation, name: name).send(over: connection)
         }
         return await renamingRecord(id, to: name) { await HomeLocalChiefRename(chief: chief, name: name).send(over: connection) }
@@ -246,15 +246,24 @@ extension HomeService {
         }
     }
 
-    /// Each listed Chief's avatar as its Home row, header and bubbles draw it: its own picture or
-    /// text, else its own upload or picked character (`AppServices.chosenPicture(of:)`), so one Chief's
-    /// never shows on another; a Chief with none is left out and draws its name's monogram.
+    /// Each listed Chief's avatar (`HomeChiefAvatars.faces`; its picture is `AppServices.chosenPicture(of:)`).
     var chiefFaces: [String: HomeChiefAvatar] {
-        var chiefs = Set(homeStore.rows.flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) } + [HomeChiefAvatars.defaultChief])
+        let chiefs = homeStore.chiefIDs.union([HomeChiefAvatars.defaultChief])
+        return HomeChiefAvatars.faces(chiefs: chiefs.union(fixtureChiefs), own: directory.chiefAvatars) { services.chosenPicture(of: $0) }
+    }
+
+    /// `chiefFaces[chief]` alone: the sidebar asks once per row.
+    func chiefFace(of chief: String) -> HomeChiefAvatar? {
+        HomeChiefAvatars.face(of: chief, chiefs: homeStore.chiefIDs, extra: fixtureChiefs, own: directory.chiefAvatars) { services.chosenPicture(of: $0) }
+    }
+
+    /// DEBUG: the sidebar fixture's Chiefs (`debugChiefs`); none in other builds.
+    private var fixtureChiefs: Set<String> {
         #if DEBUG
-        chiefs.formUnion(debugChiefs)
+        return debugChiefs
+        #else
+        return []
         #endif
-        return Self.chiefFaces(chiefs: chiefs, own: directory.chiefAvatars) { services.chosenPicture(of: $0) }
     }
 
     /// Chief `chief` (a participant id) as an agent chat draws a message it sent there
@@ -262,33 +271,18 @@ extension HomeService {
     func agentPageFace(of chief: String, avatars: AgentAvatars) async -> [String: String] {
         // The one name its tile, header and tab show (a rename being saved included): its own
         // conversation's; else what a conversation or its record calls it.
-        let own = homeStore.rows.first { Self.soleChief(of: $0.summary.participants) == chief }
+        let own = homeStore.rows.first { HomeMessagingPolicy.soleChief(of: $0.summary.participants) == chief }
         let name = own.flatMap { chiefName(of: $0.summary.id) }
             ?? homeStore.rows.lazy.flatMap(\.summary.participants).first { $0.id.rawValue == chief }?.displayName
             ?? directory.chiefs.first { $0.id == chief }?.name
         // The sidebar draws the default Chief (`agent_mux`) with no id.
         var picture = services.chosenPicture(of: chief == DaemonHomeSource.chief.id ? nil : chief), text: String?
-        switch chiefFaces[chief] {
+        switch chiefFace(of: chief) {
         case .picture(let url): picture = url
         case .text(let own): text = own
         case nil: break
         }
         if picture == nil, text == nil { text = HomeChiefAvatar.monogram(of: name ?? "") }  // as Home's header (CH)
         return await avatars.chiefFace(name: name, picture: picture, text: text)
-    }
-
-    /// `own` (each Chief's own avatar), with each other Chief in `chiefs` wearing its `picture` (its upload) when it has one.
-    static func chiefFaces(chiefs: Set<String>, own: [String: HomeChiefAvatar], picture: (String) -> URL?) -> [String: HomeChiefAvatar] {
-        var faces = own
-        for chief in chiefs where faces[chief] == nil {
-            if let url = picture(chief) { faces[chief] = .picture(url) }
-        }
-        return faces
-    }
-
-    /// The participant id of the one Chief in `participants`; nil for none or several.
-    static func soleChief(of participants: [Participant]) -> String? {
-        let chiefs = participants.filter(\.isChief)
-        return chiefs.count == 1 ? chiefs[0].id.rawValue : nil
     }
 }

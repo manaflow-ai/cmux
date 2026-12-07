@@ -1,3 +1,4 @@
+import CCmuxScreenKit
 import CmuxVNC
 import CmuxVNCDemoServer
 import CmuxVNCWebRTC
@@ -42,6 +43,9 @@ public final class ScreenSession {
         public var framesReceived: Double = 0
         public var framesDecoded: Double = 0
         public var framesDropped: Double = 0
+        /// WebRTC's own freeze count and total frozen seconds since the stream started.
+        public var freezeCount: Double = 0
+        public var freezeSeconds: Double = 0
     }
 
     public let title: String
@@ -60,6 +64,9 @@ public final class ScreenSession {
     @ObservationIgnored public var reconnectLimit = 5
 
     @ObservationIgnored public var onFrame: ((VNCFrame) -> Void)?
+    /// Hears every stats sample of a screen stream (about once a second, quicker until the first
+    /// frame is decoded). The app's latency surfaces read the start time, drops and freezes here.
+    @ObservationIgnored public var onStreamStats: (@MainActor (LiveStats) -> Void)?
     /// Opt-in timing log (input → frame); nil (off) unless the app sets one.
     @ObservationIgnored public var perf: ScreenPerfLog?
     /// The session's latest counters (for the perf log).
@@ -100,6 +107,11 @@ public final class ScreenSession {
     /// the Mac then leaves its cursor out of the video. Set before
     /// connecting; an app that never sets it gets the cursor in the picture.
     @ObservationIgnored public var drawsPointers = false
+    /// Follow mode's camera, which the app supplies (nil: no Follow button).
+    public var camera: (any ScreenCamera)?
+    /// One message of a screen stream's `focus` channel: a JSON focus event
+    /// from the Mac (main actor). The camera reads it.
+    @ObservationIgnored public var onFocus: ((Data) -> Void)?
     /// The Mac's cursor shape on a screen stream, its own image (nil: none
     /// yet, or a Mac that sends none). Only with ``drawsPointers`` (main actor).
     @ObservationIgnored public var onStreamCursor: ((ScreenStreamCursor?) -> Void)?
@@ -206,7 +218,7 @@ public final class ScreenSession {
     public private(set) var reconnectNoticeDue = false
     /// How long a reconnect stays silent: about the time after which a frozen picture
     /// stops reading as a hiccup. A reattach lands well under it on a short drop.
-    public nonisolated static let reconnectNoticeDelay: Duration = .seconds(10)
+    public nonisolated static let reconnectNoticeDelay: Duration = .seconds(cmux_screen_notice_delay())
     @ObservationIgnored private var reconnectNoticeTask: Task<Void, Never>?
     /// A first connect has run for ``connectNoticeDelay``: only now does the view say
     /// "Connecting to …". One that answers within it (the usual case) never flashes the card.
@@ -219,12 +231,11 @@ public final class ScreenSession {
     /// The clock both notice waits run on; tests give it one they control.
     @ObservationIgnored public var noticeClock: any Clock<Duration> = ContinuousClock()
     /// Whether the connecting card says anything yet (Leo, 2026-11-14: "i also want all our
-    /// connectivity stuff to shut the f*** up"): a reconnect only past ``reconnectNoticeDelay``,
+    /// connectivity stuff to be quiet"): a reconnect only past ``reconnectNoticeDelay``,
     /// a first connect only past ``connectNoticeDelay``. Under them the view draws no card, over
     /// the last frame on a reconnect. A failure is its own phase and is never held.
     public var connectingNoticeShown: Bool {
-        guard case .connecting = phase else { return false }
-        return isReconnecting ? reconnectNoticeDue : connectNoticeDue
+        cmux_screen_connecting_notice_shown(phaseCode, isReconnecting, reconnectNoticeDue, connectNoticeDue)
     }
     /// An owner that gets a fresh ticket for a dropped stream (a device hub viewer, whose
     /// `reconnectLimit` is 0): a drop calls it, and when the owner takes the drop (true) the
@@ -234,8 +245,16 @@ public final class ScreenSession {
     /// Connected, or reconnecting: the toolbar, shortcuts and trackpad keep their places so
     /// the screen does not jump while it comes back.
     public var keepsLiveLayout: Bool {
-        if case .connected = phase { return true }
-        return isReconnecting
+        cmux_screen_keeps_live_layout(phaseCode, isReconnecting)
+    }
+    /// ``phase`` as the screen kit's C ABI numbers it.
+    private var phaseCode: UInt32 {
+        switch phase {
+        case .connecting: 1
+        case .connected: 2
+        case .failed: 3
+        case .ended: 4
+        }
     }
     /// The connection stalled (ICE disconnected): no picture is coming,
     /// though WebRTC has not given up yet. Cleared when it recovers.
@@ -245,7 +264,7 @@ public final class ScreenSession {
     /// When the current run of reconnects started (the give-up clock).
     @ObservationIgnored private var reconnectStarted: Date?
     /// Reconnects stop once they have tried this long, whatever `reconnectLimit` says.
-    public nonisolated static let reconnectDeadline: TimeInterval = 45
+    public nonisolated static let reconnectDeadline: TimeInterval = cmux_screen_reconnect_deadline()
     /// The TURN relays' errors in the current connection (refused
     /// credentials, unreachable), so a failure can say why; cleared on connect.
     public private(set) var relayErrors: [ICECandidateError] = []
@@ -271,6 +290,11 @@ public final class ScreenSession {
     }
     /// The remote pointer in framebuffer pixels.
     @ObservationIgnored public private(set) var pointer = CGPoint(x: 100, y: 100)
+
+    /// The RFB handshake's rules (cmux-vnc) for a VNC connection and the demo desktop: the app
+    /// that makes the session sets its channel (the phone's cmux-mobile-link-ffi `vnc_json`).
+    /// Without one a VNC connection fails; a screen stream does not need them.
+    @ObservationIgnored public var vncRules = VNCRules()
 
     /// A VNC server reached directly (LAN, tailnet).
     public init(title: String, endpoint: VNCEndpoint, credentials: VNCCredentials = VNCCredentials(),
@@ -346,7 +370,7 @@ public final class ScreenSession {
             guard let self else { return }
             var target = endpoint
             if target == nil {
-                let server = demo ?? VNCDemoServer(configuration: .init(width: 1440, height: 900, name: "cmux VNC demo desktop"))
+                let server = demo ?? VNCDemoServer(configuration: .init(width: 1440, height: 900, name: "cmux VNC demo desktop", rules: vncRules))
                 demo = server
                 guard let port = try? await server.start() else {
                     phase = .failed(message: "The demo desktop could not start.", needsSignIn: false)
@@ -355,7 +379,7 @@ public final class ScreenSession {
                 target = VNCEndpoint(host: "127.0.0.1", port: port)
             }
             guard let target else { return }
-            let options = VNCSessionOptions(credentials: credentials, localCursor: preferences.localCursor)
+            let options = VNCSessionOptions(credentials: credentials, localCursor: preferences.localCursor, rules: vncRules)
             start(VNCClient(endpoint: target, options: options, transport: pairing.map { WebRTCRFBTransport(pairing: $0) }))
         })
     }
@@ -478,6 +502,12 @@ public final class ScreenSession {
                 self.onTelepointers?(person, agent)
             }
         }
+        viewer.onFocus = { [weak self, weak viewer] message in
+            Task { @MainActor in
+                guard let self, self.stream === viewer else { return }
+                self.onFocus?(message)
+            }
+        }
         viewer.onCursorShape = { [weak self, weak viewer] shape in
             // Decoded here, off the main actor.
             guard let cursor = ScreenStreamCursor(shape) else { return }
@@ -523,12 +553,12 @@ public final class ScreenSession {
     /// How long one try may wait: 30 s, or what is left of the reconnect
     /// deadline (at least 1 s), so the last try never runs past it.
     public nonisolated static func attemptTimeout(elapsed: TimeInterval) -> TimeInterval {
-        max(1, min(30, reconnectDeadline - elapsed))
+        cmux_screen_reconnect_attempt_timeout(elapsed)
     }
 
     /// Whether reconnecting stops: after `limit` tries, or once it has tried for ``reconnectDeadline`` seconds.
     public nonisolated static func givesUp(attempts: Int, limit: Int, elapsed: TimeInterval) -> Bool {
-        attempts >= limit || elapsed > reconnectDeadline
+        cmux_screen_reconnect_gives_up(Int64(attempts), Int64(limit), elapsed)
     }
 
     private func streamDropped(_ message: String) {
@@ -553,7 +583,7 @@ public final class ScreenSession {
         reconnectAttempts += 1
         isReconnecting = true
         phase = .connecting
-        let delay = reconnectAttempts == 1 ? 0 : min(pow(2, Double(reconnectAttempts - 2)), 8)
+        let delay = cmux_screen_reconnect_backoff_delay(Int64(reconnectAttempts))
         reconnectTask?.cancel()
         reconnectTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay)) // reconnect backoff
@@ -640,7 +670,9 @@ public final class ScreenSession {
         var lastBytes = 0.0
         var lastTime = CACurrentMediaTime()
         while !Task.isCancelled, stream === viewer {
-            try? await Task.sleep(for: .seconds(1)) // stats sampling period
+            // Quicker until the first frame is decoded, so the stream's start time is read to a
+            // quarter second; then the stats period.
+            try? await Task.sleep(for: stats.framesDecoded > 0 ? .seconds(1) : .milliseconds(250)) // stats sampling period
             let video = await viewer.videoStats()
             let now = CACurrentMediaTime()
             var next = stats
@@ -651,7 +683,10 @@ public final class ScreenSession {
             next.framesReceived = video.framesReceived
             next.framesDecoded = video.framesDecoded
             next.framesDropped = video.framesDropped
+            next.freezeCount = video.freezeCount
+            next.freezeSeconds = video.totalFreezesDuration
             stats = next
+            onStreamStats?(next)
             lastBytes = video.bytesReceived
             lastTime = now
         }
@@ -910,14 +945,11 @@ public final class ScreenSession {
     }
 
     static func encodingName(_ raw: Int32) -> String {
-        switch RFBEncoding(rawValue: raw) {
-        case .raw: "Raw"
-        case .copyRect: "CopyRect"
-        case .rre: "RRE"
-        case .hextile: "Hextile"
-        case .zlib: "Zlib"
-        case .zrle: "ZRLE"
-        default: "#\(raw)"
+        // "#-2147483648" is the longest name.
+        withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 16) { buffer in
+            var length = 0
+            guard cmux_screen_encoding_name(raw, buffer.baseAddress, buffer.count, &length) == CMUX_SCREEN_OK else { return "#\(raw)" }
+            return String(decoding: buffer.prefix(length), as: UTF8.self)
         }
     }
 }

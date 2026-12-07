@@ -4,7 +4,6 @@
 // in `BookmarksStore`; this file only renders it and turns plain keys, clicks and drops into store
 // intents. Cmd/Ctrl chords never reach page handlers.
 import {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -15,12 +14,14 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
+  memo,
 } from "react";
+import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import { Breadcrumbs } from "../../ui/Breadcrumbs";
 import { SplitEdge } from "../../ui/SplitEdge";
 import { ConnectionChip } from "../../ui/ConnectionChip";
 import { useConnectionQuiet } from "../../ui/lasting";
-import { Tree, type TreeLine } from "../../ui/Tree";
+import { Tree, useTreeLineCache } from "../../ui/Tree";
 import { VirtualList } from "../../ui/VirtualList";
 import { PageMenu, type PageMenuItem } from "../shared/PageMenu";
 import type { Strings } from "../shared/i18n";
@@ -43,7 +44,8 @@ import {
 import type { BookmarksSnapshot, BookmarksStore, RowIcon } from "./store";
 import { FolderGlyph, GlobeGlyph } from "./glyphs";
 import type { Bookmark } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { WithFacts, type FactsTrigger } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { DragReorderHaptics } from "../../ui/dragReorderHaptics";
 
 /** `two-pane` ships: the folder tree beside the list (the tree drops below 480 px and the
  * breadcrumb takes its place). `breadcrumb` and `compact` are gallery alternatives. */
@@ -224,12 +226,27 @@ export function BookmarksPage({
     const ids = snap.selection.includes(node.id) ? [...snap.selection] : [node.id];
     if (!snap.selection.includes(node.id)) store.select(node.id);
     dragged.current = ids;
+    // Seed the dragged row as the starting slot so hovering the first neighbour ticks immediately.
+    haptics.current.reset();
+    haptics.current.update(`before:${node.id}`);
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
     if (node.url) event.dataTransfer.setData("text/uri-list", node.url);
   };
+  // The trackpad tick each time the drop mark moves to another row; into a folder is the deeper one.
+  const haptics = useRef(
+    new DragReorderHaptics<string>(
+      (mark) => mark,
+      (previous, next) => (previous.split(":")[0] === next.split(":")[0] ? "alignment" : "levelChange"),
+    ),
+  );
+  const markDrop = (id: string, kind: "into" | "before") => {
+    if (dragged.current.length > 0) haptics.current.update(`${kind}:${id}`);
+    setDropMark({ id, kind });
+  };
   const dragEnd = useCallback(() => {
     dragged.current = [];
+    haptics.current.reset();
     setDropMark(null);
   }, []);
   const overRow = (node: Bookmark, event: DragEvent) => {
@@ -238,7 +255,7 @@ export function BookmarksPage({
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     const kind = place.parent === node.id ? "into" : "before";
-    if (dropMark?.id !== node.id || dropMark.kind !== kind) setDropMark({ id: node.id, kind });
+    if (dropMark?.id !== node.id || dropMark.kind !== kind) markDrop(node.id, kind);
   };
   const dropRow = (node: Bookmark, event: DragEvent) => {
     event.preventDefault();
@@ -276,7 +293,7 @@ export function BookmarksPage({
     if (!dropInto(snap.tree, dragged.current, folder)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    if (dropMark?.id !== folder || dropMark.kind !== "into") setDropMark({ id: folder, kind: "into" });
+    if (dropMark?.id !== folder || dropMark.kind !== "into") markDrop(folder, "into");
   };
   const dropFolder = (folder: string, event: DragEvent) => {
     event.preventDefault();
@@ -299,6 +316,19 @@ export function BookmarksPage({
     },
     [store],
   );
+
+  // The tree's handlers keep their identity across the page's renders (each calls this render's),
+  // so a search keystroke, which changes only the list, does not draw the tree (a memo boundary).
+  const treeOn = useStableHandlers<TreeHandlers>({
+    onShow: (folder) => store.showFolder(folder),
+    onToggle: (folder, open) => store.setCollapsed(folder, !open),
+    onMenu: (node, event) => openMenu(event, nodeItems(node, [node.id])),
+    onDragOver: overFolder,
+    onDragLeave: (folder) => {
+      if (dropMark?.id === folder) setDropMark(null);
+    },
+    onDrop: dropFolder,
+  });
 
   const trail = folderTrail(snap.tree, snap.folder, titles);
   // Without the tree (narrow, or the breadcrumb layout) the path starts at one root: the other is
@@ -444,19 +474,14 @@ export function BookmarksPage({
       <div className="bm-body">
         {layout === "two-pane" ? (
           <FolderTree
-            snap={snap}
-            titles={titles}
-            searching={searching}
+            tree={snap.tree}
+            collapsed={snap.collapsed}
+            selected={searching ? undefined : snap.folder}
+            bar={titles.bar}
+            other={titles.other}
             dropMark={dropMark}
             label={t("page.title")}
-            onShow={(folder) => store.showFolder(folder)}
-            onToggle={(folder, open) => store.setCollapsed(folder, !open)}
-            onMenu={(node, event) => openMenu(event, nodeItems(node, [node.id]))}
-            onDragOver={overFolder}
-            onDragLeave={(folder) => {
-              if (dropMark?.id === folder) setDropMark(null);
-            }}
-            onDrop={dropFolder}
+            {...treeOn}
           />
         ) : null}
         {list}
@@ -523,50 +548,44 @@ const BookmarkRow = memo(function BookmarkRow({
   useEffect(() => {
     if (unasked) onShown(node);
   }, [node, unasked, onShown]);
-  return (
-    // A row of the multi-select grid: the grid pane takes its keys (Up/Down, Return, Delete).
-    // A compact row shows no address: its hover card does.
-    <WithFacts facts={[{ value: layout === "compact" && node.url ? node.url : "", code: true }]}>
-      {(facts) => (
-        // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the pane above handles the row's keys.
-        <div
-          {...facts}
-          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a virtualized grid row: absolutely placed, no table layout.
-          role="row"
-          tabIndex={focused ? 0 : -1}
-          aria-selected={selected}
-          aria-rowindex={index + 1}
-          data-bookmark={node.id}
-          className={`bm-row${selected ? " selected" : ""}${drop ? ` drop-${drop}` : ""}`}
-          style={style}
-          draggable
-          onClick={(event) => on.click(node, event)}
-          onDoubleClick={() => on.open(node)}
-          onContextMenu={(event) => on.menu(node, event)}
-          onDragStart={(event) => on.dragStart(node, event)}
-          onDragEnd={on.dragEnd}
-          onDragOver={(event) => on.dragOver(node, event)}
-          onDragLeave={() => on.dragLeave(node)}
-          onDrop={(event) => on.drop(node, event)}
-        >
-          {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the one cell of a virtualized grid row. */}
-          <span className="bm-row-cell" role="gridcell">
-            <BookmarkIcon node={node} icon={icon} />
-            <span className="bm-row-title">{title}</span>
-            {detail ? <span className="bm-row-detail">{detail}</span> : null}
-          </span>
-        </div>
-      )}
-    </WithFacts>
+  // A compact row shows no address: its hover card does. Any other layout's rows have no card, so
+  // they skip the card's hooks (a search's first letter mounts a screenful of rows at once). The
+  // layout is the page's for its life, so a row keeps one shape.
+  const row = (facts: Partial<FactsTrigger>) => (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- the pane above handles the row's keys.
+    <div
+      {...facts}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a virtualized grid row: absolutely placed, no table layout.
+      role="row"
+      tabIndex={focused ? 0 : -1}
+      aria-selected={selected}
+      aria-rowindex={index + 1}
+      data-bookmark={node.id}
+      className={`bm-row${selected ? " selected" : ""}${drop ? ` drop-${drop}` : ""}`}
+      style={style}
+      draggable
+      onClick={(event) => on.click(node, event)}
+      onDoubleClick={() => on.open(node)}
+      onContextMenu={(event) => on.menu(node, event)}
+      onDragStart={(event) => on.dragStart(node, event)}
+      onDragEnd={on.dragEnd}
+      onDragOver={(event) => on.dragOver(node, event)}
+      onDragLeave={() => on.dragLeave(node)}
+      onDrop={(event) => on.drop(node, event)}
+    >
+      {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the one cell of a virtualized grid row. */}
+      <span className="bm-row-cell" role="gridcell">
+        <BookmarkIcon node={node} icon={icon} />
+        <span className="bm-row-title">{title}</span>
+        {detail ? <span className="bm-row-detail">{detail}</span> : null}
+      </span>
+    </div>
   );
+  // A row of the multi-select grid: the grid pane takes its keys (Up/Down, Return, Delete).
+  return layout === "compact" ? <WithFacts facts={[{ value: node.url ?? "", code: true }]}>{row}</WithFacts> : row({});
 });
 
-interface TreeProps {
-  snap: BookmarksSnapshot;
-  titles: RootTitles;
-  searching: boolean;
-  dropMark: DropMark;
-  label: string;
+interface TreeHandlers {
   onShow: (folder: string) => void;
   onToggle: (folder: string, open: boolean) => void;
   onMenu: (node: Bookmark, event: MouseEvent) => void;
@@ -575,48 +594,77 @@ interface TreeProps {
   onDrop: (folder: string, event: DragEvent) => void;
 }
 
+interface TreeProps extends TreeHandlers {
+  tree: BookmarksSnapshot["tree"];
+  collapsed: BookmarksSnapshot["collapsed"];
+  /** The folder the list shows; none while searching. */
+  selected: string | undefined;
+  bar: string;
+  other: string;
+  dropMark: DropMark;
+  label: string;
+}
+
 /** The left folder tree (ui/Tree): the two roots and their folders, indented, each a drop target.
- * It lists folders only, the few a tree holds, so it draws every open one. */
-function FolderTree({ snap, titles, searching, dropMark, label, ...on }: TreeProps) {
-  const lines: TreeLine[] = treeRows(snap.tree, titles, snap.collapsed).map((row) => {
-    const node = snap.tree.nodes.get(row.id);
-    const expandable = hasSubfolders(snap.tree, row.id);
-    const expanded = expandable && !snap.collapsed.has(row.id);
-    return {
-      kind: "item",
-      key: row.id,
-      depth: row.depth,
-      text: row.title,
-      expandable,
-      expanded,
-      content: (
-        // The drop target and the menu of the row: the tree above owns its focus and keys.
-        // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- pointer-only drop target inside a treeitem.
-        <span
-          className={`bm-tree-cell${dropMark?.id === row.id ? " drop-into" : ""}`}
-          onContextMenu={(event) => {
-            if (node) on.onMenu(node, event);
-          }}
-          onDragOver={(event) => on.onDragOver(row.id, event)}
-          onDragLeave={() => on.onDragLeave(row.id)}
-          onDrop={(event) => on.onDrop(row.id, event)}
-        >
-          <span className={`bm-chevron${expandable ? "" : " is-leaf"}${expanded ? " is-open" : ""}`}>
-            <ChevronGlyph />
-          </span>
-          <span className="bm-icon" aria-hidden="true">
-            {isRoot(row.id) ? <BarGlyph root={row.id} /> : <FolderGlyph />}
-          </span>
-          <span className="bm-tree-title">{row.title}</span>
-        </span>
-      ),
-    };
+ * Its lines change with the folders and which are open; the drop mark reaches only the cells it
+ * leaves and enters (`DropInto`), so a drag over the tree draws two cells, not every line. */
+const FolderTree = memo(function FolderTree({
+  tree,
+  collapsed,
+  selected,
+  bar,
+  other,
+  dropMark,
+  label,
+  ...handlers
+}: TreeProps) {
+  const on = useStableHandlers({
+    ...handlers,
+    // A cell names its folder; the menu reads the folder's node as the tree has it now.
+    onCellMenu: (id: string, event: MouseEvent) => {
+      const node = tree.nodes.get(id);
+      if (node) handlers.onMenu(node, event);
+    },
   });
+  // Each of these is one function for the tree's life, so the cells built with them stay as built.
+  const { onCellMenu, onDragOver, onDragLeave, onDrop } = on;
+  const cellOn = useMemo(
+    () => ({ onCellMenu, onDragOver, onDragLeave, onDrop }),
+    [onCellMenu, onDragOver, onDragLeave, onDrop],
+  );
+  const [drop] = useState(() => new DropInto());
+  const dropId = dropMark?.id;
+  useLayoutEffect(() => drop.set(dropId), [drop, dropId]);
+  const cache = useTreeLineCache();
+  const lines = useMemo(
+    () =>
+      cache.build((line) =>
+        treeRows(tree, { bar, other }, collapsed).map((row) => {
+          const expandable = hasSubfolders(tree, row.id);
+          const expanded = expandable && !collapsed.has(row.id);
+          return line.item(
+            { key: row.id, depth: row.depth, text: row.title, expandable, expanded },
+            [drop, cellOn],
+            () => (
+              <FolderCell
+                id={row.id}
+                title={row.title}
+                expandable={expandable}
+                expanded={expanded}
+                drop={drop}
+                on={cellOn}
+              />
+            ),
+          );
+        }),
+      ),
+    [cache, tree, collapsed, bar, other, drop, cellOn],
+  );
   return (
     <nav className="bm-tree-pane" aria-label={label}>
       <Tree
         lines={lines}
-        selected={searching ? undefined : snap.folder}
+        selected={selected}
         label={label}
         autoFocus={false}
         className="bm-tree"
@@ -635,6 +683,65 @@ function FolderTree({ snap, titles, searching, dropMark, label, ...on }: TreePro
         max={420}
       />
     </nav>
+  );
+});
+
+/** Which folder of the tree a drag would drop into: each cell reads whether it is that one. */
+class DropInto {
+  id: string | undefined;
+  private listeners = new Set<() => void>();
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  set(id: string | undefined) {
+    if (id === this.id) return;
+    this.id = id;
+    for (const listener of this.listeners) listener();
+  }
+}
+
+interface CellHandlers {
+  onCellMenu: (id: string, event: MouseEvent) => void;
+  onDragOver: (folder: string, event: DragEvent) => void;
+  onDragLeave: (folder: string) => void;
+  onDrop: (folder: string, event: DragEvent) => void;
+}
+
+function FolderCell({
+  id,
+  title,
+  expandable,
+  expanded,
+  drop,
+  on,
+}: {
+  id: string;
+  title: string;
+  expandable: boolean;
+  expanded: boolean;
+  drop: DropInto;
+  on: CellHandlers;
+}) {
+  const into = useSyncExternalStore(drop.subscribe, () => drop.id === id);
+  return (
+    // The drop target and the menu of the row: the tree above owns its focus and keys.
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- pointer-only drop target inside a treeitem.
+    <span
+      className={`bm-tree-cell${into ? " drop-into" : ""}`}
+      onContextMenu={(event) => on.onCellMenu(id, event)}
+      onDragOver={(event) => on.onDragOver(id, event)}
+      onDragLeave={() => on.onDragLeave(id)}
+      onDrop={(event) => on.onDrop(id, event)}
+    >
+      <span className={`bm-chevron${expandable ? "" : " is-leaf"}${expanded ? " is-open" : ""}`}>
+        <ChevronGlyph />
+      </span>
+      <span className="bm-icon" aria-hidden="true">
+        {isRoot(id) ? <BarGlyph root={id} /> : <FolderGlyph />}
+      </span>
+      <span className="bm-tree-title">{title}</span>
+    </span>
   );
 }
 

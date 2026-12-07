@@ -44,6 +44,14 @@ pub struct ClientConfig {
 pub const ADVANCED_CREATE_FIELDS: &[&str] =
     &["size_name", "idle_seconds", "bootstrap", "machine_config_base64"];
 
+/// The Mac applies these fields itself once the machine exists (bootstrap, idle pause, named size); the create op
+/// never receives them. The backend's `capabilities.create` block answers whether it lets the Mac apply each,
+/// while `capabilities.machine_create` answers whether the create op itself takes it (cmux-platform
+/// CreateOptions.ts, #1703), which is false for all of them. So a field with a key here is read from `create`,
+/// and from `machine_create` only when the backend's `create` does not name it.
+const MAC_APPLIED_CREATE_KEYS: &[(&str, &str)] =
+    &[("size_name", "size"), ("idle_seconds", "idlePause"), ("bootstrap", "bootstrap")];
+
 /// Fail closed before a machine-create request is sent when a parameter needs
 /// a backend capability that was not advertised by `/v1/client-config`.
 /// `null` values are equivalent to an omitted optional field.
@@ -55,16 +63,35 @@ pub fn check_create_capabilities(selection: &Selection, params: &Value) -> Resul
         if object.get(*field).is_none_or(Value::is_null) {
             continue;
         }
-        let advertised = selection
-            .capabilities
-            .get("machine_create")
-            .and_then(Value::as_object)
-            .and_then(|capabilities| capabilities.get(*field));
+        let read = |group: &str, key: &str| {
+            selection
+                .capabilities
+                .get(group)
+                .and_then(Value::as_object)
+                .and_then(|capabilities| capabilities.get(key))
+                .map(|value| (format!("{group}.{key}"), value))
+        };
+        let mac_applied = MAC_APPLIED_CREATE_KEYS
+            .iter()
+            .find(|(name, _)| name == field)
+            .and_then(|(_, key)| read("create", key));
+        // A named size goes out as the `size` object the op always takes (`memory_mb`; the server's ladder
+        // picks the vCPUs), so the name needs no capability of its own when that object rides along. Only
+        // a backend whose create block says no to it (`create.size: false`) refuses it. A cache or
+        // fallback configuration from before the create block (2026-11-25: `cmux vm new --size small`,
+        // vm --help's own example, refused "machine_create.size_name") still takes it.
+        if *field == "size_name"
+            && object.get("size").is_some_and(Value::is_object)
+            && !matches!(mac_applied, Some((_, Value::Bool(false))))
+        {
+            continue;
+        }
+        let advertised = mac_applied.or_else(|| read("machine_create", field));
         match advertised {
-            Some(Value::Bool(true)) => {}
-            Some(Value::Bool(false)) => {
+            Some((_, Value::Bool(true))) => {}
+            Some((name, Value::Bool(false))) => {
                 return Err(format!(
-                    "backend capability refused: machine_create.{field} (backend {})",
+                    "backend capability refused: {name} (backend {})",
                     selection.api_origin
                 ));
             }
@@ -152,7 +179,7 @@ pub(crate) async fn resolve(
     let _ = rustls::crypto::ring::default_provider().install_default();
     // Short bounded fetches keep launch responsive; cache or the known-origin
     // fallback covers backend outages without mixing sign-in credentials.
-    let client = reqwest::Client::builder()
+    let client = cmux_egress::client_builder("cmux_cloud_environment::client_config")
         .default_headers(cmux_build_space::headers().map_err(|error| error.to_string())?)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(2))
@@ -210,8 +237,14 @@ fn cached_or_fallback(
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             // Temporary compatibility only for known deployments. A custom
-            // local API must expose its actual configuration.
-            if matches!(Environment::parse(origin)?, Environment::LocalOrigin(_)) {
+            // local API must expose its actual configuration, and so must a tag
+            // stack: the development table would register the Mac with the shared
+            // mobile service and device hub while the tag's iPhone build, on the
+            // stack's, looks for it there (the launch then has no cloud, and says why).
+            if matches!(
+                Environment::parse(origin)?,
+                Environment::LocalOrigin(_) | Environment::Tailnet(_)
+            ) {
                 return Err(format!("client-config unavailable and no cache for {origin}"));
             }
             selection.config_source = ConfigSource::KnownOriginFallback;
@@ -260,6 +293,11 @@ pub(crate) fn is_loopback_origin(value: &str) -> bool {
             && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
     })
 }
+
+/// The classic web app's staging host. It still serves the staging sign-in page, so it is approved
+/// for `auth_web_origin` only: no service that receives credentials (VM, platform, share, device
+/// hub, Stack) may be pointed at it.
+const CLASSIC_STAGING_SIGN_IN_HOST: &str = "cmux-staging.vercel.app";
 
 /// A tailnet backend: `https://<machine>.tail137216.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
 /// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
@@ -310,13 +348,13 @@ fn host(value: &str) -> Option<String> {
     url::Url::parse(value).ok()?.host_str().map(str::to_owned)
 }
 
-fn allowed_origin(value: &str, selected: &str) -> Result<(), String> {
-    let origin = bare_origin(value)?;
+fn allowed_origin(field: &str, value: &str, selected: &str) -> Result<(), String> {
+    let origin = bare_origin(value).map_err(|error| format!("client-config {field}: {error}"))?;
     if is_loopback_origin(&origin) {
         return if is_loopback_origin(selected) {
             Ok(())
         } else {
-            Err(format!("remote client-config cannot name a loopback origin: {value}"))
+            Err(format!("remote client-config cannot name a loopback origin for {field}: {value}"))
         };
     }
     // A public stack may name its own other services (the same slot's mobile and hub); no other
@@ -345,11 +383,19 @@ fn allowed_origin(value: &str, selected: &str) -> Result<(), String> {
             Err(format!("client-config cannot name another tailnet host: {value}"))
         };
     }
-    if approved_remote_host(&origin) {
+    if approved_remote_host(&origin)
+        || (field == "auth_web_origin" && is_classic_staging_sign_in(&origin))
+    {
         Ok(())
     } else {
-        Err(format!("client-config service origin is outside the approved host policy: {value}"))
+        Err(format!("client-config {field} is outside the approved host policy: {value}"))
     }
+}
+
+fn is_classic_staging_sign_in(origin: &str) -> bool {
+    url::Url::parse(origin).is_ok_and(|url| {
+        url.scheme() == "https" && url.host_str() == Some(CLASSIC_STAGING_SIGN_IN_HOST)
+    })
 }
 
 /// Client-config is backend-owned, but it is also allowed to name credential
@@ -368,7 +414,6 @@ fn approved_remote_host(origin: &str) -> bool {
         || host.ends_with(".cmux.com")
         || host == "cmux.dev"
         || host.ends_with(".cmux.dev")
-        || host == "cmux-staging.vercel.app"
         || host.ends_with(".debussy.workers.dev")
 }
 
@@ -379,18 +424,19 @@ fn validate(config: &ClientConfig, selected: &str) -> Result<(), String> {
     if bare_origin(&config.configuration.api_origin)? != selected {
         return Err("client-config API origin differs from the selected backend".into());
     }
-    for origin in [
-        &config.configuration.api_origin,
-        &config.configuration.auth_web_origin,
-        &config.configuration.vm_origin,
-        &config.configuration.platform_origin,
-        &config.configuration.mobile_origin,
-        &config.configuration.device_hub_origin,
-        &config.configuration.share_room_origin,
-        &config.configuration.share_api_origin,
-        &config.configuration.stack_origin,
+    let c = &config.configuration;
+    for (field, origin) in [
+        ("api_origin", &c.api_origin),
+        ("auth_web_origin", &c.auth_web_origin),
+        ("vm_origin", &c.vm_origin),
+        ("platform_origin", &c.platform_origin),
+        ("mobile_origin", &c.mobile_origin),
+        ("device_hub_origin", &c.device_hub_origin),
+        ("share_room_origin", &c.share_room_origin),
+        ("share_api_origin", &c.share_api_origin),
+        ("stack_origin", &c.stack_origin),
     ] {
-        allowed_origin(origin, selected)?;
+        allowed_origin(field, origin, selected)?;
     }
     if config.configuration.stack_project_id.is_empty() {
         return Err("client-config Stack project is empty".into());
@@ -530,6 +576,94 @@ mod tests {
         check_create_capabilities(&selection, &serde_json::json!({"size_name": "large"})).unwrap();
     }
 
+    #[test]
+    fn a_mac_applied_field_reads_the_backends_create_block() {
+        // Production since cmux-platform #1703: the op takes none of these (`machine_create` false), and the
+        // backend lets the Mac apply them (`create` true). A repo create's bootstrap must pass.
+        let home = Home::new();
+        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
+        let mut selection = resolver.resolve(Some("dev")).unwrap();
+        selection.capabilities = serde_json::json!({
+            "machine_create": {"size_name": false, "idle_seconds": false, "name": true, "bootstrap": false,
+                               "machine_config_base64": false},
+            "create": {"size": true, "idlePause": true, "name": true, "bootstrap": true}
+        });
+        let mac_applied = serde_json::json!({"bootstrap": {"kind": "shell"}, "idle_seconds": 0, "size_name": "md"});
+        check_create_capabilities(&selection, &mac_applied).unwrap();
+        // A field the backend's create block does not name still reads machine_create.
+        let config = check_create_capabilities(
+            &selection,
+            &serde_json::json!({"machine_config_base64": "x"}),
+        )
+        .unwrap_err();
+        assert!(
+            config.contains("backend capability refused: machine_create.machine_config_base64")
+        );
+        // A backend that does not let the Mac apply it refuses by its create block's name.
+        selection.capabilities["create"]["bootstrap"] = serde_json::json!(false);
+        let refused = check_create_capabilities(&selection, &serde_json::json!({"bootstrap": "x"}))
+            .unwrap_err();
+        assert!(refused.contains("backend capability refused: create.bootstrap"));
+    }
+
+    #[test]
+    fn a_named_size_sent_as_its_size_object_needs_no_capability_of_its_own() {
+        // 2026-11-25 on air-blue: `cmux vm new --size small` (vm --help's Quick Start) refused
+        // "backend capability refused: machine_create.size_name". The Mac sends the size as the `size`
+        // object the op always takes, so the name alone is no reason to refuse it.
+        let home = Home::new();
+        let resolver = Resolver::new(crate::DEV_BUNDLE, &home.0).unwrap();
+        let mut selection = resolver.resolve(Some("dev")).unwrap();
+        let sized = serde_json::json!({
+            "size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 16384}, "size_name": "small",
+        });
+        let configs = [
+            // A cache from before the backend's create block.
+            serde_json::json!({"machine_create": {"size_name": false, "name": true}}),
+            // The known-origin fallback.
+            serde_json::json!({"machine_create": {"size": true, "name": true}}),
+            // No capabilities at all.
+            serde_json::json!({}),
+            // Production today.
+            serde_json::json!({
+                "machine_create": {"size_name": false, "idle_seconds": false, "name": true},
+                "create": {"size": true, "idlePause": true, "name": true, "bootstrap": true}
+            }),
+        ];
+        for capabilities in configs {
+            selection.capabilities = capabilities.clone();
+            check_create_capabilities(&selection, &sized)
+                .unwrap_or_else(|error| panic!("{capabilities}: {error}"));
+            // The name with no size object still needs the backend's word.
+            if capabilities.get("create").is_none() {
+                let named = check_create_capabilities(
+                    &selection,
+                    &serde_json::json!({"size_name": "small"}),
+                )
+                .unwrap_err();
+                assert!(named.contains("machine_create.size_name"), "{capabilities}: {named}");
+            }
+        }
+        // A size that is not an object is no size sent.
+        selection.capabilities = serde_json::json!({"machine_create": {"size_name": false}});
+        let odd = check_create_capabilities(
+            &selection,
+            &serde_json::json!({"size": "small", "size_name": "small"}),
+        )
+        .unwrap_err();
+        assert!(odd.contains("backend capability refused: machine_create.size_name"), "{odd}");
+        // A backend that says no to a named size still refuses it, size object or not.
+        selection.capabilities = serde_json::json!({"create": {"size": false}});
+        let refused = check_create_capabilities(&selection, &sized).unwrap_err();
+        assert!(refused.contains("backend capability refused: create.size"), "{refused}");
+        // Another advanced field next to the size is still checked.
+        selection.capabilities = serde_json::json!({"machine_create": {"bootstrap": false}});
+        let mut both = sized;
+        both["bootstrap"] = serde_json::json!("x");
+        let refused = check_create_capabilities(&selection, &both).unwrap_err();
+        assert!(refused.contains("machine_create.bootstrap"), "{refused}");
+    }
+
     #[tokio::test]
     async fn check_create_reads_the_backend_only_for_a_field_that_needs_a_capability() {
         // The app runs check-create before every Cloud create, on the create's path. A create that names no
@@ -611,6 +745,37 @@ mod tests {
         let mut invalid = valid;
         invalid.configuration.api_origin = crate::PRODUCTION_API.into();
         assert!(validate(&invalid, crate::DEVELOPMENT_API).is_err());
+    }
+
+    #[test]
+    fn classic_staging_host_is_approved_only_for_the_staging_sign_in_origin() {
+        // The staging sign-in page still lives on the classic host. No other field may point there:
+        // a client-config naming it for the VM, platform or share service would send that service's
+        // credentials to the classic web app.
+        let classic = format!("https://{CLASSIC_STAGING_SIGN_IN_HOST}");
+        let valid = config(crate::DEVELOPMENT_API);
+        let mut sign_in = valid.clone();
+        sign_in.configuration.auth_web_origin = classic.clone();
+        validate(&sign_in, crate::DEVELOPMENT_API).unwrap();
+        type Field = fn(&mut Configuration) -> &mut String;
+        let fields: [(&str, Field); 7] = [
+            ("vm_origin", |c| &mut c.vm_origin),
+            ("platform_origin", |c| &mut c.platform_origin),
+            ("mobile_origin", |c| &mut c.mobile_origin),
+            ("device_hub_origin", |c| &mut c.device_hub_origin),
+            ("share_room_origin", |c| &mut c.share_room_origin),
+            ("share_api_origin", |c| &mut c.share_api_origin),
+            ("stack_origin", |c| &mut c.stack_origin),
+        ];
+        for (name, field) in fields {
+            let mut invalid = valid.clone();
+            *field(&mut invalid.configuration) = classic.clone();
+            let refused = validate(&invalid, crate::DEVELOPMENT_API).unwrap_err();
+            assert!(refused.contains(name), "{name}: {refused}");
+        }
+        // The selected API origin is checked against the selection first; the classic host can't be
+        // selected at all.
+        assert!(Environment::parse(&classic).is_err());
     }
 
     #[test]
@@ -739,7 +904,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tailnet_launch_fetches_the_stacks_own_services_once_and_an_outage_falls_back_to_dev() {
+    fn a_tailnet_launch_fetches_the_stacks_own_services_once_and_an_outage_never_uses_dev() {
         let stack = "https://cmux-dev-backend-1.tail137216.ts.net:3850";
         let home = Home::new();
         let resolver = Resolver::new("com.cmuxterm.app.debug.cnx-tag", &home.0).unwrap();
@@ -759,10 +924,27 @@ mod tests {
         assert_eq!(launch.config_source, ConfigSource::Cache);
         assert_eq!(launch.mobile_origin, served.configuration.mobile_origin);
         assert_eq!(launch.device_hub_origin, served.configuration.device_hub_origin);
-        // A stack that never answered and left no cache: the development services, as before.
+        // A stack that never answered and left no cache fails closed: the development table would
+        // put the Mac on the shared mobile Worker, where the tag's iPhone never finds it.
         fs::remove_file(&path).unwrap();
-        let fallback = cached_or_fallback(selected, &path, stack).unwrap();
-        assert_eq!(fallback.platform_origin, crate::DEVELOPMENT_PLATFORM);
+        let error = cached_or_fallback(selected, &path, stack).unwrap_err();
+        assert!(error.contains("no cache"), "{error}");
+        // Its public origin too.
+        let public = "https://api.s7.wdev.cmux.dev";
+        let selected = resolver.resolve(Some(public)).unwrap();
+        let path = cache_path(&resolver, public).unwrap();
+        assert!(cached_or_fallback(selected, &path, public).is_err());
+    }
+
+    /// The egress gate (enforced for a DEV app's Rust children) passes a tag stack's tailnet origin:
+    /// refused, the launch's client-config fetch failed and the Mac app ran on the development table.
+    #[test]
+    fn the_egress_gate_passes_a_tailnet_stack() {
+        for origin in
+            ["https://cmux-dev-backend-1.tail137216.ts.net:4693", "https://api.s7.wdev.cmux.dev"]
+        {
+            assert_ne!(cmux_egress::verdict(origin), cmux_egress::Verdict::Unlisted, "{origin}");
+        }
     }
 
     #[tokio::test]

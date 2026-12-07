@@ -17,7 +17,8 @@ import { noOwnerOf, StackTeamSync, type StackEvent, type StackSyncReply } from "
 import { domainExternal, recheckDomains as recheckDue, type DomainReply, type Http } from "./team-domain-external.ts"
 import { nextRecheckAt } from "./domains/team-domains.ts"
 import { ssoExternal } from "./team-sso-external.ts"
-import { ssoCallback, ssoMaxAgeMs, ssoSessionConnection, ssoRedeem, ssoStart, type LoginDeps } from "./team-sso-login.ts"
+import { platformSsoJoin, type SsoJoin } from "./team-sso-join.ts"
+import { ssoCallback, ssoMaxAgeMs, ssoSamlAcs, ssoSamlMetadata, ssoSessionConnection, ssoRedeem, ssoStart, type LoginDeps } from "./team-sso-login.ts"
 import { mintHandoff, redeemHandoff, type HandoffDeps, type Minter, type RedeemAsk } from "./auth-handoff.ts"
 import { stackLowReadPace, stackReadPace, stackServer, type StackServer } from "./stack-server.ts"
 import { connectionForDomain } from "./domains/team-sso.ts"
@@ -26,12 +27,14 @@ import { revokePairMachineJoin } from "./pair-machine-join.ts"
 import { revokeInstallCerts, sshExternal, type SshCaDeps } from "./team-ssh-ca.ts"
 import { vmAdminExternal } from "./team-vm-taint-admin.ts"
 import { memberAdminExternal } from "./team-member-admin.ts"
+import { providerKeyExternal, providerKeyOpen, providerKeyStatus, type TeamSandboxProvider } from "./team-provider-keys.ts"
 import { agentKeyExternal, agentKeyOpen, agentKeyStatus, type AgentKeyDeps, type TeamAgent, type TeamSharedKey } from "./team-agent-keys.ts"
 import { modelsPolicyExternal, modelsPolicyGet, type ModelsPolicyDeps } from "./team-models-policy.ts"
 import { vmApiTenantOf, type VmApiTenant, type VmApiTenantPurpose } from "./team-vm-api-tenant.ts"
 import { ensurePersonalTenant, personalTenantTarget, type EnsurePersonalTenantReply } from "./team-vm-api-personal.ts"
 import { PersonalTenantStore } from "./team-vm-api-personal-store.ts"
 import { personalTenantStack, type PersonalTenantStack } from "./team-vm-api-personal-stack.ts"
+import { PersonalTenantSolo, personalTenantStep } from "./team-vm-api-personal-solo.ts"
 import { personalTeamIdFor, stackTeamIdFor, userIdFor } from "./domains/user.ts"
 import { listMembers } from "./domains/team-members.ts"
 import type { SshPresence } from "./team-ssh-presence.ts"
@@ -48,9 +51,6 @@ import { HostReplicaDrops, hostsLeavingOwner } from "./team-host-replica-drop.ts
 export type { SignInRules } from "./team-sign-in-rules.ts"
 /** The principal of the plain member view in event effects (no user: no own devices). */
 const MEMBER_VIEW: Principal = { identity: "view:member", kind: "session" }
-
-/** How long one confirmed solo-membership read of a personal VM tenant is reused. */
-const PERSONAL_SOLO_CACHE_MS = 30_000
 
 export class TeamDO extends OwnerDO<TeamState> {
   constructor(ctx: DurableObjectState, raw: RawEnv) {
@@ -87,7 +87,7 @@ export class TeamDO extends OwnerDO<TeamState> {
   protected read(state: TeamState, op: string, params: unknown, principal: Principal): ReadResult { return teamRead(state, op, params, principal, this.rows) }
   async aiUserLimit(entity: string, user: string): Promise<number> { return codeRunLimit(this.isBound(entity) ? this.bind(entity).currentState : undefined, this.rows, user) } // RPC from code runs: this member's AI limit only, 0 for a non-member (team-ai-limit.ts)
   async aiLimitView(entity: string, user: string, cursor?: string) { return aiLimitViewOf(this.isBound(entity) ? this.bind(entity).currentState : undefined, this.rows, entity, user, cursor) } // RPC from the team.ai_limit.get route
-  override async readOp(entity: string, principal: Principal, op: string, params: unknown): Promise<ReadResult> { if (op === "team.agent_key.status") return this.isBound(entity) ? agentKeyStatus(this.agentKeyDeps(entity), principal) : { ok: false, code: "auth.forbidden", message: "not a member of this team" }; if (op === "team.models_policy.get") return this.isBound(entity) ? modelsPolicyGet(this.modelsPolicyDeps(entity), principal) : { ok: false, code: "auth.forbidden", message: "not a member of this team" }; const r = await super.readOp(entity, principal, op, params); const fenced = (r.ok && (await teamVmAccountsFence(() => this.teamVm(entity).currentInstall(entity), principal, op))) || r; return op === "team.ai_limit.get" ? withAiSpend(this.env, entity, fenced, (await import("./inference/plan.ts")).storedPlan(this.ctx.storage.sql)) : fenced }
+  override async readOp(entity: string, principal: Principal, op: string, params: unknown): Promise<ReadResult> { if (op === "team.provider_key.status") return this.isBound(entity) ? providerKeyStatus(this.agentKeyDeps(entity), principal) : { ok: false, code: "auth.forbidden", message: "not a member of this team" }; if (op === "team.agent_key.status") return this.isBound(entity) ? agentKeyStatus(this.agentKeyDeps(entity), principal) : { ok: false, code: "auth.forbidden", message: "not a member of this team" }; if (op === "team.models_policy.get") return this.isBound(entity) ? modelsPolicyGet(this.modelsPolicyDeps(entity), principal) : { ok: false, code: "auth.forbidden", message: "not a member of this team" }; const r = await super.readOp(entity, principal, op, params); const fenced = (r.ok && (await teamVmAccountsFence(() => this.teamVm(entity).currentInstall(entity), principal, op))) || r; return op === "team.ai_limit.get" ? withAiSpend(this.env, entity, fenced, (await import("./inference/plan.ts")).storedPlan(this.ctx.storage.sql)) : fenced }
 
   /** Backoff after a failed push to ConnectionDO (in memory: a restart retries at once). */
   private syncRetryAt: number | null = null
@@ -196,36 +196,29 @@ export class TeamDO extends OwnerDO<TeamState> {
     const state = this.boundEntity() === entity ? this.boundEngine?.currentState : undefined
     const shared = vmApiTenantOf(state, entity, this.env.STACK_PROJECT_ID, purpose)
     if (shared || state?.team?.kind !== "personal" || state.team.id !== entity || (purpose !== "operate" && purpose !== "cleanup")) return shared
+    // A remote read that failed (UserDO, the Stack mirror, Stack's member list) throws: every caller takes a throw
+    // as no answer and retries (cmux-platform OwnerRpc.ts readTenant "unknown"), while null is a definite "this team
+    // has no tenant", which CloudDO turns into a final create refusal ("no Cloud provider is configured on this
+    // deployment") or a changed mesh route ("the creation or owner route is no longer active"). Staging's idle-pause
+    // probe failed both ways on 2026-11-28 (17:49Z, 20:48Z) on its personal team. Only a definite mismatch is null.
     let intent
-    try { intent = this.personalTenantStore.read() } catch { return null }
+    try { intent = this.personalTenantStore.read() } catch { return null } // a local row that does not parse: definite
     const target = personalTenantTarget(intent, entity, this.env.STACK_PROJECT_ID)
     if (!target || !intent) return null
     if (purpose === "cleanup") return target
     if (this.personalTenantOwner(entity) !== intent.marker.user) return null
-    const source = await this.personalStackUser(intent.marker.user).catch(() => null)
+    const source = await personalTenantStep(entity, "stackUser", () => this.personalStackUser(intent.marker.user))
     if (source !== intent.marker.stack_user || userIdFor(this.env.STACK_PROJECT_ID, source) !== intent.marker.user) return null
     // The ordinary Stack mirror receives deletion webhooks even though this logical owner is personal.
     const canonical = stackTeamIdFor(this.env.STACK_PROJECT_ID, target.tenant)
     if (canonical === entity) return null
     const mirror = this.env.TEAM_DO.get(this.env.TEAM_DO.idFromName(canonical))
-    const status = await mirror.vmApiTenantState(canonical).catch(() => null)
+    const status = await personalTenantStep(entity, "mirrorState", () => mirror.vmApiTenantState(canonical))
     if (status !== "unknown" && status !== "active") return null
-    // Solo membership is re-read (briefly cached), not trusted from provisioning: anyone added to the
-    // tenant's Stack team could otherwise reach the owner's personal VMs through the VM API.
-    return (await this.personalTenantSolo(target.tenant, intent.marker.stack_user)) ? target : null
+    return (await personalTenantStep(entity, "stackMembers", () => this.personalSolo.solo(target.tenant, intent.marker.stack_user))) ? target : null
   }
 
-  private personalSoloChecked: { readonly key: string; readonly at: number } | undefined
-  private async personalTenantSolo(tenant: string, stackUser: string): Promise<boolean> {
-    const key = `${tenant}\n${stackUser}`, now = Date.now()
-    if (this.personalSoloChecked?.key === key && now - this.personalSoloChecked.at < PERSONAL_SOLO_CACHE_MS) return true
-    this.personalSoloChecked = undefined
-    const stack = this.personalStack ?? personalTenantStack(this.env)
-    const members = await stack?.members(tenant).catch(() => null)
-    if (!members || members.length !== 1 || members[0] !== stackUser) return false
-    this.personalSoloChecked = { key, at: now }
-    return true
-  }
+  private readonly personalSolo = new PersonalTenantSolo(() => this.personalStack ?? personalTenantStack(this.env))
 
   private readonly personalTenantStore = new PersonalTenantStore(this.sqlStore)
   private personalTenantWakeAt(): number | null { try { return this.personalTenantStore.read()?.nextAt ?? null } catch { return null } }
@@ -562,6 +555,10 @@ export class TeamDO extends OwnerDO<TeamState> {
   async agentKeyOp(entity: string, principal: Principal, frame: { op: string; params: unknown; idempotency_key: string }): Promise<DomainReply> { return agentKeyExternal(this.agentKeyDeps(entity), principal, frame) }
   /** RPC from the model route only (resolveTeamSharedKey; cmux-platform through its TEAM_DO binding): the team's shared key, or null. Never a client read. */
   async agentKeyResolve(entity: string, agent: TeamAgent, user?: string): Promise<TeamSharedKey | null> { return this.isBound(entity) ? agentKeyOpen(this.agentKeyDeps(entity), agent, user) : null } // an unknown team has no key, and asking creates no storage
+  /** RPC from the Worker: team.provider_key.set, .remove and .test (team-provider-keys.ts; the key only in this request). */
+  async providerKeyOp(entity: string, principal: Principal, frame: { op: string; params: unknown; idempotency_key: string }): Promise<DomainReply> { return providerKeyExternal(this.agentKeyDeps(entity), principal, frame) }
+  /** RPC from hand sandboxes only (resolveTeamProviderKey): the team's own provider key, or null. Never a client read. */
+  async providerKeyResolve(entity: string, provider: TeamSandboxProvider, user?: string): Promise<string | null> { return this.isBound(entity) ? providerKeyOpen(this.agentKeyDeps(entity), provider, user) : null }
   private agentKeyDeps(entity: string): AgentKeyDeps {
     const engine = this.bind(entity)
     return { state: () => this.boundEngine?.currentState ?? engine.currentState, rows: engine.rows, team: entity, stream: engine.stream, env: this.env, http: this.http, sql: this.ctx.storage.sql, now: () => Date.now(), submitSystem: (op, params, key) => this.submitSystem(op, params, key) }
@@ -814,6 +811,8 @@ export class TeamDO extends OwnerDO<TeamState> {
   carryTo: ((personalTeam: string, fromTeam: string, vmPlan: string) => Promise<void>) | undefined = undefined
   stack: StackServer | undefined = undefined; stackPace: (() => Promise<boolean>) | undefined = undefined; stackLowPace: (() => Promise<boolean>) | undefined = undefined
 
+  /** Tests only: replaces the JIT join on cmux-platform after an SSO sign-in (team-sso-join.ts). */
+  ssoJoin: ((team: string, accessToken: string) => Promise<SsoJoin>) | undefined = undefined
   private loginDeps(entity: string): LoginDeps {
     const engine = this.bind(entity)
     return {
@@ -824,7 +823,8 @@ export class TeamDO extends OwnerDO<TeamState> {
       kek: this.env.INTEGRATIONS_KEK,
       stack: this.stack ?? stackServer(this.env),
       now: Date.now(),
-      submitSystem: (op, params, key) => this.submitSystem(op, params, key)
+      submitSystem: (op, params, key) => this.submitSystem(op, params, key),
+      join: (accessToken) => (this.ssoJoin ?? ((t, a) => platformSsoJoin(this.env.PLATFORM, this.env.CLOUD_API_ORIGIN ?? "https://platform", t, a)))(entity, accessToken)
     }
   }
 
@@ -835,6 +835,14 @@ export class TeamDO extends OwnerDO<TeamState> {
 
   async ssoCallback(entity: string, state: string, code: string, pathConnection: string, iss: string | null) {
     return ssoCallback(this.loginDeps(entity), state, code, pathConnection, iss)
+  }
+
+  async ssoSamlAcs(entity: string, relayState: string, samlResponse: string, pathConnection: string, origin: string) {
+    return ssoSamlAcs(this.loginDeps(entity), relayState, samlResponse, pathConnection, origin)
+  }
+
+  async ssoSamlMetadata(entity: string, connection: string, origin: string) {
+    return ssoSamlMetadata(this.bind(entity).currentState, entity, connection, origin) ?? null
   }
 
   async ssoRedeem(entity: string, code: string, clientVerifier: string) {
@@ -894,6 +902,17 @@ export class TeamDO extends OwnerDO<TeamState> {
   async grantTestPlan(plan: string, session: string, subscription: string): Promise<{ added: boolean; revoked: boolean } | { refused: "production" }> {
     if (this.env.ENVIRONMENT === "production") return { refused: "production" }
     return (await import("./inference/plan.ts")).grantTestPlan(this.ctx.storage.sql, plan, session, subscription, Date.now())
+  }
+  /**
+   * RPC from cmux-platform (Cloud's cloud.billing.checkout, which checked the caller may buy for this team): a signed
+   * test-mode checkout link for a cmux NEXT plan on this team (plan-checkout.ts), or null where none can be made
+   * (production, not a NEXT plan, another team's object, no test key or webhook).
+   */
+  async nextPlanLink(entity: string, plan: string): Promise<string | null> {
+    if (this.env.ENVIRONMENT === "production" || !this.env.CLOUD_API_ORIGIN) return null
+    if (this.boundEntity() !== null && this.boundEntity() !== entity) return null
+    const m = await import("./plan-checkout.ts")
+    return m.isNextPlan(plan) ? m.planLink(this.env, this.env.CLOUD_API_ORIGIN, entity, plan) : null
   }
   /** RPC from plan-checkout.ts: the test plan's subscription was cancelled. */
   async revokeTestPlan(subscription: string): Promise<boolean> { return (await import("./inference/plan.ts")).revokeTestPlan(this.ctx.storage.sql, subscription, Date.now()) }

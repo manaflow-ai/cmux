@@ -25,20 +25,15 @@ extension DaemonConnection {
         placementEnvironment(workspace: Optional(workspace), terminal: terminal)
     }
 
-    /// Placement keys; `CMUX_WORKSPACE_ID` only when the workspace is known.
+    /// Placement keys; `CMUX_WORKSPACE_ID` only when the workspace is known. The ids are in the old
+    /// app's form (uppercase 8-4-4-4-12), as cmux-app-workspace-creation `env.rs` gives them
+    /// (op `workspace_creation_placement_env`).
     public static func placementEnvironment(workspace: WorkspaceKey?, terminal: TerminalID) -> [String: String] {
-        let surface = uuidForm(terminal.rawValue)
-        var env = ["CMUX_SURFACE_ID": surface, "CMUX_PANEL_ID": surface]
-        if let workspace { env["CMUX_WORKSPACE_ID"] = uuidForm(workspace.rawValue) }
-        return env
-    }
-
-    /// Uppercase 8-4-4-4-12 form of a UUID or 32-hex id (the old app's ids).
-    public static func uuidForm(_ raw: String) -> String {
-        let hex = raw.replacingOccurrences(of: "-", with: "").uppercased()
-        guard hex.count == 32, hex.allSatisfy(\.isHexDigit) else { return raw }
-        var rest = Substring(hex)
-        return [8, 4, 4, 4, 12].map { n -> Substring in defer { rest = rest.dropFirst(n) }; return rest.prefix(n) }.joined(separator: "-")
+        struct Request: Encodable { var workspace: String?, terminal: String }
+        struct Reply: Decodable { var env: [String: String] }
+        let request = Request(workspace: workspace?.rawValue, terminal: terminal.rawValue)
+        return WorkspaceCreationFFI.call("placement_env", request, as: Reply.self)?.env
+            ?? ["CMUX_SURFACE_ID": terminal.rawValue, "CMUX_PANEL_ID": terminal.rawValue]
     }
 
     var supportsPlacementEnv: Bool { identity?.supports(DaemonCapability.terminalPlacementEnv.rawValue) == true }
@@ -49,7 +44,7 @@ extension DaemonConnection {
         var options = options
         if identity?.supports(DaemonCapability.terminalReap.rawValue) != true { options.keep = nil }
         options.drop(callerTerminal: !supportsPlacementEnv, clientKeys: identity?.supports(DaemonCapability.splitClientKeys.rawValue) != true,
-                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true)
+                     clientSplitID: identity?.supports(DaemonCapability.splitClientSplitID.rawValue) != true, splitSizingPolicy: identity?.supports(DaemonCapability.splitSizingPolicy.rawValue) != true)
         return options
     }
 
@@ -98,6 +93,18 @@ extension DaemonConnection {
             return SurfaceCreated(surface: moved.surface ?? surface, terminalID: created.terminalID,
                                   terminalIncarnation: created.terminalIncarnation)
         }
+    }
+
+    /// New terminal tab at the end of `pane` whose program is `argv`, not a shell: `create-terminal`, the one
+    /// command that runs an argv (`new-tab` takes none), which lands in `workspace`'s active pane, then a move when
+    /// that is another pane. Nothing is typed, so the terminal shows only the program's own output, starts named
+    /// `name`, and ends when the program does.
+    public func newTab(running argv: [String], name: String?, in pane: PaneID, workspace: WorkspaceKey, cwd: String? = nil,
+                       size: CellSize? = nil) async throws -> SurfaceCreated {
+        let created = try await createTerminal(in: workspace, cwd: cwd, argv: argv, name: name, size: size)
+        guard let surface = created.surface else { throw DaemonError.malformedResponse("create-terminal returned no surface") }
+        if created.pane != pane { _ = try await moveTab(surface, to: pane, index: Self.appendIndex) }
+        return SurfaceCreated(surface: surface, terminalID: created.terminalID, terminalIncarnation: created.terminalIncarnation)
     }
 
     /// `move-tab` index meaning "after the last tab" (the daemon clamps).

@@ -60,7 +60,7 @@ fn a_folder_outside_home_or_a_relative_target_home_is_refused() {
 }
 
 #[test]
-fn a_detached_dirty_or_originless_checkout_is_refused() {
+fn a_detached_or_dirty_checkout_is_refused() {
     let home = Path::new("/Users/me");
     let cwd = Path::new("/Users/me/w");
     let e = plan_folder(cwd, home, Some(&checkout("/Users/me/w", None, false)), "/h", false, None);
@@ -70,11 +70,6 @@ fn a_detached_dirty_or_originless_checkout_is_refused() {
     assert!(e.contains("uncommitted changes") && e.contains("--leave-dirty"), "{e}");
     let f = plan_folder(cwd, home, Some(&dirty), "/h", true, None).unwrap();
     assert!(matches!(f, Folder::Worktree { dirty: true, .. }), "--leave-dirty moves it: {f:?}");
-    let mut none = checkout("/Users/me/w", Some("b"), false);
-    none.origin = None;
-    assert!(
-        plan_folder(cwd, home, Some(&none), "/h", false, None).unwrap_err().contains("no origin")
-    );
     let bad = checkout("/Users/me/w", Some("-oProxyCommand=x"), false);
     assert!(
         plan_folder(cwd, home, Some(&bad), "/h", false, None).unwrap_err().contains("plain branch")
@@ -149,4 +144,81 @@ fn a_shared_default_branch_moves_as_a_snapshot_never_pushed() {
             "{branch} (origin HEAD {default:?}): {f:?}"
         );
     }
+}
+
+/// A checkout with no `origin` (a demo found 3 of 3 such chats never moved): it moves as a bundle
+/// of its own into the same path under the target's home, dirty or clean, its subfolder kept.
+#[test]
+fn a_checkout_with_no_origin_moves_as_a_bundle_at_the_same_path() {
+    let home = Path::new("/Users/me");
+    let cwd = Path::new("/Users/me/scratch/demo/src");
+    let mut none = checkout("/Users/me/scratch/demo", Some("main"), false);
+    none.origin = None;
+    let f = plan_folder(cwd, home, Some(&none), "/home/cmux", false, None).unwrap();
+    assert_eq!(
+        f,
+        Folder::Bundle {
+            top: "/home/cmux/scratch/demo".into(),
+            branch: "main".into(),
+            subdir: "src".into(),
+            dirty: false,
+        }
+    );
+    none.dirty = true;
+    let e = plan_folder(cwd, home, Some(&none), "/home/cmux", false, None).unwrap_err();
+    assert!(e.contains("--carry-changes"), "dirty still asks first: {e}");
+    let f = plan_folder(cwd, home, Some(&none), "/home/cmux", true, None).unwrap();
+    assert!(matches!(f, Folder::Bundle { dirty: true, .. }), "{f:?}");
+    let outside = Checkout { top: "/srv/demo".into(), ..none.clone() };
+    let e = plan_folder(Path::new("/srv/demo"), home, Some(&outside), "/h", true, None);
+    assert!(e.unwrap_err().contains("outside this machine's home"));
+}
+
+/// A checkout whose `origin` is not an owner/name remote (a local path, a `file://` URL, a nested
+/// group) moves as one with no origin does, as a bundle, instead of failing once a fresh Cloud
+/// machine runs ("origin of PATH is not an owner/name remote").
+#[test]
+fn a_checkout_whose_origin_is_not_owner_name_moves_as_a_bundle() {
+    let home = Path::new("/Users/me");
+    let cwd = Path::new("/Users/me/scratch/demo");
+    for origin in ["/Users/me/bare/demo.git", "file:///Users/me/bare/demo.git", "../demo.git"] {
+        let mut c = checkout("/Users/me/scratch/demo", Some("main"), true);
+        c.origin = Some(origin.into());
+        let f = plan_folder(cwd, home, Some(&c), "/home/cmux", true, None).unwrap();
+        assert_eq!(
+            f,
+            Folder::Bundle {
+                top: "/home/cmux/scratch/demo".into(),
+                branch: "main".into(),
+                subdir: String::new(),
+                dirty: true,
+            },
+            "{origin}"
+        );
+    }
+}
+
+/// RFD 0181 B7: the folder plan names the target's folder the chat's own only when it is the
+/// same checkout with nothing left behind, or a plain folder whose files go with it.
+#[test]
+fn the_folder_is_the_chats_own_only_when_nothing_stays_behind() {
+    let tree = |dirty| Folder::Worktree {
+        repo: "o/n".into(),
+        url: "https://github.com/o/n".into(),
+        branch: "feat".into(),
+        subdir: String::new(),
+        dirty,
+        snapshot: false,
+    };
+    let bundle =
+        |dirty| Folder::Bundle { top: "/h/w".into(), branch: "b".into(), subdir: "".into(), dirty };
+    let plain = Folder::Plain { cwd: "/h/notes".into() };
+    assert!(same_folder(&tree(false), false, false, false));
+    assert!(same_folder(&bundle(false), false, false, false));
+    assert!(same_folder(&tree(true), false, false, true), "--carry-changes brings them");
+    assert!(!same_folder(&tree(true), false, false, false), "--leave-dirty leaves them");
+    assert!(!same_folder(&bundle(true), false, false, false));
+    assert!(same_folder(&plain, false, true, false), "its files went");
+    assert!(!same_folder(&plain, false, false, false), "made empty there");
+    assert!(!same_folder(&plain, true, true, false), "--cwd names a folder as it is there");
 }

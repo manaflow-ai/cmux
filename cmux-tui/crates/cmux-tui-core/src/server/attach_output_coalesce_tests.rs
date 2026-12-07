@@ -41,7 +41,7 @@ struct Viewer {
 /// `attach-output-coalesce-v1` first. Returns once the `vt-state` arrived.
 fn attach(mux: &Arc<Mux>, surface: &Surface, capability: bool, extra: Value) -> Viewer {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     if capability {
         handle_command(
             mux,
@@ -133,7 +133,7 @@ fn joined(outputs: &[Output]) -> Vec<u8> {
 fn the_capability_is_advertised() {
     let (mux, _surface) = quiet_surface("coalesce-identify");
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let identity =
         handle_command(&mux, client, command(json!({"cmd": "identify"})), &writer).unwrap();
     let capabilities = identity["capabilities"].as_array().expect("capabilities");
@@ -264,7 +264,7 @@ fn a_viewer_without_the_capability_gets_one_output_per_write() {
 fn an_interval_over_the_limit_is_refused() {
     let (mux, surface) = quiet_surface("coalesce-limit");
     let (writer, _outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,

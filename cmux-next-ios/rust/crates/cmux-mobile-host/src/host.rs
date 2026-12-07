@@ -36,16 +36,12 @@ pub enum IceSource {
     /// `GET /v1/ice` with a current access token (the signaling socket
     /// outlives any one token), cached while the credentials have half
     /// their lifetime left and refreshed ahead of the next dial, so an
-    /// answer never waits on an HTTP round trip. After a wake or a network
-    /// change the last servers stay, stale: an answer uses them at once and
-    /// a refresh runs beside it, for the next answer.
+    /// answer never waits on an HTTP round trip.
     Api {
         base_url: String,
         build_space: Option<BuildSpace>,
         tokens: Arc<Tokens>,
         cache: Arc<IceCache>,
-        /// A background refresh is running (one at a time).
-        refreshing: Arc<std::sync::atomic::AtomicBool>,
     },
 }
 
@@ -53,137 +49,78 @@ pub enum IceSource {
 const LONG_LIVED: Duration = Duration::from_secs(20);
 const QUICK_RECONNECT: Duration = Duration::from_millis(150);
 
-/// How long an answer waits for `GET /v1/ice` when nothing was ever fetched
-/// (the first answer of this process, or after a failed first fetch).
+/// How long an answer waits for `GET /v1/ice` when nothing is cached.
 const ICE_BUDGET: Duration = Duration::from_secs(5);
 
-/// Measurement only: answer as before stale ICE servers were kept (a wake
-/// or a network change drops them, and the next answer waits for
-/// `GET /v1/ice`). Off by default; tests turn it on for their baseline.
-static FETCH_AFTER_WAKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Measurement only (see [`FETCH_AFTER_WAKE`]).
-pub fn set_fetch_after_wake(on: bool) {
-    FETCH_AFTER_WAKE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Where an answer's ICE servers came from (its timeline mark).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IceOrigin {
-    /// Fresh in the cache (or fixed).
-    Cached,
-    /// The last ones, past a wake, a network change or their lifetime; a
-    /// refresh runs in the background.
-    Stale,
-    /// Fetched while the answer waited.
-    Fetched,
-}
-
-impl IceOrigin {
-    fn mark(self) -> &'static str {
-        match self {
-            Self::Cached => "ice_servers_cached",
-            Self::Stale => "ice_servers_stale",
-            Self::Fetched => "ice_servers_fetched",
-        }
-    }
-}
-
 impl IceSource {
+    /// cmux's WebSocket relay for an answer of `device_id` (PROTOCOL.md
+    /// "WebSocket relay"): on the backend this source asks for ICE servers,
+    /// with a current access token at each join. `None` for fixed servers
+    /// (tests, tools) and when `CMUX_MOBILE_RELAY=0` turns it off.
+    pub fn relay(&self, device_id: &str) -> Option<cmux_mobile_link::dial::relay::RelayEndpoint> {
+        let Self::Api { base_url, build_space, tokens, .. } = self else { return None };
+        if std::env::var("CMUX_MOBILE_RELAY").is_ok_and(|value| value == "0") {
+            return None;
+        }
+        let tokens = Arc::clone(tokens);
+        Some(cmux_mobile_link::dial::relay::RelayEndpoint::new(
+            base_url.clone(),
+            build_space.clone(),
+            device_id,
+            move || {
+                let tokens = Arc::clone(&tokens);
+                Box::pin(async move { tokens.access_token().await.ok() })
+            },
+        ))
+    }
+
     pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
-        Self::Api {
-            base_url,
-            build_space,
-            tokens,
-            cache: Arc::new(IceCache::new()),
-            refreshing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        }
+        Self::Api { base_url, build_space, tokens, cache: Arc::new(IceCache::new()) }
     }
 
-    /// The servers for an answer and where they came from. Only with
-    /// nothing ever fetched does this wait (at most [`ICE_BUDGET`]).
-    pub async fn servers(&self) -> (Vec<IceServer>, IceOrigin) {
+    /// The servers and whether they came from the cache.
+    pub(crate) async fn servers(&self) -> (Vec<IceServer>, bool) {
         match self {
-            Self::Fixed(servers) => (servers.clone(), IceOrigin::Cached),
-            Self::Api { cache, .. } => {
+            Self::Fixed(servers) => (servers.clone(), true),
+            Self::Api { base_url, build_space, tokens, cache } => {
                 if let Some(servers) = cache.fresh() {
-                    return (servers, IceOrigin::Cached);
+                    return (servers, true);
                 }
-                if !FETCH_AFTER_WAKE.load(std::sync::atomic::Ordering::Relaxed)
-                    && let Some(servers) = cache.last()
-                {
-                    self.refresh_in_background();
-                    return (servers, IceOrigin::Stale);
-                }
-                (self.fetch().await, IceOrigin::Fetched)
+                let token = match tokens.access_token().await {
+                    Ok(token) => token,
+                    Err(error) => {
+                        tracing::warn!("no access token for GET /v1/ice ({error:#}); host candidates only");
+                        return (Vec::new(), false);
+                    }
+                };
+                let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
+                cache.get(&api, ICE_BUDGET).await
             }
         }
     }
 
-    /// `GET /v1/ice` within [`ICE_BUDGET`], into the cache; no servers when
-    /// it fails.
-    async fn fetch(&self) -> Vec<IceServer> {
-        let Self::Api { base_url, build_space, tokens, cache, .. } = self else { return Vec::new() };
-        let token = match tokens.access_token().await {
-            Ok(token) => token,
-            Err(error) => {
-                tracing::warn!("no access token for GET /v1/ice ({error:#}); host candidates only");
-                return Vec::new();
-            }
-        };
-        let api = ApiClient::new(base_url, &token).with_build_space(build_space.clone());
-        cache.get(&api, ICE_BUDGET).await.0
-    }
-
-    /// Fetch fresh servers beside the caller, unless a refresh runs already.
-    fn refresh_in_background(&self) {
-        let Self::Api { refreshing, .. } = self else { return };
-        if refreshing.swap(true, std::sync::atomic::Ordering::AcqRel) {
-            return;
-        }
-        let source = self.clone();
-        let flag = Arc::clone(refreshing);
-        tokio::spawn(async move {
-            source.fetch().await;
-            flag.store(false, std::sync::atomic::Ordering::Release);
-        });
-    }
-
-    /// A sleep can outlast TURN credentials while the platform's monotonic
-    /// clock stands still, and a network change may need other servers: the
-    /// cached ones are stale now. They are kept for the next answer, which
-    /// would otherwise wait for `GET /v1/ice`, and a refresh starts at once.
-    pub fn invalidate(&self) {
+    /// A sleep can outlast TURN credentials while the platform's monotonic clock
+    /// stands still. Never reuse pre-wake ICE credentials for the next phone dial.
+    fn invalidate(&self) {
         if let Self::Api { cache, .. } = self {
-            if FETCH_AFTER_WAKE.load(std::sync::atomic::Ordering::Relaxed) {
-                cache.clear();
-                return;
-            }
-            cache.mark_stale();
-            self.refresh_in_background();
+            cache.clear();
         }
     }
 
     /// Measurement support (`CMUX_MOBILE_BASELINE`): fetch per answer, as before the cache.
-    async fn servers_uncached(&self) -> (Vec<IceServer>, IceOrigin) {
-        if let Self::Api { cache, .. } = self {
-            cache.clear();
-        }
+    async fn servers_uncached(&self) -> (Vec<IceServer>, bool) {
+        self.invalidate();
         self.servers().await
     }
 
     /// Keep the cache filled while the host runs: fetch now, then again
     /// whenever it is about to go stale.
     fn keep_fresh(&self) -> Option<tokio::task::JoinHandle<()>> {
-        let Self::Api { cache, .. } = self else { return None };
+        let Self::Api { .. } = self else { return None };
         let source = self.clone();
-        let cache = Arc::clone(cache);
         Some(tokio::spawn(async move {
             loop {
-                let servers = match cache.fresh() {
-                    Some(servers) => servers,
-                    None => source.fetch().await,
-                };
+                let (servers, _) = source.servers().await;
                 let wait = if servers.is_empty() { Duration::from_secs(30) } else { Duration::from_secs(60) };
                 tokio::time::sleep(wait).await;
             }
@@ -213,13 +150,77 @@ fn registration_lookup(
     })
 }
 
-/// Run until the process is stopped, reconnecting with backoff. Returns `Ok` only when
-/// the owner removed this Mac (`removed`): registering again would undo that.
-pub async fn run(config: HostConfig) -> Result<()> {
-    run_with_changes(config, crate::netwatch::changes()).await
+/// Why [`run`] returned: hostd stops for good and exits with the matching status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The owner removed this Mac (`removed`): registering again would undo that ([`EXIT_REMOVED`]).
+    Removed,
+    /// The service refused this Mac's device id: another account registered it (`403 not_owner`).
+    /// Retrying with the same id never helps; the app makes a new id ([`EXIT_NOT_OWNED`]).
+    DeviceNotOwned,
 }
 
-async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::Receiver<u64>) -> Result<()> {
+impl Stopped {
+    /// The process exit status a supervisor reads.
+    pub fn exit_status(self) -> i32 {
+        match self {
+            Self::Removed => EXIT_REMOVED,
+            Self::DeviceNotOwned => EXIT_NOT_OWNED,
+        }
+    }
+}
+
+/// Run until the process is stopped, reconnecting with backoff. Returns only when
+/// retrying cannot help ([`Stopped`]).
+pub async fn run(config: HostConfig) -> Result<Stopped> {
+    run_with_changes(config, crate::netwatch::changes(), control::going_offline_requests()).await
+}
+
+/// How long hostd waits for the service to keep a `going_offline` before it answers the app
+/// anyway: under the app's own wait (a quit has a deadline), and far over a healthy round trip.
+pub const OFFLINE_WAIT: Duration = Duration::from_millis(250);
+
+/// Says each `going_offline` the app sends on the signaling socket that is open then, and answers
+/// the app `went_offline` (PROTOCOL.md "Why a Mac is offline"). With no socket open there is
+/// nothing to say it on: answered at once, not kept.
+async fn say_offline(
+    signaling: tokio::sync::watch::Receiver<Option<SignalingClient>>,
+    mut requests: tokio::sync::broadcast::Receiver<control::OfflineReason>,
+) {
+    loop {
+        let reason = match requests.recv().await {
+            Ok(reason) => reason,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        };
+        let current = signaling.borrow().clone();
+        let noted = said_offline(current, reason).await;
+        control::emit(&Event::WentOffline { reason, noted });
+    }
+}
+
+/// Says `reason` on `signaling` and waits up to [`OFFLINE_WAIT`] for the service to keep it.
+async fn said_offline(signaling: Option<SignalingClient>, reason: control::OfflineReason) -> bool {
+    let Some(signaling) = signaling else {
+        tracing::info!(reason = reason.as_str(), "going offline with no signaling socket; nothing to tell");
+        return false;
+    };
+    let started = std::time::Instant::now();
+    let note = signaling.going_offline(reason.as_str(), OFFLINE_WAIT).await;
+    tracing::info!(
+        reason = reason.as_str(),
+        ?note,
+        waited_ms = started.elapsed().as_millis() as u64,
+        "said going offline"
+    );
+    matches!(note, cmux_mobile_link::signaling::OfflineNote::Noted(_))
+}
+
+async fn run_with_changes(
+    config: HostConfig,
+    mut changes: tokio::sync::watch::Receiver<u64>,
+    offline: tokio::sync::broadcast::Receiver<control::OfflineReason>,
+) -> Result<Stopped> {
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
@@ -260,6 +261,8 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
     // This Mac reaching the person's other machines through the same warm
     // socket (`link_socket.rs`); only with the app, which holds the identity key.
     let (signaling_now, signaling_watch) = tokio::sync::watch::channel(None::<SignalingClient>);
+    // The app's word before it lets hostd go, said on the socket open then.
+    let _offline = AbortTask(tokio::spawn(say_offline(signaling_watch.clone(), offline)));
     let _machine_link = services.pairing.as_ref().map(|pairing| {
         let dialer = Arc::new(crate::link_socket::Dialer {
             device_id: config.device_id.clone(),
@@ -275,6 +278,8 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
         });
         let path = crate::link_socket::socket_path(&services.daemon_socket());
         AbortTask(tokio::spawn(async move {
+            // A cold Mac: its folder is the daemon's, which a daemon still starting may not have made.
+            crate::daemon_ready::ready().await;
             if let Err(error) = crate::link_socket::serve(path, dialer).await {
                 tracing::warn!("machine link socket stopped: {error:#}");
             }
@@ -312,7 +317,7 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 // Registering again would undo the owner's removal: stop for good.
                 tracing::warn!(reason, "this Mac was removed from the account's devices; stopping");
                 control::emit(&Event::Removed);
-                return Ok(());
+                return Ok(Stopped::Removed);
             }
             Ok(reason) => {
                 tracing::warn!(reason, "signaling ended; reconnecting");
@@ -322,6 +327,13 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 backoff =
                     if started.elapsed() > LONG_LIVED { QUICK_RECONNECT } else { Duration::from_secs(1) };
                 reason
+            }
+            Err(error) if not_owner(&error) => {
+                // Another account registered this device id (an id an older build kept for
+                // whoever signed in first, say): the same id is refused every time.
+                tracing::warn!("the service says another account owns this Mac's device id; stopping");
+                control::emit(&Event::DeviceNotOwned);
+                return Ok(Stopped::DeviceNotOwned);
             }
             Err(error) => {
                 tracing::warn!("connection attempt failed: {error:#}");
@@ -374,6 +386,7 @@ async fn connect_once(
         .await
         .context("POST /v1/devices")?;
     tracing::info!(device = %device, "registered");
+    crate::standby_setup::mark_registered();
     let signaling = SignalingClient::connect_in(
         &config.base_url,
         &token,
@@ -436,10 +449,28 @@ impl Drop for ConnectionLifetime {
 /// hostd's exit status after the owner removed this Mac (`removed`): a supervisor must not restart it.
 pub const EXIT_REMOVED: i32 = 78;
 
+/// hostd's exit status after the service refused this Mac's device id (`not_owner`): the app
+/// forgets that id for the account and starts hostd with a new one.
+pub const EXIT_NOT_OWNED: i32 = 79;
+
 /// Whether the signaling socket closed because the owner removed this device
-/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md).
+/// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md). Only that
+/// reason: a hub before 2026-11-29 also closed a Mac it had not heard from in a while
+/// with 4002 `silent` (cmux#52200), which is a lost connection, not a removal; reading
+/// it as one stopped hostd for good and left the Mac offline until Allow Again.
 pub fn removed(reason: &str) -> bool {
-    reason.starts_with("signaling closed by server: 4002 ")
+    reason.trim_end() == "signaling closed by server: 4002 removed"
+}
+
+/// Whether registering this device was refused because another account owns its id
+/// (`POST /v1/devices` answered `403 not_owner`, PROTOCOL.md).
+pub fn not_owner(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<cmux_mobile_link::api::ApiError>(),
+            Some(cmux_mobile_link::api::ApiError::Status { status: 403, body }) if body.contains("\"not_owner\"")
+        )
+    })
 }
 
 /// Whether `error` is the backend refusing the access token (HTTP 401 from the API or
@@ -643,17 +674,17 @@ async fn answer_session(
         session_id: first.session_id.clone(),
         video: None,
         session_exposure: context.session_exposure.clone(),
-        path: None,
     };
     let session_id = first.session_id.clone();
     let timeline = Timeline::new();
     timeline.mark("offer_received");
     let baseline = std::env::var_os("CMUX_MOBILE_BASELINE").is_some();
-    let (ice_servers, origin) =
+    let (ice_servers, cached) =
         if baseline { context.ice.servers_uncached().await } else { context.ice.servers().await };
-    timeline.mark(origin.mark());
+    timeline.mark(if cached { "ice_servers_cached" } else { "ice_servers_fetched" });
     let options = DialOptions {
         ice_servers,
+        relay: context.ice.relay(signaling.device_id()),
         include_loopback: context.include_loopback,
         exclude_cgnat: context.exclude_cgnat,
         timeline: timeline.clone(),
@@ -669,6 +700,16 @@ async fn answer_session(
         // video while it works (media_session.rs; CMUX_MOBILE_WEBRTC_MEDIA=0 turns
         // it off).
         webrtc_media: std::env::var("CMUX_MOBILE_WEBRTC_MEDIA").map_or(true, |v| v != "0"),
+        // The corporate network simulations, as on the phone (PROTOCOL.md
+        // "Corporate networks"): CMUX_MOBILE_DEV_DROP_WIREGUARD=1 drops every
+        // WireGuard-shaped UDP datagram, CMUX_MOBILE_DEV_PROXY_ONLY=1 lets
+        // TURN over TLS out only through the system's proxy.
+        drop_wireguard_udp: std::env::var_os("CMUX_MOBILE_DEV_DROP_WIREGUARD").is_some(),
+        egress: cmux_mobile_link::egress::Egress {
+            require_proxy: std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some(),
+            ..Default::default()
+        },
+        block_udp: std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some(),
         ..DialOptions::default()
     };
     let connected = match dial::answer(&signaling, first, events, &options, LinkConfig::default()).await {
@@ -679,11 +720,30 @@ async fn answer_session(
         }
     };
     let path = *connected.path.borrow();
-    peer.path = Some(connected.path.clone());
     if let Some(cmux_mobile_link::media::MediaLane::Out(video)) = connected.link.media() {
         peer.video = Some(video);
     }
-    tracing::info!(session_id, ?kind, ?path, phone = peer.device_id, video = peer.video.is_some(), timings = %timeline.summary(), "link up");
+    let report =
+        connected.link.report(connected.transport, path, *connected.peer.borrow(), *connected.route.borrow());
+    tracing::info!(
+        session_id,
+        ?kind,
+        ?path,
+        label = report.path.as_str(),
+        local = report.candidates.local.map(|kind| kind.as_str()),
+        remote = report.candidates.remote.map(|kind| kind.as_str()),
+        phone = peer.device_id,
+        video = peer.video.is_some(),
+        timings = %timeline.summary(),
+        "link up"
+    );
+    // `cmux-mobile-host links` reads this phone's line until the link ends.
+    let _board = crate::link_board::register(
+        &crate::config::default_state_dir(),
+        &session_id,
+        &peer.device_id,
+        &connected,
+    );
     control::emit(&Event::PhoneUp {
         session_id: session_id.clone(),
         phone_device_id: peer.device_id.clone(),
@@ -691,20 +751,22 @@ async fn answer_session(
         path: control::path_name(path).into(),
     });
     let mut paths = connected.path.clone();
+    let path_peer = connected.peer.clone();
     let path_session = session_id.clone();
     let path_watch = tokio::spawn(async move {
         while paths.changed().await.is_ok() {
             let path = *paths.borrow_and_update();
             // A WireGuard link can move between direct, TURN and TURN over
             // TLS after link up (roams, a direct path found again); this says when.
-            tracing::info!(session_id = path_session, ?path, "link path changed");
+            let label = cmux_mobile_link::link_report::path_label(path, *path_peer.borrow());
+            tracing::info!(session_id = path_session, ?path, label = label.as_str(), "link path changed");
             control::emit(&Event::PhonePath {
                 session_id: path_session.clone(),
                 path: control::path_name(path).into(),
             });
         }
     });
-    let auth = Arc::new(crate::pairing::LinkAuth::default());
+    let auth = Arc::new(crate::pairing::LinkAuth::with_tunnel_keys(connected.tunnel_keys.clone()));
     // The phone may open a WebRTC media session for this link's video.
     let _hybrid = match (&peer.video, connected.webrtc_media) {
         (Some(video), true) => Some(crate::media_session::register(
@@ -770,10 +832,33 @@ mod tests {
     #[test]
     fn a_4002_close_is_a_removal() {
         assert!(removed("signaling closed by server: 4002 removed"));
+        // The hub's reaper of a quiet Mac is a lost connection: reconnect, never stop.
+        assert!(!removed("signaling closed by server: 4002 silent"));
+        assert!(!removed("signaling closed by server: 4005 silent"));
         assert!(!removed("signaling closed by server: 4000 replaced"));
         assert!(!removed("signaling closed by server: 4001 moved"));
         assert!(!removed("signaling read failed: 4002"));
         assert!(!removed("signaling socket closed"));
+    }
+
+    #[test]
+    fn only_a_not_owner_refusal_of_the_registration_stops_hostd() {
+        let refused = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_owner","message":"this deviceId belongs to another user"}}"#
+                .into(),
+        })
+        .context("POST /v1/devices");
+        assert!(not_owner(&refused));
+        let member = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_member","message":"not a member"}}"#.into(),
+        })
+        .context("POST /v1/devices");
+        assert!(!not_owner(&member));
+        assert!(!not_owner(&anyhow::anyhow!("signaling connect")));
+        assert_eq!(Stopped::DeviceNotOwned.exit_status(), 79);
+        assert_eq!(Stopped::Removed.exit_status(), 78);
     }
 
     #[test]

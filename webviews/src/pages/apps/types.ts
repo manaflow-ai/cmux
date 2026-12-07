@@ -25,8 +25,23 @@ export interface AppIconRef {
   symbol?: string;
 }
 
+/**
+ * Where an app installed from a git repo came from (the daemon's git source on catalog and
+ * installed rows). All absent for an app that did not come from git.
+ */
+export interface AppGitSource {
+  /** The repo's https URL, e.g. `https://github.com/OWNER/REPO`. */
+  repository?: string;
+  /** The app's subdirectory in the repo; absent at the root. */
+  path?: string;
+  /** The pinned commit (40 hex). */
+  commit?: string;
+  /** The tag the commit was resolved from, when there is one. */
+  tag?: string;
+}
+
 /** One row of `cmux.apps.catalog.list`. */
-export interface CatalogApp {
+export interface CatalogApp extends AppGitSource {
   id: string;
   name: string;
   description: string;
@@ -45,10 +60,16 @@ export interface CatalogApp {
   hidden?: boolean;
   /** The owner's word: hidable, never removable (first-party apps; FIRST-PARTY-APPS). */
   hide_only?: boolean;
+  /** The app draws on the New Tab page (`cmux.newtab/1`), so it can be the New Tab app. */
+  new_tab?: boolean;
   /** Absent from an owner older than shelves: the page treats it as `store`. */
   shelf?: AppShelf;
   /** The host failed to load the app (the listing's install `failure`); Discover leaves it out. */
   failed?: boolean;
+  /** The scopes the card shows as one value: the install sends it back, and the owner refuses the
+   * install if the app asks for other scopes by then. Without it the owner grants the tier
+   * defaults only (read scopes). Absent from an owner older than list digests. */
+  scopes_digest?: string;
 }
 
 export interface CatalogListResult {
@@ -64,6 +85,8 @@ export interface ScopeRequest {
   reason: string;
   risk: ScopeRisk;
   optional: boolean;
+  /** Whether the Install click grants it (the owner's mark); absent from an older owner: it does. */
+  granted_on_install?: boolean;
 }
 
 export interface AppVersion {
@@ -119,7 +142,7 @@ export interface AppDetail extends CatalogApp {
 }
 
 /** One row of `cmux.apps.installed.list`. */
-export interface InstalledApp {
+export interface InstalledApp extends AppGitSource {
   id: string;
   name: string;
   version: string;
@@ -131,6 +154,8 @@ export interface InstalledApp {
   tier?: AppTier;
   /** The owner's word on Hide versus Remove; wins over `tier`. */
   hide_only?: boolean;
+  /** The app draws on the New Tab page (`cmux.newtab/1`). */
+  new_tab?: boolean;
   icon?: AppIconRef;
   update?: { version: string };
   /** The host's last failure for this app, when it has one. */
@@ -194,11 +219,6 @@ export interface AppsChanged {
   app?: string;
 }
 
-/** A mutation that needs a person: the Mac host confirms natively and answers with the outcome. */
-export interface ConfirmedResult {
-  status: "done" | "cancelled";
-}
-
 /** The App Store's own app id: the store never lists itself (FIRST-PARTY-APPS). */
 export const APP_STORE_ID = "cmux/app-store";
 
@@ -220,6 +240,9 @@ export const AppsOps = {
   updatesList: "cmux.apps.updates.list",
   update: "cmux.apps.update",
   logs: "cmux.apps.logs",
+  /** Built-in features as switches (cmux-tui server/app_features.rs): each is an existing setting. */
+  featuresList: "cmux.apps.features.list",
+  featuresSet: "cmux.apps.features.set",
   /** The daemon's `apps-changed` on the page relay (page-router.json `events`; DaemonPageRelay). */
   watch: "cmux.apps.changed",
 } as const;
@@ -227,9 +250,34 @@ export const AppsOps = {
 /** Open is a host verb: the page runs the host action `app.open` (cx-hnmbt.13). */
 export const OPEN_ACTION = { op: "cmux.app.action.run", action: "app.open" } as const;
 /** Settings > Customize (the Customize cmux… card): `openSettings` on its checklist card, a
- * page-only category the host routes by card (WindowHandlers `pageOnlyCardRoute`). */
+ * page-only category the host routes by card (WindowHandlers, `SettingsPageLayout.cardRoute`). */
 export const CUSTOMIZE_ACTION = {
   op: "cmux.app.action.run",
   action: "openSettings",
   args: { setting: "card.customizeChecklist" },
 } as const;
+
+/** One built-in feature on the Features tab (`cmux.apps.features.list`): an existing settings key
+ * the switch reads and writes, never a key of its own. */
+export interface FeatureRow {
+  id: string;
+  /** The heading it is listed under (Backgrounds, Chief, Music, ..., Labs, Experiments). */
+  group: string;
+  /** The settings key it writes (Settings shows the same row). */
+  key: string;
+  kind: "toggle" | "choice";
+  on: boolean;
+  default_on: boolean;
+  /** An organization manages the key: the switch shows its value and cannot change it. */
+  managed: boolean;
+  title: { key?: string | null; text: string };
+  summary?: { key?: string | null; text: string } | null;
+}
+
+export interface FeaturesList {
+  revision: number;
+  /** Whether `experiments.appStoreFeatures` is on (off by default): off lists no features and the
+   * page draws no Features tab. */
+  enabled?: boolean;
+  features: FeatureRow[];
+}

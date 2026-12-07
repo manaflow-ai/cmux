@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
+import CmuxVisibleRows
 import QuartzCore
 /// Scrollable document view that renders the sidebar tree.
 ///
@@ -28,13 +29,18 @@ final class SidebarListView: NSView {
     var spliceBase: (revision: UInt64, options: SidebarLayoutOptions)?
     /// The spaces the person left, each as the list drew it: a space shown again lays out no row (`SidebarSpacePage`).
     var spacePages = SidebarSpacePages()
-    /// The row the apply running now splices in (`spliceInsertion`): its only new row, nothing else added or removed.
-    var splicedRow: SidebarRowKey?
-    /// The row the apply running now takes out, or moves (`spliceRemoval`): its only change, no row new to the list.
-    var splicedOut: (key: SidebarRowKey, moved: Bool)?
+    /// The rows the apply running now splices in, takes out and moves (`spliceInsertion`, `spliceRemoval`,
+    /// `spliceEdits`; none for `spliceHeights`): its only change, no other row added or removed.
+    var splice: SidebarListSplice?
+    /// Rows whose new content changed their height since the last reload (`patchRowsNow`), with that content, and the
+    /// full layout they change (`spliceBase` then): the next reload moves the rows below them, no row is laid out
+    /// again. Nil `base`: a change no splice shows (a folded parent's roll-up), laid out in full.
+    var pendingHeights: (base: (revision: UInt64, options: SidebarLayoutOptions)?, rows: [SidebarRowKey: WorkspaceRowContent])?
     /// Each layout `apply` draws, in order (a test records every frame the list shows, a one-hop glitch too).
     var onApply: ((SidebarLayout) -> Void)?
     var rowViews: [SidebarRowKey: SidebarRowView] = [:]
+    /// The rows this list configured, laid out and walked (the visible-rows contract, `SidebarListView+VisibleRows`).
+    let listWork = ListWorkMeter()
     var workspaces: [WorkspaceID: SidebarWorkspace] = [:]
     var groups: [GroupID: SidebarGroup] = [:]
     /// What placed groups draw in under the gradient palette (`SidebarGroup.drawnTints`), set with `groups`; empty
@@ -51,6 +57,9 @@ final class SidebarListView: NSView {
         // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move.
         didSet { if blocks != oldValue { drag?.docGeometry = nil } }
     }
+    /// Each block's height in the shown layout, as the last reload made it (its options' `blockHeights`): an in-place
+    /// block patch keeps exactly these (`patchBlocks`). Nil after a reload under a drag, whose layout is the drag's own.
+    var drawnBlockHeights: [String: CGFloat]?
     /// The selected top item, drawn active in its block (`SidebarRegionView.activeItem`): a selection
     /// change repaints the old and new item only, with no list reload (perf-speed-of-light I6).
     var activeTopItem: LayoutItemID? {
@@ -72,8 +81,8 @@ final class SidebarListView: NSView {
     var settling: SidebarSettlingDrop?
     /// The drag whose look the list shows: the running one, else the settling one.
     var shownDrag: Drag? { drag ?? settling?.drag }
-    /// The drag whose card is flying to its slot (the motion probe's card after the settle ended).
-    var landing: Drag?
+    var landing: Drag? // the drag whose card is flying to its slot (the motion probe's card after the settle ended)
+    let pinFlights = SidebarPinFlights() // a Pin's wait for its other half, and its card's deadline (SidebarListView+PinFlight)
     /// The apply running now adopts a drag's look (a drop, a refusal, a settle's end, a model change
     /// under a held drag): rows spring from where they are on the drag's one additive spring, new rows
     /// appear in their slot with no opening, so frames the drag already shows move nothing.
@@ -91,7 +100,7 @@ final class SidebarListView: NSView {
     /// The drag gap CALayer, under the rows.
     let decorations = SidebarDecorationView()
     /// Open groups' members' lines, under the rows, moving with them.
-    let groupLineViews = SidebarGroupLineViews()
+    lazy var groupLineViews = SidebarGroupLineViews(ceiling: stuckVeil)
     /// The session tree's chat history (Pinned and Earlier), in the gaps the layout leaves for them.
     let chatHistory = SidebarChatHistoryViews()
     /// Recycled row views by class; only rows near the viewport have views.
@@ -172,6 +181,8 @@ final class SidebarListView: NSView {
     var onStuckHeaderChange: ((Bool) -> Void)?
     /// What the stuck header stands on (`SidebarStuckVeilView`), above the rows, under the header.
     let stuckVeil = SidebarStuckVeilView()
+    /// The rows the stuck header covers, out of VoiceOver and the key view loop (`updateVeiledRows`).
+    var veiledRows: Set<SidebarRowKey> = []
     /// Inline rename of a workspace row (a group's name is edited in `groupEditor`).
     let inlineRename = SidebarInlineRename()
     /// The group editor bubble (SidebarListView+GroupEditor) and its App-filled rows.
@@ -202,6 +213,10 @@ final class SidebarListView: NSView {
     var revealedActive: SidebarRowKey?
     /// The row that stands for the selection (`SidebarLayout.selectedRowKey`).
     internal(set) var selectedRowKey: SidebarRowKey?
+    /// The selected row's frame in the window as last reported to the window's chrome (`flush-goo`,
+    /// `reportGooeySelection`), and whether a chrome took the report.
+    var reportedGooeyRow: CGRect?
+    var reportedGooeyLanded = false
     /// The anchor step moves the offset; rows wait for the new layout.
     var isShiftingViewport = false
     /// The clip has had a height (`revealFirstViewport`): the first one goes to the selection before any row is realized.
@@ -231,11 +246,12 @@ final class SidebarListView: NSView {
     /// (`onHoverTab`, `onHoverWorkspace`). A scroll moves the hover to a new row almost every frame,
     /// and each forward is cross-process work (a `chat.prefetch` script into the chat page on screen,
     /// a hibernation hover intent), so forwarding every row the scroll passed cost every scroll frame
-    /// (Leo 2026-11-10, ask-7778f8202e: "our fucking thing is too slow to scroll through the side bar").
+    /// (Leo 2026-11-10, ask-7778f8202e: "our thing is too slow to scroll through the side bar").
     /// Chromium holds hover during a scroll and sends one fake mouse move after it settles; so does this.
     /// The hover pill still follows the rows at once; only the forward waits.
     var scrollHoverSettle: Duration = .milliseconds(100)
     let scrollHoverForward = DemandTimer(owner: "SidebarListView.scrollHoverForward")
+    let relativeTimesTick = DemandTimer(owner: "SidebarListView.relativeTimes") // `scheduleRelativeTimesTick`
     /// The newest scheduled or cancelled scroll forward: a fire the timer already claimed when a later
     /// scroll frame or a pointer move replaced it does nothing, so the rested row is forwarded once.
     var scrollHoverGeneration: UInt64 = 0
@@ -418,7 +434,7 @@ final class SidebarListView: NSView {
     override func updateLayer() {}
     override var acceptsFirstResponder: Bool { true }
     var metrics: SidebarLayoutMetrics { .standard }
-    var inset: CGFloat { SidebarStyle.horizontalInset }
+    var geometryPass = RowGeometryPass() // the inset and row geometry: SidebarListView+RowGeometry.swift
     // MARK: - Hover
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

@@ -48,6 +48,46 @@ pub fn redact(text: &str) -> String {
     cmux_mcp_connect::redact::redact(text)
 }
 
+/// The last few lines a local server wrote to stderr after byte `from` of its log (at most
+/// 400 characters, secrets redacted): the reason it gave for not starting.
+fn stderr_since(log: &Path, from: u64) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut text = String::new();
+    if let Ok(mut f) = std::fs::File::open(log) {
+        let _ = f.seek(SeekFrom::Start(from));
+        let _ = f.take(64 * 1024).read_to_string(&mut text);
+    }
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let tail = lines[lines.len().saturating_sub(3)..].join(" / ");
+    let tail = redact(&tail);
+    match tail.char_indices().nth(400) {
+        Some((cut, _)) => format!("{}...", &tail[..cut]),
+        None => tail,
+    }
+}
+
+/// Why a local server did not start, in words: the wire's reason (with the bound it waited),
+/// then what the server itself said.
+fn start_failure(why: &str, said: &str) -> String {
+    let why = if why == WireError::Timeout.to_string() {
+        format!(
+            "the server did not answer within {} s",
+            client::DEFAULT_TIMEOUT.as_secs()
+        )
+    } else {
+        why.to_owned()
+    };
+    if said.is_empty() {
+        why
+    } else {
+        format!("{why}; it said: {said}")
+    }
+}
+
 /// Who makes a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
@@ -495,7 +535,10 @@ impl McpHub {
         }
         match action {
             "add" | "connect" => self.add(args, caller),
-            "list" | "servers" => Ok(self.list()),
+            "list" | "servers" => {
+                self.list_unlisted();
+                Ok(self.list())
+            }
             "remove" => self.remove(
                 arg(args, "server")
                     .or(arg(args, "name"))
@@ -507,7 +550,10 @@ impl McpHub {
                     .ok_or("mcp signin: name the `server`")?;
                 self.reconnect_or_sign_in(name)
             }
-            "search" => Ok(self.search(arg(args, "query").unwrap_or(""), arg(args, "server"))),
+            "search" => {
+                self.list_unlisted();
+                Ok(self.search(arg(args, "query").unwrap_or(""), arg(args, "server")))
+            }
             "describe" => self.describe(
                 arg(args, "server").ok_or("mcp describe: name the `server`")?,
                 arg(args, "tool"),
@@ -707,6 +753,16 @@ impl McpHub {
         self.drop_live(&name);
         match self.connect(&name) {
             Ok(_) => Ok(format!("outcome: done. {}", self.summary(&name, true))),
+            // A key the caller gave that the server refuses is a bad key: say so
+            // instead of quietly asking the person for a sign-in.
+            Err(ConnectError::Auth(_)) if !secrets.headers.is_empty() => {
+                let keys: Vec<&str> = secrets.headers.keys().map(String::as_str).collect();
+                self.set_state(&name, "failed: the server refused the key");
+                Err(format!(
+                    "mcp add: {name} is saved but the server refused the key in `headers` ({}) with 401. Check the key and `add` again with `replace`: true; to use the server's own sign-in instead, `add` again with `replace`: true and no `headers`.",
+                    keys.join(", ")
+                ))
+            }
             Err(ConnectError::Auth(header)) => self.sign_in(&name, &header),
             Err(ConnectError::Other(why)) => {
                 self.set_state(&name, &format!("failed: {why}"));
@@ -715,6 +771,34 @@ impl McpHub {
                 ))
             }
         }
+    }
+
+    /// Connects, side by side, each server that was never listed: a record
+    /// another program wrote into the shared store by hand (an installer such
+    /// as chief-mesh's writes no tool list) or an `add` that never finished.
+    /// `list` and `search` then show its real tools, or why it has none,
+    /// instead of a cached "0 tool(s)" that no one ever refreshes. A server
+    /// that failed or needs a sign-in is not tried again here.
+    fn list_unlisted(&self) {
+        let names: Vec<String> = self
+            .state()
+            .servers
+            .iter()
+            .filter(|s| {
+                s.tools.is_empty() && matches!(s.state.as_str(), "" | "added" | "connecting")
+            })
+            .map(|s| s.name.clone())
+            .collect();
+        std::thread::scope(|scope| {
+            for name in &names {
+                let hub = self.clone();
+                scope.spawn(move || {
+                    if let Err(e) = hub.connect(name) {
+                        let _ = hub.connect_error(name, e);
+                    }
+                });
+            }
+        });
     }
 
     fn set_state(&self, name: &str, text: &str) {
@@ -742,8 +826,15 @@ impl McpHub {
             can.push("resources");
         }
         let names: Vec<&str> = s.tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        // A server that connects and lists no tools is broken far more often than
+        // it is a prompts-only server: say so, never a quiet "0 tool(s)".
+        let empty = if s.tools.is_empty() && s.state == "connected" {
+            " WARNING: it answered tools/list with no tools; check the server (its log is in the MCP folder)"
+        } else {
+            ""
+        };
         let mut out = format!(
-            "{} ({}{}, {}): {} tool(s){}{}",
+            "{} ({}{}, {}): {} tool(s){}{}{empty}",
             s.name,
             s.transport
                 .as_ref()
@@ -997,6 +1088,10 @@ impl McpHub {
             .clone()
             .ok_or_else(|| ConnectError::Other("no transport".into()))?;
         let secrets = self.inner.dir.secrets(name);
+        // A local server's stderr goes to its log; what it writes while starting is the
+        // plain reason a start fails ("API key is not set"), so it goes into the error.
+        let log = self.inner.dir.log_path(name);
+        let log_from = std::fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
         let wire: Arc<dyn Wire> = match &transport {
             Transport::Http { url } => {
                 let target = cmux_mcp_connect::target::check_url(url)
@@ -1030,15 +1125,30 @@ impl McpHub {
                         args,
                         &env,
                         cwd.as_deref(),
-                        &self.inner.dir.log_path(name),
+                        &log,
                         self.on_message_for(name),
                     )
                     .map_err(|e| ConnectError::Other(e.to_string()))?,
                 )
             }
         };
-        let client = Client::connect(wire)?;
-        let tools = client.list_all("tools/list", "tools").unwrap_or_default();
+        let stdio = matches!(transport, Transport::Stdio { .. });
+        let client = Client::connect(wire).map_err(|e| match ConnectError::from(e) {
+            ConnectError::Other(why) if stdio => {
+                ConnectError::Other(start_failure(&why, &stderr_since(&log, log_from)))
+            }
+            other => other,
+        })?;
+        // A server that says it has tools and then fails to list them is not
+        // "connected with 0 tools": that hid a broken server behind a count.
+        let tools = match client.list_all("tools/list", "tools") {
+            Ok(tools) => tools,
+            Err(e) if client.has(&["tools"]) => {
+                client.close();
+                return Err(ConnectError::Other(format!("its tools/list failed: {e}")));
+            }
+            Err(_) => Vec::new(),
+        };
         let prompts = if client.has(&["prompts"]) {
             client
                 .list_all("prompts/list", "prompts")
@@ -1115,12 +1225,19 @@ impl McpHub {
                 ));
             }
         };
+        let started = match oauth::start(&url, header, &oauth::Known::for_url(&url)) {
+            Ok(started) => started,
+            Err(why) => {
+                // Asking for `signin` again would fail the same way: this is a failure,
+                // and the way on is a key (an access token the person makes in the
+                // service's settings).
+                self.set_state(name, &format!("failed: its sign-in cannot start: {why}"));
+                return Err(format!(
+                    "{name} needs a sign-in, and its OAuth sign-in cannot start: {why}. If the service issues access tokens (in its settings, often \"personal access token\" or \"API key\"), ask the person for one and `add` {name} again with `headers`: {{\"Authorization\": \"Bearer <token>\"}} and `replace`: true."
+                ));
+            }
+        };
         self.set_state(name, "needs sign-in");
-        let started = oauth::start(&url, header, &oauth::Known::for_url(&url)).map_err(|why| {
-            format!(
-                "mcp add: {name} needs a sign-in, and its OAuth sign-in could not start: {why}. If the server takes a key, add it again with `headers`: {{\"Authorization\": \"Bearer <key>\"}} and `replace`: true."
-            )
-        })?;
         let authorize = started.authorize_url.clone();
         // Each sign-in has its own listener; the newest one the person finishes wins.
         self.inner
@@ -1190,7 +1307,10 @@ impl McpHub {
         match self.connect(&name) {
             Ok(_) => Ok(format!("outcome: done. {}", self.summary(&name, true))),
             Err(ConnectError::Auth(h)) => self.sign_in(&name, &h),
-            Err(ConnectError::Other(why)) => Err(format!("mcp signin: {name}: {why}")),
+            Err(ConnectError::Other(why)) => {
+                self.set_state(&name, &format!("failed: {why}"));
+                Err(format!("mcp signin: {name}: {why}"))
+            }
         }
     }
 
@@ -1306,12 +1426,100 @@ impl McpHub {
     fn connect_error(&self, name: &str, e: ConnectError) -> String {
         match e {
             ConnectError::Auth(_) => {
+                let secrets = self.inner.dir.secrets(name);
+                if !secrets.headers.is_empty() && secrets.oauth.is_none() {
+                    self.set_state(name, "failed: the server refused the key");
+                    return format!(
+                        "{name} refused its key (401): the key in its `headers` is wrong or revoked. `add` {name} again with a new key and `replace`: true."
+                    );
+                }
+                let failed = self
+                    .state()
+                    .server(name)
+                    .map(|s| s.state.starts_with("failed: its sign-in cannot start"))
+                    .unwrap_or(false);
+                if failed {
+                    let why = self
+                        .state()
+                        .server(name)
+                        .map(|s| s.state.clone())
+                        .unwrap_or_default();
+                    return format!(
+                        "{name} needs a key: {}. `add` {name} again with `headers`: {{\"Authorization\": \"Bearer <token>\"}} and `replace`: true.",
+                        why.trim_start_matches("failed: ")
+                    );
+                }
                 self.set_state(name, "needs sign-in");
+                let again = if secrets.oauth.is_some() {
+                    " again"
+                } else {
+                    ""
+                };
                 format!(
-                    "{name} needs the person to sign in again: use mcp action signin, server {name}"
+                    "{name} needs the person to sign in{again}: use mcp action signin, server {name}"
                 )
             }
-            ConnectError::Other(why) => format!("{name} did not connect: {why}"),
+            ConnectError::Other(why) => {
+                // Settings shows the failure, not the last state it saw ("connected").
+                self.set_state(name, &format!("failed: {why}"));
+                format!("{name} did not connect: {why}")
+            }
+        }
+    }
+
+    /// What a failed request on a connected server says: the server's own
+    /// JSON-RPC error is an answer, not a failed connection.
+    fn request_error(&self, name: &str, e: ClientError) -> String {
+        match e {
+            ClientError::Rpc { code, message } => {
+                format!("{name} answered error {code}: {}", redact(&message))
+            }
+            ClientError::Wire(WireError::Auth(h)) => {
+                self.connect_error(name, ConnectError::Auth(h))
+            }
+            ClientError::Wire(WireError::Timeout) => format!("{name} did not answer in time"),
+            e => format!("{name}: {}", redact(&e.to_string())),
+        }
+    }
+
+    /// Runs `op` on `name`'s live connection (connecting first) with the one
+    /// policy every request shares: a session the server ended, or a process
+    /// that died, connects again once; a 401 on a live connection (a token
+    /// revoked or expired early) spends the refresh token once and tries
+    /// again before the server counts as needing a sign-in.
+    fn on_live<T>(
+        &self,
+        name: &str,
+        mut op: impl FnMut(&Arc<Live>) -> Result<T, ClientError>,
+    ) -> Result<(Arc<Live>, T), String> {
+        let mut reconnected = false;
+        let mut refreshed = false;
+        loop {
+            let live = self
+                .connect(name)
+                .map_err(|e| self.connect_error(name, e))?;
+            live.last_used.store(now_ms(), Ordering::SeqCst);
+            match op(&live) {
+                Ok(v) => return Ok((live, v)),
+                Err(ClientError::Wire(WireError::Gone)) if !reconnected => {
+                    reconnected = true;
+                    self.drop_live(name);
+                }
+                Err(ClientError::Wire(WireError::Other(_)))
+                    if !reconnected && !live.client.wire.alive() =>
+                {
+                    reconnected = true;
+                    self.drop_live(name);
+                }
+                Err(ClientError::Wire(WireError::Auth(h))) => {
+                    self.drop_live(name);
+                    if refreshed || !self.force_refresh(name) {
+                        return Err(self.connect_error(name, ConnectError::Auth(h)));
+                    }
+                    refreshed = true;
+                }
+                Err(e) => return Err(self.request_error(name, e)),
+            }
         }
     }
 
@@ -1328,38 +1536,42 @@ impl McpHub {
     ) -> Result<Value, String> {
         let name = clean_name(server);
         let args = if args.is_null() { json!({}) } else { args };
-        let mut retried = false;
-        loop {
-            let live = self
-                .connect(&name)
-                .map_err(|e| self.connect_error(&name, e))?;
-            live.last_used.store(now_ms(), Ordering::SeqCst);
-            let required = self.task_support(&name, tool) == "required";
-            let mut params = json!({"name": tool, "arguments": args});
-            if required && live.client.era == Era::Session && live.client.does_tasks() {
-                params["task"] = json!({"ttl": TASK_TTL_MS});
-            }
-            match live.client.request("tools/call", params, timeout) {
-                Ok(result) => {
-                    if let Some(handle) = client::task_handle(&result) {
-                        return self.wait_task_inline(&live, &handle, timeout);
-                    }
-                    return Ok(result);
+        let required = self.task_support(&name, tool) == "required";
+        let (live, result) = self
+            .on_live(&name, |live| {
+                let mut params = json!({"name": tool, "arguments": args});
+                if required && live.client.era == Era::Session && live.client.does_tasks() {
+                    params["task"] = json!({"ttl": TASK_TTL_MS});
                 }
-                // The session ended or the process died: connect again, once.
-                Err(ClientError::Wire(WireError::Gone)) if !retried => {
-                    retried = true;
-                    self.drop_live(&name);
-                }
-                Err(ClientError::Wire(WireError::Other(_)))
-                    if !retried && !live.client.wire.alive() =>
-                {
-                    retried = true;
-                    self.drop_live(&name);
-                }
-                Err(e) => return Err(self.connect_error(&name, ConnectError::from(e))),
-            }
+                live.client.request("tools/call", params, timeout)
+            })
+            .map_err(|why| self.with_tool_names(&name, tool, why))?;
+        if let Some(handle) = client::task_handle(&result) {
+            return self.wait_task_inline(&live, &handle, timeout);
         }
+        Ok(result)
+    }
+
+    /// `why`, plus the server's tool names when `tool` is not one of them
+    /// (the server's "not found" names no alternative).
+    fn with_tool_names(&self, name: &str, tool: &str, why: String) -> String {
+        let names: Vec<String> = self
+            .state()
+            .server(name)
+            .map(|s| {
+                s.tools
+                    .iter()
+                    .filter_map(|t| t["name"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if names.is_empty() || names.iter().any(|n| n == tool) {
+            return why;
+        }
+        format!(
+            "{why}. {name} has no tool {tool:?}; its tools: {}",
+            names.join(", ")
+        )
     }
 
     fn task_support(&self, server: &str, tool: &str) -> String {
@@ -1497,10 +1709,17 @@ impl McpHub {
             if live.client.era == Era::Session {
                 params["task"] = json!({"ttl": TASK_TTL_MS});
             }
-            let result = live
-                .client
-                .request("tools/call", params, CALL_TIMEOUT)
-                .map_err(|e| format!("mcp call {name}.{tool}: {e}"))?;
+            let (_, result) = self
+                .on_live(&name, |live| {
+                    live.client
+                        .request("tools/call", params.clone(), CALL_TIMEOUT)
+                })
+                .map_err(|why| {
+                    format!(
+                        "mcp call {name}.{tool}: {}",
+                        self.with_tool_names(&name, tool, why)
+                    )
+                })?;
             match client::task_handle(&result) {
                 Some(handle) => {
                     task.remote = handle["taskId"].as_str().map(str::to_owned);
@@ -2217,10 +2436,9 @@ impl McpHub {
         if !live.client.has(&["resources"]) {
             return Ok(format!("outcome: noop. {name} offers no resources"));
         }
-        let list = live
-            .client
-            .list_all("resources/list", "resources")
-            .map_err(|e| e.to_string())?;
+        let (live, list) = self.on_live(&name, |live| {
+            live.client.list_all("resources/list", "resources")
+        })?;
         let templates = live
             .client
             .list_all("resources/templates/list", "resourceTemplates")
@@ -2264,13 +2482,12 @@ impl McpHub {
 
     fn read(&self, server: &str, uri: &str) -> Result<String, String> {
         let name = clean_name(server);
-        let live = self
-            .connect(&name)
-            .map_err(|e| self.connect_error(&name, e))?;
-        let r = live
-            .client
-            .request("resources/read", json!({"uri": uri}), CALL_TIMEOUT)
-            .map_err(|e| format!("mcp read: {e}"))?;
+        let (_, r) = self
+            .on_live(&name, |live| {
+                live.client
+                    .request("resources/read", json!({"uri": uri}), CALL_TIMEOUT)
+            })
+            .map_err(|why| format!("mcp read: {why}"))?;
         let parts: Vec<String> = r["contents"]
             .as_array()
             .map(|c| {
@@ -2339,9 +2556,6 @@ impl McpHub {
     fn prompt(&self, args: &Value) -> Result<String, String> {
         let name = clean_name(arg(args, "server").ok_or("mcp prompt: name the `server`")?);
         let prompt = arg(args, "name").ok_or("mcp prompt: give the prompt `name`")?;
-        let live = self
-            .connect(&name)
-            .map_err(|e| self.connect_error(&name, e))?;
         let mut pargs = serde_json::Map::new();
         if let Some(a) = args.get("args").and_then(Value::as_object) {
             for (k, v) in a {
@@ -2355,14 +2569,15 @@ impl McpHub {
                 );
             }
         }
-        let r = live
-            .client
-            .request(
-                "prompts/get",
-                json!({"name": prompt, "arguments": pargs}),
-                CALL_TIMEOUT,
-            )
-            .map_err(|e| format!("mcp prompt: {e}"))?;
+        let (_, r) = self
+            .on_live(&name, |live| {
+                live.client.request(
+                    "prompts/get",
+                    json!({"name": prompt, "arguments": pargs}),
+                    CALL_TIMEOUT,
+                )
+            })
+            .map_err(|why| format!("mcp prompt: {why}"))?;
         let msgs: Vec<String> = r["messages"]
             .as_array()
             .map(|m| {

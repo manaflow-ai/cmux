@@ -221,6 +221,26 @@ class VerdictTests(unittest.TestCase):
         report = {"verdict": "fail", "pid": 4242, "failures": ["the harness failed"]}
         self.assertEqual(smoke.attempt_result(1, report), smoke.CANNOT_RUN)
 
+    def test_a_sigterm_from_another_process_is_not_a_launch_crash(self) -> None:
+        # Runs 45505381963, 45516460614 and 45522946100 (2026-11-24/25): on one signing Mac the app was ended by
+        # SIGTERM 0.1-0.4 s after launch on both attempts, with no crash report and no run.exception, and the
+        # gate held three NEXT nightlies as crashes. A crash ends an app by SIGSEGV, SIGBUS, SIGILL, SIGTRAP,
+        # SIGABRT or the crash watcher's SIGKILL; SIGTERM is always another process's kill.
+        killed = {"verdict": "fail", "pid": 4242, "exit": -15, "crash_reports": [], "run_exceptions": [],
+                  "failures": ["the app exited (signal 15) 1.8s after launch"]}
+        self.assertEqual(smoke.attempt_result(1, killed), smoke.CANNOT_RUN)
+        self.assertEqual(smoke.attempt_result(124, killed), smoke.CANNOT_RUN)
+        self.assertEqual(smoke.verdict([(1, killed), (1, killed)]), smoke.CANNOT_RUN)
+        seeded = {**killed, "arm": "seeded", "arms": {"empty": {"verdict": "pass"},
+                                                      "seeded": {"verdict": "fail", "exit": -15}}}
+        self.assertEqual(smoke.attempt_result(1, seeded), smoke.CANNOT_RUN)
+        # A crash artifact still decides, whatever signal ended the app.
+        self.assertEqual(smoke.attempt_result(1, {**killed, "crash_reports": ["cmux.ips"]}), smoke.CRASH)
+        self.assertEqual(smoke.attempt_result(1, {**killed, "run_exceptions": ["run.exception"]}), smoke.CRASH)
+        # Every other signal is still the app's own end.
+        for signal_number in (6, 9, 10, 11, 4, 5):
+            self.assertEqual(smoke.attempt_result(1, {**killed, "exit": -signal_number}), smoke.CRASH, signal_number)
+
     def test_exit_1_without_the_harness_evidence_of_a_launch_is_not_a_crash(self) -> None:
         # The console-session hop failing, or an uncaught setup error: exit 1, no report or no pid.
         self.assertEqual(smoke.verdict([(1, {}), (1, {})]), smoke.CANNOT_RUN)
@@ -589,6 +609,48 @@ class InFlightTests(unittest.TestCase):
             self.assertIn("in-flight state unknown", summary.read_text(encoding="utf-8"))
             self.assertIn("next scheduled tick", summary.read_text(encoding="utf-8"))
 
+    def test_a_refused_token_falls_back_to_an_anonymous_read(self) -> None:
+        import urllib.error
+        from email.message import Message
+        seen: list[str] = []
+
+        class Answer(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+
+        def urlopen(request, timeout=0):
+            token = request.headers.get("Authorization", "")
+            seen.append(token)
+            if token == "Bearer job":
+                headers = Message(); headers["x-ratelimit-remaining"] = "0"
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", headers,
+                                             io.BytesIO(b'{"message": "API rate limit exceeded"}'))
+            if "/runs?" in request.full_url:
+                return Answer(json.dumps({"workflow_runs": [{"id": 7, "status": "in_progress"}]}).encode())
+            return Answer(json.dumps({"jobs": [{"name": "smoke 200", "conclusion": None}]}).encode())
+
+        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_RUN_ID": "9", "GH_TOKEN": "job"}
+        with mock.patch.object(smoke.urllib.request, "urlopen", side_effect=urlopen):
+            self.assertEqual(smoke.read_in_flight(200, env), 7)
+        self.assertEqual(seen[0], "Bearer job")
+        self.assertEqual(set(seen[1:]), {""})
+
+    def test_every_read_refused_names_why(self) -> None:
+        import urllib.error
+        from email.message import Message
+
+        def urlopen(request, timeout=0):
+            headers = Message(); headers["x-ratelimit-remaining"] = "0"
+            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", headers,
+                                         io.BytesIO(b'{"message": "API rate limit exceeded for installation"}'))
+
+        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "job"}
+        with mock.patch.object(smoke.urllib.request, "urlopen", side_effect=urlopen):
+            with self.assertRaises(RuntimeError) as caught:
+                smoke.read_in_flight(200, env)
+        self.assertIn("HTTP 403: API rate limit exceeded for installation: rate limit remaining 0", str(caught.exception))
+        self.assertEqual(str(caught.exception).count("HTTP 403"), 2)
+
 
 class PrePublishGateTests(unittest.TestCase):
     """nightly.yml smokes the DMG it would publish before an appcast names it."""
@@ -645,7 +707,8 @@ class GateScriptTests(unittest.TestCase):
     """launch-smoke-gate.sh against a stub harness: only a crash with launch evidence fails."""
 
     def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
-                 stale_folder: bool = False, summary: str = "summary.md") -> tuple[int, str, Path]:
+                 stale_folder: bool = False, summary: str = "summary.md",
+                 soak: int | None = 0) -> tuple[int, str, Path]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             ci = root / "scripts" / "ci"
@@ -732,6 +795,12 @@ class GateScriptTests(unittest.TestCase):
                 " 'daemon-down': 1, 'seeded-daemon-down': 1, 'daemon-other': 0, 'daemon-silent': 0,"
                 " 'seeded-daemon-silent': 0, 'daemon-unasked': 0, 'daemon-reconnected': 0,"
                 " 'cannot-run': 3}[kind])\n")
+            # The stub acpmux soak (acpmux_soak.py) exits SOAK; None: the tooling has no soak.
+            if soak is not None:
+                (ci / "acpmux_soak.py").write_text(
+                    "import sys\n"
+                    "assert sys.argv[1] == '--dmg' and '--out' in sys.argv, sys.argv\n"
+                    f"sys.exit({soak})\n")
             dmg = root / "app.dmg"
             dmg.write_bytes(b"dmg")
             (root / "runner").mkdir()
@@ -753,6 +822,21 @@ class GateScriptTests(unittest.TestCase):
     def test_a_pass_passes(self) -> None:
         self.assertEqual(self.run_gate(["pass"])[0], 0)
         self.assertEqual(self.run_gate(["crash", "pass"])[0], 0)
+
+    def test_a_launch_that_passes_with_an_acpmux_that_stalls_under_the_soak_holds_the_build(self) -> None:
+        # cmux#65717: NIGHTLY 4614691423701 launched and connected its daemon, and its acpmux deadlocked on the
+        # first read of a chat with an agent message after the update's restart.
+        status, output, _ = self.run_gate(["pass"], soak=1)
+        self.assertEqual(status, 1, output)
+        self.assertIn("acpmux soak", output)
+        self.assertIn("not published", output)
+        self.assertIn("stall", self.summary)
+
+    def test_an_acpmux_soak_that_could_not_run_or_is_missing_never_holds_the_build(self) -> None:
+        for soak in (3, None):
+            status, output, _ = self.run_gate(["pass"], soak=soak)
+            self.assertEqual(status, 0, output)
+            self.assertIn("::warning title=nightly-next acpmux soak::", output)
 
     def test_a_crash_on_both_attempts_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["crash", "crash"])

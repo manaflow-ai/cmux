@@ -193,6 +193,81 @@ async fn a_new_chat_starts_in_each_harness_full_access_mode() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A cold Claude Code start in full access is spawned in that mode
+/// (`--permission-mode`), so session/new does not wait on a `set_permission_mode`
+/// that Claude Code answers only once booted (849-958 ms of every Cloud start;
+/// Leo: "blazingly fast cloud."). The mode still counts as set by cmux.
+#[tokio::test]
+async fn a_full_access_claude_start_spawns_in_its_mode_and_sends_no_set_mode() {
+    let dir = home("spawn-mode", json!({"defaultPermissionMode": "fullAccess"}));
+    let controls = dir.join("controls.log");
+    let mut config: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
+    config["harnesses"]["claude"]["env"] =
+        json!({"FAKE_CLAUDE_CONTROL_LOG": controls.to_str().unwrap()});
+    std::fs::write(dir.join("config.json"), serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+    let daemon = hub(&dir);
+    let mut app = Client::app(&daemon).await;
+
+    let (claude, mode) = app.chat(&dir, "claude").await;
+    assert_eq!(mode, "bypassPermissions");
+    let r = app
+        .call(
+            "session/prompt",
+            json!({"sessionId": claude, "prompt": [{"type": "text", "text": "hi"}]}),
+        )
+        .await;
+    assert!(r.get("error").is_none(), "{r}");
+    let sent = std::fs::read_to_string(&controls).unwrap_or_default();
+    assert!(!sent.lines().any(|l| l.trim() == "set_permission_mode"), "{sent}");
+    // An explicit ask start is unchanged: it spawns in `default`.
+    let r = app
+        .call(
+            "session/new",
+            json!({"cwd": dir.join("work"), "mcpServers": [],
+                   "_meta": {"acpmux": {"harness": "claude", "policy": "ask"}}}),
+        )
+        .await;
+    assert_eq!(r["result"]["modes"]["currentModeId"], "default", "{r}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Claude Code profile that passes `--dangerously-skip-permissions` (`claude-sr2`) pins its mode,
+/// so acpmux sets no start mode over it; its chat was still spawned with `--permission-mode auto`
+/// and ran in Auto, though the composer named Bypass permissions. It starts in Bypass permissions,
+/// under every start level, and the person can still pick another mode in it.
+#[tokio::test]
+async fn a_skip_flag_profile_chat_starts_in_bypass_permissions() {
+    for level in ["fullAccess", "standard"] {
+        let dir = home(&format!("skip-flag-{level}"), json!({"defaultPermissionMode": level}));
+        let mut config: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
+        config["harnesses"]["sr2"] = json!({"argv": ["python3", FAKE_CLAUDE,
+            "--dangerously-skip-permissions"], "kind": "claude-stdio"});
+        std::fs::write(dir.join("config.json"), serde_json::to_vec_pretty(&config).unwrap())
+            .unwrap();
+        let daemon = hub(&dir);
+        let mut app = Client::app(&daemon).await;
+        // acpmux sets none over the pin (the composer names the profile's own mode).
+        let answer = start_mode(&mut app, &dir, "sr2").await;
+        assert_eq!(answer["modeId"], Value::Null, "{level}: {answer}");
+        let (id, mode) = app.chat(&dir, "sr2").await;
+        assert_eq!(mode, "bypassPermissions", "{level}");
+        let r = app
+            .call(
+                "session/prompt",
+                json!({"sessionId": id, "prompt": [{"type": "text", "text": "hi"}]}),
+            )
+            .await;
+        assert!(r.get("error").is_none(), "{level}: {r}");
+        assert_eq!(app.mode(&id).await, "bypassPermissions", "{level}");
+        let r = app.call("session/set_mode", json!({"sessionId": id, "modeId": "auto"})).await;
+        assert!(r.get("error").is_none(), "{level}: {r}");
+        assert_eq!(app.mode(&id).await, "auto", "{level}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// A mode picked in a chat holds for that chat only: new chats, on every
 /// harness and after a restart, start in the default (Leo 2026-10-21: "the
 /// default for new chats != whatever u just temp set in an existing running
@@ -1412,6 +1487,10 @@ async fn the_policy_gate_round_trip_under_approve_all_is_measured() {
         let record: Value = serde_json::from_str(line).unwrap();
         assert_eq!(record["ran"], true, "approve-all runs it: {record}");
         let hooks = record["hookMs"].as_array().cloned().unwrap_or_default();
+        // Harness magic `dedupe` is a third callback while it is on (`claude_stdio/dedupe.rs`).
+        let (dedupe, hooks): (Vec<Value>, Vec<Value>) =
+            hooks.into_iter().partition(|h| h["callback"] == "acpmux-dedupe");
+        assert!(dedupe.len() <= 1, "{record}");
         assert_eq!(hooks.len(), 2, "the repository sync and the gate: {record}");
         for hook in hooks {
             let ms = hook["ms"].as_f64().unwrap_or_else(|| panic!("{record}"));
@@ -1431,6 +1510,57 @@ async fn the_policy_gate_round_trip_under_approve_all_is_measured() {
     );
     let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
     assert!(g50 < 500.0, "p50 {g50} ms");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Harness magic `dedupe` through the hub (`claude_stdio/dedupe.rs`): in one turn a Claude Code
+/// that Reads one unchanged file twice and runs one read-only command twice gets a stub for the
+/// second of each (the gate still allows both), and the turn's `turn_result` counts them.
+#[tokio::test]
+async fn a_repeated_read_and_command_are_stubbed_and_counted_on_the_turn_result() {
+    if std::env::var("ACPMUX_HM_DEDUPE").is_ok_and(|v| v == "0") {
+        return;
+    }
+    // Off by default (Leo, 2026-11-26: "only do it for our personal fleet situation"): this test
+    // turns it on the way a daemon's environment does. Another test that sees it on meanwhile
+    // allows a dedupe callback.
+    // SAFETY: only this test writes the variable; the others read it through `enabled`.
+    unsafe { std::env::set_var("ACPMUX_HM_DEDUPE", "1") };
+    let dir = home("hm-dedupe", json!({"defaultPermissionMode": "fullAccess"}));
+    let log = dir.join("auto.log");
+    let daemon = hub_with(&dir, |cfg| {
+        let mut profile = launcher_profile(&log);
+        profile.env.insert("FAKE_AUTO_RESULTS".into(), "1".into());
+        cfg.harnesses.insert("sr2".into(), profile);
+    });
+    let file = dir.join("work").join("notes.txt");
+    std::fs::write(&file, "a line of notes\n".repeat(200)).unwrap();
+    let mut app = Client::app(&daemon).await;
+    let (id, _) = app.chat_with_policy(&dir, "sr2", "approve-all").await;
+    let read = json!(["Read", {"file_path": file}]);
+    let wc = json!(["Bash", {"command": "wc -l notes.txt"}]);
+    let calls = json!([read, wc, read, wc]);
+    let r =
+        app.call("session/prompt", json!({"sessionId": id, "prompt": auto_tools(&calls)})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let records: Vec<Value> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let ran: Vec<bool> = records.iter().map(|r| r["ran"].as_bool().unwrap()).collect();
+    assert_eq!(ran, [true, true, false, false], "{records:?}");
+    for stubbed in &records[2..] {
+        assert!(stubbed["reason"].as_str().unwrap().starts_with("[dedupe] "), "{stubbed}");
+    }
+    let results = app.records(&id, "turn_result").await;
+    let counts =
+        &results.last().unwrap_or_else(|| panic!("{results:?}"))["msg"]["harnessMagic"]["dedupe"];
+    assert_eq!(counts["readsStubbed"], 1, "{results:?}");
+    assert_eq!(counts["callsStubbed"], 1, "{results:?}");
+    assert!(counts["estTokensSaved"].as_u64().unwrap() > 500, "{counts}");
+    let line = format!("hm dedupe: {counts}\n");
+    let _ = std::io::Write::write_all(&mut std::io::stderr(), line.as_bytes());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1790,6 +1920,8 @@ async fn harnesses_report_the_startup_probes_choices_before_any_chat() {
         .filter_map(|m| m["id"].as_str())
         .collect();
     assert_eq!(ids, ["normal", "strict"], "the probe's answer, with no chat yet: {reported}");
+    // The mode the agent starts a chat in when acpmux sets none: the probe's `currentModeId`.
+    assert_eq!(reported["startModeId"], "normal", "{reported}");
     let model = reported["configOptions"]
         .as_array()
         .unwrap()

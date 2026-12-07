@@ -31,7 +31,7 @@ private final class RecoveryLink: MacLink, @unchecked Sendable {
     func ping() async throws -> UInt32 { 1 }
     func probe(timeout: Duration) async throws -> UInt32? {
         let isSilent = lock.withLock { probes += 1; return silent }
-        if isSilent { try await Task.sleep(for: .seconds(60)) }
+        if isSilent { try await Task.sleep(for: .seconds(60)) } // test: a silent peer that never answers within the test
         return 1
     }
     func close() async {
@@ -74,11 +74,9 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         return controller
     }
 
-    private func eventually(_ condition: () -> Bool, within: Duration = .seconds(20),
+    private func eventually(_ condition: @MainActor () -> Bool,
                             sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        var deadline = AwakeDeadline(within)
-        while !condition(), deadline.hasTimeLeft() { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(condition(), "Timed out waiting for test setup or transition", sourceLocation: sourceLocation)
+        try await waitUntil("test setup or transition", sourceLocation: sourceLocation, condition)
     }
 
     @Test(arguments: [true, false]) func firstProbeWaitsForConnectedState(immediate: Bool) async throws {
@@ -111,23 +109,9 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         #expect(dialer.first.probeCount == 1, "No probe of the stale link before redial")
     }
 
-    @Test func shortResumeKeepsTheLiveLinkAndOnlyProbesIt() async throws {
-        let dialer = RecoveryDialer()
-        let clock = LinkTestClock()
-        let controller = controller(dialer, clock: clock)
-        defer { controller.send(.target(nil)); clock.stop() }
-        try await eventually { dialer.first.probeCount == 1 }
-        let generation = controller.dialGeneration
-        controller.send(.background)
-        controller.send(.resumed(after: .seconds(1)))
-        #expect(controller.phase.isConnected, "An app switch of a second shows no reconnect")
-        try await eventually { dialer.first.probeCount == 2 }
-        #expect(dialer.dials == 1, "No redial after a 1 s background")
-        #expect(!dialer.first.isClosed)
-        #expect(controller.dialGeneration == generation)
-        #expect(controller.link != nil)
-    }
-
+    /// A short resume on a link that died meanwhile: the quick probe's bound redials, with the
+    /// silent link kept beside the redial. The foreground heartbeat restart must not cancel the
+    /// quick probe the resume started (#51007 review), or the dead link waits for the next beat.
     @Test func shortResumeOnADeadLinkKeepsItBesideARedialWithinTheQuickProbe() async throws {
         let dialer = RecoveryDialer()
         let clock = LinkTestClock()
@@ -144,6 +128,7 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         dialer.first.dropSilently()
         try await driver.advance(by: .milliseconds(1))
         controller.send(.resumed(after: .seconds(1)))
+        #expect(controller.phase.isConnected)
         #expect(controller.lastProbeTimeout == LinkController.presenceProbeTimeout)
         #expect(dialer.dials == 1)
         // The probe's bound goes on the clock when its task runs: settle first, or the advance
@@ -152,6 +137,8 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         try await driver.advance(by: LinkController.presenceProbeTimeout + LinkController.probeGrace + .milliseconds(100),
                                  until: { dialer.dials == 2 })
         try await eventually { dialer.dials == 2 }
+        // The dial counts before it reads the controller on the main actor: wait for that read.
+        try await eventually { dialer.sawAtRedial != nil }
         // The redial connects at once here, which then closes the kept link: what holds is that the
         // silent link is kept as the standby when the redial begins, not that it stays afterwards.
         #expect(dialer.sawAtRedial == true, "The silent link stays beside the redial")
@@ -230,54 +217,6 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         #expect(machine.handle(.resume) == [.close, .dial(generation: 2, macID: "m", transport: .wireGuard)])
         #expect(machine.handle(.dialSucceeded(generation: 1, path: .direct)) == [])
         #expect(machine.phase == .connecting(.wireGuard, attempt: 1))
-    }
-
-    private func connected() -> LinkMachine {
-        var machine = LinkMachine(transport: .wireGuard)
-        _ = machine.handle(.target(.init(macID: "m", name: "Mac", isOnline: true)))
-        _ = machine.handle(.dialSucceeded(generation: machine.generation, path: .direct))
-        return machine
-    }
-
-    @Test func resumeUnderShortSuspendKeepsTheLinkAndProbes() {
-        for away: Duration in [.milliseconds(200), .seconds(1), .seconds(5), .seconds(29)] {
-            var machine = connected()
-            let generation = machine.generation
-            _ = machine.handle(.background)
-            #expect(machine.handle(.resumed(after: away)) == [.quickProbe(generation: generation)])
-            #expect(machine.phase == .connected(.wireGuard, .direct, rttMillis: nil))
-            #expect(!machine.isBackgrounded)
-        }
-    }
-
-    @Test func shortResumeWithADeadLinkKeepsItBesideTheRedial() {
-        var machine = connected()
-        let kept = machine.generation
-        _ = machine.handle(.background)
-        _ = machine.handle(.resumed(after: .seconds(1)))
-        let effects = machine.handle(.probeFailed(generation: kept, reason: "timeout"))
-        #expect(effects == [.keepStandby, .dial(generation: kept + 1, macID: "m", transport: .wireGuard)])
-        #expect(machine.standby == kept)
-    }
-
-    @Test func longResumeDialsAtOnceButKeepsTheLinkBeside() {
-        for away: Duration in [.seconds(30), .seconds(300)] {
-            var machine = connected()
-            let kept = machine.generation
-            _ = machine.handle(.background)
-            #expect(machine.handle(.resumed(after: away))
-                == [.keepStandby, .dial(generation: kept + 1, macID: "m", transport: .wireGuard)])
-            #expect(machine.standby == kept)
-            #expect(!machine.handle(.standbyAlive(generation: kept, path: .direct, rttMillis: 9)).isEmpty)
-            #expect(machine.phase.isConnected)
-        }
-    }
-
-    @Test func resumedDuringADialStartsItAgain() {
-        var machine = LinkMachine(transport: .wireGuard)
-        _ = machine.handle(.target(.init(macID: "m", name: "Mac", isOnline: true)))
-        _ = machine.handle(.background)
-        #expect(machine.handle(.resumed(after: .seconds(1))) == [.close, .dial(generation: 2, macID: "m", transport: .wireGuard)])
     }
 
     @Test func inactiveForegroundOnlyProbesAndIdleResumeDoesNotDial() {

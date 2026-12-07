@@ -75,19 +75,19 @@ enum MainMenu {
             "about", "openSettings", "customize.open", "home.showSetup", "palette.checkForUpdates", "updates.installEarlierBuild", "keepMacAwake", "quit",
         ],
         .file: [
-            "newTab", "newBrowserWorkspace", "newTab.default", "palette.newAgentChat", "palette.quickAgentChat",
+            "newTab", "newBrowserWorkspace", "newTab.default", "newSurface", "palette.newAgentChat", "palette.quickAgentChat",
             "openFolder", "file.open", "macScreen.open", "remote.connect", "device.add", "closeTab", "closeWorkspace", "closeWindow",
             "reopenClosedWorkspace", "reopenClosedBrowserPanel", "home.stopAllAgents",
         ],
         .view: [
-            "browserBack", "browserForward", "browserReload", "browserStop", "browserHardReload",
+            "splitRight", "splitDown", "browserBack", "browserForward", "browserReload", "browserStop", "browserHardReload",
             "browserZoomIn", "browserZoomOut", "browserZoomReset", "toggleSidebar",
             "appearance.customize",
         ],
         .server: ["server.addServer", "server.showPanel"],
         .window: [
             "newWindow", "newIncognitoWindow", "window.mergeAll", "space.new", "space.previous", "space.next", "toggleFullScreen", "commandPalette", "goToWorkspace",
-            "globalSearch", "showMainWindow",
+            "globalSearch", "showMainWindow", "agent.triage.next", "agent.triage.answer",
         ],
         .help: ["help.documentation", "palette.searchShortcuts", "updates.whatsNew", "sendFeedback", "help.showCrashLogs"],
     ]
@@ -101,15 +101,15 @@ enum MainMenu {
         })
     }
 
-    /// Builds one compact menu while retaining the catalog's category separators.
+    /// Builds one compact menu while retaining the catalog's category separators (a hidden item takes none).
     static func compactMainMenuItems(for menu: ActionMainMenu, registry: ActionRegistry) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         var lastCategory: ActionCategory?
         for id in compactActionIDs[menu, default: []] {
             guard let descriptor = registry.descriptor(for: id), descriptor.mainMenu == menu,
-                  let item = registry.makeMenuItem(for: id) else { continue }
-            if let lastCategory, lastCategory != descriptor.category { items.append(.separator()) }
-            lastCategory = descriptor.category
+                  let item = registry.makeMainMenuItem(for: id) else { continue }
+            if !item.isHidden, let lastCategory, lastCategory != descriptor.category { items.append(.separator()) }
+            lastCategory = item.isHidden ? lastCategory : descriptor.category
             items.append(item)
         }
         return items

@@ -21,9 +21,26 @@ struct BoundActionCatalogTests {
         // which adds these rows to the Rust catalog: until it lands and re-pins, they do nothing.
         "macScreen.viewOnly", "macScreen.fullControl", "macScreen.fullScreen", "macScreen.sendSwitchApp",
         "macScreen.sendSpotlight", "macScreen.reconnect", "macScreen.stopAllViewing",
-        // Adjust Background…, Fill and Fit (PR #49748, step B) bind before their step A catalog rows
-        // (cmux-action-catalog backdrop.rs) re-pin: until then they do nothing.
-        "appearance.adjustBackground", "appearance.background.fill", "appearance.background.fit",
+        // appearance.mode (Light, Dark, Match System): rows in this same pull request; the re-pin carries them.
+        "appearance.mode.system", "appearance.mode.light", "appearance.mode.dark",
+        // Make cmux Yours in the palette landed with its Rust row (catalog/home.rs); the pinned app FFI gains it on re-pin.
+        "home.makeItYours",
+        // Edit Chief…, Set Chief Model…, Set Chief Effort… and Make Agent a Chief… (ChiefRegistryPaletteTests) land with their
+        // Rust rows; the pinned app FFI gains them on re-pin.
+        "home.editChief", "home.setChiefModel", "home.setChiefEffort", "home.adoptChief",
+        // #46896 (the Priority view's Archived fold) adds this row to the Rust catalog
+        // (cmux-action-catalog sidebar_priority.rs) and binds it in the same pull request: until the
+        // re-pin carries it, Restore on an archived row does nothing.
+        "sidebar.priority.restore",
+        // Set My Picture…, Make This Agent a Chief and Show Last Line in Sidebar (step B) bind before
+        // the re-pin carries their step A rows (#50757): until then they do nothing.
+        "home.setMyAvatar", "agentPane.adoptAsChief", "terminal.pinTail",
+        // Create Team… in the palette (the first-time user walkthrough, 2026-12-01) binds with its Rust row
+        // (catalog/account.rs) in the same pull request; the re-pin carries it.
+        "accounts.createTeam",
+        // Connected Devices… (the dimensions chip and the tab's right-click, mac-terminal-size-chip) binds with its
+        // Rust row (catalog/terminal.rs, step A); the re-pin carries it.
+        "terminal.connectedDevices",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {
@@ -61,6 +78,18 @@ struct BoundActionCatalogTests {
         #expect(registry.perform("home.showSetup", invocation: .init(origin: .user)))
         #expect(services.onboarding.setup.shows)
         #expect(routes == ["home", "chief"])
+    }
+
+    /// The palette's Make cmux Yours opens the tool window on its Make cmux Yours step at any time.
+    @Test func makeCmuxYoursOpensTheWalkAgain() {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let registry = services.registry
+        registry.seed([ActionDescriptor(id: "home.makeItYours", title: "Make cmux Yours", category: .window)])
+        OnboardingHandlers.bind(into: registry, context: AppActionContext(services: services))
+        #expect(registry.perform("home.makeItYours", invocation: .init(origin: .user)))
+        #expect(services.onboarding.controller?.model.step == .makeItYours)
+        services.onboarding.controller?.closeWithCloseButton()
     }
 
     /// The Team section's actions (#40159) are bound once the pin carries their rows

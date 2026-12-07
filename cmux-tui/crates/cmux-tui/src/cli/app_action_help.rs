@@ -89,6 +89,85 @@ pub(super) fn section(scope: &str) -> Option<String> {
     Some(text)
 }
 
+/// `cmux <scope> <verb> --help` for an app-offered verb (`cmux remote disconnect --help`): its
+/// usage from the catalog's arguments, its title, and where every argument is described, in
+/// cloud_help.rs's per-verb shape. Before, such a verb printed its whole scope's help. `None`
+/// for a verb the catalog does not offer, and for `cloud` (cloud_help.rs has its own).
+pub(crate) fn verb_help(scope: &str, verb: &str) -> Option<String> {
+    if OWN_HELP.contains(&scope) {
+        return None;
+    }
+    let name = format!("{scope} {verb}");
+    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).ok()?;
+    let action = doc.get("actions")?.as_array()?.iter().find(|action| {
+        action.get("cli").and_then(Value::as_str) == Some("offered")
+            && action.get("cli_name").and_then(Value::as_str) == Some(name.as_str())
+    })?;
+    let usage = usage_line(&format!("cmux {name}"), action);
+    let title = action.get("title").and_then(Value::as_str).unwrap_or_default();
+    let title = title.trim_end_matches(['…', '.']);
+    let about = if title.is_empty() { String::new() } else { format!("{title}.\n\n") };
+    Some(format!(
+        "usage: {usage}\n\n{about}The cmux app runs this. Every argument: `cmux action describe \"{name}\" --json` (with the app running)\n"
+    ))
+}
+
+/// `head` and the action's arguments from the catalog, required ones bare and optional ones in
+/// brackets: `cmux apps install --app <value> [--deploy <value>]`.
+fn usage_line(head: &str, action: &Value) -> String {
+    let mut usage = head.to_owned();
+    for arg in action.get("args").and_then(Value::as_array).into_iter().flatten() {
+        let Some(arg_name) = arg.get("name").and_then(Value::as_str) else { continue };
+        let value = match arg.get("kind").and_then(Value::as_str).unwrap_or("string") {
+            "bool" => None,
+            "enum" => Some(
+                arg.get("values")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            ),
+            "target" => Some(format!(
+                "<{}>",
+                arg.get("target_kind").and_then(Value::as_str).unwrap_or("target")
+            )),
+            _ => Some("<value>".to_owned()),
+        };
+        let flag = match value {
+            Some(value) => format!("--{arg_name} {value}"),
+            None => format!("--{arg_name}"),
+        };
+        if arg.get("required").and_then(Value::as_bool) == Some(true) {
+            usage.push_str(&format!(" {flag}"));
+        } else {
+            usage.push_str(&format!(" [{flag}]"));
+        }
+    }
+    usage
+}
+
+/// The usage of the catalog action `action` (its id or CLI name), for a refusal: `usage: cmux
+/// apps install --app <value> [--deploy <value>]` for an offered verb, `usage: cmux action run
+/// <id> ...` for the others, and where its arguments are listed when the catalog lacks it.
+pub(super) fn usage_hint(action: &str) -> String {
+    let doc: Value = serde_json::from_str(&ACTION_SURFACES.inflate()).unwrap_or(Value::Null);
+    let found = doc.get("actions").and_then(Value::as_array).into_iter().flatten().find(|row| {
+        row.get("id").and_then(Value::as_str) == Some(action)
+            || row.get("cli_name").and_then(Value::as_str) == Some(action)
+    });
+    let Some(row) = found else {
+        return format!("`cmux action describe \"{action}\" --json` lists its arguments");
+    };
+    let offered = row.get("cli").and_then(Value::as_str) == Some("offered");
+    let head = match (offered, row.get("cli_name").and_then(Value::as_str)) {
+        (true, Some(name)) => format!("cmux {name}"),
+        _ => format!("cmux action run {}", row.get("id").and_then(Value::as_str).unwrap_or(action)),
+    };
+    format!("usage: {}", usage_line(&head, row))
+}
+
 /// `text` with the APP ACTIONS section of `scope` after it, when it has one.
 pub(crate) fn append(scope: &str, text: &str) -> Option<String> {
     let section = section(scope)?;

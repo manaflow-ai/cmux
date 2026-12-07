@@ -315,9 +315,40 @@ pub fn dir(root: &Path) -> PathBuf {
 }
 
 fn local_month(ts: u64) -> String {
+    month_in(ts, &chrono::Local)
+}
+
+/// `YYYY-MM` of `ts` in `tz`, at most `9999-12`. Past year 9999 chrono writes
+/// `+10000-01`, which sorts before every real month: east of UTC the far
+/// bound [`read`] clamps to (9999-12-31 23:59 UTC) is already year 10000
+/// there, and every month file was skipped.
+fn month_in<Tz: chrono::TimeZone>(ts: u64, tz: &Tz) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    use chrono::Datelike;
     chrono::DateTime::from_timestamp_millis(i64::try_from(ts).unwrap_or(i64::MAX))
-        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m").to_string())
+        .map(|t| t.with_timezone(tz))
+        .filter(|t| t.year() <= 9999)
+        .map(|t| t.format("%Y-%m").to_string())
         .unwrap_or_else(|| "9999-12".to_owned())
+}
+
+#[cfg(test)]
+mod month_tests {
+    use super::month_in;
+
+    #[test]
+    fn the_far_bound_is_year_9999_in_every_zone() {
+        const FAR: u64 = 253_402_300_799_000; // 9999-12-31T23:59:59Z
+        for hours in [-12, 0, 1, 14] {
+            let tz = chrono::FixedOffset::east_opt(hours * 3600).unwrap();
+            assert_eq!(month_in(FAR, &tz), "9999-12", "UTC{hours:+}");
+            assert_eq!(month_in(u64::MAX, &tz), "9999-12", "UTC{hours:+}");
+        }
+        let berlin = chrono::FixedOffset::east_opt(3600).unwrap();
+        assert_eq!(month_in(1_792_281_600_000, &berlin), "2026-10");
+    }
 }
 
 fn now_ms() -> u64 {

@@ -11,7 +11,7 @@ extension WindowController {
         // Each frame of the sidebar's width animation collapses or restores the
         // toolbar band; strips under it follow in the same layout pass.
         root.onToolbarBandPresenceChange = { [weak self] in
-            for pane in self?.content?.panes.values.map({ $0 }) ?? [] { pane.view.stripView.updateWindowControlsAvoidance() }
+            for pane in self?.content?.panes.values.map({ $0 }) ?? [] { pane.view.stripView.updateWindowControlsAvoidance(); PaneTabRowFieldRow.relay(from: pane.view.stripView) } // a field in the tab row starts after the band
             WindowControlsAvoiders.refresh(in: self?.window)
         }
         // The Home page rides the sidebar's slide inside the main pane card with no layout of its
@@ -32,7 +32,7 @@ extension WindowController {
             self?.root.liveModeBadge = LiveModeBadgeView()
             self?.relayoutTopRowStrips()
         }
-        sidebar.container.sidebarView.onHealthDetails = { [weak self] in self?.services.healthFeeds.popover.open(over: self?.window) } // Restoring card's Details
+        sidebar.container.sidebarView.experimentsMark = services.customizeExperiments.makeMark { [weak services = services] in try? services?.settingsWindow.show(section: nil, focus: true, route: CustomizeExperiments.libraryRoute) } // PR pages on: native, so a broken page can't hide the way out
         root.sidebarFloat.isAllowed = { [weak self] in self.map { $0.state.page != .home && !$0.root.presentsPage } ?? false }
         let model = sidebar.model
         sidebarObservation = Task { [weak self] in

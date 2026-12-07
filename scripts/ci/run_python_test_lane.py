@@ -104,6 +104,12 @@ def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float) -> R
             try:
                 returncode = process.wait(timeout=timeout)
                 note = ""
+                # Whatever the test left running in its group (a fixture's child that never ended) goes with it:
+                # nothing a test started outlives it (cosmic-gray, 2026-11-10: a fake git spun for hours).
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -143,6 +149,11 @@ def recorded_seconds() -> dict[str, float]:
         return {}
 
 
+def concurrent_submit_order(paths: list[str], seconds: dict[str, float]) -> list[int]:
+    """Indices into `paths` ordered longest recorded runtime first, ties kept in registry order."""
+    return sorted(range(len(paths)), key=lambda i: (-seconds.get(paths[i], UNKNOWN_SECONDS), i))
+
+
 def report(result: Result) -> None:
     status = "ok" if result.returncode == 0 else f"FAILED (exit {result.returncode})"
     sys.stdout.write(f"==> {result.path} {status} in {result.seconds:.1f}s\n")
@@ -153,6 +164,13 @@ def report(result: Result) -> None:
 
 
 def main(argv: list[str]) -> int:
+    if "--list" not in argv:
+        # A fleet host that runs no tests (a person's own Mac) refuses and names the fleet command
+        # (tests/fleet_test_host.py; cosmic-gray, 2026-11-10).
+        sys.path.insert(0, str(ROOT / "tests"))
+        import fleet_test_host
+
+        fleet_test_host.refuse_here()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lane", action="append", required=True, help="lane to run; repeat to run several together")
     parser.add_argument("--jobs", type=int, default=1, help="tests to run at once (serial entries always run alone)")
@@ -223,12 +241,18 @@ def main(argv: list[str]) -> int:
             report(result)
             results.append(result)
 
+        seconds = recorded_seconds()
+        order = concurrent_submit_order([path for path, _, _ in concurrent], seconds)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = [pool.submit(run_one, path, env, slot(), args.timeout) for path, env, _ in concurrent]
+            submitted = {}
+            for i in order:
+                path, env, _ = concurrent[i]
+                submitted[i] = pool.submit(run_one, path, env, slot(), args.timeout)
             # Print in registry order so logs stay comparable between runs;
-            # a slow early test only delays printing, not the others' work.
-            for future in futures:
-                result = future.result()
+            # submitting longest recorded tests first prevents a late straggler
+            # from holding one thread open after the rest of the pool finishes.
+            for i in range(len(concurrent)):
+                result = submitted[i].result()
                 report(result)
                 results.append(result)
     finally:

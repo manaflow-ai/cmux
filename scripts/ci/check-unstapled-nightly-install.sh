@@ -25,7 +25,7 @@ xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$dmg"
 
 step "DMG ticket" xcrun stapler validate "$dmg"
 step "DMG Gatekeeper (open)" spctl -a -vv -t open --context context:primary-signature "$dmg"
-hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mnt" >/dev/null || { echo "FAIL attach"; exit 1; }
+hdiutil attach "$dmg" -nobrowse -readonly -noautofsck -mountpoint "$mnt" >/dev/null || { echo "FAIL attach"; exit 1; }
 app_in="$(find "$mnt" -maxdepth 1 -name '*.app' -type d -print -quit)"
 [ -n "$app_in" ] || { echo "FAIL no app in the DMG"; exit 1; }
 echo "== app's own ticket (expected absent with one notary round):"
@@ -37,7 +37,7 @@ hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
 xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$app"
 step "codesign" codesign --verify --deep --strict "$app"
 out="$(spctl -a -vv --type execute "$app" 2>&1)"; rc=$?; echo "$out"
-if [ "$rc" = 0 ] && grep -Fq 'source=Notarized Developer ID' <<<"$out"; then echo "PASS app Gatekeeper (notarized, online)"; pass=$((pass+1)); else echo "FAIL app Gatekeeper"; fail=$((fail+1)); fi
+if [ "$rc" = 0 ] && grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$out"); then echo "PASS app Gatekeeper (notarized, online)"; pass=$((pass+1)); else echo "FAIL app Gatekeeper"; fail=$((fail+1)); fi
 step "syspolicy_check distribution" syspolicy_check distribution "$app"
 
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"

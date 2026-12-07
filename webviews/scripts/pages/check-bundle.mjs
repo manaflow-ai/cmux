@@ -33,11 +33,10 @@ const expectedPages = new Set([
   "chief-views",
   "cloud",
   "cloud-progress",
-  "coderouter",
-  "cookie-import",
   "debug-settings",
   "feed",
   "files",
+  "forum",
   "github",
   "glass-parity",
   "group-editor",
@@ -45,8 +44,6 @@ const expectedPages = new Set([
   "home-channels",
   "icon-picker",
   "keybindings",
-  "machines",
-  "mobile-pairing",
   "onboarding",
   "passwords",
   "server-cards",
@@ -70,12 +67,6 @@ const hostStates = {
   "site-settings": siteSettings,
   "site-data": siteData,
   certificate: certificateChain,
-  "cookie-import": {
-    title: "Import Cookies",
-    importTitle: "Import…",
-    notNowTitle: "Not Now",
-    neverTitle: "Don't Show Again",
-  },
 };
 try {
   for (const name of pages) {

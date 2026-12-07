@@ -6,7 +6,7 @@ import CmuxNextDaemonService
 extension CloudHandlers {
     static func bindDomainActions(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud, rules = CloudHandlerRules()
-        bind("cloudDomainList", registry, reason: reason) { invocation in
+        bind("cloudDomainList", registry, context, reason: reason) { invocation in
             answer("list Cloud domains", invocation, context) {
                 let domains = try await (cloud.previewAPI ?? cloud.api).listDomains()
                 let items: [[String: Any]] = domains.map { domain in
@@ -16,7 +16,7 @@ extension CloudHandlers {
                 return cloudAnswer(CloudStrings.domainsTitle, rules.answer(["kind": "domains", "items": items.map(\.compacted)]))
             }
         }
-        bind("cloudPublicationList", registry, reason: reason) { invocation in
+        bind("cloudPublicationList", registry, context, reason: reason) { invocation in
             answer("list Cloud publications", invocation, context) {
                 let publications = try await (cloud.previewAPI ?? cloud.api).listPublications()
                 let items: [[String: Any]] = publications.map { publication in
@@ -33,7 +33,7 @@ extension CloudHandlers {
     /// it in the copyable sheet, a CLI or agent run gets it as `key`; the server keeps its hash.
     static func bindAPIActions(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud, rules = CloudHandlerRules()
-        bind("cloudProvisionAPI", registry, reason: reason) { invocation in
+        bind("cloudProvisionAPI", registry, context, reason: reason) { invocation in
             let session = try machine(invocation, context)
             let asked = try rules.arg("provisionAPI", invocation) as? [String: Any] ?? [:]
             let port = asked["port"] as? Int ?? 0, name = asked["name"] as? String
@@ -43,7 +43,7 @@ extension CloudHandlers {
                                    fields: machineFields(session.machineID, api.actionFields.mapValues(ActionResultValue.string)))
             }
         }
-        bind("cloudAPIKeyList", registry, reason: reason) { invocation in
+        bind("cloudAPIKeyList", registry, context, reason: reason) { invocation in
             let publication = try rules.id(invocation, missing: "publicationRequired")
             answer("list Cloud API keys", invocation, context) {
                 let keys = try await (cloud.previewAPI ?? cloud.api).listPublicationAPIKeys(publication)
@@ -51,7 +51,7 @@ extension CloudHandlers {
                 return cloudAnswer(CloudStrings.apiKeysTitle, rules.answer(["kind": "apiKeys", "items": items]))
             }
         }
-        bind("cloudAPIKeyRevoke", registry, reason: reason) { invocation in
+        bind("cloudAPIKeyRevoke", registry, context, reason: reason) { invocation in
             let publication = try rules.id(invocation, missing: "publicationRequired")
             let keyID = try rules.text("key", invocation)
             answer("revoke Cloud API key", invocation, context) {

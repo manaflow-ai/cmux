@@ -3,13 +3,17 @@
 //! cannot bind; the host proxy never forwards this verb from a teammate.
 //! A link share's guest binds the same way (`link_guest`, agent_session_shares.rs).
 use super::*;
+use crate::server::native_owner::MuxNativeOwnerExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[path = "agent_session_shares.rs"]
 pub(super) mod shares;
 
 // The verbs of a teammate, a talking guest and a viewer: one source with acpmux's Cloud carrier
 // rules (`cmux_agent_pane_policy::share_roles`).
-use cmux_agent_pane_policy::share_roles::{GUEST_VERBS, TEAMMATE_VERBS, VIEWER_VERBS};
+use cmux_agent_pane_policy::share_roles::{
+    DRIVER_VERBS, GUEST_VERBS, TEAMMATE_VERBS, VIEWER_VERBS,
+};
 
 /// A Cloud team member on a teammate's team machine (`member.rs`): the chat's own verbs, its
 /// steer, typing and view. Never start, trust, media, children, permission, a queue decision,
@@ -62,11 +66,21 @@ pub(super) fn scope(
         // `agent_session.owner_only` (`run_on_worker`), not a bare not-trusted.
         let verbs: &[&str] = match (guest, shares::view_only(author)) {
             (true, true) => &VIEWER_VERBS,
+            (true, false) if author.get("role").and_then(Value::as_str) == Some("drive") => {
+                &DRIVER_VERBS
+            }
             (true, false) => &GUEST_VERBS,
             (false, _) if is_member(author) => &MEMBER_VERBS,
             (false, _) => &TEAMMATE_VERBS,
         };
-        if !verbs.contains(&cmd.as_str()) {
+        // A tailnet teammate's view and typing (`labs.chatMultiplayer`, design chat-multiplayer
+        // phase 1b): only for a connection whose bind asked for presence (the host proxy does,
+        // with the switch on, and checks the role and the switch again on each frame).
+        let presence = !guest
+            && !is_member(author)
+            && matches!(cmd.as_str(), "agent-session-typing" | "agent-session-view")
+            && mux.control_clients().agent_sessions.proxy_presence(client);
+        if !verbs.contains(&cmd.as_str()) && !presence {
             let refusal = if guest { Refusal::ScopeNotGranted } else { Refusal::NotTrusted };
             return Some(refuse(writer, object.remove("id"), refusal));
         }
@@ -82,7 +96,7 @@ pub(super) fn scope(
 }
 
 pub(super) fn author(mux: &Mux, client: u64) -> Option<Value> {
-    let authors = &mux.control_clients.agent_sessions.proxy_authors;
+    let authors = &mux.control_clients().agent_sessions.proxy_authors;
     if authors.publishing() {
         // The published binds (R-DAEMON-STATE stage S1): every line asks, and none waits for a bind or a disconnect.
         return authors.load().unwrap_or_else(|e| e.into_inner()).get(&client).cloned();
@@ -97,7 +111,7 @@ pub(super) fn bind(
     writer: &MessageWriter,
 ) -> bool {
     let id = object.remove("id");
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
     // The bind carries no host markers: those are only ever the proxy's stamps on later frames.
@@ -106,9 +120,12 @@ pub(super) fn bind(
     }
     // Only as the connection's first line: a link that already subscribed or asked for anything
     // else keeps no daemon state into the teammate's session.
-    if mux.control_clients.agent_sessions.past_first_line(client) {
+    if mux.control_clients().agent_sessions.past_first_line(client) {
         return refuse(writer, id, Refusal::NotTrusted);
     }
+    // The host proxy's `labs.chatMultiplayer` ask (a tailnet teammate only): this connection
+    // then takes and hears presence.
+    let presence = object.remove("presence") == Some(Value::Bool(true));
     let author = match (object.remove("author"), object.remove("link_guest")) {
         (Some(author), None) => {
             let login = author["login"].as_str().unwrap_or_default();
@@ -126,9 +143,14 @@ pub(super) fn bind(
         },
         _ => return refuse(writer, id, Refusal::BadRequest),
     };
-    let mut authors =
-        mux.control_clients.agent_sessions.proxy_authors.lock().unwrap_or_else(|e| e.into_inner());
-    if authors.contains_key(&client) || mux.control_clients.agent_sessions.lock().count(client) != 0
+    let mut authors = mux
+        .control_clients()
+        .agent_sessions
+        .proxy_authors
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if authors.contains_key(&client)
+        || mux.control_clients().agent_sessions.lock().count(client) != 0
     {
         return refuse(writer, id, Refusal::NotTrusted);
     }
@@ -136,8 +158,9 @@ pub(super) fn bind(
     drop(authors);
     // A share or guest that ended while this bind ran: its sweep may have missed this connection,
     // which was not bound yet. Checked after the insert, so any end later sees it bound.
-    if is_guest(&author) && !mux.control_clients.agent_sessions.link_shares().guest_live(&author) {
-        mux.control_clients
+    if is_guest(&author) && !mux.control_clients().agent_sessions.link_shares().guest_live(&author)
+    {
+        mux.control_clients()
             .agent_sessions
             .proxy_authors
             .lock()
@@ -145,13 +168,18 @@ pub(super) fn bind(
             .remove(&client);
         return refuse(writer, id, Refusal::ShareEnded);
     }
+    let mut capabilities = vec!["agent-session-attach-v1", "agent-session-observe-v1"];
+    if presence && !is_guest(&author) {
+        mux.control_clients().agent_sessions.set_proxy_presence(client);
+        capabilities.push(AGENT_SESSION_PRESENCE_CAPABILITY);
+    }
     // No host paths, session inventory or machine metadata in the handshake.
     ok(
         writer,
         id,
         json!({"app": "cmux-tui", "protocol": super::super::PROTOCOL_VERSION,
         "version": crate::release::distribution_version(), "generation": mux.registry_identity().1,
-        "capabilities": ["agent-session-attach-v1", "agent-session-observe-v1"]}),
+        "capabilities": capabilities}),
     )
 }
 
@@ -214,7 +242,7 @@ pub(super) fn session_of(
 ) -> bool {
     let id = object.remove("id");
     if bound
-        || (!mux.control_clients.is_unix(client) || mux.is_remote_client(client))
+        || (!mux.control_clients().is_unix(client) || mux.is_remote_client(client))
             && !mux.cloud_mobile_client(client)
             && !mux.is_native_agent_owner(client)
     {

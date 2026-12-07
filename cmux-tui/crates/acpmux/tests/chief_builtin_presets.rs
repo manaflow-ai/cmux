@@ -111,6 +111,8 @@ impl Daemon {
                 "harnesses": {
                     "fclaude": {"argv": ["python3", FAKE], "family": "claude"},
                     "fcodex": {"argv": ["python3", FAKE], "family": "codex"},
+                    "fgemini": {"argv": ["python3", FAKE], "family": "gemini"},
+                    "fopencode": {"argv": ["python3", FAKE], "family": "opencode"},
                     "fhermes": {"argv": ["python3", FAKE], "family": "hermes"},
                 },
                 "defaultHarness": "fclaude",
@@ -406,10 +408,12 @@ async fn a_built_in_preset_of_an_unknown_chief_is_refused() {
     for (name, harness) in [
         ("optchat-chief-0badc0de", "fclaude"),
         ("optchat-chief-codex-0badc0de", "fcodex"),
+        ("optchat-chief-other-0badc0de", "fgemini"),
         ("optchat-compact-0badc0de-slot-1", "fclaude"),
         ("optchat-compact-0badc0de-slot-2", "fcodex"),
         ("optchat-sub-0badc0de", "fclaude"),
         ("optchat-sub-0badc0de-codex", "fcodex"),
+        ("optchat-sub-0badc0de-other", "fgemini"),
     ] {
         let r =
             chief.call("_acpmux/presets", json!({"name": name, "set": {"harness": harness}})).await;
@@ -522,7 +526,18 @@ async fn a_chief_turn_gets_cmux_and_folded_acpmux_tools() {
                 .unwrap();
             let names: Vec<_> = allowed["value"].as_str().unwrap().split(',').collect();
             assert_eq!(names, acpmux::agent_tools::CHIEF_TURN_TOOLS.split(',').collect::<Vec<_>>());
-            for tool in ["send", "send_status", "ls", "last", "info", "inbox_read", "inbox_reply"] {
+            for tool in [
+                "send",
+                "send_status",
+                "ls",
+                "last",
+                "info",
+                "inbox_read",
+                "inbox_reply",
+                "watch_add",
+                "watch_ls",
+                "watch_rm",
+            ] {
                 assert!(names.contains(&format!("acpmux_{tool}").as_str()), "{names:?}");
             }
             assert!(!names.iter().any(|name| name.starts_with("acpmux_bg_")));
@@ -576,5 +591,82 @@ async fn a_brain_turn_runs_from_the_chiefs_own_brain_home() {
     assert_eq!(
         stored_env(&mut chief, &sub).await["HERMES_HOME"],
         mux.join("optchat/brains/hermes").display().to_string()
+    );
+}
+
+/// Non-Claude, non-Codex harnesses (Gemini, OpenCode, Antigravity, Pi, ...)
+/// get `optchat-chief-other-<id>` for turns and `optchat-sub-<id>-other` for
+/// subagents: their Chief's `MUX_HOME` and scoped Chief tools, with no
+/// Claude-only, Codex-only, or open-source-brain env vars, and no blanked
+/// provider API keys.
+#[tokio::test]
+async fn non_claude_non_codex_built_in_presets_work_for_turns_and_subagents() {
+    let d = Daemon::start("other");
+    let mux = d.dir.join("mux");
+    let id = home_id(&mux);
+    let mut chief = Rpc::connect(&d.socket).await;
+
+    let turn = format!("optchat-chief-other-{id}");
+    let r =
+        chief.call("_acpmux/presets", json!({"name": turn, "set": {"harness": "fgemini"}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let env = stored_env(&mut chief, &turn).await;
+    assert_eq!(env["MUX_HOME"], mux.display().to_string(), "{env}");
+    assert_eq!(env["ACPMUX_AGENT_TOOL_SERVERS"], "cmux,acpmux", "{env}");
+    assert_eq!(env["CMUX_MCP_TOOLS"], acpmux::agent_tools::CHIEF_TURN_TOOLS, "{env}");
+    for absent in [
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+        "CLAUDE_CODE_AUTO_MODE_SERVER",
+        "DISABLE_AUTOUPDATER",
+        "SUBROUTER_SESSION_KEY",
+        "SUBROUTER_SESSION_HEADER",
+        "CODEX_HOME",
+        "CODEX_PROMPT_CACHE_KEY",
+        "HERMES_HOME",
+        "GEMINI_API_KEY",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+    ] {
+        assert!(env.get(absent).is_none(), "{absent} must not be set on {turn}: {env}");
+    }
+
+    // Both Gemini and another non-Claude harness (OpenCode) can start turns on the preset.
+    for harness in ["fgemini", "fopencode"] {
+        let r = chief
+            .call(
+                "session/new",
+                json!({
+                    "cwd": std::env::temp_dir(),
+                    "mcpServers": [],
+                    "_meta": {"acpmux": {"harness": harness, "preset": turn}},
+                }),
+            )
+            .await;
+        assert!(r.get("error").is_none(), "{harness}: {r}");
+        let session = r["result"]["sessionId"].as_str().unwrap().to_owned();
+        assert_eq!(
+            chief.prompt_text(&session, "env: MUX_HOME").await,
+            format!("MUX_HOME={}", mux.display()),
+            "{harness}"
+        );
+    }
+
+    // Subagent preset for other families carries pinned cmux env and OPTCHAT_SUBAGENT,
+    // without Claude-only or Codex-only env.
+    let sub = format!("optchat-sub-{id}-other");
+    let r =
+        chief.call("_acpmux/presets", json!({"name": sub, "set": {"harness": "fgemini"}})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let env = stored_env(&mut chief, &sub).await;
+    assert_eq!(env["MUX_HOME"], mux.display().to_string(), "{env}");
+    assert_eq!(env["OPTCHAT_SUBAGENT"], "1", "{env}");
+    assert_eq!(env["CMUX_TUI_SOCKET"], "/tmp/brain-daemon.sock", "{env}");
+    assert!(env.get("CLAUDE_CODE_AUTO_MODE_SERVER").is_none(), "{env}");
+    assert!(env.get("SUBROUTER_SESSION_KEY").is_none(), "{env}");
+    assert!(env.get("CODEX_PROMPT_CACHE_KEY").is_none(), "{env}");
+    assert!(
+        acpmux::config::chief_builtins::parse(&sub).is_some_and(|b| b.is_subagent()),
+        "{sub} must be recognized as a subagent preset"
     );
 }

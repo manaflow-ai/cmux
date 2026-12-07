@@ -56,9 +56,15 @@ final class DisclosureChevronView: NSView {
         let changed = open != isOpen
         isOpen = open
         let target = angle(open: open)
-        guard changed, animated else {
+        guard animated else {
             glyph.removeAnimation(forKey: Self.rotation)
             Motion.sidebar.transaction(nil) { setTurn(target) }
+            return
+        }
+        guard changed else {
+            if glyph.animation(forKey: Self.rotation) == nil {
+                Motion.sidebar.transaction(nil) { setTurn(target) }
+            }
             return
         }
         Motion.sidebar.set(glyph, Self.rotation, to: target, spring: open ? .appear : .disappear)
@@ -77,7 +83,7 @@ final class DisclosureChevronView: NSView {
                 || window?.backingScaleFactor != shownScale else { return }
         self.image = image
         if let image { glyphSide = max(image.size.width, image.size.height) }
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let scale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         Motion.sidebar.transaction(nil) {
             shownScale = window?.backingScaleFactor
             shape.contents = image?.layerContents(forContentsScale: scale)

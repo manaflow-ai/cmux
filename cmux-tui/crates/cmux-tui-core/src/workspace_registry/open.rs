@@ -64,11 +64,34 @@ impl WorkspaceRegistry {
     /// no registry exists there, so no owner of that state dir is running.
     pub fn stored_registry_id(root: &Path, session_name: &str) -> anyhow::Result<Option<String>> {
         let root = platform::normalize_filesystem_path(root.to_path_buf());
-        let db_path = platform::normalize_filesystem_path(
-            persistent_session_state_dir(&root, session_name).join(WORKSPACE_REGISTRY_FILE),
-        );
-        if !db_path.is_file() {
-            return Ok(None);
+        let session_dir = persistent_session_state_dir(&root, session_name);
+        Self::stored_registry_id_at_session_dir(&session_dir)
+    }
+
+    /// Reads the registry beside the launch snapshot an owner advertises.
+    /// An invalid snapshot path or inaccessible registry returns an error.
+    pub fn stored_registry_id_for_launch_snapshot(
+        snapshot: &Path,
+    ) -> anyhow::Result<Option<String>> {
+        match snapshot.parent() {
+            Some(directory)
+                if snapshot.is_absolute()
+                    && snapshot.ends_with(crate::server_protocol::LAUNCH_SNAPSHOT_FILE) =>
+            {
+                Self::stored_registry_id_at_session_dir(directory)
+            }
+            _ => anyhow::bail!("invalid launch snapshot path"),
+        }
+    }
+
+    fn stored_registry_id_at_session_dir(session_dir: &Path) -> anyhow::Result<Option<String>> {
+        let db_path =
+            platform::normalize_filesystem_path(session_dir.join(WORKSPACE_REGISTRY_FILE));
+        match fs::metadata(&db_path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
         }
         let connection = open_registry_database_read_only(&db_path)?;
         connection.busy_timeout(std::time::Duration::from_millis(500))?;
@@ -116,6 +139,7 @@ impl WorkspaceRegistry {
     /// cleanup failed before any full start on it; the previous registry is
     /// put back under this open's locks before the open.
     fn open_inner(root: &Path, session_name: &str, roll_back_first: bool) -> anyhow::Result<Self> {
+        crate::restore_progress::enter(crate::restore_progress::RestorePhase::RegistryOpen);
         let mut timings = crate::startup_timings::StartupTimings::start();
         let root = platform::normalize_filesystem_path(root.to_path_buf());
         // Keep short roots in their existing spelling while giving all
@@ -310,6 +334,7 @@ impl WorkspaceRegistry {
         database_path: Option<PathBuf>,
         mut timings: crate::startup_timings::StartupTimings,
     ) -> anyhow::Result<Self> {
+        crate::restore_progress::enter(crate::restore_progress::RestorePhase::Schema);
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         // Before the first write, so every commit of this connection uses it.
         connection.execute_batch(REGISTRY_FULLFSYNC_PRAGMA)?;
@@ -589,6 +614,7 @@ impl WorkspaceRegistry {
             tx.commit()?;
         }
         timings.lap("registry.schema");
+        crate::restore_progress::enter(crate::restore_progress::RestorePhase::Migrations);
         {
             let tx = connection.unchecked_transaction()?;
             resource_store::migrate_tab_name_authority(&tx)?;
@@ -667,6 +693,7 @@ impl WorkspaceRegistry {
             // After the repair: it can tombstone terminals too.
             resource_store::prune_agent_records_of_closed_terminals_at_open(&tx)?;
             public_projection_store::prune_stale_notification_reads_at_open(&tx)?;
+            public_projection_store::prune_stale_notification_acks_at_open(&tx)?;
             terminal_keep_store::classify_legacy_terminals(&tx)?;
             // Additive: also on a registry a build before the table wrote.
             terminal_unplaced_store::create_terminal_unplaced_schema(&tx)?;
@@ -701,6 +728,7 @@ impl WorkspaceRegistry {
             eprintln!("cmux-tui: sidebar document migration skipped ({error:#})");
         }
         timings.lap("registry.migrations");
+        crate::restore_progress::enter(crate::restore_progress::RestorePhase::Integrity);
         check_registry_integrity(&connection)?;
         timings.lap("registry.integrity_check");
         {

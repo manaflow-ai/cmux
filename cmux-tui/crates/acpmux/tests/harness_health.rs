@@ -164,6 +164,13 @@ fn hub_for(root: &Path, user: &Path, home: &Path) -> Arc<Hub> {
     hub
 }
 
+/// The path this machine's Antigravity release manifest is read from under the loopback server.
+fn antigravity_manifest() -> &'static str {
+    let platform =
+        acpmux::harness_health::latest::antigravity_platform().expect("a published platform");
+    Box::leak(format!("/antigravity/manifests/{platform}.json").into_boxed_str())
+}
+
 fn row<'a>(reply: &'a Value, id: &str) -> &'a Value {
     reply["harnesses"]
         .as_array()
@@ -320,6 +327,12 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             claude.display()
         ),
     );
+    // Google's Antigravity installer: one plain file, `~/.local/bin/agy`, with its own
+    // `agy update`, whose newest version is the installer's release manifest (#74405).
+    let agy = home.join(".local/bin/agy");
+    std::fs::write(&agy, "#!/bin/sh\necho '1.5.20'\n").unwrap();
+    std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+    profile(&user, "antigravity", &format!("command = \"{}\"\nargs = [\"acp\"]\n", agy.display()));
     // A standalone binary whose check fails.
     let grok = root.join("tools/grok");
     program(&root.join("tools/grok-1.2.3"), &grok, "grok 1.2.3");
@@ -337,6 +350,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         ("/npm/pi-acp/latest", json!({"version": "1.0.0"})),
         ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
         ("/brew/formula/gemini-cli.json", json!({"versions": {"stable": "0.10.1"}})),
+        (antigravity_manifest(), json!({"version": "1.5.24", "url": "https://x.test/agy.tar.gz"})),
     ]);
 
     let sources = ProfileSources { user_dir: Some(user.clone()), ..ProfileSources::none() };
@@ -357,6 +371,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         sources: Some(Sources {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
         }),
         cache: Some(cache.clone()),
         home: home.clone(),
@@ -461,6 +476,20 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         "{r}"
     );
 
+    let r = row(&reply, "antigravity");
+    assert_eq!(
+        (r["channel"].as_str(), r["package"].as_str()),
+        (Some("native"), Some("antigravity-cli")),
+        "{r}"
+    );
+    assert_eq!(
+        (r["version"].as_str(), r["latest"].as_str(), r["outdated"].as_bool()),
+        (Some("1.5.20"), Some("1.5.24"), Some(true)),
+        "{r}"
+    );
+    assert_eq!(r["update"]["argv"], json!([agy.to_string_lossy(), "update"]), "{r}");
+    assert_eq!(r["update"]["elevated"], false, "{r}");
+
     let r = row(&reply, "grok");
     assert_eq!(
         (r["channel"].as_str(), r["version"].as_str(), r["auth"].as_str()),
@@ -475,7 +504,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
 
     // One request per source, none for the standalone binary.
     let first = asked.lock().unwrap().clone();
-    assert_eq!(first.len(), 5, "{first:?}");
+    assert_eq!(first.len(), 6, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
     assert!(
         std::fs::read_to_string(&cache).unwrap().contains("@zed-industries/codex-acp"),
@@ -493,7 +522,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         (Some("0.4.0"), Some(false)),
         "{r}"
     );
-    assert_eq!(asked.lock().unwrap().len(), 5, "asked again: {:?}", asked.lock().unwrap());
+    assert_eq!(asked.lock().unwrap().len(), 6, "asked again: {:?}", asked.lock().unwrap());
 
     // A plain browser page (Web) reads the rows as last checked, the same rows
     // the app just read, and runs nothing: no refresh, latest check or
@@ -510,7 +539,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     ] {
         web.call(method::MUX_HARNESS_HEALTH, params.clone()).await.expect_err("web ran a check");
     }
-    assert_eq!(asked.lock().unwrap().len(), 5, "web asked a source: {:?}", asked.lock().unwrap());
+    assert_eq!(asked.lock().unwrap().len(), 6, "web asked a source: {:?}", asked.lock().unwrap());
     let mut peer = Client::open(&hub, Origin::Peer);
     let auth = peer.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("peer cached auth");
     assert_eq!(row(&auth, "codex")["auth"], row(&read, "codex")["auth"]);
@@ -642,10 +671,11 @@ async fn wait_row(app: &mut Client, id: &str, done: impl Fn(&Value) -> bool) -> 
     panic!("{id} never got there");
 }
 
-/// Auto-update (off by default, per harness): turning it on, or a check that finds an opted-in
-/// harness outdated, runs its own updater (never one that needs sudo), then checks again. A failed
-/// update is not retried for the same version until auto-update is turned on again. The choice is
-/// kept in acpmux's home; a remote WebSocket connection cannot change it.
+/// Auto-update (on by default, per harness; Leo: "auto update for ppl"): turning it on, or a check
+/// that finds a harness with it on outdated, runs its own updater (never one that needs sudo),
+/// then checks again. A failed update is not retried for the same version until auto-update is
+/// turned on again. The choice is kept in acpmux's home; a remote WebSocket connection cannot
+/// change it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again() {
     let root = scratch("auto");
@@ -687,7 +717,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
     )
     .unwrap();
     profile(&user, "opencode", &format!("command = \"{}\"\n", opencode.display()));
-    // npm, outdated, auto-update off.
+    // npm, outdated, auto-update turned off.
     let npm = root.join("npm");
     let codex = npm.join("bin/codex-acp");
     program(
@@ -704,10 +734,21 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
     ]);
     let hub = hub_for(&root, &user, &home);
     let chosen = root.join("acpmux/harness-auto-update.json");
+    // SAFETY: geteuid has no preconditions. Root writes any folder, so the sudo case is not one.
+    let rooted = unsafe { libc::geteuid() } == 0;
+    // The person turned claude and codex off (and opencode as root, whose update would run).
+    std::fs::create_dir_all(chosen.parent().unwrap()).unwrap();
+    let off = if rooted {
+        json!({"off": ["claude", "codex", "opencode"]})
+    } else {
+        json!({"off": ["claude", "codex"]})
+    };
+    std::fs::write(&chosen, off.to_string()).unwrap();
     hub.health.attach(Settings {
         sources: Some(Sources {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
         }),
         cache: None,
         home: home.clone(),
@@ -716,7 +757,10 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
     });
     let mut app = Client::open(&hub, Origin::LocalApp);
     let first = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
-    assert_eq!(row(&first, "claude")["autoUpdate"], false, "off by default: {first}");
+    assert_eq!(row(&first, "claude")["autoUpdate"], false, "turned off: {first}");
+    if !rooted {
+        assert_eq!(row(&first, "opencode")["autoUpdate"], true, "on by default: {first}");
+    }
 
     std::fs::write(&fail, "").unwrap();
     let on = app
@@ -729,8 +773,6 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
     assert_eq!(r["lastAutoUpdate"]["detail"], "network is down", "{r}");
     // Same installed and newest version: the periodic step does not run it again.
     assert_eq!(hub.auto_update_harnesses().await, Vec::<String>::new());
-    // SAFETY: geteuid has no preconditions. Root writes any folder, so the sudo case is not one.
-    let rooted = unsafe { libc::geteuid() } == 0;
     if !rooted {
         app.call(method::MUX_HARNESS_HEALTH, json!({"autoUpdate": {"id": "opencode", "on": true}}))
             .await
@@ -741,7 +783,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
         .await
         .expect_err("web origin");
     let saved = std::fs::read_to_string(&chosen).expect("choice saved");
-    assert!(saved.contains("claude") && !saved.contains("codex"), "{saved}");
+    assert!(!saved.contains("claude") && saved.contains("codex"), "{saved}");
 
     // Turning it on again tries again; only claude runs its updater, then everything is checked again.
     std::fs::remove_file(&fail).unwrap();
@@ -773,7 +815,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
         .await
         .expect("auto-update off");
     assert_eq!(row(&off, "claude")["autoUpdate"], false, "{off}");
-    assert!(!std::fs::read_to_string(&chosen).unwrap().contains("claude"));
+    assert!(std::fs::read_to_string(&chosen).unwrap().contains("claude"));
 
     let _ = std::process::Command::new("chmod").arg("-R").arg("u+w").arg(&root).status();
     let _ = std::fs::remove_dir_all(&root);
@@ -828,15 +870,19 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
         ("/npm/opencode-ai/latest", json!({"version": "0.16.0"})),
     ]);
     let hub = hub_for(&root, &user, &home);
+    // Auto-update is turned off for every harness: the request runs anyway.
+    let chosen = root.join("acpmux/harness-auto-update.json");
+    std::fs::create_dir_all(chosen.parent().unwrap()).unwrap();
+    std::fs::write(&chosen, json!({"off": ["claude", "opencode"]}).to_string()).unwrap();
     hub.health.attach(Settings {
         sources: Some(Sources {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
+            antigravity: format!("http://127.0.0.1:{port}/antigravity"),
         }),
         cache: None,
         home: home.clone(),
-        // Auto-update is off for every harness: the request runs anyway.
-        auto_update: Some(root.join("acpmux/harness-auto-update.json")),
+        auto_update: Some(chosen),
         ..Settings::default()
     });
     let mut local = Client::open(&hub, Origin::Local);
@@ -1015,7 +1061,11 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     program(&home.join(".local/share/claude/versions/2.0.5"), &claude, "2.0.5 (Claude Code)");
     let signed = root.join("claude-signed");
     std::fs::create_dir_all(&signed).unwrap();
-    std::fs::write(signed.join(".credentials.json"), "{}").unwrap();
+    std::fs::write(
+        signed.join(".credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
+    )
+    .unwrap();
     let empty = root.join("claude-empty");
     std::fs::create_dir_all(&empty).unwrap();
     // A gateway token in the Claude home's settings env (sr's layout).

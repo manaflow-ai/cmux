@@ -24,8 +24,7 @@ register them: [.github/AGENTS.md](../.github/AGENTS.md). Rules for every sessio
 1. Find its tests: `python3 scripts/ci/focused_tests.py --files scripts/ci/x.py` lists every test that names
    the path, with its lane. The name `tests/test_<name>.py` (`tests/test_ci_<name>.py` for `scripts/ci/`)
    holds for about a third of scripts; trust the map, not the name.
-2. Run one: `python3 tests/test_x.py` or `./tests/test_x.sh` (seconds). On a lane VM, or when it needs a fleet
-   machine: `cmux-ci test -- python3 tests/test_x.py`.
+2. Run one: `python3 tests/test_x.py` or `./tests/test_x.sh` (seconds).
 3. Run one CI guard step the way CI does: `python3 scripts/ci/run_ci_guards.py --group GROUP --step "STEP NAME"
    --no-stamp`. `--group ci --list` prints a group's steps; `scripts/ci/guards-local.sh` runs the fast set.
 4. See which PR-pipeline steps a change routes: `python3 ci/run route --paths-file FILE` (one path per line).
@@ -39,7 +38,8 @@ dir (`cmux-git-hooks/`). The post-merge hook refreshes that copy after a pull to
 
 - pre-commit: normalizes a staged `cmux.xcodeproj/project.pbxproj`, and registers the tests the commit adds
   (`scripts/ci/validate_test_execution_registry.py --write`).
-- pre-push: the fast tier (`scripts/cmux-next/prepush_fast_tier.py`), web lint (warns only), the cmux-next gate
+- pre-push: the fast tier (`scripts/cmux-next/prepush_fast_tier.py`), the profanity check
+  (`scripts/check-profanity.py`, refuses), web lint (warns only), the cmux-next gate
   `scripts/cmux-next/prepush-gate.py` (refuses a new violation), and `scripts/ci/base_merge_warning.py`. Each
   step has a time limit; past it the push goes on. The header of `scripts/git-hooks/pre-push` lists them all.
 
@@ -62,4 +62,4 @@ A test with no registry entry only warns. Where a new test goes and which lane i
 - [skills/cmux-dev-workflow/references/hooks-and-lints.md](../skills/cmux-dev-workflow/references/hooks-and-lints.md),
   [pushing.md](../skills/cmux-dev-workflow/references/pushing.md)
 - [docs/ci/landing.md](../docs/ci/landing.md), [docs/ci/risk-tiers.md](../docs/ci/risk-tiers.md),
-  [docs/ci-test-health.md](../docs/ci-test-health.md), [scripts/bench/README.md](bench/README.md)
+  [scripts/bench/README.md](bench/README.md)

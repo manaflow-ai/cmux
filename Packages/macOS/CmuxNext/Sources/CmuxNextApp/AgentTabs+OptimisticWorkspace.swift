@@ -31,10 +31,10 @@ extension AgentTabStore {
 
     /// Shows workspace `key` named `name` with its New Tab page (starting in `cwd`; `token` is the
     /// key hold of the press) at daemon-order `index` in this turn, and returns the work that
-    /// confirms it; with `chat` (a seed) or `session` (`linked`: ``linkedSessions``), that chat (P4); `firstTabKeyed`: its tab is keyed by the workspace (`firstChatTabMutationID`).
+    /// confirms it; with `chat` (a seed) or `session` (`linked`: ``linkedSessions``), that chat (P4); `firstTabKeyed`: its tab is keyed by the workspace (`firstChatTabMutationID`); `nameSource` `.user` pins `name` (#56422).
     /// Nil when it cannot (``showsWorkspaceAtOnce(on:)``).
-    func showWorkspace(_ key: WorkspaceKey, name: String, index: Int?, cwd: String?, token: String?, chat: AgentPaneSeed? = nil,
-                       session: (id: String, host: String?, linked: Bool)? = nil, firstTabKeyed: Bool = false, on daemon: DaemonService, repair: EmptyWorkspaceRepair) -> OptimisticWorkspace? {
+    func showWorkspace(_ key: WorkspaceKey, name: String, nameSource: WorkspaceNameSource? = nil, index: Int?, cwd: String?, token: String?, chat: AgentPaneSeed? = nil,
+                       session: (id: String, host: String?, linked: Bool)? = nil, firstTabKeyed: Bool = false, targetSize: NSSize? = nil, on daemon: DaemonService, repair: EmptyWorkspaceRepair) -> OptimisticWorkspace? {
         guard showsWorkspaceAtOnce(on: daemon), let localHost else { return nil }
         let store = daemon.store
         let record = AgentSessionRef(host: session?.host ?? localHost, hostName: localHostName, session: session?.id)
@@ -59,7 +59,7 @@ extension AgentTabStore {
         if session == nil, chat == nil { newTabPages[scoped] = firstPage(cwd: cwd, token: token) }
         if reserved == nil {
             track(tabKey, in: store, machine: daemon.machineID)
-            if let page = newTabPages[scoped]?.page, let spare = warmPage(.now) { adoptSpare(spare, key: scoped, page: page) }
+            if let page = newTabPages[scoped]?.page, let spare = warmPage(.now, targetSize: targetSize) { adoptSpare(spare, key: scoped, page: page) }
         } else if let page = newTabPages[scoped]?.page {
             // The reserved page takes the press's context: its token alone keeps the screen; another folder remounts it.
             if reservedPage?.drawsSameScreen(as: page) != true { BenchSpans.mark("cmdN.reserved.recontext") }
@@ -73,7 +73,7 @@ extension AgentTabStore {
             guard let connection = daemon.connection else { fail(); throw DaemonError.notConnected }
             do {
                 let created: (AgentTabCreated, UInt64?) = try await WorkspaceCreation.createWithFirstTab(
-                    key, name: name, on: connection, repair: repair, giveUp: giveUp
+                    key, name: name, nameSource: nameSource, on: connection, repair: repair, giveUp: giveUp
                 ) { workspace in
                     BenchSpans.mark("cmdN.workspace.created")
                     let response = try await connection.newFirstTab(.firstAgentTab(record, in: workspace.workspace, origin: Self.createOrigin, mutationID: firstTabKeyed ? workspace.firstChatTabMutationID : UUID().uuidString,
@@ -95,14 +95,14 @@ extension AgentTabStore {
     }
 
     /// Reserves `daemon`'s next plain Cmd-N workspace with its New Tab page in `cwd` (the spare, `.idle`: its page draws no frame; else made now); idle work only.
-    func reserveWorkspace(on daemon: DaemonService, cwd: String?) -> WorkspaceModel? {
+    func reserveWorkspace(on daemon: DaemonService, cwd: String?, targetSize: NSSize? = nil) -> WorkspaceModel? {
         let store = daemon.store
         if let reserved = store.reservedWorkspace { return reserved.model }
         guard showsWorkspaceAtOnce(on: daemon), let localHost, let made = firstPage(cwd: cwd, token: nil) else { return nil }
         let record = AgentSessionRef(host: localHost, hostName: localHostName, session: nil), tab = ProvisionalTab(), scoped = AgentTabKey(machine: daemon.machineID, key: tab.id)
         newTabPages[scoped] = made
         track(tab.id, in: store, machine: daemon.machineID)
-        if let spare = warmPage(.idle) { adoptSpare(spare, key: scoped, page: made.page) } else if view(for: tab.id, machine: daemon.machineID, known: (record: record, store: store)) == nil { release(tab.id, machine: daemon.machineID); return nil }
+        if let spare = warmPage(.idle, targetSize: targetSize) { adoptSpare(spare, key: scoped, page: made.page) } else if view(for: tab.id, machine: daemon.machineID, known: (record: record, store: store)) == nil { release(tab.id, machine: daemon.machineID); return nil }
         return store.reserveWorkspace(ProvisionalWorkspace(key: WorkspaceKey.generate(), name: "", tab: tab.conversation(ConversationTabRef(agentSession: record)))).model
     }
 
@@ -111,6 +111,14 @@ extension AgentTabStore {
         guard let tabKey = store.releaseReservedWorkspace(reason)?.tabKey else { return }
         BenchSpans.mark(reason.span)
         release(tabKey, machine: tabStores.entries.first { $0.key.key == tabKey && $0.value === store }?.key.machine)
+    }
+
+    /// Keeps the hidden reserved Cmd-N workspace's New Tab page in sync with remembered choices while idle.
+    func prepareReservedWorkspace(on daemon: DaemonService, using preparer: inout AgentPaneNewTabPreparer, whenReady: (@MainActor () -> Void)? = nil) {
+        guard let tabKey = daemon.store.reservedWorkspace?.tabKey else { return }
+        let scoped = AgentTabKey(machine: daemon.machineID, key: tabKey)
+        if let existing = newTabPages[scoped], let view = views[scoped], let updated = firstPage(cwd: existing.page.cwd, token: nil),
+           case .ready(prepared: true) = preparer.prepare(view, page: updated.page, whenReady: whenReady) { newTabPages[scoped] = updated }
     }
 
     /// The page view of an untouched New Tab tab that no pane shows (``idlePanes``; pane `leaving`, which leaves its tab now, does not count, and that tab's page view is tried first): the page view that the New Tab tab which a pane shows next
@@ -136,5 +144,5 @@ extension AgentTabStore {
 
     /// A page view that is there already, for a New Tab page that has none: an idle one first (``idlePage(for:leaving:take:)``; `leaving`: the pane that shows the page's tab now), else the pool's
     /// spare (``takeSpare``).
-    func warmPage(_ refill: AgentPaneSpareRefill, leaving: PaneController? = nil) -> AgentPaneView? { idlePage(leaving: leaving, take: true) ?? takeSpare?(refill) }
+    func warmPage(_ refill: AgentPaneSpareRefill, leaving: PaneController? = nil, targetSize: NSSize? = nil) -> AgentPaneView? { if let idle = idlePage(leaving: leaving, take: true) { return idle }; let prev = pendingSpareTargetSize; pendingSpareTargetSize = targetSize; defer { pendingSpareTargetSize = prev }; return takeSpare?(refill) }
 }

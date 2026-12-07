@@ -20,6 +20,8 @@ use std::time::Duration;
 
 use cmux_process::Command;
 
+#[path = "agent_move_handoff.rs"]
+mod handoff;
 use super::{GlobalArgs, UsageError, chat_start::joined, wire};
 
 const MOVE_DEADLINE: Duration = Duration::from_secs(20 * 60);
@@ -68,9 +70,10 @@ const SWITCHES: &[&str] = &[
     "--carry-changes",
     "--dry-run",
     "--timings",
+    "--yes",
 ];
 /// Options that take a value, as acpmux spells them (`--to` is ours: acpmux's `--machine`).
-const VALUED: &[&str] = &["--to", "--cwd", "--from"];
+const VALUED: &[&str] = &["--to", "--cwd", "--from", "--via"];
 /// Other spellings that mean one of the options above.
 const SPELLINGS: &[(&str, &str)] = &[
     ("--machine", "--to"),
@@ -80,6 +83,7 @@ const SPELLINGS: &[(&str, &str)] = &[
     ("--destination", "--to"),
     ("--onto", "--to"),
     ("--all", "--all-idle"),
+    ("-y", "--yes"),
     ("--idle", "--all-idle"),
     ("--dry", "--dry-run"),
     ("-n", "--dry-run"),
@@ -139,6 +143,8 @@ OPTIONS
   --carry-changes         Take a checkout's uncommitted changes along
   --cwd PATH              Run the sessions in this folder there; no worktree is made
   --dry-run               Say where each session would go and change nothing
+  --via handoff|app       For --to cloud|here: the store handoff (`cmux chat move`), or
+                          the app's move; default: the setting cloud.moveViaHandoff
   --timings               Add how long each step took to the answer
   --json                  Print one JSON result
 
@@ -153,6 +159,16 @@ EXAMPLES
   cmux move my-chat --from build-box --to here
 "
     )
+}
+
+/// Whether `flag` is one of the move verbs' value-less switches once `command` names the verb.
+/// The global scan reads an unknown `--flag` as taking the next word, so
+/// `cmux move S --to cloud --timings --json` handed `--json` to `--timings` and was refused
+/// "unknown option --json" (a NIGHTLY, 2026-12-03), while `--json --timings` ran.
+pub(super) fn own_switch(command: &[String], flag: &str) -> bool {
+    verb_of(command).is_some()
+        && !flag.contains('=')
+        && canonical(flag).is_some_and(|option| SWITCHES.contains(&option))
 }
 
 /// The verb's name when `command` runs it: `move …`, or `agent move …`.
@@ -186,7 +202,17 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         options: &request.options,
         dry_run: request.options.iter().any(|option| option == "--dry-run"),
         timings: request.options.iter().any(|option| option == "--timings"),
+        yes: request.options.iter().any(|option| option == "--yes"),
     };
+    // `--to cloud|here` on the store handoff (`cmux chat move`), behind `--via handoff` or the
+    // setting `cloud.moveViaHandoff`; everything else goes on as before.
+    let via = match handoff::via_of(&request.options) {
+        Ok(via) => via,
+        Err(error) => return Some(usage(verb, &global, &error.0)),
+    };
+    if let Some(on) = handoff::place(ask.target, ask.from, ask.all_idle, via, handoff::setting_on) {
+        return Some(run_handoff(&global, &request, on, ask.dry_run));
+    }
     if let Some(code) = super::agent_move_cloud::run_if_routed(&global, &ask) {
         return Some(code);
     }
@@ -206,7 +232,8 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let command = joined::acp_command(command, &refs);
+    let socket = super::agents::chat::app_acpmux(&global);
+    let command = joined::acp_command(command, &refs, socket.as_deref());
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(mut value) => {
             if timings && let Some(object) = value.as_object_mut() {
@@ -219,6 +246,32 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     }
 }
 
+/// Runs `cmux move SESSION --to cloud|here` as the store handoff: `cmux chat move SESSION --on
+/// cloud|local` ([`super::chat_move::run_place`]).
+fn run_handoff(global: &GlobalArgs, request: &MoveRequest, on: &str, dry_run: bool) -> i32 {
+    let refused = request.options.iter().find_map(|option| handoff::refuses_option(option));
+    if let Some(why) = refused {
+        return wire::print_local_error(
+            &serde_json::json!({"code":"move.option_unsupported","message":why,"details":{},"retryable":false}),
+            global.output,
+            2,
+        );
+    }
+    let [session] = request.sessions.as_slice() else {
+        return wire::print_local_error(
+            &serde_json::json!({"code":"move.handoff_one_session","message":"the handoff moves one chat per command: name one SESSION (or `--via app`)","details":{},"retryable":false}),
+            global.output,
+            2,
+        );
+    };
+    if dry_run {
+        let answer = serde_json::json!({"dry_run": true, "moves": [
+            {"session": session, "path": "handoff", "on": on}]});
+        return wire::print_local_success(&answer, global.output);
+    }
+    super::chat_move::run_place(global, session.clone(), on.to_owned(), None, false)
+}
+
 /// The `acpmux` words for a request: `session move …`.
 fn acpmux_words(request: MoveRequest) -> Vec<String> {
     let mut words = vec!["session".to_owned(), "move".to_owned()];
@@ -229,11 +282,29 @@ fn acpmux_words(request: MoveRequest) -> Vec<String> {
         words.push("--all-idle".to_owned());
     }
     // `--timings` is this verb's: acpmux's move times nothing itself.
-    words.extend(request.options.into_iter().filter(|option| option != "--timings"));
+    words.extend(
+        without_via(request.options)
+            .into_iter()
+            .filter(|option| option != "--timings" && option != "--yes"),
+    );
     // run_acp parses the final JSON value, but acpmux otherwise defaults to a
     // human report with no JSON to return to this command.
     words.push("--json".to_owned());
     words
+}
+
+/// `options` without `--via VALUE`: the verb's own, acpmux has no such option.
+fn without_via(options: Vec<String>) -> Vec<String> {
+    let mut kept = Vec::with_capacity(options.len());
+    let mut options = options.into_iter();
+    while let Some(option) = options.next() {
+        if option == "--via" {
+            options.next();
+        } else {
+            kept.push(option);
+        }
+    }
+    kept
 }
 
 /// The option `word` means: an exact spelling, another spelling of it, or a

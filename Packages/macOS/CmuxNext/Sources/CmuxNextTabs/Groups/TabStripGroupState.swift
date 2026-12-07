@@ -9,12 +9,16 @@ struct TabStripGroupState {
         var memberIDs: [TabID]
         var grabOffset: CGFloat
         var originalTabIndex: Int
-        var currentTabIndex: Int
+        var currentTabIndex: Int {
+            didSet { haptics.update(currentTabIndex) }
+        }
         /// Content x of the chip's leading edge (follows the pointer).
         var blockX: CGFloat
         var lastPoint: CGPoint
         /// Press y in the clip (flipped); with `grabOffset`, the grabbed point.
         var grabY: CGFloat = 0
+        /// The trackpad tick each time the other tabs make way for the group (the lift's slot is quiet).
+        var haptics = DragReorderHaptics<Int>()
     }
 
     struct Press {
@@ -41,6 +45,8 @@ struct TabStripGroupState {
     var dropPayload: TabDragPayload?
     /// Width of the gap an external group drag opens.
     var phantomWidth: CGFloat?
+    /// Width of the gap a single dragged tab opens: its own width, so the strip makes room instead of squeezing it.
+    var phantomTabWidth: CGFloat?
     /// Click-and-hold timer for the editor bubble.
     var holdTask: Task<Void, Never>?
     /// Injected so tests and demos can drive the hold delay.

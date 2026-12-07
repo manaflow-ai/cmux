@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextFocus
 import CmuxNextFocusUI
@@ -36,6 +37,7 @@ enum DebugFocus {
                 "palette_open": .bool(context.contains(.paletteOpen)),
             ]),
             "palette": palette(services.palette),
+            "in_tree": JSONValue(foundation: InTreePages.shared.focusReport) ?? .null,
             "consistent": .bool(windowProblems.isEmpty && windows.allSatisfy { $0["consistent"]?.boolValue == true }),
         ])
     }
@@ -112,7 +114,7 @@ enum DebugFocus {
                 "first_responder": window?.firstResponder.map { .string(String(describing: type(of: $0))) } ?? .null,
                 "classified": .string(actual.debugName),
                 "child_window_page": controller.focusApplier.focusedChildWindowPageID.map(JSONValue.string) ?? .null,
-                "devtools_tab": controller.focusApplier.focusedDevToolsTabID.map(JSONValue.string) ?? .null,
+                "devtools_tab": controller.focusApplier.focusedDevToolsTabID.map(JSONValue.string) ?? .null, "ax_focused": .string(NSApp.accessibilityFocusReport),
             ]),
             "layout_focused_pane": layoutFocus.map(JSONValue.string) ?? .null,
             "recent_events": .array(controller.focus.recent.suffix(12).map(JSONValue.string)),

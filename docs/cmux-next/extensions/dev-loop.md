@@ -64,6 +64,7 @@ two ways:
 cmux ext shot                   # in the extension's folder
 cmux ext shot --out shot.png    # the picture goes here (default: a temporary file)
 cmux ext shot --json
+cmux ext shot --no-reload       # the running instance as it is now: no reload, its live state
 ```
 
 ```text
@@ -84,7 +85,8 @@ picture of the window (2880x1800): /tmp/shot.png; the extension is in the sideba
   extension's own view is not masked.
 
 - **Design warnings** follow the reload line when the first scene breaks a design rule: a font
-  size off the type roles, an Apple text style the web and macOS draw at different sizes, more than
+  size off the type roles, a `font` name that is no type role (`largeTitle` is drawn as 34 pt
+  regular; the role at that size is `numeral`), more than
   two accent colors, a gap or padding off the spacing scale (0 2 4 6 8 12 16 20 24 32 48), a raw or
   unknown color, text below the contrast minimum, and in a widget more than four type roles or text
   with no line limit. Each names its fix (`use Caption(...) (12 pt)`, `use 8`). They warn; the load still counts.
@@ -92,6 +94,9 @@ picture of the window (2880x1800): /tmp/shot.png; the extension is in the sideba
   [--widget] [--system cmux-design.json]` runs the same check on recorded scenes (a gallery fixture,
   a store preview). How to build a view with none, and every check's fix:
   [extension-design.md](../../../skills/cmux-customization/references/extension-design.md).
+- **The live state.** `--no-reload` takes only the picture, of the instance cmux runs now: no
+  build, no copy and no reload, so a view mid-interaction (a counter mid-count) shows as it is.
+  There is no outline (that comes from a reload's render), and it cannot join `--record`.
 - **Recording scenes for review.** `cmux ext shot --record` writes the scene it rendered into
   `preview/scenes.json`, keyed by interface and size (`cmux.widget/1 small`), and keeps scenes
   recorded before. Record each size the extension offers, and add `"preview/"` to the manifest's
@@ -144,6 +149,11 @@ cmux ext search [WORDS]           # extensions people tagged on GitHub
   - Adding it again updates it to the source's current commit.
   - `cmux ext remove local/NAME` removes it.
   - `cmux ext list` shows where each extension came from.
+  - An added extension is not one being developed: `ext dev` or `ext shot` in its own source
+    folder (a clone of the same repository) takes it over and prints one line that says so and
+    how to go back (`cmux ext remove local/NAME`, then `cmux ext add` again).
+  - `cmux apps install local/NAME` (or `cmux apps install github.com/OWNER/REPO`) installs it
+    later, on the same card.
   - `--no-install` skips the card, and `--json` returns the `ext dev --once` fields plus `from`
     (`url`, `ref`, `path`, `commit`, `link`).
 - **A fetched extension is never built.** Its committed `dist/main.js` loads as it is, because a
@@ -223,7 +233,7 @@ Settings > Apps, or `cmux ext remove local/my-prs`.
 | `sidebar` (default; `section` too) | a sidebar section | `cmux.section/1` |
 | `session-info` | a section in an agent chat's Session Info panel; its context is that chat's session | `cmux.session.info.section/1` |
 | `pane` | a view in a tab, opened from the command palette by its title | `cmux.pane/1` |
-| `newtab` | a whole New Tab page, shown once picked: `cmux settings set tabs.newTabApp local/NAME` | `cmux.newtab/1` |
+| `newtab` | a view over the New Tab composer, shown once picked: `cmux settings set tabs.newTabApp local/NAME` | `cmux.newtab/1` |
 | `command` | a command in the palette, `cmux NAME hello` in a terminal, and a tool for agents | `catalog.json` |
 | `menu` | refused until cmux has context-menu contributions (`cmux.context_menu/1`); the error says what to make meanwhile | |
 

@@ -63,6 +63,9 @@ pub fn agent_hook_live_prompt(native_event: &str, native: &Value) -> Option<Stri
 /// is kept in memory only until its notification takes it (cx-kz6m0). `None` for other events
 /// and empty messages.
 pub fn agent_hook_live_reply(source: &str, native_event: &str, native: &Value) -> Option<String> {
+    if is_antigravity_stop_with_active_work(source, native_event, native) {
+        return None;
+    }
     let normalized = normalized_fields(native);
     let kind = semantic_kind(source, native_event, &normalized);
     let message = normalized.get("message").and_then(Value::as_str);
@@ -311,13 +314,16 @@ pub fn agent_hook_journal_ingress(
     let tool_target = tool_target_fields(&native);
     // Read the structured reason before redaction replaces free-form strings.
     let resumable_interruption = is_resumable_opencode_interruption(source, native_event, &native);
+    let active_work_stop = is_antigravity_stop_with_active_work(source, native_event, &native);
     let native = redact_agent_native(native_event, native);
     let mut normalized = normalized_fields(&native);
     normalized.extend(tool_target);
     add_agent_topology(source, native_event, terminal_id.as_ref(), &mut normalized);
-    let kind = if resumable_interruption {
-        // OpenCode keeps a shutdown-interrupted execution and resumes it, so
-        // the turn is still running rather than completed.
+    let kind = if resumable_interruption || active_work_stop {
+        // OpenCode keeps a shutdown-interrupted execution and resumes it, and
+        // Antigravity fires `Stop` with `fullyIdle: false` while background
+        // tasks or subagents are still running; in both cases the agent is
+        // still working rather than finished.
         "agent.state.changed"
     } else {
         semantic_kind(source, native_event, &normalized)
@@ -367,7 +373,8 @@ pub fn stamp_agent_hook_observed_now(ingress: &mut JournalIngress) {
     }
 }
 
-pub(crate) fn stamp_agent_hook_observed_at(ingress: &mut JournalIngress, observed_at_ms: u64) {
+/// Stamp the original observation time when a plugin replays an unconfirmed handoff.
+pub fn stamp_agent_hook_observed_at(ingress: &mut JournalIngress, observed_at_ms: u64) {
     if let Some(normalized) = ingress.payload.get_mut("normalized").and_then(Value::as_object_mut) {
         normalized.insert("observed_at_ms".into(), Value::String(observed_at_ms.to_string()));
     }
@@ -724,6 +731,30 @@ fn is_resumable_opencode_interruption(source: &str, native_event: &str, native: 
         .any(|properties| properties.get("reason").and_then(Value::as_str) == Some("shutdown"))
 }
 
+/// Antigravity (`agy`) fires its `Stop` hook at the end of every model loop
+/// even when background tasks or subagents are still running, setting
+/// `"fullyIdle": false` in the hook payload. Only a `Stop` with `fullyIdle`
+/// true (or absent, for older builds) marks the turn complete.
+fn is_antigravity_stop_with_active_work(source: &str, native_event: &str, native: &Value) -> bool {
+    if source != "antigravity"
+        || !matches!(
+            semantic_key(native_event).as_str(),
+            "stop" | "turncompletion" | "sessionend" | "onsessionend"
+        )
+    {
+        return false;
+    }
+    first_value_at(
+        native,
+        &[
+            &["fullyIdle"][..],
+            &["fully_idle"][..],
+            &["event", "fullyIdle"][..],
+            &["event", "fully_idle"][..],
+        ],
+    ) == Some(&Value::Bool(false))
+}
+
 fn is_child_spawn(event: &str) -> bool {
     matches!(
         event,
@@ -760,6 +791,7 @@ fn normalized_fields(native: &Value) -> Map<String, Value> {
                 &["sessionId"][..],
                 &["sessionID"][..],
                 &["conversation_id"][..],
+                &["conversationId"][..],
                 &["thread_id"][..],
                 &["session", "id"][..],
                 &["properties", "sessionID"][..],

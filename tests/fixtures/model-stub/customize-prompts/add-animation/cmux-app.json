@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 2,
+  "id": "local/streak",
+  "name": "Streak",
+  "version": "0.1.0",
+  "description": "A streak counter with motion, in the sidebar.",
+  "engines": { "cmux": "^2.0" },
+  "runtime": { "main": "dist/main.js" },
+  "implements": {
+    "cmux.section/1": {
+      "export": "renderSection",
+      "title": "Streak",
+      "symbol": "flame",
+      "options": { "defaultRegion": "bottom" }
+    }
+  },
+  "files": ["dist/"]
+}
