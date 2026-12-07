@@ -105,9 +105,22 @@ extension AgentPaneView {
     }
 
     private func sendPopupEvent(_ event: [String: Any]) {
+        // A row picked in the host's panel is the person's click, but it lands in that panel, never in this web view, so
+        // the pane's gesture monitor never saw it. The page replays it as the row's own click, and a row that opens a
+        // link (Change default size…, `cmux://settings/…`) then had no gesture to spend (AgentPaneNavigation.openOutside)
+        // and nothing happened. Renew the credit as a context menu choice does; a posted click grants nothing.
+        if event["type"] as? String == "pick" { Self.recordPick(model.transport.gestures, sources: eventSources) }
         guard JSONSerialization.isValidJSONObject(event),
               let data = try? JSONSerialization.data(withJSONObject: event) else { return }
         evaluateScript("window.dispatchEvent(new CustomEvent('cmux-popup', {detail: \(String(decoding: data, as: UTF8.self))}))")
+    }
+}
+
+extension AgentPaneView {
+    /// A pick in the popup panel records the person's gesture while AppKit dispatches its event (``AgentPanePersonInput``).
+    @MainActor static func recordPick(_ gestures: AgentPaneUserGestures, sources: EventSourceProcesses,
+                                      event: NSEvent? = NSApp.currentEvent) {
+        AgentPanePersonInput.record(gestures, sources: sources, event: event)
     }
 }
 

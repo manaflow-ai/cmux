@@ -3752,6 +3752,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 3  # retention-class: report
 
+      - name: Upload fast-tier cargo replay receipt
+        if: ${{ always() && (steps.reuse.outputs.hit == 'true' || steps.planner-reuse.outputs.hit == 'true') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-next-fast-tier-cargo-replay-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cmux-next-fast-tier-cargo.json
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
       # Why: note-442
       - name: Upload the fixit-compile patch
         if: ${{ failure() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
