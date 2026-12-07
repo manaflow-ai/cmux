@@ -48,6 +48,10 @@ env:
 
 jobs:
   e2e:
+    # A name of its own: CI runners size a job's memory from the past runs of the same repo and job name, and
+    # plain "e2e" is shared with other workflows whose e2e jobs peak under 2 GiB. This job builds cmux-tui, so it
+    # got a 2 GiB limit and rustc was OOM-killed (runs 47646164914 and 47673134196, 2026-12-06).
+    name: Inference gateway E2E build and chat
     if: github.ref == 'refs/heads/feat-cmux-next'
     # The environment machine-vault-e2e suite=machine-join uses: limited to feat-cmux-next by GitHub's branch policy.
     environment:
