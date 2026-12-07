@@ -1598,3 +1598,13 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_zsh_git_head_watch_no_fork.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_fast_tier_cargo_key.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 31a790a280a5 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_fast_tier_cargo_key.py"
+
+[[test]]
+path = "tests/test_push_runs_never_cancelled.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 20b46683cbea without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_push_runs_never_cancelled.py"

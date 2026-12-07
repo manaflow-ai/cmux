@@ -366,7 +366,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_publish_gates.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_publish_gates.py"
+reason = "Runs in manaflow-ai/cmux-infra's cmux-guards workflow (cmux/guards.txt) against feat-cmux-next on every cmux/ change there and hourly, not in a cmux workflow (CI moved out, Leo 2026-12-07). Run it here: python3 tests/test_nightly_publish_gates.py"
 
 [[test]]
 path = "tests/test_nightly_publish_guard.py"
@@ -493,3 +493,22 @@ reason = "Runs the warm nightly-next builder's checkout step from nightly.yml be
 path = "tests/test_nightly_workflow_size.py"
 lane = "linux-guard"
 
+[[test]]
+path = "tests/test_nightly_golden.py"
+lane = "manual"
+reason = "No workflow step runs it: added by ed929e2c9577 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_golden.py"
+
+[[test]]
+path = "tests/test_nightly_next_github_feed_attempt.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 65d3d5117bc7 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_next_github_feed_attempt.py"
+
+[[test]]
+path = "tests/test_nightly_next_hedge_place.py"
+lane = "manual"
+reason = "Runs in manaflow-ai/cmux-infra's cmux-guards workflow (cmux/guards.txt) against feat-cmux-next on every cmux/ change there and hourly, not in a cmux workflow (CI moved out, Leo 2026-12-07). Run it here: python3 tests/test_nightly_next_hedge_place.py"
+
+[[test]]
+path = "tests/test_nightly_reuse_both_ways.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 1c8c6043a6c9 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_nightly_reuse_both_ways.py"

@@ -1731,3 +1731,28 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_reliability_matrix.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 2c91e54c050f without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_ios_reliability_matrix.py"
+
+[[test]]
+path = "tests/test_ci_land_gate_label.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_land_gate_label.py"
+
+[[test]]
+path = "tests/test_ci_nightly_jobs_own_label.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_nightly_jobs_own_label.py"
+
+[[test]]
+path = "tests/test_ci_overflow_holds_no_secret.py"
+lane = "manual"
+reason = "No workflow step runs it: added by 47d2e0cb7e93 without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_overflow_holds_no_secret.py"
+
+[[test]]
+path = "tests/test_ci_ref_writes_are_checked.py"
+lane = "manual"
+reason = "No workflow step runs it: added by f664f59e4bfb without a step, so test_ci_workflow_guards_are_wired.py was red on feat-cmux-next for it. Kept manual, not silently skipped; wire it in ci/steps.toml to enforce it. Run it yourself: python3 tests/test_ci_ref_writes_are_checked.py"
