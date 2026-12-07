@@ -230,26 +230,19 @@ extension AgentPaneView: DrawnParkable {
     public func placeAfterDrawnPark() { placeMovedChromiumPage() }
     public func shownAfterDrawnPark() {}
     public func drawnPicture() async -> NSImage? { await pageImage() }
-    public func standOverDrawnPicture() { standOverPicture() }
+    public func standOverDrawnPicture() {
+        standOverPicture()
+        guard pageDrawsOverCovers, page?.showsChromium == true else { return }
+        placeMovedChromiumPage(requiringFrame: true); holdsPageAway = true
+        pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds)); page?.chromiumWindowMoved()
+    }
     public func drawnPictureWent() { pictureBelowWent() }
-    public func afterDrawnFrame(_ run: @escaping @MainActor () -> Void) { redraw.afterNextFrame(run) }
-
-    /// Its pane stopped showing it and it waits drawn (``AgentPageDrawnParking``): what hiding it ends, ends.
+    public func afterDrawnFrame(_ run: @escaping @MainActor () -> Void) { if !whenMovedPageShows(run) { redraw.afterNextFrame(run) } }
     func wentAwayDrawn() {
-        dictation.handle(.stop)
-        popupHostStorage?.dismiss()
-        page?.setDrawnAway(true)
-        transportPacer?.visibilityChanged()
-        toastAvoidanceMoved()
+        dictation.handle(.stop); popupHostStorage?.dismiss(); page?.setDrawnAway(true)
+        transportPacer?.visibilityChanged(); toastAvoidanceMoved()
         if let page { PageWebView.syncChromiumVisibility(in: page) }
-        // A Chromium page's window follows its view only when told.
-        page?.chromiumWindowMoved()
+        page?.chromiumWindowMoved() // A Chromium page's window follows its view only when told.
     }
-
-    /// Shown again: the page is no longer drawn away.
-    func cameBackDrawn() {
-        page?.setDrawnAway(false)
-        transportPacer?.visibilityChanged()
-        toastAvoidanceMoved()
-    }
+    func cameBackDrawn() { page?.setDrawnAway(false); transportPacer?.visibilityChanged(); toastAvoidanceMoved() }
 }
