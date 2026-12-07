@@ -807,13 +807,36 @@ fn part_of(who: &crate::agent_host::tree::Identity, harness_programs: &[String])
 /// leader was the native program kept it, its `codex-code-mode-host` and its MCP servers up for
 /// good (29 of 42 idle sessions, about 3.6 GB, on one lane VM). A program in a shared folder
 /// (`/usr/local/bin/claude`) gets none: there `claude-*` is any program.
+///
+/// Codex's own installer puts the program in `.../packages/standalone/releases/<version>/bin/`
+/// and links it from a shared `bin` (`~/.local/bin/codex`), so the leader's argv names the link
+/// while its `codex-code-mode-host` runs from the release folder. For such a leader its helpers
+/// are the ones beside the file it runs (`standalone_install`). Before, the helper was never the
+/// harness's, so an idle Codex chat started through the link never hibernated: two such chats
+/// on one Mac kept 115 processes (their MCP servers, one set per agent thread) up for 17 and 36
+/// hours.
 #[cfg(unix)]
 fn native_leader(who: &crate::agent_host::tree::Identity) -> Option<String> {
     let program = who.argv.first().filter(|w| w.starts_with('/'))?;
-    (!is_interpreter(program)
-        && runs_file(who, program)
-        && std::fs::canonicalize(&who.exe).is_ok_and(|exe| npm_install(&exe).is_some()))
-    .then(|| program.clone())
+    if is_interpreter(program) || !runs_file(who, program) {
+        return None;
+    }
+    let exe = std::fs::canonicalize(&who.exe).ok()?;
+    if npm_install(&exe).is_some() {
+        return Some(program.clone());
+    }
+    standalone_install(&exe).then(|| exe.to_string_lossy().into_owned())
+}
+
+/// Whether the canonical `exe` is a program of Codex's standalone install:
+/// `.../packages/standalone/releases/<version>/bin/<program>`. A program there is never a shared
+/// `bin`'s, so `codex-*` beside it is the release's own.
+fn standalone_install(exe: &Path) -> bool {
+    let mut up = exe.ancestors().skip(1).map(Path::file_name);
+    up.next().flatten().is_some_and(|n| n == "bin")
+        && up.next().flatten().is_some()
+        && up.next().flatten().is_some_and(|n| n == "releases")
+        && up.next().flatten().is_some_and(|n| n == "standalone")
 }
 
 /// `Busy` with the first process that is neither a server (a child of the harness), under one, the
