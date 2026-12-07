@@ -30,8 +30,15 @@ struct ChiefTrailTests {
             // Click workspace A in the sidebar.
             let a = try await MoveToNewWindowTests.newWorkspace(services)
             services.windows.show(workspaceID: a.id, in: window.state, from: .thisWindow)
-            try await PasswordManagerRouteTests.until({ trail.trail.current?.location.workspace == a.id },
-                                                      report: { "A is not the trail's current step: \(Self.steps(services))" })
+            try await PasswordManagerRouteTests.until({ window.content?.workspace === a && window.focus.state.pane != nil },
+                                                      report: { "the window never showed A: shows \(String(describing: window.state.workspaceID)), A \(a.id)" })
+            // The click's focus on A's terminal (the test window is never key, so nothing else hands it the keys).
+            let aPane = try #require(a.screens.first?.panes.first.flatMap { window.content?.paneController(key: $0.id) }, "A has no pane")
+            window.focus.send(.focusPane(aPane.paneKey, source: .programmatic))
+            try await PasswordManagerRouteTests.until({ trail.trail.current?.location.workspace == a.id }, report: {
+                "A is not the trail's current step: \(Self.steps(services)); shows \(String(describing: window.state.workspaceID)), A \(a.id), "
+                    + "Home \(home.id), focus \(window.focus.state.topology.workspace ?? "-")/\(window.focus.state.pane ?? "-")"
+            })
 
             // Click the Chief: Home's own step after A.
             #expect(services.registry.perform("home.show", invocation: ActionInvocation(origin: .user)))
