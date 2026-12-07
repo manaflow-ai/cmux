@@ -308,9 +308,12 @@ final class ComposerTallRimUITests: XCTestCase {
         let scale = Double(pixels.width) / window.width
         func luma(_ x: CGFloat, _ y: CGFloat) -> Double { pixels.luma(Int(Double(x) * scale), Int(Double(y) * scale)) }
         // The rim: the brightest point from 2 pt outside the edge to 3 pt inside it, a pixel at a time.
+        // Over a light theme the backing outside the edge (Solarized Light's cream, 246) is about as
+        // bright as the light glass's rim, so there it is read from the edge inward.
+        let outside: CGFloat = look == "light-theme" ? 0 : -2
         func rim(from x: CGFloat, _ y: CGFloat, dx: CGFloat, dy: CGFloat) -> Double {
             let step = 1 / CGFloat(scale)
-            return stride(from: CGFloat(-2), through: 3, by: step).map { luma(x + dx * $0, y + dy * $0) }.max() ?? 0
+            return stride(from: outside, through: 3, by: step).map { luma(x + dx * $0, y + dy * $0) }.max() ?? 0
         }
         let midY = glass.midY
         // Right of the short draft lines and left of the send circle.

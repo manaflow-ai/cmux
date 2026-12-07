@@ -22,6 +22,7 @@ struct TerminalComposer: View {
     @State private var photoItems: [PhotosPickerItem] = []
     /// The finger on the field, for its drawn surface's touch light (`ComposerFieldSurface`).
     @State private var fieldPress = ComposerFieldPress()
+    @Environment(\.layoutDirection) private var layoutDirection
     private let voice = AgentVoiceLauncher.shared
 
     var body: some View {
@@ -175,8 +176,11 @@ struct TerminalComposer: View {
         .clipShape(.rect(cornerRadius: TerminalDockMetrics.fieldCornerRadius, style: .continuous))
         // The one-line glass look at every height (`ComposerFieldSurface`): iOS 26's glass changes
         // with the field's height over a dark theme's backing.
+        // The light's point is the text view's own (UIKit, left to right) past the field's leading
+        // inset, which holds only left to right: a right-to-left field shows no light rather than
+        // one mirrored away from the finger.
         .composerFieldSurface(cornerRadius: TerminalDockMetrics.fieldCornerRadius, backing: model.pageBackground,
-                              press: fieldPress)
+                              press: layoutDirection == .leftToRight ? fieldPress : nil)
     }
 
     private var sendButton: some View {

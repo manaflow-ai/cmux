@@ -46,8 +46,13 @@ final class ComposerPressObserver: UIGestureRecognizer, UIGestureRecognizerDeleg
         delegate = self
     }
 
+    /// The finger the light follows: the first one down. A second finger neither moves the light
+    /// nor ends it.
+    private weak var tracked: UITouch?
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
+        if tracked == nil { tracked = touches.first }
         report(touches)
     }
 
@@ -56,25 +61,34 @@ final class ComposerPressObserver: UIGestureRecognizer, UIGestureRecognizerDeleg
         report(touches)
     }
 
-    // Lifting or a cancel ends the watch; reset() then reports the lift.
+    // The tracked finger lifting or cancelled ends the watch and the light (reset() reports the
+    // lift again once every finger is up).
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
-        if state == .possible { state = .failed }
+        end(touches)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
-        if state == .possible { state = .failed }
+        end(touches)
     }
 
     override func reset() {
         super.reset()
+        tracked = nil
         onChange(nil)
     }
 
-    /// The point in the view's visible bounds, so a scrolled text view still gives the spot on screen.
+    private func end(_ touches: Set<UITouch>) {
+        guard state == .possible, tracked.map({ touches.contains($0) }) ?? true else { return }
+        state = .failed
+        onChange(nil)
+    }
+
+    /// The tracked finger's point in the view's visible bounds, so a scrolled text view still
+    /// gives the spot on screen.
     private func report(_ touches: Set<UITouch>) {
-        guard let view, let touch = touches.first else { return }
+        guard let view, let touch = tracked, touches.contains(touch) else { return }
         let point = touch.location(in: view)
         onChange(CGPoint(x: point.x - view.bounds.minX, y: point.y - view.bounds.minY))
     }

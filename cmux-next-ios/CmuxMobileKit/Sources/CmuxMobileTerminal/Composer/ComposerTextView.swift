@@ -114,6 +114,12 @@ struct ComposerTextView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
+    /// A finger still on the field when it goes (find takes its place) never lifts for it: end
+    /// the touch light here, so it is not held when the field comes back.
+    static func dismantleUIView(_ uiView: ComposerUITextView, coordinator: Coordinator) {
+        coordinator.parent.onPress?(nil)
+    }
+
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerTextView
         var lastFocusRequest = 0

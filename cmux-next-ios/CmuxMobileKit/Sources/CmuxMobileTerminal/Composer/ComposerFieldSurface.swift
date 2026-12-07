@@ -18,9 +18,10 @@ import UIKit
 /// there is a fill and a 1 pt rim. Over a dark backing this draws the one-line glass's fill and rim
 /// for that backing (`ComposerFieldLook.glass26(over:)`), so the field keeps that look as it grows,
 /// and a touch lights it the way the interactive glass does (`ComposerFieldPress`). Over a light
-/// theme's backing the glass turns light and already keeps one look at every height, so the field
-/// stays glass there. The paperclip and voice circles beside it stay real glass: they are always
-/// 40 pt.
+/// theme's backing the iOS 26 glass turns light and moves by at most 6 as it grows, so the field
+/// stays glass there. A dark theme with a channel past the measured grays (64, as Catppuccin
+/// Frappé's 0x46 blue) keeps the glass too, and with it the glass's height change. The paperclip
+/// and voice circles beside it stay real glass: they are always 40 pt.
 struct ComposerFieldSurface: ViewModifier {
     let cornerRadius: CGFloat
     /// What the dock paints behind the field: the terminal theme's background.
@@ -154,8 +155,8 @@ struct ComposerFieldLook: Equatable {
         rim: [Color(white: 48.0 / 255), Color(white: 41.0 / 255), Color(white: 33.0 / 255)])
 
     /// The drawn look for a field over `backing`, or nil where the field keeps the system's glass:
-    /// iOS 27 (its glass keeps one look at every height and adapts to what is behind it), and a
-    /// backing past ``measuredBackingLimit``.
+    /// iOS 27 (over a dark theme its fill, sides and bottom keep one look at every height, and it
+    /// adapts to what is behind it), and a backing past ``measuredBackingLimit``.
     static func current(over backing: UIColor, reduceTransparency: Bool, increasedContrast: Bool) -> ComposerFieldLook? {
         if #available(iOS 27.0, *) { return nil }
         guard let look = glass26(over: backing) else { return nil }

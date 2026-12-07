@@ -133,5 +133,17 @@ struct ComposerFieldLookTests {
         let other = UIPanGestureRecognizer()
         #expect(observer.delegate?.gestureRecognizer?(observer, shouldRecognizeSimultaneouslyWith: other) == true)
     }
+
+    /// The watcher ends each touch sequence by reporting the lift (UIKit resets it after the last
+    /// finger lifts or the touch is cancelled), so the light never stays on.
+    @Test func pressObserverReportsTheLiftOnReset() {
+        let press = ComposerFieldPress()
+        let observer = ComposerPressObserver { press.update($0) }
+        press.update(CGPoint(x: 40, y: 12))
+        #expect(press.isDown)
+        observer.reset()
+        #expect(!press.isDown && press.touches == 1)
+        #expect(observer.state == .possible)
+    }
 }
 #endif
