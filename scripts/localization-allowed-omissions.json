@@ -8713,5 +8713,22 @@
         ]
       }
     }
+  },
+  "codeBoxes.label": {
+    "source": "Code",
+    "identityLocales": {
+      "de": {
+        "reason": "Code is the standard German noun for a sign-in or pairing code.",
+        "values": [
+          "Code"
+        ]
+      },
+      "fr": {
+        "reason": "Code is the standard French noun for a sign-in or pairing code.",
+        "values": [
+          "Code"
+        ]
+      }
+    }
   }
 }
