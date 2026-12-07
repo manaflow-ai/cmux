@@ -101,7 +101,6 @@ import { currentLanguage, translatorFor } from "../i18n";
 import { writeCall } from "./writeLabelModel";
 import { oneRowPerCall } from "./oneRowPerCall.experiment";
 import { MEMORY_OFFER } from "./memoryInbox";
-import { PROMPT_COACH } from "./promptCoach";
 import { PRESET_APPROVAL } from "./presetApproval";
 import { githubConnectNeed } from "./githubConnect";
 
@@ -1591,7 +1590,8 @@ function shapedTurn(
     // up and under your current running tool call or whatever").
     const runs = messaged;
     // The person's in-flight steer draws in place in the body (`sentHere`); its stretch's footer arrives in the frame it is drawn, as for a recorded one.
-    const body = sinceAboveWorked(supersededFooters(runs, turn, endedByPerson, user.at, live, stacked));
+    const footed = supersededFooters(runs, turn, endedByPerson, user.at, live, stacked);
+    const body = sinceAboveWorked(footed, source.at(-1)?.kind === SINCE_DIVIDER);
     // A running turn's line drawn below stays its last row, under held prompts (a waiting steer, a failed send).
     // Not a compaction's line over prompts waiting for its end: its note takes its place, so they never
     // move down under it (Leo, 2026-11-29: "when you press enter, the stuff should just start playing").
@@ -1737,13 +1737,17 @@ export function sameShape(a: unknown, b: unknown, depth: number): boolean {
 /// place falls (before the work, inside it, at its end, between their steers and replies): a line
 /// before or after it, whichever is fewer rows away (earlier on a tie). Leo, 2026-11-29: "ok i just saw "8 new messages" settle in between two of my
 /// steered messages instead of going on the closest worked for. new or old, doesn't matter".
-/// With no "Worked for" the divider stays put.
-function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
+/// With no "Worked for" the divider stays put. `readWhole`: the line follows every row of the turn (the
+/// person read all of it), and a reply in sight above it keeps it there: riding up over that reply drew
+/// the turn they had read as new, one turn early on each such return (4f74ed0459f0 dropped this stop of
+/// 4bbb9ed9d074's along with the steers'; cmux-next, 2026-12-06).
+function sinceAboveWorked(body: AcpmuxRow[], readWhole: boolean): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
   let before = at - 1;
   // ends: `before` falls by one each pass, stopping at a Worked line or below 0.
-  while (before >= 0 && body[before]!.kind !== WORKED) before -= 1;
+  for (; before >= 0 && body[before]!.kind !== WORKED; before -= 1)
+    if (readWhole && isReply(body[before]!) && !body[before]!.foldedReply) return body;
   let after = at + 1;
   // ends: `after` rises by one each pass, stopping at a Worked line or the body's end.
   while (after < body.length && body[after]!.kind !== WORKED) after += 1;
@@ -2573,9 +2577,17 @@ function shapeTurn(
   const lastWords = answer
     ? undefined
     : [...body].reverse().find((row) => replies.has(row.id) && row.inBackground === undefined);
+  // Under every arm, the fold never hides a reply the person is meant to read (`answerProse`): Lawrence's
+  // "everything but final assistant message" is the narration and work around it, not an answer written
+  // before a call (Leo: "bro the text getting overly hidden bug is here again", over a closed "Worked for
+  // 16s" that hid a bulleted answer sent on by SendMessage, only its one-line receipt beside it).
   const keptByArm: ReadonlySet<string> =
     repliesArm === "answer"
-      ? new Set([...(cutOff ? [cutOff.reply.id] : []), ...(lastWords ? [lastWords.id] : [])])
+      ? new Set([
+          ...(cutOff ? [cutOff.reply.id] : []),
+          ...(lastWords ? [lastWords.id] : []),
+          ...answerProse(body, answer),
+        ])
       : replies;
   const allSteerDialogue = steerDialogueIn(body);
   // The `stacked` and `inline` arms (turnFoldSteered.experiment.ts) fold the whole turn under one
@@ -3529,8 +3541,6 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === SINCE_DIVIDER ||
   // A memory offer awaits Accept or Dismiss (MemoryOfferCard.tsx).
   row.kind === MEMORY_OFFER ||
-  // A prompt coach card is about the chat's first prompt (PromptCoachCard.tsx).
-  row.kind === PROMPT_COACH ||
   // A preset approval awaits Approve or Not now (PresetApprovalCard.tsx).
   row.kind === PRESET_APPROVAL ||
   // A policy the harness cannot keep: the agent runs without the asks the person chose.
@@ -5152,6 +5162,59 @@ export function isTakeaway(row: AcpmuxRow): boolean {
     /\?|```|~~~|\n\s*\n|^\s*(?:[-*+]|\d+[.)])\s|\]\(|https?:\/\//m.test(text) ||
     !isWorkNarration(text)
   );
+}
+
+/// A reply a person is meant to read, which no closed fold hides: structured markdown (a heading, a
+/// list, a table, a code block), a second paragraph, or more than about two lines, unless it is
+/// recognizable progress narration ("Let me check the logs."). Stricter than `isTakeaway`: a one-line
+/// note still folds with the work under the `answer` arm (Lawrence, 2026-11-19), but an answer written
+/// before a call never does, whatever phase the harness gave it (#42279; regressed by #47642).
+export function isSubstantiveReply(row: AcpmuxRow): boolean {
+  if (!isReply(row) || row.incoming || row.inBackground !== undefined) return false;
+  const text = (row.text ?? "").trim();
+  if (isWorkNarration(text)) return false;
+  return (
+    text.length > 2 * SHORT_NOTE_CHARS ||
+    /^\s{0,3}#{1,6}\s|^\s*(?:[-*+]|\d+[.)])\s|^\s*\|.*\|\s*$|```|~~~/m.test(text) ||
+    (/\n\s*\n/.test(text) && text.length > SHORT_NOTE_CHARS)
+  );
+}
+
+/// A step whose every call sends a message to another agent or session (SendMessage, a send group):
+/// delivering words already written, not work that makes the reply before it narration.
+function onlySends(row: AcpmuxRow): boolean {
+  if (row.kind !== "activity" || !row.items?.length) return false;
+  const calls = row.items.filter((item) => item.tool).length;
+  return calls > 0 && sentMessages(row.items) >= calls;
+}
+
+/// The replies in a finished turn's body that stay beside its closed fold besides its answer: each
+/// substantive one (`isSubstantiveReply`), and a reply followed only by message sends before the
+/// turn's last reply, which is the answer those sends carry (the last reply being their receipt).
+function answerProse(body: readonly AcpmuxRow[], answer: AcpmuxRow | undefined): string[] {
+  const kept: string[] = [];
+  for (const row of body) if (row !== answer && isSubstantiveReply(row)) kept.push(row.id);
+  let last = body.length - 1;
+  while (last >= 0 && !(isReply(body[last]!) && body[last]!.inBackground === undefined)) last -= 1;
+  let at = last - 1;
+  let sends = 0;
+  for (; at >= 0; at -= 1) {
+    const row = body[at]!;
+    if (onlySends(row)) sends += 1;
+    // A step of thinking alone sits between too; anything else is the work the reply narrated.
+    else if (!(row.kind === "activity" && !isWork(row))) break;
+  }
+  const before = body[at];
+  if (
+    sends > 0 &&
+    before &&
+    before !== answer &&
+    isReply(before) &&
+    !before.incoming &&
+    before.inBackground === undefined
+  )
+    kept.push(before.id);
+  return kept;
 }
 
 /// Only recognizable short progress narration belongs to the work. Unknown prose can be a brief

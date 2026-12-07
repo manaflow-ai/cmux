@@ -56,7 +56,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # Style guards (lint, format, size, drift) warn everywhere but main and release tags, which stay strict (Leo
@@ -78,7 +78,9 @@ jobs:
         image: postgres:17@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
         env:
           POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
+        # A random host port (the container's 5432 on whatever the host frees): two jobs on one runner host
+        # collided on a fixed 5432 ("Bind for 0.0.0.0:5432 failed: port is already allocated", 2026-12-06).
+        ports: ["5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
@@ -117,7 +119,7 @@ jobs:
       - name: Rails tests (scratch Postgres, fake PlanetScale, fake wrangler, fake image provider)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
-          SCRATCH_URL: postgres://postgres:postgres@localhost:5432/postgres
+          SCRATCH_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
         # test/cmux-old.test.ts regenerates the committed spec from the v0.65.1 tag; the depth-1 checkout has no tags.
         run: |
           git cat-file -e "v0.65.1^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "refs/tags/v0.65.1:refs/tags/v0.65.1"

@@ -1,4 +1,4 @@
-import { isCloudChatFolder } from "./folderlessCloud";
+import { isCloudChatFolder, isCloudMirrorFolder } from "./folderlessCloud";
 import {
   githubFolder,
   githubFolderRepo,
@@ -53,10 +53,11 @@ export function githubSource(state: GitHubPickerState): {
   return { status: "composer.envConnected" };
 }
 
-/// Add project's GitHub row, on its right: the status's words, and the connected account's name once the
-/// repositories are read (Cloud v2 answers the account of this Mac's gh login, cloudV2GitHub.ts).
-export function githubRowStatus(state: GitHubPickerState, t: (key: StringKey) => string): string {
-  const status = githubSource(state).status;
+/// Add project's GitHub row, on its right: the words of its status (`githubSource`'s, which the row reads itself:
+/// the row opens the GitHub page, and that page carries the status's action, Retry or Refresh), and the connected
+/// account's name once the repositories are read (Cloud v2 answers the account of this Mac's gh login,
+/// cloudV2GitHub.ts).
+export function githubRowStatus(state: GitHubPickerState, status: StringKey, t: (key: StringKey) => string): string {
   const account = status === "composer.envConnected" ? state.status?.account : undefined;
   return account ? `${t(status)} · ${account}` : t(status);
 }
@@ -78,10 +79,39 @@ export type CloudFolder = {
   machine: string;
   stage?: string;
   disabled?: boolean;
+  /// The machine's own home, offered for a machine with no folder a chat worked in: a row of Add project's
+  /// "Folder on a Cloud machine" only, never of the folder menu itself.
+  home?: true;
+  /// What tells this machine from another beside its name: the chat it ran last.
+  note?: string;
 };
 
+/// The Cloud folders the folder menu itself lists, under their machines' names: the folders chats worked in. A
+/// machine's bare home (`home`) is offered under Add project only: listed here, every machine with no such folder
+/// was a section of one row reading "~ /home/cmux".
+export function menuCloudFolders(folders: readonly CloudFolder[]): CloudFolder[] {
+  return folders.filter((folder) => !folder.home);
+}
+
+/// A chat whose start failed before any turn completed: its folder is no place a chat worked (cmux#76192).
+/// `turnCount` counts dispatched turns, so a start whose first prompt went out and failed has 1; more means an
+/// earlier turn ran there.
+function neverStarted(session: { lane?: string; turnCount?: number; worked?: boolean }): boolean {
+  return (session.lane === "failed" || session.lane === "lost") && !session.worked && (session.turnCount ?? 0) <= 1;
+}
+
+/// The folders chats worked in on Cloud machines, grouped by machine. Never a chat's private folder
+/// (`~/chats/<chat>`), a folder of this Mac held for one chat (`~/chats/folders/<session>/<name>`), nor the folder
+/// of a chat that never started: a failed start leaves no project and no machine section behind (cmux#76192).
 export function cloudSourceFolders(
-  sessions: readonly { peer?: string; cwd?: string; host?: string }[],
+  sessions: readonly {
+    peer?: string;
+    cwd?: string;
+    host?: string;
+    lane?: string;
+    turnCount?: number;
+    worked?: boolean;
+  }[],
   machines: readonly { id: string; label: string; kind: string; detail?: string; disabled?: boolean }[],
   peerKinds: Readonly<Record<string, string>>,
 ): CloudFolder[] {
@@ -91,7 +121,8 @@ export function cloudSourceFolders(
     const peer = session.peer;
     if (!peer || peerKinds[peer] !== "cloud") continue;
     const path = session.cwd?.replace(/\/+$/, "");
-    if (!path?.startsWith("/") || isCloudChatFolder(path) || isAgentHome(path)) continue;
+    if (!path?.startsWith("/") || isCloudChatFolder(path) || isCloudMirrorFolder(path) || isAgentHome(path)) continue;
+    if (neverStarted(session)) continue;
     const machine = byPeer.get(peer);
     const group = groups.get(peer) ?? new Map<string, CloudFolder>();
     if (!group.has(path))

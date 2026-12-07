@@ -7,7 +7,7 @@ import { useT } from "../i18n";
 import { sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
 import { AnnotationList } from "./AnnotationChip";
 import { revealAnnotation } from "./annotationActions";
-import "./annotations.css";
+import "../../../annotations/annotations.css";
 
 const CLOSE_DELAY_MS = 100;
 
