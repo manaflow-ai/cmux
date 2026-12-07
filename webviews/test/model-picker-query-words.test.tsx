@@ -944,3 +944,38 @@ describe("search words delivered with the catalog", () => {
     }
   });
 });
+
+describe("space-separated x high and mode fit on harnesses without efforts", () => {
+  test("neon x high matches Antigravity Neon at Extra High", async () => {
+    const landed = await openPicker();
+    await type("neon x high");
+    expect(highlighted(), listed().join("\n")).toMatchObject({ family: "antigravity", id: "gemini-4-neon" });
+    await pressReturn();
+    expect(landed.at(-1)).toMatchObject({ kind: "combo", harness: "antigravity", model: "gemini-4-neon", effort: "xhigh" });
+  });
+
+  test("opus ultracode ranks Claude Code ahead of routers with no efforts and lands ultracode even when Claude efforts are unlisted", async () => {
+    const landed = await openPicker(undefined, {
+      harness: "opencode",
+      model: "anthropic/claude-opus-5-5",
+      entries: [
+        {
+          id: "opencode",
+          name: "OpenCode",
+          family: "opencode",
+          models: [{ id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" }],
+        },
+        {
+          id: "claude",
+          name: "Claude Code",
+          kind: "claude-stdio",
+          models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5" }],
+        },
+      ],
+    });
+    await type("opus ultracode");
+    expect(highlighted(), listed().join("\n")).toMatchObject({ family: "claude", id: "claude-opus-5-5" });
+    await pressReturn();
+    expect(landed.at(-1)).toMatchObject({ kind: "combo", harness: "claude", model: "claude-opus-5-5", effort: "ultracode" });
+  });
+});

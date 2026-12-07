@@ -154,11 +154,11 @@ export function parseQuery(
   const typing = typingWords(query, typed, efforts, words);
   for (let index = 0; index < typed.length; index += 1) {
     const word = typed[index]!;
-    // "extra high" is one effort in two words, also as "extra hi", and while "high" is still being typed.
+    // "extra high" and "x high" are one effort in two words, also as "extra hi", and while "high" is still being typed.
     const next = typed[index + 1];
     const last = index + 1 === typed.length - 1 && open;
     const pair =
-      word === "extra" &&
+      (word === "extra" || word === "x") &&
       efforts.has("xhigh") &&
       next !== undefined &&
       (next === "high" || words.efforts.get(next) === "high" || (last && "high".startsWith(next)))
@@ -201,7 +201,8 @@ function typingWords(
     ...[...vocabulary.efforts].filter(([, effort]) => efforts.has(effort)).map(([spelling]) => spelling),
     ...[...vocabulary.modes].filter(([, mode]) => efforts.has(MODE_EFFORT[mode]!)).map(([spelling]) => spelling),
   ];
-  if (words.at(-2) === "extra" && efforts.has("xhigh") && "high".startsWith(last)) return ["extra", last];
+  if ((words.at(-2) === "extra" || words.at(-2) === "x") && efforts.has("xhigh") && "high".startsWith(last))
+    return [words.at(-2)!, last];
   return forms.some((form) => form !== last && form.startsWith(last)) ? [last] : [];
 }
 
@@ -299,18 +300,20 @@ export function levelFit(model: QueryModel, query: ParsedQuery, offersMode: bool
   const wanted = query.mode ? MODE_EFFORT[query.mode] : query.effort;
   if (wanted) {
     const listed = model.efforts ?? [];
-    if (listed.length === 0) fit = "unknown";
-    else if (!listed.some((effort) => effort.toLowerCase() === wanted) || (query.mode && !offersMode)) fit = "lacks";
+    if (query.mode && !offersMode) fit = "lacks";
+    else if (listed.length === 0) fit = "unknown";
+    else if (!listed.some((effort) => effort.toLowerCase() === wanted)) fit = "lacks";
   }
   if (query.fast && model.fast === false) fit = "lacks";
   return fit;
 }
 
 /// The effort a pick of `model` lands for `query`: the mode where the model's harness offers it on a
-/// model that runs its effort; the named effort as the model lists it; a model whose catalog lists
-/// efforts without the named one lands its nearest (default for now: "opus 4.5 max" lists Opus 4.5
-/// at High, its nearest, rather than nothing); a model that lists none lands the named one, which the
-/// chat settles once the agent reports its levels (ComposerPickers' pending combo).
+/// model that runs its effort (or whose catalog has not listed efforts yet); the named effort as the
+/// model lists it; a model whose catalog lists efforts without the named one lands its nearest (default
+/// for now: "opus 4.5 max" lists Opus 4.5 at High, its nearest, rather than nothing); a model that lists
+/// none lands the named one, which the chat settles once the agent reports its levels (ComposerPickers'
+/// pending combo).
 export function landedEffort(
   model: QueryModel & { defaultEffort?: string },
   query: ParsedQuery,
@@ -320,7 +323,7 @@ export function landedEffort(
   if (!wanted) return undefined;
   const listed = model.efforts ?? [];
   const has = listed.find((effort) => effort.toLowerCase() === wanted);
-  if (query.mode && offersMode && has) return query.mode;
+  if (query.mode && offersMode && (listed.length === 0 || has)) return query.mode;
   if (listed.length === 0 || has) return modelEffort(model, wanted);
   const recommended = model.defaultEffort?.toLowerCase();
   const nearest = nearestLevel(
