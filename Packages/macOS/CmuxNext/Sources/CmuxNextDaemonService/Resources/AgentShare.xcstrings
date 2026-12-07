@@ -8384,6 +8384,399 @@
           }
         }
       }
+    },
+    "agentShare.team.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مشاركة «%1$@» مع %2$@؟"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podijeliti „%1$@” sa %2$@?"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Del “%1$@” med %2$@?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„%1$@“ mit %2$@ teilen?"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share “%1$@” with %2$@?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Compartir «%1$@» con %2$@?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Partager « %1$@ » avec %2$@ ?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Condividere “%1$@” con %2$@?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」を %2$@ と共有しますか？"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចែករំលែក “%1$@” ជាមួយ %2$@ ឬ?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@”을(를) %2$@ 팀과 공유할까요?"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dele «%1$@» med %2$@?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udostępnić „%1$@” zespołowi %2$@?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compartilhar “%1$@” com %2$@?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поделиться «%1$@» с %2$@?"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชร์ “%1$@” กับ %2$@ ไหม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” %2$@ ile paylaşılsın mı?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поділитися «%1$@» з %2$@?"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chia sẻ “%1$@” với %2$@?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与 %2$@ 共享“%1$@”？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "與 %2$@ 共享「%1$@」？"
+          }
+        }
+      }
+    },
+    "agentShare.team.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لأعضاء الفريق %1$@ تسجيل الدخول لرؤية هذه الدردشة، بما في ذلك مخرجات الأوامر وتفكير الوكيل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Članovi tima %1$@ mogu se prijaviti i vidjeti ovaj chat, uključujući izlaz komandi i razmišljanje agenta."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medlemmer af teamet %1$@ kan logge ind og se denne chat, herunder kommandooutput og agentens ræsonnement."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mitglieder des Teams %1$@ können sich anmelden und diesen Chat sehen, einschließlich Befehlsausgaben und der Überlegungen des Agenten."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Members of team %1$@ can sign in to see this chat, including command output and the agent’s reasoning."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los miembros del equipo %1$@ pueden iniciar sesión para ver este chat, incluida la salida de los comandos y el razonamiento del agente."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les membres de l’équipe %1$@ peuvent se connecter pour voir cette discussion, y compris la sortie des commandes et le raisonnement de l’agent."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I membri del team %1$@ possono accedere per vedere questa chat, inclusi l’output dei comandi e il ragionamento dell’agente."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チーム %1$@ のメンバーはサインインしてこのチャットを閲覧できます。コマンドの出力やエージェントの推論も含まれます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "សមាជិកនៃក្រុម %1$@ អាចចូលគណនីដើម្បីមើលការជជែកនេះ រួមទាំងលទ្ធផលពាក្យបញ្ជា និងការវែកញែករបស់ភ្នាក់ងារ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 팀의 멤버는 로그인하여 이 채팅을 볼 수 있으며, 여기에는 명령 출력과 에이전트의 추론이 포함됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medlemmer av teamet %1$@ kan logge på og se denne chatten, inkludert kommandoutdata og agentens resonnement."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Członkowie zespołu %1$@ mogą się zalogować, aby zobaczyć ten czat, w tym wyniki poleceń i rozumowanie agenta."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Membros da equipe %1$@ podem entrar para ver este chat, incluindo a saída dos comandos e o raciocínio do agente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Участники команды %1$@ могут войти и просмотреть этот чат, включая вывод команд и рассуждения агента."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สมาชิกของทีม %1$@ สามารถลงชื่อเข้าใช้เพื่อดูแชทนี้ได้ รวมถึงผลลัพธ์ของคำสั่งและการให้เหตุผลของเอเจนต์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ekibinin üyeleri oturum açarak komut çıktısı ve ajanın akıl yürütmesi dahil bu sohbeti görebilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Учасники команди %1$@ можуть увійти й переглянути цей чат, зокрема вивід команд і міркування агента."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thành viên của nhóm %1$@ có thể đăng nhập để xem cuộc trò chuyện này, bao gồm đầu ra lệnh và suy luận của tác tử."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "团队 %1$@ 的成员可以登录查看此聊天，包括命令输出和智能体的推理。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "團隊 %1$@ 的成員可以登入查看此聊天，包括指令輸出和代理程式的推理。"
+          }
+        }
+      }
+    },
+    "agentShare.team.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تغيّر الحساب أو الفريق أو الدردشة. افتح المشاركة مرة أخرى لتأكيد من يحصل على الوصول."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Račun, tim ili chat su se promijenili. Ponovo otvorite Dijeljenje da potvrdite ko dobija pristup."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontoen, teamet eller chatten er ændret. Åbn Del igen for at bekræfte, hvem der får adgang."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das Konto, das Team oder der Chat hat sich geändert. Öffne Teilen erneut, um zu bestätigen, wer Zugriff erhält."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The account, team, or chat changed. Open Share again to confirm who gets access."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La cuenta, el equipo o el chat han cambiado. Abre Compartir de nuevo para confirmar quién obtiene acceso."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le compte, l’équipe ou la discussion a changé. Rouvrez Partager pour confirmer qui obtient l’accès."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’account, il team o la chat sono cambiati. Apri di nuovo Condividi per confermare chi ottiene l’accesso."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アカウント、チーム、またはチャットが変更されました。もう一度「共有」を開いて、アクセスできる相手を確認してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "គណនី ក្រុម ឬការជជែកបានផ្លាស់ប្តូរ។ បើកការចែករំលែកម្តងទៀត ដើម្បីបញ្ជាក់អ្នកដែលទទួលបានសិទ្ធិចូលប្រើ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "계정, 팀 또는 채팅이 변경되었습니다. 공유를 다시 열어 누가 접근 권한을 받는지 확인하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kontoen, teamet eller chatten er endret. Åpne Del på nytt for å bekrefte hvem som får tilgang."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Konto, zespół lub czat uległy zmianie. Otwórz ponownie Udostępnij, aby potwierdzić, kto otrzyma dostęp."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A conta, a equipe ou o chat mudou. Abra Compartilhar novamente para confirmar quem recebe acesso."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аккаунт, команда или чат изменились. Снова откройте «Поделиться», чтобы подтвердить, кто получит доступ."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บัญชี ทีม หรือแชทมีการเปลี่ยนแปลง เปิดการแชร์อีกครั้งเพื่อยืนยันว่าใครจะได้รับสิทธิ์เข้าถึง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hesap, ekip veya sohbet değişti. Kimin erişim alacağını onaylamak için Paylaş’ı yeniden açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обліковий запис, команда або чат змінилися. Знову відкрийте «Поділитися», щоб підтвердити, хто отримає доступ."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tài khoản, nhóm hoặc cuộc trò chuyện đã thay đổi. Hãy mở lại Chia sẻ để xác nhận ai được quyền truy cập."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账户、团队或聊天已更改。请再次打开“共享”以确认谁可以访问。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "帳號、團隊或聊天已變更。請再次開啟「共享」以確認誰可以存取。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
