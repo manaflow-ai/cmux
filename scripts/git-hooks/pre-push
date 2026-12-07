@@ -589,14 +589,14 @@ else
     exit 1
 fi
 # 2b. Typecheck (always; refuses only on a finding or a compile error): the Swift files this push changes are read by
-#    scripts/ci/swift_build_break_lint.py (public declarations using a type from a plain `import`, seconds, no
-#    toolchain), then `cmux-typecheck-changed` is run if the machine provides one on PATH (it typechecks only the
+#    swift_build_break_lint.py, the copy install-git-hooks.sh puts beside this hook, never the pushed tree's (public
+#    declarations using a type from a plain `import`, seconds, no toolchain), then `cmux-typecheck-changed` is run if the machine provides one on PATH (it typechecks only the
 #    Swift packages the push touches and gives no verdict past its own bound). With no such command a one-line notice
 #    says so and CI's `cmux-next/compile` judges it. Skip once with CMUX_PREPUSH_TYPECHECK_SKIP_REASON="<why>".
 #    On 2026-12-05 NEXT's Release compile (8-10 min) was the first place `public func` over an internally imported
 #    type failed, and 13 PRs merged with that check red in 31 h. Limit CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS [150].
 phase typecheck
-TYPECHECK_LINT="$REPO_ROOT/scripts/ci/swift_build_break_lint.py"
+TYPECHECK_LINT="$HOOK_DIR/swift_build_break_lint.py"  # the reviewed copy beside this hook, never the pushed tree's
 if [[ -n "${CMUX_PREPUSH_TYPECHECK_SKIP_REASON:-}" ]]; then
     echo "pre-push: typecheck skipped: $CMUX_PREPUSH_TYPECHECK_SKIP_REASON" >&2
 elif (( HAS_WORK_TREE )); then
@@ -613,8 +613,8 @@ elif (( HAS_WORK_TREE )); then
     if (( ${#TYPECHECK_CHANGED[@]} )); then
         if [[ -f "$TYPECHECK_LINT" ]]; then
             bounded "swift break lint" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
-                bash -c 'cd "$1" && shift && "$0" -I scripts/ci/swift_build_break_lint.py --changed "$@"' \
-                "$PYTHON3_BIN" "$REPO_ROOT" "${TYPECHECK_CHANGED[@]}"
+                bash -c 'cd "$1" && lint="$2" && shift 2 && "$0" -I "$lint" --changed "$@"' \
+                "$PYTHON3_BIN" "$REPO_ROOT" "$TYPECHECK_LINT" "${TYPECHECK_CHANGED[@]}"
         fi
         TYPECHECK_CMD="$(command -v cmux-typecheck-changed || command -v check-typecheck-changed || true)"
         if [[ -n "$TYPECHECK_CMD" ]]; then
