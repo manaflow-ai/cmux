@@ -23,12 +23,6 @@ public final class ListApplyProbe {
     /// A tap on the status bar brought a list's first page back and the list went to its top:
     /// scrolling there (`animated`), or at once.
     public var onTopJump: (@MainActor (_ list: String, _ animated: Bool) -> Void)?
-    /// A list's scroll indicator was dragged to a place outside the pages it held: the rows there
-    /// showed `ms` after the place was asked for.
-    public var onSeek: (@MainActor (_ list: String, _ ms: Double) -> Void)?
-    /// Sends a list to a place of the whole list (0 its top, 1 its end) as a finger dragging
-    /// its scroll indicator does (the stress bench).
-    public var seek: [String: @MainActor (CGFloat) -> Void] = [:]
     /// The places of the workspaces each list's pages show now (nil: every row it has).
     public var pageWindow: [String: Range<Int>?] = [:]
 

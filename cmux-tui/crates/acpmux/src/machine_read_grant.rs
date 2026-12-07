@@ -75,17 +75,11 @@ pub fn load(path: &Path) -> Vec<ReadGrant> {
     load_store(path).grants
 }
 
-/// Write `store` to `path` (a temp file renamed over it), owner-only.
+/// Write `store` to `path` (a 0600 copy renamed over it, `home_fs::write`), owner-only, in the
+/// home this daemon holds.
 pub fn save_store(path: &Path, store: &Store) -> std::io::Result<()> {
     let body = serde_json::to_vec_pretty(store)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
-    }
-    std::fs::rename(tmp, path)
+    crate::home_fs::write(path, body)
 }
 
 /// A new grant of `folder` to `machine`, resolved and checked; `home` is this machine's home.
@@ -338,7 +332,7 @@ impl Store {
             self.asks.remove(at);
             return Ok(None);
         }
-        let ask = self.asks[at].clone();
+        let ask = self.asks.get(at).cloned().ok_or("no such ask")?;
         match ask.kind {
             AskKind::Read => {
                 let mut made = grant(&ask.machine, &ask.folder, home, expires_at, new_id)?;
