@@ -164,8 +164,11 @@ pub(super) struct ProcessTable {
 /// (`PROCESS_LIST_RECENT`, 500, in webviews' `session-info/processes.ts`).
 const HELD_ENDED: usize = 1024;
 
-/// A table shrinks once it holds this many ended processes.
-const SHRINK_AT: usize = 2 * HELD_ENDED;
+/// A table shrinks once it holds this many ended processes: a quarter past what a shrink leaves,
+/// not twice it. Every row between holds its strings (command, cwd, ids), so a 1 GB chat's
+/// checkpoint fold held 2,048 rows at its heap peak, 1.87 MB of rows and 1.10 MB of their
+/// strings (dhat, `god_daemon` `chat_size_sweep`; none at 1M, whose chat never reaches it).
+const SHRINK_AT: usize = HELD_ENDED + HELD_ENDED / 4;
 
 /// The seqs of the log [`Hub::fold_processes`] reads back at a time.
 pub(in crate::hub) const FOLD_WINDOW: u64 = 1 << 16;
@@ -451,6 +454,12 @@ impl ProcessTable {
     /// All appends go here, including records replayed from a logged process update.
     fn insert(&mut self, process: Process) -> usize {
         let at = self.processes.len();
+        // Past `HELD_ENDED`, a full Vec grows only to what the next shrink cuts back to, not by
+        // doubling: one push past 1,024 rows made room for 2,048, which `SHRINK_AT` never fills.
+        let room = SHRINK_AT + self.running.len() + self.daemon_running.len();
+        if at == self.processes.capacity() && (HELD_ENDED..room).contains(&at) {
+            self.processes.reserve_exact(room - at);
+        }
         self.by_id.insert(process.id.clone(), at);
         if !self.dropped.has_tool(&process.tool_call_id) {
             self.by_tool.entry(process.tool_call_id.clone()).or_insert(at);
