@@ -455,7 +455,6 @@ class BuildScriptSlicesTest(unittest.TestCase):
             "HOME": str(self.dir),
             "CARGO_HOME": str(self.dir / "cargo"),
             "CARGO_TARGET_DIR": str(self.dir / "target"),
-            "DEVELOPER_DIR": str(self.dir / "sdk"),
             "REAL_SED": shutil.which("sed"),
             "STUB_LOG": str(self.log),
             "STUB_SDK": str(self.dir / "sdk"),
