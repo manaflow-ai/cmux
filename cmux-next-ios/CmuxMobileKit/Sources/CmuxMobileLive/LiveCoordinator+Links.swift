@@ -1191,11 +1191,10 @@ extension LiveCoordinator {
         session.macName = owner.name
         // A file a Chief message links to previews from this Mac (absolute paths only).
         let fileScope = ArtifactThumbnailOwner.remote(accountID: userID, macID: owner.macID, resource: "chief")
-        let chiefFiles = LinkFileArtifactSource(macName: owner.name, baseDirectory: nil,
-                                                thumbnailCacheScope: fileScope) { [weak owner] in
+        session.fileSource = LinkFileArtifactSource(macName: owner.name, baseDirectory: nil,
+                                                    thumbnailCacheScope: fileScope) { [weak owner] in
             await owner?.servedLink
         }
-        session.fileSource = chiefFiles
         // Chief's settings show this Mac's last known model until it answers.
         session.macID = owner.macID
         // A newer link (or another focused Mac) took over while this one was opening: leave it be.
@@ -1248,8 +1247,7 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            // A recording Chief names on a line of its own plays as a video bubble (ChiefLocalVideo).
-            session.use(ChiefDaemonBackend(client: client, movies: .over(chiefFiles)))
+            session.use(ChiefDaemonBackend(client: client))
             chiefLive = true
             chiefStatus = nil
         } catch {

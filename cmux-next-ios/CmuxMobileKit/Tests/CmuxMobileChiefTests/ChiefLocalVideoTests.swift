@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import CmuxMobileArtifacts
 import Foundation
 import Testing
 @testable import CmuxMobileChief
@@ -182,5 +183,20 @@ private final class AskedPaths: @unchecked Sendable {
         }
         #expect(asked.all.count == 2)
         #expect(redrawnAgain?.attachments.first?.id != message.attachments.first?.id)
+    }
+}
+
+/// The live Chief gets its recording reader from the session's Mac file reader (LiveCoordinator sets
+/// `fileSource` before `use`), so the Mac's Chief plays recordings with no change where the backend is made.
+@Suite @MainActor struct ChiefLocalVideoSessionTests {
+    @Test func theSessionsMacFileReaderReadsChiefsRecordings() async throws {
+        let link = MockMacLink { _, request in FakeDaemon().respond(request) }
+        let client = DaemonClient(channel: try await link.openChannel(service: "chief", args: [:]))
+        let session = ChiefSession(backend: ChiefOfflineBackend())
+        let backend = ChiefDaemonBackend(client: client)
+        #expect(backend.core.movieSource.current == nil)
+        session.fileSource = LinkFileArtifactSource(macName: "Mac", baseDirectory: nil) { link }
+        session.use(backend)
+        #expect(backend.core.movieSource.current != nil)
     }
 }

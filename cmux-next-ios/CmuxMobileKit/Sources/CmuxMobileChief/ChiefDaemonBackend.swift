@@ -25,6 +25,12 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         control = ChiefControl(client: client)
     }
 
+    /// Reads the Mac's recordings a message names on lines of their own over `movies` from now on
+    /// (``ChiefSession`` passes its Mac file reader); nil: they stay links.
+    public func useMovies(_ movies: ChiefMacMovies?) {
+        core.movieSource.set(movies)
+    }
+
     /// The brain's engine controls (model, harness, effort, stop) on the same channel.
     public let control: ChiefControl
 
@@ -154,18 +160,6 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         private var attachmentBytes: [String: Data] = [:]
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
-        /// Reads the Mac's recordings (``ChiefLocalVideo``); nil: they stay links.
-        private let movieSource: ChiefMacMovies?
-        /// Recordings read, by message id, then by the Mac's path.
-        private var movies: [String: [String: ChiefMacMovie]] = [:]
-        /// "message id \n path": each message asks for each of its recordings once, read or not.
-        private var moviesAsked: Set<String> = []
-        /// The newest wire form of each message whose recordings are being read, drawn again as each is read.
-        private var waitingForMovies: [String: [String: Any]] = [:]
-        /// Reads running per message id.
-        private var movieReads: [String: Int] = [:]
-        /// The reads, cancelled when the conversation closes.
-        private var movieTasks: [Task<Void, Never>] = []
 
         init(client: DaemonClient, identity: ChiefIdentity, conversationID: String?, preferences: ChiefPreferences,
              movies: ChiefMacMovies? = nil) {
@@ -173,7 +167,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             self.identity = identity
             self.conversationID = conversationID
             self.preferences = preferences
-            movieSource = movies
+            movieSource.set(movies)
             wire = ChiefWire(identity: identity)
         }
 
@@ -304,6 +298,20 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
             return wire.message(object, peerReadSeq: peerReadSeq, bytes: attachmentBytes, movies: movies[id] ?? [:])
         }
 
+        /// Reads the Mac's recordings (``ChiefLocalVideo``), set at init or by the session
+        /// (``ChiefDaemonBackend/useMovies(_:)``); none: they stay links.
+        nonisolated let movieSource = ChiefMacMovieSource()
+        /// Recordings read, by message id, then by the Mac's path.
+        private var movies: [String: [String: ChiefMacMovie]] = [:]
+        /// "message id \n path": each message asks for each of its recordings once, read or not.
+        private var moviesAsked: Set<String> = []
+        /// The newest wire form of each message whose recordings are being read, drawn again as each is read.
+        private var waitingForMovies: [String: [String: Any]] = [:]
+        /// Reads running per message id.
+        private var movieReads: [String: Int] = [:]
+        /// The reads, cancelled when the conversation closes.
+        private var movieTasks: [Task<Void, Never>] = []
+
         /// The most recordings one message reads on its own, and how far back in the conversation (by seq) a
         /// message still reads them: scrolling back through old pages never starts downloads.
         static let moviesPerMessage = 3
@@ -313,7 +321,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, @unchecked Senda
         /// the message is drawn again with its video bubble. Each message reads its own copy (a path recorded
         /// again for a later message is read again).
         private func readMovies(for object: [String: Any], fromPage: Bool) {
-            guard let movieSource, let id = object["id"] as? String else { return }
+            guard let movieSource = movieSource.current, let id = object["id"] as? String else { return }
             let current = object["author"] as? String != identity.meID
                 && (object["retracted_at"] == nil || object["retracted_at"] is NSNull)
             // The newest form waits for the reads (an edit or unsend replaces it); a page never replaces an

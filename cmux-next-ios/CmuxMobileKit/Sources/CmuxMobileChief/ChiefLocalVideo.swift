@@ -152,3 +152,15 @@ public struct ChiefMacMovies: Sendable {
         }
     }
 }
+
+/// The recording reader a Chief backend uses, which the session may set after the backend is made.
+final class ChiefMacMovieSource: @unchecked Sendable {
+    private let lock = NSLock()
+    private var movies: ChiefMacMovies?
+
+    var current: ChiefMacMovies? { lock.withLock { movies } }
+
+    func set(_ movies: ChiefMacMovies?) {
+        lock.withLock { self.movies = movies }
+    }
+}
