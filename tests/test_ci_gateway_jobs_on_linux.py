@@ -34,6 +34,9 @@ GATEWAY_MAC = frozenset({
     "cmux-next.yml#daemon-test-fleet",
     "cmux-next.yml#dev-release-fleet",
     "cmux-next.yml#swift-test-fleet",
+    # The fast tier fallback when the Linux fleet client has no verdict: one ledger-admitted fleet Mac step, frozen to the
+    # label like its siblings above (the controller is tailnet-only: no cmux-linux route; 2026-12-05-fast-tier-grant-label.md).
+    "cmux-next.yml#fast-tier-mac-fleet",
     # #68742: the CEF shim compile on the pull request that changes it, one fleet step; its client is the
     # controller's, sha256-checked (tests/test_ci_cmux_ci_client_guarded.py FALLBACK).
     "cmux-next-cef-shim-compile.yml#shim-compile-fleet",
@@ -53,7 +56,6 @@ GATEWAY_MAC = frozenset({
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
-    "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
     # #74952: a signed-in Cloud move matrix, one fleet step and a wait, the same shape as readback-fleet.
     "cloud-move-matrix.yml#matrix-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
@@ -70,7 +72,6 @@ GATEWAY_MAC = frozenset({
     "rivals-nightly.yml#record-rivals-fleet",
     # #65798: the NIGHTLY readbacks submit one fleet step and wait; cmux-linux timed out fetching the client.
     "chat-move-nightly-readback.yml#readback-fleet",
-    "cloud-mvp-nightly-readback.yml#readback-fleet",
     # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY; linux-pickers-gone (host pins) froze them to the label.
     "cmux-next-ios-gestures.yml#gestures-fleet",
     "cmux-next-ios-try-ahead.yml#build-ahead",

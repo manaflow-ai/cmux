@@ -238,12 +238,12 @@ public final class CornerFlushChrome: NSView {
     /// the sidebar's `+` sits too; nil when the flush corner is off or the tabs are at the bottom. It
     /// may be negative: the strip's own top padding then sits above the window.
     static func topInset(of root: NSView) -> CGFloat? {
-        guard CornerFlush.current.isOn, DesignSettings.shared.tabBarPosition != .bottom, let window = root.window,
-              let lights = WindowTitlebar.trafficLightsFrame(in: window) else { return nil }
+        guard CornerFlush.current.isOn, DesignSettings.shared.tabBarPosition != .bottom, let window = root.window else { return nil }
         // The top row's one line (``WindowTitlebar/topRowLine(in:look:)``, from the density's tokens) where the window has one,
-        // never the lights' frame of the moment: AppKit puts them back at its own place when it lays its titlebar out again,
-        // and a card read from there moved the tabs with them. A standard titlebar keeps the lights' own line.
-        let centerFromTop = WindowTitlebar.topRowLine(in: window)?.centerY ?? root.bounds.maxY - root.convert(lights, from: nil).midY
+        // full screen included, never the lights' frame of the moment: AppKit puts them back at its own place when it lays its
+        // titlebar out again, and a card read from there moved the tabs with them. A standard titlebar keeps the lights' own line.
+        let lights = WindowTitlebar.trafficLightsFrame(in: window).map { root.bounds.maxY - root.convert($0, from: nil).midY }
+        guard let centerFromTop = WindowTitlebar.topRowLine(in: window)?.centerY ?? lights else { return nil }
         let scale = window.backingScaleFactor
         let chrome = PaneChromeMetrics.current
         let pillCenter = chrome.panePadding + chrome.pillTop(scale: scale) + Metrics.tabHeight / 2
