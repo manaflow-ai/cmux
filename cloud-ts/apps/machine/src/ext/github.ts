@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId } from "@cloud-ts/protocol";
@@ -378,13 +379,9 @@ export function refusalLine(kind: "credential" | "gh", repo: string | null, e: E
 }
 type Pending = { resolve: (c: GithubTokenResult) => void; reject: (e: Error) => void; timer: Timer };
 
-const real = (p: string) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return p;
-  }
-};
+// The promise form: a git run inside a chat's projected folder names a path this process serves itself
+// (projection-nfs4.ts), and a synchronous lookup there held the thread its file server needs (cmux#76271).
+const real = (p: string) => realpath(p).catch(() => p);
 
 class GithubExt implements MachineExt {
   readonly ns = GITHUB_NS;
@@ -438,7 +435,7 @@ class GithubExt implements MachineExt {
   private async local(f: URLSearchParams): Promise<string> {
     const op = f.get("op");
     const input = f.get("input") ?? "";
-    const sessionId = this.sessionFor(f.get("session") ?? "", f.get("cwd") ?? "");
+    const sessionId = await this.sessionFor(f.get("session") ?? "", f.get("cwd") ?? "");
     if (op === "token") return (await this.credential(parseRepoPath(input), sessionId)).token;
     if (op === "hosts-get" || op === "hosts-erase") return op === "hosts-get" ? this.hostCredential(input) : "";
     // git's credential protocol: key=value lines.
@@ -483,13 +480,13 @@ class GithubExt implements MachineExt {
   }
 
   /** The session a git or gh run belongs to: named by its env, else the session whose folder holds its cwd. */
-  private sessionFor(named: string, cwd: string): string | undefined {
+  private async sessionFor(named: string, cwd: string): Promise<string | undefined> {
     if (named) return named;
     if (!cwd || !this.api) return undefined;
-    const here = real(cwd);
+    const here = await real(cwd);
     let best: { id: string; len: number } | undefined;
     for (const [id, s] of this.api.sessions) {
-      const root = real(s.cwd);
+      const root = await real(s.cwd);
       if ((here === root || here.startsWith(`${root}/`)) && (!best || root.length > best.len)) best = { id, len: root.length };
     }
     return best?.id;

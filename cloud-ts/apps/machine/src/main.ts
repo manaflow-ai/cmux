@@ -127,11 +127,13 @@ const TERM_KILL_MS = 3000;
  * Terminals whose folder is being looked up (`termCwd`, off this thread): the open asked for last, and whether the
  * terminal was closed meanwhile. A second open of the same terminal is that one; a close ends it before its shell.
  */
-const opening = new Map<string, { m: TermOpen; closed?: boolean }>();
+const opening = new Map<string, { m: TermOpen; closed?: boolean; input: string[] }>();
 async function openTerm(asked: TermOpen) {
   const was = opening.get(asked.termId);
-  if (was) return void (was.m = asked);
-  const o: { m: TermOpen; closed?: boolean } = { m: asked };
+  // Asked again while its folder is looked up: this open is the one, even after a close (a client's socket that
+  // died and came back closes, then opens).
+  if (was) return void Object.assign(was, { m: asked, closed: false });
+  const o: { m: TermOpen; closed?: boolean; input: string[] } = { m: asked, input: [] };
   opening.set(asked.termId, o);
   let cwd: string;
   try {
@@ -153,6 +155,8 @@ async function openTerm(asked: TermOpen) {
   });
   const t: { proc: typeof proc; closing?: boolean; again?: TermOpen } = { proc };
   terms.set(m.termId, t);
+  // Keys typed while the folder was looked up go to the shell in order.
+  for (const data of o.input) proc.terminal?.write(Buffer.from(data, "base64"));
   void proc.exited.then((code) => {
     terms.delete(m.termId);
     // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
@@ -387,7 +391,8 @@ function bind(next: Identity) {
     // pings to show it dead, and every wake's file was passed over as "linked". The chat's machine read Awake and
     // answered no prompt for a quarter of an hour (cmux#76271).
     if (parked) modelProxy?.woke();
-    dial();
+    // The host check again, as the resume path does: a clone that woke holding its source's file says nothing.
+    dial(soon(next));
     return;
   }
   // Dial at once; whether the file is this host's is checked while the socket connects (a
@@ -579,6 +584,7 @@ async function handle(m: ToMachine) {
       return;
     }
     case "term.input":
+      if (!terms.has(m.termId)) return void opening.get(m.termId)?.input.push(m.data);
       return terms.get(m.termId)?.proc.terminal?.write(Buffer.from(m.data, "base64"));
     case "term.resize": {
       const o = opening.get(m.termId);
