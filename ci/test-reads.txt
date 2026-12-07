@@ -99,11 +99,8 @@
 .github/workflows/cloud-capture-provision.yml
 .github/workflows/cloud-chat-proof.yml
 .github/workflows/cloud-chief-machine.yml
-.github/workflows/cloud-harness-matrix.yml
 .github/workflows/cloud-journey-pr.yml
-.github/workflows/cloud-journey-prod.yml
 .github/workflows/cloud-ops-served-by-platform.yml
-.github/workflows/cloud-resume-matrix.yml
 .github/workflows/cloud-selftest.yml
 .github/workflows/cloud-vm-dogfood.yml
 .github/workflows/cloud-vm-image-bake.yml
