@@ -406,6 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         AppProcessRoot.shared.hangReports?.start(settings: settings, asks: services.machineAsks, isFirstLaunch: OnboardingWindowPresenter.isFirstLaunch(), firstWindow: { [firstFrame] in await firstFrame.opened() })
         AnonymousTelemetryConsent.install(on: settings) // after hang reports: `app.sendAnonymousTelemetry` writes reach the app's preference
+        // Prefetch cmux-next feature flags off the critical path so onboarding and runtime gates are hot without blocking first paint.
+        services.featureFlags.refreshInBackground()
         firstFrame.whenOpen { [weak services] in services.map { KeepAwakeService.shared.start(settings: settings, store: $0.daemon.store, menuBar: $0.menuBarExtra); AgentResumeOffers(toastsIn: { [weak services] in services?.windows.active?.window ?? NSApp.mainWindow }, settings: settings, cli: { [bundled = $0.bundledCLI] in await bundled.resolve() }).follow($0.daemon.store) } } // after the first frame: keep-awake's per-workspace feed; "Turn on resume for <agent>?" when an agent CLI without hooks starts
         // The agents environment checks the acpmux file's signature: off the main thread (hang 40be171618); the pager reads chats once it is known.
         AgentPageChats.wirePager(services.agentTabs, environment: nil, opener: services.chatsOpener)

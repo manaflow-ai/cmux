@@ -173,6 +173,11 @@ export interface ImmersivePayload {
   backgrounds: Array<{ id?: string | null; name: string; preview?: string | null }>;
   cues: Array<{ id: string; label: string }>;
   completedShortcuts?: string[];
+  featureFlags?: {
+    pricingWall: boolean;
+    mobileQR: boolean;
+    cloud: boolean;
+  };
 }
 
 const STAGE_NAMES = ["Splash", "Live Tour", "Agents", "Permissions", "Import", "Make Yours", "Card"];

@@ -530,6 +530,12 @@ export interface WorkerBindings {
   readonly CLIENT_MINIMUM_VERSION?: string
   /** Secret: the bearer of the catalog's internal routes (publish, kill switch, scout runs). Unset: they answer 401. */
   readonly MODELS_CATALOG_TOKEN?: string
+  /** Secret: the bearer of the feature-flags admin routes (/internal/v1/flags/*). Unset: they answer 401. */
+  readonly FEATURE_FLAGS_ADMIN_TOKEN?: string
+  /** Optional override for PostHog ingestion key used by the feature-flags exposure bridge. */
+  readonly POSTHOG_PROJECT_KEY?: string
+  /** Optional override for PostHog ingestion host used by the feature-flags exposure bridge. */
+  readonly POSTHOG_HOST?: string
   /** Free tier (src/inference/free.ts): one FreeDeviceDO per App Attest key. */
   readonly FREE_DEVICE_DO: DurableObjectNamespace<FreeDeviceDO>
   /** Per-IP limits of the free tier: every free route, and new device grants. */

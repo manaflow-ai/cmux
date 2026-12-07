@@ -133,6 +133,19 @@ final class AppServices {
     private(set) lazy var workspaceHibernation = WorkspaceHibernation(host: self, keepAwake: WorkspaceKeepAwakeStore(defaults: .standard),
                                                                   deadline: DemandTimer(owner: "workspace-hibernation"), memoryPressure: memoryPressure, terminals: LocalTerminalFreeing(DaemonParkableTerminals(store: machines.local.store, connection: { [machines] in machines.local.connection })))
     private(set) lazy var cloud: CloudService = CloudService(machines: machines, isDebugBuild: ControlService.isDebugBuild, mainWork: mainWork, work: work, loginKeychain: loginKeychain, authCaptureFixture: environment.authCaptureFixture, configuration: environment.cloudConfiguration)  // first read in init (no IUO)
+    /// Server-backed cmux-next feature flags (`POST /v1/flags/evaluate`, PlanetScale + Cloudflare).
+    private(set) lazy var featureFlags: CmuxFeatureFlagsStore = CmuxFeatureFlagsStore(
+        apiBaseURL: { [weak self] in
+            guard let cfg = self?.cloud.configuration, cfg != .unavailable else { return nil }
+            return cfg.apiBaseURL
+        },
+        accessToken: { [weak self] in
+            try? await self?.cloud.auth.accessToken()
+        },
+        telemetryAllowed: {
+            CrashReportingPolicy.telemetryOptIn(in: .standard)
+        }
+    )
     /// The feed: the daemon's feed client (`feed.*`) and the app's presence, GitHub setting and API calls.
     private(set) lazy var feed: FeedService = FeedService(
         auth: cloud.auth, local: daemon, approvalHolds: cloud.approvalHolds,

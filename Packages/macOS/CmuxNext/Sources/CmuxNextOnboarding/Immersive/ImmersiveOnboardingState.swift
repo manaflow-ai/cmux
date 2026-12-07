@@ -172,12 +172,29 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
     }
 }
 
+/// Server-backed feature flags exposed to the immersive onboarding UI (`cmux.onboarding.state`).
+public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable {
+    /// Shows the Pricing Wall after Make cmux yours.
+    public var pricingWall: Bool
+    /// Shows the iOS QR screen (TestFlight) after Computer Use.
+    public var mobileQR: Bool
+    /// Shows the cmux Cloud onboarding flow.
+    public var cloud: Bool
+
+    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false) {
+        self.pricingWall = pricingWall
+        self.mobileQR = mobileQR
+        self.cloud = cloud
+    }
+}
+
 /// Observable state machine driving all 6 stages, real models, gated interactive steps, audio cues,
 /// and the quick-iteration Dev HUD.
 @MainActor
 @Observable
 public final class ImmersiveOnboardingState {
     public var stage: ImmersiveStage = .splash
+    public var featureFlags = OnboardingFeatureFlags()
     public var tourBeat: TourBeat = .chat
     public var isExpandingFromSplash = false
     /// Flips true only once the REAL 3-pane `webapp` showcase window has laid out and painted
