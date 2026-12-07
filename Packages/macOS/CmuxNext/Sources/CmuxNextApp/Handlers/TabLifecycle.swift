@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextControl
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
@@ -58,7 +59,7 @@ enum TabLifecycle {
             // Its cwd is the explicit one, else the chat's, else nil for the daemon's resolver (NEW-TERMINAL-INHERITS-CWD).
             // The chat's folder here, not the daemon's: its resolver skips chats (the strip, the dock's respawn).
             let chatStart = tabCwd ?? NewTerminalStart.inherited(besides: controller.selectedTab, in: pane, services: ctx.services)
-            let spawn = SpawnOptions(cwd: chatStart, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+            let spawn = SpawnOptions(cwd: chatStart, size: controller.newTerminalSize, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
             var target: PaneController? = controller
             if invocation.origin == .user, ChatColumnPlacement.resolve(from: controller, services: ctx.services) != .dockChat { target = ChatColumnPlacement.route(from: controller, respawn: .terminal(spawn), services: ctx.services) }
             // A pinned dock taking no tab (Home's before its `allow_tabs`, FC-1) refuses one: a column right of it (H1, H5).
@@ -71,7 +72,7 @@ enum TabLifecycle {
                                    placementOwner: homePlacement, then: placed)
             return
         }
-        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, workspace: ctx.services.workspaceKey(of: pane), keep: keep)
+        let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd, size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
         let daemon = ctx.services.daemon(for: pane), store = daemon.store
@@ -114,7 +115,7 @@ enum TabLifecycle {
                 do {
                     _ = try await repair.fillFirstTab(key) {
                         if page { return try await services.agentTabs.openFirstPage(in: workspace, on: daemon, services: services) }
-                        return try await connection.createTerminal(in: key, cwd: NewTerminalStart.defaultFolder(on: daemon)).surface
+                        return try await connection.createTerminal(in: key, cwd: NewTerminalStart.defaultFolder(on: daemon), size: servicesSinglePaneTerminalSize(services)).surface
                     }
                     return nil
                 } catch {
@@ -133,13 +134,13 @@ enum TabLifecycle {
         let user = invocation.origin == .user
         // Agent tabs and pages count as a kind for the user only: a script's
         // `tab new` always gets a terminal or browser it can drive.
-        let onAgentTab = user && controller != nil && selectedID.map { ctx.services.agentTabs.isAgentTab($0) } == true
+        let onAgentTab = user && controller != nil && (selectedID.map { ctx.services.agentTabs.isAgentTab($0, machine: controller?.daemon.machineID) } == true || tab?.agentSession != nil)
         // Cmd-T opens a tab in the current workspace, like a browser, also in a pane that hides its
         // tab bar (an agent chat alone): Lawrence decided 2026-10-11 (cx-04fy), replacing the
         // "follows the tab bar" rule of cx-xt5k. New Workspace (Cmd-N) opens one in a new workspace.
         // The kind is Rust's (cmux-window-rules `tabs::new_tab_kind`); agent tabs and the page live in a
         // shown pane whose daemon holds agent tabs.
-        let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0) } == true,
+        let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0, machine: controller?.daemon.machineID) } == true,
                                      user: user, followsSetting: followsSetting, canHostAgent: controller.map { ctx.services.agentTabs.canHost(on: $0.daemon) } ?? false,
                                      terminalFirst: ctx.services.settings?.snapshot.newTabTemplate == .terminal)
         // The position action's slot, else a person's setting (the +: `tabs.newTabButtonPosition`, else `tabs.newTabPosition`), else the end (NewTabSlot).
@@ -452,11 +453,8 @@ enum TabLifecycle {
             return CloseUndoToasts.close(in: controller, ctx.actingTabs(invocation, controller, StripTabID(tab.id)))
         }
         let daemon = ctx.services.daemon(for: pane)
-        if ProvisionalTab.isProvisional(surface: tab.surface) {
-            _ = daemon.cancelCreation(tab: tab.id)
-            return
-        }
-        let command = daemon.closeCommand(for: tab)
+        if ProvisionalTab.isProvisional(surface: tab.surface) { _ = daemon.cancelCreation(tab: tab.id); return }
+        let command = daemon.closeCommand(for: tab, closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: nil))
         if tab.kind == .remoteTerminal { ctx.services.remoteTerminals.viewClosed(tab) }
         ctx.send(command.label, command.run)
     }

@@ -124,14 +124,12 @@ public final class CloudEnvironmentsSettings {
         try? await refresh()
     }
 
-    private struct ListAnswer: Decodable { var environments: [CloudEnvironmentRow] }
-
     private func refresh() async throws {
         state.loading = true
         defer { state.loading = false }
         do {
-            let answer = try JSONDecoder().decode(ListAnswer.self, from: try await list())
-            state = State(available: true, environments: answer.environments)
+            let answer = try CloudEnvironmentsCodec.decodeList(try await list())
+            state = State(available: true, environments: answer)
         } catch let failure as CloudAppOpFailure
             where failure.code == "cmux.cloud.unsupported" || failure.code == "cmux.cloud.unknown_op"
                 || failure.message == "cloud.environment.list is not available yet" {
@@ -144,8 +142,12 @@ public final class CloudEnvironmentsSettings {
 
     /// `cloud.environment.set`'s params for a Save: only the fields the page sent; an empty repo clears it.
     static func saveArgs(_ request: CloudEnvironmentsRun) throws -> Data {
-        try JSONEncoder().encode(SaveArgs(request: request))
+        try CloudEnvironmentsCodec.encodeSave(request)
     }
+}
+
+private nonisolated enum CloudEnvironmentsCodec {
+    private struct ListAnswer: Decodable { var environments: [CloudEnvironmentRow] }
 
     private struct SaveArgs: Encodable {
         let request: CloudEnvironmentsRun
@@ -161,5 +163,13 @@ public final class CloudEnvironmentsSettings {
             try c.encodeIfPresent(request.setupScript, forKey: .setupScript)
             try c.encodeIfPresent(request.env, forKey: .env)
         }
+    }
+
+    static func decodeList(_ data: Data) throws -> [CloudEnvironmentRow] {
+        try JSONDecoder().decode(ListAnswer.self, from: data).environments
+    }
+
+    static func encodeSave(_ request: CloudEnvironmentsRun) throws -> Data {
+        try JSONEncoder().encode(SaveArgs(request: request))
     }
 }

@@ -290,8 +290,28 @@ def retry_route(route: list[dict], legs: list[dict]) -> list[dict]:
     return out
 
 
-def aggregate(majors_wanted: list[str], legs: list[dict]) -> tuple[str, str, list[dict]]:
-    """(verdict, checked, rows): one row per wanted major, the leg that decides it."""
+# Leo, 2026-12-05: never hold a nightly on macOS 14 or on Intel. A major below this one, or an Intel (x86_64) image,
+# still runs and reports (its row, a red leg, an ::error line and the report_only_failed output), but only current
+# macOS on Apple Silicon decides whether the build is published.
+BLOCKING_MAJOR_MIN = 15
+INTEL_ARCHES = ("x86_64", "intel", "amd64", "x64")
+
+
+def blocks_publish(major: str, arch: str = "") -> bool:
+    """True when this macOS image's verdict may hold the nightly: macOS 15 or newer on Apple Silicon."""
+    if str(arch or "").lower() in INTEL_ARCHES:
+        return False
+    try:
+        return int(str(major).split(".")[0]) >= BLOCKING_MAJOR_MIN
+    except ValueError:
+        return True
+
+
+def aggregate(majors_wanted: list[str], legs: list[dict],
+              arches: Mapping[str, str] | None = None) -> tuple[str, str, list[dict]]:
+    """(verdict, checked, rows): one row per wanted major, the leg that decides it. Only the rows that block
+    publishing (blocks_publish) decide the verdict; the others carry report_only and never hold the build."""
+    arches = arches or {}
     rows = []
     for major in majors_wanted:
         primary, fallback = leg_of(legs, major, "primary"), leg_of(legs, major, "fallback")
@@ -302,18 +322,22 @@ def aggregate(majors_wanted: list[str], legs: list[dict]) -> tuple[str, str, lis
             row = dict(primary)
         else:
             row = {"verdict": "cannot-run", "reason": "no leg reported a verdict"}
-        rows.append({"major": major, **{k: v for k, v in row.items() if k != "major"}})
-    verdicts = [r.get("verdict") for r in rows]
-    checked = sorted({str(r.get("checked") or "") for r in rows if r.get("verdict") == "pass"} - {""})
+        row = {"major": major, **{k: v for k, v in row.items() if k != "major"}}
+        if not blocks_publish(major, arches.get(major, "")):
+            row["report_only"] = True
+        rows.append(row)
+    gating = [r for r in rows if not r.get("report_only")]
+    verdicts = [r.get("verdict") for r in gating]
+    checked = sorted({str(r.get("checked") or "") for r in gating if r.get("verdict") == "pass"} - {""})
     if "fail" in verdicts:
         return "fail", ",".join(checked) or "-", rows
-    if rows and all(v == "pass" for v in verdicts):
+    if gating and all(v == "pass" for v in verdicts):
         if len(checked) != 1:
-            for r in rows:
+            for r in gating:
                 r["reason"] = f"the legs checked different builds ({', '.join(checked) or 'none named'})"
             return "cannot-run", "-", rows
         return "pass", checked[0], rows
-    if rows and all(v in ("pass", "none") for v in verdicts) and "none" in verdicts:
+    if gating and all(v in ("pass", "none") for v in verdicts) and "none" in verdicts:
         return "none", "-", rows
     return "cannot-run", "-", rows
 
@@ -325,6 +349,8 @@ def aggregate_summary(verdict_: str, rows: list[dict]) -> str:
         reason = str(r.get("reason") or "-").replace("|", "/")
         if r.get("after"):
             reason = f"{reason} (after {r['after']})"
+        if r.get("report_only"):
+            reason = f"{reason} (report-only: never holds the nightly)"
         lines.append(f"| {r['major']} | {r.get('host') or '-'} | {r.get('leg') or '-'} | {r.get('verdict')} "
                      f"| {r.get('seconds', '-')} | {reason} |")
     return "\n".join(lines) + "\n"
@@ -544,15 +570,23 @@ def main(argv: list[str]) -> int:
                 out.write(f"retry={json.dumps(retry, separators=(',', ':'))}\n"
                           + "".join(f"host_{r['i']}={r['host']}\n" for r in retry))
     elif args.command == "aggregate":
-        wanted = [str(i["major"]) for i in json.loads(args.images.read_text())["images"]]
-        verdict_, checked, rows = aggregate(wanted, read_legs(args.legs))
+        images_ = json.loads(args.images.read_text())["images"]
+        wanted = [str(i["major"]) for i in images_]
+        arches = {str(i["major"]): str(i.get("arch") or "") for i in images_}
+        verdict_, checked, rows = aggregate(wanted, read_legs(args.legs), arches)
+        report_failed = [r["major"] for r in rows if r.get("report_only") and r.get("verdict") != "pass"]
+        for r in rows:
+            if r["major"] in report_failed:
+                print(f"::error title=macOS matrix (report-only)::macOS {r['major']} is {r.get('verdict')}: "
+                      f"{r.get('reason') or 'see the job summary'}; it never holds the nightly")
         if args.summary:
             with args.summary.open("a", encoding="utf-8") as out:
                 out.write(aggregate_summary(verdict_, rows))
         print(verdict_, checked)
         if args.github_output:
             with args.github_output.open("a", encoding="utf-8") as out:
-                out.write(f"verdict={verdict_}\n" + (f"checked={checked}\n" if checked != "-" else ""))
+                out.write(f"verdict={verdict_}\n" + (f"checked={checked}\n" if checked != "-" else "")
+                          + f"report_only_failed={','.join(report_failed)}\n")
             if verdict_ not in ("pass", "none"):
                 print(f"::error title=nightly-next macOS matrix::the macOS matrix is {verdict_} (the job summary's "
                       "table); the build is not published")
