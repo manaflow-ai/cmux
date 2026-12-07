@@ -29,7 +29,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct RowSharedSourcesWakeTests {
     /// The readers (by index) whose tracking fired.
-    private final class Woken: Sendable {
+    private nonisolated final class Woken: Sendable {
         private let state = Mutex<Set<Int>>([])
         var all: Set<Int> { state.withLock { $0 } }
         func fire(_ index: Int) { _ = state.withLock { $0.insert(index) } }
@@ -199,9 +199,9 @@ struct RowSharedSourcesWakeTests {
         #expect(autoNames)
 
         let labels = Woken(), wholeSnapshot = Woken()
-        Self.arm(rows, labels) { _ = settings.loaded(\.sidebarSections.autoNamesWorkspaces) }
+        Self.arm(rows, labels) { _ in _ = settings.loaded(\.sidebarSections.autoNamesWorkspaces) }
         // What each label read before: the whole snapshot (how many would have woken, for the print).
-        Self.arm(1, wholeSnapshot) { _ = settings.snapshot.sidebarSections.autoNamesWorkspaces }
+        Self.arm(1, wholeSnapshot) { _ in _ = settings.snapshot.sidebarSections.autoNamesWorkspaces }
 
         await settings.reload()
         #expect(labels.all.isEmpty, "a load that changed nothing woke \(labels.all.count) of \(rows) labels")
