@@ -40,6 +40,23 @@ import Testing
         #expect(backdrop(window: 0, picture: 0.4).windowOpacity == 0)
     }
 
+    /// Settings' unset sliders rest at a whole percent: a theme's derived tint (0.59996 over the
+    /// dark default) made the unset Picture Opacity read "40.004 %" (GUI host, 2026-12-07).
+    @Test func shownOpacitiesAreWholePercents() throws {
+        let scope = ThemeScope(level: .room)
+        scope.setBackdropSelection(art)
+        scope.setWindowBackdropTint(0.59996)
+        for window in [nil, 0.6, 0.333] as [Double?] {
+            scope.setBackdropWindowOpacity(window)
+            let picture = try #require(scope.shownPictureOpacity)
+            for (name, value) in [("picture", picture), ("window", scope.shownWindowOpacity)] {
+                #expect(abs(value * 100 - (value * 100).rounded()) < 1e-9, "window \(String(describing: window)): \(name) \(value)")
+            }
+        }
+        scope.setBackdropWindowOpacity(0.6)
+        #expect(scope.shownPictureOpacity == 0.4)
+    }
+
     /// The window opacity a scope sets reaches its descendants and nothing else: a scope of its own
     /// (a test's, a room's) never changes the app's (it used to live on the shared theme store).
     @Test func windowOpacityIsTheScopesAndItsDescendants() {
