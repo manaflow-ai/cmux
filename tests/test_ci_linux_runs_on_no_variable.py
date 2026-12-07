@@ -40,7 +40,8 @@ OVERFLOW_SWITCH = re.compile(
     r"\|\|\s*(?:vars\.CI_GATE_LINUX\s*\|\|\s*)?"
     # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
     r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+    # A secret-free job on the pr-control or gate JIT label overflows the same way (tests/test_ci_overflow_holds_no_secret.py).
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'(?:cmux-linux|cmux-gcp-(?:pr-control|gate)-jit-x64)'\s*}}\s*$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
