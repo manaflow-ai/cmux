@@ -15,7 +15,8 @@ public import Foundation
 /// stays behind the click: a release asset's download count shows its owner each fetch. Any other
 /// site gets the click row and no request until the click: a fetch tells a site the chat was read and
 /// from which address. Lawrence, 2026-12-04: "can we handle videos better".
-public enum WebMedia {
+public struct WebMedia {
+    public init() {}
     public enum Kind: String, Sendable { case video, audio }
 
     /// The extensions a link to a video file ends in (its path, case-insensitive).
