@@ -215,7 +215,8 @@ pub const CHROME_OMNIBAR_HEIGHT: f64 = 34.0;
 pub const CHROME_TOOLBAR_GAP: f64 = 3.0;
 /// `DensityPreset.defaultStripPadding`: Default's padding above, beside and under its tabs, the one gap the browser
 /// chrome draws around its rows (`browserRowGap`). Half of the 5 pt it had since a07ad013d73b (2026-11-21), Lawrence
-/// 2026-12-06: "half the padding for default density". Comfortable and Spacious take it times their factor.
+/// 2026-12-06: "half the padding for default density"; #76543 (444bf8e180f1) had set 3.5 from the density
+/// playground. Comfortable and Spacious take it times their factor.
 pub const DEFAULT_STRIP_PADDING: f64 = 2.5;
 /// `DensityPreset.defaultOmnibarCapHeight`.
 pub const DEFAULT_OMNIBAR_CAP_HEIGHT: f64 = 11.0;

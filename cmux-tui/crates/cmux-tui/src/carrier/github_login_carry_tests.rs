@@ -26,6 +26,9 @@ fn run(
 
 #[test]
 fn flag_off_refuses_before_reading_gh() {
+    assert!(super::super::github_login_sync::is_enabled_value(None));
+    assert!(!super::super::github_login_sync::is_enabled_value(Some("0")));
+    assert!(!super::super::github_login_sync::is_enabled_value(Some("false")));
     let line = prepare(false, MACHINE, Setting::On, None, false, None, |_| panic!("read gh"), 0)
         .err()
         .unwrap();

@@ -278,7 +278,7 @@ final class WorkspacesStressBench {
         monitor.event("bench", detail: "start \(load.title): \(load.summary)" + (load.seconds > 0 ? ", \(load.seconds.formatted()) s" : ""))
         if load.autoScroll {
             monitor.codeScrolls = true
-            let scroller = PerfAutoScroller(hard: load.scrollStyle == "hard", knob: load.scrollStyle == "knob")
+            let scroller = PerfAutoScroller(hard: load.scrollStyle == "hard")
             scroller.start()
             self.scroller = scroller
         }
@@ -363,9 +363,8 @@ final class WorkspacesStressBench {
 /// Scrolls the Workspaces list. `skim`: as a reader skimming it does, three seconds of travel,
 /// two seconds parked (where a layout shift shows), turning at the ends. `hard`: what a list of
 /// pages has to survive, in legs (`hardLegs`): flings at a finger's fastest across several pages,
-/// turns mid-flight with no rest, and slow crawls back across a page's start. `knob`: as a finger
-/// on the list's scroll indicator (`knobLegs`). A finger on the list takes over; the scroller goes
-/// on when it lets go.
+/// turns mid-flight with no rest, and slow crawls back across a page's start. A finger on the
+/// list takes over; the scroller goes on when it lets go.
 @MainActor
 final class PerfAutoScroller: NSObject {
     static let speed: CGFloat = 2400
@@ -394,19 +393,7 @@ final class PerfAutoScroller: NSObject {
         Leg(speed: -600, seconds: 3, rest: 2),
     ]
 
-    /// The finger on the scroll indicator, in legs: the places of the whole list (0 its top, 1 its
-    /// end) it moves between, and for how long. A slow drag through the whole list, a fast one
-    /// back, jumps from end to end, and a slow wobble across the middle's pages.
-    static let knobLegs: [(from: CGFloat, to: CGFloat, seconds: CFTimeInterval)] = [
-        (0, 1, 6), (1, 1, 1), (1, 0, 1.2), (0, 0, 0.6),
-        (0.1, 0.1, 0.7), (0.9, 0.9, 0.7), (0.35, 0.35, 0.7), (0.65, 0.65, 0.7),
-        (0.5, 0.52, 1.5), (0.52, 0.48, 1.5), (0.48, 0.5, 1), (0.5, 0, 3),
-    ]
-
     private let hard: Bool
-    private let knob: Bool
-    private var knobLeg = 0
-    private var knobLegBegan: CFTimeInterval = 0
     private var link: CADisplayLink?
     private var direction: CGFloat = 1
     private var last: CFTimeInterval?
@@ -421,9 +408,8 @@ final class PerfAutoScroller: NSObject {
     /// Since when the hard scroll has stood at an end of the rows (nothing more came: the list's own end).
     private var stoodSince: CFTimeInterval?
 
-    init(hard: Bool = false, knob: Bool = false) {
+    init(hard: Bool = false) {
         self.hard = hard
-        self.knob = knob
     }
 
     func start() {
@@ -447,10 +433,6 @@ final class PerfAutoScroller: NSObject {
         }
         defer { last = now }
         guard let last, now >= parkedUntil else { return }
-        // A scroll from code shows no scroll indicator, and a finger's does: twice a second the
-        // list shows its own, so a recording of a run has where it stood.
-        if Int(now * 2) != Int(last * 2) { list.flashScrollIndicators() }
-        if knob { return knobTick(now) }
         let top = -list.adjustedContentInset.top
         let bottom = max(top, list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom)
         let step = CGFloat(min(now - last, 0.05))
@@ -472,18 +454,6 @@ final class PerfAutoScroller: NSObject {
         }
         if abs(y - list.contentOffset.y) > 0.01 { list.setContentOffset(CGPoint(x: list.contentOffset.x, y: y), animated: false) }
         if parks { parkedUntil = now + Self.park }
-    }
-
-    /// Sends the list where a finger on its scroll indicator would have it now (`knobLegs`).
-    private func knobTick(_ now: CFTimeInterval) {
-        if knobLegBegan == 0 { knobLegBegan = now }
-        if now - knobLegBegan >= Self.knobLegs[knobLeg].seconds {
-            knobLeg = (knobLeg + 1) % Self.knobLegs.count
-            knobLegBegan = now
-        }
-        let leg = Self.knobLegs[knobLeg]
-        let done = CGFloat(min(1, (now - knobLegBegan) / leg.seconds))
-        ListApplyProbe.shared.seek["workspaces"]?(leg.from + (leg.to - leg.from) * done)
     }
 
     private func hardTick(_ list: UIScrollView, now: CFTimeInterval, step: CGFloat, top: CGFloat, bottom: CGFloat) {
