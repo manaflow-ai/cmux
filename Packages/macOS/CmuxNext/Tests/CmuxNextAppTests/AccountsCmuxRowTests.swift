@@ -15,6 +15,38 @@ import Testing
         #expect(row.detail == "dev@example.com")
         #expect(ids(row) == ["cmux.switchAccount", "cmux.signOut"])
         #expect(row.buttons.last?.destructive == true)
+        #expect(row.plan == "Free")
+        #expect(row.planTier == "free")
+        #expect(row.planName == "Free")
+    }
+
+    @Test func aSignedInAccountShowsItsPlanOrFreeWhenUnsubscribed() {
+        let services = MockAccountsServices()
+
+        services.cmuxSignInState = CmuxAccountState(signedIn: true, planID: "cmux_next_plus")
+        let plus = AccountsModel(services: services).pageState.cmux
+        #expect(plus.plan == "Plus")
+        #expect(plus.planTier == "plus")
+        #expect(plus.planName == "cmux NEXT Plus")
+
+        services.cmuxSignInState = CmuxAccountState(signedIn: true, planID: "next_pro")
+        let pro = AccountsModel(services: services).pageState.cmux
+        #expect(pro.plan == "Pro")
+        #expect(pro.planTier == "pro")
+        #expect(pro.planName == "cmux NEXT Pro")
+
+        services.cmuxSignInState = CmuxAccountState(signedIn: true, planID: "next_max")
+        let max = AccountsModel(services: services).pageState.cmux
+        #expect(max.plan == "Max")
+        #expect(max.planTier == "max")
+        #expect(max.planName == "cmux NEXT Max")
+
+        services.isSignedInToCmux = false
+        services.cmuxSignInState = .signedOut
+        let signedOut = AccountsModel(services: services).pageState.cmux
+        #expect(signedOut.plan == nil)
+        #expect(signedOut.planTier == nil)
+        #expect(signedOut.planName == nil)
     }
 
     /// A dev build's row says which Cloud backend it talks to, signed in or out; with no backend

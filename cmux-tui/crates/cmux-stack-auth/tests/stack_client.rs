@@ -205,17 +205,21 @@ async fn the_team_list_parses_and_leaves_out_vm_tenants() {
               "client_read_only_metadata": { "cmuxPlan": "pro" } },
             { "id": "t2", "display_name": "VM", "client_read_only_metadata": { "cmuxVmPersonalTenant": true } },
             { "id": "t3", "display_name": "Long plan", "client_read_only_metadata": { "cmuxPlan": "x".repeat(65) } },
-            { "id": "t4", "display_name": "Plain" }
+            { "id": "t4", "display_name": "Plain" },
+            { "id": "t5", "display_name": "Next Plus", "client_read_only_metadata": { "cmuxNextPlan": "cmux_next_plus" } },
+            { "id": "t6", "display_name": "Both", "client_read_only_metadata": { "cmuxPlan": "go", "cmuxNextPlan": "next_max" } }
         ]}))
     });
     let mut session = Session::new(Some(&fresh), Some("refresh-1"));
     let teams = client(&origin).list_teams(&mut session).await.unwrap();
     let ids: Vec<_> = teams.iter().map(|t| t.id.as_str()).collect();
-    assert_eq!(ids, ["t1", "t3", "t4"]);
+    assert_eq!(ids, ["t1", "t3", "t4", "t5", "t6"]);
     assert_eq!(teams[0].display_name, "Acme");
     assert_eq!(teams[0].plan.as_deref(), Some("pro"));
     assert_eq!(teams[0].profile_image_url.as_deref(), Some("https://img/a.png"));
     assert_eq!(teams[1].plan, None);
+    assert_eq!(teams[3].plan.as_deref(), Some("next_plus"));
+    assert_eq!(teams[4].plan.as_deref(), Some("next_max"));
 
     let log = log.lock().unwrap();
     assert_eq!(log[0].method, "GET");
@@ -263,7 +267,7 @@ async fn an_expired_access_token_401_refreshes_once_and_retries() {
         }
         ok(json!({ "id": "u1", "primary_email": "a@b.c", "display_name": "A",
                    "selected_team": { "id": "t1" },
-                   "client_read_only_metadata": { "cmuxReviewDemoContent": true } }))
+                   "client_read_only_metadata": { "cmuxReviewDemoContent": true, "cmuxNextPlan": "cmux_next_pro" } }))
     });
     let mut session = Session::new(Some(&first), Some("refresh-1"));
     let user = client(&origin).current_user(&mut session).await.unwrap().unwrap();
@@ -271,6 +275,7 @@ async fn an_expired_access_token_401_refreshes_once_and_retries() {
     assert_eq!(user.primary_email.as_deref(), Some("a@b.c"));
     assert_eq!(user.selected_team_id.as_deref(), Some("t1"));
     assert!(user.demonstration_content_enabled);
+    assert_eq!(user.plan.as_deref(), Some("next_pro"));
     assert_eq!(session.access_token.as_deref(), Some(minted.as_str()));
     let targets: Vec<_> = log.lock().unwrap().iter().map(|s| s.target.clone()).collect();
     assert_eq!(targets, ["/api/v1/users/me", TOKEN_PATH, "/api/v1/users/me"]);

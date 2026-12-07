@@ -29,11 +29,10 @@ public struct CMUXAuthTeam: Codable, Equatable, Identifiable, Sendable {
         self.plan = plan
     }
 
-    /// The plan id a team's read-only metadata names (`cmuxPlan`): a non-empty string of at most 64
-    /// characters, else nil (the backend's `readOnlyPlan`).
+    /// The plan id a team's read-only metadata names (`cmuxNextPlan` or `cmuxPlan`): a non-empty
+    /// string of at most 64 characters, else nil (the backend's `readOnlyPlan`).
     public static func plan(fromClientReadOnlyMetadata metadata: [String: Any]) -> String? {
-        guard let plan = metadata["cmuxPlan"] as? String, !plan.isEmpty, plan.count <= 64 else { return nil }
-        return plan
+        CMUXAuthPlan.plan(fromClientReadOnlyMetadata: metadata)
     }
 
     /// Whether a Stack team is a cmux VM personal tenant, not a team: the private team cmux's server makes for the

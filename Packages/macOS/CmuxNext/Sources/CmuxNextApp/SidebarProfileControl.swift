@@ -54,7 +54,7 @@ import Observation
     /// The signed-in user, starting their picture's fetch.
     private var account: SidebarAccount? {
         AccountAvatarImages.shared.load(services.cloud.auth.user?.profileImageURL)
-        return SidebarAccount(services.cloud.auth)
+        return SidebarAccount(services.cloud.auth, planID: services.machines.cloudLimits?.planId)
     }
 
     func menu(workspace: String?) -> NSMenu {

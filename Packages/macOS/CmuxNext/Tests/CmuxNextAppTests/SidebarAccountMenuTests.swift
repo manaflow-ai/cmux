@@ -70,4 +70,18 @@ struct SidebarAccountMenuTests {
         #expect(emailOnly.avatar.toolTip == "leo@cmux.com")
         #expect(emailOnly.avatar.initial == "L")
     }
+
+    @Test func theAccountPlanShowsAsThePersonRowsBadgeAndInTheMenuBar() throws {
+        let menu = NSMenu()
+        let plus = try #require(SidebarAccount(name: "Ada Lovelace", email: "ada@example.com", team: "cmux", plan: "Plus"))
+        SidebarAccount.addRows(to: menu, account: plus, registry: Self.registry())
+        #expect(menu.items.first?.badge?.stringValue == "Plus")
+        #expect(plus.menuBarAccount(teamSymbol: "person.2").plan == "Plus")
+
+        let freeMenu = NSMenu()
+        let free = try #require(SidebarAccount(name: "Ada Lovelace", email: "ada@example.com", plan: "Free"))
+        SidebarAccount.addRows(to: freeMenu, account: free, registry: Self.registry())
+        #expect(freeMenu.items.first?.badge?.stringValue == "Free")
+        #expect(free.menuBarAccount(teamSymbol: "person").plan == "Free")
+    }
 }

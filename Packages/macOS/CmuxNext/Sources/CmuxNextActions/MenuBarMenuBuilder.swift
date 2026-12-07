@@ -81,6 +81,9 @@ public import AppKit
                 let row = NSMenuItem(title: text, action: nil, keyEquivalent: "")
                 row.isEnabled = false
                 row.image = isAvatar ? avatar : symbol.flatMap { Self.symbol($0, label: text) }
+                if isAvatar, let plan = state.account?.plan, !plan.isEmpty {
+                    row.badge = NSMenuItemBadge(string: plan)
+                }
                 menu.addItem(row)
             case .action(let id, let title, let symbol):
                 guard let row = registry.makeMenuItem(for: id) else { continue }

@@ -1332,6 +1332,36 @@ mark {
   color: var(--muted-text);
 }
 
+.accounts-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--ds-space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-sm);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-emphasis);
+  line-height: var(--text-caption--line-height);
+  color: var(--muted-text);
+}
+
+.accounts-plan-badge[data-plan-tier="plus"],
+.accounts-plan-badge[data-plan-tier="team"] {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.accounts-plan-badge[data-plan-tier="pro"] {
+  color: var(--cmux-lit-glyph, var(--accent-text));
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.accounts-plan-badge[data-plan-tier="max"] {
+  color: var(--bg);
+  background: var(--text);
+  border-color: transparent;
+}
+
 .accounts-facts {
   display: flex;
   flex-wrap: wrap;

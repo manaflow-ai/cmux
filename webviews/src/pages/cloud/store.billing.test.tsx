@@ -131,3 +131,21 @@ test("Manage Billing runs the app's billing.openPortal action", async () => {
   expect(store.getSnapshot().error).toBeUndefined();
   unsubscribe();
 });
+
+test("AccountPanel formats cmux_next_plus, next_max, and free plan ids cleanly", async () => {
+  const provider = new MockCloudProvider();
+  const { store, unsubscribe } = await open(provider);
+  const base = store.getSnapshot();
+  for (const [planId, expected] of [
+    ["cmux_next_plus", "cmux NEXT Plus"],
+    ["next_max", "cmux NEXT Max"],
+    ["free", "Free"],
+    ["none", "Free"],
+  ] as const) {
+    const html = renderToStaticMarkup(
+      <AccountPanel store={store} state={{ ...base, plan: { ...base.plan!, plan_id: planId } }} strings={strings} />,
+    );
+    expect(html).toContain(`<dd class="cloud-plan-name">${expected}</dd>`);
+  }
+  unsubscribe();
+});

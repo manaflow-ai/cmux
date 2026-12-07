@@ -28,10 +28,11 @@ extension AccountsStrings {
         return "\(count.formatted()) / \(limit.formatted())"
     }
     static var teamsPlan: String { text("accounts.teams.fact.plan", "Plan") }
-    /// No plan reads Free; a paid plan shows its product name (Pro, Max, Team), which is not translated.
+    /// No plan reads Free; a paid plan shows its product name (Plus, Pro, Max, Team), which is not translated.
     static func plan(_ id: String?) -> String {
-        guard let id, !id.isEmpty, id.lowercased() != "free" else { return text("accounts.teams.plan.free", "Free") }
-        return id.prefix(1).uppercased() + id.dropFirst()
+        let resolved = CMUXAuthPlan.resolve(id)
+        guard resolved.isPaid else { return text("accounts.teams.plan.free", "Free") }
+        return resolved.name
     }
     static var teamsMembers: String { text("accounts.teams.members", "Members") }
     static var teamsYou: String { text("accounts.teams.you", "You") }

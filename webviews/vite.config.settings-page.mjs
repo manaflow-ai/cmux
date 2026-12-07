@@ -1,3 +1,4 @@
+import tailwindcss from "@tailwindcss/vite";
 import { reactWithCompiler } from "./reactCompiler.mjs";
 import { defineConfig } from "vite";
 import { fileURLToPath } from "node:url";
@@ -22,5 +23,5 @@ export default defineConfig({
     // The page imports the schema from schemas/settings at the repository root.
     fs: { allow: [webviewsRoot, path.join(repoRoot, "schemas/settings")] },
   },
-  plugins: [...reactWithCompiler(), jsonDevSourceMap()],
+  plugins: [...reactWithCompiler(), tailwindcss(), jsonDevSourceMap()],
 });

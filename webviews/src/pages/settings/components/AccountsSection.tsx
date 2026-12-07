@@ -7,6 +7,7 @@ import { useSettingsSelector, useStore } from "../context";
 import type { SettingsState } from "../store";
 import { Select } from "../editors/Select";
 import type { AccountsButton, AccountsCmux, AccountsTeams } from "../ops";
+import { isPlanTier, resolvePlanDisplay } from "../../shared/planDisplay";
 import { TeamsGroup } from "./AccountsTeams";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { TeamAgentKeysCard } from "./TeamAgentKeysCard";
@@ -122,8 +123,19 @@ function ActiveTeam({ teams }: { teams: AccountsTeams }) {
 function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
   const store = useStore();
   const showStatus = cmux.busy;
-  const subtitle =
+  const signedIn = cmux.statusKind === "success" || Boolean(cmux.plan);
+  const resolved = signedIn ? resolvePlanDisplay(cmux.planName ?? cmux.plan) : null;
+  const planBadge = signedIn ? (cmux.plan ?? resolved?.badge ?? "Free") : null;
+  const planTier = signedIn ? (isPlanTier(cmux.planTier) ? cmux.planTier : (resolved?.tier ?? "free")) : null;
+  const planProductName = signedIn
+    ? cmux.planName && cmux.planName.toLowerCase() !== (planBadge ?? "").toLowerCase()
+      ? cmux.planName
+      : null
+    : null;
+  const baseSubtitle =
     cmux.detail ?? (cmux.statusKind !== "success" ? "Sign in to sync GitHub, teams, and Cloud machines" : null);
+  const subtitle =
+    baseSubtitle && planProductName ? `${baseSubtitle} · ${planProductName}` : (baseSubtitle ?? planProductName);
   return (
     <div className="row accounts-row" data-account="cmux">
       <div className="row-main">
@@ -131,6 +143,11 @@ function CmuxAccountRow({ cmux }: { cmux: AccountsCmux }) {
         <div className="row-label">
           <div className="accounts-title-line">
             <span className="row-title">{cmux.title}</span>
+            {planBadge && planTier && (
+              <span className="accounts-plan-badge" data-plan-tier={planTier} data-account-plan="">
+                {planBadge}
+              </span>
+            )}
             {showStatus && (
               <span
                 className="accounts-status"

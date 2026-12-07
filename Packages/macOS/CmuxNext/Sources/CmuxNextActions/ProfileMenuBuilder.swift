@@ -57,10 +57,10 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// the system draws one (macOS 14.4), else a line of its own under it.
     /// `accountFirst` (`sidebar.profileMenu.style: "account"`): the menu becomes ``makeAccount(who:avatar:spec:signInBackend:)``'s.
     public func addAccountRows(to menu: NSMenu, who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
-                               signInBackend: String? = nil, accountFirst: Bool = false) {
+                               signInBackend: String? = nil, accountFirst: Bool = false, plan: String? = nil) {
         if accountFirst {
             menu.removeAllItems()
-            Self.takeRows(of: makeAccount(who: who, avatar: avatar, spec: spec, signInBackend: signInBackend)).forEach(menu.addItem)
+            Self.takeRows(of: makeAccount(who: who, avatar: avatar, spec: spec, signInBackend: signInBackend, plan: plan)).forEach(menu.addItem)
             return
         }
         defer { Self.keepOneTextColumn(menu) }
@@ -77,7 +77,8 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
             menu.removeItem(first)
             options = Self.takeRows(of: first.submenu).filter { $0.identifier?.rawValue != "cmux.action.\(spec.accounts.action.rawValue)" }
         }
-        let person = personRow(name: name, email: who.count > 1 ? who[1] : nil, avatar: avatar, options: options, accounts: spec.accounts)
+        let person = personRow(name: name, email: who.count > 1 ? who[1] : nil, avatar: avatar, options: options,
+                               accounts: spec.accounts, plan: plan)
         menu.insertItem(person, at: 0)
     }
 
@@ -89,7 +90,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// then Help ›, then Sign Out. Signed out, the first row is Accounts… and the menu ends with Sign In. The app
     /// rows (New Workspace, Extensions, History, Cloud, Check for Updates) stay in the app menu, the default.
     public func makeAccount(who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
-                            signInBackend: String? = nil) -> NSMenu {
+                            signInBackend: String? = nil, plan: String? = nil) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = true
         let person = row(spec.accounts)
@@ -98,6 +99,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
             if let avatar { person.image = avatar }
             person.identifier = NSUserInterfaceItemIdentifier("profileMenu.person")
             if #available(macOS 14.4, *), who.count > 1 { person.subtitle = who[1] }
+            if let plan, !plan.isEmpty { person.badge = NSMenuItemBadge(string: plan) }
         }
         let auth = authRow(signedIn: who != nil)
         let sections: [[NSMenuItem]] = [
@@ -148,11 +150,12 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// Who is signed in: one row, the email as its second line where the system draws one (macOS 14.4), opening the
     /// teams, the browser profile's `options` and Accounts…, a section each.
     private func personRow(name: String, email: String?, avatar: NSImage?, options: [NSMenuItem],
-                           accounts: ProfileMenuSpec.Row) -> NSMenuItem {
+                           accounts: ProfileMenuSpec.Row, plan: String?) -> NSMenuItem {
         let person = NSMenuItem(title: name, action: nil, keyEquivalent: "")
         person.image = avatar
         person.identifier = NSUserInterfaceItemIdentifier("profileMenu.person")
         if #available(macOS 14.4, *), let email { person.subtitle = email }
+        if let plan, !plan.isEmpty { person.badge = NSMenuItemBadge(string: plan) }
         var rows: [NSMenuItem] = []
         for section in [teamRows(), options.filter { !$0.isSeparatorItem }, row(accounts).map { [$0] } ?? []] where !section.isEmpty {
             if !rows.isEmpty { rows.append(.separator()) }

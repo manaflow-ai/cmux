@@ -45,7 +45,7 @@ export default componentEntry<Props>({
   load,
   styles: () => Promise.all([import("../page.css"), import("../tailwind.css")]),
   variants: {
-    "no-plan": { note: "No plan: Choose Plan button, no meters.", props: { state: "noPlan" } },
+    "no-plan": { note: "Free plan: Choose Plan button, no meters.", props: { state: "noPlan" } },
     "plan-no-card": {
       note: "A plan the server reports with no card on file: usage shows with Manage Billing.",
       props: { state: "planNoCard" },

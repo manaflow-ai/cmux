@@ -65,8 +65,15 @@ fn plus_checks_out_as_the_go_plan_id() {
     assert_eq!(Plan::Plus.id(), "go");
     assert_eq!(plan_name("go"), "Plus");
     assert_eq!(plan_name("next_plus"), "cmux NEXT Plus");
+    assert_eq!(plan_name("cmux_next_plus"), "cmux NEXT Plus");
     assert_eq!(plan_name("next_pro"), "cmux NEXT Pro");
+    assert_eq!(plan_name("cmux_next_pro"), "cmux NEXT Pro");
     assert_eq!(plan_name("next_max"), "cmux NEXT Max");
+    assert_eq!(plan_name("cmux_next_max"), "cmux NEXT Max");
+    assert_eq!(plan_name("next_team"), "cmux NEXT Team");
+    assert_eq!(plan_name("free"), "Free");
+    assert_eq!(plan_name("none"), "Free");
+    assert_eq!(plan_name(""), "Free");
 }
 
 #[test]

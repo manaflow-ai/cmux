@@ -109,6 +109,48 @@ import Testing
         #expect((list.view(at: 1) as? PopupRowView)?.trailingView == nil)
     }
 
+    /// An `NSMenuItemBadge` (such as a user's plan: Free, Plus, Pro, Max) renders as a themed
+    /// ``GlassMenuBadgeView`` in the trailing slot, paired with the chevron when the row opens a submenu.
+    @Test func aBadgeDrawsInTheTrailingSlotAndReadsInAccessibility() throws {
+        let menu = NSMenu()
+        let pro = menu.addItem(withTitle: "Ada Lovelace", action: nil, keyEquivalent: "")
+        pro.badge = NSMenuItemBadge(string: "Pro")
+
+        let maxWithSub = menu.addItem(withTitle: "Sam", action: nil, keyEquivalent: "")
+        maxWithSub.badge = NSMenuItemBadge(string: "Max")
+        let sub = NSMenu()
+        sub.addItem(withTitle: "Personal", action: nil, keyEquivalent: "")
+        maxWithSub.submenu = sub
+
+        let free = menu.addItem(withTitle: "Guest", action: nil, keyEquivalent: "")
+        free.badge = NSMenuItemBadge(string: "Free")
+
+        let plus = menu.addItem(withTitle: "Builder", action: nil, keyEquivalent: "")
+        plus.badge = NSMenuItemBadge(string: "Plus")
+
+        let list = GlassMenuListView()
+        list.load(GlassMenuRow.rows(of: menu))
+
+        let proRow = try #require(list.view(at: 0) as? PopupRowView)
+        let proBadge = try #require(proRow.trailingView as? GlassMenuBadgeView)
+        #expect(proBadge.text == "Pro")
+        #expect(proBadge.tier == .pro)
+        #expect(proRow.accessibilityLabel()?.contains("Pro") == true)
+
+        let maxRow = try #require(list.view(at: 1) as? PopupRowView)
+        let stack = try #require(maxRow.trailingView as? NSStackView)
+        let maxBadge = try #require(stack.arrangedSubviews.first as? GlassMenuBadgeView)
+        #expect(maxBadge.text == "Max")
+        #expect(maxBadge.tier == .max)
+        #expect(stack.arrangedSubviews.last is ThemedImageView)
+
+        let freeBadge = try #require((list.view(at: 2) as? PopupRowView)?.trailingView as? GlassMenuBadgeView)
+        #expect(freeBadge.tier == .free)
+
+        let plusBadge = try #require((list.view(at: 3) as? PopupRowView)?.trailingView as? GlassMenuBadgeView)
+        #expect(plusBadge.tier == .plus)
+    }
+
     /// Review P1-F1 of #41538: a picked row runs after the menu closes even when nothing else holds
     /// the menu (the sidebar keeps its account menu weakly, and `NSMenuItem.menu` is weak), in a
     /// submenu too.

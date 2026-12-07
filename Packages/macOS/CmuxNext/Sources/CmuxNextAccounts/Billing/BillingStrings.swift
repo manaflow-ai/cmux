@@ -1,3 +1,4 @@
+import CMUXAuthCore
 package import Foundation
 
 /// User-facing messages of the `billing.*` control methods (`cmux billing`).
@@ -30,14 +31,6 @@ extension BillingStrings {
 
     /// The plan's product name (a brand name, the same in every language).
     package static func planName(_ plan: String) -> String {
-        switch plan {
-        case "max": "cmux Max"
-        case "next_plus": "cmux NEXT Plus"
-        case "next_pro": "cmux NEXT Pro"
-        case "next_max": "cmux NEXT Max"
-        case "team": "cmux Team"
-        case "go": "cmux Plus"
-        default: "cmux Pro"
-        }
+        CMUXAuthPlan.resolve(plan).name
     }
 }

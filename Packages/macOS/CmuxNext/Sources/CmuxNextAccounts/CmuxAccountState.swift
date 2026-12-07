@@ -22,9 +22,11 @@ public struct CmuxAccountState: Equatable, Sendable {
     /// What Sign In signs in to ("Signs in to cmux.com", "Signs in to Development backend · dev-abc.cmux.dev"),
     /// the line under the signed-out row's Sign In; nil shows none.
     public var signInBackend: String?
+    /// The signed-in account's raw plan id (`next_plus`, `next_pro`, `next_max`, `free`, ...), nil when none.
+    public var planID: String?
 
     public init(signedIn: Bool, label: String? = nil, signingIn: Bool = false, waitingForBrowser: Bool = false, failed: Bool = false,
-                backend: String? = nil, signInBackend: String? = nil) {
+                backend: String? = nil, signInBackend: String? = nil, planID: String? = nil) {
         self.backend = backend
         self.signInBackend = signInBackend
         self.signedIn = signedIn
@@ -32,6 +34,7 @@ public struct CmuxAccountState: Equatable, Sendable {
         self.signingIn = signingIn
         self.waitingForBrowser = waitingForBrowser
         self.failed = failed
+        self.planID = planID
     }
 
     public static let signedOut = CmuxAccountState(signedIn: false)

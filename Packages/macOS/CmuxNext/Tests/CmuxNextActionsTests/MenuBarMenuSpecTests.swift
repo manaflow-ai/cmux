@@ -67,6 +67,17 @@ struct MenuBarMenuSpecTests {
         #expect(!ids.contains("palette.auth.signIn"))
     }
 
+    @Test func menuBarBuilderSetsPlanBadgeOnSignedInAccountRow() throws {
+        let registry = ActionRegistry.standard()
+        for id: ActionID in ["openTeamPicker", "palette.auth.signOut", "quit"] { registry.bind(id) {} }
+        let menu = NSMenu()
+        let state = MenuBarMenuState(account: .init(lines: ["Ada Lovelace", "ada@example.com"], team: "Manaflow", plan: "Pro"))
+        MenuBarMenuBuilder(registry: registry).fill(menu, state: state)
+        #expect(menu.items.first?.title == "Ada Lovelace")
+        #expect(menu.items.first?.badge?.stringValue == "Pro")
+        #expect(menu.items.dropFirst().first?.badge == nil)
+    }
+
     /// Agents that work show a line; agents that wait show a row that jumps to them. Neither shows at 0.
     @Test func agentStatus() throws {
         let busy = MenuBarMenuSpec().items(for: MenuBarMenuState(agentsWorking: 3, agentsNeedingInput: 1), isBound: Self.everything)

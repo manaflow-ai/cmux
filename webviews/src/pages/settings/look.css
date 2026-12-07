@@ -2979,6 +2979,41 @@
   line-height: 1;
 }
 
+:root[data-settings-look="refined"] .settings .accounts-plan-badge {
+  display: inline-flex;
+  align-items: center;
+  height: var(--look-px-19);
+  padding: 0 var(--look-px-7);
+  border-radius: var(--ds-radius-full, 999px);
+  border: 1px solid var(--look-line);
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+  color: var(--polish-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  line-height: 1;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-plan-badge[data-plan-tier="plus"],
+:root[data-settings-look="refined"] .settings .accounts-plan-badge[data-plan-tier="team"] {
+  color: var(--polish-ink);
+  background: color-mix(in srgb, var(--polish-ink) 9%, transparent);
+  border-color: color-mix(in srgb, var(--polish-ink) 18%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-plan-badge[data-plan-tier="pro"] {
+  color: var(--cmux-lit-glyph, var(--accent-text));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-plan-badge[data-plan-tier="max"] {
+  color: var(--look-ink-48);
+  background: var(--look-bg-47);
+  border-color: var(--look-border-49);
+  font-weight: var(--weight-emphasis);
+}
+
 :root[data-settings-look="refined"] .settings .accounts-row:not(:has(> .row-main > .accounts-mark)) > .accounts-body.accounts-body-flush,
 :root[data-settings-look="refined"] .settings .accounts-row .accounts-body-flush {
   padding-left: var(--look-px-42);
