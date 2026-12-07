@@ -36,16 +36,6 @@ export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolea
   return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
 }
 
-/// Whether web media at `src` loads without a click under `click`: it starts with one of the
-/// prefixes the host named (`clickFreeMediaSources`). The host makes its own, stricter test on the
-/// same string (AgentPaneSafeFetch.clickFreeMediaHops) and declines a load it does not pass, which
-/// the page then shows as Load, never as a failure.
-export function loadsMediaWithoutClick(src: string, policy: ReplyPolicy): boolean {
-  const sources = policy.clickFreeMediaSources;
-  if (policy.remoteImages !== "click" || !Array.isArray(sources)) return false;
-  return sources.some((prefix) => typeof prefix === "string" && prefix.startsWith("https://") && src.startsWith(prefix));
-}
-
 /// The host request that opens `source` in a tab, as a link to it would open: a web video
 /// (https only) in a cmux browser tab (`browser.openIn` with `cmux`), a file through the path
 /// chip's `link.openPath` (cmux's file pages, which play video and run nothing). The host checks
