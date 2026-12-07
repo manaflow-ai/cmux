@@ -18,7 +18,7 @@ import Testing
 /// number at both sizes. Each test also counts the read it replaced, to show the fixture sees the old cost.
 @MainActor @Suite(.serialized)
 struct BrowserToolbarReadsDoNotGrowWithPagesTests {
-    final class Counter: @unchecked Sendable { var value = 0 }
+    nonisolated final class Counter: @unchecked Sendable { var value = 0 }
 
     /// Lets the main actor run what is queued: a fixed number of yields, no wait for time to pass.
     private static func drainMain() async {
@@ -61,7 +61,11 @@ struct BrowserToolbarReadsDoNotGrowWithPagesTests {
         print("media, \(count) pages, one page-state tick: toolbars woken \(walks.value) by the old read (each walking \(count) pages), \(buttons.value) by the button's read; follows woken \(wakes.count)")
         #expect(walks.value == count, "fixture: the old read did not see the tick")
         #expect(buttons.value == 0, "a page-state tick that changes no media woke \(buttons.value) media buttons")
-        #expect(wakes.count == 1, "only the changed page's follow wakes: \(wakes.bySite)")
+        // The changed page's own follows wake, once each (its media summary follow, and in the app's cache its loads
+        // and its open-tab row): a number that does not depend on the pages.
+        #expect(wakes.bySite.filter { $0.key.contains("BrowserToolbarMediaSummary.swift") }.values.reduce(0, +) == 1,
+                "the changed page's media follow wakes once: \(wakes.bySite)")
+        #expect(wakes.count <= 3 && wakes.bySite.values.allSatisfy { $0 == 1 }, "only the changed page's follows wake, once each: \(wakes.bySite)")
 
         // A media tick that keeps what the button shows (another track, still playing).
         let again = Self.arm(count) { _ in _ = button() }

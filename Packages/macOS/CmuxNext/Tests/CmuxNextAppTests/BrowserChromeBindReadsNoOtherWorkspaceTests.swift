@@ -29,10 +29,10 @@ import Testing
 /// A tracking of the walk is armed beside them, to show that the fixture sees a read of another workspace.
 @MainActor @Suite(.serialized)
 struct BrowserChromeBindReadsNoOtherWorkspaceTests {
-    final class Counter: @unchecked Sendable { var value = 0 }
+    nonisolated final class Counter: @unchecked Sendable { var value = 0 }
 
     /// What the switches of one session read.
-    struct Cost: Equatable, CustomStringConvertible {
+    nonisolated struct Cost: Equatable, CustomStringConvertible {
         /// The switches made: one write of another workspace's tab list follows each.
         var switches = 0
         /// The switches whose bind asked the app for the omnibar chip (the fixture: the bind renders the app's hook).
