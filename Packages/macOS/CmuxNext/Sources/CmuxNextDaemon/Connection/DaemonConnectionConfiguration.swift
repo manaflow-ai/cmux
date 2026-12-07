@@ -6,6 +6,8 @@ public struct DaemonConnectionConfiguration: Sendable {
     public var requiredCapabilities: [String]
     public var advertisedCapabilities: [String]
     public var treeEvents: TreeEventMode
+    /// Whether the handshake subscribes to daemon events. Request-only links skip the stream.
+    public var subscribesToEvents: Bool
     /// Spacing and budget of reconnect attempts.
     public var retry: RetryPolicy
     /// A connection that stays up this long resets the reconnect backoff.
@@ -88,6 +90,7 @@ public struct DaemonConnectionConfiguration: Sendable {
         requiredCapabilities: [String] = DaemonCapability.required,
         advertisedCapabilities: [String] = DaemonCapability.advertised,
         treeEvents: TreeEventMode = .deltas,
+        subscribesToEvents: Bool = true,
         retry: RetryPolicy = .reconnect,
         healthyAfter: Duration = .seconds(10),
         retryWake: RetryWake? = nil,
@@ -105,6 +108,7 @@ public struct DaemonConnectionConfiguration: Sendable {
         self.requiredCapabilities = requiredCapabilities
         self.advertisedCapabilities = advertisedCapabilities
         self.treeEvents = treeEvents
+        self.subscribesToEvents = subscribesToEvents
         self.retry = retry
         self.healthyAfter = healthyAfter
         self.retryWake = retryWake
