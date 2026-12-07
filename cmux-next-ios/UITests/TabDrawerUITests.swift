@@ -36,8 +36,10 @@ final class TabDrawerUITests: XCTestCase {
     static let landscape = environment["CMUX_DRAWER_LANDSCAPE"] == "1"
     static let textSize = environment["CMUX_DRAWER_TEXT_SIZE"]
     static let appShots = environment["CMUX_DRAWER_APP_SHOTS"] == "1"
-    /// What Paste pastes: one word the screen's text is searched for.
-    static let pasteMarker = "DRAWERPASTEOK"
+    /// What Paste pastes: the terminal's directory, which the palette's Copy Directory copies.
+    static let pasteMarker = "development/cmux"
+    /// How many of the screen's lines held `pasteMarker` before Paste.
+    private var pasteBaseline = 0
     /// Launch arguments every launch of this test adds.
     private var launchExtras: [String] = []
 
@@ -155,9 +157,8 @@ final class TabDrawerUITests: XCTestCase {
     private func rows(_ appearance: String, _ only: String) {
         if only == "terminal" {
             // The demo shell at its prompt, with no commands of its own to type (it takes no input
-            // while it types them), and text on the clipboard before the app starts, for Paste.
+            // while it types them).
             launchExtras = ["-cmux-mobile-term-no-intro"]
-            UIPasteboard.general.string = "echo \(Self.pasteMarker)"
         }
         var app = launch(appearance)
         defer { app.terminate() }
@@ -210,6 +211,16 @@ final class TabDrawerUITests: XCTestCase {
                     element.tap()
                     pause(2.5)
                     guard openDrawer(app) else { XCTFail("\(appearance) \(kind): the drawer did not reopen after unmuting"); continue }
+                    element = row(app, rowID)
+                }
+                // Paste pastes text this app copied (the palette's Copy Directory). iOS asks before a
+                // paste of another app's text, and the iOS 27.2 simulator cannot show that question
+                // (SpringBoard refuses its pasteboard service the alert: "Operation not authorized"),
+                // so text the test runner copied is never pasted there.
+                if rowID == "Paste" {
+                    guard copyDirectory(app) else { XCTFail("\(appearance) \(kind): the palette's Copy Directory\n\(app.debugDescription)"); recover(&app, appearance, id); continue }
+                    pasteBaseline = markerLines(app)
+                    guard openDrawer(app) else { XCTFail("\(appearance) \(kind): the drawer did not reopen after Copy Directory"); continue }
                     element = row(app, rowID)
                 }
                 let title = element.label
@@ -272,19 +283,9 @@ final class TabDrawerUITests: XCTestCase {
         },
         "Archive": { app, _ in gone(app, "tabs.strip.chip.t-strip-wellbeing") },
         // Terminal
-        // The clipboard's text is at the shell's prompt. iOS asks first when another app (the test
-        // runner here) wrote it.
+        // The clipboard's text (the directory Copy Directory copied) is at the shell's prompt.
         "Paste": { app, test in
-            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-            for host in [springboard, app] {
-                let allow = host.buttons["Allow Paste"]
-                if allow.waitForExistence(timeout: host == springboard ? 4 : 1.5) {
-                    test.shot(app, "paste-asks")
-                    allow.tap()
-                    break
-                }
-            }
-            return test.waitFor(6) { test.screenText(app).contains { $0.uppercased().contains(pasteMarker) } }
+            test.waitFor(6) { test.markerLines(app) > test.pasteBaseline }
                 ? nil : "the pasted text is not on the terminal's screen: \(test.screenText(app))"
         },
         "Find…": { app, _ in exists(app, "terminal.find") },
@@ -534,6 +535,30 @@ final class TabDrawerUITests: XCTestCase {
             pause(1.6)
         }
         return false
+    }
+
+    /// From the open drawer: Command Palette…, then its Copy Directory row, which puts the
+    /// terminal's directory on the clipboard and closes the palette.
+    @MainActor
+    private func copyDirectory(_ app: XCUIApplication) -> Bool {
+        row(app, "palette.open").tap()
+        let field = app.textFields.firstMatch.exists ? app.textFields.firstMatch : app.searchFields.firstMatch
+        guard field.waitForExistence(timeout: 5) else { return false }
+        let listed = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Copy Directory")).firstMatch
+        if !listed.exists || !listed.isHittable {
+            field.tap()
+            field.typeText("Copy Directory")
+        }
+        guard listed.waitForExistence(timeout: 4) else { return false }
+        listed.tap()
+        let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
+        return waitFor(5) { strip.exists && strip.isHittable && !app.keyboards.firstMatch.exists }
+    }
+
+    /// How many lines of the screen hold what Paste pastes.
+    @MainActor
+    func markerLines(_ app: XCUIApplication) -> Int {
+        screenText(app).filter { $0.lowercased().contains(Self.pasteMarker) }.count
     }
 
     @MainActor
