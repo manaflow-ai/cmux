@@ -172,10 +172,9 @@ _PUBLISHER_SWITCH = f"vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && '{JIT_
 # republish-nightly-deltas needs no Mac (R2 and feed uploads), so on nightly-next it takes the JIT label unless
 # vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on' (docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md).
 _REPUBLISH_OFF_SIGNER = f"vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && '{JIT_LABEL}' || "
-HOSTED_SIGNING_SWITCHES = {
-    "publish-nightly": _PUBLISHER_SWITCH,
-    "republish-nightly-deltas": _REPUBLISH_OFF_SIGNER + _PUBLISHER_SWITCH,
-}
+# The #75351 move dropped both operator switches (vars.CI_NIGHTLY_MINI_PUBLISHER, vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER)
+# from nightly.yml: no job carries one now, and the test below holds every job to zero.
+HOSTED_SIGNING_SWITCHES: dict[str, str] = {}
 
 
 def manaflow_route(name: str) -> str:
