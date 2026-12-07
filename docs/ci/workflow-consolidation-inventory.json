@@ -171,7 +171,6 @@
         "cmux-next-ios-kit.yml",
         "cmux-next-shell-integration.yml",
         "cmux-next-shim-cpp.yml",
-        "cmux-rd-windows-host-build.yml",
         "cmux-rd-windows.yml",
         "cmux-tui-windows-check.yml",
         "first-user-journey-ios.yml",
@@ -1403,12 +1402,6 @@
       "path": ".github/workflows/cmux-rd-release.yml",
       "area": "delivery-protected",
       "disposition": "retain",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/cmux-rd-windows-host-build.yml",
-      "area": "app-platform",
-      "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
     {

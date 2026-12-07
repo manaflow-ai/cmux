@@ -20,6 +20,7 @@ import type {
   ToolContent,
 } from "@cloud-ts/protocol";
 import { SIZES } from "@cloud-ts/protocol";
+import { GITHUB_NS, type GithubProxyRequest } from "@cloud-ts/protocol/ext/github";
 import {
   MODEL_LOGIN_EVENT,
   type AccountTokenUpdate,
@@ -132,6 +133,25 @@ export function keptHarnesses(statePath: string, baseUrl: string): HarnessInfo[]
   } catch {
     return [];
   }
+}
+
+/**
+ * `models` with the plan's included models of `agents` after them, each id `<agent>/<model>` and named as the offer
+ * names it; one already listed stays as it is. The app keeps one list of models for this bridge and refuses a pick
+ * that is not on it, so a chat can only move to an included model that the list names.
+ */
+export function withIncludedModels<M extends { id: string; name: string }>(
+  models: readonly M[],
+  offers: readonly { agent: string; model: string; name?: string }[],
+  agents: readonly string[],
+): (M | { id: string; name: string })[] {
+  const out: (M | { id: string; name: string })[] = [...models];
+  for (const offer of offers) {
+    const id = `${offer.agent}/${offer.model}`;
+    if (!agents.includes(offer.agent) || out.some((m) => m.id === id)) continue;
+    out.push({ id, name: offer.name ?? offer.model });
+  }
+  return out;
 }
 
 /** Keeps the harnesses that have pickers (id, name, installed, lists), for a start no machine is awake to answer. */
@@ -307,6 +327,7 @@ export class Bridge {
         announce: (s) => this.announce(s as Session),
         // A moved chat's login is the local chat's own connection, read as a start reads it.
         login: (key, agent, model) => this.logins.forStart(key, agent, model),
+        registerGithubProxy: () => this.registerGithubProxies(),
       },
       o.env ?? process.env,
       o.localChats,
@@ -341,8 +362,8 @@ export class Bridge {
   private sendAccountToken(token: string | undefined) {
     if (!token || !this.auth?.byCommand) return;
     this.accountToken = token;
-    if (!this.live) this.live = this.client.live((m) => this.onControl(m));
-    void this.live.ext(MODEL_ROUTE_NS, MODEL_ROUTE_ACCOUNT_TOKEN, { token } satisfies AccountTokenUpdate).catch(() => {});
+    this.connect();
+    void this.live!.ext(MODEL_ROUTE_NS, MODEL_ROUTE_ACCOUNT_TOKEN, { token } satisfies AccountTokenUpdate).catch(() => {});
   }
 
   // ---------- ACP: requests from cmux ----------
@@ -622,7 +643,7 @@ export class Bridge {
     return s;
   }
 
-  private includedOffers?: { at: number; offers: { agent: string; model: string; efforts?: string[]; defaultEffort?: string }[] };
+  private includedOffers?: { at: number; offers: { agent: string; model: string; name?: string; efforts?: string[]; defaultEffort?: string }[] };
   /**
    * Whether a picked model is one the plan includes (the control plane's offer). Included models are named by their
    * provider (`particle-ai/particle-1`), so a harness's own model names are never asked about.
@@ -637,13 +658,14 @@ export class Bridge {
   }
 
   private async readIncludedOffers() {
-    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; efforts?: unknown; default_effort?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
+    const said = await this.client.call<{ offer?: { agent?: unknown; model?: unknown; name?: unknown; efforts?: unknown; default_effort?: unknown }[] }>("GET", "/v1/model-route/inference").catch(() => undefined);
     const offers = (Array.isArray(said?.offer) ? said.offer : []).flatMap((o) =>
       typeof o.agent === "string" && typeof o.model === "string"
         ? [
             {
               agent: o.agent,
               model: o.model,
+              ...(typeof o.name === "string" && o.name ? { name: o.name } : {}),
               ...(Array.isArray(o.efforts) && o.efforts.every((e) => typeof e === "string") && o.efforts.length ? { efforts: o.efforts as string[], defaultEffort: typeof o.default_effort === "string" ? o.default_effort : (o.efforts[0] as string) } : {}),
             },
           ]
@@ -687,8 +709,13 @@ export class Bridge {
       if (infos.length) models.unshift(...of(s.agent, mine?.name ?? s.agent, mine?.options?.models));
       else models = (this.o.models ?? []).map((id) => ({ id, name: id }));
     }
-    const has = (id: string) => models.some((m) => m.id === id);
     const picked = (started ? o?.model : undefined) ?? s.model ?? o?.model ?? undefined;
+    // The plan's included models are listed with the agents that run them, before a chat starts and after: a chat
+    // on one of them can then move to another (the same route serves them all).
+    if (!this.includedOffers || Date.now() - this.includedOffers.at > 60_000) await this.readIncludedOffers();
+    const runs = started ? [s.agent] : [s.agent, ...infos.filter((h) => h.available).map((h) => h.id)];
+    models = withIncludedModels(models, this.includedOffers?.offers ?? [], runs);
+    const has = (id: string) => models.some((m) => m.id === id);
     // A configured list (no harness reported) has bare ids; every other id names its agent.
     const idOf = (m: string) => (has(m) && !has(`${s.agent}/${m}`) ? m : `${s.agent}/${m}`);
     let model = picked !== undefined ? idOf(picked) : has(`${s.agent}/default`) ? `${s.agent}/default` : models[0]?.id;
@@ -932,6 +959,11 @@ export class Bridge {
     s.thread = thread;
     s.agent = thread.agent;
     this.byThread.set(thread.id, s);
+    const repo = thread.repo ?? s.repo;
+    this.extras.github.bindThread(thread.id, {
+      sessionId: thread.sessionId,
+      repo: repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : null,
+    });
     this.persist(s);
   }
 
@@ -972,7 +1004,7 @@ export class Bridge {
     s.refusal = undefined;
     try {
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
-      await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession));
+      await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession, s.thread?.sessionId));
       if (!s.threadId) {
         // The start's reads run side by side: the plan's answer, this computer's GitHub login, the folder and
         // the model login. A start the plan refuses still sends nothing and makes no thread: the folder it read
@@ -1059,7 +1091,7 @@ export class Bridge {
         const thread = await this.t.span("start.create", () => this.client.createThread(credentials ? ({ ...req, credentials } as CreateThreadRequest) : req));
         this.logins.started(s.id, thread.id);
         void folder?.send();
-        this.extras.started(thread, extra);
+        this.extras.started(thread, extra, s.repo);
         s.threadId = thread.id;
         s.thread = thread;
         s.agent = thread.agent;
@@ -1240,7 +1272,24 @@ export class Bridge {
 
   /** Opens the socket the threads' events come over, once: a start opens it before its thread exists. */
   private connect() {
-    if (!this.live) this.live = this.client.live((m) => this.onControl(m));
+    if (!this.live) {
+      this.live = this.client.live(
+        (m) => this.onControl(m),
+        (state) => {
+          if (state === "open") this.registerGithubProxies();
+        },
+      );
+    }
+  }
+
+  /** Announces this bridge's live socket as the Mac reverse proxy for any threads opted into it. */
+  private registerGithubProxies() {
+    const regs = this.extras.github.proxyRegistrations();
+    if (!regs.length) return;
+    this.connect();
+    for (const body of regs) {
+      this.live!.send({ op: "ext", ns: GITHUB_NS, type: "proxy.register", body });
+    }
   }
 
   private subscribe(s: Session, since: number) {
@@ -1274,8 +1323,22 @@ export class Bridge {
         if (!s) return;
         const was = s.thread;
         s.thread = m.thread;
+        const repo = m.thread.repo ?? s.repo;
+        this.extras.github.bindThread(m.thread.id, {
+          sessionId: m.thread.sessionId,
+          repo: repo?.owner && repo?.name ? `${repo.owner}/${repo.name}` : null,
+        });
         if (was?.status !== m.thread.status || was?.machineId !== m.thread.machineId) this.announce(s);
         if (m.thread.status === "error" && s.turn) this.endTurn(s, "error");
+        return;
+      }
+      case "ext": {
+        if (m.ns === GITHUB_NS && m.type === "proxy.request") {
+          const req = m.body as GithubProxyRequest;
+          void this.extras.github.handleProxyRequest(req).then((res) => {
+            this.live?.send({ op: "ext", ns: GITHUB_NS, type: "proxy.response", id: m.id, body: res });
+          });
+        }
         return;
       }
       case "error": {
