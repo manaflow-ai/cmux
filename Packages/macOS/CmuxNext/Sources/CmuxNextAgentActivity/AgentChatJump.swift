@@ -1,9 +1,7 @@
-import CmuxNextAgentActivity
-
 /// Where picking a lane in the sidebar's Priority view puts its chat. It is a
 /// value so the choice can be read without the app's services, which
-/// ``AgentActivityPageService/jump(to:)`` then carries out.
-enum AgentChatJump: Equatable {
+/// the app's `AgentActivityPageService.jump(to:)` then carries out.
+public enum AgentChatJump: Equatable {
     /// A tab of this app already shows the chat: reveal it where it lives.
     case revealTab(String)
     /// No tab shows it and the lane names a workspace this app has: show that
@@ -17,10 +15,10 @@ enum AgentChatJump: Equatable {
     /// - Parameters:
     ///   - lane: The lane the person picked.
     ///   - tab: The tab already showing the lane's session, if any
-    ///     (``AgentTabStore/tab(showing:host:)``).
+    ///     (the app's `AgentTabStore.tab(showing:host:)`).
     ///   - hasWorkspace: Whether this app has the workspace with that id.
-    static func decide(lane: AgentActivityLane, shownIn tab: String?,
-                       hasWorkspace: (String) -> Bool) -> AgentChatJump {
+    public static func decide(lane: AgentActivityLane, shownIn tab: String?,
+                              hasWorkspace: (String) -> Bool) -> AgentChatJump {
         if let tab { return .revealTab(tab) }
         if let workspaceID = lane.workspaceID, hasWorkspace(workspaceID) {
             return .openInWorkspace(workspaceID: workspaceID, session: lane.id)
@@ -30,7 +28,7 @@ enum AgentChatJump: Equatable {
 
     /// What an ``openInWorkspace(workspaceID:session:)`` jump does when its window shows the
     /// workspace before any of that workspace's panes has mounted.
-    enum PaneWait: Equatable, Sendable {
+    public enum PaneWait: Equatable, Sendable {
         /// A pane mounted: open the chat there.
         case open
         /// None yet: wait for the next mount.
@@ -42,7 +40,7 @@ enum AgentChatJump: Equatable {
         ///   - showing: The workspace the jump's window shows now, nil once it closed.
         ///   - workspaceID: The workspace the jump went to.
         ///   - hasPane: Whether that window has a pane yet.
-        static func decide(showing: String?, workspaceID: String, hasPane: Bool) -> PaneWait {
+        public static func decide(showing: String?, workspaceID: String, hasPane: Bool) -> PaneWait {
             guard showing == workspaceID else { return .stop }
             return hasPane ? .open : .wait
         }
