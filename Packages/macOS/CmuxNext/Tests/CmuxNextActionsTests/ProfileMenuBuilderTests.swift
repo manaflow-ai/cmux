@@ -19,6 +19,17 @@ struct ProfileMenuBuilderTests {
         #expect(!menu.items.contains { $0.title == "Profiles" })
     }
 
+    /// Signed out, the profile's row opens Accounts… only: the browser profile's options are the browser toolbar's
+    /// profile menu's, not this menu's (Austin, 2026-12-06).
+    @Test func profileRowHoldsNoBrowserProfileOptions() throws {
+        let registry = ActionRegistry.standard()
+        for id: ActionID in ["accounts.show", "browserProfile.rename", "browserProfile.setColor", "browserProfile.setIcon",
+                             "browserProfile.manageExtensions"] { registry.bind(id) {} }
+        let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
+        let submenu = try #require(menu.items.first?.submenu)
+        #expect(submenu.items.map { $0.identifier?.rawValue } == ["cmux.action.accounts.show"])
+    }
+
     /// Check for Updates… sits under Settings, as in the app menu (Austin 2026-10-20).
     @Test func checkForUpdatesFollowsSettings() throws {
         let registry = ActionRegistry.standard()
@@ -144,8 +155,9 @@ struct ProfileMenuBuilderTests {
         #expect(teams.map(\.state) == [.off, .on])
         if #available(macOS 14.4, *) { #expect(teams.allSatisfy { $0.subtitle == nil }) }
         #expect(submenu.items.last?.identifier?.rawValue == "cmux.action.accounts.show")
-        // The browser profile's options stay reachable, under the teams.
-        #expect(submenu.items.contains { $0.identifier?.rawValue == "cmux.action.browserProfile.rename" })
+        // Only the teams and Accounts… (Austin, 2026-12-06): no browser profile options, no Create Team.
+        #expect(submenu.items.filter { !$0.isSeparatorItem }.map { $0.identifier?.rawValue }
+            == ["profileMenu.team", "profileMenu.team", "cmux.action.accounts.show"])
         let run = try #require(ActionRegistry.menuRun(of: teams[1]))
         #expect(run.id == "openTeamPicker")
         #expect(run.arguments["team"] == .string("lab"))
@@ -157,7 +169,8 @@ struct ProfileMenuBuilderTests {
         let ids: [ActionID] = ["home.openChief", "palette.toggleSetting", "palette.openCloudPane", "openSettings",
                                "palette.checkForUpdates", "accounts.show", "openTeamPicker", "palette.auth.signOut",
                                "help.documentation", "palette.searchShortcuts", "updates.whatsNew", "sendFeedback",
-                               "browserProfile.rename", "newTab", "newWindow", "browser.extensions.manage",
+                               "browserProfile.rename", "browserProfile.setColor", "browserProfile.setIcon",
+                               "browserProfile.manageExtensions", "accounts.createTeam", "newTab", "newWindow", "browser.extensions.manage",
                                "browser.extensions.webStore", "browser.extensions.loadUnpacked", "history.show",
                                "recentlyClosed", "history.reopen", "history.clear"]
         for id in ids { registry.bind(id) {} }
