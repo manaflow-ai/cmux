@@ -584,7 +584,11 @@ class Lane:
     # ----- the whole lane
 
     def step(self, name: str, body):
-        """One part of the lane: its failure is its own (`errors`), the parts after it still run."""
+        """One part of the lane: its failure is its own (`errors`), the parts after it still run. TAB_CONTENT_STEPS
+        (a comma list of part names) runs only those: a before/after of one fix needs only its own rows."""
+        only = [part for part in os.environ.get("TAB_CONTENT_STEPS", "").split(",") if part]
+        if only and name not in only:
+            return
         began = time.monotonic()
         try:
             body()
