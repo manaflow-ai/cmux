@@ -309,8 +309,6 @@ class WorkflowCallsIt(unittest.TestCase):
             self.assertNotRegex(line, r"\btimeout\s+\d", line.strip())
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class LandTierTest(unittest.TestCase):
@@ -344,3 +342,7 @@ class LandTierTest(unittest.TestCase):
         word, _why, urls, _took = self.read([(200, rec("pass", configuration="debug"), None)], tier=False)
         self.assertEqual(word, "pass")
         self.assertNotIn("tier=", urls[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
