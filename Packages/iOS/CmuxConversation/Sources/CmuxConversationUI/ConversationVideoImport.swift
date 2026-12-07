@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 /// no location, its length, display size and a JPEG poster of its first frame. A video over the
 /// owner's 100 MB is made again at 720p; one still over it is refused
 /// (``ConversationVideoPolicy``). Nothing here touches the main actor: the caller shows progress.
-public enum ConversationVideoImport {
+enum ConversationVideoImport {
     /// Why a picked video cannot be attached, in the alert's words.
     enum Failure: Error, Equatable, Sendable {
         /// Over 100 MB even at 720p.
@@ -254,7 +254,7 @@ public enum ConversationVideoImport {
     /// A sent video's length, display size and poster: its first frame, at most 1280 px on its long
     /// side, as JPEG within the owner's 2 MB (the Mac's `inspectMovie`). A poster that cannot be made
     /// is left out; the video still sends.
-    public static func describe(_ asset: AVAsset) async -> ConversationVideoInfo {
+    static func describe(_ asset: AVAsset) async -> ConversationVideoInfo {
         var info = ConversationVideoInfo(durationMs: 0, width: 0, height: 0)
         if let duration = try? await asset.load(.duration), duration.isNumeric {
             info.durationMs = ConversationVideoInfo.durationMs(seconds: duration.seconds)
@@ -350,6 +350,15 @@ public enum ConversationVideoImport {
             lock.unlock()
             if let id { PHImageManager.default().cancelImageRequest(id) }
         }
+    }
+}
+
+extension ConversationVideoInfo {
+    /// A movie's length, display size and first-frame poster, by the rule a video sent from the
+    /// phone gets (``ConversationVideoImport/describe(_:)``): for a video that arrives as a file,
+    /// such as an agent's recording read from the Mac.
+    public static func describe(_ asset: AVAsset) async -> ConversationVideoInfo {
+        await ConversationVideoImport.describe(asset)
     }
 }
 #endif

@@ -123,7 +123,7 @@ public struct ChiefMacMovie: Sendable {
         let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
         #if canImport(CmuxConversationUI)
         // The same facts and poster a video sent from the phone gets (one rule for both).
-        let video = await ConversationVideoImport.describe(AVURLAsset(url: url))
+        let video = await ConversationVideoInfo.describe(AVURLAsset(url: url))
         guard video.durationMs > 0 else { return nil }
         return ChiefMacMovie(url: url, byteCount: size, video: video, keep: keep)
         #else
