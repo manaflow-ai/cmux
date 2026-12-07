@@ -41,13 +41,19 @@ import time
 import python_floor  # noqa: F401  first: one clear line under a python3 older than 3.11.4
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 REGISTRY_DIR = "index.crates.io-notices"
+USER_AGENT = "cmux-fetch-crates/1"
 SOURCES: dict[str, int] = {"cas_read": 0, "local_verified": 0, "local_unverified": 0, "crates_io": 0}
 SOURCES_LOCK = threading.Lock()
 ATTEMPTS = 4  # one network hiccup must not fail a nightly; waits 2, 4, 8 s
+# A source cache read waits about 260 ms for its first byte (static.crates.io: about 45 ms), so the
+# reads are latency-bound: 8 workers took 68.7 s for 951 crates against 29.3 s from crates.io.
+WORKERS = 32
+CONNECTIONS = threading.local()  # one kept-alive connection to the source cache per worker
 
 
 def transient(error: BaseException) -> bool:
@@ -91,16 +97,42 @@ def kept_crate(cache: Path, package: dict) -> Path:
     return cache / "registry" / "cache" / REGISTRY_DIR / f"{package['name']}-{package['version']}.crate"
 
 
+def source_cache_get(base: str, checksum: str) -> bytes | None:
+    """GET base/sha256/<checksum> on this worker's kept-alive connection; None on a miss."""
+    url = urllib.parse.urlsplit(f"{base}/sha256/{checksum}")
+    key = (url.scheme, url.netloc)
+    for attempt in (1, 2):  # a kept-alive connection the server closed fails once; the second try opens a new one
+        connection = getattr(CONNECTIONS, "connection", None)
+        if connection is None or getattr(CONNECTIONS, "key", None) != key:
+            kind = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+            connection = kind(url.netloc, timeout=60)
+            CONNECTIONS.connection, CONNECTIONS.key = connection, key
+        try:
+            # The cache's edge answers 403 to Python's default User-Agent (Python-urllib/3.x), so every read missed.
+            connection.request("GET", url.path, headers={"User-Agent": USER_AGENT})
+            response = connection.getresponse()
+            data = response.read()
+        except (OSError, http.client.HTTPException):
+            connection.close()
+            CONNECTIONS.connection = None
+            if attempt == 2:
+                return None
+            continue
+        if response.will_close:
+            connection.close()
+            CONNECTIONS.connection = None
+        return data if response.status == 200 else None
+    return None
+
+
 def read_source_cache(package: dict) -> bytes | None:
     """The crate's bytes from the source cache, or None on a miss, an error or bytes that do not hash to the checksum."""
     base = os.environ.get("CMUX_SOURCE_CACHE_URL", "").rstrip("/")
     checksum = package.get("checksum") or ""
     if not base or len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
         return None
-    try:
-        with urllib.request.urlopen(f"{base}/sha256/{checksum}", timeout=60) as response:
-            data = response.read()
-    except (OSError, http.client.HTTPException):
+    data = source_cache_get(base, checksum)
+    if data is None:
         return None
     if hashlib.sha256(data).hexdigest() != checksum:
         print(f"fetch_crates: {package['name']} {package['version']}: the source cache's bytes do not hash to {checksum}; ignored", file=sys.stderr)
@@ -202,7 +234,7 @@ def main(argv: list[str]) -> int:
             elif source and source.startswith("git+"):
                 git_sources.add(source)
     total = len(crates)
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         for future in [pool.submit(fetch_crate, args.cache, crates[key]) for key in sorted(crates)]:
             future.result()
     for source in sorted(git_sources):

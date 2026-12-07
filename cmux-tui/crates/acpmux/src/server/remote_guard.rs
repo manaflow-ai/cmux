@@ -99,7 +99,7 @@ mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
 use chat_folder::{ChatFolderFault, chat_folder_fault, repair_writable};
 pub(super) mod hint;
-mod owner_phone_app;
+pub(super) mod owner_phone_app;
 mod peer_folder;
 pub(super) use hint::POLICY_REFUSED;
 pub(super) use hint::check;
@@ -174,14 +174,11 @@ pub(super) fn owner_control(origin: super::Origin, auth: super::ConnAuth, params
     cancel_owner::owner(origin, auth, params)
 }
 
-/// The paired machine whose Full-access setting covers this request
-/// (`crate::pairing` module docs), or None: the connection presented that
-/// machine's own `client` or `phone` credential (`ConnAuth::Device`; never the shared
-/// dashboard token, a peer token, LocalApp or a read-only machine), the
-/// request is held to the Web's rules (it forwards for that machine's Web
-/// client, `via: web`), and the setting is on now, read from the pairing
-/// store for this request. Which machine it is comes from the handshake
-/// (`Conn::device`), never from the request.
+/// The paired machine whose Full-access setting covers this request (`crate::pairing` module
+/// docs), or None: the machine [`sending_device`] names (its own `client` or `phone` credential,
+/// `ConnAuth::Device`; never the dashboard token, a peer token, the app's own pane or a read-only
+/// machine), with the setting on now, read from the pairing store for this request. Which machine
+/// it is comes from the handshake (`Conn::device`), never from the request.
 pub(super) fn full_access_device(
     hub: &crate::hub::Hub,
     conn: &super::Conn,
@@ -191,11 +188,11 @@ pub(super) fn full_access_device(
 }
 
 /// The paired machine that sent this request, or None: the connection presented that machine's
-/// own `client` or `phone` credential (`ConnAuth::Device`, as `full_access_device`) and the
-/// request is held to the Web's rules. What a prompt carries to its dispatch
-/// (`PromptOptions::full_access_device`), where each rule reads the store again: its Full-access
-/// setting (`Hub::full_access_hold`) and whether it is the owner's own phone (D13,
-/// `Hub::local_claude_refusal`). It grants nothing by itself.
+/// own `client` or `phone` credential (`ConnAuth::Device`) and the request is held to the Web's
+/// rules, or it is a phone served as the app's pane (`pairing.rs` `origin_of`). What a prompt
+/// carries to its dispatch (`PromptOptions::full_access_device`), where each rule reads the store
+/// again: its Full-access setting (`Hub::full_access_hold`) and whether it is the owner's own
+/// phone (D13, `Hub::local_claude_refusal`). It grants nothing by itself.
 ///
 /// The owner's own peer daemon (`ConnAuth::peer_daemon`), forwarding for a Web client of its own,
 /// says when that client is the owner's own phone paired with it (`_meta.acpmux.ownerPhone`,
@@ -208,11 +205,12 @@ pub(super) fn full_access_device(
 /// counts only on a Cloud mobile prompt, without Full access ([`local_cloud_phone`]); from any
 /// other connection (a Web client, a paired machine) it is ignored.
 pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<String> {
-    if control_of(conn.origin, conn.auth, params) != crate::hub::Control::Web {
-        return None;
-    }
-    if conn.auth == super::ConnAuth::Device {
+    let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
+    if conn.auth == super::ConnAuth::Device && (web || conn.origin == super::Origin::LocalApp) {
         return conn.device.clone();
+    }
+    if !web {
+        return None;
     }
     // The owner's own phone through this machine's cmux-tui (Cloud mobile or the Mac relay):
     // only the unix socket, which controls every chat here already (`pairing::CLOUD_MOBILE_OWNER`).
@@ -370,20 +368,22 @@ async fn retell_owner_phone_changed(
 /// saying the Web client it forwards for is the owner's own phone ([`attest_owner_phone`]).
 pub(super) const OWNER_PHONE: &str = "ownerPhone";
 
-/// Says on a request forwarded to a peer ([`mark_forwarded`] first, which drops any client's
-/// own claim) that it comes from the owner's own phone, by this daemon's pairing store for this
-/// request (`Pairing::own_phone`, `Pairing::full_access`), so the peer controls a Claude chat it
-/// started for that phone as this daemon does for its own (D13, `Hub::local_claude_refusal`).
-/// Leo, 2026-11-15, typing from his iPhone to a chat another of his machines started: "im still
-/// hitting the \"Only the cmux app on this Mac can control a Claude chat started on this
-/// mac...\" when i try to type from iphone".
+/// Says on a request held to the Web's rules and forwarded to a peer ([`mark_forwarded`] first,
+/// which drops any client's own claim) that it comes from the owner's own phone, by this daemon's
+/// pairing store (`Pairing::own_phone`, `Pairing::full_access`), so the peer controls a Claude
+/// chat it started for that phone as this daemon does (D13, `Hub::local_claude_refusal`). The
+/// phone served as the app's pane goes `via: app` without it, as the app does (T45). Leo,
+/// 2026-11-15, from his iPhone: "im still hitting the \"Only the cmux app on this Mac can
+/// control a Claude chat started on this mac...\" when i try to type from iphone".
 pub(super) fn attest_owner_phone(
     hub: &crate::hub::Hub,
     conn: &super::Conn,
     params: &Value,
     forwarded: &mut Value,
 ) {
-    let Some(device) = sending_device(conn, params).filter(|d| hub.pairing.own_phone(d)) else {
+    let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
+    let Some(device) = sending_device(conn, params).filter(|d| web && hub.pairing.own_phone(d))
+    else {
         return;
     };
     // The clock before the setting: a claim read before a narrowing is older than it.
