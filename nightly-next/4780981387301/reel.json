@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "build": "4780981387301",
+  "notes": "notes/4780981387301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76507,
+      "title": "Chief: fix turns and subagents on Gemini, Codex, and other non-Claude harnesses",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76507/hv-ecfdfc11da5f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76468,
+      "title": "fix(agent-chat): fix cold-open blank chats, send-scroll drift, trajectory rail, and switch stalls",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76226,
+      "title": "ci: refuse per-person preambles, dated headers and oversized agent instruction files",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76453,
+      "title": "base_red_excuse: drop leo-workspace ws-check main-verdict matching",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76514,
+      "title": "ci: fix ci-step-table-land base reds (move ci-copy-of-cmux-infra to steps.d + pin #76204 runs-on)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76549,
+      "title": "test(next): CloudBrowserEgressTests' fakes are nonisolated so CmuxNextAppTests builds",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76498,
+      "title": "cmux machine channel cargo seed: at most one every 3 h, not every hour",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76517,
+      "title": "sidebar layout: a Rust handle that holds the rows, so a row change crosses alone (step A, Rust)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76543,
+      "title": "look(density): default strip padding is 3.5 pt (step a, rust)",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76546,
+      "title": "feat(browser): bare borderless omnibar and 45%-ink toolbar icons",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76378,
+      "title": "cloud v2: a linked folder finishes coming down, is shown again after a restart, and a hidden tab's start card does not fail",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76378/hv-3e99b7c07ee2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76379,
+      "title": "cloud-ts: preserve projected folder home path and fix terminal wake/cwd deadlock",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76542,
+      "title": "feat(feedback): promote menu row, hairline composer, video support",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76385,
+      "title": "Large-session stress check: a small and a large session of one build, compared",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76401,
+      "title": "acpmux: a Codex turn whose app-server exited goes on by itself",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76428,
+      "title": "acpmux codex pool: Codex chats share one app-server",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76541,
+      "title": "Cloud options: hide MCP servers submenu for now",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76300,
+      "title": "agent pane: a GitHub repo picked on This Mac starts its chat after the clone, for every agent (#76281)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76540,
+      "title": "test(next): QuietHandoffHoldLimitTests passes its settings edit as JSONValue so CmuxNext's test targets build",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76456,
+      "title": "large-session: a tab content lane (time to content per tab kind beside Chrome, Terminal.app and Ghostty)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76418,
+      "title": "perf-bench: cached 1,500 and 15,000-workspace saved-session fixtures for the large-session bench",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76447,
+      "title": "Tab titles: the fallback name is worked out only for a tab that shows it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76318,
+      "title": "Diff tab keeps what it showed across relaunch and reopen, and says why when it can't",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76532,
+      "title": "fix(cloud-v2): prevent session detach on wake timeout and persist rehydrate",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76532/hv-eb74fae13ac3-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76531,
+      "title": "cmux next: model switch line shows the model, not the harness name",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76449,
+      "title": "Remove Memory app’s unused unified patch formatter",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76387,
+      "title": "Browser history: the newest-first list is sorted once per change, not on each read",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76209,
+      "title": "base red: cmux-tui-spec inventory reds (home writers, skew list, cloud verbs, panic ratchet)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76209/hv-f619bbdc549f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76305,
+      "title": "spec inventory: shutdown-daemon's hand_listener_to in the SDK schema, the resource API registry row, and no sudo where userns is already open",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76160,
+      "title": "store buckets: create asks whether its token can mint before it changes anything",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76395,
+      "title": "history trail: an accepted location step is an INFO line, not a WARN",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76339,
+      "title": "Cloud fronts: a new tab no longer wakes every tab's title (split from #74256)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76494,
+      "title": "design(menu): keep default GlassMenu panel and row highlight corners concentric",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76424,
+      "title": "agent-chat: share the event contract with the client",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76486,
+      "title": "security(cloud): opt-in GitHub auth, zero-token Mac proxy, and App-first egress",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76445,
+      "title": "cloud journey: set up the model stub beside the login copy, not after it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75602,
+      "title": "Trackpad tick as items shift in every drag-to-reorder list",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76477,
+      "title": "refactor(newtab): remove the split surface dock",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74816,
+      "title": "nightly-source: a failed or timed-out unpack leaves no half-made repo for actions/checkout",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75555,
+      "title": "gallery:dev: write the gallery's strings table before the dev server starts",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75555/hv-efadfe89696b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    }
+  ]
+}
