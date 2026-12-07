@@ -2254,64 +2254,59 @@ test("a recent project pick reports its folder", async () => {
   expect(picked).toEqual(["/Users/you/src/cmux"]);
 });
 
-test.each(["project", "saved"] as const)(
-  "a direct %s selection clears the prior Cloud target",
-  async (selection) => {
-    // The App retains the account-machine choice outside NewTabScreen. A direct project/card
-    // or saved-environment pick must clear that same target.
-    let target: CloudMachine | null | undefined = {
-      id: "cloud-draft",
-      name: "Draft machine",
-      stage: "paused",
-    };
-    const environment: SavedEnvironment = {
-      id: "local-worktree",
-      name: "Local worktree",
-      kind: "local",
-      folder: "/repo/local",
-      worktree: true,
-      updatedAt: 1,
-    };
-    await act(async () => {
-      root!.render(
-        <NewTabScreen
-          {...firstRunProps}
-          snapshot={noChat()}
-          cwd="/repo/original"
-          projects={[{ cwd: "/repo/local", label: "Local project" }]}
-          environments
-          savedEnvironments={{
-            list: async () => [environment],
-            save: async () => environment,
-            remove: async () => {},
-          }}
-          onCloudMachinePicked={(machine) => {
-            target = machine ?? null;
-          }}
-        />,
-      );
-    });
+test.each(["project", "saved"] as const)("a direct %s selection clears the prior Cloud target", async (selection) => {
+  // The App retains the account-machine choice outside NewTabScreen. A direct project/card
+  // or saved-environment pick must clear that same target.
+  let target: CloudMachine | null | undefined = {
+    id: "cloud-draft",
+    name: "Draft machine",
+    stage: "paused",
+  };
+  const environment: SavedEnvironment = {
+    id: "local-worktree",
+    name: "Local worktree",
+    kind: "local",
+    folder: "/repo/local",
+    worktree: true,
+    updatedAt: 1,
+  };
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        {...firstRunProps}
+        snapshot={noChat()}
+        cwd="/repo/original"
+        projects={[{ cwd: "/repo/local", label: "Local project" }]}
+        environments
+        savedEnvironments={{
+          list: async () => [environment],
+          save: async () => environment,
+          remove: async () => {},
+        }}
+        onCloudMachinePicked={(machine) => {
+          target = machine ?? null;
+        }}
+      />,
+    );
+  });
 
-    if (selection === "project") {
-      await act(async () => container.querySelector<HTMLButtonElement>(".nt-env .acpmux-project-button")!.click());
-      const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
-        item.textContent?.includes("Local project"),
-      );
-      expect(row).toBeTruthy();
-      await act(async () => row!.click());
-    } else {
-      const button = container.querySelector<HTMLButtonElement>(
-        '.acpmux-location-picker[data-kind="computer"] button',
-      )!;
-      await openMachines(button);
-      const row = document.querySelector<HTMLElement>(".acpmux-env-popover .acpmux-env-saved")!;
-      expect(row).toBeTruthy();
-      await act(async () => (row.closest<HTMLElement>('[role="option"]') ?? row).click());
-    }
+  if (selection === "project") {
+    await act(async () => container.querySelector<HTMLButtonElement>(".nt-env .acpmux-project-button")!.click());
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+      item.textContent?.includes("Local project"),
+    );
+    expect(row).toBeTruthy();
+    await act(async () => row!.click());
+  } else {
+    const button = container.querySelector<HTMLButtonElement>('.acpmux-location-picker[data-kind="computer"] button')!;
+    await openMachines(button);
+    const row = document.querySelector<HTMLElement>(".acpmux-env-popover .acpmux-env-saved")!;
+    expect(row).toBeTruthy();
+    await act(async () => (row.closest<HTMLElement>('[role="option"]') ?? row).click());
+  }
 
-    expect(target).toBeNull();
-  },
-);
+  expect(target).toBeNull();
+});
 
 // Lawrence 2026-11-05: a typed URL opens in a chosen browser profile (all listed, searchable) or in a
 // brand-new one, from the keyboard.

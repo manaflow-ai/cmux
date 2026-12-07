@@ -5127,13 +5127,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ...(autoRow ? { auto: autoRow } : {}),
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the row's pick reads the latest handler (pickAutoRef)
-    [
-      sandboxModeRows.mode,
-      sandboxModeRows.cloudOptions,
-      sandboxOffered,
-      autoRow !== undefined,
-      autoPicked,
-    ],
+    [sandboxModeRows.mode, sandboxModeRows.cloudOptions, sandboxOffered, autoRow !== undefined, autoPicked],
   );
   /// A Sandboxed send: text only. A page-side refusal returns its code (prompt stays); false: nothing sent.
   const startSandbox = (text: string, attachmentCount: number, harness: string | undefined): string | boolean =>

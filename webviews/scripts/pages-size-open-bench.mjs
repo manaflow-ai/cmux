@@ -378,8 +378,7 @@ try {
     csp,
     endpoint: "visible meaningful content and enabled control, two rAF boundaries and post-frame task, then recheck",
     mounts: "per-variant per-page origin; /__shared maps to the physical Pages/__shared directory",
-    fixtures:
-      "check-bundle browser-chrome fixtures and ?mock; setup-card host data; chief-inspector HTTP data adapter",
+    fixtures: "check-bundle browser-chrome fixtures and ?mock; setup-card host data; chief-inspector HTTP data adapter",
     cache: "fresh context every navigation; browser process and OS disk caches remain warm",
   });
   for (let round = 0; round < samples; round++)
