@@ -99,6 +99,47 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
+    def test_fleet_log_has_step_durations_even_when_a_gate_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = git_fixture_env.fixture_env({
+                "PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                "CMUX_CI_STEP_KEY": "fixture-land-gates", "CI_STEP_RESULTS": "off",
+            })
+            git_fixture_env.init_repo(root, env=env)
+
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", *args], cwd=root, env=env, text=True).strip()
+
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/ci_steps.py").write_bytes((ROOT / "scripts/ci/ci_steps.py").read_bytes())
+            (root / "ci").mkdir()
+            (root / "ci/steps.toml").write_text(textwrap.dedent('''\
+                [jobs]
+                linux = "fixture"
+                [step.good]
+                job = "linux"
+                land_gate = true
+                inputs = ["fixture.txt"]
+                run = "true"
+                [step.bad]
+                job = "linux"
+                land_gate = true
+                inputs = ["fixture.txt"]
+                run = "false"
+            '''))
+            git("add", ".")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            (root / "fixture.txt").touch()
+            git("add", "fixture.txt")
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "commit", "-qm", "head")
+            run = subprocess.run(["bash", str(ROOT / "scripts/ci/feat-parity-check.sh"), "land-gates", base],
+                                 cwd=root, env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertRegex(run.stdout, r"\| good \| yes \| [^|]+ \| passed \| \d+\.\d \|")
+            self.assertRegex(run.stdout, r"\| bad \| yes \| [^|]+ \| exit 1 \| \d+\.\d \|")
+
 
 class LandGateStepsInThePrTierTest(unittest.TestCase):
     """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
