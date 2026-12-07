@@ -77,7 +77,7 @@ import Testing
         #expect(hits.isEmpty, "a removed Chief state is back (I37):\n\(hits.joined(separator: "\n"))")
     }
 
-    /// Message Chief and Send Message… open the Chief's own message box; no sheet of their own.
+    /// Message Chief and Mention in Chief… open the Chief's own message box; no sheet of their own.
     @Test func messageChiefHasNoSheetOfItsOwn() throws {
         let kit = NoRawTimeoutCopyTests.sources
         let root = try String(contentsOf: kit.appendingPathComponent("CmuxMobileShell/RootView.swift"), encoding: .utf8)

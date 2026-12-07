@@ -2142,6 +2142,10 @@ class PrTier(unittest.TestCase):
 
 
 class GateBudget(unittest.TestCase):
+    def setUp(self):
+        # A run_gate that fails to stop the gate would leave it and its child blocked on signal.pause() forever.
+        process_gone.tagged(self)
+
     def test_a_gate_past_the_budget_is_stopped_with_its_children(self):
         module = load(SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
@@ -3480,6 +3484,12 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
             self.assertIn(phase, ctrl[0]["run"])
             self.assertIn(opt_out, ctrl[0]["if"])
             self.assertIn("Actions fallback", ctrl[0]["run"])
+            if job_name == "compile-rust":
+                # The dispatch (landing verdict) reads the controller too, on the head and base resolve chose.
+                self.assertIn("github.event_name == 'workflow_dispatch'", ctrl[0]["if"])
+                self.assertIn("needs.resolve.outputs.head_sha", ctrl[0]["env"]["HEAD_SHA"])
+                self.assertIn("needs.resolve.outputs.base", ctrl[0]["env"]["BASE_SHA"])
+                self.assertIn("inputs.pr", ctrl[0]["env"]["PR"])
 
         guard_steps = [s for s in fg["jobs"]["static-checks"]["steps"]
                        if "fast_gate_static_checks.py" in s.get("run", "")]

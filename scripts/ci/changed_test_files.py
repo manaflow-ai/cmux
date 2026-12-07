@@ -347,12 +347,34 @@ def run_one(path: str, root: Path, timeout: int) -> tuple[str, bool, str]:
     return path, ok, f"$ (cd {os.path.relpath(cwd, root)} && {' '.join(cmd)})  exit {p.returncode}\n{out}"
 
 
+# The lines that name a failing test, as the base-red classifier reads them (scripts/ci/test_reds.py TEST_FAILED):
+# unittest's FAIL/ERROR headers, pytest's FAILED summary, Go's --- FAIL and cargo's "test X ... FAILED".
+FAILING_TEST_LINE = re.compile(r"^(?:(?:FAIL|ERROR|UNEXPECTED SUCCESS): \S+ \(.*|FAILED \S+::\S+.*|\s*--- FAIL: \S+ \(.*"
+                               r"|test \S+ \.\.\. FAILED)$", re.M)
+SHOWN_CHARS = 20000
+
+
+def shown(out: str, limit: int = SHOWN_CHARS) -> str:
+    """OUT as its log group prints it: its last LIMIT characters, after the failing-test lines the cut dropped. Before
+    2026-12-06 only the tail printed, so a long assertion diff pushed every FAIL: header out of the log: cmux#75241's
+    tests/test_cmux_next_route.py printed "FAILED (failures=4)" naming none, and base_red_excuse could not tell its
+    reds from the base's ("its log reports more failing tests than it names")."""
+    if len(out) <= limit:
+        return out
+    cut_at = len(out) - limit
+    dropped = [m.group(0).strip() for m in FAILING_TEST_LINE.finditer(out) if m.start() < cut_at]
+    head = "".join(f"{line}\n" for line in dropped)
+    note = (f"[failing tests named above the cut; the output's last {limit} characters follow]\n" if dropped
+            else f"[the output's last {limit} characters]\n")
+    return head + note + out[cut_at:]
+
+
 def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600) -> int:
     failed = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         for path, ok, out in pool.map(lambda p: run_one(p, root, timeout), paths):
             print(f"::group::{'ok' if ok else 'FAILED'} {path}")
-            print(out[-20000:])
+            print(shown(out))
             print("::endgroup::")
             if not ok:
                 print(f"::error file={path}::changed test file failed")
