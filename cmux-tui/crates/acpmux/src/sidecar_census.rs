@@ -20,8 +20,9 @@
 //! after a restart, an update or a crash judges it by the same servers. For a harness another
 //! daemon started with none kept (a build before those were kept), they are read from the
 //! running harness at its adoption: its argv and the environment it started with, as the kernel
-//! has them, and its configs as they are then (`LaunchServers::read_live`). When that read fails
-//! none are known: it ends only when nothing runs under it.
+//! has them, and its configs as they are then (`LaunchServers::read_live`). When its argv cannot
+//! be read none are known: it ends only when nothing runs under it; when only its configs miss the
+//! budget they are read again at idle time (`LaunchServers::retry`).
 //!
 //! Only a child of the harness can be a server, and only when its argv is exactly the server's:
 //! its program (as configured, or what `PATH` runs for a name), or an interpreter running that
@@ -76,8 +77,19 @@ pub(crate) struct Servers {
     pub(crate) path: Option<String>,
 }
 
-/// The most the idle pass waits for the configs to be read, or for `ps`.
+/// The most the idle pass waits for the configs to be read, or for `ps`, on an unloaded host;
+/// each wait stretches it with the host's load ([`under_load`]).
 pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `budget` stretched with this host's load (`hung_holder::load_stretch`, at most 8x). A fixed
+/// 3 s never fit a loaded host: a 15-core Mac at load ~195 (2026-12-07) took 1.8-2.6 s
+/// for `ps -axo` alone, so every pass missed it and 532 of 2,000 idle refusals were "not known",
+/// idle harnesses held up for good (Leo: "if they're idle they shouldn't be taking resources").
+pub(crate) fn under_load(budget: std::time::Duration) -> std::time::Duration {
+    #[cfg(unix)]
+    let budget = budget.mul_f64(crate::daemon::hung_holder::current_stretch());
+    budget
+}
 
 /// Interpreters that run a server as a script (its `#!` line): `node /usr/local/bin/npx`.
 const INTERPRETERS: &[&str] =
@@ -113,7 +125,7 @@ pub(crate) async fn host_census(
             classify(&found, pid, &servers, Some(&path), crate::agent_host::tree::identity);
         Some(matches!(census, Census::Clear))
     });
-    matches!(tokio::time::timeout(CENSUS_BUDGET, found).await, Ok(Ok(Some(true))))
+    matches!(tokio::time::timeout(under_load(CENSUS_BUDGET), found).await, Ok(Ok(Some(true))))
 }
 
 /// What the idle census knows of a harness's MCP servers (`ChildAgent::launch`).
@@ -195,7 +207,7 @@ impl LaunchServers {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
-        match tokio::time::timeout(CENSUS_BUDGET, read).await {
+        match tokio::time::timeout(under_load(CENSUS_BUDGET), read).await {
             Ok(Ok(servers)) => Self::Known { servers, path, cwd },
             _ => Self::Unknown(Box::new(retry)),
         }
@@ -227,7 +239,11 @@ impl LaunchServers {
     /// environment it was started with as the kernel has them (`tree::argv`, `tree::environ`),
     /// in `cwd`, its session's folder, with the configs as they are now. A server since removed
     /// from them keeps the harness up as unknown work does; one since added counts only when a
-    /// child of the harness runs exactly its argv. None when the harness cannot be read in time.
+    /// child of the harness runs exactly its argv. None when the harness cannot be read in time;
+    /// `Unknown` when only its configs miss the budget, so the idle pass reads them again
+    /// (`retry`). Before, that miss left an adopted harness with no servers known, so its own
+    /// `--mcp-config` server (a `python3` script) read as other work and kept it up
+    /// for good after a daemon restart on a loaded host.
     #[cfg(unix)]
     pub(crate) async fn read_live(
         pid: u32,
@@ -241,11 +257,8 @@ impl LaunchServers {
             let (program, args) = argv.split_first()?;
             Some(crate::agent::Launch::new(program, args, &env, &cwd))
         });
-        let launch = tokio::time::timeout(CENSUS_BUDGET, live).await.ok()?.ok()??;
-        match Self::read(&launch, family, kind).await {
-            known @ Self::Known { .. } => Some(known),
-            Self::Unknown(_) => None,
-        }
+        let launch = tokio::time::timeout(under_load(CENSUS_BUDGET), live).await.ok()?.ok()??;
+        Some(Self::read(&launch, family, kind).await)
     }
 }
 
@@ -331,20 +344,7 @@ fn from_launch(family: &str, launch: &crate::agent::Launch) -> Vec<Sidecar> {
     let Some(home) = env("HOME") else { return out };
     let cwd = &launch.cwd;
     if family == "claude" {
-        for pair in launch.args.windows(2) {
-            let [flag, value] = pair else { continue };
-            if flag != "--mcp-config" {
-                continue;
-            }
-            match serde_json::from_str::<Value>(value) {
-                Ok(inline) if inline.is_object() => out.extend(from_json(inline.get("mcpServers"))),
-                // A file, relative to the harness's folder.
-                _ => {
-                    let file = read_json(&cwd.join(value));
-                    out.extend(from_json(file.as_ref().and_then(|j| j.get("mcpServers"))));
-                }
-            }
-        }
+        out.extend(mcp_configs(&launch.args, Some(cwd)));
         if launch.args.iter().any(|a| a == "--strict-mcp-config") {
             return out;
         }
@@ -369,6 +369,58 @@ fn from_launch(family: &str, launch: &crate::agent::Launch) -> Vec<Sidecar> {
         }
     }
     out
+}
+
+/// The servers of each Claude Code `--mcp-config` in `args`: inline JSON, or a file, relative to
+/// `cwd` (none when the folder is not known).
+fn mcp_configs(args: &[String], cwd: Option<&Path>) -> Vec<Sidecar> {
+    let mut out = Vec::new();
+    for pair in args.windows(2) {
+        let [flag, value] = pair else { continue };
+        if flag != "--mcp-config" {
+            continue;
+        }
+        match serde_json::from_str::<Value>(value) {
+            Ok(inline) if inline.is_object() => out.extend(from_json(inline.get("mcpServers"))),
+            _ => {
+                let file = match cwd {
+                    _ if Path::new(value).is_absolute() => PathBuf::from(value),
+                    Some(cwd) => cwd.join(value),
+                    None => continue,
+                };
+                let json = read_json(&file);
+                out.extend(from_json(json.as_ref().and_then(|j| j.get("mcpServers"))));
+            }
+        }
+    }
+    out
+}
+
+/// `servers` plus those of each `--mcp-config` in the leader's own argv, as the kernel has it
+/// (`leader`, the harness acpmux started), that its launch did not name: a wrapper script
+/// acpmux runs adds its own before it execs the agent (`wrapper --mcp-config NAME.json` for a
+/// per-session tool server), so acpmux's read of its launch never saw them. Only the leader's
+/// argv, which the session's agent cannot change; each server still counts only for a child
+/// of the harness running exactly its argv (`runs`). Before, every such server read as other
+/// work and kept its idle harness up for good (15 of 92 idle sessions on one Mac).
+#[cfg(unix)]
+pub(crate) fn with_leader_configs(
+    mut servers: Vec<Sidecar>,
+    leader: &crate::agent_host::tree::Identity,
+    path: Option<&str>,
+) -> Vec<Sidecar> {
+    let cwd = leader.cwd.as_deref();
+    let added = mcp_configs(leader_args(leader), cwd);
+    if added.is_empty() {
+        return servers;
+    }
+    let folder = cwd.map(Path::to_path_buf).unwrap_or_default();
+    for s in resolved(added, path.unwrap_or_default(), &folder) {
+        if !servers.contains(&s) {
+            servers.push(s);
+        }
+    }
+    servers
 }
 
 /// The program `PATH` runs for `name`: its first executable file there.
@@ -539,11 +591,16 @@ fn reexecuted(
 /// Whether `who`'s executable is the file `w` names: the same path, or the same file once both
 /// are canonical (a symlinked install, `/private/var` for `/var`). Only an absolute `w` is
 /// canonicalized: a relative one would resolve in acpmux's folder (`resolved` holds a server's in
-/// the harness's).
+/// the harness's). Or `who` was started from `w` (its exec path, which the kernel recorded at
+/// exec and argv cannot change), and an update moved the file since: sr2's renames the binary it
+/// replaces (`sr2` runs as `sr2.prev`), Claude Code's points its launcher link at a new version.
+/// Before, each such harness stayed up idle for good (107 resident on one Mac, cap 16).
 #[cfg(unix)]
 fn runs_file(who: &crate::agent_host::tree::Identity, w: &str) -> bool {
     let w = Path::new(w);
-    w == who.exe || (w.is_absolute() && same_file(w, &who.exe))
+    w == who.exe
+        || (w.is_absolute()
+            && (same_file(w, &who.exe) || who.exec.as_deref().is_some_and(|exec| exec == w)))
 }
 
 /// Whether `a` and `b` are one file once both are canonical; false when either is not there.
