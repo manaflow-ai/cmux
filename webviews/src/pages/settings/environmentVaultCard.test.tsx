@@ -166,7 +166,9 @@ test("a .env pasted into a Name field is read into rows to check, values never d
     },
   ]);
   expect(card(page.container)!.querySelector("[data-vault-import]")).toBeNull();
-  expect(card(page.container)!.querySelector('[data-vault-list="proxy"] [data-vault-entry="OPENAI_API_KEY"]')).not.toBeNull();
+  expect(
+    card(page.container)!.querySelector('[data-vault-list="proxy"] [data-vault-entry="OPENAI_API_KEY"]'),
+  ).not.toBeNull();
   page.unmount();
 });
 
@@ -258,7 +260,9 @@ test("replacing a saved secret's value from either add row keeps it a secret wit
     action: "set",
     params: { name: "DATABASE_URL", value: "postgres://new" },
   });
-  expect(card(page.container)!.querySelector('[data-vault-list="proxy"] [data-vault-entry="DATABASE_URL"]')).not.toBeNull();
+  expect(
+    card(page.container)!.querySelector('[data-vault-list="proxy"] [data-vault-entry="DATABASE_URL"]'),
+  ).not.toBeNull();
   page.unmount();
 });
 

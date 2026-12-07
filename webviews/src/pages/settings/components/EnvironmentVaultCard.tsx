@@ -52,9 +52,6 @@ export const looksDotenv = (text: string) =>
     .filter((line) => line && !line.startsWith("#"))
     .every((line) => /^(export\s+)?[A-Za-z_][A-Za-z0-9_.-]*=/.test(line)) && parseDotenv(text) !== null;
 
-/** The delivery a name gets unless the person picks: a key-shaped one is a secret. */
-const defaultDelivery = (name: string): VaultDelivery => (KEY_SHAPED.test(name) ? "proxy" : "env");
-
 /** A vault row's height before it is measured: a name and one line of details. */
 const ROW_ESTIMATE = 64;
 
@@ -200,7 +197,10 @@ export function EnvironmentVaultCard() {
             run={run}
             runMany={runMany}
             refuse={(name, offerSecret = true) =>
-              setFailure({ message: t("settingsPage.vault.keyShaped", name), ...(offerSecret ? { keyShaped: name } : {}) })
+              setFailure({
+                message: t("settingsPage.vault.keyShaped", name),
+                ...(offerSecret ? { keyShaped: name } : {}),
+              })
             }
           />
         )}
@@ -291,7 +291,9 @@ export function VaultLists({
             data-vault="useSecret"
             disabled={busy}
             onClick={() => {
-              const moved = lastDraft?.name === failure.keyShaped ? lastDraft : { name: failure.keyShaped!, value: "" };
+              const name = failure.keyShaped!;
+              const moved: { name: string; value: string } =
+                lastDraft !== null && lastDraft.name === name ? lastDraft : { name, value: "" };
               setLastDraft(null);
               clearFailure();
               setCarried({ ...moved, at: Date.now() });
@@ -773,7 +775,9 @@ export function DotenvImport({
               }
             }}
           />
-          <div className="row-help">{t(unread ? "settingsPage.vault.importNothing" : "settingsPage.vault.importHelp")}</div>
+          <div className="row-help">
+            {t(unread ? "settingsPage.vault.importNothing" : "settingsPage.vault.importHelp")}
+          </div>
           {fileFailed && (
             <span className="row-error" role="alert">
               <Icon name="warning" />
@@ -796,6 +800,7 @@ export function DotenvImport({
                   <label className="vault-import-name">
                     <input
                       type="checkbox"
+                      aria-label={row.name}
                       checked={row.include}
                       disabled={!row.valid || busy}
                       onChange={(event) => edit(row.name, { include: event.currentTarget.checked })}
