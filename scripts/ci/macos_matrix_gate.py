@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import sys
@@ -476,9 +477,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def download_artifact(repo: str, token: str, artifact_id: str, out: Path, digest: str = "") -> None:
-    """The artifact's zip: the API answers with a redirect to signed storage, which is fetched without the token.
-    With `digest` (the artifact's sha256:HEX), a zip with any other SHA-256 is refused."""
+def artifact_location(repo: str, token: str, artifact_id: str) -> str:
+    """The signed storage URL the artifact API redirects to (fetched without the token)."""
     if not token:
         raise RuntimeError("no GH_TOKEN")
     url = f"{api_base()}/repos/{repo}/actions/artifacts/{artifact_id}/zip"
@@ -489,12 +489,74 @@ def download_artifact(repo: str, token: str, artifact_id: str, out: Path, digest
         location = err.headers.get("Location") if err.code in (301, 302, 303, 307, 308) else None
         if not location:
             raise
+        return location
+
+
+# A stalled read gives up after this long, and the download resumes from the byte it reached (HTTP Range) with a
+# fresh signed URL. Nightly 84804ba3 (run 47727630581): the macOS 26 leg's three tries each stalled mid-file and
+# started over from byte 0, 4-8 min apiece, while the macOS 27 leg on the same host fetched the same DMG in 43 s;
+# the leg gave up, and the build waited on the fallback host's queue.
+DOWNLOAD_STALL_S = 45
+# Resumes in a row that add no byte end the download (the next shell try starts over).
+DOWNLOAD_IDLE_RESUMES = 4
+DOWNLOAD_MAX_RESUMES = 30
+_STALLS = (TimeoutError, ConnectionError, urllib.error.URLError, http.client.HTTPException, OSError)
+
+
+def download_artifact(repo: str, token: str, artifact_id: str, out: Path, digest: str = "",
+                      locate: Callable[[], str] | None = None,
+                      urlopen: Callable[..., Any] = urllib.request.urlopen,
+                      sleep: Callable[[float], None] = time.sleep) -> None:
+    """The artifact's zip: the API answers with a redirect to signed storage, which is fetched without the token.
+    A read that stalls resumes where it stopped (a Range request on a fresh redirect) rather than starting over.
+    With `digest` (the artifact's sha256:HEX), a zip with any other SHA-256 is refused."""
+    locate = locate or (lambda: artifact_location(repo, token, artifact_id))
     part = out.with_name(out.name + ".part")
     sha = hashlib.sha256()
-    with urllib.request.urlopen(_request(location), timeout=120) as resp, part.open("wb") as fh:
-        while chunk := resp.read(1 << 20):
-            sha.update(chunk)
-            fh.write(chunk)
+    have = 0
+    resumes = idle = 0
+    location = locate()
+    with part.open("wb") as fh:
+        while True:
+            before = have
+            try:
+                request = _request(location)
+                if have:
+                    request.add_header("Range", f"bytes={have}-")
+                with urlopen(request, timeout=DOWNLOAD_STALL_S) as resp:
+                    if have and getattr(resp, "status", 200) != 206:
+                        # The store ignored the Range: take the whole file again.
+                        fh.seek(0)
+                        fh.truncate()
+                        sha, have = hashlib.sha256(), 0
+                    # read1, not read(n): read(n) waits for all n bytes, and a stall inside it loses what came.
+                    while chunk := resp.read1(1 << 20):
+                        sha.update(chunk)
+                        fh.write(chunk)
+                        have += len(chunk)
+                break
+            except urllib.error.HTTPError as err:
+                if err.code == 416 and have:
+                    # Range past the end: every byte is here already.
+                    break
+                if err.code < 500 and err.code not in (403, 408, 429):
+                    raise
+                failure: BaseException = err
+            except _STALLS as err:
+                failure = err
+            resumes += 1
+            idle = 0 if have > before else idle + 1
+            if resumes > DOWNLOAD_MAX_RESUMES or idle >= DOWNLOAD_IDLE_RESUMES:
+                raise RuntimeError(f"the artifact download stopped at byte {have} after {resumes} resumes: "
+                                   f"{failure!r}") from failure
+            print(f"macOS matrix: the artifact download stalled at byte {have} ({failure!r}); resuming",
+                  file=sys.stderr)
+            sleep(min(30.0, 2.0 * idle))
+            try:
+                # A fresh signed URL: the old one may have expired during the stall.
+                location = locate()
+            except Exception:  # noqa: BLE001 - keep the URL we have; the next read decides
+                pass
     if digest and digest.removeprefix("sha256:") != sha.hexdigest():
         part.unlink()
         raise RuntimeError(f"the artifact's SHA-256 is {sha.hexdigest()}, not {digest}")
