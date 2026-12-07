@@ -377,6 +377,10 @@ const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";
 pub const DAEMON_HANDOFF_FORCE_CAPABILITY: &str = "daemon-handoff-force-v1";
+/// `--take-over-from PID:GENERATION`: a new owner takes this owner's
+/// listener and session warm (`server/takeover.rs`, RFD 0082 path 4).
+#[cfg(unix)]
+pub const DAEMON_TAKEOVER_CAPABILITY: &str = "daemon-takeover-v1";
 pub const VIEWPORT_SPLITS_CAPABILITY: &str = "viewport-splits-v1";
 pub const VIEWPORT_COLUMN_RESIZE_CAPABILITY: &str = "viewport-column-resize-v1";
 /// `set-layout-sizes`: a resize gesture's divider values as one change (R-DAEMON-STATE DESIGN 2.10.1).
@@ -1060,6 +1064,12 @@ enum Command {
         /// Checked under the handoff reservation, which refuses new clients.
         #[serde(default)]
         if_idle: bool,
+        /// A replacement owner's private side socket, next to the session
+        /// socket: once the handoff commits, the listening socket goes there
+        /// instead of closing, so the socket file never goes missing
+        /// (`server/takeover.rs`, RFD 0082 path 4). Older owners ignore it.
+        #[serde(default)]
+        hand_listener_to: Option<PathBuf>,
     },
     Ping,
     SetClientInfo {
@@ -3077,12 +3087,24 @@ use client_registry::{
 mod client_registry_views;
 
 mod listen;
+#[cfg(unix)]
+pub use listen::take_over_session_socket;
 pub use listen::{
     BoundSocket, PendingServer, START_LOCK_DEADLINE, SocketStartLock, bind_session_socket,
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
 mod restoring;
+#[cfg(unix)]
+mod takeover;
+
+/// Whether this daemon handed its listener to a new owner (a warm takeover),
+/// which adopts the terminal hosts next.
+pub(crate) fn listener_handed(mux: &Mux) -> bool {
+    mux.bound_socket_path.get().is_some_and(|path| takeover::handed(path))
+}
+#[cfg(unix)]
+pub use takeover::TakeOver;
 mod terminal_admission;
 #[cfg(all(test, unix))]
 use listen::still_at_path;
@@ -3268,6 +3290,12 @@ use command_dispatch::handle_command_with_cancellation;
 
 /// Remove the socket file (call on clean shutdown).
 pub fn cleanup(path: &Path) {
+    // Handed to a replacement owner (`takeover.rs`): the file is its; tell
+    // it the session is free instead.
+    #[cfg(unix)]
+    if takeover::release(path) {
+        return;
+    }
     let _ = std::fs::remove_file(path);
 }
 
