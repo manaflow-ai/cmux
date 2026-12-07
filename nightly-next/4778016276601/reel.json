@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "build": "4778016276601",
+  "notes": "notes/4778016276601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 70792,
+      "title": "protocol skew: a new == gate on a protocol version fails (RFD 0246 rule 2)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70562,
+      "title": "acpmux: pack_as_it_grows test holds the turn across its third mark's growth",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74927,
+      "title": "cloud start-chat: a stuck start never deletes a machine with a chat on it or its link held",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76371,
+      "title": "ci: cap action-surface Swift tests by fleet grant",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76403,
+      "title": "Other devices: your devices first, Cloud machines in their own section",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76396,
+      "title": "Folder menu: keep added GitHub repos across relaunches; recent Cloud folders join the recents",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76173,
+      "title": "cloud-chat-proof: a plain-text start-chat refusal is recorded, and Cloud v1 off is named",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70576,
+      "title": "acpmux: harness lifecycle journey test, Antigravity moved-store sign-out fix, fleet Mac walk",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/70576/hv-e38347e3d684-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76348,
+      "title": "ci: record cargo replay timing and skipped work",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75728,
+      "title": "Skip prompt prefetch for inline executable invocations",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75728/hv-fa30a235b6b1-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76381,
+      "title": "Change default size… opens Settings at Default Machine Size (popup picks count as the person's click; link holds its row in view)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71249,
+      "title": "acpmux v2 hello: negotiate a protocol range and capabilities instead of exact-match",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/71249/hv-d89cbcde0a46-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76386,
+      "title": "cmux next: send annotations from files, diffs and pages to any pane",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    }
+  ]
+}
