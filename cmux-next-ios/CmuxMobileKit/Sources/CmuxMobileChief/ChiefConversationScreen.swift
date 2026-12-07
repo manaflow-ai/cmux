@@ -806,18 +806,21 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         guard root != nil, conversation.isViewLoaded else { return }
         let content = conversation.view!
         var inset: CGFloat = 0
-        var barTop: CGFloat?
+        var barFrame: CGRect?
         let base = content.safeAreaInsets.bottom - conversation.additionalSafeAreaInsets.bottom
         if let bar = shownTabBar {
-            let top = bar.convert(bar.bounds, to: content).minY
-            barTop = top
-            inset = Self.tabBarInset(viewHeight: content.bounds.height, barTop: top, safeBottom: base)
+            let frame = bar.convert(bar.bounds, to: content)
+            barFrame = frame
+            inset = Self.tabBarInset(viewHeight: content.bounds.height, barFrame: frame, safeBottom: base)
         }
         if abs(conversation.additionalSafeAreaInsets.bottom - inset) > 0.5 { conversation.additionalSafeAreaInsets.bottom = inset }
         #if DEBUG
         guard Self.probesTabBar else { return }
-        tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barTop.map { "\(Int($0))" } ?? "-") "
-            + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height))"
+        let safe = content.safeAreaInsets
+        tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barFrame.map { "\(Int($0.minY))" } ?? "-") "
+            + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height)) width=\(Int(content.bounds.width)) "
+            + "bar=\(barFrame.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "-") "
+            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right))"
         #endif
     }
 
@@ -855,11 +858,12 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }()
     #endif
 
-    /// The extra bottom safe area that puts the message field ``tabBarGap`` above a tab bar whose
-    /// top is `barTop` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`; the
+    /// The extra bottom safe area that puts the message field ``tabBarGap`` above a tab bar at
+    /// `barFrame` (in a view `viewHeight` tall whose own bottom safe area is `safeBottom`; the
     /// field rests `fieldDrop` below that safe area's edge).
-    static func tabBarInset(viewHeight: CGFloat, barTop: CGFloat, safeBottom: CGFloat,
+    static func tabBarInset(viewHeight: CGFloat, barFrame: CGRect, safeBottom: CGFloat,
                             fieldDrop: CGFloat = ConversationViewController.restingFieldDrop) -> CGFloat {
+        let barTop = barFrame.minY
         guard barTop < viewHeight else { return 0 }
         return max(0, (viewHeight - barTop) - safeBottom + fieldDrop + tabBarGap)
     }

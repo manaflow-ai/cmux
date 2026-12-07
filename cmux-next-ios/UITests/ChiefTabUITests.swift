@@ -174,6 +174,43 @@ final class ChiefTabUITests: XCTestCase {
         assertMessageBoxClearsTheTabBar(app)
     }
 
+    // MARK: The message box on every display
+
+    /// Chief's message box is on screen wherever the system puts the tab bar: inside the window,
+    /// hittable, and clear of the bar. On iPhone Duo's cover display the bar is a side bar whose
+    /// frame starts at the window's top; the root took it for a bottom bar and lifted the message
+    /// box above the window's top edge, off screen (2026-12-06).
+    @MainActor
+    func testMessageBoxIsOnScreenOverAnyTabBar() {
+        let app = launch(["-cmux-mobile-demo", "chief-open"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.waitForExistence(timeout: 30),
+                      "the Chief tab's root\n\(app.debugDescription)")
+        pause(2)
+        attach(app, "chief-message-box-on-screen")
+        attachGeometry(app, "chief-message-box-geometry")
+        assertMessageBoxIsOnScreen(app)
+    }
+
+    /// The same once the person turns the device: a phone keeps Chief in portrait, a display in the
+    /// wide layout (iPhone Duo's inner display) turns, and either way the message box stays on
+    /// screen and clear of the bar.
+    @MainActor
+    func testMessageBoxIsOnScreenTurned() {
+        let app = launch(["-cmux-mobile-demo", "chief-open"])
+        defer {
+            XCUIDevice.shared.orientation = .portrait
+            app.terminate()
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["chief.teams"].firstMatch.waitForExistence(timeout: 30),
+                      "the Chief tab's root\n\(app.debugDescription)")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(2)
+        attach(app, "chief-message-box-turned")
+        attachGeometry(app, "chief-message-box-turned-geometry")
+        assertMessageBoxIsOnScreen(app)
+    }
+
     // MARK: The "…" menu
 
     /// The header's "…" menu: its New Message item opens New Message.
@@ -268,20 +305,73 @@ final class ChiefTabUITests: XCTestCase {
 
     // MARK: Helpers
 
-    /// The root's message box rests above the floating tab bar, not under its glass.
+    /// The root's message box rests clear of the floating tab bar, not under its glass: above a bar
+    /// along the bottom edge (every iPhone), beside a side bar (iPhone Duo's displays).
     @MainActor
     private func assertMessageBoxClearsTheTabBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let plus = app.buttons["conversation.composer.plus"].firstMatch
         let bar = app.tabBars.firstMatch
         XCTAssertTrue(plus.exists && bar.exists, "the message box and the tab bar\n\(app.debugDescription)", file: file, line: line)
+        let buttons = bar.buttons.allElementsBoundByIndex.filter(\.exists).map(\.frame)
+        guard bar.frame.width >= bar.frame.height else {
+            // A side bar: no control of the message box under its buttons.
+            let glass = buttons.reduce(CGRect.null) { $0.union($1) }
+            let field = app.textViews["conversation.composer.text"].firstMatch
+            for (name, control) in [("the + button", plus), ("the message field", field)] {
+                XCTAssertFalse(control.frame.intersects(glass),
+                               "\(name) (\(control.frame)) is clear of the side tab bar's buttons (\(glass)); \(geometry(app))",
+                               file: file, line: line)
+            }
+            return
+        }
         // The bar's own frame holds its glass; its buttons sit inside it.
-        let buttonsTop = bar.buttons.allElementsBoundByIndex.filter(\.exists).map(\.frame.minY).min() ?? bar.frame.minY
+        let buttonsTop = buttons.map(\.minY).min() ?? bar.frame.minY
         let tabTop = bar.frame.height > 20 ? min(bar.frame.minY, buttonsTop) : buttonsTop
         let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
         let measured = probe.exists ? (probe.value as? String ?? "-") : "no probe"
         XCTAssertLessThanOrEqual(plus.frame.maxY, tabTop - 4,
                                  "the message box (\(plus.frame)) rests above the tab bar (\(bar.frame), buttons from \(buttonsTop)); "
                                  + "the root measured \(measured)", file: file, line: line)
+    }
+
+    /// The root's message box is on screen: its field and + button inside the window and
+    /// hittable, and clear of the tab bar.
+    @MainActor
+    private func assertMessageBoxIsOnScreen(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch.frame
+        for (name, control) in [("the message field", app.textViews["conversation.composer.text"].firstMatch),
+                                ("the + button", app.buttons["conversation.composer.plus"].firstMatch)] {
+            XCTAssertTrue(control.waitForExistence(timeout: 10), "\(name)\n\(app.debugDescription)", file: file, line: line)
+            XCTAssertTrue(!control.frame.isEmpty && window.insetBy(dx: -0.5, dy: -0.5).contains(control.frame),
+                          "\(name) (\(control.frame)) lies inside the window (\(window)); \(geometry(app))", file: file, line: line)
+            XCTAssertTrue(control.isHittable, "\(name) takes a tap; \(geometry(app))", file: file, line: line)
+        }
+        assertMessageBoxClearsTheTabBar(app, file: file, line: line)
+    }
+
+    /// What the root and the shell measured, and the frames a test judges, in one line.
+    @MainActor
+    private func geometry(_ app: XCUIApplication) -> String {
+        let probe = app.descendants(matching: .any)["chief.root.tabBarClearance"].firstMatch
+        let shell = app.descendants(matching: .any)["shell.tabbar.probe"].firstMatch
+        let bar = app.tabBars.firstMatch
+        let buttons = bar.exists ? bar.buttons.allElementsBoundByIndex.filter(\.exists).map { "\($0.label)=\($0.frame)" } : []
+        let field = app.textViews["conversation.composer.text"].firstMatch
+        let plus = app.buttons["conversation.composer.plus"].firstMatch
+        return "window=\(app.windows.firstMatch.frame) "
+            + "root=[\(probe.exists ? (probe.value as? String ?? "-") : "no probe")] "
+            + "shell=[\(shell.exists ? (shell.value as? String ?? "-") : "no probe")] "
+            + "tabBar=\(bar.exists ? "\(bar.frame)" : "none") buttons=\(buttons) "
+            + "field=\(field.exists ? "\(field.frame)" : "none") plus=\(plus.exists ? "\(plus.frame)" : "none") "
+            + "device=\(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "-")"
+    }
+
+    @MainActor
+    private func attachGeometry(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(string: geometry(app))
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor
