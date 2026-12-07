@@ -32,6 +32,8 @@
 .github/actions/setup-cmux-tui-rust/action.yml
 .github/actions/tree-result/action.yml
 .github/checkout-lean.json
+.github/ci-infra.manifest
+.github/ci-infra.pin
 .github/classic-frozen.txt
 .github/cloud-backend-paths.json
 .github/cloud-machine-count-probe/request
@@ -333,6 +335,7 @@ Packages/macOS/CmuxNext/CEFShim/src/browser_host_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/command_line_apply.h
 Packages/macOS/CmuxNext/CEFShim/src/helper_main.mm
 Packages/macOS/CmuxNext/CEFShim/src/rb_host_helper_main.mm
+Packages/macOS/CmuxNext/CEFShim/src/shim_browser.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_process.mm
 Packages/macOS/CmuxNext/Package.resolved
@@ -413,6 +416,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudAgentPrewarm.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMoveStrings.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/KillSwitches.swift
+Packages/macOS/CmuxNext/Sources/CmuxNextCompat/ObservationStream.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextControl/ControlService.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/AgentSession/AgentSessionAttachClient.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Tree/ProtectedFolderEntry.generated.swift
@@ -740,7 +744,6 @@ cmux-tui/crates/cmux-app-ffi/src/lib.rs
 cmux-tui/crates/cmux-app-host/src/lib.rs
 cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 cmux-tui/crates/cmux-auth-coordinator/Cargo.toml
-cmux-tui/crates/cmux-autocloud/src/login.rs
 cmux-tui/crates/cmux-braid-carrier/src/lib.rs
 cmux-tui/crates/cmux-braid-path/src/race.rs
 cmux-tui/crates/cmux-browser-host/Cargo.toml
@@ -802,6 +805,7 @@ cmux-tui/crates/cmux-rd-host/src/main.rs
 cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs
 cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs
 cmux-tui/crates/cmux-remote-browser-host/csrc/**
+cmux-tui/crates/cmux-remote-browser-host/csrc/command_line_apply.h
 cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm
 cmux-tui/crates/cmux-remote-browser/src/lib.rs
 cmux-tui/crates/cmux-remote-protocol/src/frame.rs
@@ -839,8 +843,6 @@ cmux-tui/crates/cmux-tui/Cargo.toml
 cmux-tui/crates/cmux-tui/src/cli/app.rs
 cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/helper.rs
 cmux-tui/crates/cmux-tui/src/cli/chief/backend.rs
-cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/chat_name.rs
-cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/direct.rs
 cmux-tui/crates/cmux-tui/src/cli/dev.rs
 cmux-tui/crates/cmux-tui/src/cli/mcp/tests/keys.rs
 cmux-tui/crates/cmux-tui/src/cli/tests/action_argument_contract.rs

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::chat_send::{self, Place};
-use super::cloud_start_chat::{self, GUEST_PRELUDE, Runner, sections, shell_quote};
+use super::cloud_cli_helpers::{self, GUEST_PRELUDE, Runner, sections, shell_quote};
 use super::{OutputMode, UsageError};
 
 pub(super) const USAGE: &str = "\
@@ -89,7 +89,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if scope != "chat" || verb != "cd" {
         return None;
     }
-    let words = cloud_start_chat::lift_output_of(rest, &mut global.output, TAKES_VALUE);
+    let words = cloud_cli_helpers::lift_output_of(rest, &mut global.output, TAKES_VALUE);
     let cd = match parse(&words) {
         Ok(Parsed::Help) => {
             print!("{USAGE}");
@@ -109,10 +109,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         &cd.session,
         cd.on.as_deref(),
         || chat_send::topology(&global),
-        || cloud_start_chat::app_machines(&global),
+        || cloud_cli_helpers::app_machines(&global),
     );
     let outcome = match place {
-        Ok(Place::Vm(machine)) => run(&mut cloud_start_chat::self_runner(&global), &cd, &machine),
+        Ok(Place::Vm(machine)) => run(&mut cloud_cli_helpers::self_runner(&global), &cd, &machine),
         Ok(Place::Here) => Err(refusal(
             "chat_cd.not_cloud",
             format!("the app shows no Cloud VM for chat {}", cd.session),
@@ -237,7 +237,7 @@ pub(super) fn run(runner: &mut dyn Runner, cd: &Cd, machine: &str) -> Result<Val
         }
     };
     let session = fork(runner, machine, &cd.session, &folder)?;
-    let mut follow_up = cloud_start_chat::follow_ups(machine, &session);
+    let mut follow_up = cloud_cli_helpers::follow_ups(machine, &session);
     if let Some(map) = follow_up.as_object_mut() {
         map.insert(
             "new_chat".to_owned(),
@@ -268,7 +268,7 @@ fn folder_of(runner: &mut dyn Runner, machine: &str, dir: &str) -> Result<String
          if [ -d \"$d\" ]; then echo @@folder; cd \"$d\" && pwd -P; else echo @@missing; fi",
         shell_quote(dir)
     );
-    let stdout = cloud_start_chat::exec(runner, machine, &script)?;
+    let stdout = cloud_cli_helpers::exec(runner, machine, &script)?;
     match sections(&stdout).get("folder").map(|folder| folder.trim()) {
         Some(folder) if folder.starts_with('/') => Ok(folder.to_owned()),
         _ => Err(failure(
@@ -306,7 +306,7 @@ fn clone(
         job = shell_quote(&job),
         body = shell_quote(&body),
     );
-    let stdout = cloud_start_chat::exec(runner, machine, &start)?;
+    let stdout = cloud_cli_helpers::exec(runner, machine, &start)?;
     if !sections(&stdout).contains_key("started") {
         return Err(failure(
             "chat_cd.repo_failed",
@@ -321,7 +321,7 @@ fn clone(
         job = shell_quote(&job),
     );
     loop {
-        let stdout = cloud_start_chat::exec(runner, machine, &ask)?;
+        let stdout = cloud_cli_helpers::exec(runner, machine, &ask)?;
         let found = sections(&stdout);
         if let Some(done) = found.get("done") {
             return attached(done);
@@ -417,7 +417,7 @@ fn fork(
         shell_quote(session),
         shell_quote(folder)
     );
-    let stdout = cloud_start_chat::exec(runner, machine, &script)?;
+    let stdout = cloud_cli_helpers::exec(runner, machine, &script)?;
     let found = sections(&stdout);
     let text = found.get("fork").map_or("", String::as_str);
     let new = last_json(text)

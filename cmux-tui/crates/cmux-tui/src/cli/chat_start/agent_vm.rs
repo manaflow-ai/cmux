@@ -20,7 +20,7 @@
 use cmux_json::JsonGet as _;
 use serde_json::Value;
 
-use super::super::super::cloud_start_chat::Machine;
+use super::super::super::cloud_cli_helpers::Machine;
 use super::super::cloud_vm::usable_vms;
 
 /// The statuses of a VM that takes work now: running or on its way up.

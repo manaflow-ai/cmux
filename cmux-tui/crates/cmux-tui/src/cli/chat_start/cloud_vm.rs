@@ -5,7 +5,7 @@ use cmux::ChatTargetRefusal;
 use cmux_json::JsonGet as _;
 use serde_json::{Value, json};
 
-use super::super::cloud_start_chat::Machine;
+use super::super::cloud_cli_helpers::Machine;
 use super::{not_loaded, refusal, refused, retryable};
 
 /// The VM statuses `--on vm` does not reuse: a VM that is failing or going away.

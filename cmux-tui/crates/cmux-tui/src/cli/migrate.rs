@@ -20,7 +20,7 @@ use cmux_migrate::sources::{compose, devcontainer, laptop, nix, ssh_host};
 use cmux_migrate::{Plan, Step};
 use serde_json::{Value, json};
 
-use super::cloud_start_chat::{Ran, Runner, SelfRunner, shell_quote, step_result};
+use super::cloud_cli_helpers::{Ran, Runner, SelfRunner, shell_quote, step_result};
 use super::{GlobalArgs, OutputMode};
 
 pub(super) const USAGE: &str = "\
@@ -893,7 +893,7 @@ impl Cloud for Headless {
         let keep = std::env::var("CMUX_MIGRATE_JOURNEY_DELETE").as_deref() != Ok("1");
         let stub = std::env::var("CMUX_MIGRATE_MODEL_STUB").ok();
         command
-            .args(super::cloud_start_chat::forwarded_globals(&self.global))
+            .args(super::cloud_cli_helpers::forwarded_globals(&self.global))
             .args(headless_journey_args(&self.backend, repo, &dir, &config, keep, stub.as_deref()))
             .stdin(cmux_process::Stdio::null())
             .stdout(cmux_process::Stdio::null())

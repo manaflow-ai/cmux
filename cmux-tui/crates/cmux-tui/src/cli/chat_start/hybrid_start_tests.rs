@@ -6,7 +6,7 @@ use cmux_cloud_start_core::hybrid::{
 use serde_json::{Value, json};
 
 use super::super::super::GlobalArgs;
-use super::super::super::cloud_start_chat::Machine;
+use super::super::super::cloud_cli_helpers::Machine;
 use super::super::{Parsed, cloud_words, here_words, parse};
 use super::{
     Drive, TURN_END_FLAG, account, boot_tags, cached_plan, drive, drive_args, drive_words,

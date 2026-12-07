@@ -310,7 +310,7 @@ fn facts(global: &GlobalArgs, target: &str, from: Option<&str>) -> Facts {
     let Ok(topology) = super::chat_send::topology(global) else { return facts };
     facts.chats = Some(chats_of(&topology));
     // `--to here` needs only the chat's machine (its title is a nicety the list may add).
-    if let Ok(listed) = super::cloud_start_chat::app_machines(global) {
+    if let Ok(listed) = super::cloud_cli_helpers::app_machines(global) {
         read_list(&listed, &mut facts);
     }
     facts
@@ -521,7 +521,7 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         if global.output == OutputMode::Human {
             eprintln!("{}", start_line(&described));
         }
-        let ran = super::cloud_start_chat::app_step(&route_global, &action_words(route));
+        let ran = super::cloud_cli_helpers::app_step(&route_global, &action_words(route));
         let app_ms = started.elapsed().as_millis() as u64;
         if let Err(error) = &ran {
             if has_not_run(error) || !still_running(error) {
@@ -610,7 +610,7 @@ fn arrive(global: &GlobalArgs, route: &Route) -> Result<(), ArriveFailure> {
         {
             return Ok(());
         }
-        match super::cloud_start_chat::app_step_with_options(global, &action_words(route), true) {
+        match super::cloud_cli_helpers::app_step_with_options(global, &action_words(route), true) {
             Ok(_) => {}
             Err(error) if join_keeps_waiting(&error) => {}
             Err(error) => return Err(ArriveFailure::App(error)),

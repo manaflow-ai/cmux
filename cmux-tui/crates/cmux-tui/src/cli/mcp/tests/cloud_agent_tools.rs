@@ -450,43 +450,16 @@ fn chat_send_and_status_run_acp_on_the_machine() {
 }
 
 #[test]
-fn chat_start_runs_the_start_chat_chain_through_the_apps_actions() {
-    let mut server = serve(Fake {
-        action_answers: answers(&[
-            ("cloud list-machines", Ok(json!({"account": {"signed_in": true}, "machines": []}))),
-            (
-                "cloud start-session",
-                Ok(json!({"machine_id": "vm-1", "session_id": "sess-1", "workspace_id": "ws_1",
-                          "tab_id": "tab-1"})),
-            ),
-            ("cloud exec", exec("@@history\n{\"turns\":[]}\n@@send\nqueued\n@@exit 0\n")),
-        ]),
-        ..Fake::default()
-    });
-    let started = call(
+fn chat_start_refuses_removed_cloud_v1_and_validates_arguments() {
+    let mut server = serve(Fake::default());
+    let refused = call(
         &mut server,
         "cloud_chat_start",
         json!({"prompt": "Run the tests", "machine": "machine:vm-1", "agent": "codex"}),
     );
-    assert_eq!(started["isError"], false, "{started}");
-    let content = &started["structuredContent"];
-    assert_eq!(
-        (content["machine_id"].as_str(), content["session_id"].as_str()),
-        (Some("vm-1"), Some("sess-1"))
-    );
-    assert_eq!(content["follow_up"]["send"], "cmux chat send sess-1 'PROMPT' --wait");
-    assert_eq!(
-        content["follow_up"]["status"],
-        "cmux cloud chat status --target machine:vm-1 --session sess-1 --wait 20"
-    );
-    let runs = app_runs(&server);
-    assert_eq!(
-        runs.iter().map(|run| run["action"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["cloud list-machines", "cloud start-session", "cloud exec"]
-    );
-    assert_eq!(runs[1]["target"], "machine:vm-1");
-    assert_eq!(runs[1]["args"], json!({"agent": "codex"}));
-    assert!(runs[2]["args"]["command"].as_str().unwrap().contains("'Run the tests'"));
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert_eq!(refused["structuredContent"]["error"]["code"], "cloud.v1_unavailable");
+    assert!(app_runs(&server).is_empty(), "must run no app actions");
 
     let refused = call(&mut server, "cloud_chat_start", json!({"prompt": "x", "cwd": "relative"}));
     assert_eq!(refused["structuredContent"]["error"]["code"], "validation.invalid");

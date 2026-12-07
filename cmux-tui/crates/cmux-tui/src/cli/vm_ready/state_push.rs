@@ -28,7 +28,7 @@ pub(in crate::cli) fn enabled(read: &dyn Fn(&str) -> Option<String>) -> bool {
 /// off, no credential, a refused watch), so each later wait is the poll alone.
 static STATE: Mutex<Option<Option<StateWait>>> = Mutex::new(None);
 
-/// [`super::super::cloud_start_chat::Runner::wait_state`] for this binary: up to `max` for `id` to be pushed as
+/// [`super::super::cloud_cli_helpers::Runner::wait_state`] for this binary: up to `max` for `id` to be pushed as
 /// running or gone for good, on the machine's socket when the flag is on; else (and whenever the socket cannot be
 /// had) a pause of `max` and None, the 3 s poll it was.
 pub(in crate::cli) fn wait(

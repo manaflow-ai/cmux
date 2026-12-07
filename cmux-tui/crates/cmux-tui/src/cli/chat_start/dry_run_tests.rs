@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::super::super::GlobalArgs;
-use super::super::super::cloud_start_chat::Machine;
+use super::super::super::cloud_cli_helpers::Machine;
 use super::super::{Parsed, Route, Start, parse};
 use super::{human, plan};
 

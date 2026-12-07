@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::cloud_start_chat::{Ran, Runner};
+use super::super::cloud_cli_helpers::{Ran, Runner};
 use super::{CONFIG_STATUS, DEFAULT_TIMEOUT, NewWait, new_and_wait, parse};
 
 fn strings(words: &[&str]) -> Vec<String> {
@@ -65,9 +65,6 @@ impl Runner for Fake {
     }
     fn now(&mut self) -> Instant {
         self.start + self.waited
-    }
-    fn fresh_name(&mut self) -> String {
-        "chat-0000000000000000".into()
     }
 }
 
@@ -299,9 +296,6 @@ impl Runner for Pushed {
     }
     fn now(&mut self) -> Instant {
         self.fake.now()
-    }
-    fn fresh_name(&mut self) -> String {
-        self.fake.fresh_name()
     }
     fn wait_state(&mut self, id: &str, _team: Option<&str>, max: Duration) -> Option<String> {
         self.asked.push(id.to_owned());

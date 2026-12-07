@@ -158,14 +158,15 @@ mod answer;
 mod client;
 mod connect_stats;
 mod contract;
+#[cfg(test)]
 pub(crate) mod drill;
-pub(crate) mod drill_dial;
 pub(crate) mod fault;
 mod first_byte;
 mod git_login;
 mod github_login_carry;
 mod github_login_sync;
 mod held;
+#[cfg(test)]
 pub(crate) mod link_split;
 mod net_kind;
 mod noise_key;
@@ -392,6 +393,7 @@ fn process_var(key: &str) -> Option<String> {
 }
 
 /// The cmux-platform source from the flags or the environment.
+#[cfg(test)]
 fn source(args: &DialArgs) -> Result<answer::HttpSource, Failure> {
     source_with(args, &process_var)
 }

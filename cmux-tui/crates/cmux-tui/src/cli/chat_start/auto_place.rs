@@ -13,7 +13,7 @@ use acpmux::place_mode::{self, Facts, Place, PlaceMode};
 use cmux_cloud_start_core::hybrid::Account;
 use serde_json::Value;
 
-use super::super::cloud_start_chat::Machine;
+use super::super::cloud_cli_helpers::Machine;
 use super::super::{GlobalArgs, OutputMode};
 use super::{Route, Start, hybrid_start};
 use agent_vm::AgentVm;
@@ -133,7 +133,7 @@ pub(super) fn route(global: &GlobalArgs, start: &Start) -> Route {
     let verdict = super::super::agents::chat::chat_place_verdict(global);
     let auto_cloud = acpmux::placement::auto_cloud_on();
     let (route, why) = pick(verdict, account, auto_cloud);
-    let listed = || super::super::cloud_start_chat::app_machines(global);
+    let listed = || super::super::cloud_cli_helpers::app_machines(global);
     let (route, why) = on_agent_vm(route, why, auto_cloud, start.brief.is_some(), listed);
     // Said for a start here too: a host signed out of Cloud, or one with room, starts here, and
     // its caller learns which (a lane host read three silent starts here as Auto never trying).

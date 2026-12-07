@@ -99,7 +99,7 @@ cleanup() {{
 }}
 trap cleanup EXIT HUP INT TERM
 {command} --version
-{command} autocloud --help | grep -q "An agent chat on any machine"
+{command} autocloud --help | grep -q "Cloud automations"
 {command} --headless --socket "$socket" >/tmp/cmux-server.log 2>&1 &
 server_pid=$!
 attempt=0

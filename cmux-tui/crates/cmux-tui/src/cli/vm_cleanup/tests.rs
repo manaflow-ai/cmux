@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::super::cloud_start_chat::{Ran, Runner};
+use super::super::cloud_cli_helpers::{Ran, Runner};
 use super::{
     AppApi, Backend, CONFIRM_WAIT, Command, DEFAULT_TIMEOUT, DELETE_TRIES, MachineRow, Rm,
     SnapshotRow, VmApi, all_pages, error_code, execute, human, not_listed, parse, rm, snapshot_rm,
@@ -661,9 +661,6 @@ impl Runner for Steps {
     fn pause(&mut self, _duration: Duration) {}
     fn now(&mut self) -> Instant {
         Instant::now()
-    }
-    fn fresh_name(&mut self) -> String {
-        String::new()
     }
 }
 

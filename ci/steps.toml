@@ -4017,8 +4017,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/cloud_journey/*",
   "cmux-tui/crates/cmux-tui/src/cli/cloud_machines/*",
   "cmux-tui/crates/cmux-tui/src/cli/cloud_route/*",
-  "cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/*",
-  "cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/internal/*",
   "cmux-tui/crates/cmux-tui/src/cli/cloud_workspaces/*",
   "cmux-tui/crates/cmux-tui/src/cli/command/*",
   "cmux-tui/crates/cmux-tui/src/cli/command/cases/*",

@@ -1,4 +1,4 @@
-use super::super::cloud_start_chat::Ran;
+use super::super::cloud_cli_helpers::Ran;
 use super::*;
 use std::time::{Duration, Instant};
 
@@ -15,9 +15,6 @@ impl Runner for Fake {
     fn pause(&mut self, _: Duration) {}
     fn now(&mut self) -> Instant {
         Instant::now()
-    }
-    fn fresh_name(&mut self) -> String {
-        String::new()
     }
 }
 

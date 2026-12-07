@@ -45,7 +45,7 @@ fn command_line(words: &[String]) -> String {
         [line] => line.clone(),
         _ => words
             .iter()
-            .map(|word| super::cloud_start_chat::shell_quote(word))
+            .map(|word| super::cloud_cli_helpers::shell_quote(word))
             .collect::<Vec<_>>()
             .join(" "),
     }

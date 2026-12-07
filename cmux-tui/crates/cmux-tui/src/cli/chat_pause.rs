@@ -13,7 +13,7 @@ use std::time::Duration;
 use cmux_process::Command;
 use serde_json::{Value, json};
 
-use super::{UsageError, chat_start::joined, cloud_start_chat, wire};
+use super::{UsageError, chat_start::joined, cloud_cli_helpers, wire};
 
 pub(super) const USAGE: &str = "\
 usage: cmux chat pause|resume [SESSION] [--json]
@@ -131,7 +131,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command) = super::parse_globals(args).ok()?;
     let [scope, verb, rest @ ..] = command.as_slice() else { return None };
     let verb = Verb::parse(verb).filter(|_| scope == "chat")?;
-    let words = cloud_start_chat::lift_output_of(rest, &mut global.output, &[]);
+    let words = cloud_cli_helpers::lift_output_of(rest, &mut global.output, &[]);
     let session = match parse_in(&words, own_chat()) {
         Ok(Parsed::Help) => {
             print!("{USAGE}");

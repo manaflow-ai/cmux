@@ -33,10 +33,7 @@ const KNOWN_UNCATALOGUED: &[(&str, &str)] = &[
 
 /// The Cloud start's paths: the ops these send go through the `cmux/cloud`
 /// app, so its supervisor admits only what the manifest serves.
-const START_PATHS: &[&str] = &[
-    "cmux-tui/crates/cmux-cloud-start-core/src",
-    "cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat",
-];
+const START_PATHS: &[&str] = &["cmux-tui/crates/cmux-cloud-start-core/src"];
 
 fn repo_root() -> PathBuf {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -556,7 +556,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let api_credential = super::vm::has_own_credential(&env)
         || cmux_vm::token::load(&env).is_ok_and(|token| token.is_some());
     let listed =
-        match app_list(&short, super::cloud_start_chat::app_machines(&global), api_credential) {
+        match app_list(&short, super::cloud_cli_helpers::app_machines(&global), api_credential) {
             Ok(listed) => listed,
             // The VM API has no `--all`: with no app, `pause --all` is refused, never handed on.
             Err(None) if pause_all_requested(&short) => {
@@ -658,7 +658,7 @@ fn pause_all(global: &GlobalArgs, listed: &Value) -> i32 {
             "--target".to_owned(),
             format!("machine:{id}"),
         ];
-        let answer = super::cloud_start_chat::app_step(&one, &words);
+        let answer = super::cloud_cli_helpers::app_step(&one, &words);
         results.push((id, name, answer));
     }
     let failed = results.iter().filter(|(_, _, answer)| answer.is_err()).count();
@@ -750,7 +750,7 @@ pub(super) fn exec_here(global: &GlobalArgs, action: &str, words: &[String]) -> 
     use std::io::Write as _;
     let mut args: Vec<String> = action.split(' ').map(str::to_owned).collect();
     args.extend(words.iter().cloned());
-    match super::cloud_start_chat::app_step(global, &args) {
+    match super::cloud_cli_helpers::app_step(global, &args) {
         Ok(answer) => {
             let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or_default();
             // Text from the VM: no terminal controls reach this terminal.
@@ -793,7 +793,7 @@ fn forward_stdin(global: &GlobalArgs, short: &mut Short, id: Option<&str>) -> Re
     let step = |line: &str| {
         let args =
             ["cloud", "exec", "--target", target.as_str(), "--command", line].map(str::to_owned);
-        super::cloud_start_chat::app_step(&staging, &args)
+        super::cloud_cli_helpers::app_step(&staging, &args)
     };
     for line in &plan.stage {
         let failed = match step(line) {

@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::*;
-use crate::cli::cloud_start_chat::Ran;
+use crate::cli::cloud_cli_helpers::Ran;
 
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -59,9 +59,6 @@ impl Runner for Fake {
     }
     fn now(&mut self) -> Instant {
         self.clock
-    }
-    fn fresh_name(&mut self) -> String {
-        "unused".into()
     }
 }
 

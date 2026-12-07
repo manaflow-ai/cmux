@@ -204,10 +204,10 @@ fn shell_line(argv: &[String]) -> String {
         if first.contains('=') || SHELL_RESERVED.split_whitespace().any(|word| word == first) {
             format!("'{}'", first.replace('\'', "'\\''"))
         } else {
-            super::cloud_start_chat::shell_quote(first)
+            super::cloud_cli_helpers::shell_quote(first)
         };
     std::iter::once(command)
-        .chain(rest.iter().map(|word| super::cloud_start_chat::shell_quote(word)))
+        .chain(rest.iter().map(|word| super::cloud_cli_helpers::shell_quote(word)))
         .collect::<Vec<_>>()
         .join(" ")
 }

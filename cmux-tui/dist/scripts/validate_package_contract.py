@@ -174,17 +174,16 @@ def _pack_npm_packages(
             )
 
 
-# What `cmux autocloud --help` must say: the AutoCloud chat (RFD 0139, cmux-autocloud) ships
-# inside the cmux binary these packages carry, so `npx cmux autocloud` and `uvx cmux autocloud`
-# start a chat on an AutoCloud machine with nothing else to install.
-AUTOCLOUD_HELP_MARKERS = ("An agent chat on any machine", "login")
+# What `cmux autocloud --help` must say: Cloud automations (`cli/autocloud.rs`) ships
+# inside the cmux binary these packages carry.
+AUTOCLOUD_HELP_MARKERS = ("Cloud automations", "overview")
 
 
 def _require_autocloud(output: str, label: str) -> None:
     missing = [marker for marker in AUTOCLOUD_HELP_MARKERS if marker not in output]
     if missing:
         raise PackageContractError(
-            f"{label} must show the AutoCloud chat (RFD 0139): missing {missing!r} in {output[:400]!r}"
+            f"{label} must show the Cloud automations CLI: missing {missing!r} in {output[:400]!r}"
         )
 
 

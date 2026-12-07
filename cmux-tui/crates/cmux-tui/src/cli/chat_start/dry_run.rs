@@ -12,7 +12,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::super::cloud_start_chat::Machine;
+use super::super::cloud_cli_helpers::Machine;
 use super::super::{GlobalArgs, OutputMode, UsageError};
 use super::{Route, Start, hybrid_start, joined};
 

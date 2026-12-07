@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::cloud_start_chat::{Ran, Runner, step_result};
+use super::cloud_cli_helpers::{Ran, Runner, step_result};
 use super::{GlobalArgs, OutputMode};
 
 /// The Cloud app (first-party-apps/cloud).
@@ -1176,7 +1176,7 @@ fn app_signed_in(global: &GlobalArgs) -> bool {
         super::cloud_machines::app_found,
     );
     present
-        && super::cloud_start_chat::app_machines(global)
+        && super::cloud_cli_helpers::app_machines(global)
             .is_ok_and(|listed| listed.pointer("/account/signed_in") != Some(&Value::Bool(false)))
 }
 
@@ -1236,7 +1236,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         print!("{usage}");
         return Some(0);
     }
-    let mut runner = super::cloud_start_chat::self_runner(&global);
+    let mut runner = super::cloud_cli_helpers::self_runner(&global);
     let result = if app_signed_in(&global) {
         let result = execute(&mut AppApi { runner: &mut runner }, &command);
         // A `vm_…` id the app does not list may be a VM API VM (as vm_short.rs sends it there).

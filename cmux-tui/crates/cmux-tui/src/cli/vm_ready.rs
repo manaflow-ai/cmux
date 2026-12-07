@@ -29,7 +29,7 @@ use cmux_json::JsonGet as _;
 use serde_json::{Map, Value, json};
 
 use super::GlobalArgs;
-use super::cloud_start_chat::{Runner, step_result};
+use super::cloud_cli_helpers::{Runner, step_result};
 use super::start_stages::{Marks, claim_to_bound};
 
 /// The applier's status file on a Cloud machine (cmux-cloud-start-core machine_config.rs `status_path`).
@@ -379,6 +379,6 @@ pub(super) fn run_if_requested(global: &GlobalArgs, tail: &[String], timings: bo
             ));
         }
     };
-    let mut runner = super::cloud_start_chat::self_runner(global);
+    let mut runner = super::cloud_cli_helpers::self_runner(global);
     Some(print(global, new_and_wait(&mut runner, &request), timings))
 }
