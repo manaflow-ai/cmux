@@ -9784,6 +9784,40 @@ class WsCheckPerTest(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, r"1 failure\(s\) not on main: .*test_place"):
             self.judge()
 
+    def test_ws_checks_own_groupless_step_red_on_main_too_is_excused(self):
+        # 2026-12-06: leo-workspace#19851 was refused "no '##[group]ws-check: every committed JSON file parses ...'
+        # line before its result", while main 17ef48d6's own lane run failed the same step the same way. ws-check runs
+        # that step in its own process and prints no group, only this line (that run's log, verbatim):
+        step = "ws-check: every committed JSON file parses (machines/fleet-registry.json among them)"
+        real = ("ws-check step FAILED: ws-check: every committed JSON file parses (machines/fleet-registry.json among "
+                "them) [design/fanart-themes/rella-madoka/rella-madoka.json: Expecting value: line 1 column 1 (char 0)] "
+                "(exit 1, ran 0, skipped 0, gh calls 0, cpu 0.0 s, 0.0 s)")
+
+        def groupless(sha, run_id, bad):
+            self.gh.verdict(sha, run_id, {step: {bad: []}}, seconds=", cpu 0.0 s, 0.0 s")
+            log = self.gh.logs[run_id * 10 + 1].splitlines()
+            at = next(n for n, line in enumerate(log) if line.endswith(f"##[group]{step} [{bad}]"))
+            del log[at:at + 2]  # the group line and its ##[endgroup]: the step printed nothing between
+            self.gh.logs[run_id * 10 + 1] = "\n".join(log)
+            return self.gh.logs[run_id * 10 + 1]
+
+        bad = "design/fanart-themes/rella-madoka/rella-madoka.json: Expecting value: line 1 column 1 (char 0)"
+        head_log = groupless(HEAD, 1, bad)
+        groupless(self.gh.TIP, 2, bad)
+        self.assertIn(real.replace("ran 0", "ran 4"), head_log)
+        self.assertNotIn(f"group]{step}", head_log)
+        self.assertIn(f"excused 'ws-check': every failure on {HEAD[:12]} is red on main too", self.judge()[0])
+        # A file the head breaks that main does not is still the head's own.
+        groupless(HEAD, 1, "design/new.json: Expecting value: line 1 column 1 (char 0)")
+        with self.assertRaisesRegex(excuse.Refused, r"not on main"):
+            self.judge()
+        # Any other step with no group is still refused, as before.
+        self.gh.verdict(HEAD, 1, {self.RELAY: []})
+        self.gh.logs[11] = "\n".join(line for line in self.gh.logs[11].splitlines()
+                                     if not line.endswith(f"##[group]{self.RELAY}"))
+        with self.assertRaisesRegex(excuse.Refused, r"no '##\[group\]" + re.escape(self.RELAY) + "' line"):
+            self.judge()
+
     def test_a_same_named_test_in_another_suite_does_not_excuse_it(self):
         # cmux#41298 F1: every suite runs as __main__, so test_new.py's and test_old.py's test_check both print
         # "test_check (__main__.FastForward.test_check)". Read by name alone, main's red in test_old.py excused the
