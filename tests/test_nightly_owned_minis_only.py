@@ -81,6 +81,7 @@ def hosted_route(name: str, attempt: object) -> str:
 # whole-Mac hold on the trusted signing runner would be long or wait-bound. They take JIT_LABEL, never a hosted or
 # Blacksmith runner. job -> why it stays off the minis.
 HOSTED_TAIL_JOBS = {
+    "republish-nightly-deltas": "R2 and feed uploads that wait out the rate limit (360 min timeout); needs no Mac (#75351)",
     "sentry-dsyms-nightly": "a Sentry upload of 10.8 and 19.7 min (runs 41471126151, 41466468306)",
     "sign-release-notes": "a span fetch that waits through API rate limits (70 min), and release-notes.py's "
                           "openssl pkeyutl -rawin, which macOS's LibreSSL lacks",
@@ -154,7 +155,20 @@ RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubun
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+# The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
+# label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
+# fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
+MATRIX_CONTROL_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
+VM_HOST_JOBS = {
+    "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
+    "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
+}
+VM_HOST_RUNS_ON = {name: "${{ " + " || ".join(f"matrix.i == {i} && {prefix}{i}" for i in range(6)) + " }}"
+                   for name, prefix in VM_HOST_JOBS.items()}
+# republish-nightly-deltas (#75351) no longer takes the signer: R2 and feed uploads need no Mac, so every track takes the
+# reserved nightly Linux label. It keeps the claim-gate and wipe steps the exclusive publishers share.
+REPUBLISH_ON_NIGHTLY_LINUX = "republish-nightly-deltas"
 # Jobs on our minis for nightly-next only. Every other track (classic, RC) goes to the JIT label (GitHub-hosted until
 # 2026-11-21) through this short-circuit, as before #38596: its release uploads may wait out the API rate limit for up to 360 min, which must
 # not hold the exclusive signing Mac. job -> why.
@@ -242,7 +256,11 @@ class EveryJobOnOurMinis(unittest.TestCase):
                         or not workflow_jobs.secret_names(job) <= HOSTED_DISPATCH_SECRETS):
                     failures[name] = "a post-feed dispatch takes the one-job JIT VM and holds only the dispatch keys"
                 continue
-            if name in NIGHTLY_PINNED_CREDENTIALED_JOBS:
+            if name in VM_HOST_JOBS:
+                if job.get("runs-on") != VM_HOST_RUNS_ON[name] or workflow_jobs.secret_names(job):
+                    failures[name] = "a matrix cell runs only on the preflight's picked VM host and holds no secret"
+                continue
+            if name in NIGHTLY_PINNED_CREDENTIALED_JOBS or name in MATRIX_CONTROL_JOBS:
                 # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
                 if workflow_jobs.runs_on_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
@@ -292,7 +310,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
     def test_the_hosted_signing_switch_is_only_on_the_signing_jobs(self) -> None:
         for name in JOBS:
             with self.subTest(job=name):
-                cells = workflow_jobs.runs_on_cells(JOBS[name])
+                cells = [JOBS[name]["runs-on"]] if name in VM_HOST_JOBS else workflow_jobs.runs_on_cells(JOBS[name])
                 self.assertIsNotNone(cells, "a runs-on matrix nothing resolves")
                 route = "\n".join(cells)
                 switches = route.count("CI_NIGHTLY_MINI_SIGNER") + route.count("CI_NIGHTLY_MINI_PUBLISHER")
@@ -303,7 +321,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
         self.assertNotIn("CI_NIGHTLY_MINI_SIGNER", WORKFLOW_TEXT)
 
     def test_only_the_listed_tail_jobs_are_hosted(self) -> None:
-        off = {name for name in JOBS if not JOBS[name].get("uses")
+        off = {name for name in JOBS if not JOBS[name].get("uses") and name not in VM_HOST_JOBS
+               and name not in MATRIX_CONTROL_JOBS
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
         self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
                          | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
@@ -414,15 +433,18 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
         # minis' admission (glaeda-nightly-only-admit) refuses every signing-class job, so no publisher may land there.
         for name in PROMOTE_ROUTE:
             self.assertEqual(manaflow_route(name),
-                             "${{  vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_SIGN_RUNNER || "
-                             "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
-                             "vars.CI_NIGHTLY_SIGN_RUNNER || "
-                             "'mac-nightly' }}")
+                             "${{  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
+                             "vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}")
         for name in EXCLUSIVE_PUBLISHERS:
             with self.subTest(job=name):
                 route = manaflow_route(name)
+                if name == REPUBLISH_ON_NIGHTLY_LINUX:
+                    self.assertEqual(workflow_jobs.runs_on_cells(JOBS[name]),
+                                     ["${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                                      f"github.ref != 'refs/heads/nightly-next' && '{JIT_LABEL}' || '{JIT_LABEL}' }}}}"])
+                    continue
                 if name not in PROMOTE_ROUTE:
-                    self.assertIn(f"vars.CI_NIGHTLY_MINI != '' && '{SIGNER}'", route)
+                    self.assertRegex(route, rf"(^|\|\| ?)'{SIGNER}'")
                 self.assertNotRegex(route, NOT_OURS)
                 self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)
                 self.assertNotIn("glaeda-nightly-only-m4pro", route)
