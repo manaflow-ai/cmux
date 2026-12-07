@@ -2349,7 +2349,7 @@ body {
 .md-outline-dash {
   flex: 0 0 auto;
   width: var(--ds-space-3);
-  height: 1px;
+  height: var(--cmux-hairline-ring);
   background: color-mix(in srgb, var(--cmux-md-text-color) 22%, transparent);
 }
 
