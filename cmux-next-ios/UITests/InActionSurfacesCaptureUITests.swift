@@ -490,8 +490,18 @@ final class InActionSurfacesCaptureUITests: InActionCaptureCase {
             Scene(id: "banner-signed-out", args: Self.list, faults: "live=on,link=unauthorized", expect: "signed out", timeout: 30),
             Scene(id: "banner-refresh-failed", args: ["-cmux-mobile-tab", "home"], faults: "live=on,chief=fail", expect: "Couldn't refresh", timeout: 60),
             Scene(id: "banner-failed-generic", args: Self.list, faults: "live=on,pair=denied", expect: "did not allow", timeout: 25),
-            Scene(id: "banner-waiting-pairing", args: Self.list, faults: "live=on,pair=pending", expect: "Approve this iPhone", timeout: 60),
-            Scene(id: "banner-waiting-pairing-reset", args: Self.list, faults: "live=on,pair=reset", expect: "again on", timeout: 60),
+            Scene(id: "banner-waiting-pairing", args: Self.list, faults: "live=on,pair=pending", reach: { app in
+                      // The Mac asks at once, before the account's team is in, so the shell keeps quiet; coming back
+                      // to Workspaces (Settings, then Workspaces) shows the ask (LiveCoordinator.showing -> askAgainOnOpen).
+                      C.steps([{ C.pause(6); return nil }, { C.tap(app.buttons["Settings"].firstMatch, "Settings tab") },
+                               { C.pause(1.5); return C.tap(app.buttons["Workspaces"].firstMatch, "Workspaces tab") }])
+                  }, expect: "Approve this iPhone", timeout: 60),
+            Scene(id: "banner-waiting-pairing-reset", args: Self.list, faults: "live=on,pair=reset", reach: { app in
+                      // The Mac asks at once, before the account's team is in, so the shell keeps quiet; coming back
+                      // to Workspaces (Settings, then Workspaces) shows the ask (LiveCoordinator.showing -> askAgainOnOpen).
+                      C.steps([{ C.pause(6); return nil }, { C.tap(app.buttons["Settings"].firstMatch, "Settings tab") },
+                               { C.pause(1.5); return C.tap(app.buttons["Workspaces"].firstMatch, "Workspaces tab") }])
+                  }, expect: "again on", timeout: 60),
             Scene(id: "banner-updating", args: Self.list, faults: "maclist=hang", expect: "Updating", timeout: 25),
         ])
     }
