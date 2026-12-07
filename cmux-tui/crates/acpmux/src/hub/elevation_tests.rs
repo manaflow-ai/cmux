@@ -377,7 +377,7 @@ fn memory_hub(id: &str) -> (std::sync::Arc<Hub>, std::sync::Arc<Session>) {
     let config: crate::config::Config =
         serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
     let store = crate::store::open(&config.store, Path::new("/nonexistent")).unwrap();
-    let hub = std::sync::Arc::new(Hub::new(config, store));
+    let hub = Hub::new(config, store);
     let meta: SessionMeta = serde_json::from_value(json!({
         "schema": META_SCHEMA, "id": id, "name": id, "harness": "claude",
         "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,

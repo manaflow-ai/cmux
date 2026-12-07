@@ -4,25 +4,68 @@ import type { Play } from "../../gallery/play";
 import { ElevationCard } from "./ElevationCard";
 import type { AcpmuxSecretAsk } from "./model";
 
-type Props = { ask: AcpmuxSecretAsk; fails?: boolean };
+/// `look` compares ways to draw the same card (Leo, 2026-12-07: "this is styled kinda funnily"):
+/// "wrap" is the old one-paragraph command, "quiet" adds a larger title over a muted reason; none is
+/// what ships (each listed path on its own line).
+type Look = "wrap" | "quiet";
+type Props = { ask: AcpmuxSecretAsk; fails?: boolean; look?: Look };
 
-const ask = (argv: string[], reason: string, timeoutSecs?: number): AcpmuxSecretAsk => ({
+const LOOKS = `
+[data-look="wrap"] .acpmux-elevation-card-word[data-line]{min-width:0;padding-left:0}
+[data-look="quiet"] .ui-surface-title{font-size:calc(var(--text-body) + 2px)}
+[data-look="quiet"] .ui-surface-body{color:var(--ds-color-muted)}
+`;
+
+const duPaths = (): AcpmuxSecretAsk =>
+  ask(
+    [
+      "du",
+      "-xgd",
+      "1",
+      "/System/Volumes/Data/Users/cmux-agent",
+      "/System/Volumes/Data/private/var",
+      "/System/Volumes/Data/.Spotlight-V100",
+      "/System/Volumes/Data/.DocumentRevisions-V100",
+      "/System/Volumes/Data/.fseventsd",
+      "/System/Volumes/Data/Library",
+    ],
+    "About 1.5 TB sits outside the home folder in root-only folders; this read-only du finds where so it can be freed.",
+    600,
+  );
+
+const ask = (
+  argv: string[],
+  reason: string,
+  timeoutSecs?: number,
+): AcpmuxSecretAsk => ({
   secretId: "s1",
   name: "sudo",
   reason,
-  elevation: { argv, host: "leos-mbp", ...(timeoutSecs ? { timeoutSecs } : {}) },
+  elevation: {
+    argv,
+    host: "leos-mbp",
+    ...(timeoutSecs ? { timeoutSecs } : {}),
+  },
 });
 
-function GalleryElevationCard({ ask, fails }: Props) {
+function GalleryElevationCard({ ask, fails, look }: Props) {
   return (
     // Where App.tsx draws it: the asks stack above the composer, as the permission card's gallery does.
-    <div className="acpmux-shell" data-elevation-fixture style={{ paddingTop: 12 }}>
+    <div
+      className="acpmux-shell"
+      data-elevation-fixture
+      data-look={look}
+      style={{ paddingTop: 12 }}
+    >
+      {look && <style>{LOOKS}</style>}
       <div className="acpmux-main">
         <div className="acpmux-permission acpmux-asks-stack">
           <ElevationCard
             ask={ask}
             agent="Claude Code"
-            onAnswer={(value) => (value && fails ? Promise.reject(new Error("offline")) : undefined)}
+            onAnswer={(value) =>
+              value && fails ? Promise.reject(new Error("offline")) : undefined
+            }
           />
         </div>
       </div>
@@ -33,7 +76,11 @@ function GalleryElevationCard({ ask, fails }: Props) {
 const typed: Play = async (ctx) => {
   await ctx.type("correct horse", { selector: ".acpmux-elevation-card-field" });
   await ctx.click({ role: "button", name: "Approve" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-elevation-card-field[aria-invalid=true]"));
+  await ctx.waitFor(() =>
+    ctx.document.querySelector(
+      ".acpmux-elevation-card-field[aria-invalid=true]",
+    ),
+  );
 };
 
 export default componentEntry<Props>({
@@ -53,6 +100,18 @@ export default componentEntry<Props>({
     ]),
   load: async () => GalleryElevationCard,
   variants: {
+    "du-paths": {
+      note: "Shipped: Leo's du over six root-only folders. The program and flags lead; each path is on its own indented line; Approve reads as the action even before a password is typed.",
+      props: { ask: duPaths() },
+    },
+    "du-paths-wrap": {
+      note: "Compared: the old one-paragraph command. Paths break wherever the width ends, so a path's start hides mid-line.",
+      props: { ask: duPaths(), look: "wrap" },
+    },
+    "du-paths-quiet": {
+      note: "Compared: a larger title over a muted reason. The title leads, but the why you approve on fades.",
+      props: { ask: duPaths(), look: "quiet" },
+    },
     "fs-usage": {
       note: "A read-only diagnostic with a time limit: the exact argv, the reason, an empty field.",
       props: {
@@ -67,7 +126,13 @@ export default componentEntry<Props>({
       note: "Arguments with spaces and quotes are drawn quoted, as sudo gets them (no shell).",
       props: {
         ask: ask(
-          ["launchctl", "kickstart", "-k", "system/com.apple.mDNSResponder", "it's a test"],
+          [
+            "launchctl",
+            "kickstart",
+            "-k",
+            "system/com.apple.mDNSResponder",
+            "it's a test",
+          ],
           "Restart DNS, as you asked, after the resolver hung.",
         ),
       },
@@ -107,7 +172,13 @@ export default componentEntry<Props>({
     },
     "typed-send-failed": {
       note: "A send that failed puts the password back and marks the field.",
-      props: { ask: ask(["powermetrics", "-n", "1"], "One sample of CPU power to find the hot process."), fails: true },
+      props: {
+        ask: ask(
+          ["powermetrics", "-n", "1"],
+          "One sample of CPU power to find the hot process.",
+        ),
+        fails: true,
+      },
       play: typed,
     },
   },
