@@ -459,6 +459,8 @@ extension PaneController {
                                     sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
                                     registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID)
             if selection.count <= 1 { prependOwnRows(to: menu, tab: id.rawValue, model: tab(id)) }
+            // An agent chat tab's Copy Tab Link copies the chat's link: it reads Copy Chat Link.
+            if services.agentTabs.isAgentTab(id.rawValue, machine: daemon.machineID) { menu.namingAgentChatLink() }
             return menu.themeRows(in: view.themeScope.fullStrength)
         case .group(let group), .savedGroup(let group):
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }

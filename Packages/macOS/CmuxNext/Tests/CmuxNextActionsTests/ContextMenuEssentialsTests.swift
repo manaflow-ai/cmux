@@ -238,6 +238,24 @@ struct ContextMenuEssentialsTests {
         #expect(pane == ["splitRight", "splitDown", "—", "toggleSplitZoom", "equalizeSplits", "renamePane", "—", "palette.copyPaneLink", "—", "closePane"])
     }
 
+    /// Each object menu's Copy Link names the object it copies (Leo, 2026-12-06: "PANE COPY PANE LINK WORKSPACE
+    /// COPY WORKSPACE LINK"; Rust `copy_links`), and an agent chat tab's reads Copy Chat Link.
+    @Test func copyLinkRowsAreNamedForTheirObject() throws {
+        let registry = registry()
+        func title(_ menu: NSMenu, _ id: ActionID) -> String? {
+            menu.items.first { ActionRegistry.menuRun(of: $0)?.id == id }?.title
+        }
+        let workspace = registry.makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: "ws"))
+        #expect(title(workspace, "palette.copyWorkspaceLink") == "Copy Workspace Link")
+        let tab = registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: "t"))
+        #expect(title(tab, "palette.copySurfaceLink") == "Copy Tab Link")
+        #expect(title(tab, "palette.copyPaneLink") == nil)
+        let pane = registry.makeContextMenu(for: .pane, target: ActionTargetRef(kind: .pane, id: "p"))
+        #expect(title(pane, "palette.copyPaneLink") == "Copy Pane Link")
+        #expect(title(pane, "palette.copySurfaceLink") == nil)
+        #expect(title(tab.namingAgentChatLink(), "palette.copySurfaceLink") == "Copy Chat Link")
+    }
+
     /// Add Tab to Group opens a submenu that ends with Add Tab to New Group, so a tab with no other group to
     /// join can still be grouped from it (Leo 2026-11-30, ask-19154153e8: "you cant group horizontal tabs").
     @Test func addTabToGroupEndsWithNewGroupEvenWithNoGroups() throws {
