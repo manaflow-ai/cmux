@@ -352,6 +352,16 @@ def _chain(node: ast.AST) -> str | None:
     return None
 
 
+def _is_assertion(node: ast.AST) -> bool:
+    """`self.assertIn(...)`, `self.assertNotIn(...)` and the other unittest assertions."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr.startswith("assert"))
+
+
+def _call_arguments(call: ast.Call) -> list[ast.AST]:
+    return [*call.args, *(keyword.value for keyword in call.keywords)]
+
+
 def declared_reads(text: str) -> set[str]:
     """The repo-relative paths a Python source spells out: string constants and Path-division chains
     (`ROOT / "docs" / "privacy.md"`, `ROOT / ".github" / "workflows"`). Whether one is a file or a directory is
@@ -360,12 +370,31 @@ def declared_reads(text: str) -> set[str]:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
+    return _spelled(tree, ast.walk(tree))
+
+
+def _spelled(tree: ast.AST, nodes) -> set[str]:
     found: set[str] = set()
-    for node in ast.walk(tree):
+    for node in nodes:
         value = _chain(node) if isinstance(node, (ast.Constant, ast.BinOp)) else None
         if value and len(value) < 200 and "\n" not in value and " " not in value:
             found.add(value.strip("/").removeprefix("./"))
     return found
+
+
+def asserted_only(text: str) -> set[str]:
+    """The paths a source spells only as a bare string handed straight to an assertion (`self.assertIn("a/b/", out)`):
+    the output it expects. One names a file the test depends on (renaming it fails the test), but never a folder it
+    enumerates."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    expected = [arg for node in ast.walk(tree) if _is_assertion(node) for arg in _call_arguments(node)
+                if isinstance(arg, ast.Constant)]
+    held = {id(arg) for arg in expected}
+    elsewhere = _spelled(tree, (node for node in ast.walk(tree) if id(node) not in held))
+    return _spelled(tree, expected) - elsewhere
 
 
 ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(")
@@ -409,13 +438,18 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
         if text in cache:
             return cache[text]
         enumerates = bool(ENUMERATES.search(text))
+        # A folder named only in an assertion is expected output, not one the test lists: the pre-push gate test
+        # asserts its refusal names "plans/cmux-next/sidebar-owner/", and with an unrelated iterdir() in the file that
+        # counted as enumerating the real folder, so every sidebar look change (each adds an entry there) ran its 193
+        # git fixture cases here and went past the step's 900 s (#74905, #76285).
+        expected = asserted_only(text)
         out = set()
         for r in declared_reads(text):
             if "/" not in r or r.startswith(CODE_DIRS) or "*" in r or r.startswith(("/", "..")):
                 continue
             if r not in exists:
                 exists[r] = on_disk(r)
-            if exists[r] and (is_file(r) or (enumerates and files_under(r) <= MAX_READ_DIR_FILES)):
+            if exists[r] and (is_file(r) or (enumerates and r not in expected and files_under(r) <= MAX_READ_DIR_FILES)):
                 out.add(r)
         cache[text] = out
         return out
