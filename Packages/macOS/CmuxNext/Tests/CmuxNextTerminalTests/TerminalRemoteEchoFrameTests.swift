@@ -50,7 +50,7 @@ struct TerminalRemoteEchoFrameTests {
         var description: String { "remote=\(remote) predict=\(predict) afterKey=\(afterKey) answerMs=\(answerMs)" }
     }
 
-    static let cases: [Case] = [
+    nonisolated static let cases: [Case] = [
         Case(remote: true, predict: false, afterKey: true, answerMs: 8),
         Case(remote: true, predict: true, afterKey: true, answerMs: 8),
         Case(remote: true, predict: false, afterKey: true, answerMs: 40),
@@ -109,7 +109,8 @@ struct TerminalRemoteEchoFrameTests {
         let text = session.surfaceView.viewportText() ?? ""
         let parsed = text.contains("$ a" + Self.marker)
         let presentsAfter = session.surfaceView.bridge.takeUnretainedValue().presents.count
-        let shown = try #require(Self.markerShown(session), "no frame to read")
+        let read: Bool? = Self.markerShown(session)
+        let shown = try #require(read, "no frame to read")
         let presenter = TerminalFramePresenter.forWindow(window)
         let state = session.surfaceView.hostFrame(present: false)
         let line = "\(testCase): parsed=\(parsed) markerShown=\(shown) presents \(presentsBefore)->\(presentsAfter) "
