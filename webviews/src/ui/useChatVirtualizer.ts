@@ -107,7 +107,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         el.scrollTo({ top: target, behavior: "smooth" });
       } else {
         writeScrollTop(el, target, "anchor");
-        syncOffsetRef.current?.(el.scrollTop);
       }
     },
   });

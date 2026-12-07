@@ -1,3 +1,4 @@
+import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
 import { useFold } from "./conversation/fold";
@@ -8533,6 +8534,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (chatAnswered) chatSnapshotAnswered();
   }, [chatAnswered]);
+  const paintCancels = useRef<Set<() => void>>(new Set());
+  useEffect(() => {
+    const cancels = paintCancels.current;
+    return () => {
+      for (const cancel of cancels) cancel();
+      cancels.clear();
+    };
+  }, []);
   useEffect(() => {
     if (!showsWhatItIs || (!paintReported.current && !heightsSettled())) return;
     const settledNow = settledSession !== undefined && settledReported.current !== settledSession;
@@ -8552,29 +8561,30 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (first && newTab === undefined) watchLaunchSettle(callNative);
     // The person's first key into the composer from the same paint (launchInputEcho.ts).
     if (first && newTab === undefined) watchLaunchInputEcho(callNative);
-    requestAnimationFrame(() =>
-      setTimeout(() => {
-        if (settledNow) document.documentElement.dataset.acpmuxSettledDrawn = "true";
-        if (first && newTabNow.current === undefined) acpmuxPerf.markLaunch("rowsDrawn");
-        if (settledNow) acpmuxPerf.markLaunch("settledDrawn");
-        // Told beside the report: the flicker log's first-load record counts what moved after it apart
-        // (firstLoadWatch.ts `seen`); what moved before was under the host's cover.
-        if (first) performance.mark?.(PANE_PAINTED_MARK);
-        // Ends the perf watch's page-load span, once per page (perfReporter.ts).
-        if (first) acpmuxPerf.markLaunch("painted");
-        void callNative("pane.painted", {
-          drewKeptTail,
-          ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
-          ...(settledNow ? { settled: true } : {}),
-          ...(liveNow ? { live: true } : {}),
-        }).catch(() => undefined);
-        if (!first) return;
-        void loadHighlightedCode();
-        void loadEditDiffHunks();
-        // New Tab's screens are their own chunk (newtab/lazyNewTab.tsx): ready before the next Cmd-T.
-        preloadNewTabWhenIdle();
-      }, 0),
-    );
+    const cancelPaint = afterNextPaint(() => {
+      paintCancels.current.delete(cancelPaint);
+      if (typeof window === "undefined" || typeof document === "undefined") return;
+      if (settledNow) document.documentElement.dataset.acpmuxSettledDrawn = "true";
+      if (first && newTabNow.current === undefined) acpmuxPerf.markLaunch("rowsDrawn");
+      if (settledNow) acpmuxPerf.markLaunch("settledDrawn");
+      // Told beside the report: the flicker log's first-load record counts what moved after it apart
+      // (firstLoadWatch.ts `seen`); what moved before was under the host's cover.
+      if (first) performance.mark?.(PANE_PAINTED_MARK);
+      // Ends the perf watch's page-load span, once per page (perfReporter.ts).
+      if (first) acpmuxPerf.markLaunch("painted");
+      void callNative("pane.painted", {
+        drewKeptTail,
+        ...(newTab !== undefined ? { newTabDrawn: newTabChunkDrawn || hostErrorSaid } : {}),
+        ...(settledNow ? { settled: true } : {}),
+        ...(liveNow ? { live: true } : {}),
+      }).catch(() => undefined);
+      if (!first) return;
+      void loadHighlightedCode();
+      void loadEditDiffHunks();
+      // New Tab's screens are their own chunk (newtab/lazyNewTab.tsx): ready before the next Cmd-T.
+      preloadNewTabWhenIdle();
+    });
+    paintCancels.current.add(cancelPaint);
   }, [
     showsWhatItIs,
     heightsSettled,

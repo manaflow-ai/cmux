@@ -216,15 +216,8 @@ public final class AgentPageDrawnParking: NSView {
 }
 
 extension AgentPaneView: DrawnParkable {
-    /// In a window, not hidden, and not waiting drawn off screen (``AgentPageDrawnParking``): what a person can see.
     public var isShownToPerson: Bool { window != nil && !isHiddenOrHasHiddenAncestor && page?.isDrawnAway != true }
-
-    /// A chat (no New Tab page) in Chromium that drew, with no crash notice and no dictation running.
-    public var keepsDrawnNow: Bool {
-        pageDrawsOverCovers && page?.showsChromium == true && model.hasPainted && model.newTab == nil
-            && !showsCrashNotice && dictation.phase.isStartable
-    }
-
+    public var keepsDrawnNow: Bool { pageDrawsOverCovers && page?.showsChromium == true && model.hasPainted && model.newTab == nil && !showsCrashNotice && dictation.phase.isStartable }
     public func parkedAway() { wentAwayDrawn() }
     public func parkedBack() { cameBackDrawn() }
     public func placeAfterDrawnPark() { placeMovedChromiumPage() }
@@ -236,13 +229,18 @@ extension AgentPaneView: DrawnParkable {
         placeMovedChromiumPage(requiringFrame: true); holdsPageAway = true
         pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds)); page?.chromiumWindowMoved()
     }
-    public func drawnPictureWent() { pictureBelowWent() }
+    public func drawnPictureWent() {
+        pictureBelowWent()
+        guard holdsPageAway, !drawsUnseenForHold, chromiumMoveWait == nil else { return }
+        holdsPageAway = false; chromiumMove = nil; pageContent.frame = topBar.pageFrame(in: bounds); applyNativeRects(); page?.chromiumWindowMoved()
+    }
     public func afterDrawnFrame(_ run: @escaping @MainActor () -> Void) { if !whenMovedPageShows(run) { redraw.afterNextFrame(run) } }
     func wentAwayDrawn() {
-        dictation.handle(.stop); popupHostStorage?.dismiss(); page?.setDrawnAway(true)
-        transportPacer?.visibilityChanged(); toastAvoidanceMoved()
+        chromiumMoveWait?.deadline.cancel(); chromiumMoveWait = nil; chromiumMove = nil; movedPageWaiters = []
+        if holdsPageAway, !drawsUnseenForHold { holdsPageAway = false; pageContent.frame = topBar.pageFrame(in: bounds) }
+        dictation.handle(.stop); popupHostStorage?.dismiss(); page?.setDrawnAway(true); transportPacer?.visibilityChanged(); toastAvoidanceMoved()
         if let page { PageWebView.syncChromiumVisibility(in: page) }
-        page?.chromiumWindowMoved() // A Chromium page's window follows its view only when told.
+        page?.chromiumWindowMoved()
     }
     func cameBackDrawn() { page?.setDrawnAway(false); transportPacer?.visibilityChanged(); toastAvoidanceMoved() }
 }

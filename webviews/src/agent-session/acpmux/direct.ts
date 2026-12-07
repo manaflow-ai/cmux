@@ -732,8 +732,8 @@ const BACKFILL_IDLE_MS = 80; // motion-allow: a requestIdleCallback timeout for 
 const OLDER_PAGE_BYTES = 2 * 1024 * 1024;
 /// Non-scrolling older ask (`loadOlder` `rising` false) reads a full 1 MiB page so background
 /// backfill brings complete older turns in one round trip.
-export const OLDER_REST_PAGE_BYTES = 1024 * 1024;
-export const OLDER_REST_PAGE_RECORDS = 2000;
+export const OLDER_REST_PAGE_BYTES = 256 * 1024;
+export const OLDER_REST_PAGE_RECORDS = 400;
 /// `loadPromptIndex` cap: with `includeReplies: false`, 2 MiB carries ~10,000 prompt heads in one RPC.
 const PROMPT_INDEX_BYTES = 2 * 1024 * 1024;
 /// `readOlderAhead`: next top ask answers from memory.
@@ -6870,7 +6870,7 @@ export class AcpmuxDirectClient {
       const detach = () => {
         // Unsent attach: nothing to detach.
         if (early.sessionId === this.selectedSessionId || this.closed || early.sent.unsent) return;
-        void this.typed("_acpmux/detach", { sessionId: early.sessionId }).catch(() => undefined);
+        this.detachInBackground(early.sessionId);
       };
       void early.sent.attaching.then(detach, () => undefined);
       return;
@@ -7166,6 +7166,10 @@ export class AcpmuxDirectClient {
       this.historyEpoch += 1;
       // And rail placeholders and gap fills.
       this.clearIndexedHistory();
+    } else if (this.promptIndex?.failed) {
+      // Clear a prompt-index failure (e.g. pre-connect tail draw) now that attach succeeded.
+      this.promptIndex.cancel?.();
+      this.promptIndex = undefined;
     }
     // Kept events keep gaps: resume fills that gave up offline (past LAG_RETRY_MS).
     if (this.indexedGaps.length > 0) this.startIndexedGapFill();
@@ -7295,8 +7299,8 @@ export class AcpmuxDirectClient {
     this.fetchHeldText();
     // acpmux holds nothing older: no more history. A settled page laid on drawn rows left older
     // records to history reads. A forward page's `hasMore` is about records past it.
-    if (!forward && result?.hasMore === false && !(append && page.some((event) => event.seq < (this.firstSeq ?? 0))))
-      this.historyExhausted = true;
+    const appendSkippedOlder = Boolean(append && page.some((event) => event.seq < (this.firstSeq ?? 0)));
+    if (!forward && result?.hasMore === false && !appendSkippedOlder) this.historyExhausted = true;
     this.attachedGeneration = generation;
     this.attachLandings += 1;
     if (repairTo !== undefined) this.applyRewind(sessionId, generation, repairTo, repairHeld);
@@ -7376,7 +7380,8 @@ export class AcpmuxDirectClient {
     // however few rows it kept: judged by the kept rows alone, a prompt near the page's end read nothing
     // under it, and a background reply that prompt cut lost its first paragraphs (replyIdempotent).
     const trimmed = page.length < openRecords.length;
-    if (!forward?.laid && !heldUnder && (trimmed || firstPageCut(page))) this.backfillOpen(sessionId, generation);
+    if (!forward?.laid && !heldUnder && (trimmed || appendSkippedOlder || firstPageCut(page)))
+      this.backfillOpen(sessionId, generation);
     return page;
   }
 
@@ -15029,6 +15034,7 @@ export class AcpmuxDirectClient {
     // shows (`showChanged`) or they return (`attentionChanged`), e.g. `reopenMissing`. A hand pick
     // here means the reader is present.
     if (readerHere()) this.markSeen(sessionId);
+    if (this.earlyAttach) this.dropEarly(this.earlyAttach, true);
     this.resetSessionState("select");
     // A chat this page read draws from its last visit on the switch frame; the attach then lays
     // current state over it (Leo: "instant if cached"). Relisted while held prefers its full loaded
@@ -15092,6 +15098,10 @@ export class AcpmuxDirectClient {
         this.dropEarly(early, true);
         early = undefined;
       }
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) {
+        this.releaseSnapshots(hold);
+        return undefined;
+      }
     }
     if (keptThrough > 0 || keptWindow) {
       this.drewKeptTail = true;
@@ -15099,11 +15109,16 @@ export class AcpmuxDirectClient {
       this.releaseSnapshots(hold);
       actionTrace.switchTailShown(switchTrace);
     }
-    let mine = this.copyAttaches;
+    const mine = this.copyAttaches;
     // After the kept draw is on screen the switch is asked, and the v1 attach goes after its answer.
     // With the switch off nothing waits.
     const onStore = this.chatRows.asks(this.capabilities) && (await this.chatRows.choose(sessionId, this.capabilities));
-    if (!onStore && generation === this.selectionGeneration) {
+    if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) {
+      if (early && this.earlyAttach === early) this.dropEarly(early, true);
+      this.releaseSnapshots(hold);
+      return undefined;
+    }
+    if (!onStore) {
       this.chatRows.close();
       // A kept window whose chat fell to v1 stays until the v1 attach's page replaces it.
       if (keptWindow) hold = this.holdSnapshots(SWITCH_HOLD_MS);
@@ -15125,8 +15140,9 @@ export class AcpmuxDirectClient {
       if (detaching) await detaching;
       else if (previousSessionId === sessionId)
         await this.typed("_acpmux/detach", { sessionId }).catch(() => undefined);
-      mine = this.copyAttaches;
-      if (early && mine !== earlyToken) {
+      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return undefined;
+      if (mine !== this.copyAttaches) return sessionId;
+      if (early && earlyToken !== this.copyAttaches) {
         this.dropEarly(early, true);
         early = undefined;
       }
@@ -15144,8 +15160,12 @@ export class AcpmuxDirectClient {
       // pane drops it and says so. An adopted chat the list lacks (machine still connecting) keeps
       // it: `adoptSession` draws it under the reason, with no empty frame between.
       const listed = this.sessions.some((session) => session.sessionId === sessionId);
-      if (keptThrough > 0 && generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
-        if (!adopting || listed) this.dropDrawnTail(sessionId, listed);
+      if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
+        if (keptThrough > 0) {
+          if (!adopting || listed) this.dropDrawnTail(sessionId, listed);
+        } else if (!adopting) {
+          this.emit(this.socket?.readyState === WebSocket.OPEN ? "failed" : "disconnected");
+        }
       }
       throw error;
     } finally {
@@ -17480,24 +17500,46 @@ export class AcpmuxDirectClient {
   /// `shownEarlierPrompts`' last answer, keyed by its inputs.
   private earlierShown?: { heads: PromptHeads; before: number; list: PromptHeads; shed: number };
 
+  /// Oldest held seq with older history remaining (supports both v1 events and v2 `chatRows` store).
+  private promptHistoryBefore(sessionId: string): number | undefined {
+    const fromStore = this.chatRows.view(sessionId);
+    if (fromStore) {
+      if (!fromStore.canLoadOlder) return undefined;
+      let oldest = Infinity;
+      for (const row of fromStore.rows) {
+        if (typeof row.seq === "number" && row.seq > 0 && row.seq < oldest) oldest = row.seq;
+      }
+      if (Number.isFinite(oldest)) return oldest;
+      return this.firstSeq ?? (this.lastSeq > 0 ? this.lastSeq + 1 : undefined);
+    }
+    if (!this.seqHistoryLeft() || !this.firstSeq) return undefined;
+    return this.firstSeq;
+  }
+
   /// The indexed prompts older than every held row (the snapshot's `earlierPrompts`). The first ask
-  /// for a chat with older history starts the index's one read.
+  /// for a chat with older history starts the index's one read once the socket is open.
   private shownEarlierPrompts(): PromptHeads {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return NO_EARLIER_PROMPTS;
+    const oldestSeq = sessionId ? this.promptHistoryBefore(sessionId) : undefined;
+    if (!sessionId || !oldestSeq) return NO_EARLIER_PROMPTS;
+    const before = Math.min(oldestSeq, this.turnOpener?.seq ?? Infinity);
     const index = this.promptIndex;
     const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
-    // A failed read (reconnect, peer read deadline) is retried by the next snapshot past its
-    // back-off, PROMPT_INDEX_TRIES reads in all; the rail's hover asks past that.
-    if (!current) void this.readPromptIndex(sessionId, this.firstSeq);
-    else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
-      void this.readPromptIndex(sessionId, this.firstSeq, index.tries);
+    const connected = this.socket?.readyState === WebSocket.OPEN;
+    // Wait until the socket is open so a pre-connect kept tail does not poison `promptIndex` with
+    // `failed: true`. A failed read retries past its back-off; if backfill/loadOlder overtook the
+    // initial 1-page index cursor, fetch the remaining prompt-index pages so earlier prompts appear.
+    if (connected) {
+      if (!current) void this.readPromptIndex(sessionId, oldestSeq);
+      else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
+        void this.readPromptIndex(sessionId, oldestSeq, index.tries);
+      else if (!index.failed && !index.read && index.olderCursor !== undefined && before <= index.olderCursor)
+        void this.readPromptIndexNext(index);
+    }
     // Until the index names them, prompts a shed let go (`shedOlderHeld`, `shedWindowTop`) are the
     // earlier ones known; the rest stay count-only (`promptCountAwaited`).
     const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
     if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.length === 0) return NO_EARLIER_PROMPTS;
-    // The turn opener drawn above the held page is held: only prompts before it are earlier.
-    const before = Math.min(this.firstSeq, this.turnOpener?.seq ?? Infinity);
     const kept = this.earlierShown;
     if (kept && kept.heads === heads && kept.before === before && kept.shed === this.shedPromptsVersion)
       return kept.list;
@@ -17548,7 +17590,7 @@ export class AcpmuxDirectClient {
   /// scroll rail to be starting off to its max height if there truly are that many prompts in the chat").
   private promptCountAwaited(): number | undefined {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || !this.seqHistoryLeft()) return undefined;
+    if (!sessionId || !this.promptHistoryBefore(sessionId)) return undefined;
     const index = this.promptIndex;
     if (
       index?.heads &&
@@ -17592,22 +17634,23 @@ export class AcpmuxDirectClient {
   /// so a sweep over a hundred ticks asks at most once.
   loadPromptIndex(): Promise<boolean> {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || !this.seqHistoryLeft() || !this.firstSeq) return Promise.resolve(false);
+    const oldestSeq = sessionId ? this.promptHistoryBefore(sessionId) : undefined;
+    if (!sessionId || !oldestSeq || this.socket?.readyState !== WebSocket.OPEN) return Promise.resolve(false);
     const index = this.promptIndex;
     if (!index || index.sessionId !== sessionId || index.generation !== this.selectionGeneration)
-      return this.readPromptIndex(sessionId, this.firstSeq);
+      return this.readPromptIndex(sessionId, oldestSeq, 0, true);
     if (index.read) return index.read;
     if (!index.failed && index.olderCursor === undefined) return Promise.resolve(index.heads !== undefined);
     if (Date.now() < index.retryAt) return Promise.resolve(false);
     if (!index.failed && index.olderCursor !== undefined) return this.readPromptIndexRest(index);
-    return this.readPromptIndex(sessionId, this.firstSeq, index.tries);
+    return this.readPromptIndex(sessionId, oldestSeq, index.tries, true);
   }
 
   /// The open's read of the prompt index: uses `includeReplies: false` so Rust skips the 4 MiB
   /// raw-log reply scan and streams the full prompt skeleton from `kind_index` in ~1 round trip,
   /// eliminating unloaded `pending` prompt chunks in long trajectories. Hover reply previews still
   /// load on demand via `loadTurnPreview`.
-  private readPromptIndex(sessionId: string, before: number, tries = 0): Promise<boolean> {
+  private readPromptIndex(sessionId: string, before: number, tries = 0, whole = false): Promise<boolean> {
     const generation = this.selectionGeneration;
     this.promptIndex?.cancel?.();
     const entry: PromptIndexRead = { sessionId, generation, tries: tries + 1, retryAt: 0, pages: [] };
@@ -17623,12 +17666,22 @@ export class AcpmuxDirectClient {
         settle(false);
         return;
       }
-      this.readPromptIndexPages(entry, before, false, settle);
+      this.readPromptIndexPages(entry, before, whole, settle);
     });
     entry.cancel = () => {
       cancelPaint();
       settle(false);
     };
+    return read;
+  }
+
+  /// Reads one more prompt-index page past `olderCursor` when history loading overtakes the initial page.
+  private readPromptIndexNext(entry: PromptIndexRead): Promise<boolean> {
+    const cursor = entry.olderCursor!;
+    const { read, settle } = settler();
+    entry.read = read;
+    entry.cancel = () => settle(false);
+    this.readPromptIndexPages(entry, cursor, false, settle);
     return read;
   }
 
@@ -17724,7 +17777,7 @@ export class AcpmuxDirectClient {
           entry.read = undefined;
           entry.cancel = undefined;
           this.emit();
-          settle(true);
+          settle(!more);
         })
         .catch(() => {
           if (this.promptIndex !== entry) {
@@ -17733,17 +17786,25 @@ export class AcpmuxDirectClient {
           }
           entry.read = undefined;
           entry.cancel = undefined;
-          entry.retryAt = Date.now() + Math.min(PROMPT_INDEX_RETRY_CAP_MS, PROMPT_INDEX_RETRY_MS * entry.tries);
+          const retryDelay = Math.min(PROMPT_INDEX_RETRY_CAP_MS, PROMPT_INDEX_RETRY_MS * entry.tries);
+          entry.retryAt = Date.now() + retryDelay;
           // Past the open's page, the pages read stay shown and the rail asks for the rest again.
           if (partial || pages.length > 0) {
             entry.tries += 1;
             settle(false);
             return;
           }
-          // No index: keep promptCountAwaited while paging; retry past back-off (loadPromptIndex).
+          // No index: keep promptCountAwaited while paging; schedule a retry on idle chats too.
           entry.heads = PromptHeads.EMPTY;
           entry.pages = [];
           entry.failed = true;
+          if (entry.tries < PROMPT_INDEX_TRIES && !this.closed) {
+            const retryTimer = setTimeout(() => {
+              if (this.closed || this.promptIndex !== entry || this.selectionGeneration !== entry.generation) return;
+              if (this.socket?.readyState === WebSocket.OPEN) this.emit();
+            }, retryDelay);
+            entry.cancel = () => clearTimeout(retryTimer);
+          }
           settle(false);
         });
     };
