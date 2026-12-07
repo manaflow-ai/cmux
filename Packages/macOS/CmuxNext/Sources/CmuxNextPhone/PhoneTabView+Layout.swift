@@ -6,12 +6,14 @@ extension PhoneTabView {
         picker.target = self
         picker.action = #selector(pickDevice)
         configure(bootButton, PhoneStrings.boot, "power", #selector(boot))
+        configure(homeButton, PhoneStrings.home, "house", #selector(pressHome))
+        configure(lockButton, PhoneStrings.lock, "lock", #selector(pressLock))
         configure(shotButton, PhoneStrings.screenshot, "camera", #selector(screenshot))
         configure(recordButton, PhoneStrings.record, "record.circle", #selector(toggleRecording))
         configure(sendButton, PhoneStrings.sendToChief, "paperplane", #selector(sendToChief))
         notesField.placeholderString = PhoneStrings.notesPlaceholder
         notesField.isHidden = true
-        let bar = NSStackView(views: [picker, bootButton, shotButton, recordButton, notesField, sendButton])
+        let bar = NSStackView(views: [picker, bootButton, homeButton, lockButton, shotButton, recordButton, notesField, sendButton])
         bar.orientation = .horizontal
         bar.spacing = 8
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
@@ -57,6 +59,14 @@ extension PhoneTabView {
         guard let id = deviceID else { return }
         status.stringValue = PhoneStrings.booting
         run { try await $0.boot(id) }
+    }
+
+    @objc private func pressHome() { press(.home) }
+    @objc private func pressLock() { press(.lock) }
+
+    private func press(_ button: PhoneButton) {
+        guard let id = deviceID else { return }
+        run { try await $0.send(.button(button), to: id) }
     }
 
     @objc private func screenshot() {

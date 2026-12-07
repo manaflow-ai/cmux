@@ -8,7 +8,7 @@ import IOSurface
 /// touches; typed keys go to the phone while it has focus. It reports when it
 /// can be seen, so the tab stops frames while hidden.
 @MainActor
-public final class PhoneScreenView: NSView {
+public final class PhoneScreenView: NSView, NSMenuItemValidation {
     private let content = CALayer()
     private static let contentsChanged = privateSelector("setContentsChanged")
     /// Hardware-decoded H.264 frames (Android live screens), shown over `content` while streaming.
@@ -23,6 +23,14 @@ public final class PhoneScreenView: NSView {
     var onKey: (@MainActor (UInt16, Bool) -> Bool)?
     /// Called when the screen becomes visible or hidden (tab switch, window occlusion, minimize).
     var onVisibilityChange: (@MainActor (Bool) -> Void)?
+    /// A mouse wheel notch as one swipe, from and to 0...1 screen points (trackpads send ``onTouch``).
+    var onSwipe: (@MainActor (CGPoint, CGPoint) -> Void)?
+    /// Command-V or Edit > Paste while the screen has focus: the Mac's clipboard text.
+    var onPaste: (@MainActor (String) -> Void)?
+    /// Where a trackpad scroll's touch is now (0...1), while one is down.
+    private var scrollTouch: CGPoint?
+    /// The modifier keys held down on the phone (Mac key codes), released when focus leaves.
+    private var heldModifiers: Set<UInt16> = []
 
     override public init(frame: NSRect) {
         super.init(frame: frame)
@@ -143,6 +151,75 @@ public final class PhoneScreenView: NSView {
         if event.modifierFlags.contains(.command) || onKey?(event.keyCode, false) != true { super.keyUp(with: event) }
     }
 
+    /// Shift, Control and Option go to the phone as their own key changes, so a typed capital or symbol
+    /// arrives shifted. Command stays with cmux (its shortcuts), as in ``keyDown(with:)``.
+    override public func flagsChanged(with event: NSEvent) {
+        guard let flag = PhoneKeyboard.modifierFlag(forMacKeyCode: event.keyCode) else { return super.flagsChanged(with: event) }
+        // One event per press and one per release of each key, so a held key's next event is its
+        // release, even while the other side's key keeps the flag set (left and right Shift).
+        let down = event.modifierFlags.contains(flag) && !heldModifiers.contains(event.keyCode)
+        guard onKey?(event.keyCode, down) == true else { return super.flagsChanged(with: event) }
+        if down { heldModifiers.insert(event.keyCode) } else { heldModifiers.remove(event.keyCode) }
+    }
+
+    override public func resignFirstResponder() -> Bool {
+        // A modifier still down when focus leaves would stay stuck on the phone.
+        for code in heldModifiers { _ = onKey?(code, false) }
+        heldModifiers = []
+        return super.resignFirstResponder()
+    }
+
+    /// Command-V pastes the Mac's clipboard on the phone (Edit > Paste sends ``paste(_:)`` too).
+    override public func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let bare = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let commandOnly = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+        guard commandOnly, bare == "v", onPaste != nil, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
+        paste(nil)
+        return true
+    }
+
+    @objc public func paste(_ sender: Any?) {
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        onPaste?(text)
+    }
+
+    /// A trackpad scroll is one touch that follows the fingers, so the phone scrolls (and flings on
+    /// release) as under a finger; the Mac's momentum events are dropped because the phone adds its own.
+    /// A mouse wheel notch, which has no phases, is one short swipe.
+    override public func scrollWheel(with event: NSEvent) {
+        let rect = mapping.drawnRect
+        guard onTouch != nil, rect.width > 0, rect.height > 0 else { return super.scrollWheel(with: event) }
+        let delta = CGPoint(x: event.scrollingDeltaX / rect.width, y: event.scrollingDeltaY / rect.height)
+        if event.phase.isEmpty, event.momentumPhase.isEmpty {
+            let local = convert(event.locationInWindow, from: nil)
+            guard let start = mapping.normalized(viewPoint: local) else { return }
+            // A notch is a line, not points: about one list row per notch.
+            let scale = event.hasPreciseScrollingDeltas ? 1.0 : 40.0
+            onSwipe?(start, Self.clamped(CGPoint(x: start.x + delta.x * scale, y: start.y + delta.y * scale)))
+            return
+        }
+        guard event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) {
+            if let open = scrollTouch { onTouch?(.ended, open) }
+            guard let start = mapping.normalized(viewPoint: convert(event.locationInWindow, from: nil)) else { return }
+            scrollTouch = start
+            onTouch?(.began, start)
+        }
+        if event.phase.contains(.changed), let at = scrollTouch {
+            let next = Self.clamped(CGPoint(x: at.x + delta.x, y: at.y + delta.y))
+            scrollTouch = next
+            onTouch?(.moved, next)
+        }
+        if event.phase.contains(.ended) || event.phase.contains(.cancelled), let at = scrollTouch {
+            scrollTouch = nil
+            onTouch?(.ended, at)
+        }
+    }
+
+    private static func clamped(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+    }
+
     // MARK: Visibility
 
     override public func viewDidMoveToWindow() {
@@ -184,7 +261,17 @@ public final class PhoneScreenView: NSView {
 
     /// Stops watching the window; the tab calls this when it closes.
     func close() {
+        if let open = scrollTouch { onTouch?(.ended, open) }
+        scrollTouch = nil
         occlusion?.cancel()
         occlusion = nil
+    }
+}
+
+extension PhoneScreenView {
+    /// Paste is on while the phone takes it and the clipboard has text.
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(paste(_:)) else { return true }
+        return onPaste != nil && NSPasteboard.general.string(forType: .string) != nil
     }
 }

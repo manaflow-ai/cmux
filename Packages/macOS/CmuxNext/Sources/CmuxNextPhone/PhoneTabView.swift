@@ -12,6 +12,8 @@ public final class PhoneTabView: NSView {
     private(set) var deviceID: PhoneDeviceID?
     let picker = NSPopUpButton(frame: .zero, pullsDown: false)
     let bootButton = NSButton()
+    let homeButton = NSButton()
+    let lockButton = NSButton()
     let shotButton = NSButton()
     let recordButton = NSButton()
     let sendButton = NSButton()
@@ -25,6 +27,9 @@ public final class PhoneTabView: NSView {
     private var androidStream: (id: PhoneDeviceID, stream: AndroidScreenStream)?
     /// Where and when a touch on a still frame began (sent as one tap or swipe when it ends).
     private var stillTouch: (point: CGPoint, time: ContinuousClock.Instant)?
+    /// A wheel swipe is playing on the phone; notches meanwhile add up in ``wheelPending``.
+    private var wheelBusy = false
+    private var wheelPending: (from: CGPoint, to: CGPoint)?
     let status = NSTextField(labelWithString: "")
     private var observation: Task<Void, Never>?
     private var frameLoad: Task<Void, Never>?
@@ -91,6 +96,10 @@ public final class PhoneTabView: NSView {
         let caps = selected.map(service.capabilities) ?? []
         let ready = selected?.state.isReady == true
         bootButton.isHidden = !caps.contains(.boot) || ready
+        homeButton.isHidden = !caps.contains(.buttons)
+        lockButton.isHidden = !caps.contains(.buttons)
+        homeButton.isEnabled = ready
+        lockButton.isEnabled = ready
         shotButton.isEnabled = ready && caps.contains(.screenshot)
         let recording = service.recording != nil
         recordButton.title = recording ? PhoneStrings.stop : PhoneStrings.record
@@ -153,6 +162,8 @@ extension PhoneTabView {
             }
             self.stillFrameTouch(phase, point)
         }
+        screen.onSwipe = { [weak self] from, to in self?.wheelSwipe(from: from, to: to) }
+        screen.onPaste = { [weak self] text in self?.paste(text) }
         screen.onKey = { [weak self] code, down in
             guard let self, let udid = self.liveUDID, let live = self.service.live,
                   let usage = PhoneKeyboard().usage(forMacKeyCode: code) else { return false }
@@ -174,6 +185,49 @@ extension PhoneTabView {
         } catch {
             show(error)
             return false
+        }
+    }
+
+    /// A mouse wheel notch: one short swipe. Notches that come while one plays add up into the next,
+    /// so a spun wheel never queues gestures that cross each other on the phone.
+    private func wheelSwipe(from: CGPoint, to: CGPoint) {
+        guard let device = selected, device.state.isReady, service.capabilities(device).contains(.touch) else { return }
+        if wheelBusy {
+            let carried = wheelPending.map { CGPoint(x: $0.to.x + to.x - from.x, y: $0.to.y + to.y - from.y) } ?? to
+            wheelPending = (wheelPending?.from ?? from, CGPoint(x: min(max(carried.x, 0), 1), y: min(max(carried.y, 0), 1)))
+            return
+        }
+        wheelBusy = true
+        let id = device.id
+        Task { [weak self] in
+            guard let self else { return }
+            do { try await self.service.touch(from: from, to: to, seconds: 0.12, on: id) } catch { self.show(error) }
+            self.wheelBusy = false
+            if let next = self.wheelPending {
+                self.wheelPending = nil
+                self.wheelSwipe(from: next.from, to: next.to)
+            }
+        }
+    }
+
+    /// Command-V on the screen: the Mac's clipboard goes onto the phone's, then the phone pastes it
+    /// (Command-V on its hardware keyboard), so the text lands where the phone's caret is.
+    private func paste(_ text: String) {
+        guard let device = selected, device.state.isReady, service.capabilities(device).contains(.pasteboard) else { return }
+        let id = device.id
+        let udid = liveUDID
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.service.send(.pasteboard(text), to: id)
+                if let udid, let live = self.service.live {
+                    try await live.send(keys: [PhoneKeyStroke(usage: 0x19, command: true)], to: udid)
+                } else {
+                    try await self.service.send(.text(text), to: id)
+                }
+            } catch {
+                self.show(error)
+            }
         }
     }
 

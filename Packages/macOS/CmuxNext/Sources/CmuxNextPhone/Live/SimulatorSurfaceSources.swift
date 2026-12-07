@@ -13,7 +13,7 @@ public final class SimulatorSurfaceSources {
         public var description: String {
             switch self {
             case .notPhoneTab: "that tab is not a phone tab on this Mac"
-            case .noPhone: "that phone tab shows no simulator"
+            case .noPhone: "that phone tab shows no simulator, and no simulator is booted on this Mac"
             }
         }
     }
@@ -42,12 +42,22 @@ public final class SimulatorSurfaceSources {
 
     public func start(tab: String, onExit: @escaping @Sendable () -> Void) async throws -> (port: UInt16, secret: String) {
         guard let surface = Self.surface(of: tab), let shown = device(surface) else { throw Failure.notPhoneTab }
-        guard let id = shown else { throw Failure.noPhone }
+        // A phone tab with no phone yet (one a phone opened, before any Mac window showed it)
+        // shows the Mac's default phone, as the Mac's own new phone tab does.
+        let id: PhoneDeviceID
+        if let named = shown {
+            id = named
+        } else if let fallback = try? await phones.defaultDevice(), fallback.mode == .simulator, fallback.state.isReady {
+            id = fallback.id
+        } else {
+            throw Failure.noPhone
+        }
         servers.removeValue(forKey: tab)?.stop()
         let server = SimulatorSurfaceServer(service: phones, device: id)
         // The tab closed or now shows another phone: the source stops (and hostd hears surface_gone).
+        // A tab that still names no phone keeps the default it got.
         let device = device
-        server.stillShown = { device(surface) == .some(id) }
+        server.stillShown = { device(surface) == .some(id) || device(surface) == .some(nil) }
         server.onEnd = { [weak self, weak server] in
             if let server, self?.servers[tab] === server { self?.servers[tab] = nil }
             onExit()
