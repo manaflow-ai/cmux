@@ -216,6 +216,10 @@ describe("validateCatalog", () => {
       (c) => void (c.harnesses[0]!.docsUrl = "https://evil.example/install.sh"),
       (c) => void c.harnesses[0]!.models.push(c.harnesses[0]!.models[0]!),
       (c) => void ((c.models as Record<string, unknown>)["anthropic/x"] = { name: 5 }),
+      // The app's search words: known tables of single lowercase words only.
+      (c) => void (c.searchWords = { efforts: { high: ["two words"] } }),
+      (c) => void (c.searchWords = { efforts: { high: ["HI"] } }),
+      (c) => void (c.searchWords = { guesses: {} } as never),
     ];
     for (const breakIt of cases) {
       const catalog = good();

@@ -331,10 +331,21 @@ export class Extras {
    * The person's machines for a chat nobody asked in, as `announcePicker` says the repositories: the composer's
    * machine list opens with no press to spend on an ask. Only a chat in no folder is told.
    */
-  announceMachines(s: ExtSession, cwd: string | undefined, tell: () => void): void {
+  announceMachines(s: ExtSession, cwd: string | undefined, tell: () => void, also?: Promise<unknown>): void {
     if (!cwd || !existsSync(join(cwd, ".cmux-agent-home"))) return;
-    void machineList(this.host.client)
-      .then((list) => {
+    // Wait alongside `machineList` (bounded) for any background `GET /v1/harnesses` refresh so hidden `cloudV2Told`
+    // sessions do not terminate the bridge before the backend sees the draft-open request.
+    const settled = also
+      ? new Promise<void>((done) => {
+          const timer = setTimeout(done, 1500);
+          void also.then(
+            () => (clearTimeout(timer), done()),
+            () => (clearTimeout(timer), done()),
+          );
+        })
+      : Promise.resolve();
+    void Promise.all([machineList(this.host.client), settled])
+      .then(([list]) => {
         this.lists.set(s.id, { at: Date.now(), list });
         tell();
         this.lists.delete(s.id);

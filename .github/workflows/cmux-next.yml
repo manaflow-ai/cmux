@@ -976,19 +976,9 @@ jobs:
           elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next && "$POSTMERGE_BATCH_RUN" == false ]]; then
             current=false
             echo "CI_POSTMERGE_BATCH: $SHA is inside a taken batch window; its window's run covers it."
-          elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/feat-cmux-next ]]; then
-            authorization="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-            remote_sha="$(timeout 15 git -c "http.extraHeader=Authorization: Basic $authorization" \
-              ls-remote "${SERVER_URL}/${REPOSITORY}.git" "$REF" 2>/dev/null | awk 'NR==1{print $1}')" || remote_sha=""
-            if [[ -n "$remote_sha" && "$remote_sha" != "$SHA" ]]; then
-              current=false
-              echo "Superseded feat-cmux-next push $SHA; current branch head is $remote_sha."
-            elif [[ -z "$remote_sha" ]]; then
-              echo "::warning::could not resolve the current feat-cmux-next head; keeping macOS work enabled"
-            else
-              echo "Current feat-cmux-next head is $SHA."
-            fi
           fi
+          # Leo, emphatically: stop superseding a push just because it is outdated. A started
+          # feat-cmux-next push run finishes; newer merges wait for the next slot.
           echo "current=$current" >> "$GITHUB_OUTPUT"
   # Why: note-368
   path_route:
@@ -4745,8 +4735,8 @@ jobs:
     needs: [path_route, push-head-preflight, generated-files-base-red]
     if: ${{ (!cancelled() && format('{0}', vars.CI_GENERATED_FILES_LINUX) != '0' && needs.generated-files-base-red.outputs.base_red != 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(needs.path_route.outputs.labels, ',full-ci,')) && needs.path_route.outputs.generated_host == 'generated-files') && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next generated files
-    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-docker keeps the owned fallback in a one-job VM (off owned-ci container runners and lane-host runners, which have no Docker).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-docker"]') }}
     container:
       image: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
@@ -6249,7 +6239,9 @@ jobs:
           path: ${{ steps.vm-cas.outputs.path }}
           key: ${{ steps.vm-cas.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.vm-cas.outputs.prefix }}
-      - name: Compile the cmux NEXT DEV Release app
+      # The name carries the receipt CI timing reads (warm, seeded or cold):
+      # warm on this commit's own compile cache, seeded from an older one, cold with none.
+      - name: Compile the cmux NEXT DEV Release app (${{ steps.vm-cas-restore.outputs.cache-hit == 'true' && 'warm' || steps.vm-cas-restore.outputs.cache-matched-key != '' && 'seeded' || 'cold' }} compile cache)
         id: compile-cmux-next-dev-release
         if: (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && needs.push-head-preflight.outputs.current == 'true' && (format('{0}', vars.CMUX_NEXT_DEV_LANDING_COMPILE) == '0' || github.repository != 'manaflow-ai/cmux')) || (github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && github.ref == 'refs/heads/feat-cmux-next' && ((inputs.same_tree_sha == '' && inputs.dev_daily_sha == github.sha && needs.push-head-preflight.outputs.current == 'true') || (inputs.same_tree_sha != '' && inputs.dev_daily_sha == inputs.same_tree_sha && inputs.same_tree_state == 'ready')))
         env:
