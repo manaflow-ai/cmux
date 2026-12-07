@@ -61,6 +61,10 @@ public final class LiveCoordinator {
     /// own link, workspace list, chats and Feed items, so two Macs work at
     /// once (PROTOCOL.md "One link per Mac").
     private(set) var sessions: [String: MacSession] = [:]
+    /// Bumped when any linked Mac's terminal surfaces change, so restored pages of an unfocused
+    /// Mac can attach even when the workspace row revision does not change.
+    public private(set) var terminalSurfacesRevision = 0
+    func noteTerminalSurfacesChanged() { terminalSurfacesRevision &+= 1 }
     /// The focused Mac: the one the person chose last (remembered per team),
     /// else the first online one. Its link drives the banner and Chief.
     public internal(set) var focusedMacID: String?
