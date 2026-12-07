@@ -69,6 +69,11 @@ public final class ActionRegistry {
     public internal(set) var keyTierOverrides: [ActionID: ActionKeyTier] = [:]
     /// Features an administrator turned off (`DisabledFeatures`, ActionRegistry+Policy).
     public var disabledFeatures: Set<ActionFeature> = [] { didSet { shortcutIndex = nil } }
+    /// The trailing badges this registry drew for keys a menu item's key equivalent cannot hold (a chord, a numbered
+    /// family), by item, so a refresh clears its own badge and never another one (`ActionRegistry+MenuShortcuts`).
+    @ObservationIgnored let shortcutBadges = NSMapTable<NSMenuItem, NSString>.weakToStrongObjects()
+    /// The task that redraws the menu bar's keys on each rebind (``followShortcuts(in:)``).
+    @ObservationIgnored var menuShortcutsTask: Task<Void, Never>?
     /// `experiments.menuStyleV2` (prototype; off is today's menus): `makeContextMenu` applies the v2
     /// content rules (ActionRegistry+ContextMenuStyle). The NSMenu stays a real NSMenu.
     @ObservationIgnored public var contextMenuStyleV2 = false
@@ -340,14 +345,6 @@ public final class ActionRegistry {
     /// trapped: a Debug build must still launch on a catalog that lags its Swift; the app logs a
     /// fault.
     public private(set) var uncataloguedBindings: [ActionID] = []
-
-    /// One owner per action, and every bound id in the catalog: tests check both (`noActionIsBoundTwice`,
-    /// `everyBoundActionIsInTheCatalog`); at runtime a Debug dogfood build must not crash, so only a fault.
-    public func logBindingProblems() {
-        for (problem, ids) in [("bound twice", duplicateBindings), ("not in the catalog, left unbound", uncataloguedBindings)] where !ids.isEmpty {
-            Logger(subsystem: "com.cmuxterm.app.next", category: "actions").fault("actions \(problem, privacy: .public): \(ids.map(\.rawValue).joined(separator: ", "), privacy: .public)")
-        }
-    }
 
     /// The descriptor a bind takes for `id`, or nil (noting `id` in ``uncataloguedBindings``)
     /// when the catalog does not have it.

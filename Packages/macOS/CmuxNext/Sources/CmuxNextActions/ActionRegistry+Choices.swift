@@ -73,8 +73,7 @@ extension ActionRegistry {
         guard let trailerID = ContextMenuEssentials.choiceTrailers[id], let descriptor = descriptor(for: trailerID),
               Self.isAvailable(descriptor, in: context, debugActionsOffered: debugActions.offeredToPerson), action(for: trailerID)?.isEnabled() == true,
               let item = makeMenuItem(for: trailerID) else { return nil }
-        item.keyEquivalent = ""
-        item.keyEquivalentModifierMask = []
+        hideShortcut(on: item)
         item.representedObject = ActionMenuPayload(id: descriptor.id, target: target, arguments: [:])
         return item
     }

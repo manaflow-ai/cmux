@@ -193,7 +193,8 @@ export function FindPill(props: FindPillProps) {
         className="find-pill__button"
         {...pressFeedback}
         aria-label={labels.previous}
-        title={`${labels.previous} (⇧↩)`}
+        title={labels.previous}
+        data-tooltip-shortcut="⇧↩"
         disabled={!props.canStep}
         onClick={props.onPrevious}
       >
@@ -204,7 +205,8 @@ export function FindPill(props: FindPillProps) {
         className="find-pill__button"
         {...pressFeedback}
         aria-label={labels.next}
-        title={`${labels.next} (↩)`}
+        title={labels.next}
+        data-tooltip-shortcut="↩"
         disabled={!props.canStep}
         onClick={props.onNext}
       >

@@ -35,6 +35,13 @@ extension ActionRegistry {
     }
 
     private func readKeycaps(_ id: ActionID) -> [String]? {
+        switch userShownKey(for: id) {
+        case .cleared: return nil
+        case .keys(let keys) where keys.count == 1:
+            return isDigitFamily(id, keys[0]) ? keys[0].modifierGlyphs + ["1…9"] : keys[0].keycaps
+        case .keys(let keys): return keys.flatMap(\.keycaps)
+        case nil: break
+        }
         if let chord = chordOverrides[id] ?? LeaderLayer(registry: self).shownDefaultChord(for: id) {
             guard isDigitFamily(id, chord.second) else { return chord.keycaps }
             return chord.first.keycaps + chord.second.modifierGlyphs + ["1…9"]
@@ -58,6 +65,7 @@ extension ActionRegistry {
     /// Compact text for `id`'s shortcut (`⇧⌘P`), or nil.
     public func shortcutDisplay(for id: ActionID) -> String? {
         let id = canonicalID(for: id)
+        if let steps = userShownSteps(for: id) { return steps.isEmpty ? nil : steps.joined(separator: " ") }
         if let chord = chordOverrides[id] ?? LeaderLayer(registry: self).shownDefaultChord(for: id) { return shortcutDisplay(chord, for: id) }
         guard let caps = shortcutKeycaps(for: id) else { return nil }
         let isSequence = shortcutOverrides[id] == nil && descriptor(for: id)?.shortcutLabel != nil
@@ -69,10 +77,22 @@ extension ActionRegistry {
     /// apart, as one `⌘J S` reads like a key and a stray letter.
     public func shortcutSteps(for id: ActionID) -> [String]? {
         let id = canonicalID(for: id)
+        if let steps = userShownSteps(for: id) { return steps.isEmpty ? nil : steps }
         if let chord = chordOverrides[id] ?? LeaderLayer(registry: self).shownDefaultChord(for: id) {
             return [chord.first.displayString, shortcutDisplay(chord.second, for: id)]
         }
         return shortcutDisplay(for: id).map { [$0] }
+    }
+
+    /// keybindings.json's keys for `id` as steps (`⇧⌘K`; `⌘J`, `N`), empty when it removed the shown key, nil when it
+    /// does not touch `id` (``userShownKey(for:)``).
+    private func userShownSteps(for id: ActionID) -> [String]? {
+        switch userShownKey(for: id) {
+        case .cleared: return []
+        case .keys(let keys) where keys.count == 1: return [shortcutDisplay(keys[0], for: id)]
+        case .keys(let keys): return keys.dropLast().map(\.displayString) + keys.suffix(1).map { shortcutDisplay($0, for: id) }
+        case nil: return nil
+        }
     }
 
     /// How `shortcut` reads as `id`'s shortcut: `⌥⌘1…9` for a numbered

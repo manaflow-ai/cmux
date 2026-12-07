@@ -78,7 +78,7 @@ import Testing
         defer { reset() }
         load(.floating, density: density)
         let toolbar = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 120, height: PaneChromeMetrics.current.resolvedStripHeight(scale: 2)))
-        toolbar.show([PaneToolbarItem(id: "splitRight", title: "Split Right", symbol: "rectangle.split.2x1", shortcut: nil)])
+        toolbar.show([PaneToolbarItem(id: "splitRight", title: "Split Right", symbol: "rectangle.split.2x1")])
         toolbar.layoutSubtreeIfNeeded()
         // The trailing slot (a pin, or a zoomed pane's Exit Zoom), at rest and throughout the hover fade.
         let last = try #require(toolbar.buttons.last).frame

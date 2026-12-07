@@ -67,7 +67,7 @@ public import AppKit
             case .sessionAction(let id, let session, let title, let symbol):
                 guard let row = registry.makeArgumentMenuItem(for: id, arguments: ["session": .string(session)], title: title) else { continue }
                 row.image = Self.symbol(symbol, label: title)
-                row.keyEquivalent = ""
+                registry.hideShortcut(on: row)
                 row.indentationLevel = 1
                 menu.addItem(row)
             case .computerUse(let app, let bundleID, let items):
@@ -93,7 +93,7 @@ public import AppKit
                 row.title = title
                 row.image = Self.symbol(symbol, label: title)
                 row.representedObject = ActionMenuPayload(id: "openSettings", target: nil, arguments: ["setting": .string(key)])
-                row.keyEquivalent = ""
+                registry.hideShortcut(on: row)
                 // Its own id: Settings… keeps `cmux.action.openSettings` for accessibility clients.
                 row.identifier = NSUserInterfaceItemIdentifier("cmux.setting.\(key)")
                 menu.addItem(row)
@@ -111,9 +111,8 @@ public import AppKit
 
     /// Open cmux shows Show/Hide All Windows' system-wide key, as Raycast's Open Raycast shows ⌥Space.
     private func showGlobalKey(on row: NSMenuItem) {
-        guard let shortcut = registry.effectiveShortcut(for: "showHideAllWindows") else { return }
-        row.keyEquivalent = shortcut.key
-        row.keyEquivalentModifierMask = shortcut.modifiers
+        guard registry.shortcutDisplay(for: "showHideAllWindows") != nil else { return }
+        registry.showShortcut(of: "showHideAllWindows", on: row)
     }
 
     /// The Computer Use row's identifier, so an answer that comes in while the menu is open

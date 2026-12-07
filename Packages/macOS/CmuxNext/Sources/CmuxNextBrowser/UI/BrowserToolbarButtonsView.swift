@@ -291,7 +291,12 @@ public final class BrowserToolbarButtonsView: NSStackView {
             // button: leave those buttons untouched.
             guard states[button] != state else { continue }
             states[button] = state
-            if let view = buttons[button] { apply(state, to: view) }
+            if let view = buttons[button] {
+                apply(state, to: view)
+                // Its tooltip ends in the button's action's key as bound now, on the tooltip's keycap; a disabled
+                // button's tooltip is its reason, with no key that does nothing there.
+                view.themedToolTipAction = state.isEnabled ? button.actionName : nil
+            }
         }
     }
 
