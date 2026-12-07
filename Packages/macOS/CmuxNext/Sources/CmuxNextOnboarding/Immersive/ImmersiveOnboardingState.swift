@@ -124,29 +124,6 @@ public enum ImmersiveClassicImportResult: Sendable, Equatable {
     case alreadyHere
     case nothingSaved
     case failed(String)
-
-    public static func from(outcome: ClassicMigrationOutcome,
-                            summaryNotice: (ClassicImportSummary) -> String,
-                            settingsComplete: String) -> (result: Self, notice: String?) {
-        if outcome.decision?.reason == "classic_running" {
-            return (.classicRunning(notice: outcome.notice), nil)
-        }
-        if !outcome.opened.isEmpty {
-            let notice = summaryNotice(outcome.summary)
-            return (.imported(workspaces: outcome.opened.count, settingsOnly: false, notice: notice), notice)
-        }
-        if outcome.summary.settingsOnly {
-            return (.imported(workspaces: 0, settingsOnly: true, notice: settingsComplete), settingsComplete)
-        }
-        if outcome.summary.alreadyHere > 0 {
-            return (.alreadyHere, nil)
-        }
-        if outcome.summary.leftCloudVMs || outcome.summary.leftSSH || outcome.summary.leftTabs {
-            let notice = summaryNotice(outcome.summary)
-            return (.imported(workspaces: 0, settingsOnly: false, notice: notice), notice)
-        }
-        return (.nothingSaved, nil)
-    }
 }
 
 /// Live UI state of the cmux Classic import row inside Stage 4 (`Import`).

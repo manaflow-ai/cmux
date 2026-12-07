@@ -217,7 +217,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
         do {
             let outcome = try await AppOnboardingServices(owner: self).migrateClassic(
                 .manual, firstWorkspace: launchFirstWorkspaceID, refuseWhileClassicRunning: true,
-                confirmation: { _ in .accepted }, progress: progress
+                parksBackgroundTerminals: true, confirmation: { _ in .accepted }, progress: progress
             )
             let mapped = ImmersiveClassicImportResult.from(
                 outcome: outcome, summaryNotice: ClassicImportStrings.notice, settingsComplete: ClassicImportStrings.settingsComplete
