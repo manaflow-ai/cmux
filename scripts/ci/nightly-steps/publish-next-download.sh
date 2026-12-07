@@ -9,6 +9,7 @@ r2="$PUBLISH_TOOLING/ci/publish-nightly-next-r2.py"
 feeds=()
 for feed in $NIGHTLY_FEEDS; do feeds+=(--feed "nightly-out/$feed"); done
 python3 "$r2" signature "${feeds[@]}" --name "$dmg" \
+  --archive "nightly-out/$dmg" \
   --out "nightly-out/$dmg.signature.json"
 python3 "$r2" upload --file "nightly-out/$dmg" --file "nightly-out/$dmg.signature.json"
 for feed in $NIGHTLY_FEEDS; do

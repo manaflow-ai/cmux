@@ -258,7 +258,10 @@ const cmuxButton = (id: string, title: string, destructive = false) => ({
 export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", AccountsCmux> = {
   signedIn: {
     title: "cmux Account",
+    name: "Sam Okafor",
     detail: "sam@example.com",
+    avatar: null,
+    initials: "SO",
     status: "Signed in",
     statusKind: "success",
     busy: false,
@@ -268,7 +271,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signedOut: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signed out",
     statusKind: "quiet",
     busy: false,
@@ -279,7 +285,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signingIn: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signing in…",
     statusKind: "neutral",
     busy: true,
@@ -1484,7 +1493,7 @@ export class MockSettingsProvider {
   /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
    * host without the part (the switch off, signed out, or a failed read). */
   billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
-  /** Settings > Cloud > Included models; null: this host has no such part (the section is hidden). */
+  /** Settings > Models > Included models; null: this host has no such part (the section is hidden). */
   inference: InferenceTiers | null = null;
   inferenceRefuses = false;
 

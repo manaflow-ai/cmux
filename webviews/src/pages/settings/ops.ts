@@ -550,7 +550,13 @@ export type AccountsTeams = {
  */
 export type AccountsCmux = {
   title: string;
+  /** The signed-in user's display name (e.g. "Austin Wang"), or null when signed out / unset. */
+  name?: string | null;
   detail: string | null;
+  /** The signed-in user's profile picture as an inline `data:image/...` URL, once loaded. */
+  avatar?: string | null;
+  /** Up to two initials for the signed-in user's fallback avatar circle, or null when signed out. */
+  initials?: string | null;
   status: string;
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
@@ -891,7 +897,7 @@ export interface AllotmentView {
 
 export type AllotmentPosition = AllotmentDecision["position"];
 
-/** What Settings > Cloud > Included models can change (`cmux.settings.cloud.inference.set`). */
+/** What Settings > Models > Included models can change (`cmux.settings.cloud.inference.set`). */
 export type CloudInferenceChange = "agree" | "revoke" | "team:on" | "team:off";
 
 /** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
@@ -2970,7 +2976,7 @@ export type SettingsOps = {
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
   "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
-  /** Settings > Cloud > Included models: the backend's inference status (`GET /v1/model-route/inference`,
+  /** Settings > Models > Included models: the backend's inference status (`GET /v1/model-route/inference`,
    * cloud-ts protocol ext/model-route.ts `InferenceStatus`) passed through. Refused where the host has no such
    * part: the section then draws nothing. */
   "cmux.settings.cloud.inference.get": [Record<string, never>, InferenceTiers];

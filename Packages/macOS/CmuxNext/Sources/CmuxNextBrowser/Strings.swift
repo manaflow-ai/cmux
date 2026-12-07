@@ -156,6 +156,12 @@ nonisolated enum Strings {
     static func permissionNotifications(_ origin: String) -> String {
         String(localized: "browser.permission.notifications", defaultValue: "\(origin) wants to show notifications.", bundle: .localizedModule)
     }
+    static func permissionLocalNetwork(_ origin: String) -> String {
+        String(localized: "browser.permission.localNetwork", defaultValue: "\(origin) wants to look for and connect to devices on your local network.", bundle: .localizedModule)
+    }
+    static func permissionLoopbackNetwork(_ origin: String) -> String {
+        String(localized: "browser.permission.loopbackNetwork", defaultValue: "\(origin) wants to connect to other apps and services on this device.", bundle: .localizedModule)
+    }
     /// The automatic-downloads question; `origin` is empty for a page
     /// without one (data:, about:blank).
     static func permissionAutomaticDownloads(_ origin: String) -> String {

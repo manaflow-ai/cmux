@@ -89,12 +89,12 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case nowPlaying(AgentPaneNowPlaying.Command)
     /// `readAloud.speak` / `readAloud.stop`: the speaker under a message (``AgentPaneReadAloud``).
     case readAloud(AgentPaneReadAloud.Command)
-    /// The new tab page got its first user input (`newTab.touched`); a
-    /// touched page is never recycled into the prewarm pool.
+    /// The new tab page got its first user input (`newTab.touched`); a touched page is never recycled into the prewarm pool.
     case touched
-    /// The page's New Tab context at once (`newTab.context`), before the
-    /// handshake that waits for acpmux: a cold New Tab page draws its frame
-    /// (layout, field, empty list) at first render (cx-0rpl.10).
+    /// `newTab.viewShown {shown}`: the page left its New Tab view with no chat yet (a start), or came back to it (the start failed).
+    case newTabViewShown(Bool)
+    /// The page's New Tab context at once (`newTab.context`), before the handshake that waits for acpmux: a cold New Tab
+    /// page draws its frame (layout, field, empty list) at first render (cx-0rpl.10).
     case newTabContext
     /// The app's Cloud pick (`newTab.cloudPick`): a chat page has no New Tab context, and its storage is not a New Tab
     /// page's, so its composer asks for Cloud's last pick here (cmux#53226).
@@ -118,7 +118,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `OWNER/REPO` and the chat's own link, each dropped when malformed.
     case runAction(String, session: String? = nil, environment: String? = nil, handoff: String? = nil, app: String? = nil,
                    repo: String? = nil, returnTo: String? = nil, org: String? = nil, mode: String? = nil,
-                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil)
+                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
+                   section: String? = nil)
     /// `editors.list`: the code editors installed on this Mac, the default first (the page's Open In ▸ submenus).
     case editorsList
     /// The new-tab project picker asked for the explicit Browse… fallback.
@@ -229,6 +230,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `cloud.answerStart {key, id, answer}`: the button the person clicked on a question a Cloud
     /// start asks in its card (``AgentPaneCloudAsks``).
     case cloudAnswerStart(AgentPaneCloudAnswer)
+    /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
+    /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
+    case cloudInferenceConsent(AgentPaneInferenceConsent)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)
@@ -359,14 +363,12 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case processTerminal(toolCall: String)
     /// A started chat's New Chat Here: a new chat in that folder, in a tab of its own.
     case newChatHere(String)
-    /// The page reports whether repository checkpoint actions are available so
-    /// native palette actions can stay capability-gated with the pane.
+    /// The page reports whether repository checkpoint actions are available so native palette actions can stay capability-gated with the pane.
     case checkpointAvailability(Bool)
     /// `pane.composerFilled {filled}`: the composer came to hold something, or nothing (text or
     /// chips). Toggle Terminal and Chat reads it without a page call (``AgentPaneView/toggleDraftFilled``).
     case composerFilled(Bool)
-    /// `pane.commandAvailability`: the page commands the native palette may run in this chat now
-    /// (``AgentPageCommand``); the palette greys out the others.
+    /// `pane.commandAvailability`: the page commands the native palette may run in this chat now (``AgentPageCommand``); the palette greys out the others.
     case commandAvailability([String])
     /// `pane.painted`: the document drew its first frame after the handshake
     /// (once per document). `fromKeptTail` is the page's own account of what it

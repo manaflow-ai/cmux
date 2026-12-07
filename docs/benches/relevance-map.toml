@@ -420,15 +420,15 @@ budget = "key 12 of a typed query tests at most 2% of 1.2M lines (50 agent tabs)
 name = "iOS workspace sync and live link"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive"]
 situations = ["main-thread"]
-benches = ["WorkspaceSyncPerformanceTests", "LinkSmoothnessBenchTests", "CloseTabRoundTripBench", "ResumeLiveBenchTests", "ResumeMatrixBenchTests", "TerminalLoadBench", "TranscriptReadFirstR1Bench", "mobile-flows"]
-tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter 'AcpmuxHubCatchUpTests|CloseTabRoundTripBench|WorkspaceSyncKnownTests'"]
-budget = "counts, not time: a catch-up chat list applies whole (2 rows in, 2 rows held: AcpmuxHubCatchUpTests); 1 round trip per tab close, 3 before (CloseTabRoundTripBench); 0 whole-tree reads on an unchanged same-Mac redial at 1,000 workspaces: 374 list bytes, not the 232,191-byte tree (WorkspaceSyncKnownTests)"
+benches = ["WorkspaceSyncPerformanceTests", "LinkSmoothnessBenchTests", "mobile-flows"]
+tests = ["swift test --package-path cmux-next-ios/CmuxMobileKit --filter 'WorkspaceSyncKnownTests'"]
+budget = "counts, not time: 0 whole-tree reads on an unchanged same-Mac redial at 1,000 workspaces, five unchanged lists under 2,000 bytes (WorkspaceSyncKnownTests)"
 
 [[area]]
 name = "iOS terminal"
 paths = ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal"]
 situations = ["main-thread"]
-benches = ["TerminalHistoryWindowBench", "TerminalScrollBenchUITests", "phone-speed"]
+benches = ["phone-speed"]
 tests = ["cargo run --release --locked --manifest-path scripts/bench/phone-speed/Cargo.toml -- check"]
 budget = "phone-speed-icount: Callgrind Ir per 10 operations within 10% of scripts/bench/phone-speed/baseline.tsv (echo-100 7,369,231; stream-100 7,863,191; rotate-100 46,123,281), and 10,000 lines of scrollback at most 1.2x 100 lines"
 
@@ -467,7 +467,7 @@ nightly = ["nightly-next-one", "build-sign-notarize-nightly", "nightly-reliabili
 name = "Settings schema and window"
 paths = ["schemas/settings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettings", "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow", "cmux-tui/crates/cmux-config", "webviews/src/pages/settings"]
 situations = ["persisted-format"]
-benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts"]
+benches = ["ChiefFaceFlushBenchTests", "webviews/bench/settings-search-visible-only.bench.ts", "webviews/bench/settings-cards-visible-only.bench.ts", "webviews/bench/search-field-keystroke.bench.ts"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/pages/settings"]
 budget = "a 160 KB settings fileRoot never crosses the bridge per row (cmux#59531)"
 
@@ -507,6 +507,17 @@ budget = "per keystroke ≤ 2 ms at 5,000 models"
 # RFD 0199 section 8: keystroke p50 at 5,000 models at most 4x the p50 at 500 (fails open on a loaded host).
 run = ["cd webviews && bun bench/model-picker-search.bench.ts"]
 budget_s = 20.0
+
+[[area]]
+name = "Shared list search"
+paths = ["webviews/src/search", "webviews/bench/search-engine.bench.ts"]
+situations = ["main-thread"]
+benches = ["search-engine"]
+tests = ["cd webviews && bun test src/agent-session/acpmux/modelSearch.test.ts"]
+budget = "per keystroke p50 ≤ the plain includes filter on the same host at 10,000 and 100,000 items"
+# CMUX-2092: the one list search every webview list uses (src/search/engine.ts); fails open on a loaded host.
+run = ["cd webviews && bun bench/search-engine.bench.ts"]
+budget_s = 30.0
 
 [[area]]
 name = "cmux-next scripts and their tests"
@@ -1678,6 +1689,10 @@ name = "swift:CmuxConversationUI"
 paths = ["Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/**"]
 
 [[unit]]
+name = "swift:SQLite3"
+paths = ["Packages/iOS/CmuxConversation/Sources/SQLite3/**"]
+
+[[unit]]
 name = "swift:CmuxConversationCoreTests"
 paths = ["Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/**"]
 tests = ["swift test --package-path Packages/iOS/CmuxConversation --filter CmuxConversationCoreTests"]
@@ -2107,6 +2122,7 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedClient/**"]
 [[unit]]
 name = "swift:CmuxNextFeedback"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFeedbackTests"]
 
 [[unit]]
 name = "swift:CmuxNextFileGrid"
@@ -2410,6 +2426,10 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextTerminalGeometry/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextTerminalGeometryTests"]
 
 [[unit]]
+name = "swift:CmuxNextTerminalSharing"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextTerminalSharing/**"]
+
+[[unit]]
 name = "swift:CmuxNextUiLayerPreview"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUiLayerPreview/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextUiLayerPreviewTests"]
@@ -2568,6 +2588,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDev
 name = "swift:CmuxNextErrorJournalTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextErrorJournalTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextErrorJournalTests"]
+
+[[unit]]
+name = "swift:CmuxNextFeedbackTests"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextFeedbackTests/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFeedbackTests"]
 
 [[unit]]
 name = "swift:CmuxNextFilesTests"
@@ -4746,8 +4771,8 @@ dependents = ["cmux-pool-pod", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-tui-platform"
 paths = ["cmux-tui/crates/cmux-tui-platform/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-platform", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-supervise-core -p cmux-tui -p cmux-tui-core -p cmux-tui-hooks -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns"]
-dependents = ["acpmux", "cmux-agent-customize", "cmux-supervise-core", "cmux-tui", "cmux-tui-core", "cmux-tui-hooks", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-platform", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-browser-host -p cmux-supervise-core -p cmux-tui -p cmux-tui-core -p cmux-tui-hooks -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns"]
+dependents = ["acpmux", "cmux-agent-customize", "cmux-browser-host", "cmux-supervise-core", "cmux-tui", "cmux-tui-core", "cmux-tui-hooks", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns"]
 
 [[unit]]
 name = "rust:cmux-tui-remote-access"
@@ -5979,6 +6004,10 @@ name = "scripts:perf-bench"
 paths = ["scripts/perf-bench/**"]
 
 [[unit]]
+name = "scripts:profanity"
+paths = ["scripts/profanity/**"]
+
+[[unit]]
 name = "scripts:react-doctor"
 paths = ["scripts/react-doctor/**"]
 
@@ -6172,6 +6201,10 @@ name = "tests:fixtures"
 paths = ["tests/fixtures/**"]
 
 [[unit]]
+name = "tests:intree-windows"
+paths = ["tests/intree-windows/**"]
+
+[[unit]]
 name = "tests:passkeys"
 paths = ["tests/passkeys/**"]
 
@@ -6320,6 +6353,11 @@ paths = ["webviews/src/agent-session/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
 
 [[unit]]
+name = "web:annotations"
+paths = ["webviews/src/annotations/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/annotations"]
+
+[[unit]]
 name = "web:apps"
 paths = ["webviews/src/apps/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/apps"]
@@ -6425,9 +6463,9 @@ paths = ["webviews/src/protocol/**"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/protocol"]
 
 [[unit]]
-name = "web:review-brief"
-paths = ["webviews/src/review-brief/**"]
-tests = ["bash scripts/ci/run-webviews-tests.sh src/review-brief"]
+name = "web:search"
+paths = ["webviews/src/search/**"]
+tests = ["bash scripts/ci/run-webviews-tests.sh src/search"]
 
 [[unit]]
 name = "web:shiki-packed"

@@ -6,5 +6,6 @@
   "author": "lane inftabs-chat-renderer-recycle (claude opus 5.5)",
   "owner": "lane inftabs-chat-renderer-recycle",
   "receipt": "Review (independent claude helper subagent): SHIP at 1cf6004bca89d54ca0f55304a608fa07783b56a5",
-  "expiry": "2026-12-07"
+  "expiry": "2026-12-07",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

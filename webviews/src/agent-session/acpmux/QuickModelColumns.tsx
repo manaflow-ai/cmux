@@ -10,7 +10,7 @@
 // that hands off to another surface (Add account, Sign in, Install, Add harness, Update, a launch-only
 // harness). Left/Right move between columns, Up/Down within one; arrows only move the highlight.
 import { HarnessUpdatesSection } from "./HarnessUpdates";
-import React, { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { AgentMark } from "../shared/AgentMark";
 import { Popover, type UiVirtualAnchor } from "../../ui/Popover";
@@ -71,6 +71,7 @@ import {
   type QuickModel,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
+import { ModelRowWindow } from "./ModelRowWindow";
 import "./quickModelColumns.css";
 
 type Column = 0 | 1 | 2;
@@ -169,35 +170,14 @@ function markFades(list: HTMLElement) {
   list.toggleAttribute("data-fade-bottom", more && list.scrollTop + list.clientHeight < list.scrollHeight - 1);
 }
 
-/// How far a row's glide moves it now (its keyframe's transform), in px; 0 when it does not glide.
-function glideOffset(row: HTMLElement): number {
-  const transform = row.ownerDocument.defaultView?.getComputedStyle(row).transform ?? "none";
-  const match = /^matrix\(([^)]+)\)$/.exec(transform);
-  const dy = match ? Number(match[1]!.split(",")[5]) : 0;
-  return Number.isFinite(dy) ? dy : 0;
-}
-
-/// Keeps a column's highlighted row in view as the keyboard moves it. Reads the row's own slot, not
-/// where a glide draws it this frame: a row gliding up from far below scrolled the list down to its old
-/// place and it stayed there (Lucas 2026-11-25, a search for "pi").
+/// Keeps the rail's highlighted tab in view as the keyboard moves it. The models column keeps its own
+/// (ModelRowWindow), from the rows' heights, not the row's drawn place: a row gliding up from far below
+/// scrolled the list down to its old place and it stayed there (Lucas 2026-11-25, a search for "pi").
 function useRowInView(list: React.RefObject<HTMLDivElement | null>, key: unknown) {
-  useLayoutEffect(() => highlightInView(list.current), [list, key]);
-}
-
-/// Scrolls `scroller` the least that shows its highlighted row's own slot.
-function highlightInView(scroller: HTMLElement | null) {
-  const row = scroller?.querySelector<HTMLElement>("[data-hl]");
-  if (!scroller || !row) return;
-  if (!row.hasAttribute("data-flipping")) {
-    row.scrollIntoView?.({ block: "nearest" });
-    return;
-  }
-  const view = scroller.getBoundingClientRect();
-  const box = row.getBoundingClientRect();
-  const top = box.top - glideOffset(row) - view.top;
-  const bottom = top + box.height;
-  if (top < 0) scroller.scrollTop += top;
-  else if (bottom > scroller.clientHeight) scroller.scrollTop += bottom - scroller.clientHeight;
+  useLayoutEffect(
+    () => list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" }),
+    [list, key],
+  );
 }
 
 type QuickSurfaceProps = React.ComponentProps<typeof QuickModelMenu>;
@@ -463,8 +443,8 @@ function Columns({
     const tabbed = !typed && !query && flipTab.current !== tab;
     flipQuery.current = query;
     flipTab.current = tab;
-    // Each keystroke shows its matches from the top, the first heading too.
-    if (typed) list.scrollTop = 0;
+    // Each keystroke shows its matches from the top, the first heading too (ModelRowWindow scrolls there).
+    // Only the drawn rows glide or fade in: a keystroke that moves hundreds of rows animates a view's worth.
     const top = list.getBoundingClientRect().top - list.scrollTop;
     const slots = new Map<string, number>();
     const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -477,12 +457,17 @@ function Columns({
     const moved: [HTMLElement, number][] = [];
     const entering: HTMLElement[] = [];
     const before = flipSlots.current;
+    // A row drawn past the view's edges (ModelRowWindow's overscan) is not one the keystroke brought in.
+    const shownTop = list.scrollTop;
+    const offView = (slot: number, height: number) =>
+      list.clientHeight > 0 && (slot + height <= shownTop || slot >= shownTop + list.clientHeight);
     rows.forEach((row, at) => {
       const key = row.dataset.flip ?? "";
       const { slot, height } = places[at]!;
       slots.set(key, slot);
       if (reduced || tabbed || before.size === 0) return;
       const was = before.get(key);
+      if (was === undefined && offView(slot, height)) return;
       const dy = was === undefined ? Number.POSITIVE_INFINITY : was - slot;
       if (Math.abs(dy) < 0.5) return;
       if (Math.abs(dy) <= height * 2) moved.push([row, dy]);
@@ -507,6 +492,15 @@ function Columns({
     }
     flipSlots.current = slots;
   });
+  // A commit of the models window alone (a scroll, rows measured) draws or moves rows: the next keystroke
+  // glides them from where they draw now, read as the glide above reads them.
+  const recordFlipSlots = useCallback((list: HTMLElement) => {
+    const top = list.getBoundingClientRect().top - list.scrollTop;
+    const slots = new Map<string, number>();
+    for (const row of list.querySelectorAll<HTMLElement>("[data-flip]"))
+      slots.set(row.dataset.flip ?? "", row.getBoundingClientRect().top - top);
+    flipSlots.current = slots;
+  }, []);
   // The list as state too: the popup draws it after `open` turns true, so an effect keyed on `open` ran
   // before it existed and never watched its width (the star sat on the check in a narrowed menu, Lucas
   // 2026-11-11).
@@ -893,7 +887,6 @@ function Columns({
     ...(fastShown ? [{ kind: "fast" as const }] : []),
   ];
 
-  useRowInView(modelsList, `${tab}:${query}:${hl}`);
   useRowInView(railList, tab);
 
   const close = () => finish(false, true);
@@ -937,16 +930,16 @@ function Columns({
       if (name) name.toggleAttribute("data-tooltip-force", cover === "name");
     }
   }, []);
-  const rowsKey = rows.map((model) => `${model.family}\u0000${model.id}`).join("\u0001");
+  // The drawn rows are marked as they draw (ModelRowWindow onShown) and as their checks move; here, as the
+  // column's width changes.
+  const marksKey = `${rows.map((model) => `${model.family}\u0000${model.id}`).join("\u0001")}\u0002${pending ? keyOf(pending.model) : ""}\u0002${current ?? ""}`;
   useLayoutEffect(() => {
     const list = modelsListElement;
-    if (!open || !list) return;
-    markStarRooms(list);
-    if (typeof ResizeObserver === "undefined") return;
+    if (!open || !list || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => markStarRooms(list));
     observer.observe(list);
     return () => observer.disconnect();
-  }, [open, modelsListElement, rowsKey, pending, current, markStarRooms]);
+  }, [open, modelsListElement, markStarRooms]);
   // Edge and corner drags share one frame update and pin the sides nearest the chip (ui/popupResizeDrag.ts, as in every composer dropdown).
   const startResize = (event: React.PointerEvent<HTMLDivElement>, axes: PopupResizeAxes) => {
     const popup = popupRef.current;
@@ -1230,13 +1223,17 @@ function Columns({
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
-  const face: Face | undefined = signedOut
-    ? undefined
-    : onChatTab && activeAccount
-      ? faceOf(activeAccount, t("picker.harnessLogin"))
-      : signIn
-        ? faceOf(undefined, signIn)
-        : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
+  // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
+  const planAccount = owner?.accountName;
+  const face: Face | undefined = planAccount
+    ? faceOf(undefined, planAccount)
+    : signedOut
+      ? undefined
+      : onChatTab && activeAccount
+        ? faceOf(activeAccount, t("picker.harnessLogin"))
+        : signIn
+          ? faceOf(undefined, signIn)
+          : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
@@ -1244,11 +1241,13 @@ function Columns({
   // A row's detail: the account's kind. The harness's own login adds nothing.
   const kindLabel = (kind: string | undefined) =>
     kind === "direct-api-key" ? t("turn.signIn.keyLabel") : isModelRouterKind(kind) ? t("picker.provider") : undefined;
-  const faceName = signedOut
-    ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
-    : onChatTab && activeAccount
-      ? activeAccount.name
-      : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+  const faceName = planAccount
+    ? planAccount
+    : signedOut
+      ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
+      : onChatTab && activeAccount
+        ? activeAccount.name
+        : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
   // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
   const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
   const faceDetail = signedOut
@@ -1539,9 +1538,15 @@ function Columns({
         data-flip={`${model.family}\u0000${model.id}`}
         id={`acpmux-cols-model-${index}`}
         kind="option"
+        // Only the rows near the view are drawn (ModelRowWindow): each names its place in the whole list.
+        aria-setsize={rows.length}
+        aria-posinset={index + 1}
         aria-selected={running}
         aria-disabled={model.disabled ? true : undefined}
         className="acpmux-cols-row"
+        // A row with a note beside its name (the plan's included models): the name keeps one line and the note
+        // takes what is left, cut with an ellipsis (quickModelColumns.css).
+        data-tagged={model.tag ? "" : undefined}
         data-hl={index === hl ? "" : undefined}
         // The provider the row lands, for assistive tech: the tooltip names the model alone (Lucas 2026-11-11).
         aria-description={model.hint ?? model.provider}
@@ -1566,8 +1571,12 @@ function Columns({
             {model.name}
           </span>
         )}
-        {model.tag && <span className="acpmux-cols-tag">{model.tag}</span>}
-        {used && isRunning(model) && <UsedMark look={used} />}
+        {model.tag && (
+          // tooltip-allow: a short or cut note in full.
+          <span className="acpmux-cols-tag" title={model.tagTitle ?? model.tag} data-tooltip-instant="">
+            {model.tag}
+          </span>
+        )}
         {stars && (
           <button
             type="button"
@@ -1586,31 +1595,41 @@ function Columns({
             <StarIcon filled={starred} />
           </button>
         )}
-        <span className="acpmux-cols-check">{running && <CheckIcon />}</span>
+        {/* The running model's mark, while another is held, takes the check's slot: the same box and place as
+            the check it replaces, so picking another model moves nothing. */}
+        <span className="acpmux-cols-check">
+          {running ? <CheckIcon /> : used && isRunning(model) ? <UsedMark look={used} /> : null}
+        </span>
       </DrivenRow>
     );
   };
 
-  let before = 0;
-  const models = groups
-    ? groups.map((group) => {
-        const start = before;
-        before += group.rows.length;
-        return (
-          <Fragment key={group.id}>
-            <div className="acpmux-cols-group" data-flip={`group\u0000${group.id}`}>
-              <AgentMark agent={list.find((family) => family.id === group.rows[0]?.family)?.mark} size={12} />
-              {group.name}
-              {group.note && <span className="acpmux-cols-group-note">{group.note}</span>}
-            </div>
-            {group.rows.map((model, offset) => modelRow(model, start + offset))}
-          </Fragment>
-        );
+  // The column's items: a search's family headings, each before its matches; else one plain list, no
+  // caption for the tab or its Legacy models, which follow its models (standup 2026-11-12: "we don't need
+  // labels"; the rail's selected tab names the harness). Only those near the view draw (ModelRowWindow).
+  type Entry = { group: NonNullable<typeof groups>[number] } | { model: QuickModel; index: number };
+  const entries: Entry[] = groups
+    ? groups.flatMap((group, at) => {
+        const start = groups.slice(0, at).reduce((count, each) => count + each.rows.length, 0);
+        return [{ group }, ...group.rows.map((model, offset) => ({ model, index: start + offset }))];
       })
-    : // One plain list: no caption for the tab or its Legacy models, which follow its models (standup 2026-11-12: "we don't need labels"). The rail's selected tab names the harness.
-      rows.map((model, index) => (
-        <Fragment key={`${model.family}\u0000${model.id}`}>{modelRow(model, index)}</Fragment>
-      ));
+    : rows.map((model, index) => ({ model, index }));
+  const items = entries.map((entry) =>
+    "group" in entry ? { key: `group\u0000${entry.group.id}`, group: true } : { key: keyOf(entry.model) },
+  );
+  const focusItem = hl < 0 ? -1 : entries.findIndex((entry) => "index" in entry && entry.index === hl);
+  const renderEntry = (at: number) => {
+    const entry = entries[at]!;
+    if (!("group" in entry)) return modelRow(entry.model, entry.index);
+    const { group } = entry;
+    return (
+      <div key={`group\u0000${group.id}`} className="acpmux-cols-group" data-flip={`group\u0000${group.id}`}>
+        <AgentMark agent={list.find((family) => family.id === group.rows[0]?.family)?.mark} size={12} />
+        {group.name}
+        {group.note && <span className="acpmux-cols-group-note">{group.note}</span>}
+      </div>
+    );
+  };
 
   let tuneIndex = -1;
   const tuneRow = (
@@ -2024,7 +2043,17 @@ function Columns({
                     <span className="acpmux-cols-name">{t("harnesses.install")}</span>
                   </DrivenRow>
                 )}
-                {models}
+                <ModelRowWindow
+                  list={modelsListElement}
+                  items={items}
+                  focus={focusItem}
+                  followKey={`${tab}:${query}:${hl}`}
+                  resetKey={query}
+                  marksKey={marksKey}
+                  renderItem={renderEntry}
+                  onShown={markStarRooms}
+                  onOwnCommit={recordFlipSlots}
+                />
                 {query && rows.length === 0 && (
                   <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                     <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
@@ -2088,10 +2117,13 @@ function Columns({
                         () => pickOffer(offer),
                         <>
                           <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
-                          {used && offer.id === current && focus.family === families.current && (
-                            <UsedMark look={used} />
-                          )}
-                          <span className="acpmux-cols-check">{offer === runningOffer && <CheckIcon />}</span>
+                          <span className="acpmux-cols-check">
+                            {offer === runningOffer ? (
+                              <CheckIcon />
+                            ) : used && offer.id === current && focus.family === families.current ? (
+                              <UsedMark look={used} />
+                            ) : null}
+                          </span>
                         </>,
                         "radio",
                         `${offer.provider} · ${offer.id}`,
