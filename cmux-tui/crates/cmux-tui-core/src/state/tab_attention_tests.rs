@@ -5,7 +5,9 @@
 
 use serde_json::json;
 
-use super::tests::{error_code, mutate, read, send, snapshot, tab_id, terminal_tabs};
+use super::tests::{
+    changes_after, error_code, mutate, read, revision, send, snapshot, tab_id, terminal_tabs,
+};
 use crate::mux::*;
 use crate::state::prelude::*;
 use crate::surface::SurfaceOptions;
@@ -274,4 +276,57 @@ fn the_raw_tree_carries_a_tab_attention_mark_until_it_clears() {
         (0, 0),
         "an icon or unread mark sent a tree event: {deltas:?}"
     );
+}
+
+/// The fields of `tab.update` that no tree lists (zoom, icon, the unread mark, a browser tab's
+/// back and forward lists) reach a client through the tab's own record on `session.events`
+/// (an upsert of the tab, the stream the app mirrors tab records from), and send no tree event:
+/// no `tree-changed` and no tree delta. They never rode on the tree, so the `tree-changed` each
+/// commit sent told no client anything, and made every delta client read the whole tree again.
+#[test]
+fn tab_update_fields_that_no_tree_lists_reach_session_events_and_send_no_tree_event() {
+    let mux = Mux::new_for_test("state-tab-update-own-event", SurfaceOptions::default());
+    let terminal = tab_id(&mux, terminal_tabs(&mux, 1)[0]);
+    let browser = tab_id(&mux, browser_tab(&mux));
+    let cases: Vec<(&str, &String, serde_json::Value, fn(&serde_json::Value) -> bool)> = vec![
+        ("zoom", &terminal, json!({"zoom": 1.5}), |extra| extra["zoom"] == 1.5),
+        ("icon", &terminal, json!({"icon": "🔥"}), |extra| extra["icon"] == "🔥"),
+        ("marked_unread", &terminal, json!({"marked_unread": true}), |extra| {
+            extra["marked_unread"] == true
+        }),
+        (
+            "back and forward",
+            &browser,
+            json!({"back": ["https://example.com"], "forward": []}),
+            |extra| extra["back"] == json!(["https://example.com"]),
+        ),
+    ];
+    for (name, tab, fields, shown) in cases {
+        let before = revision(&mux);
+        let events = mux.subscribe();
+        let mut params = fields;
+        params["tab"] = json!(tab);
+        let value = mutate(&mux, "tab.update", params, &format!("own-event-{name}"));
+        assert!(shown(&value["extra"]), "tab.update {name} answered {value}");
+        let published = changes_after(&mux, before)
+            .into_iter()
+            .find(|change| change["resource"] == "tab" && change["id"] == json!(tab));
+        let published = published.unwrap_or_else(|| panic!("tab.update {name} published no tab"));
+        assert!(
+            shown(&published["value"]["extra"]),
+            "tab.update {name}: session.events holds {published}"
+        );
+        let tree_events = events
+            .try_iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    crate::MuxEvent::TreeChanged
+                        | crate::MuxEvent::TreeDelta(_)
+                        | crate::MuxEvent::TreeSelectionChanged(_)
+                )
+            })
+            .count();
+        assert_eq!(tree_events, 0, "tab.update {name} sent a tree event");
+    }
 }
