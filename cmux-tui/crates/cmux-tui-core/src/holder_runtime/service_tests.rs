@@ -187,8 +187,8 @@ fn a_dead_or_zombie_shell_is_gone_and_a_running_one_is_not() {
 /// update its parent is launchd and the daemon that started it is gone.
 /// Its `--owner` mark must not name that daemon's pid, or `ps` shows a live
 /// holder that keeps every terminal of the session as an orphan of a dead
-/// process (an agent read one so on 2026-12-06 and ended it, and with it
-/// every terminal). The mark names the app and tag, which a restart keeps:
+/// process, and ending it ends every terminal it keeps. The mark names the
+/// app and tag, which a restart keeps:
 /// the same for each daemon of the app, so a holder started by one daemon
 /// carries the mark the next daemon would give it.
 #[test]

@@ -9,9 +9,10 @@ use std::sync::atomic::Ordering;
 
 use super::HolderService;
 
-/// The `--owner` mark on a holder's command line (`ps`, `tag_teardown.py`).
+/// The `--owner <bundle>:<tag>` mark on a holder's command line: no daemon
+/// pid, since the holder outlives each daemon (`holder_owner_args`).
 pub(super) fn owner_args() -> [String; 2] {
-    crate::terminal_host_runtime::host_owner_args()
+    crate::terminal_host_runtime::holder_owner_args()
 }
 
 impl HolderService {
