@@ -751,7 +751,9 @@ final class ComposeTextView {
     var wrapsAtShownWidth: Bool {
         let shown = shownWidth
         let container = view.textContainer.map { $0.size.width + 2 * view.textContainerInset.width } ?? shown
-        return abs(view.frame.width - shown) < 0.01 && abs(container - shown) < 0.01
+        // The container wraps the lines; AppKit rounds the view's own frame to a zoomed window's pixels (under half a
+        // point at zoom 0.85), which moves no glyph and would otherwise place the field again at every key.
+        return abs(container - shown) < 0.01 && abs(view.frame.width - shown) < 1
     }
 
     /// The clip at FRAME (host coordinates): the document is at least the clip's height, as wide

@@ -43,7 +43,9 @@ import Testing
             let tv = compose.textView
             let shown = min(tv.clip.bounds.width, tv.scrollView.contentSize.width)
             let container = (field.textContainer?.size.width ?? 0) + 2 * field.textContainerInset.width
-            guard abs(field.frame.width - shown) > 0.01 || abs(container - shown) > 0.01 else { return nil }
+            // The container wraps the lines; AppKit rounds the text view's own frame to the zoomed window's pixels
+            // (under half a point at zoom 0.85), which moves no glyph.
+            guard abs(container - shown) > 0.01 || abs(field.frame.width - shown) > 1 else { return nil }
             return "view \(field.frame.width) container \(container) shown \(shown)"
         }
 
@@ -64,7 +66,7 @@ import Testing
             }
             if abs(clip.width - compose.textWidth) > 0.5 { out.append("clip \(clip.width) but the field's text width is \(compose.textWidth)") }
             // The field is as tall as the lines it shows (a line short and the last one hides under the field).
-            let height = min(ComposeView.height(lines: l.count, chips: false), ComposeView.maxHeight)
+            let height = min(ComposeView.height(lines: max(l.count, 1), chips: false), ComposeView.maxHeight)
             if abs(compose.fieldHeight - height) > 0.5 { out.append("\(l.count) lines but the field is \(compose.fieldHeight) pt (\(height) for them)") }
             // The caret's line shows.
             let visible = tv.scrollView.contentView.bounds
