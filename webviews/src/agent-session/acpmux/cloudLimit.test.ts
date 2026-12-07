@@ -165,13 +165,33 @@ test("the card says everything the refusal's limit names: the window, whose it i
   expect(words.scope).toBe("Shared by your team.");
   expect(words.credits).toBe("1,200 credits left.");
   expect(cloudLimitActions(limit, { retry: true, runHere: true })).toEqual([
-    "switch-retained",
     "upgrade",
     "buy-credits",
+    "switch-retained",
     "own-login",
     "retry",
     "run-here",
   ]);
+  // The headline says which stretch of time is used in plain words: a window of hours is "for now".
+  expect(words.headline).toBe("You've used up your included model usage for now.");
+  expect(cloudLimitWords({ ...limit, windowHours: 168 }, undefined, "en").headline).toBe(
+    "You've used up your included model usage for this week.",
+  );
+  expect(cloudLimitWords({ kind: "inference_zdr" }, undefined, "en").headline).toBe(
+    "You've used up your included model usage for this month.",
+  );
+  expect(words.hint).toBe("Upgrade for more, or use your own Claude or Codex account to keep going.");
+  expect(cloudLimitWords({ kind: "inference_zdr" }, undefined, "en").hint).toBe(
+    "Use your own Claude or Codex account to keep going.",
+  );
+  expect(cloudLimitWords({ kind: "machine_minutes" }, undefined, "en").hint).toBeUndefined();
+  // No credits left and none for sale: nothing to act on, so not said.
+  expect(
+    cloudLimitWords({ kind: "inference_zdr", credits: { balance: 0, canBuy: false } }, undefined, "en").credits,
+  ).toBeUndefined();
+  expect(
+    cloudLimitWords({ kind: "inference_zdr", credits: { balance: 0, canBuy: true } }, undefined, "en").credits,
+  ).toBe("0 credits left.");
   // The week is said as the week; the month (no window) and the person's own quota say nothing more.
   expect(cloudLimitWords({ ...limit, windowHours: 168 }, undefined, "en").window).toBe("Weekly limit.");
   const plain = cloudLimitWords({ kind: "inference_zdr", scope: "person" }, undefined, "en");

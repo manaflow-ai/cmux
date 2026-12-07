@@ -183,11 +183,12 @@ export function cloudLimitActions(
   const actions: CloudLimitAction[] = [];
   // The free tier's quota is used and the plan's own (zero data retention) is open: going on there costs nothing new.
   if (limit.switchTo === "zdr") actions.push("switch-zdr");
-  // Shared-data mode is free and larger: it leads, beside the paid ways on.
-  if (limit.switchTo === "retained") actions.push("switch-retained");
+  // The larger plan leads (Austin, 2026-12-06: "why is there not upgrade button", of a card whose filled button was
+  // the data-tier switch), then credits, then shared-data mode, which is free and larger.
   if (limit.upgradeTo) actions.push("upgrade");
   if (limit.teamPlan) actions.push("team-plan");
   if (limit.credits?.canBuy) actions.push("buy-credits");
+  if (limit.switchTo === "retained") actions.push("switch-retained");
   // A cap or budget is raised where billing is managed (a team admin's page).
   if (limit.kind === "spend_cap") actions.push("manage-billing");
   // A model quota never stops a chat that brings its own login.
@@ -198,12 +199,22 @@ export function cloudLimitActions(
   return actions;
 }
 
+/// A model quota says which stretch of time is used, in plain words: "for now" (a window of hours), "this week",
+/// or "this month" (no window). Never the window's length as jargon, and never the server's own sentence (Austin,
+/// 2026-12-06: "why does it say last 5 hours ... just say that you used up your included model usage for the month").
+const inferenceHeadline = (limit: CloudLimit): StringKey =>
+  !limit.windowHours
+    ? "cloudLimit.inferenceMonth"
+    : limit.windowHours >= 168
+      ? "cloudLimit.inferenceWeek"
+      : "cloudLimit.inferenceNow";
+
 const HEADLINE: Record<CloudLimitKind, StringKey> = {
   machines: "cloudLimit.machines",
   saved_machines: "cloudLimit.saved",
   machine_minutes: "cloudLimit.machineMinutes",
   spend_cap: "cloudStart.spendCap",
-  inference_zdr: "cloudLimit.inference",
+  inference_zdr: "cloudLimit.inferenceMonth",
   inference_retained: "cloudLimit.inferenceRetained",
 };
 
@@ -221,7 +232,15 @@ export function cloudLimitWords(
   limit: CloudLimit,
   t: Translate = translate,
   language?: string,
-): { headline: string; used?: string; resets?: string; window?: string; scope?: string; credits?: string } {
+): {
+  headline: string;
+  used?: string;
+  resets?: string;
+  window?: string;
+  scope?: string;
+  credits?: string;
+  hint?: string;
+} {
   const unit = limit.unit ?? UNIT_OF_KIND[limit.kind];
   const fraction = cloudLimitFraction(limit);
   const model = limit.kind === "inference_zdr" || limit.kind === "inference_retained";
@@ -257,20 +276,23 @@ export function cloudLimitWords(
       : limit.scope === "team_wallet"
         ? t("cloudLimit.scopeWallet")
         : undefined;
-  // The credits left, as the server counts them (the billing page's own number).
+  // The credits left, as the server counts them (the billing page's own number). None left with none for sale is
+  // nothing the person can act on: not said.
   const credits =
-    limit.credits?.balance !== undefined
+    limit.credits?.balance !== undefined && (limit.credits.balance > 0 || limit.credits.canBuy)
       ? t("cloudLimit.creditsLeft", {
           credits: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.credits.balance),
         })
       : undefined;
   return {
-    headline: t(HEADLINE[limit.kind]),
+    headline: t(limit.kind === "inference_zdr" ? inferenceHeadline(limit) : HEADLINE[limit.kind]),
     ...(used ? { used } : {}),
     ...(resets ? { resets } : {}),
     ...(window ? { window } : {}),
     ...(scope ? { scope } : {}),
     ...(credits ? { credits } : {}),
+    // A model quota never stops a chat on the person's own account: said, so the button below is understood.
+    ...(model ? { hint: t(limit.upgradeTo ? "cloudLimit.modelHintUpgrade" : "cloudLimit.modelHint") } : {}),
   };
 }
 

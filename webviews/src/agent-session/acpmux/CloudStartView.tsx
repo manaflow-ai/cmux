@@ -1051,7 +1051,10 @@ export function CloudStartView({
               {t(SURFACE_WHAT[start.surface.what])}
             </strong>
           )}
-          <output className="acpmux-cloud-start__status">{start.message ?? t("sandbox.failed")}</output>
+          {/* A plan limit's card says what was hit itself (CloudLimitActions), in the person's language. */}
+          {!start.limit && (
+            <output className="acpmux-cloud-start__status">{start.message ?? t("sandbox.failed")}</output>
+          )}
           {start.surface && (
             <p className="acpmux-cloud-start__failure-next" data-next={start.surface.next}>
               {t(SURFACE_NEXT[start.surface.next])}

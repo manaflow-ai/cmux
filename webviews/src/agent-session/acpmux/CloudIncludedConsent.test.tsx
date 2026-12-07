@@ -302,14 +302,15 @@ test("Buy credits opens the checkout the backend names; with none it says so ins
   expect(second.actions()[0]).not.toBe("retry");
 });
 
-test("credits that cannot be bought here: no Buy button, and the card says so", async () => {
+test("credits that cannot be bought here: no Buy button, and no line about purchases or an empty balance", async () => {
   const store = new CloudInferenceStore();
   const limit = { ...zdrUsed, credits: { kind: "inference", balance: 0, can_buy: false } };
   const { actions, doc } = await draw(refused("cloud_inference_limit", { limit }), store, {
     onRetry: () => undefined,
   });
   expect(actions()).not.toContain("buy-credits");
-  expect(doc.querySelector("[data-limit-no-purchase]")?.textContent).toBe("Purchases are not available here.");
+  expect(doc.querySelector("[data-limit-no-purchase]")).toBeNull();
+  expect(doc.body.textContent).not.toContain("credits left");
 });
 
 test("the team plan as the way on: Move to cmux NEXT Team, or Add a seat for a team already on it; both open billing", async () => {
