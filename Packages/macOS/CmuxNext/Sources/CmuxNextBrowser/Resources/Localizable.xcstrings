@@ -36783,6 +36783,12 @@
         "ja": {
           "variations": {
             "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "%lld 件の注釈"
+                }
+              },
               "other": {
                 "stringUnit": {
                   "state": "needs_review",
@@ -36795,6 +36801,12 @@
         "km": {
           "variations": {
             "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "ចំណារពន្យល់ %lld"
+                }
+              },
               "other": {
                 "stringUnit": {
                   "state": "needs_review",
@@ -36807,6 +36819,12 @@
         "ko": {
           "variations": {
             "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "주석 %lld개"
+                }
+              },
               "other": {
                 "stringUnit": {
                   "state": "needs_review",
@@ -36921,6 +36939,12 @@
         "th": {
           "variations": {
             "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "คำอธิบายประกอบ %lld รายการ"
+                }
+              },
               "other": {
                 "stringUnit": {
                   "state": "needs_review",
@@ -36981,6 +37005,12 @@
         "vi": {
           "variations": {
             "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "%lld chú thích"
+                }
+              },
               "other": {
                 "stringUnit": {
                   "state": "needs_review",
@@ -36993,6 +37023,12 @@
         "zh-Hans": {
           "variations": {
             "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "%lld 条批注"
+                }
+              },
               "other": {
                 "stringUnit": {
                   "state": "needs_review",
@@ -37005,6 +37041,12 @@
         "zh-Hant": {
           "variations": {
             "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "needs_review",
+                  "value": "%lld 則註解"
+                }
+              },
               "other": {
                 "stringUnit": {
                   "state": "needs_review",

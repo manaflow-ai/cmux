@@ -62,11 +62,7 @@
   cursor: default;
   transition:
     color var(--cmux-motion-micro) var(--cmux-ease-out),
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    scale var(--cmux-motion-micro) var(--cmux-ease-out);
-}
-.cv-send-dock button:active {
-  scale: 0.96;
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-send-dock__grip {
   width: calc(20 * var(--ui-px, 1px));
@@ -76,7 +72,6 @@
   touch-action: none;
 }
 .cv-send-dock button.cv-send-dock__grip:active {
-  scale: none;
   cursor: grabbing;
 }
 .cv-send-dock__count {
@@ -161,8 +156,5 @@
   .cv-send-dock button,
   .cv-send-dock__group {
     transition: none;
-  }
-  .cv-send-dock button:active {
-    scale: none;
   }
 }

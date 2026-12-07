@@ -1,14 +1,12 @@
-@testable import CmuxNextApp
-import CmuxNextDaemon
 import CmuxNextPages
+import CmuxNextSettings
 import Foundation
 import Testing
 
-/// A viewer's send as text for a terminal or Chief (``ViewerSendPageProvider/plainText(_:)``,
-/// ``PaneSendTargets/terminalLine(_:)``): a terminal gets one line with no control characters, since a
+/// A viewer's send as text for a terminal or Chief (``PaneSendText``): a terminal gets one line with no control characters, since a
 /// new line pasted into a program that did not ask for bracketed paste runs what is before it; each
 /// annotation names its own file.
-@MainActor @Suite struct PaneSendTextTests {
+@Suite struct PaneSendTextTests {
     private func annotation(_ text: String, comment: String = "", path: String, start: Int? = nil, end: Int? = nil) -> JSONValue {
         var place: [String: JSONValue] = ["kind": "diff", "path": .string(path)]
         if let start { place["startLine"] = .number(Double(start)) }
@@ -19,7 +17,7 @@ import Testing
     }
 
     @Test func eachAnnotationNamesItsOwnFile() {
-        let text = ViewerSendPageProvider.plainText([
+        let text = PaneSendText.annotations([
             annotation("let a = 1", comment: "rename", path: "/repo/a.swift", start: 3, end: 4),
             annotation("b()", path: "/repo/b.swift", start: 9),
         ])
@@ -29,10 +27,10 @@ import Testing
     }
 
     @Test func aTerminalGetsOneLineWithNoControlCharacters() {
-        let text = ViewerSendPageProvider.plainText([
+        let text = PaneSendText.annotations([
             annotation("x\n; rm -rf ~", comment: "fix\u{1B}[201~ this", path: "/repo/evil\nname.md", start: 1),
         ])
-        let line = PaneSendTargets.terminalLine(text)
+        let line = PaneSendText.terminalLine(text)
         #expect(!line.contains("\n"))
         #expect(!line.contains("\r"))
         #expect(!line.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
@@ -41,7 +39,7 @@ import Testing
     }
 
     @Test func aTerminalLineIsCapped() {
-        let line = PaneSendTargets.terminalLine(String(repeating: "word ", count: 10_000))
-        #expect(line.count <= PaneSendTargets.maximumTerminalLine)
+        let line = PaneSendText.terminalLine(String(repeating: "word ", count: 10_000))
+        #expect(line.count <= PaneSendText.maximumTerminalLine)
     }
 }

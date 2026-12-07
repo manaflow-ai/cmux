@@ -5,6 +5,7 @@ import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextHome
+import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
@@ -97,12 +98,12 @@ extension BrowserDesignModeController {
     /// The picks as text for a terminal or Chief: the page, then per pick its number, comment,
     /// selector and files. Control characters are dropped, so page text cannot end a terminal's paste.
     static func plainText(_ cards: [BrowserDesignModeCard], url: URL?, files: [String: [URL]]) -> String {
-        var lines = ["Annotations on " + PaneSendTargets.oneLine(url?.absoluteString ?? "this page") + ":"]
+        var lines = ["Annotations on " + PaneSendText.oneLine(url?.absoluteString ?? "this page") + ":"]
         for card in cards {
             let comment = card.comment.isEmpty ? (card.quote.isEmpty ? card.name : card.quote) : card.comment
-            lines.append("\(card.number). " + PaneSendTargets.oneLine(comment))
-            if !card.selector.isEmpty { lines.append("   " + PaneSendTargets.oneLine(card.selector)) }
-            for file in files[card.id] ?? [] { lines.append("   " + PaneSendTargets.oneLine(file.path)) }
+            lines.append("\(card.number). " + PaneSendText.oneLine(comment))
+            if !card.selector.isEmpty { lines.append("   " + PaneSendText.oneLine(card.selector)) }
+            for file in files[card.id] ?? [] { lines.append("   " + PaneSendText.oneLine(file.path)) }
         }
         return lines.joined(separator: "\n")
     }

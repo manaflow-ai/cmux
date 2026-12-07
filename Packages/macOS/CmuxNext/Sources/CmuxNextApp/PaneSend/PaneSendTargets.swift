@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextPages
 import Foundation
 
 /// Where a Send can go (Lucas, 2026-12-06: "by default we'll use our heuristic but we should allow the
@@ -85,13 +86,13 @@ struct PaneSendTargets {
     }
 
     /// Text to a terminal or to Chief's own conversation (sent). A terminal gets it as one line
-    /// (``terminalLine(_:)``), pasted with Return not pressed, so the person sends it. False for a chat,
+    /// (``PaneSendText/terminalLine(_:)``), pasted with Return not pressed, so the person sends it. False for a chat,
     /// a terminal that refused the paste, or no Chief conversation to take it.
     func deliverText(_ text: String, to target: PaneSendTarget) async -> Bool {
         switch target.kind {
         case .terminal:
             guard let surface = target.surface, let daemon = target.daemon else { return false }
-            let line = Self.terminalLine(text)
+            let line = PaneSendText.terminalLine(text)
             return await daemon.failure("send") { try await $0.send(surface, text: line, paste: true) } == nil
         case .chief:
             guard let chief = services.home.defaultChiefConversation, !chief.isEmpty else { return false }
@@ -100,26 +101,6 @@ struct PaneSendTargets {
         case .chat:
             return false
         }
-    }
-
-    /// `text` on one line with no control characters (page text cannot end a terminal's paste), cut at 2000.
-    static func oneLine(_ text: String) -> String {
-        String(noControls(text).prefix(2000))
-    }
-
-    /// The longest line a terminal gets.
-    static let maximumTerminalLine = 16 * 1024
-
-    /// `text`'s lines as one line, joined by " · ", with no control characters: a new line pasted into a
-    /// program that did not ask for bracketed paste runs what is before it, and the app cannot read that
-    /// mode (cmux-window-rules `tabs_draft.rs`), so a terminal never gets one.
-    static func terminalLine(_ text: String) -> String {
-        let parts = text.split(whereSeparator: \.isNewline).map { noControls(String($0)).trimmingCharacters(in: .whitespaces) }
-        return String(parts.filter { !$0.isEmpty }.joined(separator: " · ").prefix(maximumTerminalLine))
-    }
-
-    private static func noControls(_ text: String) -> String {
-        text.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : String($0) }.joined()
     }
 
     /// The target pane `pane`'s shown tab `tab` makes: a live agent chat or a live terminal; nil for any other tab.

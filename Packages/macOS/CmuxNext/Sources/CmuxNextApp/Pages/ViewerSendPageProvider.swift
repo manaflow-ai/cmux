@@ -56,7 +56,7 @@ final class ViewerSendPageProvider: PageProvider {
             case .terminal, .chief:
                 let ids = annotations.compactMap { ViewerAnnotationRelay.checkedId(of: ["op": "put", "annotation": $0], scope: shown) }
                 guard ids.count == annotations.count else { throw PageError.invalidParams("an annotation is not this file's") }
-                ok = await PaneSendTargets(services: services).deliverText(Self.plainText(annotations), to: target)
+                ok = await PaneSendTargets(services: services).deliverText(PaneSendText.annotations(annotations), to: target)
                 if ok { relay.drop(ids, scope: shown) }
             }
             guard ok else { throw PageError(code: namespace + ".send_failed", message: "The pane did not take it") }
@@ -80,29 +80,5 @@ final class ViewerSendPageProvider: PageProvider {
         let list = PaneSendTargets(services: services).list(in: window(), excluding: key, routed: routed)
         offered = (Dictionary(list.targets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }), list.fallback)
         return list
-    }
-
-    /// The annotations as text for a terminal or Chief: per annotation its number, comment, quote and
-    /// place (its own file's path and lines: a diff's annotations span files). Every field is one line
-    /// with no control characters; a terminal gets the whole as one line (``PaneSendTargets/terminalLine(_:)``).
-    static func plainText(_ annotations: [JSONValue]) -> String {
-        var lines = ["Annotations:"]
-        for (index, annotation) in annotations.enumerated() {
-            let quote = PaneSendTargets.oneLine(annotation["text"]?.stringValue ?? "")
-            let comment = PaneSendTargets.oneLine(annotation["annotation"]?.stringValue ?? "")
-            let number = annotation["number"]?.intValue ?? index + 1
-            lines.append("\(number). " + (comment.isEmpty ? "\u{201C}\(quote)\u{201D}" : comment))
-            if !comment.isEmpty, !quote.isEmpty { lines.append("   \u{201C}\(quote)\u{201D}") }
-            let place = annotation["where"]
-            let path = PaneSendTargets.oneLine(place?["path"]?.stringValue ?? "")
-            guard !path.isEmpty else { continue }
-            if let start = place?["startLine"]?.intValue {
-                let end = place?["endLine"]?.intValue ?? start
-                lines.append("   " + path + ":" + (end > start ? "\(start)-\(end)" : "\(start)"))
-            } else {
-                lines.append("   " + path)
-            }
-        }
-        return lines.joined(separator: "\n")
     }
 }
