@@ -23,7 +23,8 @@
 # launchd job of this account's logged-in console session (gui/UID, no root needed), and this command follows its
 # log. The job goes on when the ssh connection drops: --attach follows it again, --stop ends it.
 #
-# A built app stays at ~/large-session/builds/<full sha>/cmux DEV lsbench.app (a link into the cache; the six apps
+# Every build gets a tag of its own, ls-<who>-<sha8> (<who> from --who), so no two builds on a Mac ever share a
+# DerivedData folder; pass --who. A built app stays at ~/large-session/builds/<full sha>/ (a link into the cache; the six apps
 # used last are kept), so another task on the Mac that needs the bench app of the same commit takes it from there
 # instead of building it; --build-only builds (or finds) the two commits' apps, prints the paths and measures nothing.
 #
@@ -49,9 +50,11 @@ set -euo pipefail
 ROOT="${LARGE_SESSION_ROOT:-$HOME/large-session}"
 REPO_URL="${LARGE_SESSION_REPO:-https://github.com/manaflow-ai/cmux.git}"
 LABEL="ai.manaflow.large-session.run"
-# The app's tag is this runner's own: its DerivedData (cmux-<tag>) and its state are shared with no other build on the
-# Mac (a hand-run split-spring build of another task held cmux-split-spring's build database, mini-cmux15 2026-12-07).
-TAG="${LARGE_SESSION_TAG:-lsbench}"
+# The app's tag is made per task and commit, `ls-<who>-<sha8>` (build_tag): a tag names the build's DerivedData folder
+# (cmux-<tag>) and the app's state, and two builds that share one corrupt each other (a hand-run split-spring build
+# and this runner's both used `split-spring` on mini-cmux15, 2026-12-07). The DerivedData of a build is removed once
+# its app is in the cache (LARGE_SESSION_KEEP_DERIVED=1 keeps it), so a commit costs its app and nothing else.
+TAG_WHO="run"
 UID_NOW="$(id -u)"
 DOMAIN="gui/$UID_NOW"
 SUITE="scripts/cmux-next/large-session-bench.py"
@@ -233,14 +236,26 @@ link_build() {
   ln -sfn "$ROOT/cache/apps/$2" "$ROOT/builds/$1"
 }
 
+# build_tag SHA: the tag a build of the commit by this task gets.
+build_tag() { printf 'ls-%s-%s\n' "$TAG_WHO" "${1:0:8}"; }
+
+# cached_app KEY: the app kept under the key, whatever tag its builder gave it ("" when none).
+cached_app() {
+  local found
+  found="$(find "$ROOT/cache/apps/$1" -maxdepth 1 -name 'cmux DEV *.app' -type d 2>/dev/null | head -n 1)"
+  [[ -n "$found" && -f "$ROOT/cache/apps/$1/ok" ]] && printf '%s\n' "$found"
+  return 0
+}
+
 # build SHA: builds (or finds) the bench app of the commit (reload.sh --config bench: Release optimization, the debug.*
 # verbs kept), keeps it in $ROOT/cache/apps/<key>; prints its path as the last line.
 build() {
-  local sha="$1" tree key app built free log="$RUN/build-$1.log" sub
+  local sha="$1" tree key app built free log="$RUN/build-$1.log" sub tag
   tree="$(worktree "$sha")"
   key="$(app_key "$tree")"
-  app="$ROOT/cache/apps/$key/cmux DEV $TAG.app"
-  if [[ -f "$ROOT/cache/apps/$key/ok" && -d "$app" ]]; then
+  tag="$(build_tag "$sha")"
+  app="$(cached_app "$key")"
+  if [[ -n "$app" ]]; then
     touch "$ROOT/cache/apps/$key/ok"
     link_build "$sha" "$key"
     say "build ${sha:0:12}: cached (key $key)" >&2
@@ -249,7 +264,7 @@ build() {
   fi
   free="$(df -Pk "$ROOT" | awk 'NR==2 { print int($4 / 1048576) }')"
   (( free >= MIN_FREE_GIB )) || { say "build ${sha:0:12}: only $free GiB free under $ROOT (needs $MIN_FREE_GIB): remove old folders of $ROOT/wt and $ROOT/cache/apps" >&2; return 1; }
-  say "build ${sha:0:12}: building the bench app (log $log)" >&2
+  say "build ${sha:0:12}: building the bench app as tag $tag (log $log)" >&2
   # This Mac's architecture only (--native-arch: the Release configuration would compile an x86_64 slice too, about
   # twice the build): a Release-optimized build also asks for a universal acpmux, which is published for merged
   # commits alone, so the build of an unmerged commit stopped there (mini-cmux15, 2026-12-07).
@@ -262,7 +277,7 @@ build() {
            GHOSTTYKIT_ARCHIVE_CACHE_DIR="$ROOT/cache/ghosttykit-archives" ./scripts/download-prebuilt-ghosttykit.sh
          fi
          CMUX_DEV_BACKEND_MODE=local CMUX_NEXT_ACPMUX_ARCHS="${CMUX_NEXT_ACPMUX_ARCHS:-$(uname -m)}" \
-           ./scripts/reload.sh --tag "$TAG" --config bench --native-arch ) > "$log" 2>&1; then
+           ./scripts/reload.sh --tag "$tag" --config bench --native-arch ) > "$log" 2>&1; then
     say "build ${sha:0:12}: FAILED; the errors of $log:" >&2
     { grep -E "error:|BUILD FAILED|reload FAILED" "$log" | head -n 30; tail -n 6 "$log"; } | cut -c1-400 >&2
     return 1
@@ -271,9 +286,14 @@ build() {
   [[ -n "$built" && -d "$built" ]] || { say "build ${sha:0:12}: reload.sh printed no app path (see $log)" >&2; return 1; }
   rm -rf "${ROOT:?}/cache/apps/$key.tmp" "${ROOT:?}/cache/apps/$key"
   mkdir -p "$ROOT/cache/apps/$key.tmp"
-  ditto "$built" "$ROOT/cache/apps/$key.tmp/cmux DEV $TAG.app"
+  ditto "$built" "$ROOT/cache/apps/$key.tmp/$(basename "$built")"
   mv "$ROOT/cache/apps/$key.tmp" "$ROOT/cache/apps/$key"
   touch "$ROOT/cache/apps/$key/ok"
+  app="$(cached_app "$key")"
+  # This build's own DerivedData (its tag is no other build's), now that the app is kept.
+  if [[ "${LARGE_SESSION_KEEP_DERIVED:-0}" != 1 && "$built" == "$HOME/Library/Developer/Xcode/DerivedData/cmux-$tag/"* ]]; then
+    rm -rf "$HOME/Library/Developer/Xcode/DerivedData/cmux-$tag"
+  fi
   # The six apps used last stay; older ones go (a few GiB each).
   # shellcheck disable=SC2012 # the folder names are hashes
   ls -1t "$ROOT/cache/apps"/*/ok 2>/dev/null | tail -n +7 | while read -r old; do rm -rf "$(dirname "$old")"; done
@@ -293,6 +313,7 @@ job() {
       --runs) runs="$2"; shift 2 ;;
       --harness) harness_ref="$2"; shift 2 ;;
       --build-only) build_only=1; shift ;;
+      --tag-who) TAG_WHO="$2"; shift 2 ;;
       --arms|--lanes|--only-lanes) bench_args+=("$1" "$2"); shift 2 ;;
       --) shift; bench_args+=("$@"); break ;;
       *) bench_args+=("$1"); shift ;;
@@ -353,7 +374,7 @@ job() {
   fi
 
   if (( build_only )); then
-    say "built: $ROOT/builds/$head/cmux DEV $TAG.app$([[ "$base" != "$head" ]] && printf ' and %s/builds/%s/cmux DEV %s.app' "$ROOT" "$base" "$TAG")"
+    say "built: $head_app$([[ "$base" != "$head" ]] && printf ' and %s' "$base_app")"
     exit 0
   fi
   take_measure_lock
@@ -376,7 +397,7 @@ job() {
       sampler_pid=$!
       app_running="$app"
       ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/cmux-next/split-spring-terminal.py \
-          --tag "$TAG" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
+          --tag "$(basename "$app" .app | sed 's/^cmux DEV //')" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
           ${bench_args[@]+"${bench_args[@]}"} ) > "$out/bench.log" 2>&1 &
       bench_pid=$!
       # The suite's own lines, as they come, in the run's log.
@@ -414,7 +435,7 @@ if [[ "${1:-}" == "--job" ]]; then
   job "$@"
 fi
 case "${1:-}" in
-  ""|-h|--help) sed -n '2,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|-h|--help) sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   --status) status; exit $? ;;
   --attach)
     job_running || die "nothing is running here" 1
@@ -427,10 +448,10 @@ case "${1:-}" in
 esac
 (( $# >= 2 )) || die "usage: $(basename "$0") BASE HEAD [--runs N] [--arms A,B] [--lanes L] [--only-lanes L] [--harness REF] [--who NAME] [--wait] [--detach] [-- BENCH ARGUMENTS]" 2
 
-who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 small_host_ok=0 passed=() arms="small,large" large_size=1500
+tag_who="" who="${SSH_CLIENT:-local}" wait_for_lock=0 detach=0 small_host_ok=0 passed=() arms="small,large" large_size=1500
 while (( $# )); do
   case "$1" in
-    --who) who="$2 (${SSH_CLIENT:-local})"; shift 2 ;;
+    --who) who="$2 (${SSH_CLIENT:-local})"; tag_who="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9' | cut -c1-8)"; shift 2 ;;
     --wait) wait_for_lock=1; shift ;;
     --detach) detach=1; shift ;;
     --allow-small-host) small_host_ok=1; shift ;;
@@ -495,7 +516,7 @@ cp "$0" "$run/runner.sh"
   printf '<plist version="1.0"><dict>\n<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>\n' "$LABEL"
   # A login zsh, for the account's PATH (cargo, the toolchain store, Homebrew), then this script as the job.
   printf '<string>/bin/zsh</string><string>-lc</string><string>exec /bin/bash "$0" --job "$@"</string>\n'
-  for arg in "$run/runner.sh" "$run" "${passed[@]}"; do
+  for arg in "$run/runner.sh" "$run" "${passed[@]:0:2}" --tag-who "${tag_who:-run}" "${passed[@]:2}"; do
     printf '<string>%s</string>\n' "$(printf '%s' "$arg" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"
   done
   printf '</array>\n<key>ProcessType</key><string>Interactive</string>\n<key>RunAtLoad</key><true/>\n'
