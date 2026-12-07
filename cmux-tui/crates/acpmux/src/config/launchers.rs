@@ -321,8 +321,17 @@ const HOME_INSTALL_DIRS: &[&str] = &[
 
 /// Package-manager directories outside home: Homebrew on Apple silicon and Intel, and Linuxbrew.
 /// A launchd or systemd daemon's PATH lists none of them.
+///
+/// Linuxbrew only on Linux: on macOS `/home` is the automounter's `auto_home` map, so every look at
+/// a missing `/home/linuxbrew/...` makes automountd exec `/usr/libexec/od_user_homes`, which asks
+/// opendirectoryd for a user record (about 9 ms of its CPU per miss, never cached). One probe per
+/// harness binary per `care tick` was about 86 a second on fleet Mac cmux23 and held opendirectoryd
+/// at 65-70% CPU for a week (2026-12-07).
+#[cfg(not(target_os = "macos"))]
 const SYSTEM_INSTALL_DIRS: &[&str] =
     &["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+#[cfg(target_os = "macos")]
+const SYSTEM_INSTALL_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 
 /// A harness CLI in one of the known install directories (`HOME_INSTALL_DIRS` under home, then
 /// `SYSTEM_INSTALL_DIRS`), for every harness binary, so a CLI the login PATH did not list is found
@@ -355,6 +364,14 @@ fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str)
 mod tests {
     use super::which_in;
     use std::os::unix::fs::PermissionsExt as _;
+
+    /// On macOS a look under `/home` runs the automounter and opendirectoryd (`auto_home`), so the
+    /// install-dir probe stays out of it (cmux23 2026-12-07: opendirectoryd at 70% for a week).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_install_dirs_stay_out_of_the_home_automount() {
+        assert!(super::SYSTEM_INSTALL_DIRS.iter().all(|d| !d.starts_with("/home/")));
+    }
 
     /// A `claude` the shell could not run (no execute bit) earlier on PATH does not hide the one it
     /// would run.
