@@ -779,12 +779,12 @@ mod tests {
     #[test]
     fn group_owners_are_the_chiefs() {
         assert!(group_owned(
-            "the coordinators (cosmic-gray/interim-coord-2) (reason: x; one assigns an owner)"
+            "the coordinators (host-a/interim-coord-2) (reason: x; one assigns an owner)"
         ));
-        assert!(group_owned("claude-sr2-coord (coordinator fallback)"));
+        assert!(group_owned("ops-coord (coordinator fallback)"));
         assert!(group_owned("UNOWNED"));
         assert!(group_owned(""));
-        assert!(!group_owned("cmux34/lane-ci-fix"));
+        assert!(!group_owned("host-b/lane-ci-fix"));
     }
 
     #[test]
