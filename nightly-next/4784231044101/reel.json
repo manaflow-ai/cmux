@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "build": "4784231044101",
+  "notes": "notes/4784231044101.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76634,
+      "title": "git-cache: small fetches never wait on the mirror; cold clones single-flight",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76599,
+      "title": "CI: the resolver never deepens every ref; a guard bans a bare depth-limited fetch",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76631,
+      "title": "nightly golden: move refs/golden/compile with force after the compare",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76621,
+      "title": "ci: the four build kinds without a warm/cold receipt name their state in a step",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76622,
+      "title": "chat-move readback: a refused Claude model route is retried once, then reported as infra",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76617,
+      "title": "tests: path_route is frozen-label, so the overflow switch test expects cmux-linux for it",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76492,
+      "title": "debug.action_stages: one layout action timed stage by stage, key to pixels (bench builds)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76595,
+      "title": "sidebar: a row change crosses to Rust with its own rows, through the layout handle (step B, Swift)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76618,
+      "title": "Launch: the first live tree of the same daemon applies as a diff against the launch snapshot",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72737,
+      "title": "web: split model pool validation by credential type",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74934,
+      "title": "prod logs count: keep a carrier delete's requested_by, so a 7-day count splits the CLI's stuck-start delete",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76487,
+      "title": "Route empty static checks out before reserving a runner",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76610,
+      "title": "fix release-rails-reds: regenerate cmux-app-host generated files again (base moved)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76580,
+      "title": "Benchmark workspace open while background chats stream",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76535,
+      "title": "fix(cloud-ts): wire PlatformEdge after boot.json, preserve Mac proxy precedence, and guard legacy VMs",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76554,
+      "title": "security(next): harden Cloud browser egress (IPv6 bytes, WebRTC UDP, pre-connect DNS, listener teardown, restore isolation)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76588,
+      "title": "Avoid duplicate nightly retries during publication",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74882,
+      "title": "cmux-tui: PTYs run out: ended terminals keep no PTY, adopted shells keep their prompt, warn before the cap",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74009,
+      "title": "acpmux: a stalled runtime names the tasks stuck inside a poll, and its page-ins",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76605,
+      "title": "Themes: drop Terminal Theme; terminals follow the workspace or app theme",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75384,
+      "title": "Chief pane: PR clips show their first frame and play, by the agent pane's video rule",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76598,
+      "title": "fix(next): ⇧⌘P cmux Documentation opens cmux.com/docs at once, no Topic page",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75557,
+      "title": "prod-promote: drop the 6 h spacing between production promotes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76513,
+      "title": "Run the iPhone source scanners on standard Linux",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76464,
+      "title": "acpmux harnesses: one walk of the chats per reply, not one per harness (91.6 → 19.9 ms)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76464/hv-46153fca38de-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 75059,
+      "title": "Chief voice: route first, text-sized replies, status by theme, names not numbers",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75045,
+      "title": "Chief default: no \"Chief's workspaces\" group; every subagent gets a normal sidebar workspace",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75758,
+      "title": "ci(windows): gate Windows browser GA on App-Bound Encryption + TPM DBSC parity and harden DPAPI zeroization (CMUX-2540)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75758/hv-412bb4b9040e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76583,
+      "title": "cmux-tui: selection changes and tab.update send keyed deltas, not tree-changed",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76512,
+      "title": "ci: run the remote daemon Go tests on NEXT pull requests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76490,
+      "title": "Share detached workspace creation in tmux compatibility commands",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75804,
+      "title": "Model search: model+effort+mode queries (neon xhigh, opus ultracode), catalog-delivered search words",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75791,
+      "title": "acpmux: read models only from the cmux catalog servers, never models.dev",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76576,
+      "title": "cloud v2: speed up projected folder walks/startup and trigger draft prewarm earlier",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76576/hv-7109c2dbecf3-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
