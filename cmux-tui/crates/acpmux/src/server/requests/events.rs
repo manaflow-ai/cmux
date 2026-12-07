@@ -122,8 +122,9 @@ pub(super) fn handle(
     // `promptIndex` as nothing and answers the bounded page the pane also asks for. Kept while the
     // log is unchanged, as the other pages are: no prompt reads as live state.
     if prompt_index {
+        let include_replies = params.get("includeReplies").and_then(Value::as_bool).unwrap_or(true);
         let page = hub
-            .prompt_index(&s.id, before, limit, max_bytes)
+            .prompt_index_with_options(&s.id, before, limit, max_bytes, include_replies)
             .map_err(|e| RpcError::internal(e.to_string()))?;
         let through = newest_seq(&page.events);
         let keep = kept.filter(|(_, stamp)| {

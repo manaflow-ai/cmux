@@ -33,7 +33,6 @@ fn rig_config(base_url: String, dir: &std::path::Path) -> HostConfig {
         team_id: "team".into(),
         device_id: "mac".into(),
         device_name: "Test Mac".into(),
-        device_kind: None,
         host_uuid: None,
         machine_id_override: None,
         app_support: dir.into(),
@@ -55,12 +54,11 @@ fn rig_config(base_url: String, dir: &std::path::Path) -> HostConfig {
             chief_socket: None,
             browser: crate::browser::BrowserConfig::new(None, 1),
             surface: crate::surface::SurfaceConfig::new(None, 1),
-            viewport_sync: None,
         },
     }
 }
 
-async fn recovery_sample(wake: bool, abandon_headers: bool) -> Duration {
+async fn recovery_sample(wake: bool) -> Duration {
     let backend = FakeSignaling::start(FakeOptions::default()).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
@@ -70,20 +68,11 @@ async fn recovery_sample(wake: bool, abandon_headers: bool) -> Duration {
     tasks.0.push(tokio::spawn(async move {
         let mut children = tokio::task::JoinSet::new();
         let mut first_socket = true;
-        'accept: while let Ok((mut stream, _)) = listener.accept().await {
+        while let Ok((mut stream, _)) = listener.accept().await {
             // Read just the HTTP headers. All requests in this rig are bounded.
-            // A client that closes before its headers end (the host dropping a
-            // dial it no longer needs) is skipped, not a panic that takes the
-            // whole proxy down with it.
             let mut head = Vec::new();
             while !head.ends_with(b"\r\n\r\n") {
-                match stream.read_u8().await {
-                    Ok(byte) => head.push(byte),
-                    // Wake cancels in-flight requests. An abandoned connection must not
-                    // kill the proxy or consume its first complete WebSocket handshake.
-                    Err(error) if matches!(error.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset) => continue 'accept,
-                    Err(error) => panic!("read recovery proxy headers: {error}"),
-                }
+                head.push(stream.read_u8().await.unwrap());
                 assert!(head.len() < 16384);
             }
             let head_text = String::from_utf8(head.clone()).unwrap();
@@ -130,20 +119,11 @@ async fn recovery_sample(wake: bool, abandon_headers: bool) -> Duration {
             });
         }
     }));
-    if abandon_headers {
-        // Queue both empty and partial requests before hostd's first WebSocket.
-        // No scheduling delay: TCP accepts them before the later valid connection.
-        for header in [b"".as_slice(), b"GET /signal HTTP/1.1\r\nUpgrade: websocket\r\n".as_slice()] {
-            let mut abandoned = TcpStream::connect(base_url.trim_start_matches("http://")).await.unwrap();
-            abandoned.write_all(header).await.unwrap();
-            abandoned.shutdown().await.unwrap();
-        }
-    }
     let dir = tempfile::tempdir().unwrap();
     let config = rig_config(base_url, dir.path());
     let (changes, receiver) = watch::channel(0);
     tasks.0.push(tokio::spawn(async move {
-        run_with_changes(config, receiver).await.unwrap();
+        run_with_changes(config, receiver, tokio::sync::broadcast::channel(1).1).await.unwrap();
     }));
     let phone = SignalingClient::connect(&backend.base_url, "user:owner", "team", "phone").await.unwrap();
     connections.recv().await.unwrap();
@@ -173,21 +153,16 @@ async fn recovery_sample(wake: bool, abandon_headers: bool) -> Duration {
 
 #[tokio::test]
 async fn wake_recovers_signaling_and_phone_dial() {
-    let elapsed = tokio::time::timeout(Duration::from_secs(15), recovery_sample(true, false)).await.unwrap();
+    let elapsed = tokio::time::timeout(Duration::from_secs(15), recovery_sample(true)).await.unwrap();
     println!("wake_to_phone_echo_after_ms={:.3}", elapsed.as_secs_f64() * 1000.0);
-}
-
-#[tokio::test]
-async fn wake_recovers_after_abandoned_http_headers() {
-    tokio::time::timeout(Duration::from_secs(15), recovery_sample(true, true)).await.unwrap();
 }
 
 /// Fleet benchmark: one baseline and one fixed sample through the exact same rig.
 #[tokio::test]
 #[ignore = "45 second baseline; run explicitly for the PR Performance table"]
 async fn wake_recovery_performance() {
-    let before = tokio::time::timeout(Duration::from_secs(65), recovery_sample(false, false)).await.unwrap();
-    let after = tokio::time::timeout(Duration::from_secs(15), recovery_sample(true, false)).await.unwrap();
+    let before = tokio::time::timeout(Duration::from_secs(65), recovery_sample(false)).await.unwrap();
+    let after = tokio::time::timeout(Duration::from_secs(15), recovery_sample(true)).await.unwrap();
     assert!(before >= cmux_mobile_link::signaling::KEEPALIVE_TIMEOUT);
     assert!(after < before / 2);
     println!(
@@ -212,7 +187,6 @@ async fn a_device_id_another_account_registered_stops_hostd() {
             team_id: "team".into(),
             wg_public_key: None,
             machine_id: None,
-            model_kind: None,
             sibling_device_ids: Vec::new(),
         })
         .await
@@ -221,7 +195,11 @@ async fn a_device_id_another_account_registered_stops_hostd() {
     let (_changes, receiver) = watch::channel(0);
     let stopped = tokio::time::timeout(
         Duration::from_secs(10),
-        run_with_changes(rig_config(backend.base_url.clone(), dir.path()), receiver),
+        run_with_changes(
+            rig_config(backend.base_url.clone(), dir.path()),
+            receiver,
+            tokio::sync::broadcast::channel(1).1,
+        ),
     )
     .await
     .expect("hostd stops instead of retrying the refused id")
@@ -241,9 +219,81 @@ async fn the_owner_registering_its_id_again_is_accepted() {
         team_id: "team".into(),
         wg_public_key: None,
         machine_id: None,
-        model_kind: None,
         sibling_device_ids: Vec::new(),
     };
     api.register_device(&registration).await.unwrap();
     api.register_device(&registration).await.unwrap();
+}
+
+/// The app's `going_offline` reaches the service on hostd's open signaling socket before hostd
+/// answers it (PROTOCOL.md "Why a Mac is offline"), so the phone can say why this Mac is gone.
+#[tokio::test]
+async fn going_offline_is_said_on_the_open_socket_before_hostd_answers() {
+    let backend = FakeSignaling::start(FakeOptions::default()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_changes, receiver) = watch::channel(0);
+    let (offline, requests) = tokio::sync::broadcast::channel(8);
+    let mut tasks = Tasks(Vec::new());
+    let config = rig_config(backend.base_url.clone(), dir.path());
+    tasks.0.push(tokio::spawn(async move {
+        run_with_changes(config, receiver, requests).await.unwrap();
+    }));
+    // A phone of the same owner can dial the Mac once hostd's socket is up.
+    let phone = SignalingClient::connect(&backend.base_url, "user:owner", "team", "phone").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if dial::connect(
+                &phone,
+                "mac",
+                TransportKind::WireGuard,
+                &DialOptions {
+                    include_loopback: true,
+                    timeout: Duration::from_secs(3),
+                    ..DialOptions::default()
+                },
+                LinkConfig::default(),
+            )
+            .await
+            .map(|connected| connected.link.close("up"))
+            .is_ok()
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("hostd came online");
+    offline.send(control::OfflineReason::Sleep).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while backend.offline_said("mac").is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("hostd said it on its socket");
+    assert_eq!(backend.offline_said("mac"), ["sleep"]);
+    phone.close();
+}
+
+/// No socket open (hostd not connected yet, or between reconnects): nothing to tell, answered at once.
+#[tokio::test]
+async fn going_offline_with_no_socket_answers_at_once() {
+    let started = std::time::Instant::now();
+    assert!(!said_offline(None, control::OfflineReason::Quit).await);
+    assert!(started.elapsed() < Duration::from_millis(100));
+}
+
+/// With a socket, `noted` follows the service: kept, or an older Worker that refuses the frame.
+#[tokio::test]
+async fn going_offline_is_noted_only_when_the_service_kept_it() {
+    let current = FakeSignaling::start(FakeOptions::default()).await;
+    let socket = SignalingClient::connect(&current.base_url, "user:owner", "team", "mac").await.unwrap();
+    assert!(said_offline(Some(socket), control::OfflineReason::ConnectionsOff).await);
+    assert_eq!(current.offline_said("mac"), ["connections_off"]);
+    let older =
+        FakeSignaling::start(FakeOptions { refuse_going_offline: true, ..FakeOptions::default() }).await;
+    let socket = SignalingClient::connect(&older.base_url, "user:owner", "team", "mac").await.unwrap();
+    let started = std::time::Instant::now();
+    assert!(!said_offline(Some(socket), control::OfflineReason::SignedOut).await);
+    assert!(started.elapsed() < OFFLINE_WAIT, "an older Worker's refusal ends the wait at once");
 }

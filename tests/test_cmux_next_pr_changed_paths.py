@@ -300,8 +300,7 @@ class HistoryFetchTests(unittest.TestCase):
     def test_a_history_store_gives_the_history_with_no_remote_fetch(self):
         # A cloud runner VM's image: the repository's commits and trees, without the PR's merge ref.
         store = Path(self.tmp.name) / "store.git"
-        subprocess.run(["git", "clone", "-q", "--bare", "--filter=blob:none", f"file://{self.remote}", str(store)],
-                       check=True, capture_output=True)
+        git_fixture_env.clone_repo(f"file://{self.remote}", store, "--bare", "--filter=blob:none")
         git(self.clone, "remote", "set-url", "origin", f"file://{self.tmp.name}/missing")
         result = self.fetch(CMUX_PR_HISTORY_DEPTHS="8", CMUX_PR_HISTORY_STORE=str(store))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
