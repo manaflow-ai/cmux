@@ -28,6 +28,8 @@ final class HomeProjection: @preconcurrency ChatIntents {
     var approvalCards: [String: HomeApprovalDisplay] = [:]
     /// Each failed-turn card's Details and Copy state, by message (HomeProjection+TurnFailure).
     var turnFailureCards: [ID: HomeTurnFailureRowProvider.Local] = [:]
+    /// The dev build cards' live state from the tag opener (HomeProjection+ActionCards).
+    let devBuilds = HomeDevBuildClient()
     /// Copy error's destination: the general pasteboard; tests record it.
     var copyText: @MainActor (String) -> Void = { text in
         NSPasteboard.general.clearContents()
@@ -206,6 +208,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
     func start() {
         controller.approvalDecision = { [weak self] ref, allow in _ = self?.decideApproval(ref, allow: allow) }
         controller.turnFailureAction = { [weak self] ref, action in self?.turnFailureAction(ref, action) }
+        startActionCards()
         refresh()
         noteObservedInputs()
         observe()
@@ -223,6 +226,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         controller.intents = nil
         controller.approvalDecision = nil
         controller.turnFailureAction = nil
+        stopActionCards()
     }
 
     // MARK: HomeStore -> projection
@@ -231,6 +235,7 @@ final class HomeProjection: @preconcurrency ChatIntents {
         defer {
             refreshApprovalStates()
             refreshTurnFailureStates()
+            refreshActionCards()
         }
         refreshPasses += 1
         if sendWhenConfirmed, homeStore.isConfirmed(conversation) {

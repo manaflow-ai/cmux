@@ -434,6 +434,11 @@ final class ChatController: NSObject, NSTextViewDelegate {
     var approvalDecision: ((PartRef, Bool) -> Void)?
     /// A failed-turn card's button (HomeTurnFailureRowProvider): Retry, Copy error or Details.
     var turnFailureAction: ((PartRef, HomeTurnFailureRowProvider.Action) -> Void)?
+    /// An action card's click (HomeActionCardRowProvider): the projection opens or downloads its build.
+    var actionCardAction: ((PartRef) -> Void)?
+    /// A dev build link clicked in text (`HomeActionCards.devBuildTag`): opened through the tag opener,
+    /// never as a browser tab. The tag and the link.
+    var onDevBuildLink: ((String, URL) -> Void)?
     /// cmux: a click on an app link (`URL.isCmuxAppLink`): the host runs it; nil opens nothing.
     var onAppLink: ((URL) -> Void)?
     /// Each app.links line this transcript logs for a link press (tests; nil in the app).
@@ -1046,6 +1051,7 @@ final class ChatController: NSObject, NSTextViewDelegate {
         if demo.longTextBandHit(p) { return "a long message's band" }
         if approvalClicked(at: p) { return "an approval" }
         if turnFailureClicked(at: p) { return "a turn failure" }
+        if actionCardClicked(at: p) { return "an action card" }
         // cmux: the red "!" of my Not Delivered message opens Try Again and Delete (Messages' pair).
         if failedMarkClicked(at: p) { return "a Not Delivered mark" }
         guard let hit = demo.hit(p) else {
