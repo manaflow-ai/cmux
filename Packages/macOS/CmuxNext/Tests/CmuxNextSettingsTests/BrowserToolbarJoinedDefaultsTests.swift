@@ -49,4 +49,49 @@ import Testing
         #expect(pinned.contains("devTools"), "the person's own pin was lost: \(pinned)")
         #expect(try await stored(settings) == ["media", "zoom", "downloads", "devTools", "profile"])
     }
+
+    /// The pass runs once per button: a person who unpins the profile button afterwards keeps it unpinned.
+    @Test func anUnpinAfterThePassStays() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = try await controller(#"{ "browser": { "toolbarButtons": ["devTools"] } }"#)
+        let marker = try marker()
+        #expect(try await settings.addJoinedBrowserToolbarDefaults(marker: marker) == ["profile"])
+        #expect(try await stored(settings) == ["devTools", "profile"])
+
+        try await settings.setSetting(at: BrowserToolbarButtonsSetting.configPath, to: .array([.string("devTools")]), by: .user)
+        #expect(try await settings.addJoinedBrowserToolbarDefaults(marker: marker).isEmpty, "a second launch pinned it again")
+        #expect(try await stored(settings) == ["devTools"])
+    }
+
+    /// A stored copy of the first default becomes today's default once the profile joins it: the key goes, so the
+    /// list follows the default again. No stored list or a managed one is left alone.
+    @Test func aCopyOfTheFirstDefaultFollowsTheDefaultAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let settings = try await controller(#"{ "browser": { "toolbarButtons": ["media", "zoom", "downloads"] } }"#)
+        #expect(try await settings.addJoinedBrowserToolbarDefaults(marker: try marker()) == ["profile"])
+        #expect(try await stored(settings) == nil)
+        #expect(BrowserToolbarButtonsSetting.current(settings).pinned == BrowserToolbarButtonsSetting.fallback)
+    }
+
+    @Test func noStoredListOrAManagedOneIsLeftAlone() async throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let plain = try await controller(#"{ "browser": {} }"#)
+        #expect(try await plain.addJoinedBrowserToolbarDefaults(marker: try marker()).isEmpty)
+        #expect(try await stored(plain) == nil)
+        #expect(BrowserToolbarButtonsSetting.current(plain).pinned.contains("profile"))
+
+        let managed = try await controller(#"{ "browser": { "toolbarButtons": ["devTools"] } }"#,
+                                           managed: ManagedPreferences(forced: ["browser.toolbarButtons": .array([.string("media")])]))
+        #expect(try await managed.addJoinedBrowserToolbarDefaults(marker: try marker()).isEmpty)
+        #expect(try await stored(managed) == ["devTools"])
+    }
+
+    /// The class of bug: every button in today's default that was not in the first one is listed as joined, so a
+    /// person's older list gains it. A button added to the default without a `joinedDefaults` entry fails here.
+    @Test func everyButtonThatJoinedTheDefaultIsListed() {
+        let joined = Set(BrowserToolbarButtonsSetting.fallback).subtracting(BrowserToolbarButtonsSetting.firstDefaults)
+        let missing = joined.subtracting(BrowserToolbarButtonsSetting.joinedDefaults)
+        #expect(missing.isEmpty, "add \(missing.sorted()) to BrowserToolbarButtonsSetting.joinedDefaults")
+        #expect(BrowserToolbarButtonsSetting.joinedDefaults.allSatisfy(BrowserToolbarButtonsSetting.values.contains))
+    }
 }
