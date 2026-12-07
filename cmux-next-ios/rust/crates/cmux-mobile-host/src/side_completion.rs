@@ -136,9 +136,13 @@ impl SideCompletion {
             state.pending.take().unwrap()
         };
         pending.answered = true;
-        // A creation the daemon refused: its reason in hostd's log.
+        // A creation the daemon refused: its reason in hostd's log. A creation's reply is small, so
+        // only it is parsed whole; a list's tree never is.
         if let Some(record) =
-            pending.cmd.as_deref().and_then(|cmd| crate::creation_log::daemon_refusal(cmd, &reply))
+            pending.cmd.as_deref().filter(|cmd| crate::creation_log::is_creation(cmd)).and_then(|cmd| {
+                let reply = serde_json::from_slice::<Value>(&line).ok()?;
+                crate::creation_log::daemon_refusal(cmd, &reply)
+            })
         {
             crate::creation_log::log(&record);
         }
