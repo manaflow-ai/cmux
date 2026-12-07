@@ -728,7 +728,7 @@ export function firstPageCut(page: readonly { msg?: unknown }[]): boolean {
   return false;
 }
 /// Max wait for idle before backfill.
-const BACKFILL_IDLE_MS = 80;
+const BACKFILL_IDLE_MS = 80; // motion-allow: a requestIdleCallback timeout for paging, not motion
 const OLDER_PAGE_BYTES = 2 * 1024 * 1024;
 /// Non-scrolling older ask (`loadOlder` `rising` false) reads a full 1 MiB page so background
 /// backfill brings complete older turns in one round trip.
@@ -15025,7 +15025,38 @@ export class AcpmuxDirectClient {
     const keptWindow = this.chatRows.drawKept(sessionId, this.capabilities);
     const tailToDraw = fullRefreshTail ?? (onScreen ? leftTail : undefined);
     let keptThrough = keptWindow ? 0 : this.drawKeptTail(sessionId, tailToDraw);
+    let detachedPrevious = false;
+    let early: EarlyAttach | undefined;
+    const earlyToken = this.copyAttaches;
     if (keptThrough === 0 && !onScreen && !keptWindow) {
+      // Overlap leaving the previous chat and requesting `_acpmux/attach` with the host tail IPC
+      // so a tail-cache miss never stalls the daemon round trip.
+      if (previousSessionId && previousSessionId !== sessionId) {
+        this.detachInBackground(previousSessionId);
+        detachedPrevious = true;
+      }
+      if (
+        previousSessionId !== sessionId &&
+        !this.detaching.has(sessionId) &&
+        !this.chatRows.asks(this.capabilities) &&
+        this.socket?.readyState === WebSocket.OPEN
+      ) {
+        const askedRow = this.sessions.find((session) => session.sessionId === sessionId);
+        if (typeof askedRow?.peer !== "string") {
+          const watch: AttachWatch = { sessionId, seen: new Map() };
+          this.attachWatch = watch;
+          early = {
+            sessionId,
+            generation,
+            watch,
+            switchAsked: false,
+            sent: this.sendAttach(sessionId, generation, true),
+            live: [],
+          };
+          early.sent.attaching.catch(() => undefined);
+          this.earlyAttach = early;
+        }
+      }
       // A chat only another tab read: the host's tail draws it here, one in-process round trip versus
       // a daemon one. A read-ahead already out (hover before press) is waited on briefly.
       const ahead = this.readingAhead.get(sessionId);
@@ -15041,6 +15072,15 @@ export class AcpmuxDirectClient {
       // history (peerCopy.ts).
       if (keptThrough === 0) keptThrough = await this.drawPeerCopy(sessionId, generation);
       if (generation === this.selectionGeneration) this.seedListedSummary();
+      if (
+        early &&
+        (generation !== this.selectionGeneration ||
+          this.selectedSessionId !== sessionId ||
+          earlyToken !== this.copyAttaches)
+      ) {
+        this.dropEarly(early, true);
+        early = undefined;
+      }
     }
     if (keptThrough > 0 || keptWindow) {
       this.drewKeptTail = true;
@@ -15068,13 +15108,19 @@ export class AcpmuxDirectClient {
       // round trip. Only a detach of this same chat (away and back) is awaited, since acpmux runs each
       // request on its own task and a late detach would drop the new subscription. A refused detach
       // never stops the open.
-      if (previousSessionId && previousSessionId !== sessionId) this.detachInBackground(previousSessionId);
+      if (!detachedPrevious && previousSessionId && previousSessionId !== sessionId)
+        this.detachInBackground(previousSessionId);
       const detaching = this.detaching.get(sessionId);
       if (detaching) await detaching;
       else if (previousSessionId === sessionId)
         await this.typed("_acpmux/detach", { sessionId }).catch(() => undefined);
       mine = this.copyAttaches;
-      await this.attach(sessionId, generation, keptThrough);
+      if (early && mine !== earlyToken) {
+        this.dropEarly(early, true);
+        early = undefined;
+      }
+      await this.attach(sessionId, generation, keptThrough, 1, early);
+      early = undefined;
       // A reconnect's attach took over: its outcome decides.
       if (mine !== this.copyAttaches) return sessionId;
       attachedOk = true;
@@ -15092,6 +15138,7 @@ export class AcpmuxDirectClient {
       }
       throw error;
     } finally {
+      if (early && this.earlyAttach === early) this.dropEarly(early, true);
       const kept =
         attachedOk &&
         keepHold !== undefined &&
