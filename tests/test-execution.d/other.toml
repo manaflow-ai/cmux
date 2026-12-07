@@ -1168,6 +1168,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_rivals_restart.py"
 
 [[test]]
+path = "tests/test_rotation_storer_guard.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_run_checks_concurrently.py"
 lane = "linux-guard"
 serial = true
