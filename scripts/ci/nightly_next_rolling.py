@@ -17,8 +17,8 @@ builds alongside a running one instead of waiting behind it"):
   nightly-build-nightly-next-push, since 2026-11-05), so a promotion beside a
   running build starts nothing beside it: GitHub cancels the run already waiting
   on the group. Promoting every window that way cancelled 13 of 17 nightly-next
-  builds on 2026-11-12 00:40-02:56Z (Leo, ask-4f5b99b22b: "I THOUGHT WE FUCKING
-  STOPPED DOING THAT BULLSHIT LONG AGO"). The build's own finish starts a tick
+  builds on 2026-11-12 00:40-02:56Z (Leo, ask-4f5b99b22b: "I thought we
+  stopped doing that nonsense long ago"). The build's own finish starts a tick
   (workflow_run on Nightly macOS build), which promotes the newest tip then, so
   a burst of landings still becomes one build of the newest tip and no build is
   ever cancelled. --window-minutes now only spaces starts when a run list lags.

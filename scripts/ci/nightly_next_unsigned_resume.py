@@ -7,8 +7,8 @@ nightly.yml can resume from that run's saved unsigned app without compiling
 again: a workflow_dispatch on nightly-next with nightly_next_unsigned_run and
 nightly_next_unsigned_attempt (scripts/ci/resume-unsigned-nightly.py, cmux
 #21161). Until now only a person dispatched it, so a failed signing waited for
-the next tick's whole new build. Leo, 2026-10-28: "HOW THE FUCK CAN YOU NOT
-JUST FUCKING INCREMENTALLY FUCKING RETRY".
+the next tick's whole new build. Leo, 2026-10-28: "How can you not
+just incrementally retry".
 
 main's nightly-next-feed-watch.yml runs this every 30 minutes. It dispatches
 one resume when all of these hold, newest failed run first:

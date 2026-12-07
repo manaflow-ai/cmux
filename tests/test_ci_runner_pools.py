@@ -84,10 +84,10 @@ class Declared(unittest.TestCase):
         self.assertEqual(runner_pools.spec_problems(runner_pools.load_pools()), [])
 
     def test_the_linux_pool_is_the_runner_set(self) -> None:
-        # Leo, 2026-10-28: "just pin the set of the shit that isn't hilariously slow".
+        # Leo, 2026-10-28: "just pin the set of the stuff that isn't hilariously slow".
         # Smallest first: Blacksmith caps vCPUs at once, so the live member is the small size (2026-11-01).
         # Leo, 2026-11-21: "i just am like fundamentally opposed to paying for ci when i exist": the owned GCP
-        # pool leads. Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it. [...] We
+        # pool leads. Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop relying on it. [...] We
         # could use Freestyle": a full GCP pool overflows to Freestyle, and Blacksmith only after it.
         self.assertEqual(runner_pools.load_pools()["linux"]["members"],
                          ["cmux-fleet-linux-x64", "cmux-freestyle-linux-x64", "blacksmith-4vcpu-ubuntu-2404",
@@ -133,7 +133,7 @@ class Declared(unittest.TestCase):
         self.assertGreater(seen, 0)
 
     def test_every_blacksmith_linux_size_has_its_own_pool(self) -> None:
-        # Leo, 2026-10-28: "Where the f***ing are the generalized solution to all these problems that these
+        # Leo, 2026-10-28: "Where are the generalized solution to all these problems that these
         # incessant pins?" A job measured at one size reads that size's pool, so a stalled size moves by declaration.
         pools = runner_pools.load_pools()
         for size, name in ((2, "linux_2"), (4, "linux_4"), (8, "linux_8"), (16, "linux_16"), (32, "linux_32")):
@@ -467,7 +467,7 @@ class Evidence(unittest.TestCase):
         self.assertIn(label, dead)
         value, _ = runner_pools.reconcile(fresh, pools, dead_now=dead, served_now=started, now=NOW,
                                           covered=runner_pools.evidence_covers(None, snapshot, pools, now=NOW))
-        # Leo, 2026-11-19: "stop fucking relying on [Blacksmith]. [...] We could use Freestyle": the 8 vCPU pools
+        # Leo, 2026-11-19: "stop relying on [Blacksmith]. [...] We could use Freestyle": the 8 vCPU pools
         # take the Freestyle rung next; the 16 and 32 vCPU pools, whose jobs do not fit a Freestyle VM, Blacksmith.
         for name in ("linux", "linux_2", "linux_8"):
             self.assertEqual(value[name], "cmux-freestyle-linux-x64", name)
@@ -538,7 +538,7 @@ class Evidence(unittest.TestCase):
         # Detector: 2026-11-26 19:40-20:30Z, Freestyle jobs started at p95 13.7 min, 20 still waited at 20:35Z (oldest
         # 28 min), while the Blacksmith cutoff (10 min) kept every Freestyle-led pool on the rung. Every Linux job
         # should start within 2 min (cmuxterm-hq goals/ci-linux-on-pool.md); the GCP pool after it starts one in
-        # seconds. Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it."
+        # seconds. Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop relying on it."
         rung, gcp = "cmux-freestyle-linux-x64", "cmux-fleet-linux-x64"
         pools = runner_pools.load_pools()
         fresh, _ = runner_pools.reconcile({}, pools, dead_now=(), served_now=(), now=NOW)
@@ -1049,7 +1049,7 @@ class NeverHosted(unittest.TestCase):
 
 
 class HostedOverrideRetired(unittest.TestCase):
-    # Leo, 2026-11-19: "Like, why the f*** do you keep having the f***ing GitHub hosted runners? F*** GitHub." The
+    # Leo, 2026-11-19: "Like, why do you keep having the GitHub hosted runners? Forget GitHub." The
     # 2026-11-17 outage override (cmux#45710) stayed set and sent cmux jobs to GitHub-hosted Ubuntu all day; the
     # variable now routes nothing, every pass takes a hosted label back to Blacksmith, and --check fails while it is set.
     ON = {"CI_LINUX_HOSTED_RUNNER": "ubuntu-24.04"}

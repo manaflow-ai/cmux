@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Keep the RUNNER_POOLS repository variable pointed at a live member of each runner pool.
 
-Leo, 2026-10-28: "Bro, I thought we already had logic to automatically route shit. How can we
-still have pins like this? I hate pins. Like, just pin the set of the shit that isn't hilariously
-slow." and "Where the fuck are the generalized solution to all these fucking problems that these
-incessant fucking pins?"
+Leo, 2026-10-28: "Bro, I thought we already had logic to automatically route stuff. How can we
+still have pins like this? I hate pins. Like, just pin the set of the stuff that isn't hilariously
+slow." and "Where are the generalized solution to all these problems that these
+incessant pins?"
 
 One routing source. `.github/runners.json` declares each pool once (`pools`: a class of work and
 its ordered members). The repository variable RUNNER_POOLS holds, for each pool, the member jobs
@@ -245,7 +245,7 @@ def owned_gcp(label: object) -> bool:
 # moves to Freestyle, and a full Freestyle rung moves to Blacksmith (label_evidence()'s full mark). GCP and
 # Freestyle form the pool's owned prefix in either order, each at most once; .github/runners.json puts GCP first
 # because the same jobs took 9.4 min a run on Freestyle against 5.0 on GCP (2026-11-25/26, its linux pool's why). Leo, 2026-11-19: "We still keep
-# Blacksmith sometimes, but stop fucking relying on it. We can't rely on it. [...] I don't know why you guys are
+# Blacksmith sometimes, but stop relying on it. We can't rely on it. [...] I don't know why you guys are
 # fixated on GCP when we literally have the partnership with Freestyle. We could use Freestyle. [...] So we should
 # just be able to size them accordingly."
 OWNED_FREESTYLE_LINUX = frozenset(pr_runner_pool.OWNED_FREESTYLE_LINUX)
@@ -285,8 +285,8 @@ def owned_prefix(listed: Sequence[object]) -> list[str]:
 KEY = re.compile(r"^[a-z][a-z0-9_]*$")
 # The retired outage override. cmux#45710 (2026-11-17) let CI_LINUX_HOSTED_RUNNER put GitHub-hosted Ubuntu first in
 # every x64 Linux pool during a Blacksmith outage. It stayed set: on 2026-11-19 14:00-20:10Z about 2,470 cmux jobs ran on
-# GitHub-hosted runners (the timing feed), median queue about 5.9 h. Leo, 2026-11-19: "Like, why the
-# f*** do you keep having the f***ing GitHub hosted runners? F*** GitHub." No pool leads with a GitHub-hosted label
+# GitHub-hosted runners (the timing feed), median queue about 5.9 h. Leo, 2026-11-19: "Like, why
+# do you keep having the GitHub hosted runners? Forget GitHub." No pool leads with a GitHub-hosted label
 # any more: the variable is ignored when routing, and `--check` (ci-repo-variables.yml, every 15 minutes) fails while
 # it is set, so a stale one is red within the quarter hour. Outage capacity is an owned rung (GCP lane runners,
 # Freestyle, the Mac Linux VMs) declared as a pool member, never GitHub.
@@ -757,7 +757,7 @@ OWNED_IDLE_HEADROOM = 4
 # on cmux-freestyle-linux-x64 at p50 3.9 min and p95 13.7 min, and 20 still waited at 20:35Z, the oldest 28 min, 16 of
 # them in this repository (cmux-next.yml fast tier (cargo) x7). Every Linux job should start within 2 min
 # (cmuxterm-hq goals/ci-linux-on-pool.md), the bound cmuxterm-hq's own Freestyle pool overflows at
-# (cmuxterm-hq#29236). Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it."
+# (cmuxterm-hq#29236). Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop relying on it."
 OWNED_FREESTYLE_STALL_MINUTES = 2
 
 
@@ -1483,7 +1483,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     stale_override = (env.get(HOSTED_OVERRIDE) or "").strip()
     if stale_override:
         print(f"::error title=Runner pools::{HOSTED_OVERRIDE}={stale_override!r} is set, and no pool runs on GitHub-hosted "
-              "runners (Leo, 2026-11-19: \"F*** GitHub.\"); it is ignored. Delete it: gh variable delete "
+              "runners (Leo, 2026-11-19: \"Forget GitHub.\"); it is ignored. Delete it: gh variable delete "
               f"{HOSTED_OVERRIDE} -R manaflow-ai/cmux")
     problems = spec_problems(pools)
     if problems:

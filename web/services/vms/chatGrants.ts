@@ -1,5 +1,5 @@
 // Sharing app-started chats on a team Cloud machine (Leo, 2026-10-31: "we
-// can't simply block always. we need to be able to get shit running asap").
+// can't simply block always. we need to be able to get stuff running asap").
 //
 // cmux-tui on a Cloud machine starts an app chat only for an `owner` caller
 // (attach-endpoint's `vmKind`, vmKindForCaller). A machine's creator is

@@ -41,6 +41,8 @@ CHECKS = (
     ("remote-tmux-waits-tests", "static_analysis", "Remote-tmux time-based wait lint tests", ["bash", "scripts/lint-remote-tmux-no-polling.test.sh"]),
     ("remote-tmux-waits", "static_analysis", "Remote-tmux time-based waits", ["bash", "scripts/lint-remote-tmux-no-polling.sh"]),
     ("feature-flags", "static_analysis", "Feature flag policy", ["python3", "scripts/lint-feature-flags.py"]),
+    ("profanity-tests", "tests", "Profanity check tests", ["python3", "tests/test_check_profanity.py"]),
+    ("profanity", "static_analysis", "No profanity in tracked files", ["python3", "scripts/check-profanity.py"]),
 )
 
 
@@ -78,6 +80,10 @@ CHECK_INPUTS = {
                           "scripts/remote-tmux-polling-baseline.txt"),
     "feature-flags": ("web/*", "Sources/*", "Packages/*", "ios/*", "CLI/*",
                       "scripts/retired-feature-flags.txt"),
+    "profanity-tests": ("scripts/check-profanity.py", "scripts/profanity/*"),
+    # The whole tree is read, but only a change to the check selects it locally: CI's diff step judges every
+    # added line, and CI runs the whole-tree scan here on every pull request.
+    "profanity": ("scripts/profanity/*",),
 }
 
 

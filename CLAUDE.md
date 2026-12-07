@@ -55,6 +55,9 @@ contributor's work there under a `Co-authored-by` trailer unless that person
 has signed the CLA. Keep code that ships in the macOS or iOS app out of those
 directories.
 
+No profanity in code, comments, commit messages, PR titles or user-facing copy, quoted or not:
+reword a teammate's quote in neutral terms. `scripts/check-profanity.py` (CI) enforces it; run it before you push.
+
 Read [STYLE.md](STYLE.md) before drafting or revising issues, PR descriptions,
 RFCs or progress updates. Fill the PR's `## Changelog` section with one
 `Added`/`Changed`/`Fixed`/`Removed` line for user-visible changes, otherwise `none`.

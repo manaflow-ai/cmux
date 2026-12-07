@@ -394,7 +394,7 @@ jobs:
       # Until 20 s before the next scheduled run (at most 9 min; the next run waits on this job's concurrency group),
       # read CI_FLEET_GATES every 30 s and rerun the pools step's pass as soon as it shows an owned lead past its
       # cutoff that RUNNER_POOLS does not mark (runner_pools.fast_watch()). One variable read a tick.
-      # Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop fucking relying on it."
+      # Leo, 2026-11-19: "We still keep Blacksmith sometimes, but stop relying on it."
       - name: Re-judge the Freestyle rung every 30 s until the next pass
         if: always() && github.event_name == 'schedule' && steps.switch.outcome != 'skipped' && steps.pools.outcome == 'success' && steps.app-spend.outputs.low != 'true'
         continue-on-error: true

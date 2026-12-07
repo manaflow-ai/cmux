@@ -136,7 +136,7 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_main_hosted_guard_rejects_hosted_admission(self) -> None:
-        # Leo, 2026-11-19: "Fuck GitHub." No admission route, and no copy of the old one, is GitHub-hosted.
+        # Leo, 2026-11-19: "Forget GitHub." No admission route, and no copy of the old one, is GitHub-hosted.
         old = ("\n  unrelated:\n    runs-on: ubuntu-24.04 # github-hosted-required: light read-only runner"
                " admission\n    steps: []\n")
         for extra, change in (
@@ -171,7 +171,7 @@ class FastChecksFailoverTests(unittest.TestCase):
 
     def test_a_broker_redispatch_may_name_only_a_listed_blacksmith_linux_label(self) -> None:
         # HQ's lane-gh broker dispatches a run again with `runner` when the first waited on a label that started
-        # nothing (Leo, 2026-10-28: "just pin the set of the shit that isn't hilariously slow").
+        # nothing (Leo, 2026-10-28: "just pin the set of the stuff that isn't hilariously slow").
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertRegex(text, r"\n      runner:\n(?:        .*\n)*?        default: ''\n")
         self.assertIn("REQUESTED_RUNNER", text)
