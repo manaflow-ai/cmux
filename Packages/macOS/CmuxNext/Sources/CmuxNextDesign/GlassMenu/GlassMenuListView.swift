@@ -69,9 +69,10 @@ final class GlassMenuListView: NSView {
         layout.trailingGap = MenuMetrics.shortcutGap
         layout.minHeight = rowHeight
         layout.hoverFills = false
-        // The pill is concentric with the panel (``GlassMenuMaterial/menuCornerRadius``) unless a
+        // The pill is concentric with the panel (outer radius minus padding) unless a
         // theme file's menu look sets it (`appearance.menu.highlightRadius`).
-        layout.fillRadius = look.highlightRadius ?? GlassMenuMaterial.cornerRadius
+        let panelRadius = look.cornerRadius ?? GlassMenuMaterial.menuCornerRadius
+        layout.fillRadius = look.highlightRadius ?? Metrics.cornerRadius(nestedIn: panelRadius, inset: inset)
         if let stepper = item as? GlassMenuStepperItem {
             let row = GlassMenuStepperRowView(stepper, leading: iconColumn ? icon(item.image) : nil, layout: layout)
             row.onNewValue = { [weak self, weak row] value in
