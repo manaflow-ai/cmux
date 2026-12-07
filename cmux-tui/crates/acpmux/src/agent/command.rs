@@ -642,6 +642,12 @@ fn build_harness_command(
         let current = command_env_with(&cmd, !remote_environment);
         crate::github_session_env::apply(&mut cmd, &current);
     }
+    // A folder projected from the Mac: git compares only what the manifest carries, so the
+    // session's first `git status` fetches no file (`projected_git_env.rs`).
+    if !remote_environment {
+        let current = command_env_with(&cmd, true);
+        cmd.envs(crate::projected_git_env::entries(&current, cwd));
+    }
     if opencode_ask {
         ask_opencode(&mut cmd, name, !remote_environment);
     }

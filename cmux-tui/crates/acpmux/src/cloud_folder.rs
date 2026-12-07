@@ -80,6 +80,11 @@ fn describe_with(path: &Path, mountinfo: &str, git: Option<PathBuf>) -> Value {
 
 /// The projection mount holding `path` (the deepest mount at or above it), and the Mac folder
 /// its source names. None when that mount is no projection.
+/// Whether `path` is in a projection, by the mount table `mountinfo`.
+pub fn is_projection(path: &Path, mountinfo: &str) -> bool {
+    projection_of(path, mountinfo).is_some()
+}
+
 fn projection_of(path: &Path, mountinfo: &str) -> Option<(PathBuf, Option<String>)> {
     let mut best: Option<(PathBuf, String, String)> = None;
     for line in mountinfo.lines() {
