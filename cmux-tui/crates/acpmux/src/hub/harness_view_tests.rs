@@ -75,3 +75,32 @@ async fn one_reply_walks_the_chats_once_and_keeps_each_harness_newest_report() {
     }
     hub.shutdown_all().await;
 }
+
+/// The reply's cost with 30 harnesses over 30,000 chats (the live daemon: 29 harnesses), in ms:
+/// `cargo test -p acpmux --lib -- --ignored harness_view_cost_bench --nocapture`.
+#[tokio::test]
+#[ignore = "bench: prints the time of one _acpmux/harnesses reply"]
+async fn harness_view_cost_bench() {
+    let mut cfg = Config::default();
+    let names: Vec<String> = (0..30).map(|i| format!("h{i}")).collect();
+    for name in &names {
+        cfg.harnesses.insert(name.clone(), profile());
+    }
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    for i in 0..30_000u64 {
+        let name = &names[(i % 30) as usize];
+        drop(hub.load_test_session(meta(&format!("c{i}"), name, i, "default")));
+    }
+    let mut times = Vec::new();
+    for _ in 0..5 {
+        let at = std::time::Instant::now();
+        std::hint::black_box(hub.harnesses_view().await);
+        times.push(at.elapsed().as_secs_f64() * 1000.0);
+    }
+    times.sort_by(f64::total_cmp);
+    println!(
+        "harnesses_view over 30000 chats, 30 harnesses: median {:.2} ms, runs {times:?}",
+        times[2]
+    );
+    hub.shutdown_all().await;
+}
