@@ -2142,6 +2142,10 @@ class PrTier(unittest.TestCase):
 
 
 class GateBudget(unittest.TestCase):
+    def setUp(self):
+        # A run_gate that fails to stop the gate would leave it and its child blocked on signal.pause() forever.
+        process_gone.tagged(self)
+
     def test_a_gate_past_the_budget_is_stopped_with_its_children(self):
         module = load(SCRIPT)
         with tempfile.TemporaryDirectory() as tmp:
