@@ -311,9 +311,9 @@ if __name__ == "__main__":
     parser.add_argument("--pairs", type=int, default=20)
     parser.add_argument("--rows", type=int, default=0, help="fixture size; 0 uses one answered turn with tool calls")
     parser.add_argument("--timeout", type=int, default=45, help="seconds allowed for paint per selection")
-    args = parser.parse_args()
     parser.add_argument("--workspace-fill", type=int, default=0, help="additional chat workspaces")
     parser.add_argument("--streaming", type=int, default=0, help="filled chat workspaces streaming during the samples")
+    args = parser.parse_args()
     if not (1 <= args.pairs <= 100 and 0 <= args.rows <= 100000 and args.rows % 2 == 0
             and 1 <= args.timeout <= 120 and 0 <= args.streaming <= min(args.workspace_fill, 16)
             and 0 <= args.workspace_fill <= 1500):
