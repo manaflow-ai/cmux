@@ -337,7 +337,7 @@
 /* Another session's message (model.ts promptSender) keeps the person's tick: at rest every tick
    shares one column, one x and one width, so the rail never reads jagged; its preview card names the
    sender (PreviewCard.tsx). #31681 set these ticks in and shorter; Leo 2026-11-02, on that rail:
-   "WTF ARE THESE" (leo-workspace design/session-rail.md). By default it also keeps the person's
+   "What are these" (leo-workspace design/session-rail.md). By default it also keeps the person's
    resting weight: a dimmer tick read as a gap, so the rail read as uneven pairs (Leo, 2026-11-06).
    With `data-incoming-dim` (incoming.experiment.ts's dimming arms, which set
    --acpmux-minimap-incoming) their resting tick is a step dimmer than the person's, in the same

@@ -15,7 +15,7 @@ nonisolated extension Strings {
         String(localized: "browser.toolbar.favorites", defaultValue: "Bookmarks", bundle: .localizedModule)
     }
     static var toolbarDesignMode: String {
-        String(localized: "browser.toolbar.designMode", defaultValue: "Design Mode", bundle: .localizedModule)
+        String(localized: "browser.toolbar.designMode", defaultValue: "Annotate Page", bundle: .localizedModule)
     }
     static func toolbarProfile(_ name: String) -> String {
         String(localized: "browser.toolbar.profile", defaultValue: "Browser Profile: \(name)", bundle: .localizedModule)

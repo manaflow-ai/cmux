@@ -83,7 +83,13 @@ export function CloudPage({ store, strings }: { store: CloudStore; strings: Stri
         <>
           {snap.auth.signedIn && <SpendCapBanner state={snap} strings={strings} {...capBannerProps} />}
           {snap.refusal && (
-            <PlanNotice refusal={snap.refusal} strings={strings} onDismiss={() => store.dismissError()} />
+            <PlanNotice
+              refusal={snap.refusal}
+              strings={strings}
+              onDismiss={() => store.dismissError()}
+              onCheckout={(plan) => void store.checkoutPlan(plan)}
+              paymentOff={snap.paymentOff}
+            />
           )}
           {snap.blocked === "no_snapshot_configured" && !snap.create?.blocked && (
             <div className="cloud-error cloud-blocked" role="alert">
@@ -118,7 +124,15 @@ export function CloudPage({ store, strings }: { store: CloudStore; strings: Stri
         )}
         <SpendCapBanner state={snap} strings={strings} {...capBannerProps} />
         <MigrationBanner store={store} state={snap} strings={strings} />
-        {snap.refusal && <PlanNotice refusal={snap.refusal} strings={strings} onDismiss={() => store.dismissError()} />}
+        {snap.refusal && (
+          <PlanNotice
+            refusal={snap.refusal}
+            strings={strings}
+            onDismiss={() => store.dismissError()}
+            onCheckout={(plan) => void store.checkoutPlan(plan)}
+            paymentOff={snap.paymentOff}
+          />
+        )}
         {/* An open create sheet that says it itself takes it: one notice, not two. */}
         {snap.blocked === "no_snapshot_configured" && !snap.create?.blocked && (
           <div className="cloud-error cloud-blocked" role="alert">

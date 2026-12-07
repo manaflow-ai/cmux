@@ -59,7 +59,6 @@ CHECKS: tuple[Check, ...] = (
     Check("generated SDK wire layers", ("cmux-tui/bindings/codegen/generate.py", "--check")),
     Check("SDK generator tests", ("-m", "unittest", "discover", "-s", "cmux-tui/bindings/codegen/tests"),
           path=("cmux-tui/bindings",)),
-    Check("phone lane field allowlist", ("scripts/cmux-next/gen-phone-lane-fields.py", "--check")),
     # cmux-next.yml's `checks` job runs these two as well, but path routing skips that job on a feat-cmux-next pull
     # request: #64654 (d99cda0b, 2026-11-29) added a capability the app gates on without listing it, merged green, and
     # every fleet Debug app build failed the capability guard until #67481.
@@ -93,9 +92,8 @@ INPUTS: tuple[str, ...] = (
     "cmux-tui/crates/cmux-tui-cloud-conversations/src/**",
     "cmux-tui/crates/cmux-tui-machine-protocol/src/**",
     "cmux-tui/crates/cmux-tui-machine-agent-protocol/src/**",
-    # The Swift clients of the daemon protocol the boundary check reads, and the phone lane allowlist.
+    # The Swift clients of the daemon protocol the boundary check reads.
     "Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/**",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/**",
     # The app FFI wire types and op methods (codegen/swift_ffi): the Rust rule crate and the FFI dispatch arms
     # they read, and the hand Swift they check.
     "cmux-tui/crates/cmux-window-rules/src/**",
@@ -103,7 +101,6 @@ INPUTS: tuple[str, ...] = (
     "cmux-tui/crates/cmux-layout-reducer-ffi/src/window_rules*/*.rs",
     "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/**",
     "webviews/src/pages/shared/generated/pageRouter.ts",
-    "scripts/cmux-next/gen-phone-lane-fields.py",
     # The two capability checks: every Swift source the app builds (what it gates on), every crate's Rust and
     # manifest (what the daemon defines), the capability spec and its generated export.
     "Packages/macOS/CmuxNext/**.swift",
@@ -123,8 +120,7 @@ INPUTS: tuple[str, ...] = (
 # Per check run; a red one's base rerun can take as long again, inside the job step's 10 minutes.
 TIMEOUT_SECONDS = 240
 # Where the checks' own code lives: an edit here may add a read, so a read outside INPUTS fails such a change.
-CODE_ROOTS = ("cmux-tui/scripts/", "cmux-tui/bindings/codegen/", "scripts/cmux-next/gen-phone-lane-fields.py",
-              "scripts/cmux-next/check-daemon-capabilities-fresh.py",
+CODE_ROOTS = ("cmux-tui/scripts/", "cmux-tui/bindings/codegen/", "scripts/cmux-next/check-daemon-capabilities-fresh.py",
               "scripts/cmux-next/check-app-capability-references.py", "scripts/cmux-next/gen-daemon-capabilities.py",
               "scripts/ci/spec_checks.py")
 

@@ -36,6 +36,7 @@ extension PageWebView {
         // no answer does.
         if chromiumSession == nil, let start = chromiumStart, await !chromiumStartEnded(start) { return nil }
         guard let page = chromiumSession?.page else {
+            guard let webView = webViewIfLoaded else { return nil }
             return try await webView.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: .page)
         }
         let names = arguments.keys.sorted()

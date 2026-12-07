@@ -147,8 +147,7 @@ fn a_hidden_divider_survives_a_restart() {
         assert_eq!(screen.root.divider_hidden(split), Some(true));
         assert!(screen.layout_column_projection_is_consistent());
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 

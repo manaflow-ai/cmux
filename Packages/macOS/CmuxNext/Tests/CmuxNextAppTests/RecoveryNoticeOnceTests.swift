@@ -7,7 +7,7 @@ import Foundation
 import Testing
 
 /// The recovered-draft toast shows once per draft, not at every launch (Leo 2026-10-30: "STOP
-/// SHOWING FUCKING BULLSHIT ON LOAD"). Each launch is a fresh store over the same recovery
+/// showing nonsense on load"). Each launch is a fresh store over the same recovery
 /// directory, as the app makes one at launch; the draft stays on disk and restorable throughout.
 @MainActor @Suite(.serialized, .closesItsWindows) struct RecoveryNoticeOnceTests {
     /// Draws no toast (the center keeps and times them).
