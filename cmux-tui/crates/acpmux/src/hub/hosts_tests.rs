@@ -242,6 +242,51 @@ async fn a_withdrawal_after_the_recovery_snapshot_is_not_lost() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The bench: how long a row's read of a chat's pending asks (`Session::pending_permissions`,
+/// which every delivery's row takes, `waiting_cut`) waits while a restart's recovery folds the
+/// chat's log, for a short log and one 8x as long. It waited the whole fold: after a restart all
+/// 15 runtime workers of a daemon with ~45 chats parked there (2026-12-07). Now it waits for
+/// no read of the log at any length.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rows_read_pending_asks_while_recovery_folds_a_long_log() {
+    let mut failures = Vec::new();
+    for turns in [25, 200] {
+        let log = hosted_log_of(turns, UPDATES);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (h, s, d) = (hub.clone(), session.clone(), done.clone());
+        let fold = tokio::task::spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            let work = h.recovery_work(&s, "inc", log.host_seq);
+            d.store(true, Ordering::SeqCst);
+            (work.requests.len(), started.elapsed())
+        });
+        let (mut longest, mut reads) = (std::time::Duration::ZERO, 0u64);
+        while !done.load(Ordering::SeqCst) {
+            let started = std::time::Instant::now();
+            drop(session.pending_permissions());
+            longest = longest.max(started.elapsed());
+            reads += 1;
+            std::thread::yield_now();
+        }
+        let (requests, took) = fold.await.unwrap();
+        eprintln!(
+            "recovery fold: {} records: fold {} ms; pending-asks reads {reads}, longest wait {} us",
+            turns * (UPDATES + 4),
+            took.as_millis(),
+            longest.as_micros()
+        );
+        assert_eq!(requests, 1);
+        if longest * 4 >= took {
+            failures.push((turns, took, longest));
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+    assert!(failures.is_empty(), "a row's read waited for the recovery's fold: {failures:?}");
+}
+
 #[tokio::test]
 async fn adoption_recovers_a_main_compaction_in_progress() {
     let mut log = hosted_log();
