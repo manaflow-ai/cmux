@@ -80,7 +80,6 @@ pub(crate) mod computer_use_relay;
 pub mod conn_auth;
 pub(crate) mod conn_capture;
 pub(crate) mod conn_handover;
-mod prompt_carry;
 mod connection_loop;
 #[cfg(test)]
 #[path = "connection_token_tests.rs"]
@@ -99,6 +98,7 @@ mod fanout_encode_tests;
 #[cfg(test)]
 #[path = "fanout_row_tests.rs"]
 mod fanout_row_tests;
+mod prompt_carry;
 mod read_grant;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
@@ -1321,12 +1321,6 @@ impl Conn {
             }
             _ => false,
         }
-    }
-    /// This daemon's own chats this connection is attached to.
-    #[allow(dead_code)]
-    fn local_attached_ids(&self) -> Vec<String> {
-        let subs = self.subs.lock_or_recover();
-        subs.iter().filter(|(_, opts)| !opts.remote).map(|(id, _)| id.clone()).collect()
     }
     pub(super) fn bind_mailbox_receipt(&self, receipt: SessionReceipt) {
         self.mailbox_bindings.lock_or_recover().insert(receipt.mux_session_id.clone(), receipt);
