@@ -290,23 +290,31 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.mark = GEMINI_TAB;
     }
   }
-  return geminiUnderCodex([...tabs.values()]);
+  return leadingTabsFirst([...tabs.values()]);
 }
 
 const GEMINI_TAB = "gemini";
 /// Codex's tab: its harnesses draw the OpenAI mark.
 const CODEX_TAB = "openai";
 
-/// The default rail puts Gemini (Antigravity) directly under Codex, above GitHub Copilot, OpenCode
-/// and the rest, whatever order the catalog and this machine's installs gave (cmux#57125: "lets
-/// move gemini above github copilot and on top of opencode as well.. under codex"). A person's own
-/// drag order (modelPickerOrder.ts) still wins over this.
-function geminiUnderCodex(tabs: QuickTab[]): QuickTab[] {
-  const gemini = tabs.findIndex((tab) => tab.key === GEMINI_TAB);
-  if (gemini < 0 || !tabs.some((tab) => tab.key === CODEX_TAB)) return tabs;
-  const [tab] = tabs.splice(gemini, 1);
-  tabs.splice(tabs.findIndex((other) => other.key === CODEX_TAB) + 1, 0, tab!);
-  return tabs;
+/// The default rail leads with Claude, Codex, Gemini (Antigravity), OpenCode and cmux, in that
+/// order, whatever order the catalog and this machine's installs gave; every other tab follows in
+/// its own order (cmux#57125: Gemini "under codex", above GitHub Copilot and OpenCode; cmux#76316:
+/// "order harnesses Claude, Codex, Gemini, OpenCode, cmux"). A Starred tab stays first, and a
+/// person's own drag order (modelPickerOrder.ts) still wins over this.
+const LEADING_TABS: readonly string[] = ["claude", CODEX_TAB, GEMINI_TAB, "opencode", "cmux"];
+
+function leadingTabsFirst(tabs: QuickTab[]): QuickTab[] {
+  const rank = (tab: QuickTab) => {
+    if (tab.routes.some((route) => route.starred)) return -1;
+    const at = LEADING_TABS.indexOf(tab.key);
+    return at < 0 ? LEADING_TABS.length : at;
+  };
+  // A stable sort: tabs of one rank (every other tab) keep their order.
+  return tabs
+    .map((tab, at) => ({ tab, at, rank: rank(tab) }))
+    .sort((a, b) => a.rank - b.rank || a.at - b.at)
+    .map(({ tab }) => tab);
 }
 
 /// The route a family's tab opens on: the chat's own when it runs this family and can start, else

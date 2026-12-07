@@ -21,7 +21,71 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
         let cli = crate::login_env::cmux_cli().to_string_lossy().into_owned();
         add_cloud_v2(&mut found, bridge, &cli, env(CLOUD_V2_TOKEN_ENV).is_some());
     }
+    add_cmux_models(
+        &mut found,
+        crate::agent_tools::cmux_cli(),
+        cmux_cloud_client::backend::platform_origin_env().as_deref(),
+    );
     found
+}
+
+/// The profile name (and family) of the built-in cmux models harness: the model catalog's `cmux`
+/// entry (backend models-catalog `ROUTER_HARNESS`), whose models it runs.
+pub const CMUX_MODELS_PROFILE: &str = "cmux";
+
+/// Adds `cmux`: cmux's model router (`<platform>/v1/inference`, byo_endpoint.rs "cmux models") as a
+/// harness of its own, so the model picker's cmux tab runs its models on this computer as it does
+/// on Cloud (cmux#76316: the tab said "Cmux not installed" with no way to install it). Claude Code
+/// speaks to the router's Anthropic Messages API and signs each request with the person's cmux
+/// token through `cmux auth token` (the app's CLI beside this binary), so no key is stored; it is
+/// the profile `harness add` writes for Settings > Agents > Add > Endpoint > cmux models, offered
+/// whenever Claude Code and the app's CLI are here. Each Claude Code slot (Opus, Sonnet, Haiku and
+/// the small fast model) runs the picked model: the router refuses any model it does not serve.
+/// The platform is the one `CMUX_PLATFORM_ORIGIN` names (a dev build's stack), else production. A
+/// profile file named `cmux` wins; with no Claude Code or no app CLI here nothing is added.
+pub fn add_cmux_models(
+    found: &mut BTreeMap<String, HarnessProfile>,
+    cmux_cli: Option<std::path::PathBuf>,
+    platform: Option<&str>,
+) {
+    if found.contains_key(CMUX_MODELS_PROFILE) {
+        return;
+    }
+    let Some(claude) = found
+        .get("claude")
+        .filter(|p| p.kind == HarnessKind::ClaudeStdio)
+        .and_then(|p| p.argv.first().cloned())
+    else {
+        return;
+    };
+    let Some(cmux) = cmux_cli else { return };
+    use crate::byo_endpoint as byo;
+    let platform = platform.unwrap_or(cmux_cloud_client::backend::Backend::Production.platform());
+    let helper = byo::cmux_models_helper(&cmux.to_string_lossy());
+    let mut env = BTreeMap::from([
+        ("ANTHROPIC_BASE_URL".to_owned(), byo::cmux_models_base(platform)),
+        ("ANTHROPIC_MODEL".to_owned(), "${model}".to_owned()),
+        (byo::CMUX_HELPER_TTL_ENV.to_owned(), byo::CMUX_HELPER_TTL_MS.to_owned()),
+        (byo::OWN_ENDPOINT_KEY.to_owned(), "anthropic".to_owned()),
+    ]);
+    for (slot, _) in byo::claude_slots(&[]) {
+        env.insert(slot.to_owned(), "${model}".to_owned());
+    }
+    found.insert(
+        CMUX_MODELS_PROFILE.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::ClaudeStdio,
+            argv: vec![claude, "--settings".into(), byo::cmux_models_settings(&helper)],
+            env,
+            description: Some("cmux models: open-weight models cmux hosts".into()),
+            fallback: None,
+            family: Some(CMUX_MODELS_PROFILE.into()),
+            models: vec![],
+            model: None,
+            effort: None,
+            policy: None,
+        },
+    );
 }
 
 /// The profile name of the built-in Cloud v2 bridge harness (cloud-ts/apps/cmux-bridge
@@ -505,6 +569,10 @@ mod chief_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_cloud_v2_tests.rs"]
 mod cloud_v2_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_cmux_models_tests.rs"]
+mod cmux_models_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_acpx_codex_tests.rs"]

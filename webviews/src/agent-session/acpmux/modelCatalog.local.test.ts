@@ -387,3 +387,46 @@ test("the Antigravity picker shows agy's reported models with the Gemini mark", 
   expect(agy.models.map(({ id }) => id)).toEqual(reported.map(({ id }) => id));
   for (const id of ["antigravity", "agy", "antigravity-acp"]) expect(agentBrand(id)).toBe("gemini");
 });
+
+// cmux#76316: the live catalog's `cmux` entry (the model router's models) said "Cmux not installed" on
+// a Mac with Claude Code and the app. acpmux now offers a `cmux` profile of family `cmux` there
+// (config/discover.rs `add_cmux_models`); the entry joins it and lists the router's models.
+test("the catalog's cmux entry runs on the local cmux profile", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { composerPickerEntries } = await import("./composerPickerEntries");
+  const router = {
+    id: "cmux",
+    name: "cmux",
+    brand: "cmux",
+    families: ["cmux"],
+    modelSource: "catalog" as const,
+    defaultModel: "deepseek/deepseek-v4.1-flash-1017",
+    models: [{ id: "deepseek/deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash 1017", provider: "deepseek" }],
+  };
+  const catalog = { ...BUNDLED_MODEL_CATALOG, harnesses: [...BUNDLED_MODEL_CATALOG.harnesses, router] };
+  const pick = (acpmux: ReturnType<typeof mergeModelCatalog>) => {
+    const picker = buildPickerCatalog({ catalog, acpmux });
+    const entries = composerPickerEntries({ catalog: acpmux } as never, picker);
+    return { harness: picker.harnesses.find((entry) => entry.id === "cmux")!, entry: entries.find((e) => e.id === "cmux") };
+  };
+  const without = pick(mergeModelCatalog({ harnesses: [{ id: "claude", family: "claude", kind: "claude-stdio" }] }, {}));
+  expect(without.harness.installed).toBe(false);
+  expect(without.entry?.notInstalled).toBe(true);
+  const both = mergeModelCatalog(
+    {
+      harnesses: [
+        { id: "claude", family: "claude", kind: "claude-stdio" },
+        { id: "cmux", family: "cmux", kind: "claude-stdio" },
+      ],
+    },
+    {},
+  );
+  const local = pick(both);
+  expect(local.harness.installed).toBe(true);
+  expect(local.harness.acpmuxHarness).toBe("cmux");
+  expect(local.entry?.notInstalled).toBeUndefined();
+  expect(local.entry?.models.map((model) => model.id)).toContain("deepseek/deepseek-v4.1-flash-1017");
+  // It stays its own entry: Claude Code's entry runs Claude Code's own profile.
+  const claude = buildPickerCatalog({ catalog, acpmux: both }).harnesses.find((entry) => entry.id === "claude");
+  expect(claude?.acpmuxHarness).toBe("claude");
+});
