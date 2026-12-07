@@ -54,9 +54,19 @@ public final class SubagentTabTitles {
         tabTones.compact(keeping: isOpen)
         tabFacts.compact(keeping: isOpen)
         tabMarks.compact(keeping: isOpen)
-        tabs[tab] = names[Self.key(session, agent)]
-        tabTones[tab] = tones[Self.key(session, agent)]
-        tabMarks[tab] = marks[Self.key(session, agent)]
+        naming(tab) {
+            tabs[tab] = names[Self.key(session, agent)]
+            tabTones[tab] = tones[Self.key(session, agent)]
+            tabMarks[tab] = marks[Self.key(session, agent)]
+        }
+    }
+
+    /// Runs `write`, a write of tab `tab`'s entries, and names the workspace that holds the tab when its name, ink,
+    /// mark or state is another after it (``WorkspaceRowChanges``): the tab's sidebar row reads them.
+    private func naming(_ tab: String, _ write: () -> Void) {
+        let before = (tabs[tab], tabTones[tab], tabMarks[tab], tabFacts[tab])
+        write()
+        if before != (tabs[tab], tabTones[tab], tabMarks[tab], tabFacts[tab]) { WorkspaceRowChanges.shared.changed(tab: tab) }
     }
 
     /// Tab `tab` now shows a subagent named `title`, or (nil or blank) its chat again: a subagent pane
@@ -64,19 +74,21 @@ public final class SubagentTabTitles {
     /// Review of #28497 at 995299ff: the name bound at open stayed on the tab through those.
     /// While a shown subagent's name is loading, `keepingTitle` updates only the identity ink.
     public func show(_ title: String?, inTab tab: String, tone: Int? = nil, keepingTitle: Bool = false, mark: String? = nil) {
-        if !keepingTitle {
-            let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            tabs[tab] = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.limit))
+        naming(tab) {
+            if !keepingTitle {
+                let trimmed = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                tabs[tab] = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.limit))
+            }
+            tabTones[tab] = AgentIdentityTone.valid(tone)
+            tabMarks[tab] = mark
         }
-        tabTones[tab] = AgentIdentityTone.valid(tone)
-        tabMarks[tab] = mark
     }
 
     /// Tab `tab` now shows a subagent in state `facts`, or (nil) its chat again. Leo, 2026-11-07, on a
     /// finished subagent's tab that read "Working · 4m" like its chat: "is this your sub-agent, or is
     /// this literally just a duplicate of you?"
     public func showFacts(_ facts: SubagentTabFacts?, inTab tab: String) {
-        tabFacts[tab] = facts
+        naming(tab) { tabFacts[tab] = facts }
     }
 
     /// The state of the subagent tab `tab` shows, nil for any other tab and while it shows its chat.

@@ -1,4 +1,5 @@
 public import CmuxNextAgentActivity
+import CmuxNextCompat
 public import CmuxNextSidebar
 public import Foundation
 public import Observation
@@ -77,21 +78,34 @@ public final class AgentPriorityMarks {
         "\(lane.state.rawValue)@\(lane.markKey ?? String(lane.since.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0))"
     }
 
-    public func markRead(_ lane: AgentActivityLane) { state.read[lane.id] = Self.stamp(lane) }
+    public func markRead(_ lane: AgentActivityLane) {
+        let stamp = Self.stamp(lane)
+        guard state.read[lane.id] != stamp else { return }
+        state.read[lane.id] = stamp
+        rowChanged(lane.id)
+    }
 
     public func togglePin(_ id: String) {
         if state.pinned.remove(id) == nil { state.pinned.insert(id) }
+        rowChanged(id)
     }
 
     public func snooze(_ lane: AgentActivityLane, for duration: TimeInterval = 60 * 60, now: Date = Date()) {
-        state.snoozed[lane.id] = State.Snooze(stamp: Self.stamp(lane), until: now.addingTimeInterval(duration))
+        let snooze = State.Snooze(stamp: Self.stamp(lane), until: now.addingTimeInterval(duration))
+        guard state.snoozed[lane.id] != snooze else { return }
+        state.snoozed[lane.id] = snooze
+        rowChanged(lane.id)
     }
 
     /// Hides the chat; its pin stays until acpmux stops listing it, so a refused archive keeps it.
-    public func archive(_ id: String) { state.archived.insert(id) }
+    public func archive(_ id: String) {
+        if state.archived.insert(id).inserted { rowChanged(id) }
+    }
 
     /// Undoes `archive` when acpmux refused it, so the chat is not hidden here only.
-    public func unarchive(_ id: String) { state.archived.remove(id) }
+    public func unarchive(_ id: String) {
+        if state.archived.remove(id) != nil { rowChanged(id) }
+    }
 
     public func setCollapsed(_ collapsed: Bool) { state.collapsed = collapsed }
 
@@ -109,7 +123,10 @@ public final class AgentPriorityMarks {
         for (index, other) in order.enumerated() where other == id || moved.contains(other) || placed[other] != nil {
             placed[other] = index
         }
+        let before = state.placed
+        guard placed != before else { return }
         state.placed = placed
+        for (other, index) in placed where before[other] != index { rowChanged(other) }
     }
 
     /// Drops the marks of sessions acpmux no longer lists, so the saved marks stay small.
@@ -120,7 +137,18 @@ public final class AgentPriorityMarks {
         next.read = next.read.filter { ids.contains($0.key) }
         next.snoozed = next.snoozed.filter { ids.contains($0.key) }
         next.placed = next.placed.filter { ids.contains($0.key) }
-        if next != state { state = next }
+        guard next != state else { return }
+        let before = state
+        state = next
+        // Each session a mark of which went.
+        let marked = before.pinned.union(before.archived).union(before.read.keys).union(before.snoozed.keys).union(before.placed.keys)
+        for id in marked.subtracting(ids) { rowChanged(id) }
+    }
+
+    /// A mark on session `id` changed (the lane's id, the acpmux session id a chat tab's `agentSession.session` is):
+    /// the rows of the workspaces that show that chat read it (``WorkspaceRowChanges``).
+    private func rowChanged(_ id: String) {
+        WorkspaceRowChanges.shared.changed(session: id)
     }
 
     private func save() {

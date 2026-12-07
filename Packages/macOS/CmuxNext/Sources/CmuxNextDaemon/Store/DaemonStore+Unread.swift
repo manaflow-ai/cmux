@@ -30,6 +30,7 @@ extension DaemonStore {
         for workspace in joined where workspace.unreadStore !== self {
             unreadWorkspaceVisits += 1
             workspace.unreadStore = self
+            rows.changed(workspace.id) // a record that joins under an id a row already shows (a stand-in taken over) is another row
             let contribution = workspace.unreadContribution
             workspace.summedContribution = contribution
             totals.add(contribution)

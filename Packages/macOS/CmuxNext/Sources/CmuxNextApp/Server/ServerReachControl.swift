@@ -92,7 +92,7 @@ enum ServerReachControl {
         if machines.server(reach.machineID) == nil {
             let session = ServerMachineSession(reach: reach, binary: nil, paths: SSHPaths(root: URL(fileURLWithPath: NSTemporaryDirectory())),
                                                environment: { [:] }, localIdentity: { [machines] in machines.local.identity },
-                                               mainWork: services.mainWork)
+                                               mainWork: services.mainWork, rows: services.rowChanges)
             machines.add(session)
             session.connect()
         }

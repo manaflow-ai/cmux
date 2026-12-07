@@ -111,7 +111,7 @@ extension TerminalChatHandler {
         let closing = Once(), hold = NewTabSlot.Hold(limit: takenLimit), adoptHold = NewTabSlot.Hold(limit: adoptHoldLimit)
         let closesTerminal = { @MainActor in
             closing.done = true
-            tabs.terminalChat.dropFace(surface)
+            tabs.terminalChat.naming(surface) { $0.dropFace(surface) }
             guard services.locateTab(model: tab) != nil else { return }
             tabs.terminalChat.holders[key] = nil
             tabs.terminalLineBefore[tab.id] = nil
@@ -214,7 +214,7 @@ extension TerminalChatHandler {
             let params: [String: Any] = ends.map { ["sessionId": run, "endsTerminal": $0.params] } ?? ["sessionId": run, "endsOwner": true, "stopsWork": confirmed]
             // The chat's tab comes back in the terminal's place, on the run that has the conversation again. An open one stays.
             let once = Once(), lookBefore = tabs.terminalChat.look(on: surface)
-            let restores = { @MainActor in tabs.terminalChat.put(back: lookBefore, on: surface) }
+            let restores = { @MainActor in tabs.terminalChat.naming(surface) { $0.put(back: lookBefore, on: surface) } }
             let shows = { @MainActor in
                 guard !once.done else { return }
                 once.done = true
@@ -227,7 +227,7 @@ extension TerminalChatHandler {
             // A terminal that goes reads as it does now until the chat's tab takes its cell: its agent ends first, and its
             // own title is its folder from then (`TerminalChatTabs.faces`).
             if chat == nil, let shown = pane.stripModel.tab(StripTabID(tab.id)) {
-                tabs.terminalChat.keep(TerminalChatTabs.Face(title: shown.title, icon: shown.icon, machine: pane.daemon.machineID), on: surface)
+                tabs.terminalChat.naming(surface) { $0.keep(TerminalChatTabs.Face(title: shown.title, icon: shown.icon, machine: pane.daemon.machineID), on: surface) }
             }
             // It comes as soon as acpmux has taken the conversation from the terminal (the run is no longer held), not when
             // the chat's agent has loaded it: a harness can take seconds to load a conversation, and the chat shows that itself.
@@ -248,7 +248,7 @@ extension TerminalChatHandler {
             switch TerminalChatRules.taken(answered: answered, shown: once.done, reason: line.lastErrorReason, wasHeld: wasHeld, over: over, follows: follows) {
             case .inPlace: shows()
             case .beside:
-                tabs.terminalChat.dropFace(surface) // two tabs from here: the terminal reads as itself beside its chat
+                tabs.terminalChat.naming(surface) { $0.dropFace(surface) } // two tabs from here: the terminal reads as itself beside its chat
                 if let existing = chat { if invocation.allowsViewChange { _ = services.revealTab(existing) } } else {
                     _ = tabs.openTab(in: pane, session: run, then: NewTabSlot.placing(after: tab, services: services, then: nil as (@MainActor (String) -> Void)?))
                 }

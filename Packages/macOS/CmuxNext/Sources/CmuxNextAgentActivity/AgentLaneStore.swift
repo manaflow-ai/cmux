@@ -26,6 +26,7 @@ public final class AgentLaneStore {
             return storage
         }
         set {
+            let before = storage
             if storage != newValue { revision &+= 1 }
             // This write tells every whole-map reader: a pending step notice has nothing left to tell.
             if stepNoticePending {
@@ -41,6 +42,7 @@ public final class AgentLaneStore {
             syncCells()
             syncChiefParticipants()
             syncNames()
+            rowsChanged(from: before, to: newValue)
         }
     }
 
@@ -90,6 +92,7 @@ public final class AgentLaneStore {
         if lane?.unread == true { unread.insert(session) } else { unread.remove(session) }
         // Only this session's cell can change: the others' lanes are as they were.
         syncCell(session)
+        if before != lane { rowChanged(session) }
         // Rescan only when this session's Chief tags change, not on every step of its output.
         if Self.chiefOwnership(lane) != ownedBefore { syncChiefParticipants() }
         // Only a session that came, went or was renamed changes the names: a step of its output does not. Then
@@ -174,7 +177,12 @@ public final class AgentLaneStore {
         let identities = Dictionary(storage.values.compactMap { lane -> (String, String)? in
             Self.chiefOwnership(lane).map { ($0[0], $0[1]) }
         }, uniquingKeysWith: { first, _ in first })
-        if chiefParticipants != identities { chiefParticipants = identities }
+        guard chiefParticipants != identities else { return }
+        let before = chiefParticipants
+        chiefParticipants = identities
+        // Only the rows that read a changed entry: a chat of this Mac whose `parent` is that entry's key.
+        let keys = Set(before.keys).union(identities.keys).filter { before[$0] != identities[$0] }
+        for (session, lane) in storage where lane.peer == nil && lane.parent.map({ keys.contains($0) }) == true { rowChanged(session) }
     }
     @ObservationIgnored private var storage: [String: AgentActivityLane] = [:]
     /// Counts the writes that changed a lane (``set(_:_:)``, ``lanes``' setter), observed: a reader that only needs to
@@ -192,6 +200,7 @@ public final class AgentLaneStore {
         didSet {
             // Going down, keep the sessions it showed (before `lanes` is emptied), for the gap; a page ends the gap.
             if oldValue, !live { beforeGap = Set(storage.keys) } else if live, beforeGap != nil { beforeGap = nil }
+            if oldValue != live { liveChanged() }
         }
     }
 
@@ -230,6 +239,16 @@ public final class AgentLaneStore {
     /// The chat key for `session`, observing only the chat binding. A turn-state update leaves
     /// this value alone, so chat-history projections do not re-scan every tab while an agent works.
     public func chat(_ session: String) -> String? { cell(session).chat }
+
+    /// This Mac's sessions whose lane asks for the pull request of one of `keys` (its folder, or a pull request URL
+    /// it opened), read without observing any lane: a writer of those answers names their rows by it.
+    public func sessions(asking keys: Set<String>) -> [String] {
+        storage.compactMap { session, lane -> String? in
+            guard lane.peer == nil else { return nil }
+            let asks = lane.cwd.map { keys.contains($0) } == true || lane.pullRequests.contains { keys.contains($0) }
+            return asks ? session : nil
+        }
+    }
 
     private func cell(_ session: String) -> AgentLaneCell {
         if let cell = cells[session] { return cell }

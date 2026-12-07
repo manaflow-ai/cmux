@@ -42,7 +42,7 @@ extension BrowserProfileService {
     private func pagesInOtherStores() -> [(String, BrowserProfileID, URL)] {
         let cache = services.cache
         _ = cache.pageInstalls.revision
-        return cache.browsers.compactMap { key, entry in
+        return cache.browsers.all.compactMap { key, entry in
             let page = entry.tab
             guard page is WebKitTab || page is CEFTab, let tab = cache.browserTabs.tabModel(key), tab.isFrontendOwned,
                   services.machines.daemon(forTab: tab).isLocal, !cache.browserTabs.isIncognitoTab(key),

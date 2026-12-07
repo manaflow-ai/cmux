@@ -174,7 +174,7 @@ final class AgentTabStore {
         }
         set { resolvedLocalHost = newValue }
     }
-    var views: AgentTabMap<AgentPaneView> = .init(marking: { $0.model.newTab != nil }) // `marked`: the New Tab page views (`idlePage`)
+    private(set) lazy var views = AgentTabRowMap<AgentPaneView>(presence: rows, marking: { $0.model.newTab != nil }) // a row reads only whether its tab has a view: a restored blank chat reads as the New Tab page until it has a view (`RestoredNewTabPages`); `marked`: the New Tab page views (`idlePage`)
     /// The machine link each pane's composer strip shows, and the reconnect a chat's use of a down machine runs.
     let machineLink = AgentPaneMachineLink()
     /// Agent tabs whose view waits for the launch's first pane content (`deferAtLaunch`).
@@ -185,16 +185,16 @@ final class AgentTabStore {
     /// The tabs' pages from the last quit, drawn at launch (`AgentPaneLaunchImages`).
     var launchImages = AgentPaneLaunchImages(directory: nil)
     /// New chats' typed text from before they have a session, kept across a relaunch (cx-z5vd).
-    var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles())
+    var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles()) { didSet { if unsentDrafts !== oldValue { rows.changedAll("AgentTabStore.unsentDrafts") } } } // the kept drafts, loaded once at wiring: every blank chat's row reads whether it has one
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
-    var aliases: AgentTabMap<String> = .init(); let frontedChats = CloudFrontedChats(); let cloudTerminals = CloudTerminalMarks(); let cloudToolPlaces = CloudToolPlaces<PaneController>() // and the Cloud chats Mac tabs show in place (cmux#47677), and the Cloud v2 terminals beside them
+    private(set) lazy var aliases = AgentTabRowMap<String>(values: rows); let frontedChats = CloudFrontedChats(); let cloudTerminals = CloudTerminalMarks(); let cloudToolPlaces = CloudToolPlaces<PaneController>() // and the Cloud chats Mac tabs show in place (cmux#47677), and the Cloud v2 terminals beside them
     /// Tabs a live tree has listed: only those can be gone from it.
     var seenLive: Set<AgentTabKey> = []
     /// The tree each opened or shown tab belongs to, so a tab closed out of sight (by the CLI,
     /// another client, its pane closing) lets its view state go once that tree is live without it.
-    var tabStores: AgentTabMap<DaemonStore> = .init(); var openedInPane: AgentTabMap<PaneID> = .init() // and the pane each opened in, until a pane lists it (workspace(holding:))
+    private(set) lazy var tabStores = AgentTabRowMap<DaemonStore>(presence: rows); var openedInPane: AgentTabMap<PaneID> = .init() // and the pane each opened in, until a pane lists it (workspace(holding:))
     var watches: [ObjectIdentifier: Task<Void, Never>] = [:]
     /// Chats outside any pane (onboarding's first task), weakly held, so
     /// they get customization changes too.
@@ -229,7 +229,7 @@ final class AgentTabStore {
     let retirer = AgentPageRetirer { BenchSpans.measure($0, $1) }
     /// The session each tab's page reported, ahead of the store's echo of the bind and across a
     /// web content crash or a view rebuilt after the tab was released.
-    var sessions: AgentTabMap<String> = .init()
+    private(set) lazy var sessions = AgentTabRowMap<String>(values: rows)
     /// A tab's page now shows another acpmux session (its first, or a `chat.select` switch).
     var onTabSession: @MainActor () -> Void = {}
     var firstSessionWaits: [String: @MainActor (String) -> Void] = [:] // by tab id: a hybrid Cloud send begins its move at the first session (``CloudHybridGUIStart``)
@@ -286,16 +286,16 @@ final class AgentTabStore {
     var firstPageNewTab: ((String?, AgentTabKey?) -> (page: AgentPaneNewTab, handler: NewTabPageHandler)?)?
 
     /// Tabs opened as the chooser page, and the actions for their selected kind.
-    var newTabPages: AgentTabMap<(page: AgentPaneNewTab, handler: NewTabPageHandler)> = .init() {
-        didSet { pageTabs.set(newTabPages.entries.map { (machine: $0.key.machine, key: $0.key.key) }) }
-    }
+    private(set) lazy var newTabPages = AgentTabRowMap<(page: AgentPaneNewTab, handler: NewTabPageHandler)>(presence: rows, also: { [pageTabs] key, now in pageTabs.set(machine: key.machine, key: key.key, shown: now != nil) }) // a row reads whether its tab is one (`pageTabs` too)
+    /// The sidebar row changes these maps name their tabs to (`AppServices.rowChanges`); a row reads the VALUE of ``aliases`` and ``sessions``, and of the others only whether its tab (``firstChats``: its workspace) has an entry.
+    let rows: WorkspaceRowChanges; var workspacesOfHandle: @MainActor (WorkspaceHandle) -> [String] = { _ in [] } // the ids of the workspaces with a handle, on every machine (the wiring)
     /// The ids in ``newTabPages``, observed: the strip titles those tabs "New Tab".
-    let pageTabs = NewTabPageIDs()
+    private(set) lazy var pageTabs = NewTabPageIDs(rows: rows)
     /// What each new chat inherits from the tab it was opened from, until
     /// its view reads it.
-    var seeds: AgentTabMap<AgentPaneSeedSource> = .init()
+    private(set) lazy var seeds = AgentTabRowMap<AgentPaneSeedSource>(presence: rows)
     /// A new workspace's chat seed until its tab is known (`seedFirstChat`).
-    var firstChats: [WorkspaceHandle: AgentPaneSeedSource] = [:]
+    private(set) lazy var firstChats = RowKeyedMap<WorkspaceHandle, AgentPaneSeedSource>(presence: { [unowned self] handle, _ in self.rows.changed(self.workspacesOfHandle(handle)) })
     /// The key-hold token of a new workspace's first New Tab page (Cmd-N, NewTabInputCoordinator),
     /// until its create returned: the page made for that workspace's tab, and only it, carries it.
     var firstPageTokens: [WorkspaceHandle: String] = [:]
@@ -341,7 +341,7 @@ final class AgentTabStore {
     /// This build's URL scheme, handed to every page for the links it copies.
     private let linkScheme: String?
     /// Tabs a `cmux://session/<id>` link opened; machine-qualified while the page is being wired.
-    var linkedSessions: Set<AgentTabKey> = []
+    private(set) lazy var linkedSessions = AgentTabRowMap<Void>(presence: rows)
     /// A link's turn for a tab whose view is not made yet.
     var pendingTurns: AgentTabMap<String> = .init()
     /// What each released chat page held that acpmux does not, for its next page.
@@ -405,8 +405,8 @@ final class AgentTabStore {
     init(build: BuildIdentity?, registry: ActionRegistry, environment: [String: String] = ProcessInfo.processInfo.environment,
          showcase: Bool = false, linkScheme: String? = nil, settings: SettingsController? = nil, paneShared: AgentPaneShared = AgentPaneShared(),
          attentionTabs: AgentPaneAttentionTabs? = nil, defaults: UserDefaults = .standard,
-         daemons: AcpmuxLocalDaemons = AcpmuxLocalDaemons(), updates: DaemonUpdates? = nil, peerApprover: AgentPanePeerApprover? = nil, secondCopy: Bool = false) {
-        (self.defaults, self.peerApprover) = (defaults, peerApprover)
+         daemons: AcpmuxLocalDaemons = AcpmuxLocalDaemons(), updates: DaemonUpdates? = nil, peerApprover: AgentPanePeerApprover? = nil, secondCopy: Bool = false, rows: WorkspaceRowChanges) {
+        (self.defaults, self.peerApprover, self.rows) = (defaults, peerApprover, rows)
         if let data = defaults.data(forKey: Self.adoptionsDefaultsKey),
            let saved = try? JSONDecoder().decode([String: String].self, from: data) {
             adoptions = saved
@@ -470,7 +470,7 @@ final class AgentTabStore {
     /// when the state has one unambiguous owner; callers with a pane should always pass its daemon.
     func tabKey(_ key: String, machine: String? = nil) -> AgentTabKey {
         if let machine { return AgentTabKey(machine: machine, key: resolve(key, machine: machine)) }
-        return AgentTabIDResolver(aliases: aliases).key(of: key, held: views.keys(ofTab: key) + sessions.keys(ofTab: key) + tabStores.keys(ofTab: key),
+        return AgentTabIDResolver(aliases: aliases.all).key(of: key, held: views.keys(ofTab: key) + sessions.keys(ofTab: key) + tabStores.keys(ofTab: key),
                                                         holds: { views[$0] != nil || sessions[$0] != nil || tabStores[$0] != nil }, listed: { tabsNamedScoped($0) })
     }
 

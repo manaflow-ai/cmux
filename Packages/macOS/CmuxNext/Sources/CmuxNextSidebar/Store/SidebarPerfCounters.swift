@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 import Foundation
 
 /// How much work the sidebar does, for `debug.sidebar_perf` and
@@ -23,6 +23,10 @@ import Foundation
 ///   marks that workspace's row only, never every row (TYPING UNDER LOAD F6).
 /// - `row_maps`: row mappings `SidebarRowFeed` ran (a new row, a dirty row, every row after an inputs change).
 /// - `row_maps_unchanged`: rows a flush mapped that came out unchanged (no patch).
+/// - `row_maps_named`, `row_maps_heard`: rows a flush mapped because a writer named their workspace
+///   (`WorkspaceRowChanges`), and because only an observation woke them. A keyed feed that does not audit has no
+///   `row_maps_heard`, and its `row_maps_named` is the held rows its writers named, each once a frame.
+/// - `listing_checks`: listing rules run again outside a pass (`SidebarRowFeed.lists`), one per named workspace.
 /// - `row_flushes`: flushes of the row feed that mapped rows; `row_maps` over the ticks of one ticking workspace stays at
 ///   or under 1 at any sidebar length (sidebar-stress-bench.py ticks `per_tick`, perf-gate.py status).
 /// - `row_batch_runs`: synchronous calls a row map made on the main thread: each ``SidebarRowBatch`` run is one Rust call
@@ -73,6 +77,11 @@ nonisolated enum SidebarPerfCounters {
         case rowMaps = "row_maps"
         /// Rows a flush mapped again that came out as they were: work a change no row shows paid for.
         case rowMapsUnchanged = "row_maps_unchanged"
+        /// Rows a flush mapped that a writer named, and that only an observation woke.
+        case rowMapsNamed = "row_maps_named"
+        case rowMapsHeard = "row_maps_heard"
+        /// Listing rules run again outside a structural pass.
+        case listingChecks = "listing_checks"
         /// Flushes of the row feed that mapped rows (at most one per display frame).
         case rowFlushes = "row_flushes"
         case rowViewsMade = "row_views_made"
@@ -164,8 +173,16 @@ nonisolated enum SidebarPerfCounters {
 }
 
 extension SidebarView {
-    /// `debug.sidebar_perf`: the sidebar work counters (`SidebarPerfCounters`).
+    /// `debug.sidebar_perf`: the sidebar work counters (`SidebarPerfCounters`) and the counts of `rows`, the app's
+    /// row changes (`row_keys_*`).
+    public static func perfCounters(reset: Bool, rows: WorkspaceRowChanges) -> [String: Int] {
+        SidebarPerfCounters.report(reset: reset).merging(rows.report(reset: reset)) { row, _ in row }
+    }
+
+    #if DEBUG
+    /// The sidebar work counters alone, for a test with no row changes.
     public static func perfCounters(reset: Bool) -> [String: Int] { SidebarPerfCounters.report(reset: reset) }
+    #endif
 
     /// The App rebuilt a window's sidebar rows from its stores (a structural change).
     public static func countRebuild() { SidebarPerfCounters.add(.rebuilds) }

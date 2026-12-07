@@ -1,5 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextSidebar
 import CmuxNextWorkspaceRepair
@@ -98,15 +99,14 @@ final class CloudMachineSession {
     /// For an app link, a click's connect on a paused machine is its resume.
     private(set) var resumeFailure: String?
 
-    /// - Parameter mainWork: The app's main-thread scheduler (the local daemon's), for the machine's event batches.
+    /// - Parameter mainWork: The app's main-thread scheduler (the local daemon's), for the machine's event batches; `rows`: the app's sidebar row changes, which its store reports to.
     init(machine: CloudMachine, appLink: CloudLinkSession, localIdentity: @escaping @MainActor () -> DaemonIdentity?,
-         mainWork: MainWorkScheduler) {
-        machineID = machine.id
-        self.machine = machine
+         mainWork: MainWorkScheduler, rows: WorkspaceRowChanges) {
+        machineID = machine.id; self.machine = machine
         sizePick = machine.sizePick
         self.appLink = appLink
         self.localIdentity = localIdentity
-        daemon = DaemonService(machineID: machine.id, echoesPlacementShift: true, mainWork: mainWork)
+        daemon = DaemonService(machineID: machine.id, echoesPlacementShift: true, mainWork: mainWork, rows: rows)
         emptyWorkspaces = EmptyWorkspaceRepair(daemon: daemon)
     }
 

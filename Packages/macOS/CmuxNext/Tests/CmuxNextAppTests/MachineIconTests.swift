@@ -47,7 +47,7 @@ struct MachineIconTests {
 
     /// This Mac's sidebar header.
     static func header(_ services: AppServices) -> SidebarMachine? {
-        SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile).lazy.compactMap(\.machine).first { $0.kind == .local }
+        SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile, selection: TabSelectionMemory()).lazy.compactMap(\.machine).first { $0.kind == .local }
     }
 
     static func favicon() throws -> SidebarFavicon {
@@ -128,7 +128,7 @@ struct MachineIconTests {
 
         let services = Self.services()
         _ = Self.cloudMachine(services, id: "vm-cloud-icon")
-        let header = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile).lazy.compactMap(\.machine)
+        let header = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile, selection: TabSelectionMemory()).lazy.compactMap(\.machine)
             .first { $0.id.rawValue == "vm-cloud-icon" }
         #expect(header?.icon == .symbol("cloud"), "a Cloud machine's header draws the cloud")
 
@@ -277,7 +277,7 @@ struct MachineIconTests {
         ])
         services.machines.local.store.apply(snapshot: tree)
 
-        let header = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile).lazy.compactMap(\.machine)
+        let header = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile, selection: TabSelectionMemory()).lazy.compactMap(\.machine)
             .first { $0.id.rawValue == "vm-icon1" }
         #expect(header?.icon == .emoji("🚀"), "the stopped Cloud machine's header draws its record's icon")
         #expect(services.machines.icon(machine: ssh.machineID) == "star.fill", "an SSH machine, by its route")
@@ -312,7 +312,7 @@ struct MachineIconTests {
 
         let before = services.machines.local.store.personal.sessionIDsByKeyBuilds
         let elapsed = ContinuousClock().measure {
-            for _ in 0..<50 { _ = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile) }
+            for _ in 0..<50 { _ = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile, selection: TabSelectionMemory()) }
         }
         // Before and after, one harness: the scan each pass ran (the old `sessionID(machine:)`) against the index.
         let personal = services.machines.local.store.personal

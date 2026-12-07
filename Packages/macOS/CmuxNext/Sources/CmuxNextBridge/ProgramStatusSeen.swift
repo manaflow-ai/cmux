@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 public import CmuxNextDaemon
 public import Foundation
 public import Observation
@@ -91,6 +91,12 @@ public nonisolated struct ProgramStatusSeen: Hashable, Sendable {
         return changed
     }
 
+    /// The terminals whose keys are not the same in `other` (a loaded set against the one held): one pass over
+    /// each set's keys, at most ``limit`` each.
+    func terminals(differingFrom other: Self) -> Set<String> {
+        Set(keySet.symmetricDifference(other.keySet).map(\.terminal))
+    }
+
     static func holdsUntilSeen(_ record: ProgramStatusRecord) -> Bool {
         record.state == .done || record.state == .error
     }
@@ -107,7 +113,8 @@ public nonisolated struct ProgramStatusSeen: Hashable, Sendable {
 /// (tests keep it in memory), so a relaunch does not show old marks again.
 @Observable @MainActor
 public final class ProgramStatusSeenStore {
-    public static let shared = ProgramStatusSeenStore()
+    /// The app's store: made before the app is, so the app sets ``rows`` once.
+    public static let shared = ProgramStatusSeenStore(rows: WorkspaceRowChanges())
 
     static let defaultsKey = "cmux.next.programStatusSeen.v1"
 
@@ -119,22 +126,50 @@ public final class ProgramStatusSeenStore {
     /// Bumped when the whole set is loaded (`persist`): every reader reads it again.
     private var loads: UInt64 = 0
     @ObservationIgnored private var defaults: UserDefaults?
+    /// Where a look says whose sidebar row changed.
+    @ObservationIgnored public var rows: WorkspaceRowChanges
 
-    public init() {}
+    public init(rows: WorkspaceRowChanges) { self.rows = rows }
+
+    #if DEBUG
+    /// A store whose row changes nobody hears (tests).
+    public convenience init() { self.init(rows: WorkspaceRowChanges()) }
+    #endif
 
     /// Loads the saved set from `defaults` and saves every change there.
     public func persist(to defaults: UserDefaults) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.defaultsKey),
            let keys = try? JSONDecoder().decode([ProgramStatusSeen.Key].self, from: data) {
-            seen = ProgramStatusSeen(keys: keys)
+            let loaded = ProgramStatusSeen(keys: keys)
             loads &+= 1
+            write(loaded, changed: loaded.terminals(differingFrom: seen))
         }
     }
 
+    /// The one write of the seen set: `terminals` are the terminal keys whose seen keys differ in `next`. Each one's
+    /// readers read again, and the rows that show it are named by the key's own id: a terminal's public id
+    /// (`terminal:<id>`, every workspace with a view of it), else its tab's (`tab:<id>`).
+    private func write(_ next: ProgramStatusSeen, changed terminals: Set<String>) {
+        seen = next
+        guard !terminals.isEmpty else { return }
+        rows.batch {
+            for terminal in terminals {
+                revisions[terminal] = (revisions[terminal] ?? 0) &+ 1
+                if terminal.hasPrefix(Self.terminalPrefix) {
+                    rows.changed(terminal: String(terminal.dropFirst(Self.terminalPrefix.count)))
+                } else if terminal.hasPrefix(Self.tabPrefix) {
+                    rows.changed(tab: String(terminal.dropFirst(Self.tabPrefix.count)))
+                }
+            }
+        }
+    }
+
+    static let terminalPrefix = "terminal:", tabPrefix = "tab:"
+
     /// The terminal key of a tab: its terminal resource, else the tab.
     public static func terminal(of tab: TabModel) -> String {
-        tab.terminalResourceID.map { "terminal:\($0.rawValue)" } ?? "tab:\(tab.id)"
+        tab.terminalResourceID.map { terminalPrefix + $0.rawValue } ?? tabPrefix + tab.id
     }
 
     public func visible(_ records: [ProgramStatusRecord], terminal: String) -> [ProgramStatusRecord] {
@@ -156,13 +191,12 @@ public final class ProgramStatusSeenStore {
         _ = revisions[terminal]
     }
 
+    /// Marks `terminal`'s records seen; a look that changes nothing writes nothing.
     public func markSeen(_ records: [ProgramStatusRecord], terminal: String) {
         var next = seen
         guard next.markSeen(records, terminal: terminal) else { return }
         // The terminal marked, and any whose oldest keys the limit pushed out.
-        let changed = next.terminals(changedFrom: seen, marking: terminal)
-        seen = next
-        for terminal in changed { revisions[terminal] = (revisions[terminal] ?? 0) &+ 1 }
+        write(next, changed: next.terminals(changedFrom: seen, marking: terminal))
         save()
     }
 

@@ -75,12 +75,12 @@ final class SSHMachineSession {
     @ObservationIgnored private var statusTask: Task<Void, Never>?
     @ObservationIgnored private var startupTask: Task<Void, Never>?
 
-    /// - Parameter mainWork: The app's main-thread scheduler (the local daemon's), for the machine's event batches.
+    /// - Parameter mainWork: The app's main-thread scheduler (the local daemon's), for the machine's event batches; `rows`: the app's sidebar row changes, which its store reports to.
     init(host: SSHHost, binary: URL, paths: SSHPaths, environment: @escaping @Sendable () async -> [String: String],
-         machineID: String? = nil, mainWork: MainWorkScheduler) {
+         machineID: String? = nil, mainWork: MainWorkScheduler, rows: WorkspaceRowChanges) {
         self.host = host
         self.machineID = machineID ?? host.machineID
-        daemon = DaemonService(machineID: self.machineID, echoesPlacementShift: true, mainWork: mainWork)
+        daemon = DaemonService(machineID: self.machineID, echoesPlacementShift: true, mainWork: mainWork, rows: rows)
         // The actor reports each status change; only the latest matters.
         let (statuses, continuation) = AsyncStream.makeStream(of: SSHConnectionMachine.Status.self, bufferingPolicy: .bufferingNewest(8))
         link = SSHMachineLink(host: host, binary: binary, paths: paths, environment: environment) { continuation.yield($0) }

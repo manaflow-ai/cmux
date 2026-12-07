@@ -137,7 +137,7 @@ final class BrowserDesignModeController {
     /// (`commit: true`), through the runtime's own path. `ok` false when no tab is in design mode.
     static func debugDrive(_ params: [String: CmuxNextSettings.JSONValue], services: AppServices?) async -> CmuxNextSettings.JSONValue {
         let cards = services?.designMode.cards ?? [:]
-        guard let page = services?.cache.browsers.first(where: { cards[$0.key] != nil })?.value.tab else { return ["ok": .bool(false)] }
+        guard let page = services?.cache.browsers.all.first(where: { cards[$0.key] != nil })?.value.tab else { return ["ok": .bool(false)] }
         let commit = params["comment"] != nil || params["commit"]?.boolValue == true
         return ["ok": .bool(await page.driveDesignMode(draft: params["comment"]?.stringValue ?? params["draft"]?.stringValue, commit: commit))]
     }

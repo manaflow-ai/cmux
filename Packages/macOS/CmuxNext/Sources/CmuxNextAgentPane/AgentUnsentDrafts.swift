@@ -192,10 +192,12 @@ public final class AgentUnsentDrafts {
     /// ceiling. The return value remains true for compatibility with callers.
     @discardableResult
     public func set(_ text: String, for key: String, machine: String? = nil) -> Bool {
-        let key = slot(key, machine: machine)
+        let tab = key, key = slot(key, machine: machine)
         let value = Self.isBlank(text) ? nil : text
         guard drafts[key] != value else { return true }
+        let had = drafts[key] != nil
         drafts[key] = value
+        if had != (value != nil) { WorkspaceRowChanges.shared.changed(tab: tab) } // a restored blank chat with a draft is no New Tab page
         if value == nil { undelivered.removeValue(forKey: key) }
         save()
         return true
@@ -205,7 +207,7 @@ public final class AgentUnsentDrafts {
     public func move(_ key: String, to real: String, machine: String? = nil) {
         let (key, real) = (slot(key, machine: machine), slot(real, machine: machine))
         guard key != real, let text = drafts.removeValue(forKey: key) else { return }
-        drafts[real] = text
+        drafts[real] = text // no row is named: the store's rename of the tab names its workspace
         if let kept = undelivered.removeValue(forKey: key) { undelivered[real] = kept }
         save()
     }

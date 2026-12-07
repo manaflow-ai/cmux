@@ -48,7 +48,7 @@ enum DebugCloudMachineFixture {
         let fixture = { services.machines.ssh.filter { $0.daemon.store.registryID?.hasPrefix("s-churn-") == true } }, seeded = fixture().count
         for index in seeded..<(seeded + max(0, params["machines"]?.intValue ?? 0)) {
             guard let host = try? SSHHost(destination: SSHDestination(parsing: "bench@churn-\(index).invalid")).named("Churn \(index)") else { continue }
-            let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"), paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-churn-\(index)", isDirectory: true)), environment: { [:] }, mainWork: services.mainWork)
+            let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"), paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-churn-\(index)", isDirectory: true)), environment: { [:] }, mainWork: services.mainWork, rows: services.rowChanges)
             services.machines.add(session); DaemonChurnFixture.seed(session.daemon.store, index: index)
         }
         let machines = fixture(), from = params["from"]?.intValue ?? 0

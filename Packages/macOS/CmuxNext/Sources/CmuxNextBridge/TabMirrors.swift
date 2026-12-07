@@ -47,6 +47,7 @@ public final class TabMirrors {
     public func show(_ tab: String, in pane: String, selecting memories: [TabSelectionMemory]) -> Bool {
         add(tab, to: pane)
         guard !memories.isEmpty else { return true }
+        // Each memory names the pane's workspace when its selection changes: a sidebar row reads the selection, not the mirrors.
         for memory in memories { memory.select(tab, in: pane) }
         // The pane observes its entry: a selection of a mirror it already listed maps its strip again.
         panes[pane]?.shows &+= 1

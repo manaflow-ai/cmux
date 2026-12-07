@@ -58,7 +58,7 @@ enum BrowserTabAudio {
     /// every workspace and window; the target keeps its sound.
     static func muteOthers(_ ctx: AppActionContext, _ invocation: ActionInvocation) {
         guard let (tab, _) = ctx.daemonTab(invocation) else { return }
-        for (key, entry) in ctx.services.cache.browsers where key != tab.id {
+        for (key, entry) in ctx.services.cache.browsers.all where key != tab.id {
             guard let page = entry.tab as? Page, badge(page.state) == .playing else { continue }
             page.setAudioMuted(true)
         }
