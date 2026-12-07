@@ -324,9 +324,8 @@ const HOME_INSTALL_DIRS: &[&str] = &[
 ///
 /// Linuxbrew only on Linux: on macOS `/home` is the automounter's `auto_home` map, so every look at
 /// a missing `/home/linuxbrew/...` makes automountd exec `/usr/libexec/od_user_homes`, which asks
-/// opendirectoryd for a user record (about 9 ms of its CPU per miss, never cached). One probe per
-/// harness binary per `care tick` was about 86 a second on fleet Mac cmux23 and held opendirectoryd
-/// at 65-70% CPU for a week (2026-12-07).
+/// opendirectoryd for a user record, and a miss is never cached. One probe per harness binary per
+/// `care tick` kept opendirectoryd busy on most of a core.
 #[cfg(not(target_os = "macos"))]
 const SYSTEM_INSTALL_DIRS: &[&str] =
     &["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
@@ -366,7 +365,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     /// On macOS a look under `/home` runs the automounter and opendirectoryd (`auto_home`), so the
-    /// install-dir probe stays out of it (cmux23 2026-12-07: opendirectoryd at 70% for a week).
+    /// install-dir probe stays out of it.
     #[cfg(target_os = "macos")]
     #[test]
     fn mac_install_dirs_stay_out_of_the_home_automount() {
