@@ -35,7 +35,7 @@ WINDOWS = (
 )
 ACTION_COUNTS = ("rows_made", "rows_walked", "row_maps", "row_configures", "layout_rows", "list_reloads", "section_sets")
 KNOBS = ("arms", "small_workspaces", "small_agents", "large_workspaces", "large_agents", "idle_seconds", "churn_seconds",
-         "rounds", "rate")
+         "rounds", "rate", "burst_seconds", "load_chat_tabs", "lanes", "only_lanes")
 
 
 def _number(value: Any) -> float | None:
@@ -46,12 +46,12 @@ def _number(value: Any) -> float | None:
 
 class LargeSession(Bench):
     name = "large-session"
-    summary = "A small and a large session (1,500 workspaces, 100 mock Codex chats) of one build: work per action, stalls, idle cost, launch"
+    summary = "A small and a large session (1,500 workspaces, 200 mock Codex chats) of one build: work per action, stalls, idle cost, launch"
     units = "count, ms, %, bytes/min"
     owner = "perf: the large-session stress check (Aziz, 2026-12-06)"
     hosts = ("fleet",)
     harness = HARNESS
-    version = "1"
+    version = "2"  # 2: stalls are read from the hang journal by sequence at the shipped 50 ms threshold; chat tabs under load
 
     def run(self, ctx: Context) -> None:
         args = ["--suite=large-session", f"--config={ctx.arg('config', 'bench')}"]
@@ -107,6 +107,17 @@ class LargeSession(Bench):
                     if value is not None:
                         ctx.row(metric, value, unit, better="lower", labels=labels)
                         measured += 1
+            # The 2026-12-06 stall: per new agent chat tab made off screen while the mock chats stream.
+            load = entry.get("chat_tab_load")
+            if isinstance(load, dict) and not load.get("error") and not load.get("skipped"):
+                for key, metric in (("median", "chat_tab_under_load_stalled_median"), ("max", "chat_tab_under_load_stalled_max")):
+                    value = _number((load.get("stalled_ms_per_tab") or {}).get(key))
+                    if value is not None:
+                        ctx.row(metric, value, "ms", better="lower", labels={"arm": arm})
+                        measured += 1
+                value = _number(load.get("over_100ms"))
+                if value is not None:
+                    ctx.row("chat_tab_under_load_stalls_over_100ms", value, "count", better="lower", labels={"arm": arm})
         if not measured:
             raise BenchError(f"large-session: {path} contained no measured row")
 

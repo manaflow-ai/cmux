@@ -2,8 +2,9 @@
 """large-session-bench.py: the verdict and the pure reductions (no app, no fleet).
 
 The check compares a small and a large session of one build. These are its rules: a count that grows with the session
-fails, a count that stays passes, a run whose load was not there (dead mock agents, a missed probe, too few workspaces)
-is blind and never a pass, and nothing but --gate makes the exit code non-zero.
+fails, a count that stays passes, a run whose load was not there (no finished turn, a missed probe, too few workspaces)
+or whose actions did not do what their rows say (a refusal, no effect, a lost target) is blind and never a pass, and
+nothing but --gate makes the exit code non-zero. The hang journal is read by sequence, so no count can go negative.
 """
 
 from __future__ import annotations
@@ -111,10 +112,120 @@ class ExitCode(unittest.TestCase):
         self.assertEqual((code, written["verdict"]), (0, "fail"))
         self.assertEqual(self.run_main(failing(), "--gate")[0], 1)
 
-    def test_dead_agents_are_a_warning_in_the_report(self):
-        large = arm(workspaces=1500, wanted=1500, died=[11, 12], seen_max=100)
+    def test_a_failed_turn_is_a_warning_and_an_ended_process_is_not(self):
+        large = arm(workspaces=1500, wanted=1500, seen_max=100)
+        large["agents"]["processes_ended"] = [11, 12]  # acpmux stops an idle chat's process: not a death
+        large["turn_runs"] = [{"run": "churn", "turns": 40, "failed": 2, "cut": 1}, {"run": "bursts", "turns": 9, "failed": 0, "cut": 0}]
         code, written = self.run_main({"arms": {"small": arm(), "large": large}})
-        self.assertEqual(written["warnings"], ["large: 2 mock agent processes died mid-run"])
+        self.assertEqual(written["warnings"], ["large: 2 turns failed and 1 were cut in the churn run"])
+        died = next(row for row in written["perfect"] if row["name"] == "no agent died")
+        self.assertIs(died["pass"], False)
+
+    def test_a_blind_run_still_carries_its_counted_rows(self):
+        large = arm(rows_made=1400, workspaces=1500, wanted=1500)
+        large["actions"]["new_chat_tab"] = {"error": "5 of 5 rounds refused: chat.create_failed"}
+        code, written = self.run_main({"arms": {"small": arm(), "large": large}})
+        self.assertEqual(written["verdict"], "blind")
+        self.assertIn("large: new_chat_tab: 5 of 5 rounds refused", written["reasons"][0])
+        self.assertTrue(written["count_rows"])  # full3's report had none: the blind verdict returned before counting
+        self.assertEqual({row["action"] for row in written["count_rows"]}, {"new_tab"})
+
+    def test_the_repro_is_read_from_the_large_arms_chat_tabs_under_load(self):
+        large = arm(workspaces=1500, wanted=1500)
+        large["chat_tab_load"] = {"stalled_ms_per_tab": {"min": 610.0, "median": 740.0, "max": 1290.0}, "longest_ms": 455.0,
+                                  "owners": ["AgentPaneLinkPlaces.swift:130", "Control.frames"], "reproduces_stall": True,
+                                  "over_100ms": 14}
+        code, written = self.run_main({"arms": {"small": arm(), "large": large}})
+        self.assertIs(written["repro"]["reproduced"], True)
+        stalls = next(row for row in written["perfect"] if row["name"].startswith("zero stalls"))
+        self.assertIs(stalls["pass"], False)
+        large["chat_tab_load"]["error"] = "5 of 5 chat tabs were not made: chat.create_failed"
+        code, written = self.run_main({"arms": {"small": arm(), "large": large}})
+        self.assertIsNone(written["repro"]["reproduced"])  # a refused action reproduces nothing and clears nothing
+        self.assertEqual(written["verdict"], "blind")
+
+
+class Journal(unittest.TestCase):
+    """The hang journal is read by sequence: a window's counts are its own records, never two readings subtracted."""
+
+    def records(self, *rows):
+        return [{"sequence": seq, "duration_ms": ms, "start_uptime_ns": at, "owner": owner, "kind": "stall"} for seq, ms, at, owner in rows]
+
+    def test_only_records_after_the_mark_count_and_a_count_is_never_negative(self):
+        records = self.records((7, 300.0, 1e9, "old"), (8, 120.0, 2e9, "Control.frames"), (9, 60.0, 3e9, "none"), (10, 455.0, 4e9, "A.swift:130"))
+        out = bench.stall_summary(records, after=7)
+        self.assertEqual((out["stalls"], out["over_100ms"], out["over_250ms"], out["max_ms"], out["stall_ms"]), (3, 2, 1, 455.0, 635.0))
+        self.assertEqual(list(out["owners_ms"])[0], "A.swift:130")
+        self.assertEqual(out["lost"], 0)
+        empty = bench.stall_summary([], after=500)  # the journal was cleared under the window: zero, not -10
+        self.assertEqual((empty["stalls"], empty["over_100ms"], empty["lost"]), (0, 0, 0))
+
+    def test_sequences_the_ring_dropped_are_reported_as_lost(self):
+        out = bench.stall_summary(self.records((140, 80.0, 1e9, "none"), (141, 90.0, 2e9, "none")), after=10)
+        self.assertEqual((out["stalls"], out["lost"]), (2, 129))
+
+    def test_a_busy_record_is_not_a_stall(self):
+        records = self.records((3, 200.0, 1e9, "none")) + [{"sequence": 4, "duration_ms": 900.0, "start_uptime_ns": 2e9, "kind": "busy"}]
+        self.assertEqual(bench.stall_summary(records, after=0)["stalls"], 1)
+
+    def test_an_action_is_charged_the_stalls_that_began_near_its_call(self):
+        records = self.records((1, 455.0, 10.00e9, "AgentPaneLinkPlaces.swift:130"), (2, 300.0, 12.4e9, "Control.frames"),
+                               (3, 200.0, 14.0e9, "late"), (4, 90.0, 9.90e9, "early"))
+        out = bench.near_stalls(records, u0=10.0e9, u1=11.0e9)  # from 50 ms before the call to 1.5 s after its answer
+        self.assertEqual((out["stalls"], out["stalled_ms"], out["longest_ms"]), (2, 755.0, 455.0))
+        self.assertEqual(out["owners"], ["AgentPaneLinkPlaces.swift:130", "Control.frames"])
+
+
+class Effects(unittest.TestCase):
+    def test_an_action_must_leave_its_effect(self):
+        self.assertIsNone(bench.effect_error("new_tab", 5, 3, 8))
+        self.assertIn("expected a change of +5, saw +0", bench.effect_error("new_chat_tab", 5, 3, 3))
+        self.assertIn("could not be read", bench.effect_error("new_chat_tab", 5, None, 3))
+        self.assertIsNone(bench.effect_error("agent_event", None, None, None))
+
+    def test_a_refusal_is_read_from_every_shape_the_app_answers_in(self):
+        self.assertEqual(bench.refusal({"created": ["ws_1"], "ran": True}), "")
+        self.assertIn("not_found", bench.refusal({"error": {"code": "not_found", "message": "No workspace ws_x"}}))
+        self.assertIn("no divider", bench.refusal({"error": {"code": "unavailable", "data": {"reason": "no divider to move right"}}}))
+        self.assertTrue(bench.refusal({"ran": False}))
+        self.assertTrue(bench.refusal(None))
+
+    def test_refused_burst_steps_and_lost_targets_make_the_run_blind(self):
+        large = arm(workspaces=1500, wanted=1500)
+        large["bursts"] = {"keys": {"refusals": 4, "errors": ["workspace_switch: not_found: No workspace ws_x"], "correct": True}}
+        large["targets_lost"] = ["before bursts: the far workspace ws_x was gone"]
+        report = {"arms": {"small": arm(), "large": large}}
+        name, code, reasons = bench.verdict(report)
+        self.assertEqual((name, code), ("blind", 2))
+        self.assertEqual(len(report["harness_failures"]), 2)
+        self.assertIn("burst keys: 4 steps refused", " ".join(reasons))
+
+
+class Perfect(unittest.TestCase):
+    def lines(self, report):
+        bench.verdict(report)
+        return {row["name"]: row["pass"] for row in bench.perfect(report)}
+
+    def test_not_measured_never_passes(self):
+        lines = self.lines({"arms": {"small": arm(), "large": arm(workspaces=1500, wanted=1500)}})
+        self.assertIsNone(lines["zero stalls over 100 ms during bursts"])
+        self.assertIsNone(lines["no agent died"])
+        self.assertIsNone(lines["action chrome in the next frame"])
+        self.assertIsNone(lines["state correct after bursts"])
+
+    def test_a_burst_whose_journal_was_not_read_is_not_a_pass(self):
+        large = arm(workspaces=1500, wanted=1500)
+        large["bursts"] = {"keys": {"over_100ms": 0, "correct": True}, "resize": {"over_100ms": None, "correct": True}}
+        self.assertIsNone(self.lines({"arms": {"small": arm(), "large": large}})["zero stalls over 100 ms during bursts"])
+        large["bursts"]["resize"]["over_100ms"] = 0
+        self.assertIs(self.lines({"arms": {"small": arm(), "large": large}})["zero stalls over 100 ms during bursts"], True)
+
+    def test_an_arm_that_did_not_run_is_no_size(self):
+        report = {"arms": {"small": arm(), "large": arm(workspaces=1500, wanted=1500), "huge": {"not_run": "no fixture", "workspaces_wanted": 15000}}}
+        bench.verdict(report)
+        flat = next(row for row in bench.perfect(report) if row["name"] == "counted work flat across sizes")
+        self.assertIn("the huge arm did not run", flat["detail"])
+        self.assertNotIn("15000", flat["detail"])
 
 
 if __name__ == "__main__":
