@@ -298,6 +298,61 @@ async fn pair(tag: &str, as_peer: bool, root: &Path) -> (Arc<Hub>, Arc<Hub>) {
     (a, b)
 }
 
+#[tokio::test]
+async fn cmux_next_app_peer_start_checks_the_folder_and_trust_at_the_destination() {
+    let root = scratch("app-peer-start");
+    let (a, b) = pair("app-peer-start", true, &root).await;
+    b.set_trust_gate(Some(acpmux::trust::Paths {
+        claude_json: root.join("claude.json"),
+        codex_config: root.join("codex.toml"),
+        record: root.join("trust.json"),
+        agent_home: None,
+        cmux_worktrees: None,
+        peer_scratch: None,
+    }));
+    let mut app = C::open(&a, Origin::LocalApp);
+    let cwd = root.join("remote-work");
+    let local = app.call(method::SESSION_NEW, new(json!({}), Some(&cwd))).await;
+    assert_eq!(reason(&local), "remote.cwd_missing", "{local}");
+    let unknown = app.call(method::SESSION_NEW, new(json!({"peer": "unknown"}), Some(&cwd))).await;
+    assert_eq!(reason(&unknown), "no_peer", "{unknown}");
+    assert!(!cwd.exists());
+
+    let requested = new(json!({"peer": "b", "harness": "fake"}), Some(&cwd));
+    for (field, value) in [("cwd", json!("relative")), ("additionalDirectories", json!([42]))] {
+        let mut invalid = requested.clone();
+        invalid[field] = value;
+        let refused = app.call(method::SESSION_NEW, invalid).await;
+        assert_eq!(reason(&refused), "remote.cwd_missing", "{refused}");
+        assert_eq!(refused["error"]["data"]["field"], field, "{refused}");
+        assert!(refused["error"]["data"].get("servedAs").is_none(), "{refused}");
+    }
+    assert!(!cwd.exists());
+
+    let outside = root.with_extension("outside");
+    let refused = app.call(method::SESSION_NEW, new(json!({"peer": "b"}), Some(&outside))).await;
+    assert_eq!(reason(&refused), "remote.cwd_outside_roots", "{refused}");
+    assert_eq!(refused["error"]["data"]["host"], "b", "{refused}");
+    assert!(!outside.exists());
+
+    // Only B can make this folder for an incoming peer start. Its own trust gate must
+    // still get an answer before creating the session.
+    let pending = app.call(method::SESSION_NEW, requested.clone()).await;
+    assert_eq!(reason(&pending), "trust.pending", "{pending}");
+    assert!(cwd.is_dir());
+    assert!(a.sessions().is_empty() && b.sessions().is_empty());
+    let mut destination = C::open(&b, Origin::Local);
+    let answered =
+        destination.call(method::ACP_TRUST_SET, json!({"cwd": cwd, "level": "trusted"})).await;
+    assert!(answered.get("error").is_none(), "{answered}");
+
+    let started = app.call(method::SESSION_NEW, requested).await;
+    assert_eq!(cwd_of(&b, &started), cwd, "{started}");
+    assert!(a.sessions().is_empty());
+    b.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 fn tried(r: &Value) -> String {
     r["error"]["data"]["try"].as_str().unwrap_or_else(|| panic!("no try: {r}")).to_owned()
 }

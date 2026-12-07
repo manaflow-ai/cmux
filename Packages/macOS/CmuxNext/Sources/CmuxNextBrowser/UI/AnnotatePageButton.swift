@@ -36,7 +36,8 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
     static func side(star: CGFloat) -> CGFloat { (star * sideShare * 2).rounded() / 2 }
 
     private func applyImage(star: CGFloat = OmnibarStyle.starIconSize) {
-        image.glyph = NSImage.icon(.computeruseClick, size: Self.side(star: star))
+        // chrome-icons: allow cmux Annotate Page pointer (Chrome has no such control)
+        image.glyph = NSImage.icon(.computeruseClick, size: OmnibarStyle.annotateIconSize ?? Self.side(star: star))
     }
 
     /// From the pointer's plate to the star's in the bar's stack: Chrome's 2 pt between two location bar buttons,
@@ -74,6 +75,7 @@ final class AnnotatePageButton: NSView, PointerHoverReporting {
         density.update { [weak self] in
             self?.applyImage(star: OmnibarStyle.starIconSize)
             self?.applySpacing()
+            self?.needsDisplay = true
         }
         density.start()
     }

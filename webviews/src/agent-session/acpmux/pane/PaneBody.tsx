@@ -45,6 +45,7 @@ import { StyleSwitch } from "../newtab/StyleSwitch";
 import { screenTemplate, shownTemplate, pageStyle, pickNewTabStyle } from "../newtab/templates";
 import { newTabPageSubmit } from "../newtab/pageSubmit";
 import type { ComposerAttachment, DroppedKind, KnownPaths } from "../attachments";
+import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
 import { projectName } from "../emptyStateModel";
 import { TourStartContext } from "../repoTour/tourBlockModel";
@@ -205,6 +206,8 @@ export type PaneBodyDeps = NewTabShown &
     statusIsland: IslandState | undefined;
     needsYou: ReturnType<typeof useNeedsYou>;
     freshView: boolean;
+    /// A prompt sent while its GitHub repository gets ready here (cmux#76281): the chat shows it with that step.
+    heldGitHubDraft: HeldCloneDraft | undefined;
     emptyChatComposerPosition: EmptyChatComposerPosition;
     reviewing: boolean;
     inspectorOpen: boolean;
@@ -450,6 +453,8 @@ export type PaneBodyDeps = NewTabShown &
     forkPendingLine: React.JSX.Element | undefined;
     composer: false | React.JSX.Element;
     artifact: OpenedArtifact | undefined;
+    /** The open side panel covers the whole pane (a narrow pane, App.tsx `artifactCovers`). */
+    artifactCovers: boolean;
     liveArtifact: Artifact | undefined;
     artifactVersionList: readonly Artifact[] | undefined;
     setArtifact: React.Dispatch<React.SetStateAction<OpenedArtifact | undefined>>;
@@ -549,6 +554,7 @@ export function drawPaneBody({
   needsYou,
   showNewTab,
   freshView,
+  heldGitHubDraft,
   emptyChatComposerPosition,
   reviewing,
   inspectorOpen,
@@ -755,6 +761,7 @@ export function drawPaneBody({
   forkPendingLine,
   composer,
   artifact,
+  artifactCovers,
   liveArtifact,
   artifactVersionList,
   setArtifact,
@@ -832,6 +839,8 @@ export function drawPaneBody({
         data-tab-row={inTabRow ? "" : undefined}
         data-solo-tab={soloTab ? "" : undefined}
         data-background-pane={ownBackgroundPane ? "" : undefined}
+        // The side panel covers the pane: what it covers is hidden (conversation.css).
+        data-artifact-covers={artifactCovers && liveArtifact ? "" : undefined}
         aria-label={composerSnapshot.summary?.title || t("header.agentChat")}
         style={inTabRow ? tabRowStyle(tabRow) : undefined}
       >
@@ -887,7 +896,9 @@ export function drawPaneBody({
           // Settings' `agentPane.emptyChatComposerPosition`: "center" sits a new chat's composer in the
           // middle of the pane (styles.css); absent, it docks at the bottom as always.
           data-empty-chat-composer={
-            freshView && !showNewTab && emptyChatComposerPosition === "center" ? "center" : undefined
+            freshView && !showNewTab && !heldGitHubDraft && emptyChatComposerPosition === "center"
+              ? "center"
+              : undefined
           }
           // The transcript runs the pane's height under the bottom stack (bottomStack.css) while the
           // stage shows it; a new chat's hero, a handoff review, the diff and the inspector keep it in flow.
@@ -973,7 +984,6 @@ export function drawPaneBody({
                       readChatCommands={readSessionCommands}
                       key={newTabGeneration}
                       environments
-                      {...(newTab.isSplit === true ? { isSplit: true } : {})}
                       onLeaveDraft={leaveNewTabDraft}
                       takeDraft={takeNewTabDraft}
                       initialNewProject={initialNewProject}
@@ -1706,6 +1716,8 @@ export function drawPaneBody({
                   />
                 ) : freshView && pastTurns && (!pastWaitsForTrust || trustAsk.ask) ? (
                   <PastChat turns={pastTurns} {...(githubRepository ? { githubRepository } : {})} />
+                ) : heldGitHubDraft && freshView && !snapshot.sessionId ? (
+                  <LocalCloneStart draft={heldGitHubDraft} />
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}
