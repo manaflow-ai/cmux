@@ -142,7 +142,8 @@ extension VerticalTabListView {
             if drag == nil {
                 guard hypot(point.x - press.start.x, point.y - press.start.y) > TabTunables.dragStartDistance.value else { return }
                 var started = VerticalTabDrag(id: id)
-                if let item = model.tab(id), let origin = listLayout.slot(at: contentPoint(press.start), dragging: item) {
+                if let item = model.tab(id) {
+                    let origin = listLayout.slot(at: contentPoint(press.start), dragging: item)
                     started.haptics.update(TabDragSlot(index: origin.index, group: origin.group))
                 }
                 drag = started
