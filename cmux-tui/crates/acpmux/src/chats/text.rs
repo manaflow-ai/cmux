@@ -25,14 +25,22 @@
 //! daemon starts it fills the index newest chat first, telling windows every [`BATCH`] chats so
 //! matches arrive as they are read, then reads the changed chats after each index change. It ends
 //! when the service is dropped (the change channel closes). The text is user data, as the
-//! transcripts it is read from: it is saved only to `chat-index/text-v2.bin` (0600), at most every
-//! [`SAVE_EVERY`], so a restart does not read every transcript again; chats turned off empty it.
+//! transcripts it is read from: it is saved only to `chat-index/text-v3.data` and its metadata
+//! `chat-index/text-v3.bin` (0600), at most every [`SAVE_EVERY`], so a restart does not read every
+//! transcript again; chats turned off empty it.
+//!
+//! A save writes what changed, not every chat: the texts of the chats that changed are appended to
+//! the texts file, then the metadata (where each held text is) is written whole. Rewriting every
+//! chat's text at each save cost the NIGHTLY's daemon 79 MB per save at 9,539 chats (0.35 MB/s on
+//! 2026-12-07, with a few chats changing). The texts file is written anew only when a chat is gone
+//! (its text leaves the disk at once), or when the texts no doc holds outgrow the held ones.
 //!
 //! Served from the saved copy (`text_map.rs`): a chat's text read back, or just saved, is a range
 //! of a read-only mapping of that file, not a heap copy, so the daemon's own memory does not hold
 //! the text of chats that did not change (goal ram-baseline). A chat's text is copied to the heap
 //! only when the chat changes, and served from the file again after the next save. An older
-//! build's `chat-index/text-v1.json` is read once, then removed after the first save.
+//! build's `chat-index/text-v2.bin` or `chat-index/text-v1.json` is read once, then removed after
+//! the first save.
 //!
 //! At the bound a pass costs what it does below it: an older chat let go of to make room is not a
 //! reason to write the saved copy (only a chat gone from the chat index is: its text leaves the
@@ -78,7 +86,13 @@ const SCHEMA: u32 = 2;
 /// Schema 1's docs read as schema 2's: their turns are the transcript's, no message out of the window.
 const SCHEMA_V1: u32 = 1;
 /// The largest saved copy read back: the most text a run holds, with room for JSON's escapes.
+/// A texts file holds at most this too: past it, it is written anew.
 const SAVED_BYTES: u64 = 2 * TOTAL_BYTES as u64;
+/// The metadata's schema (`text-v3.bin`): [`SCHEMA`]'s docs, their texts in a texts file.
+const META_SCHEMA: u32 = 3;
+/// Texts no doc holds any more may fill a texts file up to the held texts' bytes, or this many if
+/// more, before it is written anew.
+const DEAD_FLOOR: u64 = 8 * 1024 * 1024;
 
 /// When a chat's text was read: the chat index's time and message count for it then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -610,10 +624,17 @@ pub struct ChatText {
     unreadable: Mutex<HashMap<String, (Stamp, Option<(u64, std::time::SystemTime)>)>>,
     /// The generation of the text: a window recomputes when it moves.
     changed: tokio::sync::watch::Sender<u64>,
+    /// The metadata file; the texts file is beside it ([`Self::data_path`]).
     path: PathBuf,
     /// An older build's saved copy (JSON, the text held on the heap): read when there is no copy
     /// at `path`, and removed after the first save.
     legacy: Option<PathBuf>,
+    /// An older build's single-file copy (`text-v2.bin`): read when there is no copy at `path`,
+    /// and removed after the first save.
+    legacy_v2: Option<PathBuf>,
+    /// The texts file the metadata at `path` names: its id and its texts' length. None until a
+    /// save or a load finds one, and after a save failed: the next save writes a new one.
+    data: Mutex<Option<(u64, u64)>>,
     /// The most text held: [`TOTAL_BYTES`] (tests hold less).
     total: usize,
     /// The title ranker of the query windows, kept across keystrokes (`window.rs`).
@@ -651,10 +672,12 @@ struct Inner {
 }
 
 /// The saved copy's metadata as it is written (`text_map.rs`): every held doc but its text,
-/// borrowed, and where its text is among the texts after it.
+/// borrowed, and where its text is among the texts of the texts file `data`.
 #[derive(Serialize)]
 struct Saved<'a> {
     schema: u32,
+    data: u64,
+    end: u64,
     docs: Vec<SavedDoc<'a>>,
 }
 
@@ -669,10 +692,14 @@ struct SavedDoc<'a> {
     len: u32,
 }
 
-/// The saved copy's metadata as it is read back.
+/// The saved copy's metadata as it is read back (an older build's single file has no `data`).
 #[derive(Deserialize)]
 struct Meta {
     schema: u32,
+    #[serde(default)]
+    data: u64,
+    #[serde(default)]
+    end: u64,
     docs: Vec<MetaDoc>,
 }
 
@@ -708,6 +735,8 @@ impl ChatText {
             changed: tokio::sync::watch::channel(0).0,
             path,
             legacy: None,
+            legacy_v2: None,
+            data: Mutex::new(None),
             total: TOTAL_BYTES,
             titles: super::window::TitleRanker::default(),
         }
@@ -723,6 +752,16 @@ impl ChatText {
         Self { legacy: Some(legacy), ..Self::new(path) }
     }
 
+    /// This index, reading an older build's single-file copy at `v2` when `path` holds none.
+    pub fn with_v2(self, v2: PathBuf) -> Self {
+        Self { legacy_v2: Some(v2), ..self }
+    }
+
+    /// The texts file beside the metadata file.
+    fn data_path(&self) -> PathBuf {
+        self.path.with_extension("data")
+    }
+
     /// [`Self::new`] holding at most `total` bytes of text, so a test reaches the bound quickly.
     #[cfg(test)]
     pub(crate) fn with_total(path: PathBuf, total: usize) -> Self {
@@ -735,10 +774,12 @@ impl ChatText {
         if crate::config::refuse_lost_home(&self.path).is_err() {
             return;
         }
-        let (docs, mapped) = match self.read_mapped() {
-            Some(docs) => (docs, true),
-            None => match self.read_legacy() {
-                Some(docs) => (docs, false),
+        // Only a copy in this layout is current: an older build's is written anew at the first
+        // pass, then served from there.
+        let (docs, data) = match self.read_mapped() {
+            Some((docs, data)) => (docs, Some(data)),
+            None => match self.read_v2().or_else(|| self.read_legacy()) {
+                Some(docs) => (docs, None),
                 None => return,
             },
         };
@@ -759,25 +800,41 @@ impl ChatText {
         let mut inner = lock(&self.inner);
         inner.docs = docs;
         self.publish(&mut inner);
-        // An older build's copy is written anew at the first pass, then served from there.
-        if mapped {
+        if let Some(data) = data {
+            *lock(&self.data) = Some(data);
             inner.saved_at = Some(Instant::now());
             inner.dirty = false;
         }
     }
 
-    /// The docs of the saved copy at `path`, their texts served from it. A copy past what a run
-    /// can hold is not read at all: the memory bound holds from the first byte.
-    fn read_mapped(&self) -> Option<Vec<(String, Doc)>> {
-        let (map, meta, texts) = open_saved(&self.path)?;
+    /// The docs of the saved copy at `path`, their texts served from its texts file, and that
+    /// file's id and texts' length. None when either file is missing, damaged, or of another
+    /// copy. A file past what a run can hold is not read at all: the memory bound holds from the
+    /// first byte.
+    fn read_mapped(&self) -> Option<(Vec<(String, Doc)>, (u64, u64))> {
+        let meta = open_meta(&self.path)?;
+        let map = open_data(&self.data_path())?;
+        let texts = map.bytes().len().checked_sub(map::DATA_HEADER)?;
+        if meta.data == 0 || map.saved_id() != meta.data || (texts as u64) < meta.end {
+            return None;
+        }
+        let end = meta.end;
+        let docs = meta.docs.into_iter().filter_map(|doc| {
+            if doc.at.checked_add(u64::from(doc.len))? > end {
+                return None;
+            }
+            let text = map.text(map::DATA_HEADER, doc.at, doc.len)?;
+            Some(doc_of(doc, text))
+        });
+        Some((docs.collect(), (meta.data, end)))
+    }
+
+    /// The docs of an older build's single-file copy, served from it until they are saved anew.
+    fn read_v2(&self) -> Option<Vec<(String, Doc)>> {
+        let (map, meta, texts) = open_saved(self.legacy_v2.as_deref()?)?;
         let docs = meta.docs.into_iter().filter_map(|doc| {
             let text = map.text(texts, doc.at, doc.len)?;
-            let MetaDoc { key, stamp, messages, first_turn, live, .. } = doc;
-            let trigrams = Trigrams::default();
-            Some((
-                key,
-                Doc { stamp, text, messages, first_turn, live, folds_to_ascii: false, trigrams },
-            ))
+            Some(doc_of(doc, text))
         });
         Some(docs.collect())
     }
@@ -795,18 +852,19 @@ impl ChatText {
             .map(|saved| saved.docs)
     }
 
-    /// Serves each doc just saved that is still held as it was (the same `Arc`) from the saved
-    /// copy, its text there checked to read the same: its heap copy, or its range of an older
-    /// copy, is let go of. The comparison runs outside the lock; the swap holds it only to
+    /// Serves each doc whose text a save just wrote, still held as it was (the same `Arc`), from
+    /// the texts file, its text there checked to read the same: its heap copy, or its range of an
+    /// older file, is let go of. The comparison runs outside the lock; the swap holds it only to
     /// replace each doc.
-    fn serve_saved(&self, held: &[(String, Arc<Doc>)]) {
-        let Some((map, meta, texts)) = open_saved(&self.path) else { return };
-        let served: Vec<(&String, &Arc<Doc>, Text)> = held
+    fn serve_saved(&self, written: &[Written]) {
+        if written.is_empty() {
+            return;
+        }
+        let Some(map) = open_data(&self.data_path()) else { return };
+        let served: Vec<(&String, &Arc<Doc>, Text)> = written
             .iter()
-            .zip(&meta.docs)
-            .filter(|((key, _), saved)| *key == saved.key)
-            .filter_map(|((key, doc), saved)| {
-                let text = map.text(texts, saved.at, saved.len)?;
+            .filter_map(|(key, doc, at, len)| {
+                let text = map.text(map::DATA_HEADER, *at, *len)?;
                 (text == doc.text).then_some((key, doc, text))
             })
             .collect();
@@ -1081,14 +1139,16 @@ impl ChatText {
             inner.docs.iter().map(|(key, doc)| (key.clone(), doc.clone())).collect();
         drop(inner);
         let held_bytes: usize = held.iter().map(|(_, doc)| doc.text.len()).sum();
-        match save(&self.path, &held) {
-            Ok(written) => {
-                self.serve_saved(&held);
-                if let Some(legacy) = &self.legacy
-                    && crate::config::refuse_lost_home(legacy).is_ok()
-                    && crate::home_fs::exists_nofollow(legacy)
-                {
-                    let _ = crate::home_fs::remove_file(legacy);
+        // A chat gone takes its text off the disk now: the texts file is written anew without it.
+        match self.save(&held, gone) {
+            Ok((written, texts)) => {
+                self.serve_saved(&texts);
+                for legacy in [&self.legacy, &self.legacy_v2].into_iter().flatten() {
+                    if crate::config::refuse_lost_home(legacy).is_ok()
+                        && crate::home_fs::exists_nofollow(legacy)
+                    {
+                        let _ = crate::home_fs::remove_file(legacy);
+                    }
                 }
                 #[cfg(test)]
                 {
@@ -1106,8 +1166,121 @@ impl ChatText {
                     );
                 }
             }
-            Err(error) => tracing::warn!(%error, "chat text: not saved"),
+            Err(error) => {
+                // The next save writes a new texts file: this one may hold a partial append.
+                *lock(&self.data) = None;
+                tracing::warn!(%error, "chat text: not saved");
+            }
         }
+    }
+
+    /// Writes `held`: the texts not in the current texts file appended to it, then the metadata
+    /// naming where every held text is. A new texts file holding only the held texts is written
+    /// instead when `anew` (a chat is gone), when there is none yet or it is not as the metadata
+    /// left it, or when the texts no doc holds would outgrow the held ones. The bytes written, and
+    /// the docs whose text was written with where it is.
+    ///
+    /// Not under a lost home (`config::mark_home_lost`), as the chat index saves its own cache: the
+    /// home there may be another daemon's now, and the text is user data. Under a held home each
+    /// write goes through the folder this daemon locked (`home_fs`), not its path, so a home
+    /// replaced after the check passed never gets the text: it lands in the folder that was moved
+    /// away, or nowhere. A texts file written anew and the metadata are each whole or not at all (a
+    /// synced temporary copy renamed over the file); an append is synced before the metadata that
+    /// names it is written.
+    fn save(
+        &self,
+        held: &[(String, Arc<Doc>)],
+        anew: bool,
+    ) -> anyhow::Result<(usize, Vec<Written>)> {
+        let checked = crate::config::refuse_lost_home(&self.path);
+        if let Some(hook) = SAVE_CHECKED.get() {
+            hook(checked.is_ok());
+        }
+        checked?;
+        let data_path = self.data_path();
+        let len_of = |doc: &Doc| u32::try_from(doc.text.len()).unwrap_or(u32::MAX);
+        let live: u64 = held.iter().map(|(_, doc)| u64::from(len_of(doc))).sum();
+        // The current texts file, when it is still as the last save left it.
+        let current = lock(&self.data).filter(|&(_, end)| {
+            !anew
+                && std::fs::symlink_metadata(&data_path)
+                    .is_ok_and(|m| m.len() == map::DATA_HEADER as u64 + end)
+        });
+        let mut placed: Vec<(u64, u32)> = Vec::with_capacity(held.len());
+        let mut appended: Vec<usize> = Vec::new();
+        let mut end = current.map_or(0, |(_, end)| end);
+        for (i, (_, doc)) in held.iter().enumerate() {
+            let len = len_of(doc);
+            match current.and_then(|(id, _)| doc.text.saved_in(id)) {
+                Some((at, saved)) if saved == len => placed.push((at, len)),
+                _ => {
+                    placed.push((end, len));
+                    end += u64::from(len);
+                    appended.push(i);
+                }
+            }
+        }
+        let fits = end - live.min(end) <= live.max(DEAD_FLOOR)
+            && map::DATA_HEADER as u64 + end <= SAVED_BYTES;
+        let (id, text_bytes) = match current.filter(|_| fits) {
+            Some((id, start)) => {
+                use std::io::Write as _;
+                let mut bytes = Vec::with_capacity(usize::try_from(end - start).unwrap_or(0));
+                for &i in &appended {
+                    bytes.extend_from_slice(held[i].1.text.as_bytes());
+                }
+                if !bytes.is_empty() {
+                    let mut file =
+                        crate::home_fs::OpenOptions::new().append(true).open(&data_path)?;
+                    file.write_all(&bytes)?;
+                    file.sync_data()?;
+                }
+                (id, bytes.len())
+            }
+            None => {
+                let (hi, lo) = uuid::Uuid::now_v7().as_u64_pair();
+                let id = (hi ^ lo.rotate_left(17)) | 1;
+                placed.clear();
+                appended = (0..held.len()).collect();
+                end = 0;
+                let mut bytes =
+                    Vec::with_capacity(map::DATA_HEADER + usize::try_from(live).unwrap_or(0));
+                bytes.extend_from_slice(&map::data_header(id));
+                for (_, doc) in held {
+                    let len = len_of(doc);
+                    placed.push((end, len));
+                    end += u64::from(len);
+                    bytes.extend_from_slice(doc.text.as_bytes());
+                }
+                crate::home_fs::write_index_file(&data_path, &bytes)?;
+                (id, bytes.len())
+            }
+        };
+        let docs = held
+            .iter()
+            .zip(&placed)
+            .map(|((key, doc), &(at, len))| SavedDoc {
+                key,
+                stamp: doc.stamp,
+                messages: &doc.messages,
+                first_turn: doc.first_turn,
+                live: doc.live,
+                at,
+                len,
+            })
+            .collect();
+        let meta = Saved { schema: META_SCHEMA, data: id, end, docs };
+        let meta = map::encode(map::META_MAGIC, &meta, std::iter::empty(), 0)?;
+        crate::home_fs::write_index_file(&self.path, &meta)?;
+        *lock(&self.data) = Some((id, end));
+        let written = appended
+            .into_iter()
+            .map(|i| {
+                let (key, doc) = &held[i];
+                (key.clone(), doc.clone(), placed[i].0, placed[i].1)
+            })
+            .collect();
+        Ok((text_bytes + meta.len(), written))
     }
 
     /// Reads a followed chat on from its last read (whole when there is none, or no doc to edit).
@@ -1237,49 +1410,40 @@ impl ChatText {
     }
 }
 
-/// Not under a lost home (`config::mark_home_lost`), as the chat index saves its own cache: the
-/// home there may be another daemon's now, and the text is user data. Under a held home the
-/// write goes through the folder this daemon locked (`home_fs`), not its path, so a home replaced
-/// after the check passed never gets the text: it lands in the folder that was moved away, or
-/// nowhere. Whole or not at all: a synced temporary copy renamed over the file. The bytes written.
-fn save(path: &Path, held: &[(String, Arc<Doc>)]) -> anyhow::Result<usize> {
-    let checked = crate::config::refuse_lost_home(path);
-    if let Some(hook) = SAVE_CHECKED.get() {
-        hook(checked.is_ok());
-    }
-    checked?;
-    let mut at = 0_u64;
-    let docs = held
-        .iter()
-        .map(|(key, doc)| {
-            // A doc's text holds its bound ([`CHAT_BYTES`]), so its length fits.
-            let len = u32::try_from(doc.text.len()).unwrap_or(u32::MAX);
-            let saved = SavedDoc {
-                key,
-                stamp: doc.stamp,
-                messages: &doc.messages,
-                first_turn: doc.first_turn,
-                live: doc.live,
-                at,
-                len,
-            };
-            at += u64::from(len);
-            saved
-        })
-        .collect();
-    let texts = held.iter().map(|(_, doc)| doc.text.as_str());
-    let text_bytes = usize::try_from(at).unwrap_or(usize::MAX);
-    let bytes = map::encode(&Saved { schema: SCHEMA, docs }, texts, text_bytes)?;
-    crate::home_fs::write_index_file(path, &bytes)?;
-    Ok(bytes.len())
+/// A doc whose text a save wrote: its key, the doc, and where its text is among the texts.
+type Written = (String, Arc<Doc>, u64, u32);
+
+/// A doc read back from saved metadata, its text `text`.
+fn doc_of(doc: MetaDoc, text: Text) -> (String, Doc) {
+    let MetaDoc { key, stamp, messages, first_turn, live, .. } = doc;
+    let trigrams = Trigrams::default();
+    (key, Doc { stamp, text, messages, first_turn, live, folds_to_ascii: false, trigrams })
 }
 
-/// The saved copy at `path` mapped, with its metadata and where its texts start: None when it is
-/// missing, past what a run can hold, of another layout or schema, or under a lost home.
+/// The metadata at `path`: None when it is missing, past what a run can hold, of another layout
+/// or schema, or under a lost home.
+fn open_meta(path: &Path) -> Option<Meta> {
+    crate::config::refuse_lost_home(path).ok()?;
+    let file = crate::home_fs::OpenOptions::new().read(true).open(path).ok()?;
+    let (_, meta, _) = map::open::<Meta>(&file, SAVED_BYTES, map::META_MAGIC)?;
+    (meta.schema == META_SCHEMA).then_some(meta)
+}
+
+/// The texts file at `path` mapped: None when it is missing, past what a run can hold, not a
+/// texts file, or under a lost home.
+fn open_data(path: &Path) -> Option<Arc<map::Map>> {
+    crate::config::refuse_lost_home(path).ok()?;
+    let file = crate::home_fs::OpenOptions::new().read(true).open(path).ok()?;
+    map::open_data(&file, SAVED_BYTES)
+}
+
+/// An older build's single-file copy at `path` mapped, with its metadata and where its texts
+/// start: None when it is missing, past what a run can hold, of another layout or schema, or under
+/// a lost home.
 fn open_saved(path: &Path) -> Option<(Arc<map::Map>, Meta, usize)> {
     crate::config::refuse_lost_home(path).ok()?;
     let file = crate::home_fs::OpenOptions::new().read(true).open(path).ok()?;
-    map::open::<Meta>(&file, SAVED_BYTES).filter(|(_, meta, _)| meta.schema == SCHEMA)
+    map::open::<Meta>(&file, SAVED_BYTES, map::MAGIC).filter(|(_, meta, _)| meta.schema == SCHEMA)
 }
 
 /// Test seam: called on the saving thread between a save's home check and its write, with

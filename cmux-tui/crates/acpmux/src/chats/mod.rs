@@ -104,7 +104,8 @@ impl ChatService {
         let text = text::ChatText::with_legacy(
             text_path(&sources),
             sources.acpmux_home.join("chat-index/text-v1.json"),
-        );
+        )
+        .with_v2(sources.acpmux_home.join("chat-index/text-v2.bin"));
         let service = Arc::new(Self {
             sources,
             state: Mutex::new(State {
@@ -609,8 +610,9 @@ fn cache_path(sources: &ChatSources) -> PathBuf {
     sources.acpmux_home.join("chat-index/v1.json")
 }
 
+/// The chat text's metadata; its texts are beside it, in `text-v3.data` (`text.rs`).
 fn text_path(sources: &ChatSources) -> PathBuf {
-    sources.acpmux_home.join("chat-index/text-v2.bin")
+    sources.acpmux_home.join("chat-index/text-v3.bin")
 }
 
 /// The index changes one text pass takes: each chat's last change by key (None: removed), and
