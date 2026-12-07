@@ -50,7 +50,7 @@ public nonisolated struct AgentPageOps {
             "externalAccess.openSettings",
             "dictation.toggle", "dictation.handoff", "dictation.sources", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.openSettings", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
             "transport.open", "transport.send", "transport.close", "transport.ack", "transport.gesture", "transport.gesture.release",
-            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.inference.consent", "cloud.handoffTurn",
+            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.inference.consent", "cloud.limit.ask", "cloud.handoffTurn",
             // Fork before a risky step (paneSnapshot.ts forkFirst): its own line so the list above merges cleanly.
             "cloud.forkFirst",
             // The chat's viewer annotations after each change (annotations/viewerAnnotationBridge.ts).
