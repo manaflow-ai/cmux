@@ -300,6 +300,11 @@ build() {
   rm -rf "${ROOT:?}/cache/apps/$key.tmp" "${ROOT:?}/cache/apps/$key"
   mkdir -p "$ROOT/cache/apps/$key.tmp"
   ditto "$built" "$ROOT/cache/apps/$key.tmp/$(basename "$built")"
+  # The build's symbols, beside the app: the bench build's binaries carry no names (a stall's frame reads
+  # `CmuxNextApp +0x1a557dc`), and the DerivedData that holds the dSYMs is removed below.
+  mkdir -p "$ROOT/cache/apps/$key.tmp/symbols"
+  find "$(dirname "$built")" -maxdepth 2 -name '*.dSYM' -type d -exec cp -R {} "$ROOT/cache/apps/$key.tmp/symbols/" \; 2>/dev/null || true
+  say "build ${sha:0:12}: kept $(find "$ROOT/cache/apps/$key.tmp/symbols" -maxdepth 1 -name '*.dSYM' | wc -l | tr -d ' ') dSYMs of $(dirname "$built")" >&2
   mv "$ROOT/cache/apps/$key.tmp" "$ROOT/cache/apps/$key"
   touch "$ROOT/cache/apps/$key/ok"
   app="$(cached_app "$key")"
@@ -464,6 +469,7 @@ job() {
       app_running="$app"
       ( cd "$harness" && CI_SHARED_CACHE_DIR="$ROOT/cache" exec python3 scripts/cmux-next/split-spring-terminal.py \
           --tag "$(basename "$app" .app | sed 's/^cmux DEV //')" --app "$app" --out "$out" --json "$out/report.json" --suite=large-session \
+          --symbols "$(dirname "$app")/symbols" \
           ${bench_args[@]+"${bench_args[@]}"} ) > "$out/bench.log" 2>&1 &
       bench_pid=$!
       # The suite's own lines, as they come, in the run's log.

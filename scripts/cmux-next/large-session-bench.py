@@ -436,6 +436,61 @@ def build_mock(out: str, given: str | None) -> tuple[str | None, dict]:
     return None, {"error": f"cargo build -p {MOCK_NAME} failed ({code}) in {seconds} s", "log_tail": tail}
 
 
+def symbolicate(report: dict, folder: str | None) -> dict:
+    """Names the frames the app could not name itself (`Image +0x1a557dc`: a bench build's binaries are stripped) with
+    the build's dSYMs in `folder` (`<Image>.framework.dSYM`, `<Image>.dSYM`, ...), in place, everywhere in the report.
+    {"frames", "named", "images"}; a report with no such folder or no atos keeps its offsets and says so."""
+    import re
+    pattern = re.compile(r"([A-Za-z0-9_.]+) \+0x([0-9a-f]+)")
+    found: dict = {}
+
+    def walk(value, visit):
+        if isinstance(value, str):
+            return visit(value)
+        if isinstance(value, list):
+            return [walk(v, visit) for v in value]
+        if isinstance(value, dict):
+            return {walk(k, visit) if isinstance(k, str) else k: walk(v, visit) for k, v in value.items()}
+        return value
+
+    def collect(text):
+        for image, offset in pattern.findall(text):
+            found.setdefault(image, set()).add(offset)
+        return text
+    walk(report, collect)
+    out = {"folder": folder, "frames": sum(len(v) for v in found.values()), "named": 0, "images": {}}
+    if not found or not folder or not os.path.isdir(folder):
+        out["note"] = "no frame to name" if not found else "no symbols folder beside this app: frames stay as image offsets"
+        return out
+    names: dict = {}
+    for image, offsets in found.items():
+        dwarf = next((p for p in __import__("glob").glob(os.path.join(folder, "*.dSYM", "Contents", "Resources", "DWARF", "*"))
+                      if os.path.basename(p) == image), None)
+        if not dwarf:
+            out["images"][image] = "no dSYM"
+            continue
+        ordered = sorted(offsets)
+        try:
+            done = subprocess.run(["/usr/bin/xcrun", "atos", "-o", dwarf, "--offset"] + ["0x" + o for o in ordered],
+                                  capture_output=True, text=True, timeout=300, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            out["images"][image] = f"atos: {error}"[:200]
+            continue
+        lines = done.stdout.splitlines()
+        named = 0
+        for offset, line in zip(ordered, lines):
+            line = line.strip()
+            if line and not line.startswith("0x"):
+                names[(image, offset)] = line[:200]
+                named += 1
+        out["images"][image] = f"{named} of {len(ordered)} named"
+        out["named"] += named
+    renamed = walk(report, lambda text: pattern.sub(lambda m: names.get((m.group(1), m.group(2)), m.group(0)), text))
+    report.clear()
+    report.update(renamed)
+    return out
+
+
 def fixture_module():
     """scripts/perf-bench/session_fixture.py (the cached saved sessions, cmux#76418) as a module, or None when this
     checkout does not have it."""
@@ -1843,6 +1898,7 @@ def main(argv=None) -> int:
     ap.add_argument("--tick-lanes", type=int, default=20)
     ap.add_argument("--mock", help=f"a built {MOCK_NAME} (default: cargo build of the crate at this checkout)")
     ap.add_argument("--no-relaunch", action="store_true")
+    ap.add_argument("--symbols", help="a folder of this app's dSYMs: the stalls' frames are named with them (atos)")
     ap.add_argument("--gate", action="store_true", help="exit 1 on fail or crashed, 2 on blind (default: always 0)")
     opts, _ = ap.parse_known_args(argv)
     os.makedirs(opts.out, exist_ok=True)
@@ -1879,6 +1935,8 @@ def main(argv=None) -> int:
                            for arm, a in arms.items() for name, b in (a.get("bursts") or {}).items() if b.get("correct") is False]
     report["competitors"] = {arm: a.get("competitors") for arm, a in arms.items() if a.get("competitors")}
     report["perfect"] = perfect(report)
+    report["symbols"] = symbolicate(report, opts.symbols)
+    print(f"large-session: symbols: {json.dumps(report['symbols'])[:400]}", flush=True)
     for row in report["perfect"]:
         word = "NOT MEASURED" if row["pass"] is None else "PASS" if row["pass"] else "FAIL"
         print(f"large-session: perfect? {row['name']}: {word} ({row['detail']})", flush=True)
