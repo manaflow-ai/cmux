@@ -961,7 +961,8 @@ export function drawPaneComposer({
               is what it needs (Settings > Cloud) and Dismiss. */}
             <Notice id="cloud-v2-turn-refused" tier="error" when={cloudV2TurnNotice}>
               <output className="acpmux-switch-notice acpmux-folder-choice" data-cloud-v2-refusal="">
-                <span role="alert">{cloudV2TurnNotice?.message}</span>{" "}
+                {/* A plan limit says what was hit in its own words (CloudLimitActions), never the server's sentence. */}
+                {!cloudV2TurnNotice?.limit && <span role="alert">{cloudV2TurnNotice?.message}</span>}{" "}
                 {cloudV2TurnNotice?.setUp && (
                   <a className="acpmux-folder-choice-button" data-action="set-up-cloud" href={settingsLink("cloud")}>
                     {t("cloudSetup.title")}
@@ -978,14 +979,10 @@ export function drawPaneComposer({
                     {t("cloudIncluded.review")}
                   </button>
                 )}{" "}
-                {/* A plan limit: the share used, then Upgrade, Buy credits, the data-tier switch, own login (the
-                  start card's own row), with its Not now as the dismiss. */}
+                {/* A plan limit: one line here, and its dialog with the ways to pay past it (Upgrade, Buy usage
+                  credits). */}
                 {cloudV2TurnNotice?.limit ? (
-                  <CloudLimitActions
-                    limit={cloudV2TurnNotice.limit}
-                    runHereLabel=""
-                    onDismiss={dismissCloudV2TurnNotice}
-                  />
+                  <CloudLimitActions limit={cloudV2TurnNotice.limit} onDismiss={dismissCloudV2TurnNotice} />
                 ) : (
                   <button
                     type="button"

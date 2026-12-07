@@ -60,6 +60,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudRepickChat: "cloudRepickChat"
         case .cloudAnswerStart: "cloudAnswerStart"
         case .cloudInferenceConsent: "cloudInferenceConsent"
+        case .cloudLimitAsk: "cloudLimitAsk"
         case .sandboxState: "sandboxState"
         case .cloudHandoffTurn: "cloudHandoffTurn"
         case .cloudForkFirst: "cloudForkFirst"

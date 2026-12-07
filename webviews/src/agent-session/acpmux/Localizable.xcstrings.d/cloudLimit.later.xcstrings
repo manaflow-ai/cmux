@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "cloudLimit.modelHint" : {
-      "comment" : "Under a Cloud limit card's numbers when no larger plan exists: the way to keep working.",
+    "cloudLimit.later" : {
+      "comment" : "A Cloud plan limit's dialog: the button, and the close button's name, that closes it without paying.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Use your own Claude or Codex account to keep going."
+            "value" : "Later"
           }
         }
       }

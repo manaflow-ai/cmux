@@ -632,6 +632,9 @@ public final class AgentPaneModel {
     /// Asks the person the shared-data consent in the view's native dialog and answers the page's reply
     /// (``AgentPaneInferenceConsent/reply(agreed:)``); nil: the page draws its own sheet.
     @ObservationIgnored public var onInferenceConsent: (@MainActor (_ ask: AgentPaneInferenceConsent) async -> [String: Any])?
+    /// Asks the person about a Cloud plan limit in the view's native dialog and answers the page's reply
+    /// (``AgentPaneCloudLimitAsk/reply(_:)``); nil: the page draws its own sheet.
+    @ObservationIgnored public var onCloudLimitAsk: (@MainActor (_ ask: AgentPaneCloudLimitAsk) async -> [String: Any])?
     /// Asks the user to enable a folder harness profile (the view's native Enable harness sheet).
     @ObservationIgnored public var onConfirmHarness: (@MainActor (_ prompt: AgentPaneHarnessEnablePrompt, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
 
@@ -944,6 +947,11 @@ public final class AgentPaneModel {
         case .cloudInferenceConsent(let ask):
             guard let onInferenceConsent else { return Self.unsupported(AgentPaneInferenceConsent.method) }
             return await onInferenceConsent(ask)
+        // A Cloud plan limit in the app's own dialog: the view asks and answers (a paying button only on the
+        // person's own click). No view (a pane not on screen): the page draws its own sheet.
+        case .cloudLimitAsk(let ask):
+            guard let onCloudLimitAsk else { return Self.unsupported(AgentPaneCloudLimitAsk.method) }
+            return await onCloudLimitAsk(ask)
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudHandoffTurn(let session):

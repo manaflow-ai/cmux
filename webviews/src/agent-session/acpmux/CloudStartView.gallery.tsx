@@ -293,8 +293,8 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       },
     },
     "limit-model-usage": {
-      note: "The month's included model usage is used: the limit's sheet, in the shared-data ask's format, over the chat's own line. Upgrade is filled and first, then Buy credits, the free shared-data switch with the server's multiple, the person's own account and This Mac.",
-      height: 620,
+      note: "The month's included model usage is used: the page's own card (the app draws its dialog instead, in the app), in the shared-data ask's format, over the chat's line. Two ways to pay, Buy usage credits and the filled Upgrade, and a close button at its corner.",
+      height: 460,
       props: {
         start: {
           ...begun,
@@ -321,8 +321,8 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       },
     },
     "limit-model-usage-window": {
-      note: "The rolling five-hour window is used on a backend that sells no credits: the headline says for now, the numbers say which window and when it resets, and no line speaks of credits or purchases.",
-      height: 560,
+      note: "The rolling five-hour window is used: the headline says for now, and the numbers say which window and when it resets. Buy usage credits opens the billing page on a backend that sells no pack here.",
+      height: 460,
       props: {
         start: {
           ...begun,
@@ -363,8 +363,8 @@ export default componentEntry<ComponentProps<typeof CloudStartView>>({
       },
     },
     "limit-machine-minutes": {
-      note: "The plan's machine minutes are used: the same sheet. Upgrade leads, then Buy credits, Retry and This Mac.",
-      height: 560,
+      note: "The plan's machine minutes are used: the same card, with Buy usage credits and the filled Upgrade.",
+      height: 460,
       props: {
         start: {
           ...begun,
