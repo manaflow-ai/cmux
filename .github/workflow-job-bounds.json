@@ -11,8 +11,6 @@
     "auto-resume-nightly-notarization.yml:staple-stapled": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "auto-resume-nightly-notarization.yml:verify-stapled": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "backend-migrations.yml:gate": "the required check `backend migrations applied` on main: on a cancel it must run and fail, because a skipped required check reads as passing",
-    "backend.yml:journey-preview": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
-    "backend.yml:journey-production": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "backend.yml:promote-gates": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "backend.yml:promote-production": "a nightly, dev or promote delivery workflow: its behaviour stays its owner's call (2026-11-18 brief: timeouts only); left for the owner to move to !cancelled()",
     "ci-web.yml:react-apps-check": "the React apps gate: a cancelled run reports a red gate, never a skipped (passing) one (tests/test_ci_change_areas.py holds it)",
