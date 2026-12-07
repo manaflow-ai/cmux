@@ -128,12 +128,10 @@ final class Fresh {
     init(owner: Owner) { self.owner = owner }
 }
 """
-# A try! and nothing else: no blocking read for the guardrails (main-blocking) to refuse on their own.
+# A forced try in a stored property keeps this fixture independent of the guardrails.
 NEW_WITH_TRY_ONLY = """import Foundation
 struct Fresh {
-    func pattern() -> NSRegularExpression {
-        try! NSRegularExpression(pattern: "a+")
-    }
+    private let pattern = try! NSRegularExpression(pattern: "a+")
 }
 """
 # Clean for the scanners and the guardrails: the read goes through the checked seam (CmuxNextCompat/Threading)
@@ -616,7 +614,7 @@ class PrePushGateTests(unittest.TestCase):
         self.assertIn("First.swift", output, "the first of a new branch's two commits is the push's own")
         self.assertIn("2 own commit(s)", output)
 
-    def test_a_push_nothing_bounds_is_refused_with_what_to_fetch(self):
+    def test_a_push_nothing_bounds_defers_to_ci_and_says_what_to_fetch(self):
         # No ref of the remote at all in this clone: nothing can tell the push's own commits (one line per ref, no
         # traceback), and nothing judges HEAD~1 alone. The cmux-next gate now warns and passes here (Leo 2026-11-22:
         # refuse only for the pusher's own diff). The web lint says the same and, since #49904 (Leo 2026-11-22: lint
@@ -635,10 +633,11 @@ class PrePushGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("nothing was checked, and the push goes through UNCHECKED", output)
         self.assertIn("cannot tell which commits are this push's own", output)
+        self.assertIn("Swift typecheck scope unavailable", output)
         self.assertIn("git fetch origin", output)
         self.assertNotIn("Traceback", output)
 
-    def test_a_snapshot_without_push_range_refuses_the_push_and_says_how_to_fix_it(self):
+    def test_a_snapshot_without_push_range_defers_to_ci_and_says_how_to_fix_it(self):
         # The cmux-next gate warns and passes (CannotDecide); the web lint never stops a push (#49904). The fix is named.
         snapshot = Path(self.git("config", "--get", "core.hooksPath").stdout.strip()) / "cmux-next-checks"
         (snapshot.resolve() / "push_range.py").unlink()
@@ -650,6 +649,7 @@ class PrePushGateTests(unittest.TestCase):
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
         self.assertIn("push_range.py is missing; rerun scripts/install-git-hooks.sh", output)
+        self.assertIn("Swift typecheck scope unavailable", output)
         self.assertNotIn("Traceback", output)
 
     STALE = "the installed hook is older than the checks this push needs: rerun scripts/install-git-hooks.sh"

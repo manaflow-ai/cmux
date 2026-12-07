@@ -602,11 +602,24 @@ if [[ -n "${CMUX_PREPUSH_TYPECHECK_SKIP_REASON:-}" ]]; then
 elif (( HAS_WORK_TREE )); then
     TYPECHECK_CHANGED=()
     # Use the same push scope as the gate above. A new branch may have been cut from main or another integration ref.
-    bounded "Swift typecheck scope" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
-        "$PYTHON3_BIN" -I "$CHECKS/push_range.py" "$REPO_ROOT" "$PUSHED_REMOTE" < "$REFS_FILE" > "$REFS_FILE.swift-paths"
-    while IFS= read -r -d '' f; do
-        [[ -f "$REPO_ROOT/$f" ]] && TYPECHECK_CHANGED+=("$f")
-    done < "$REFS_FILE.swift-paths"
+    SCOPE_STATUS=0
+    if [[ -f "$CHECKS/push_range.py" ]]; then
+        bounded "Swift typecheck scope" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
+            "$PYTHON3_BIN" -I "$CHECKS/push_range.py" "$REPO_ROOT" "$PUSHED_REMOTE" < "$REFS_FILE" > "$REFS_FILE.swift-paths" || SCOPE_STATUS=$?
+    else
+        echo "pre-push: push_range.py is missing; rerun scripts/install-git-hooks.sh." >&2
+        SCOPE_STATUS=2
+    fi
+    if (( SCOPE_STATUS == 2 )); then
+        echo "pre-push: Swift typecheck scope unavailable; CI's swift build-break lint checks it." >&2
+        printf '%s\n' "Swift typecheck scope" >> "$REFS_FILE.let-through"
+    elif (( SCOPE_STATUS != 0 )); then
+        exit "$SCOPE_STATUS"
+    else
+        while IFS= read -r -d '' f; do
+            [[ -f "$REPO_ROOT/$f" ]] && TYPECHECK_CHANGED+=("$f")
+        done < "$REFS_FILE.swift-paths"
+    fi
     if (( ${#TYPECHECK_CHANGED[@]} )); then
         if [[ -f "$TYPECHECK_LINT" ]]; then
             bounded "swift break lint" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
