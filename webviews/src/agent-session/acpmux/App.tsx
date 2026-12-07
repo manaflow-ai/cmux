@@ -932,7 +932,8 @@ import { replyElsewhere } from "./homeInboxModel";
 import { quoteInReply } from "./conversation/selectionReplyModel";
 import { answerPrompt, askQuote } from "./conversation/nextStepAsk";
 import { type HatQuestionActions } from "./question/HatQuestions";
-import { reply as questionReply, replyParams, selection } from "./question/model";
+import { reply as questionReply, selection } from "./question/model";
+import { deliverAnswer } from "./question/deliverAnswer";
 export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
@@ -1106,7 +1107,7 @@ const hatActions = (
     });
     // A started chat's question is answered as its card would, sent by the host for the chat this pane doesn't show; a host that can't opens that chat (`replyElsewhere`).
     if (question.source === "child") return replyElsewhere(callNative, sent, () => openAsker(question));
-    return callNative("chat.permission", replyParams(sent));
+    return deliverAnswer(sent, asked);
   },
   // A started chat's question in the person's own words: its Other, sent the same way.
   reply: (question, text) => {

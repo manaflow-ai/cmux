@@ -2246,7 +2246,7 @@ export function paneSnapshotEffect({
             typeof value === "string" ? value : undefined,
             typeof keepAs === "string" ? keepAs : undefined,
           ),
-        "chat.permission": ({ permissionId, optionId, answers, annotations, sessionId, forkFirst }) =>
+        "chat.permission": ({ permissionId, optionId, answers, annotations, sessionId, forkFirst, inChat }) =>
           client.permission(
             String(permissionId),
             optionId === undefined || optionId === null ? undefined : String(optionId),
@@ -2255,6 +2255,7 @@ export function paneSnapshotEffect({
             typeof sessionId === "string" && sessionId ? sessionId : undefined,
             annotations && typeof annotations === "object" ? (annotations as Record<string, unknown>) : undefined,
             forkFirstOffer(forkFirst),
+            inChat === true,
           ),
         "chat.plan.build": ({ permissionId, target, sessionId, plan }) =>
           client.planBuild(
