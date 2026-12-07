@@ -197,18 +197,20 @@ if grep -Fq 'github.rest.repos.getBranch' "$WORKFLOW_FILE"; then
   exit 1
 fi
 
-# Nightlies only on our own Mac minis (tests/test_nightly_owned_minis_only.py): the owned nightly-only pool,
-# or the one nightly mini while vars.CI_NIGHTLY_MINI is set (tests/test_nightly_one_mini.py).
-if ! awk -v refresh_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_MINI || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}" '
+# Nightlies only on our own Mac minis (tests/test_nightly_owned_minis_only.py): the owned nightly-only pool.
+# #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of this route, and nightly.yml may share the value as a YAML
+# anchor (#73944), so the runs-on line is matched with an optional `&anchor` before the whole expression.
+if ! awk -v refresh_runner="\${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}" '
   # The schedule gate and runner are on the nightly.yml caller job, the rest on the called refresh-compilation-cache.
   /^  refresh-compilation-caches?:/ { in_refresh=1; next }
   in_refresh && /^  [a-zA-Z0-9_-]+:/ { in_refresh=0 }
   # 90 with one-mini mode off; the mode adds room for the glaeda capacity wait (tests/test_nightly_mini_gate_timeouts.py).
-  in_refresh && (/timeout-minutes: 90$/ || /timeout-minutes: \$\{\{ vars\.CI_NIGHTLY_MINI != .* && [0-9]+ \|\| 90 \}\}$/) { saw_cold_build_timeout=1 }
+  # #75070 folded the mode out: the called workflow now reads `${{ 90 }}`.
+  in_refresh && (/timeout-minutes: 90$/ || /timeout-minutes: \$\{\{ 90 \}\}$/ || /timeout-minutes: \$\{\{ vars\.CI_NIGHTLY_MINI != .* && [0-9]+ \|\| 90 \}\}$/) { saw_cold_build_timeout=1 }
   in_refresh && /if: github\.event_name == '\''schedule'\'' && github\.event\.schedule == '\''17 \*\/6 \* \* \*'\''/ { saw_schedule_gate=1 }
   # Match the whole expression, not a prefix of it, so a route that adds a
   # fallback off the owned minis fails here.
-  in_refresh && index($0, refresh_runner) { saw_release_runner=1 }
+  in_refresh && /^ +runs-on: (&[A-Za-z0-9_-]+ )?\$\{\{/ && substr($0, index($0, "${{")) == refresh_runner { saw_release_runner=1 }
   in_refresh && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_release_xcode=1 }
   in_refresh && /select-ci-xcode\.sh/ { saw_xcode_selection=1 }
   in_refresh && /^      - name: Restore Xcode compilation cache/ { saw_lookup=1 }
