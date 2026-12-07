@@ -86,7 +86,9 @@ fn a_registry_another_build_left_is_read_and_written_by_this_one() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
+    let timed = std::time::Instant::now();
     check(&registry, &expected, "as the other build left it");
+    let first_reads = timed.elapsed();
 
     // This build's own records: some name the first listed subject, some are agent records; sealed.
     let first = expected
@@ -138,7 +140,8 @@ fn a_registry_another_build_left_is_read_and_written_by_this_one() {
     expected["rounds"] = round.into();
     fs::write(&expected_path, serde_json::to_vec_pretty(&expected).unwrap()).unwrap();
     println!(
-        "downgrade_read: round {round}: opened in {open_time:?}; {} subjects and {} agent records \
+        "downgrade_read: round {round}: opened in {open_time:?}; first reads of the listed records \
+         {first_reads:?}; {} subjects and {} agent records \
          read as listed; appended {} records; storage objects at the open: {objects:?}",
         expected.get("subjects").and_then(|s| s.as_array()).map_or(0, Vec::len),
         expected.get("agent_sequences").and_then(|s| s.as_array()).map_or(0, Vec::len),

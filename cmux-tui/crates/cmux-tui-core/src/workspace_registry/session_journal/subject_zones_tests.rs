@@ -327,7 +327,11 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(4_000_000);
-    let root = root("large-index");
+    // With `CMUX_TEST_DOWNGRADE_FIXTURE` the moved registry is kept there for another build to open
+    // (`downgrade_read_tests.rs`): what a start of an older build costs after this move.
+    let keep = std::env::var("CMUX_TEST_DOWNGRADE_FIXTURE").ok().map(PathBuf::from);
+    let root = keep.clone().unwrap_or_else(|| root("large-index"));
+    let _ = fs::remove_dir_all(&root);
     let registry = WorkspaceRegistry::open(&root, "zones").unwrap();
     let path = registry.session_journal_database_path().unwrap();
     let number = |registry: &WorkspaceRegistry, sql: &str| -> i64 {
@@ -466,6 +470,38 @@ fn a_large_index_of_an_older_build_is_backfilled_in_short_steps_and_dropped_at_t
         "subject_zones_large: wal_file_high_water_bytes={}",
         registry.connection.wal_file_bytes().1
     );
+    if keep.is_some() {
+        let subjects = [1_000_i64, 1_000 + rows / 16, 1_000 + rows / 9]
+            .into_iter()
+            .map(|sequence| {
+                let db = registry.connection.get();
+                let id: String = db
+                    .query_row(
+                        "SELECT id FROM journal_subject_index WHERE sequence = ?1 LIMIT 1",
+                        [sequence],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let sequences: Vec<i64> = db
+                    .prepare(
+                        "SELECT sequence FROM journal_subject_index
+                         WHERE kind = 'tab' AND id = ?1 ORDER BY sequence",
+                    )
+                    .unwrap()
+                    .query_map([&id], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                serde_json::json!({ "kind": "tab", "id": id, "sequences": sequences })
+            })
+            .collect::<Vec<_>>();
+        registry.connection.get().execute_batch("PRAGMA wal_checkpoint(TRUNCATE);").ok();
+        drop(registry);
+        let expected = serde_json::json!({ "session": "zones", "subjects": subjects, "rounds": 0 });
+        fs::write(root.join("expected.json"), serde_json::to_vec_pretty(&expected).unwrap())
+            .unwrap();
+        return;
+    }
     drop(registry);
     let _ = fs::remove_dir_all(&root);
 }
