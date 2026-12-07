@@ -160,6 +160,7 @@ def ratios(small: dict, large: dict) -> dict:
             arm = arm.get(key) if isinstance(arm, dict) else None
         return arm
     paths = {"launch_first_window_frame_ms": ("relaunch", "first_window_frame_ms"),
+             "launch_main_to_first_frame_ms": ("relaunch", "main_ms"), "launch_model_loaded_s": ("relaunch", "model_loaded_s"),
              "launch_ready_s": ("relaunch", "ready_s"), "seed_s_per_workspace": ("seed", "s_per_workspace"),
              "idle_app_cpu_pct": ("idle", "app_cpu_pct"), "idle_daemon_cpu_pct": ("idle", "daemon_cpu_pct"),
              "idle_disk_write_bytes_per_s": ("idle", "disk_write_bytes_per_s"),
@@ -314,7 +315,12 @@ class Arm:
         # watchdog from 100 ms, Chromium on its mock key store (no keychain dialog over the window).
         env = {"CMUX_NEXT_AGENT_PANE_MOCK": None, "ACPMUX_AGENT_LAUNCH": None, "CMUX_NEXT_HANG_THRESHOLD_MS": "100",
                "CMUX_MOCK_KEYCHAIN": "1"}
-        if not self.mock:
+        if self.mock:
+            # acpmux reads a DEV build's own harness folder only when its home is under $HOME/.acpmux, and a fleet
+            # step's HOME is a scratch folder: with it the mock's profile was never loaded ("unknown harness codex").
+            import bench_launch
+            env["HOME"] = bench_launch.account_home()
+        else:
             env = {"CMUX_NEXT_HANG_THRESHOLD_MS": "100", "CMUX_MOCK_KEYCHAIN": "1"}
         self.bench = BenchApp(self.opts.app, out=self.out, config=self.fixture.big_config(self.opts.config_bytes),
                               log_name=f"app-{'fresh' if fresh else 'relaunch'}.log", env=env, fresh_state=fresh)
@@ -323,7 +329,9 @@ class Arm:
 
     def note_agents(self, phase):
         now = agent_processes(self.mock, self.bench.app)
-        gone = died(self.seen, now)
+        gone_all = died(self.seen, now)
+        # Only a mock chat's own process is the load: the bundle's other agent hosts (titles, the Chief) come and go.
+        gone = [pid for pid in gone_all if self.seen[pid]["kind"] == "mock_codex"]
         self.seen.update(now)
         agents = self.report["agents"]
         agents.setdefault("phases", {})[phase] = {
@@ -331,9 +339,10 @@ class Arm:
             "agent_host": sum(1 for p in now.values() if p["kind"] == "agent_host"),
             "rss_mb": round(sum(p["rss_kb"] for p in now.values()) / 1024, 1), "gone_since_last": len(gone)}
         agents["died"] = sorted(set(agents.get("died") or []) | set(gone))
-        agents["seen_max"] = len(self.seen)
+        agents["seen_max"] = sum(1 for p in self.seen.values() if p["kind"] == "mock_codex")
+        agents["hosts_ended"] = agents.get("hosts_ended", 0) + len(gone_all) - len(gone)
         if gone:
-            self.say(f"AGENTS DIED: {len(gone)} agent processes ended before {phase} was read (pids {gone[:10]})")
+            self.say(f"AGENTS DIED: {len(gone)} mock agent processes ended before {phase} was read (pids {gone[:10]})")
         return now
 
     # ----- phases
@@ -363,7 +372,7 @@ class Arm:
         seed["s_per_workspace"] = round(seed["seconds"] / max(1, seed["workspaces"] - 1), 4)
         self.report["seed"] = seed
         self.say(f"seeded {seed['workspaces']} of {self.workspaces} workspaces in {seed['seconds']} s")
-        time.sleep(5)  # the seed's own flushes land before the first window
+        time.sleep(15)  # the seed's own flushes and writes land before the idle window
         self.note_agents("seed")
 
     def doctor(self, seconds, name):
