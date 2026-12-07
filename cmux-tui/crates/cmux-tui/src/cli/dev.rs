@@ -12,7 +12,7 @@ use super::surface::Surface;
 
 const UI_LAYER_REPO_ENV: &str = "CMUX_UI_LAYER_REPO";
 
-/// The branch a launcher whose script this checkout predates runs from (fresh_fallback).
+/// The branch a launcher whose script this checkout predates runs from.
 const FRESH_BASE: &str = "feat-cmux-next";
 
 /// A checkout launcher the curated `cmux` surface runs for a pair of words.
@@ -23,11 +23,9 @@ struct Launcher {
     dev_only: bool,
     /// It opens windows, so only a Mac runs it.
     macos_only: bool,
-    /// A checkout older than the script still runs it: from a worktree of origin's FRESH_BASE under that
-    /// checkout's git dir, fetched now. `cmux ios verify` failed in a lane's stale checkout ("no
-    /// scripts/ci/ios-verify.sh"; merge-flow lane, 2026-11-29), and its loop verifies a PR by number, so
-    /// which checkout starts it does not matter.
-    fresh_fallback: bool,
+    /// When the local script is missing, print this help without fetching.
+    /// Other invocations run from a fresh worktree of FRESH_BASE.
+    fallback_help: Option<&'static str>,
 }
 
 const LAUNCHERS: [Launcher; 3] = [
@@ -36,7 +34,7 @@ const LAUNCHERS: [Launcher; 3] = [
         script: "Prototypes/UiLayerHost/launch.sh",
         dev_only: true,
         macos_only: true,
-        fresh_fallback: false,
+        fallback_help: None,
     },
     // The view shell: the UI in real windows on the mock host (Prototypes/ViewShell/README.md). It
     // reads nothing of the person's data but their theme, so any build may open it.
@@ -45,7 +43,7 @@ const LAUNCHERS: [Launcher; 3] = [
         script: "Prototypes/ViewShell/launch.sh",
         dev_only: false,
         macos_only: true,
-        fresh_fallback: false,
+        fallback_help: None,
     },
     // The iOS verify loop (scripts/ci/ios_verify.py): proves a pull request's affected iOS flows on its
     // head on the fleet's warm simulators and posts the proof the `cmux/ios-fast` gate needs. It drives
@@ -55,7 +53,11 @@ const LAUNCHERS: [Launcher; 3] = [
         script: "scripts/ci/ios-verify.sh",
         dev_only: false,
         macos_only: false,
-        fresh_fallback: true,
+        fallback_help: Some(
+            "Usage: cmux ios verify [--pr N] [--workers HOSTS] \
+             [--pair-e2e {auto,always,never}] [--plan]\n\n\
+             Run this help from a current cmux checkout for the full option list.",
+        ),
     },
 ];
 
@@ -83,7 +85,7 @@ fn requested_rest<'a>(args: &'a [String], launcher: &Launcher) -> Option<&'a [St
     head.iter().map(String::as_str).eq(launcher.words).then_some(rest)
 }
 
-/// Whether `args` start a launcher (it runs a checkout's script before reading `--help`).
+/// Whether `args` start a checkout launcher.
 pub(super) fn is_requested(args: &[String]) -> bool {
     LAUNCHERS.iter().any(|launcher| requested_rest(args, launcher).is_some())
 }
@@ -101,8 +103,15 @@ fn run_launcher(launcher: &Launcher, args: &[String]) -> i32 {
         return 1;
     }
 
-    let found = repository_root(launcher.script).or_else(|error| {
-        if !launcher.fresh_fallback {
+    let local = repository_root(launcher.script);
+    if let (Err(_), Some(help), [flag]) = (&local, launcher.fallback_help, args)
+        && (flag == "-h" || flag == "--help")
+    {
+        println!("{help}");
+        return 0;
+    }
+    let found = local.or_else(|error| {
+        if launcher.fallback_help.is_none() {
             return Err(error);
         }
         let current = env::current_dir().map_err(|_| error.clone())?;
