@@ -24,7 +24,7 @@ struct Upstream {
 
 /// github.com as the failing proxy saw it: each request waits `delay`, then 502. Healthy, it
 /// answers an anonymous caller 401 at once (as github.com does for a private repository).
-async fn upstream(State(u): State<Arc<Upstream>>) -> Response {
+async fn fake_upstream(State(u): State<Arc<Upstream>>) -> Response {
     u.hits.fetch_add(1, Ordering::SeqCst);
     if u.healthy.load(Ordering::SeqCst) {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -50,12 +50,8 @@ async fn listen(router: Router) -> SocketAddr {
 
 async fn world(delay: Duration, deadline: Duration, cooldown: Duration) -> World {
     let tmp = tempfile::tempdir().unwrap();
-    let up = Arc::new(Upstream {
-        hits: AtomicU64::new(0),
-        delay,
-        healthy: AtomicBool::new(false),
-    });
-    let upstream = listen(Router::new().fallback(self::upstream).with_state(up.clone())).await;
+    let up = Arc::new(Upstream { hits: AtomicU64::new(0), delay, healthy: AtomicBool::new(false) });
+    let upstream = listen(Router::new().fallback(fake_upstream).with_state(up.clone())).await;
     let mut cfg = cmux_git_cache::Config::new(tmp.path().join("cache"));
     cfg.upstream = format!("http://{upstream}");
     cfg.upstream_deadline = deadline;
