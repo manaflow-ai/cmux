@@ -32,7 +32,7 @@ from pathlib import Path
 
 import yaml
 
-from test_ci_required_checks_are_bounded import context_of, load
+from test_ci_required_checks_are_bounded import load, required_check_owners
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -65,19 +65,9 @@ def events(workflow: dict) -> dict:
 
 
 def violations(workflows: dict[Path, dict], required: tuple[str, ...] = REQUIRED_CHECKS) -> list[str]:
-    owners: dict[str, set[Path]] = {}
-    for path, workflow in workflows.items():
-        for job_id, job in (workflow.get("jobs") or {}).items():
-            if not isinstance(job, dict):
-                continue
-            try:
-                context = context_of(job_id, job, path, workflow)
-            except ValueError:
-                # The timeout guard reports a malformed CLA route; here it is
-                # enough that the job cannot be matched by name.
-                continue
-            if context in required:
-                owners.setdefault(context, set()).add(path)
+    # The timeout guard reports malformed names. Here an unmatched required
+    # check is enough to fail.
+    owners = required_check_owners(workflows, required, [])
 
     failures = [
         f"required check {context!r} matches no job, so nothing here can guard it"
