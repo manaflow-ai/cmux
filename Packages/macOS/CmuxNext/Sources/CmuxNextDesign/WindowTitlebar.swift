@@ -185,17 +185,28 @@ public struct WindowTitlebar {
 
     /// Whether `view` sits in the window's titlebar band (a full-size
     /// content view in the top row, even when the layout pads it a few
-    /// points below the window's top edge).
+    /// points below the window's top edge), where a press can move the window: never in full screen, which has no band.
     public static func isInTopRow(_ view: NSView) -> Bool {
         guard let window = view.window else { return false }
-        return isInTopRow(view.convert(view.bounds, to: nil), in: window)
+        return overlaps(view.convert(view.bounds, to: nil), TitlebarDragPolicy.bandRect(in: window))
     }
 
-    /// Whether `frame` (window coordinates) lies in `window`'s titlebar band: a view's frame where
-    /// its pane will rest, for chrome that lays out once for its final place.
+    /// Whether `frame` (window coordinates) lies in `window`'s top row: a view's frame where its pane will rest, for
+    /// chrome that lays out once for its final place on the row's line. In full screen the titlebar band is empty
+    /// (`contentLayoutRect` is the whole content), yet the row keeps its line (``lightsCenterY(in:content:)``): its
+    /// band is the native titlebar's height at the content's top, so the tabs and the pane's buttons stay on it.
     public static func isInTopRow(_ frame: CGRect, in window: NSWindow) -> Bool {
-        let band = TitlebarDragPolicy.bandRect(in: window)
-        return band.height > 0 && frame.maxY > band.minY && frame.minY < band.maxY
+        var band = TitlebarDragPolicy.bandRect(in: window)
+        if band.height <= 0, window.styleMask.contains(.fullScreen), let content = window.contentView {
+            let bounds = content.convert(content.bounds, to: nil)
+            band = CGRect(x: bounds.minX, y: bounds.maxY - TrafficLightsLine.nativeTitlebarHeight, width: bounds.width,
+                          height: TrafficLightsLine.nativeTitlebarHeight)
+        }
+        return overlaps(frame, band)
+    }
+
+    private static func overlaps(_ frame: CGRect, _ band: CGRect) -> Bool {
+        band.height > 0 && frame.maxY > band.minY && frame.minY < band.maxY
     }
 }
 
