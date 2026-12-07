@@ -682,6 +682,7 @@ export function NewTabScreen(props: Props) {
     allowImages: snapshot.summary?.promptCapabilities?.image !== false,
     dropZone: () => fieldElement()?.closest(".acpmux-main") ?? null,
     dropTarget: () => fieldElement()?.closest(".nt-box") ?? null,
+    dropField: () => field.current,
     locked: () => props.cloudStarting === true,
     // Shell mode is a terminal and takes no attachment: the paste stays text.
     pasteTarget: (target) => (!shell && fieldElement()?.contains(target) ? { uploads: false } : undefined),
