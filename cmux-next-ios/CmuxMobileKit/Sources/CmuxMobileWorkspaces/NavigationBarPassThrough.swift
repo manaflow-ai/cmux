@@ -21,7 +21,9 @@ enum NavigationBarPassThrough {
     /// the marker's element (`workspace.navPassThrough`).
     static var passed = 0
     static var kept = 0
-    static var debugLine: String { "installed=\(installed) passed=\(passed) kept=\(kept)" }
+    /// The class of the last view the bar kept a touch for.
+    static var keptClass = "-"
+    static var debugLine: String { "installed=\(installed) passed=\(passed) kept=\(kept) by=\(keptClass)" }
     #endif
     nonisolated(unsafe) private static var key: UInt8 = 0
 
@@ -71,7 +73,14 @@ extension UINavigationBar {
         guard let hit, NavigationBarPassThrough.passes(self) else { return hit }
         let keeps = NavigationBarPassThrough.isControl(hit, in: self)
         #if DEBUG
-        if event?.type == .touches { if keeps { NavigationBarPassThrough.kept += 1 } else { NavigationBarPassThrough.passed += 1 } }
+        if event?.type == .touches {
+            if keeps {
+                NavigationBarPassThrough.kept += 1
+                NavigationBarPassThrough.keptClass = NSStringFromClass(type(of: hit))
+            } else {
+                NavigationBarPassThrough.passed += 1
+            }
+        }
         #endif
         return keeps ? hit : nil
     }

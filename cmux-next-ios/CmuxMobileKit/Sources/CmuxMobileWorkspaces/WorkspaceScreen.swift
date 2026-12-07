@@ -431,24 +431,24 @@ struct WorkspaceHostBar: ViewModifier {
     func body(content: Content) -> some View {
         if shown {
             content
-                // The bar shows the principal item below, never the plain title: on the page the strip
-                // is in its place, and the grid's title fades in as the strip fades out (a navigation
-                // title would show at once, over the strip, for the zoom's first frames). The title
-                // still names the page for VoiceOver and the back menu.
+                // On the page the bar shows no title at all: the strip is in its place, and a title (or
+                // a principal item) in the bar's middle is a control of the bar that took the strip's
+                // touches. The grid shows the workspace and its Mac line there. The title still names
+                // the page for VoiceOver and the back menu.
                 .navigationTitle(source.workspace?.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
+                .toolbar(removing: showsGrid ? nil : .title)
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
                 // controls' touches while this page is on top (`NavigationBarPassThrough`).
                 .background(NavigationBarPassThroughMarker())
                 .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
                 .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        WorkspaceGridTitle(source: source, shown: showsGrid)
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                }
-                .toolbar {
-                    if !showsGrid {
+                    if showsGrid {
+                        ToolbarItem(placement: .principal) {
+                            WorkspaceGridTitle(source: source, shown: true)
+                        }
+                        .sharedBackgroundVisibility(.hidden)
+                    } else {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
                                 showsGrid = true
