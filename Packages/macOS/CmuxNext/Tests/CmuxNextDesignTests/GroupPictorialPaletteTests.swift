@@ -2,12 +2,13 @@ import AppKit
 import CmuxTheme
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-07: "perhaps, like, have hints of your background wallpaper, or some other selection of the background
 /// wallpaper as possible for the thing. You know, like a pictorial group." The pictorial palette draws each group from
 /// the desktop picture at the height of its place: the picture is sampled in bands, top first.
-@MainActor @Suite struct GroupPictorialPaletteTests {
+@MainActor @Suite(.designSettingsHeld) struct GroupPictorialPaletteTests {
     /// A picture red in its top half and blue in its bottom half (CoreGraphics' y runs up).
     static func redOverBlue() throws -> CGImage {
         let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))

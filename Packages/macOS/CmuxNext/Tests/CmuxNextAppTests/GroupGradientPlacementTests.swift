@@ -2,12 +2,13 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-07: "imagine the gradients are just, like, based off of placement, and they're not, like, just static.
 /// They're, like, dynamic." Under the gradient palette a group draws the gradient's color at its place among the
 /// colored groups; its stored color is kept, a custom color a person picked keeps its own, and no color stays glass.
-@MainActor @Suite(.serialized, .closesItsWindows) struct GroupGradientPlacementTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct GroupGradientPlacementTests {
     static func group(_ id: String, _ tint: GroupTint) -> SidebarGroup {
         var group = SidebarGroup(id: GroupID(id), name: id, workspaces: [SidebarWorkspace(id: WorkspaceID("\(id)-1"), title: id)])
         group.tint = tint

@@ -8,6 +8,7 @@ import CmuxNextTerminalGeometry
 import CmuxNextTestSupport
 import Foundation
 import GhosttyNextKit
+import CmuxNextDesignTestSupport
 import Testing
 
 /// RESIZE P0 12 (Lawrence m55, "terminals: zero lag"): a key resize shows a terminal's new size only with the frame
@@ -24,7 +25,7 @@ import Testing
 /// its PTY gets, 3 ms after the send (``AnnouncingTerminalIO``). A held key: Ctrl-Shift-L, L, H on p2 two frames apart,
 /// the last to its landing; and a divider drag. The keys move p2's divider in the arrow's direction (0193eeb02b7), so L
 /// shrinks p2 and H grows it. Each frame waits (at most 2 s) for its sizes to show.
-@MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows, .timeLimit(.minutes(1)),
                   .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
 struct TerminalResizeProgramHoldTests {
     @Test func aKeySpringShowsEachNewGridOnlyWithTheProgramsRedrawAtIt() async throws {

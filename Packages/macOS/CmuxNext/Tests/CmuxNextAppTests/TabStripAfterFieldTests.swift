@@ -2,12 +2,13 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A scrolled tab strip that starts after a field in its row (``PaneTabRowFieldRow/followsField(_:)``, `OmnibarPlacement`): the tab
 /// it brings into view at its leading edge starts at the edge, whole, as the strip's first tab does. The shipped strip
 /// keeps a fade's length before it, which read as an empty slot beside the field (30 pt against the row's 6).
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabStripAfterFieldTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabStripAfterFieldTests {
     /// A crowded strip, scrolled to its end, that then selects a tab hidden before its leading edge.
     private func strip(followsField: Bool, pinned: Int = 0, width: CGFloat = 854, reveal: String = "tab3") throws -> (TabStripView, NSWindow, TabLayoutSlot) {
         final class Pane: NSView, PaneTabRowFieldPane { let rowField = PaneTabRowFieldRow() }

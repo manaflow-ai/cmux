@@ -6,6 +6,7 @@ import CmuxNextIcons
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The window's rows are one height, and the browser's back arrow starts where the first tab's icon
@@ -16,7 +17,7 @@ import Testing
 /// Real tab strips and browser chrome keep that alignment at every preset and `sidebar.density`.
 /// Tabs follow the visible workspace row; the omnibar and its buttons are a tab tall (Lawrence 2026-11-23, Lucas
 /// 2026-12-04), and the toolbar glyphs scale the Compact Helium calibration independently of the row-height exceptions.
-@MainActor @Suite(.serialized, .closesItsWindows) struct ChromeRowHeightTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct ChromeRowHeightTests {
     private func load(_ preset: DensityPreset, _ sidebar: SidebarDensity) {
         DesignSettings.shared.densityTokens = preset.tokens
         DesignSettings.shared.sidebarSections.density = sidebar

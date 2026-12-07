@@ -1,11 +1,12 @@
 @testable import CmuxNextDesign
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Every web page hears the static status look through the one web theme (cx-sya4n):
 /// `statusIndicators` in the payload, `data-status-indicators` on `<html>` from the bootstrap.
 /// Static under Reduce Motion or `appearance.statusIndicator.animation: "static"`.
-@MainActor @Suite(.serialized) struct WebThemeStatusIndicatorsTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct WebThemeStatusIndicatorsTests {
     private static func look() throws -> String? {
         let payload = try #require(JSONSerialization.jsonObject(with: Data(WebTheme(.unresolved).payloadJSON.utf8)) as? [String: Any])
         return payload["statusIndicators"] as? String

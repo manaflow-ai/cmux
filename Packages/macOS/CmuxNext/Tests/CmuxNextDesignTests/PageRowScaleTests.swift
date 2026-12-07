@@ -1,8 +1,9 @@
 @testable import CmuxNextDesign
 import CoreGraphics
+import CmuxNextDesignTestSupport
 import Testing
 
-@MainActor @Suite(.serialized) struct PageRowScaleTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct PageRowScaleTests {
     @Test(arguments: DensityPreset.allCases)
     func rowScalesAreDefaultsTimesOneFactor(preset: DensityPreset) {
         let design = DesignSettings.shared

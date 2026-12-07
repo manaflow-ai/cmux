@@ -6,9 +6,10 @@ import AppKit
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct DensityControlsProportionTests {
     init() { _ = NSApplication.shared }
 

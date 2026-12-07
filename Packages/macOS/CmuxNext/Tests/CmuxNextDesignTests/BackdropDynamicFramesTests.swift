@@ -3,12 +3,13 @@ import AppKit
 import CmuxNextDesignTokens
 import Foundation
 import ImageIO
+import CmuxNextDesignTestSupport
 import Testing
 import UniformTypeIdentifiers
 
 /// macOS's Dynamic desktop in the app (`appearance.backgroundDynamic: "time"`): a dynamic HEIC's
 /// frame follows the sun (`solar`) or the clock (`h24`), and a new picture crossfades in.
-@MainActor @Suite(.serialized) struct BackdropDynamicFramesTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct BackdropDynamicFramesTests {
     static let sanFrancisco = BackdropLocation(latitude: 37.7749, longitude: -122.4194)
 
     /// Writes a HEIC of one solid frame per color with `apple_desktop:<name>` metadata `plist`.

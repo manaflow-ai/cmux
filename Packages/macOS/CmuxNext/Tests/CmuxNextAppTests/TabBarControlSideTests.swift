@@ -4,6 +4,7 @@ import AppKit
 @testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-23 (msg 48160, shots of the tab bar's `+ ⌄ ⋮` beside a browser pane's omnibar ⋮): "the plus button
@@ -13,7 +14,7 @@ import Testing
 ///
 /// Every button of a pane's tab row (the +, its ⌄, Exit Zoom and pinned tools; the pane's ⋮ went in #53378) and of the
 /// browser's toolbar row (its ⋮ among them) is one square, a tab tall, at every density and sidebar row size.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct TabBarControlSideTests {
     init() { _ = NSApplication.shared }
 

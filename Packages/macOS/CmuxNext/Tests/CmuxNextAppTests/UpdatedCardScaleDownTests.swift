@@ -3,13 +3,14 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The Updated card's first-frame hold (``SidebarUpdatedCardHost/heldHeight``) is in points at the
 /// interface scale it was taken at. A live scale decrease shrinks the page's height, and the hold must
 /// shrink with it: a card held at 60 points at 125% is 48 at 100%, not stuck at 60 (review of #38107).
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct UpdatedCardScaleDownTests {
     final class FakeIsland: SidebarSurfaceIsland {
         let view = NSView()

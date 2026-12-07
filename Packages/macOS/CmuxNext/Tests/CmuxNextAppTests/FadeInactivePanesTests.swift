@@ -2,13 +2,14 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextTestSupport
 @testable import CmuxNextLayout
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `layout.fadeInactivePanes` (Leo, 2026-11-12: "focus anything the composer just the window the pane it
 /// should fade away"): with the setting on, a pane without the focus fades under the dim, and a pane that
 /// takes the focus fades back to full strength. With it off, no pane dims.
 @MainActor
-@Suite(.closesItsWindows) struct FadeInactivePanesTests {
+@Suite(.designSettingsHeld, .closesItsWindows) struct FadeInactivePanesTests {
     typealias Commit = PaneLayoutCommitTests
 
     /// Two columns that fit the screen side by side: focus moves with no camera move.

@@ -3,6 +3,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 @testable import CmuxNextLayout
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A split, a close and a zoom move their panes: the frame that shows the change has the layout after it as its model,
@@ -19,7 +20,7 @@ import Testing
 /// (`move(of:)`), so it reads what the render server gets and commits nothing to it. The oracle for the panes is the
 /// layout engine's rest geometry (`PaneLayoutCommitTests.Rest`).
 @MainActor
-@Suite(.closesItsWindows) struct PaneCommitMotionTests {
+@Suite(.designSettingsHeld, .closesItsWindows) struct PaneCommitMotionTests {
     typealias Commit = PaneLayoutCommitTests
     typealias Zoom = PaneZoomMotionTests
 

@@ -3,12 +3,13 @@ import AppKit
 import CmuxNextDesignTokens
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-11-16: "the home icon is smaller than the app store icon. the home icon should increase in size to match
 /// the app store icon". The built-in rows' glyphs (Home's house, the App Store's bag) draw one height at every density,
 /// measured from their drawn pixels, at the rows' optical size.
-@MainActor @Suite(.serialized, .closesItsWindows) struct BuiltInGlyphsShareOneSizeTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct BuiltInGlyphsShareOneSizeTests {
     @Test(arguments: DensityPreset.allCases)
     func homeAndAppStoreDrawOneHeight(preset: DensityPreset) throws {
         let design = DesignSettings.shared

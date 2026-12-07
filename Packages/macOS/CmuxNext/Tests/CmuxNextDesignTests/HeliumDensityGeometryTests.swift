@@ -1,9 +1,10 @@
 @testable import CmuxNextDesign
 import CoreGraphics
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Chrome keeps Default's proportions and the specified row heights.
-@MainActor @Suite(.serialized) struct HeliumDensityGeometryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct HeliumDensityGeometryTests {
     /// Rows keep the owner's heights; gaps, bars and titles scale together.
     struct Expected: Sendable, CustomTestStringConvertible {
         let preset: DensityPreset

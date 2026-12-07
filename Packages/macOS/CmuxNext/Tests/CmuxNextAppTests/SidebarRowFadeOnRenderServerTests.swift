@@ -5,6 +5,7 @@ import CmuxNextBridge
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// cmux-ad m23 F4 (STATUS 15571, oracle snap mode #36953): a new workspace row stayed transparent one refresh after its
@@ -13,7 +14,7 @@ import Testing
 /// spring), which NSAnimationManager drives from the main thread, starting at the next display-link tick. The fade must
 /// be a Core Animation animation on the row's layer from the same apply, so it starts with the slot and needs no
 /// main-thread frame; with motion off the row is opaque at once.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarRowFadeOnRenderServerTests {
     private static func sections(_ ids: [Int]) -> [CmuxNextSidebar.SidebarSection] {
         let store = DaemonStore()

@@ -3,13 +3,14 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The tab x's hover is Helium's at every density (Lawrence 2026-11-13: "need to match the X icon on helium in terms
 /// of hover too"). Chromium's tab_close_button.cc, which Helium keeps: the hover fill is the tab's most-contrasting
 /// ink, white or black, at 16 % (pressed 14 %), shown at once with no fade (`SetAnimationDuration(0)`), and the x keeps the tab's
 /// title color whether hovered or not. Each case reads what a real strip's cell draws.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HeliumCloseHoverTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct HeliumCloseHoverTests {
     nonisolated static let presets: [DensityPreset] = [.compact, .cozy, .comfortable, .spacious]
 
     private func components(_ color: CGColor?) -> [CGFloat] {

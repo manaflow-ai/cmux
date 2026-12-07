@@ -2,12 +2,13 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `appearance.agentSignature`: each agent row's dot glyph, read once per session id from acpmux's
 /// `session/signature` and drawn once per id, size and scale. Off, a row asks nothing and has no view for it.
 @MainActor
-@Suite(.serialized)
+@Suite(.designSettingsHeld, .serialized)
 struct SidebarAgentSignatureTests {
     static let glyph = SidebarAgentSignature(seed: 0.37, variant: "Dust", accent: "#3D7BFF", drift: 1, dots: [
         .init(x: 0.31, y: 0.52, r: 0.11, phase: 0.4), .init(x: 0.62, y: 0.35, r: 0.08, phase: 0.1),

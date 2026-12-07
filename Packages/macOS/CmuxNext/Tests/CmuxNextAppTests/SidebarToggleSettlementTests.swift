@@ -5,11 +5,12 @@ import AppKit
 import CmuxNextTestSupport
 import CmuxNextWakeups
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo: the left sidebar "snaps and jitters after it overshoots and needs to correct itself".
 /// Sample the real animation without laying out from the probe: that would repair a stale frame.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarToggleSettlementTests {
     private struct Sample {
         var leg: Int

@@ -5,6 +5,7 @@ import AppKit
 import CmuxNextTestSupport
 import CmuxNextWakeups
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo, 2026-11-01: "when i toggle the sidebar on and off I STILL SEE THE ENTIRE OTHER PART OF THE
@@ -13,7 +14,7 @@ import Testing
 /// The content follows the card every frame (#29894): it moves one way only, from where it was to
 /// where it lands, and the landing changes nothing. Any turn back is the shift Leo saw.
 /// The probe never lays out, which would repair a stale frame; it stops after a bounded recording.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarToggleContentTraceTests {
     private struct Sample {
         var sidebar: CGFloat

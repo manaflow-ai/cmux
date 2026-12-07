@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextBrowser
 import CmuxNextDesign
 import Observation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `OmnibarMetrics.current` is kept (`TokenMemo`) until an input changes: a browser pane's layout read it about ten
@@ -9,7 +10,7 @@ import Testing
 /// density tokens, Interface Size and cmux.json's overrides, on every pane, every step of a live window resize. Each input
 /// must drop the kept value: a read answered from it registers only the memo's own Observation access, so a view laid out
 /// with it lays out again only when the memo drops. A drop's recompute after it settles is `TokenMemoTests`' part.
-@MainActor @Suite(.serialized) struct OmnibarMetricsCacheTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct OmnibarMetricsCacheTests {
     // Nonisolated: onChange runs outside the main actor (this target is main-actor by default).
     private nonisolated final class Flag: @unchecked Sendable { var raised = false }
 

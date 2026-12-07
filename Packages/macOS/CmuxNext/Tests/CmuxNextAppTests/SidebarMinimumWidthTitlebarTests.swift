@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextDesignTokens
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// At the sidebar's narrowest width the titlebar row still fits every control side by side: the
@@ -11,7 +12,7 @@ import Testing
 /// Workspace). Lawrence 2026-10-30 (messages 17576, 17584): at the old 160 pt minimum Forward drew
 /// over the +; "not remove glyph but just make min width of sidebar bigger". A width saved below
 /// the new minimum (an existing user's) comes back clamped.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarMinimumWidthTitlebarTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarMinimumWidthTitlebarTests {
     /// A window root in a titled, full-size-content window, as the app shows it.
     func root(window suppliedWindow: NSWindow? = nil) -> (NSWindow, WindowRootView) {
         _ = NSApplication.shared

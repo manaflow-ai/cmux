@@ -10,6 +10,7 @@ import CmuxNextDesign
 @testable import CmuxNextSettings
 import Foundation
 import Observation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Design audit 2026-11-18, finding 7: a push of an acpmux peer's session wrote the peer's state into this
@@ -17,7 +18,7 @@ import Testing
 /// (O(1,600 tabs) per turn end of any of ~30 machines), and `hasWorkingSession` held this Mac awake while
 /// any other machine's agent worked. A peer push now writes only that peer's row; a turn end reaches only
 /// the chat's own tabs, through the store's index by session id; the working count is this Mac's sessions.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct PeerTurnEndTests {
     static let peerSession = "peer-turn-end-s1"
 

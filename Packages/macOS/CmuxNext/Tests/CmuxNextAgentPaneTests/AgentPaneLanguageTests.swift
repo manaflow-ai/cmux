@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextPages
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 @testable import CmuxNextAgentPane
 
@@ -9,7 +10,7 @@ import Testing
 /// document gets the same `__cmuxSetAppLanguage` call the page host's pages get, on load and on
 /// every change, so the composer and machine picker switch language live. Before, only the page
 /// host's ``PageWebView`` had it and the old host's chat stayed in the launch language.
-@Suite(.serialized)
+@Suite(.designSettingsHeld, .serialized)
 @MainActor
 struct AgentPaneLanguageTests {
     private actor NoHost: AgentPaneHostProviding {

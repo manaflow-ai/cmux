@@ -7,6 +7,7 @@ import CmuxNextSettings
 import CmuxNextTestSupport
 import CmuxTheme
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A look's layout and proportions (`appearance.metrics.*`; Leo, 2026-11-19: "i think y'all also ought to emulate the
@@ -17,7 +18,7 @@ import Testing
 /// design references. Written under `look-proportions-gallery/` with `all.png`, bundled to
 /// `look-proportions-gallery.tar` for `cmux-ci run --artifact`. Runs only with `CMUX_TEST_REQUIRE_GUI=1`; the default
 /// and hot-swap checks run always.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AALookProportionsGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AALookProportionsGalleryTests {
     /// One look's `appearance.metrics.*` values, as its theme file sets them.
     struct Look {
         let name: String

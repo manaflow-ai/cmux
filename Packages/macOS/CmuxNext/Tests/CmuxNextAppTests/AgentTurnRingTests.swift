@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 
 /// An agent chat in the GUI rings its pane when its turn ends, as a terminal agent's notification
@@ -11,7 +12,7 @@ import Testing
 /// the app keeps the ring until the person goes into the pane. Leo (2026-10-21): "the model
 /// response does a double blue ring pulse", agreed not to be the default, so the ring is opt-in
 /// (`notifications.attention.agentChats`) and themed like every attention ring.
-@MainActor @Suite(.serialized)
+@MainActor @Suite(.designSettingsHeld, .serialized)
 struct AgentTurnRingTests {
     @Test func aTurnThatStopsWorkingReportsItsEnd() {
         let turns = AgentTurnStateStore()

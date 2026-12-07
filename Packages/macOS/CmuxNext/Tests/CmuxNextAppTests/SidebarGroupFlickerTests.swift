@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-11-08: "there's the sidebar where when things maybe open or shift a bit, there's like still a bit of a
@@ -10,7 +11,7 @@ import Testing
 /// paths the app uses (a structural set, a row patch, a fold, a selection). In every frame its header view is the same
 /// instance, shown at full opacity; its y moves one way from start to end; its bar fill, glass rim and members' rail
 /// are present at full opacity and move with the header; and no member row disappears or blinks.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarGroupFlickerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarGroupFlickerTests {
     static let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
     static let top = GroupID("g-top")
     static let lower = GroupID("g-lower")

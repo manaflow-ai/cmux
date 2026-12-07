@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextSidebar
 import CmuxTheme
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The trailing column's fixture (Leo 2026-10-28: "if you're hovering over a workspace or whatever, just don't show
@@ -11,7 +12,7 @@ import Testing
 /// a loading header hovered, plus `geometry.json`: per row its accessibility identifier, kind, parent and depth, and
 /// every drawn dot, spinner, chevron and hover control as view frames in the list's coordinates (not AX frames).
 /// Artifact `sidebar-trailing-column-gallery.tar` (`CMUX_TEST_REQUIRE_GUI=1`).
-@MainActor @Suite(.serialized) struct SidebarTrailingColumnGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarTrailingColumnGalleryTests {
     typealias T = SidebarTrailingColumnTests
 
     struct Item: Encodable {

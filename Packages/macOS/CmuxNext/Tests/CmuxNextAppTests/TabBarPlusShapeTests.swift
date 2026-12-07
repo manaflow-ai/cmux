@@ -3,13 +3,14 @@ import AppKit
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-20, two shots of the tab bar's `+ ⌄` and the pane's ⋮: "roundness of this button needs to always be
 /// same as roundness of tabs and size of plus button must be same as size of these buttons (watch out for padding)".
 /// At every density the tab bar's + (and its ⌄ segment) round exactly as a tab pill does, and the + is a tab bar
 /// button's square, a tab tall (``Metrics/tabBarControlSide``), centered on the tabs, its glyph inside it.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct TabBarPlusShapeTests {
     init() { _ = NSApplication.shared }
 

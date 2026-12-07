@@ -5,8 +5,9 @@ import CoreGraphics
 
 /// `DesignSettings.shared` is one object for the whole test process, and suites run in parallel. A test that
 /// changes it (density, chrome style, glass, contrast) used to leave the change for whichever suite ran next, so the
-/// failing set moved from run to run. This trait runs each test of a suite holding the settings' slot alone, and when
-/// the test is done it records an issue if the test left the settings changed, then puts them back.
+/// failing set moved from run to run. This trait runs each test of a suite holding the settings' slot alone and puts
+/// the settings back when the test is done, so a test may set them on purpose. A suite that writes the settings
+/// without the trait fails `DesignSettingsHeldGuardTests`, which scans the test sources.
 public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping {
     public init() {}
 
@@ -20,13 +21,7 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
                                          performing function: @concurrent @Sendable () async throws -> Void) async throws {
         let before = await MainActor.run { Snapshot.take() }
         try await SwitchSlot.designSettings.held(restore: { before.restore() }) {
-            do { try await function() } catch {
-                throw error
-            }
-            let after = await MainActor.run { Snapshot.take() }
-            if after.text != before.text {
-                Issue.record("\(test.name) left DesignSettings.shared changed (restore it with defer): was \(before.text), now \(after.text)")
-            }
+            try await function()
         }
     }
 
@@ -60,13 +55,10 @@ public nonisolated struct DesignSettingsHeld: SuiteTrait, TestTrait, TestScoping
             d.themeSlots = themeSlots
         }
 
-        var text: String {
-            "\(densityTokens.family) \(chromeStyle) \(sidebarSurface) \(toolbarButtonStyle) \(titleAreaContrast) glass:\(previousGlass)/\(liquidGlass) slots:\(themeSlots.count)"
-        }
     }
 }
 
 extension Trait where Self == DesignSettingsHeld {
-    /// The suite changes `DesignSettings.shared`: each test holds it alone, and one that leaves it changed fails.
+    /// The suite changes `DesignSettings.shared`: each test holds it alone and gets it restored.
     public nonisolated static var designSettingsHeld: Self { DesignSettingsHeld() }
 }

@@ -4,6 +4,7 @@ import CmuxNextDesign
 import CmuxNextDesignTokens
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The user, 2026-11-19 (msg 42216): "traffic light shifts around which is very bad; fix from first principles, fix root
@@ -15,7 +16,7 @@ import Testing
 /// commits, so from frame to frame they never move. What counts is what the next frame shows: each event runs, then one
 /// pass of the main run loop through its before-waiting stage (AppKit's display cycle, then Core Animation's commit).
 /// What the buttons' frames say right after the event, before that pass, is printed (`DRIFT_SYNC`), not held.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TrafficLightsStayPutTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TrafficLightsStayPutTests {
     private func window() -> (NSWindow, WindowRootView) {
         _ = NSApplication.shared
         let root = WindowRootView(sidebar: SidebarContainerView(model: SidebarModel()))

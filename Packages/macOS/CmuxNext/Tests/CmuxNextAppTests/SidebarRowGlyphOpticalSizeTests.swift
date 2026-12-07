@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextDesignTokens
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-09 (screenshot 6:55 PM): "the cmux app icon on 'cmux-next landing' looks smaller than the other
@@ -13,7 +14,7 @@ import Testing
 ///
 /// The contract, at every density: every row's leading glyph (a margined favicon, a symbol, Home's house, a pin) draws
 /// its ink at one optical size along its larger side, and the gap from the end of that ink to its title is one gap.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarRowGlyphOpticalSizeTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarRowGlyphOpticalSizeTests {
     typealias Case = HomePinnedRowAlignmentTests.Case
     nonisolated static let cases: [Case] = SidebarDensity.allCases.map { Case(density: $0, minimal: .off, width: 260) }
     /// Ink is measured on a 2x bitmap: half a point, plus a pixel for antialiasing at the edges.

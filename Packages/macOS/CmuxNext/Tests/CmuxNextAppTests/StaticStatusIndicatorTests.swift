@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextDesign
 @testable import CmuxNextTabs
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Leo 2026-10-13 (cx-sya4n): blinking and pulsing lights give a teammate headaches. The static
@@ -9,7 +10,7 @@ import Testing
 /// surface: tabs draw a still mark (never a dot told apart by color alone), the pane attention
 /// ring is the steady ring, the agent pane's page hears it, and every indicator names its state
 /// in its tooltip and VoiceOver label, in every look.
-@MainActor @Suite(.serialized) struct StaticStatusIndicatorTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct StaticStatusIndicatorTests {
     static let states: [(name: String, state: StatusIndicatorState)] = [
         ("working", .working(progress: nil)), ("busy", .busy(progress: nil)), ("paused", .paused(progress: nil)),
         ("waiting", .waiting(kind: nil)), ("permission", .waiting(kind: .permission)), ("question", .waiting(kind: .question)),

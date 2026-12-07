@@ -4,12 +4,13 @@ import CmuxNextActions
 import CmuxNextDesign
 import CmuxNextPalette
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-03 (Cmd-Shift-P): "'toggle' options are very confusing, since we don't know the
 /// current state". Every on/off appearance and settings toggle row says whether its setting is on now,
 /// follows the setting when it changes elsewhere, and flips when the row runs.
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SettingsTogglePaletteStateTests {
     struct Fixture {
         let services: AppServices

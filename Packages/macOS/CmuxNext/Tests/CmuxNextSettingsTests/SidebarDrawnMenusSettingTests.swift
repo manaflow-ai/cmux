@@ -1,11 +1,12 @@
 import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `sidebar.drawnMenus`: off by default (the system menu, today's app), a look a theme file may set,
 /// and applied to the shared design settings the sidebar reads as a menu opens, so a save hot-swaps it.
-@MainActor @Suite(.serialized) struct SidebarDrawnMenusSettingTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct SidebarDrawnMenusSettingTests {
     private func snapshot(_ sidebar: [String: JSONValue]) -> CmuxConfigSnapshot {
         CmuxConfigSnapshot.parse(.object(["sidebar": .object(sidebar)]), validDensities: [], validMetrics: [])
     }

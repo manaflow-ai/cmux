@@ -8,6 +8,7 @@ import CmuxNextDesignTokens
 @testable import CmuxNextTerminal
 import CmuxNextTerminalGeometry
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// FRAME OWNER REFACTOR S1 (Lawrence, P0: "the tabbar is not perfectly in sync with the animation").
@@ -29,7 +30,7 @@ import Testing
 /// Each frame is checked right after its tick (what the tick itself laid out) and again after the window's layout
 /// pass (what that frame's commit shows).
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct TabStripFollowsPaneTickTests {
     /// A pane's content view: every size it takes. It answers a pane spring's start with `anchor`, the edge its content
     /// rides. All content follows its pane in every frame of a key resize (Lawrence 2026-11-11: "all must have smooth

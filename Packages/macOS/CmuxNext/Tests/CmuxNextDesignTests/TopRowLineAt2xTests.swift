@@ -1,5 +1,6 @@
 import CoreGraphics
 @testable import CmuxNextDesign
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The top row's one line on the user's 2x display, at every density (user 2026-11-19, msg 40554: "traffic lights not
@@ -7,7 +8,7 @@ import Testing
 /// sits half a point off; this holds the window's own line code (``TopRowLine/concentric(_:rim:scale:)``, the lights'
 /// ``TrafficLightsLine/placement(centerY:buttonHeight:nativeHeight:scale:)`` and the band's
 /// ``TopRowLine/controlTop(side:scale:)``) at scale 2, where every one of them must land on the same 2x pixel.
-@MainActor @Suite(.serialized) struct TopRowLineAt2xTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct TopRowLineAt2xTests {
     static let scale: CGFloat = 2
     /// macOS's traffic light buttons and the titlebar container it makes for them.
     static let lightHeight: CGFloat = 14, nativeTitlebar: CGFloat = 32

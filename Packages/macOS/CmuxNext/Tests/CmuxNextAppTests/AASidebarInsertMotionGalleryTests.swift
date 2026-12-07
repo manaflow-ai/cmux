@@ -4,11 +4,12 @@ import AppKit
 import CmuxNextTestSupport
 import CmuxTheme
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Real sidebar fixtures for the four insert choices. Capture the window during `insert` for motion proof;
 /// the PNGs are settled before/after states, not recordings of the transition.
-@MainActor @Suite(.serialized, .closesItsWindows) struct AASidebarInsertMotionGalleryTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct AASidebarInsertMotionGalleryTests {
     static func sections(inserted: Bool) -> [SidebarSection] {
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let names = ["Home anchor"] + (inserted ? ["New workspace"] : []) + ["Editor", "Docs", "Terminal", "Review", "Preview"]

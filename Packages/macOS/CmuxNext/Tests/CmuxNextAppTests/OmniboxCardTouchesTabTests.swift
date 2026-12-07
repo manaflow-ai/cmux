@@ -4,13 +4,14 @@ import CmuxNextDesign
 import CmuxNextDesignTokens
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-11-14 (Helium's open omnibox): the open suggestion card reaches up from the bar to the tab pills above it,
 /// so it touches the tab's bottom edge with no gap and no overlap, at every density. A real tab strip and a real browser
 /// chrome stack as a pane stacks them (the strip, then the toolbar at its bottom edge), the card opens, and its top
 /// edge must be the first pill's bottom edge, to the device pixel.
-@MainActor @Suite(.serialized, .closesItsWindows) struct OmniboxCardTouchesTabTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct OmniboxCardTouchesTabTests {
     /// A borderless window (a lower pane's strip), and the window's top row under a minimal titlebar, where the strip
     /// evens its pills between the window's top edge and its own bottom.
     @Test(arguments: DensityPreset.allCases, [false, true])
@@ -63,7 +64,7 @@ import Testing
 
 /// The card reaches up only to a horizontal tab strip right above the toolbar: with the tabs at the bottom, vertical
 /// or under the toolbar, the bar heads its pane and the card stays at its top edge (review of the Helium card).
-@MainActor @Suite(.serialized, .closesItsWindows) struct OmniboxCardStaysInItsPaneTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct OmniboxCardStaysInItsPaneTests {
     @Test(arguments: ["bottom", "vertical", "belowToolbar"])
     func noStripAboveMeansNoReach(_ layout: String) throws {
         let design = DesignSettings.shared

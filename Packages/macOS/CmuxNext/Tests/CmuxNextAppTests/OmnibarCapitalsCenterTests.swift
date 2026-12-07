@@ -3,13 +3,14 @@ import AppKit
 import CmuxNextBrowserCore
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lucas 2026-11-17: the URL's capitals and the search glyph center on one line, the bar's middle. Measured from
 /// the drawn pixels at 2x: the field drew its baseline at its top plus `firstBaselineOffsetFromTop`, and the shift
 /// that centers the capitals had assumed the font's unrounded ascender, 0.29 pt lower at Compact. The H then sat a
 /// pixel above the search glyph at Compact, Default and Comfortable.
-@MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarCapitalsCenterTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct OmnibarCapitalsCenterTests {
     /// The rows (from the top, in points at 2x) where `view` draws ink in `column` (a pixel column; nil: any column).
     static func inkRows(_ view: NSView, in bar: NSView, column: ((NSBitmapImageRep) -> Int)? = nil) throws -> ClosedRange<CGFloat> {
         let lit = try inkProfile(view, in: bar, column: column)

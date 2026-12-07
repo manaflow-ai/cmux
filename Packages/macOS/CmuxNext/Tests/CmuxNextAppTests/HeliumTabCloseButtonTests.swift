@@ -1,6 +1,7 @@
 import CmuxNextDesign
 @testable import CmuxNextTabs
 import CoreGraphics
+import CmuxNextDesignTestSupport
 import Testing
 
 /// A tab's x is Helium's, point for point (Lawrence msg 48706: "color + shape + size + roundness etc must all match";
@@ -11,7 +12,7 @@ import Testing
 /// `RoundRectHighlightPathGenerator` plate with a 4 pt corner. At its Default density (28 pt tab) the plate is the 14 pt
 /// square, 6 pt inside the tab's end; at Spacious (32 pt tab) it is the 26 pt button less `Insets(1)`, 24 pt, around the
 /// square 8 pt inside the end. cmux draws Default's x on tabs under 32 pt and Spacious's from 32 pt.
-@MainActor @Suite(.serialized) struct HeliumTabCloseButtonTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct HeliumTabCloseButtonTests {
     nonisolated static let presets = DensityPreset.allCases
 
     private func withDensity(_ preset: DensityPreset, _ body: (TabStripMetrics, CGFloat) -> Void) {

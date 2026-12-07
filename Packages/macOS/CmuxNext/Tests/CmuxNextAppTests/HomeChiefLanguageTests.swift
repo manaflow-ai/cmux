@@ -8,6 +8,7 @@ import CmuxNextDesign
 import CmuxNextTestSupport
 import Foundation
 @testable import MessagesLabHome
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `app.language` reaches the Home Chief chat (Leo 2026-11-16: "we gotta add settings for changing
@@ -18,7 +19,7 @@ import Testing
 ///
 /// Each test switches a shared bundle's language as the app does (`AppLanguageApplier.apply`: the
 /// bundles' language, then `DesignSettings.appLanguage`) and puts System back before it ends.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HomeChiefLanguageTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct HomeChiefLanguageTests {
     /// Gives the main actor to the views' followers until `done`, for at most 2 s.
     private static func until(_ done: () -> Bool) async throws {
         for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(5)) }

@@ -11,12 +11,13 @@ import CmuxNextPages
 import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The Settings page's real provider, writer and renderer, with an isolated config file.
 /// A preview must reach an already-mounted indicator before the bridge answers; a committed
 /// value and its reset must reach both native type and the first-party page's CSS scale.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SettingsLiveAppearanceTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SettingsLiveAppearanceTests {
     private func withPage(_ body: (SettingsPageProvider, SettingsController) async throws -> Void) async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "settings-live-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

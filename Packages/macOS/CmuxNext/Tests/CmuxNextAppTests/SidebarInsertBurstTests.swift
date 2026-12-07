@@ -5,6 +5,7 @@ import CmuxNextBridge
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import QuartzCore
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Cmd-N held (Lawrence 2026-10-28: "when i hold down cmd n ... i see empty space where workspaces should be, and only
@@ -14,7 +15,7 @@ import Testing
 /// slot in a new view. Checked for every new row motion (`sidebar.insertMotion`), with `ui.animations.newWorkspace`
 /// on (new workspace rows do not animate at all with it off, the default), in a window on an awake display: an apply
 /// opens rows only where it can animate (`SidebarListView.apply`, `opensRows`).
-@MainActor @Suite(.serialized, .closesItsWindows)
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarInsertBurstTests {
     private static func sections(_ ids: [Int]) -> [CmuxNextSidebar.SidebarSection] {
         let store = DaemonStore()

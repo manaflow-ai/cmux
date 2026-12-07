@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextPalette
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-13: "make cmd shift p roundness same roundness as tabs" (msg 31442), then
@@ -14,7 +15,7 @@ import Testing
 /// bottom corners nest inside the panel's. A keycap inside a row is concentric with the row. Every
 /// value comes from the tab corner and the density's tokens, at every density preset, as drawn.
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct PaletteTabCornerTests {
     @Test(arguments: DensityPreset.allCases)
     func selectedRowIsATabConcentricWithThePanel(preset: DensityPreset) {
