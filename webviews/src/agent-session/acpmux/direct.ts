@@ -18071,10 +18071,37 @@ export class AcpmuxDirectClient {
     // The prompt index gives the target's seq: fetch its window, warm a page each side; older
     // daemons fall back to the page walker.
     const heads = this.promptIndex?.heads;
-    const indexed = heads && PromptHeads.indexOfSeq(heads, seq) >= 0 ? this.indexedPage(seq) : undefined;
+    const headAt = heads ? PromptHeads.indexOfSeq(heads, seq) : -1;
+    const indexed = headAt >= 0 ? this.indexedPage(seq) : undefined;
     if (indexed) {
-      const page = await indexed;
+      let page = await indexed;
       if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
+      // `_acpmux/events` returns newest-first backward from `beforeSeq` (`seq + INDEXED_PAGE_RADIUS + 1`).
+      // On dense chats or byte-capped mesh hubs, that wide window can fill up before reaching `seq`.
+      // Follow up with one tight window capped at the next prompt (or `seq + 60`) so far rail jumps
+      // still land in ~1 extra round trip instead of walking every page back from the tail.
+      if (!page.some((event) => event.seq === seq) && page.length > 0 && page[0]!.seq > seq) {
+        const nextHeadSeq = heads && headAt + 1 < heads.length ? PromptHeads.seq(heads, headAt + 1) : undefined;
+        const focusBefore = Math.max(seq + 1, Math.min(page[0]!.seq, nextHeadSeq ?? seq + 60, seq + 60));
+        const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
+        const focused = await this.sealedEvents(
+          {
+            sessionId: this.selectedSessionId,
+            afterSeq: Math.max(0, seq - 4),
+            beforeSeq: focusBefore,
+            limit: INDEXED_PAGE_LIMIT,
+            maxBytes: OLDER_PAGE_BYTES,
+            kinds,
+          },
+          PROMPT_INDEX_DEADLINE_MS,
+        )
+          .then((result: any) =>
+            this.closed || generation !== this.selectionGeneration ? [] : records(result?.events),
+          )
+          .catch(() => []);
+        if (generation !== this.selectionGeneration || this.selectedSessionId === undefined) return false;
+        if (focused.some((event) => event.seq === seq)) page = focused;
+      }
       if (page.some((event) => event.seq === seq)) {
         // Far: target page becomes the held window; the gap stays unread (space, rail ticks) till
         // scrolled to, not all read and held.

@@ -266,3 +266,119 @@ test("rapid A -> B -> A switch never detaches active chat A, and cold attach fai
     client.close?.();
   }
 }, 15_000);
+
+test("loadThrough falls back to a focused window when a byte-capped indexedPage misses target seq", async () => {
+  const { AcpmuxDirectClient } = await import("./direct");
+  const { MockAcpmuxSocket, mockHost } = await import("./mock");
+
+  const sessionId = "mesh-capped-jump";
+  const allEvents: EventRecord[] = [];
+  for (let turn = 0; turn < 12; turn += 1) {
+    const base = turn * 100 + 5;
+    allEvents.push(
+      {
+        sessionId,
+        seq: base,
+        at: 1_700_000_000_000 + base * 1000,
+        dir: "mux",
+        kind: "user_message",
+        msg: { text: `Prompt ${turn + 1}`, promptId: `p-${turn + 1}` },
+      },
+      {
+        sessionId,
+        seq: base + 1,
+        at: 1_700_000_000_000 + (base + 1) * 1000,
+        dir: "in",
+        kind: "agent_message_chunk",
+        msg: {
+          method: "session/update",
+          params: {
+            sessionId,
+            update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Reply ${turn + 1}` } },
+          },
+        },
+      } as EventRecord,
+      {
+        sessionId,
+        seq: base + 2,
+        at: 1_700_000_000_000 + (base + 2) * 1000,
+        dir: "mux",
+        kind: "turn_result",
+        msg: { status: "completed" },
+      },
+    );
+  }
+  const eventReads: Array<{ afterSeq?: number; beforeSeq?: number }> = [];
+
+  const summary = {
+    sessionId,
+    harness: "claude",
+    title: "Capped",
+    cwd: "/tmp",
+    createdAt: 1,
+    updatedAt: 10,
+    lastSeq: 1107,
+  };
+
+  class MeshCapSocket extends MockAcpmuxSocket {
+    constructor() {
+      super(() => Promise.resolve());
+      const self = this as unknown as { answer: (method: string, params: any) => Promise<unknown> };
+      const answer = self.answer.bind(this);
+      self.answer = async (method, params) => {
+        if (method === "_acpmux/list") {
+          return { sessions: [summary] };
+        }
+        if (method === "_acpmux/attach" && params.sessionId === sessionId) {
+          const base = (await answer(method, params)) as Record<string, unknown>;
+          const tail = allEvents.filter((e) => e.seq >= 1105);
+          return {
+            ...base,
+            session: summary,
+            events: tail,
+            hasMore: true,
+            lastSeq: 1107,
+            pageThrough: 1107,
+            turnOpener: null,
+          };
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId && params.promptIndex === true) {
+          const prompts = allEvents.filter((e) => e.kind === "user_message" && e.seq < Number(params.beforeSeq));
+          return { events: prompts, hasMore: false, lastSeq: 1107 };
+        }
+        if (method === "_acpmux/events" && params.sessionId === sessionId) {
+          eventReads.push({ afterSeq: params.afterSeq, beforeSeq: params.beforeSeq });
+          const after = typeof params.afterSeq === "number" ? params.afterSeq : 0;
+          const before = typeof params.beforeSeq === "number" ? params.beforeSeq : Infinity;
+          const matching = allEvents.filter((e) => e.seq > after && e.seq < before);
+          const capped = matching.slice(-6);
+          return { events: capped, hasMore: capped.length < matching.length, lastSeq: 1107 };
+        }
+        return answer(method, params);
+      };
+    }
+  }
+
+  type Snapshot = { sessionId?: string; earlierPrompts?: { length: number } };
+  let snapshot: Snapshot = {};
+  const client = await AcpmuxDirectClient.connect(
+    mockHost,
+    (next) => (snapshot = next as unknown as Snapshot),
+    undefined,
+    () => new MeshCapSocket() as unknown as WebSocket,
+  );
+  try {
+    await client.select(sessionId);
+    expect(await settle(() => (snapshot.earlierPrompts?.length ?? 0) === 11, 5_000)).toBe(true);
+    eventReads.length = 0;
+
+    expect(await client.loadThrough(5)).toBe(true);
+    // 1 wide indexedPage + 1 tight focused seek (+ optional neighbor prefetch); never falls back to walking from tail.
+    expect(
+      eventReads.some((r) => typeof r.beforeSeq === "number" && r.beforeSeq <= 105 && (r.afterSeq ?? 0) <= 4),
+    ).toBe(true);
+    expect(eventReads.some((r) => r.beforeSeq === 1105)).toBe(false);
+  } finally {
+    client.close?.();
+  }
+}, 15_000);

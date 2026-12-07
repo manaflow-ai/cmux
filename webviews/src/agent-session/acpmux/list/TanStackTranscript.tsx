@@ -711,20 +711,39 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   }, [virtualApi]);
 
   // Re-measure all cached row heights when width, font/look, or attachment display changes.
+  // Never clear cached measurements while hidden/released or at zero width, or row heights
+  // collapse back to estimates and cause Chromium to clamp `scrollTop` upward on tab switches.
   const prevWidthLookRef = useRef({ rowWidth, chatLook, chatScale, attachmentView, registry });
+  const pendingRemeasureRef = useRef(false);
   useLayoutEffect(() => {
     const prev = prevWidthLookRef.current;
-    if (
-      prev.rowWidth !== rowWidth ||
+    const widthChanged = rowWidth > 0 && prev.rowWidth !== rowWidth;
+    const lookChanged =
       prev.chatLook !== chatLook ||
       prev.chatScale !== chatScale ||
       prev.attachmentView !== attachmentView ||
-      prev.registry !== registry
-    ) {
-      prevWidthLookRef.current = { rowWidth, chatLook, chatScale, attachmentView, registry };
+      prev.registry !== registry;
+    if (widthChanged || lookChanged) {
+      prevWidthLookRef.current = {
+        rowWidth: rowWidth > 0 ? rowWidth : prev.rowWidth,
+        chatLook,
+        chatScale,
+        attachmentView,
+        registry,
+      };
+      if (released || rowWidth <= 0) {
+        pendingRemeasureRef.current = true;
+      } else {
+        pendingRemeasureRef.current = false;
+        remeasureMounted();
+      }
+      return;
+    }
+    if (pendingRemeasureRef.current && !released && rowWidth > 0) {
+      pendingRemeasureRef.current = false;
       remeasureMounted();
     }
-  }, [remeasureMounted, rowWidth, chatLook, chatScale, attachmentView, registry]);
+  }, [remeasureMounted, released, rowWidth, chatLook, chatScale, attachmentView, registry]);
 
   // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
   // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
@@ -1220,6 +1239,24 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const onVisibility = () => {
       if (pendingScrollRef.current && (doc.visibilityState !== "hidden" || el.clientHeight > 0)) {
         setLayoutReadyTick((n) => n + 1);
+        return;
+      }
+      if (
+        doc.visibilityState !== "hidden" &&
+        !releasedRef.current &&
+        !pendingScrollRef.current &&
+        !activeGlideRef.current &&
+        followingRef.current &&
+        !canLoadNewer &&
+        el.clientHeight > 0 &&
+        rowsRef.current.length > 0
+      ) {
+        const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - el.clientHeight);
+        if (Math.abs(el.scrollTop - maxTop) > 1) {
+          const landed = writeProgrammaticScrollTop(el, maxTop, "follow");
+          virtualApi.syncOffset(landed);
+          minimapPlaced.current?.(landed);
+        }
       }
     };
     doc.addEventListener("visibilitychange", onVisibility);
@@ -1438,6 +1475,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     (fromScrollEvent = false) => {
       const el = scroller.current;
       if (!el) return;
+      // Never let hidden-tab layout clamps or zero-height background frames corrupt scroll tracking
+      // or disengage live-edge following (e.g., rapid Chat <-> Terminal tab switching).
+      if (
+        fromScrollEvent &&
+        (releasedRef.current || el.clientHeight <= 0 || el.ownerDocument.visibilityState === "hidden")
+      ) {
+        return;
+      }
       const top = el.scrollTop;
       const prevTop = lastScrollTopRef.current;
       lastScrollTopRef.current = top;
@@ -1457,7 +1502,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         noteReaderScroll();
       }
       const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
-      const maxTop = Math.max(0, Math.max(el.scrollHeight, placedLayoutRef.current.totalHeight) - viewH);
+      const domMaxTop = Math.max(0, el.scrollHeight - viewH);
+      const domBelow = Math.max(0, domMaxTop - top);
+      const maxTop = Math.max(domMaxTop, Math.max(0, placedLayoutRef.current.totalHeight - viewH));
       const below = Math.max(0, maxTop - top);
       paintSoftEdges(el, top, below, followingRef.current);
 
@@ -1487,7 +1534,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         readerMoved &&
         followingRef.current &&
         delta < -0.5 &&
-        (upwardWheelPxRef.current >= WHEEL_BREAK_PX || pointerInScrollerRef.current || below > FOLLOW_END_THRESHOLD)
+        (upwardWheelPxRef.current >= WHEEL_BREAK_PX || pointerInScrollerRef.current || domBelow > FOLLOW_END_THRESHOLD)
       ) {
         setSendTopState((prev) => (prev.room === 0 ? prev : { session: prev.session, room: 0 }));
         updateFollowing(false, true);

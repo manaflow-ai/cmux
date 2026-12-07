@@ -294,3 +294,52 @@ test("Cmd+Down / End on document.body jump to latest and wheel-down at the botto
     await act(async () => root.unmount());
   }
 });
+
+test("hidden-tab scroll clamp and DOM shrink-clamp keep following pinned to latest", async () => {
+  const rows = turnView(turnsOf(16), new Set());
+  let following = true;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  const doc = dom.window.document;
+  const visibilityDescriptor = Object.getOwnPropertyDescriptor(doc, "visibilityState");
+  const setVisibility = (value: DocumentVisibilityState) => {
+    Object.defineProperty(doc, "visibilityState", { configurable: true, get: () => value });
+    doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          streams
+          sessionId="hidden-clamp-stay-pinned"
+          rows={rows}
+          onFollowingChange={(value) => (following = value)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    const latest = scrollerEnd(scroller());
+    expect(following).toBe(true);
+    expect(scroller().scrollTop).toBe(latest);
+
+    // Hide the tab and simulate Chromium clamping scrollTop upward by 290px while hidden.
+    await act(async () => {
+      setVisibility("hidden");
+      scroller().scrollTop = Math.max(0, latest - 290);
+      scroller().dispatchEvent(new dom.window.Event("scroll"));
+    });
+    expect(following).toBe(true);
+
+    // Returning to the tab re-pins scrollTop to latest without showing Jump to latest.
+    await act(async () => {
+      setVisibility("visible");
+    });
+    expect(following).toBe(true);
+    expect(scroller().scrollTop).toBe(latest);
+  } finally {
+    if (visibilityDescriptor) Object.defineProperty(doc, "visibilityState", visibilityDescriptor);
+    else delete (doc as unknown as Record<string, unknown>).visibilityState;
+    await act(async () => root.unmount());
+  }
+});
