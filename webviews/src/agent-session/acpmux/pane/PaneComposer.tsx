@@ -304,6 +304,8 @@ export type PaneComposerDeps = {
   /// The agent's /compact for this chat (App.tsx `compactChat`), for the context card's Compact row.
   compactChat: (() => void) | undefined;
   draft: string | undefined;
+  /// The composer drew `draft`: the pane drops it (Composer `onDraftTaken`).
+  dropDraft: () => void;
   setDraftSettled: React.Dispatch<React.SetStateAction<string | undefined>>;
   onNewChatDraft: (text: string) => Promise<unknown>;
   onCloudTyping: (text: string, sessionId?: string) => void;
@@ -568,6 +570,7 @@ export function drawPaneComposer({
   sessionInfo,
   compactChat,
   draft,
+  dropDraft,
   setDraftSettled,
   onNewChatDraft,
   onCloudTyping,
@@ -1121,6 +1124,7 @@ export function drawPaneComposer({
             // Compact conversation row sends the agent's /compact, as Session Info's Compact does.
             onCompact={compactChat}
             draft={draft}
+            onDraftTaken={dropDraft}
             onDraftSettled={setDraftSettled}
             onUnsentDraft={quick ? undefined : onNewChatDraft}
             onTyping={quick ? undefined : onCloudTyping}
