@@ -23,6 +23,12 @@ struct ProvisionalTabSplitTests {
         return store
     }
 
+    /// The public ids of the splits in `node`, outermost first (nil: a split with no public id).
+    private static func splits(_ node: LayoutNode) -> [String?] {
+        guard case .split(_, let resourceID, _, _, let a, let b) = node else { return [] }
+        return [resourceID?.rawValue] + splits(a) + splits(b)
+    }
+
     private static func screen(_ store: DaemonStore) throws -> ScreenModel {
         try #require(store.workspace(id: key.rawValue)?.screens.first)
     }
@@ -68,6 +74,10 @@ struct ProvisionalTabSplitTests {
 
     /// The daemon's pane under the minted id takes the stand-in's model over in place (`pane-added` comes before the
     /// tab's move and before the layout that places the pane), and the move settles on the daemon's layout.
+    ///
+    /// The daemon takes the pane's id, not the split's: its layout names the new split by its own public id. At every
+    /// step the records hold two panes and one split, never the stand-in's split beside the daemon's: the apply that
+    /// brings the daemon's layout takes the stand-in's split out and shows the daemon's, with the same two panes.
     @Test func theDaemonsPaneTakesTheStandInOverInPlace() throws {
         let store = Self.store()
         let provisional = ProvisionalPane()
@@ -85,9 +95,13 @@ struct ProvisionalTabSplitTests {
         #expect(store.panesByHandle[made]?.tabs.map(\.surface) == [Self.second], "the tab left the new pane between the daemon's events")
         #expect(store.panesByHandle[Self.pane]?.tabs.map(\.surface) == [Self.first])
         #expect(try Self.screen(store).layout.paneIDs == [Self.pane, made], "the screen showed unsplit before the daemon's layout")
+        #expect(try Self.screen(store).panes.map(\.handle) == [Self.pane, made], "a third pane showed beside the daemon's")
+        #expect(Self.splits(try Self.screen(store).layout) == [provisional.splitID], "not one split, the stand-in's, before the daemon's layout")
         #expect(store.pendingIntents.count == 1)
 
-        let layout = LayoutNode.split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(Self.pane), b: .leaf(made))
+        let daemonSplit = "split_" + String(repeating: "d", count: 32)
+        let layout = LayoutNode.split(id: SplitID(rawValue: 10), resourceID: ResourceID(rawValue: daemonSplit), direction: .right, ratio: 0.5,
+                                      a: .leaf(Self.pane), b: .leaf(made))
         let tree = WorkspaceSnapshot(
             id: WorkspaceHandle(rawValue: 1), key: Self.key, name: "1",
             screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), active: true, activePane: made, layout: layout,
@@ -95,8 +109,13 @@ struct ProvisionalTabSplitTests {
                                              PaneSnapshot(id: made, resourceID: ResourceID(rawValue: provisional.paneID),
                                                           tabs: [TabSnapshot(surface: Self.second)])])])
         store.apply(snapshot: DaemonTree(workspaceRevision: 2, workspaces: [tree]))
+        // The daemon's layout is in: before the reply settles the move, the records already show the daemon's split alone.
+        #expect(Self.splits(try Self.screen(store).layout) == [daemonSplit], "the stand-in's split outlived the daemon's layout")
+        #expect(try Self.screen(store).panes.map(\.handle) == [Self.pane, made])
+        #expect(store.panesByHandle.keys.allSatisfy { !ProvisionalPane.isStandIn($0) }, "a stand-in pane is left beside the daemon's")
         store.noteSettled(transaction, at: 0)
         #expect(store.pendingIntents.isEmpty, "the move still waits after the daemon placed its pane")
+        #expect(Self.splits(try Self.screen(store).layout) == [daemonSplit])
         #expect(try Self.screen(store).layout == layout)
         #expect(store.panesByHandle[made]?.tabs.map(\.surface) == [Self.second])
         #expect(store.panesByHandle[Self.pane]?.tabs.map(\.surface) == [Self.first])

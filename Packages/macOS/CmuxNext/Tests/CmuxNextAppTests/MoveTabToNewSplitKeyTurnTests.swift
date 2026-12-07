@@ -136,6 +136,52 @@ struct MoveTabToNewSplitKeyTurnTests {
         #expect(a == Self.pane && b == standIn.handle)
     }
 
+    /// The daemon's answer, as its events and tree bring it: its pane under the minted id, then its layout, which names
+    /// the new split by the daemon's own id (the daemon takes the pane's id, not the split's). The window never shows a
+    /// third pane, the new pane keeps its controller (nothing is mounted again), and the layout is laid out at most
+    /// once more, for the split's new name.
+    @Test func theDaemonsPaneAndLayoutTakeTheStandInOverWithNoSecondPane() async throws {
+        let shown = try await Self.shown()
+        defer { shown.close() }
+
+        // One main-actor turn from the key to the last expectation: the refusal of this harness cannot land in it.
+        #expect(try Self.move(shown))
+        let standIn = try #require(shown.standIns.first), minted = try #require(standIn.resourceID)
+        let controller = try #require(shown.content.panes.values.first { $0.pane === standIn }, "the stand-in pane has no controller")
+        let made = DaemonPaneID(rawValue: 9)
+
+        // `pane-added` comes first: the daemon's pane is the stand-in's model, under the daemon's handle.
+        _ = shown.store.apply(batch: [DaemonEventEnvelope(sequence: 1, event: .paneAdded(PaneDelta(
+            workspace: WorkspaceHandle(rawValue: 1), screen: Self.screen, pane: made, index: 1,
+            entity: PaneSnapshot(id: made, resourceID: minted, tabs: []), clientTransactionID: nil)))])
+        shown.content.applyLayoutIfChanged()
+        #expect(shown.paneCount == 2, "the window shows \(shown.paneCount) panes after the daemon's pane arrived")
+        #expect(shown.standIns.isEmpty, "the stand-in shows beside the daemon's pane")
+        #expect(shown.order == [Self.pane, made], "the layout lost the new pane between the daemon's events: \(shown.order)")
+        #expect(shown.content.panes.values.contains { $0 === controller }, "the new pane was mounted again when the daemon's pane arrived")
+        #expect(controller.pane.handle == made)
+
+        // Then the daemon's tree: the tab in its pane and a split under the daemon's own public id.
+        let applies = shown.content.debugApplies
+        let split = LayoutNode.split(id: CmuxNextDaemon.SplitID(rawValue: 20), resourceID: ResourceID(rawValue: "split_" + String(repeating: "d", count: 32)),
+                                     direction: .right, ratio: 0.5, a: .leaf(Self.pane), b: .leaf(made))
+        let panes = [PaneSnapshot(id: Self.pane, tabs: [TabSnapshot(surface: Self.stays, title: "~")]),
+                     PaneSnapshot(id: made, resourceID: minted, tabs: [TabSnapshot(surface: Self.moves, title: "~")])]
+        var landed = DaemonTree(registryID: "s-local", workspaceRevision: 2, workspaces: [
+            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: Self.workspace), name: "move tab",
+                              screens: [ScreenSnapshot(id: Self.screen, active: true, activePane: made, layout: split, panes: panes)]),
+        ])
+        landed.personal = PersonalState(workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: WorkspaceKey(rawValue: Self.workspace), index: 0)])
+        shown.store.apply(snapshot: landed)
+        shown.content.applyLayoutIfChanged()
+        #expect(shown.store.screen(containing: Self.pane)?.layout == split, "the store does not hold the daemon's one split")
+        #expect(shown.paneCount == 2, "the window shows \(shown.paneCount) panes after the daemon's layout")
+        #expect(shown.order == [Self.pane, made])
+        #expect(shown.content.panes.values.contains { $0 === controller }, "the new pane was mounted again when the daemon's layout arrived")
+        #expect(shown.store.pane(made)?.tabs.map(\.surface) == [Self.moves] && shown.store.pane(Self.pane)?.tabs.map(\.surface) == [Self.stays])
+        #expect(shown.content.debugApplies - applies <= 1, "the daemon's layout cost \(shown.content.debugApplies - applies) layout applies")
+    }
+
     /// The refusal: the stand-in goes away, the tab is back where it was, and the failure is reported once.
     @Test func aRefusedMoveTakesThePaneOutPutsTheTabBackAndIsReportedOnce() async throws {
         let shown = try await Self.shown()
