@@ -1773,3 +1773,124 @@ test("harness install/setup strip sits in the models column, not above the left 
   expect(wrap).not.toBeNull();
   expect(wrap?.querySelector(".acpmux-cols-setup")?.textContent).toContain("Installing Gemini CLI…");
 });
+
+// A trace of the real app (2026-12-06): a search for "o" matched 773 models, every match was drawn, and
+// each key restyled, measured and animated all of them (p95 117 ms a key). Only the rows near the view
+// draw now, and the keyboard still reaches, shows and lands a row far down the list.
+test("a search matching hundreds of models draws a view's worth of rows; the keyboard still reaches and lands a far one", async () => {
+  const many = (family: QuickFamily, name: string, count: number): QuickFamily => ({
+    ...family,
+    models: Array.from({ length: count }, (_, at) => model(family.id, `${name} ${String(at).padStart(3, "0")}`)),
+    more: [],
+  });
+  // Rows and headings 28 px tall, stacked under a 4 px padding in a models column 300 px tall (each
+  // empty block as tall as its style); jsdom lays nothing out.
+  fakeLayout = (window) => {
+    const proto = window.HTMLElement.prototype;
+    const heightOf = (node: HTMLElement) =>
+      node.matches(".acpmux-cols-row, .acpmux-cols-group") ? 28 : Number.parseFloat(node.style.height) || 0;
+    Object.defineProperty(proto, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return heightOf(this);
+      },
+    });
+    Object.defineProperty(proto, "offsetTop", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.parentElement?.matches("[role=listbox]")) return 0;
+        let top = 4;
+        for (let node = this.previousElementSibling; node; node = node.previousElementSibling)
+          top += heightOf(node as HTMLElement);
+        return top;
+      },
+    });
+    Object.defineProperty(proto, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.matches("[role=listbox]") ? 300 : 0;
+      },
+    });
+  };
+  const calls = await openMenu([many(claude, "Opus", 250), many(codex, "Sol", 220), gemini]);
+  await search("o");
+  const matches = 250 + 220 + 1;
+  const drawn = () => popup().querySelectorAll("[role=listbox] [role=option]").length;
+  const animated = () => popup().querySelectorAll("[role=listbox] :is([data-entering], [data-flipping])").length;
+  expect(drawn()).toBeGreaterThan(0);
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+  // Each drawn row names its place in the whole list.
+  expect(rows()[0]!.getAttribute("aria-setsize")).toBe(String(matches));
+
+  const steps = 150;
+  for (let step = 0; step < steps; step++) await press("ArrowDown");
+  const input = popup().querySelector<HTMLInputElement>(".acpmux-cols-search input")!;
+  const active = input.getAttribute("aria-activedescendant");
+  expect(active).toBe(`acpmux-cols-model-${steps}`);
+  const highlighted = document.getElementById(active!)!;
+  expect(highlighted.getAttribute("role")).toBe("option");
+  expect(highlighted.hasAttribute("data-hl")).toBe(true);
+  expect(highlighted.getAttribute("aria-posinset")).toBe(String(steps + 1));
+  // The column scrolled to it: its neighbours draw too, and still only a view's worth.
+  const listbox = popup().querySelector<HTMLElement>("[role=listbox]")!;
+  expect(listbox.scrollTop).toBeGreaterThan(0);
+  expect(listbox.querySelector(`[aria-posinset="${steps}"]`)).not.toBeNull();
+  expect(drawn()).toBeLessThanOrEqual(60);
+  expect(animated()).toBeLessThanOrEqual(60);
+
+  // A scroll back to the top draws the first rows again, under their heading, and keeps the highlight.
+  await act(async () => {
+    listbox.scrollTop = 0;
+    listbox.dispatchEvent(new dom!.window.Event("scroll"));
+  });
+  await settle();
+  expect(listbox.querySelector('[aria-posinset="1"]')).not.toBeNull();
+  expect(listbox.querySelector(".acpmux-cols-group")?.textContent).toContain("Claude");
+  expect(document.getElementById(active!)?.hasAttribute("data-hl")).toBe(true);
+  expect(drawn()).toBeLessThanOrEqual(60);
+
+  const name = highlighted.querySelector(".acpmux-cols-name")!.textContent;
+  await press("Enter");
+  expect(calls.picks.map((pick) => pick.name)).toEqual([name!]);
+  expect(calls.open).toBe(false);
+});
+
+// The Cloud plan's included models (cloudV2Inference.ts): an entry of the provider's own whose rows carry a note.
+// Austin 2026-12-06, on a narrow picker whose name wrapped one letter a line beside a note that never shrank and a
+// rail tooltip that read "Particle · CLI login".
+const particle: QuickFamily = {
+  id: "particle",
+  name: "Particle",
+  mark: "provider:cmux",
+  accountName: "Included with your plan",
+  models: [
+    { ...model("particle", "Particle-1"), tag: "Included · ZDR" },
+    { ...model("particle", "DeepSeek V4.1 Flash"), tag: "Included · ZDR" },
+  ],
+  more: [],
+};
+
+test("a row with a note is marked for the one-line layout and its note names itself whole", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const tagged = row("DeepSeek V4.1 Flash");
+  expect(tagged.hasAttribute("data-tagged")).toBe(true);
+  const note = tagged.querySelector<HTMLElement>(".acpmux-cols-tag")!;
+  expect(note.textContent).toBe("Included · ZDR");
+  // Cut by a narrow menu, the note's tooltip says it whole.
+  expect(note.getAttribute("title")).toBe("Included · ZDR");
+  // The name comes first, then the note, then the check: the check never sits inside the note.
+  const order = [...tagged.children].map((child) => child.className.split(" ")[0]);
+  expect(order.indexOf("acpmux-cols-name")).toBeLessThan(order.indexOf("acpmux-cols-tag"));
+  expect(order.indexOf("acpmux-cols-tag")).toBeLessThan(order.indexOf("acpmux-cols-check"));
+  // A plain row is untouched.
+  await click(tab("Claude"));
+  expect(row("Haiku").hasAttribute("data-tagged")).toBe(false);
+});
+
+test("an entry the plan includes names that in its account corner, never CLI login", async () => {
+  await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
+  const avatar = popup().querySelector<HTMLElement>(".acpmux-cols-profile")!;
+  expect(avatar.getAttribute("title")).toBe("Particle · Included with your plan");
+  expect(avatar.getAttribute("aria-label")).not.toContain("CLI login");
+});

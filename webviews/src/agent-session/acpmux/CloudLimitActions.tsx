@@ -6,6 +6,7 @@
 // Settings > Accounts > Billing; Use my own login opens Settings > Cloud. After one of them changed something, Retry
 // leads the row and sends the same start again.
 import { useState } from "react";
+import { Button } from "../../ui/Button";
 import { useCloudPlan } from "./cloudMachines";
 import {
   cloudLimitAppHandlers,
@@ -114,7 +115,8 @@ export function CloudLimitActions({
           if (action === "upgrade" && limit.upgradeTo) {
             const target = limit.upgradeTo;
             return (
-              <button
+              <Button
+                bare
                 key={action}
                 type="button"
                 className="acpmux-cloud-ask__button"
@@ -127,12 +129,13 @@ export function CloudLimitActions({
                 onClick={() => subscriber.start(target, (view) => view.state === "active" && view.id === target)}
               >
                 {t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[target].name })}
-              </button>
+              </Button>
             );
           }
           if (action === "run-here")
             return (
-              <button
+              <Button
+                bare
                 key={action}
                 type="button"
                 className="acpmux-cloud-ask__button"
@@ -141,11 +144,12 @@ export function CloudLimitActions({
                 onClick={() => onRunHere?.()}
               >
                 {runHereLabel}
-              </button>
+              </Button>
             );
           if (action === "retry")
             return (
-              <button
+              <Button
+                bare
                 key={action}
                 type="button"
                 className="acpmux-cloud-ask__button acpmux-cloud-start__retry"
@@ -155,11 +159,12 @@ export function CloudLimitActions({
               >
                 {/* retry-prompt-ok: Retry sends the start prompt again and starts a billed Cloud machine. */}
                 {t("retry.action")}
-              </button>
+              </Button>
             );
           if (action === "upgrade") return null;
           return (
-            <button
+            <Button
+              bare
               key={action}
               type="button"
               className="acpmux-cloud-ask__button"
@@ -174,13 +179,19 @@ export function CloudLimitActions({
                 : action === "team-plan" && limit.teamPlan === "seat"
                   ? t("cloudLimit.addSeat")
                   : t(LABEL[action])}
-            </button>
+            </Button>
           );
         })}
         {onDismiss && (
-          <button type="button" className="acpmux-cloud-ask__button" data-action="dismiss" onClick={() => onDismiss()}>
+          <Button
+            bare
+            type="button"
+            className="acpmux-cloud-ask__button"
+            data-action="dismiss"
+            onClick={() => onDismiss()}
+          >
             {t("harness.notNow")}
-          </button>
+          </Button>
         )}
       </span>
       {/* Credits would lift this limit, and this backend sells none: said, never a button that does nothing. */}

@@ -23,6 +23,10 @@ export type MuseumArtResult = {
 };
 
 /** A workspace's own background (null follows appearance.background). */
+/** A theme level of the active window: its space (`room`) or its workspace. A terminal has no level
+ * of its own; it takes its workspace's theme. */
+export type ThemeLevel = "room" | "workspace";
+
 export type WorkspaceBackground = { workspace: string; title: string; value: string | null; opacity?: number | null };
 
 export type ManagedInfo = { source: string; reason: string; team?: string | null };
@@ -244,14 +248,14 @@ export type HostLists = {
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
   /**
-   * Theme levels of the active window (`room`, `workspace`, `terminal`) with each theme; a level's
+   * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
    * sent while appearance.theme is unset (preview of "Use Ghostty Config"). App theme is
    * appearance.appTheme.
    */
   theme?: {
-    levels: string[];
-    current: Record<string, string | null>;
+    levels: ThemeLevel[];
+    current: Partial<Record<ThemeLevel, string | null>>;
     config?: GhosttyTheme | null;
     /** The Mac's own light/dark (side of a pair terminals use). The page's prefers-color-scheme
      * is its window's, set by a light or dark App Theme. */
@@ -550,7 +554,13 @@ export type AccountsTeams = {
  */
 export type AccountsCmux = {
   title: string;
+  /** The signed-in user's display name (e.g. "Austin Wang"), or null when signed out / unset. */
+  name?: string | null;
   detail: string | null;
+  /** The signed-in user's profile picture as an inline `data:image/...` URL, once loaded. */
+  avatar?: string | null;
+  /** Up to two initials for the signed-in user's fallback avatar circle, or null when signed out. */
+  initials?: string | null;
   status: string;
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
@@ -3230,6 +3240,7 @@ export function errorCode(error: WireError): ErrorCode {
 /** Only catalog actions Settings may run via `cmux.app.action.run`; the page bridge and mock refuse all others. */
 export const settingsPageActions = [
   "palette.openCmuxSettingsFile",
+  "palette.openGhosttySettings",
   "openSettings",
   "browserProfile.new",
   "server.addServer",

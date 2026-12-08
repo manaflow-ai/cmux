@@ -385,8 +385,10 @@ export class Control {
     for (const m of [...this.machines.values()]) {
       if (!m.providerId || this.links.has(m.id) || !(m.state === "ready" || m.state === "booting" || m.state === "busy")) continue;
       // A machine that has linked and whose provider pauses by itself is asleep, not lost: writing its boot would
-      // wake it every two minutes, for nobody. It is woken when something needs it (`waitLink`).
-      if (this.o.driver.capabilities.pausesIdle && !m.pooled && m.state !== "booting") continue;
+      // wake it every two minutes, for nobody. It is woken when something needs it (`waitLink`). One with a turn
+      // running is not asleep: its link is lost, or its VM is, and only this sweep would find that out.
+      const working = [...this.threads.values()].some((t) => t.machineId === m.id && t.status === "working");
+      if (this.o.driver.capabilities.pausesIdle && !m.pooled && m.state !== "booting" && !working) continue;
       const since = Math.max(this.unlinkedSince.get(m.id) ?? this.startedAt, m.createdAt);
       if (m.pooled && now - since > 5 * 60_000) {
         // A spare nobody uses that has not dialed in for minutes will not: make a new one.
@@ -399,8 +401,9 @@ export class Control {
       this.log(`machine ${m.id} has had no link for ${Math.round((now - since) / 1000)} s: writing its boot again`);
       await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)).catch(async (e) => {
         this.log(`machine ${m.id}: boot not written: ${(e as Error).message}`);
-        // The provider no longer has the VM: a spare is replaced now, not after five more minutes.
-        if (m.pooled && (e as { status?: number }).status === 404) await this.deleteMachine(m.id).catch(() => {});
+        // The provider no longer has the VM: a spare is replaced now, not after five more minutes, and a chat's
+        // machine is gone with its chats, which say so instead of working for ever.
+        await this.vmGone(m, e);
       });
     }
   }
@@ -467,6 +470,8 @@ export class Control {
     try {
       await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
     } catch (e) {
+      // The provider no longer has the VM: the machine is gone, and its chats are told so.
+      if (await this.vmGone(m, e)) throw machineDeleted();
       // Not woken (the provider refused, or did not say in time): it is still paused, and the next request that
       // needs it asks again. Left as "resuming" it was never asked again, and every request waited for a link.
       if ((m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "paused" });
@@ -483,6 +488,26 @@ export class Control {
     const m = this.machines.get(id);
     if (!m) return;
     await this.o.driver.destroy(m.providerId, this.ownerOf(m));
+    this.forgetMachine(m);
+  }
+
+  /**
+   * Whether `e`, a failed wake or boot write, is the provider saying the machine's VM does not exist (a definite
+   * 404; a timeout, a fault or any other refusal is not). Such a machine never dials in again: it is gone as a
+   * deleted one is, so its chats end with the same words and the next request is answered at once.
+   */
+  private async vmGone(m: Machine, e: unknown): Promise<boolean> {
+    if ((e as { status?: unknown } | null)?.status !== 404) return false;
+    if (this.machines.get(m.id) !== m) return true; // another request found out first
+    this.log(`machine ${m.id}: its VM no longer exists at the provider: the machine is gone`);
+    // What else the provider holds for it is released; the VM itself is not there to delete.
+    await this.o.driver.destroy(m.providerId, this.ownerOf(m)).catch((x) => this.log(`machine ${m.id}: not destroyed: ${(x as Error).message}`));
+    if (this.machines.get(m.id) === m) this.forgetMachine(m);
+    return true;
+  }
+
+  private forgetMachine(m: Machine) {
+    const id = m.id;
     // Whoever waits for this machine's agent to dial in (a thread being placed on it) waits for nothing now.
     for (const w of this.linkWaiters.get(id) ?? []) w.rej(new Refused(MACHINE_DELETED, "the machine was deleted before its agent connected", undefined, 410));
     this.linkWaiters.delete(id);
@@ -625,7 +650,11 @@ export class Control {
     }
     const woken = Date.now();
     // This wake is the one: the wait below does not ask for a second (`wakeUnlinked`).
-    const wake = (async () => this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)))();
+    const wake = (async () => this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m)))().catch(
+      async (e) => {
+        throw (await this.vmGone(m, e)) ? machineDeleted() : e;
+      },
+    );
     const held = wake.then(
       () => {},
       () => {},
@@ -660,6 +689,8 @@ export class Control {
         this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
       } catch (e) {
         this.log(`machine ${machineId}: not woken: ${(e as Error).message}`);
+        // The provider no longer has the VM: whoever waits for its link is told the machine is gone.
+        await this.vmGone(m, e);
       } finally {
         this.waking.delete(machineId);
       }
@@ -982,6 +1013,7 @@ export class Control {
         await p;
       } catch (e) {
         this.log(`machine ${m.id}: not woken: ${(e as Error).message}`);
+        if (await this.vmGone(m, e)) throw machineDeleted();
         throw unreachable(`The machine could not be woken: ${(e as Error).message}`);
       }
     }
@@ -1504,19 +1536,24 @@ export class Control {
     const o: TermOwner = { machineId, sub, queue: [], queued: 0 };
     this.termOwners.set(termId, o);
     this.termTouch(machineId);
-    let link: Link;
-    try {
-      link = await this.termLink(machineId);
-    } catch (e) {
-      if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
-      throw e;
-    }
-    // Closed, or asked for again, while its machine woke.
-    if (this.termOwners.get(termId) !== o) return;
-    const t = threadId ? this.threads.get(threadId) : undefined;
-    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-    o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
-    this.termDrain(termId, o, link);
+    const opening = (async () => {
+      let link: Link;
+      try {
+        link = await this.termLink(machineId);
+      } catch (e) {
+        if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
+        throw e;
+      }
+      // Closed, or asked for again, while its machine woke.
+      if (this.termOwners.get(termId) !== o) return;
+      const t = threadId ? this.threads.get(threadId) : undefined;
+      const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
+      this.termDrain(termId, o, link);
+    })();
+    // The answer comes on the machine's socket (it may be waking): stay in memory for it (a no-op on a long-lived process).
+    this.rt.waitUntil(opening.catch(() => {}));
+    return opening;
   }
   /**
    * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that

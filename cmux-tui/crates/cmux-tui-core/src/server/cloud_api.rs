@@ -103,6 +103,14 @@ pub(super) fn handle(
     {
         return send_resource_response(writer, id, operation, Err(error));
     }
+    if operation == Op::CloudMachineChiefStart && !crate::chief_policy::multiple_chiefs_enabled() {
+        return send_resource_response(
+            writer,
+            id,
+            operation,
+            Err(crate::chief_policy::disabled_error(operation)),
+        );
+    }
     #[cfg(unix)]
     {
         // Only the verified app's own read may change the team layer: the `api` URL is the
@@ -343,17 +351,7 @@ mod calls {
         key: Zeroizing<Vec<u8>>,
     ) -> Result<Value, ResourceError> {
         let result = if request.call.starts_with("runs.") {
-            // The daemon's own sandboxed Runs (cloud_runs.rs): whose Run it is comes from the app's
-            // signed-in account, never from this call; its credential is not used. Offloaded to
-            // Tokio's blocking pool so long synchronous runs never block async HTTP tasks.
-            let mux = Arc::clone(mux);
-            let call = request.call.clone();
-            let args = request.args.clone();
-            tokio::task::spawn_blocking(move || {
-                super::super::cloud_runs::engine(&mux).perform(&call, &args)
-            })
-            .await
-            .unwrap_or_else(|e| Err(Failure::Transport(e.to_string())))
+            Err(Failure::Transport("cloud.runs.* is retired".to_owned()))
         } else {
             cmux_cloud_api::perform(request, key).await
         };

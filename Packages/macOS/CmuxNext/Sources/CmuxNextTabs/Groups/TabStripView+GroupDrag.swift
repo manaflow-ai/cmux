@@ -26,6 +26,7 @@ extension TabStripView {
             lastPoint: press.start,
             grabY: local.y
         )
+        groups.drag?.haptics.update(first) // the lift's own slot: quiet
         groups.press = nil
         groups.chips[group]?.isPressed = false
         setLifted(group, true)

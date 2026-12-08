@@ -127,6 +127,22 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   expect(ms).toBeLessThan(5_000);
 });
 
+test("Open Projects & Setup's link opens the page on the chat's Cloud environment, and says nothing is missing", () => {
+  // CloudOptionsMenu's fallback opens `<scheme>://settings/projects/<environment id>`; the app's own route is
+  // `#/settings/projects?focus=<id>` (AgentPaneModel `settingsRoute`). Projects & Setup picks it (EnvironmentsSetup).
+  const { section, focus } = splitSettingsPath("projects/env_01JABC");
+  expect(resolveSettingsLink(section, focus)).toMatchObject({
+    section: "projects",
+    focus: "env_01JABC",
+    missing: null,
+  });
+  expect(resolveSettingsLink("projects", "env_01JABC")).toMatchObject({
+    section: "projects",
+    focus: "env_01JABC",
+    missing: null,
+  });
+});
+
 test("the composer's Environment variables link opens Projects & Setup; an old link follows the card there", () => {
   // CloudOptionsMenu opens `<scheme>://settings/projects`; the app passes it through as `#/settings/projects`
   // (DeepLink+AppLink.swift settingsPassThrough), with no route of its own.

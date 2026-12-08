@@ -65,17 +65,35 @@ import Testing
         #expect(view.sendButton.isEnabled)
     }
 
-    /// Send with a bad email posts nothing and says so (Return in the email field takes this path).
+    /// Send with a bad email stays dimmed, posts nothing, shows the Reply to focus ring only when there is text,
+    /// and clears the ring once a valid email is entered.
     @Test func anInvalidDraftPostsNothing() async {
         defer { defaults.removePersistentDomain(forName: suite) }
         let log = FeedbackRequestLog()
         let view = makeView(log: log)
+        // Pressing Send with no text does not highlight Reply to.
+        #expect(!view.sendButton.isEnabled)
+        view.submit()
+        #expect(!view.isEmailHighlighted)
+        #expect(view.replyFocusRing.isHidden)
+
+        // With text in the feedback box and an invalid email, Send stays dimmed; pressing it shows the focus ring
+        // around Reply to with no red error line and posts nothing.
         view.setEmail("nope")
         view.setMessage("Hi")
+        #expect(!view.sendButton.isEnabled)
         view.submit()
         #expect(view.sending == nil)
-        #expect(view.problemText == "Enter a valid email address.")
+        #expect(view.isEmailHighlighted)
+        #expect(!view.replyFocusRing.isHidden)
+        #expect(view.problemText == nil)
         #expect(await log.requests.isEmpty)
+
+        // Entering a valid email clears the focus ring and enables Send.
+        view.setEmail("you@example.com")
+        #expect(!view.isEmailHighlighted)
+        #expect(view.replyFocusRing.isHidden)
+        #expect(view.sendButton.isEnabled)
     }
 
     @Test func imagesAttachOnceEachUpToTen() async throws {
@@ -92,12 +110,25 @@ import Testing
         view.addImages(urls)
         await view.adding?.value
         #expect(view.draft.attachments.count == 10)
-        #expect(view.problemText == "You can attach up to 10 images.")
+        #expect(view.problemText == "You can attach up to 10 files.")
         let first = try #require(view.draft.attachments.first)
         view.removeAttachment(id: first.id)
         #expect(view.draft.attachments.count == 9)
         #expect(view.attachmentList.arrangedSubviews.count == 9)
         #expect(view.problemText == nil)
+    }
+
+    @Test func defaultEmailPrefillsWhenNoStoredEmailExists() {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let view = SendFeedbackView(
+            client: FeedbackClient(environment: [:], transport: recordingTransport(FeedbackRequestLog())),
+            defaults: defaults,
+            defaultEmail: "signedin@cmux.com",
+            metadata: { FeedbackAppMetadata(appVersion: "1.0") },
+            chooseImages: { _ in }
+        )
+        #expect(view.draft.email == "signedin@cmux.com")
+        #expect(view.emailField.stringValue == "signedin@cmux.com")
     }
 
     @Test func aFolderIsNotAnImage() async throws {
