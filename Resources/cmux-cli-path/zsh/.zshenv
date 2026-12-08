@@ -48,36 +48,8 @@ fi
         'builtin' 'typeset' -ag precmd_functions
         precmd_functions=(_cmux_cli_path_first "${(@)precmd_functions}")
     fi
-    # cmux-tui's agent shim directory (`codex` and `claude` that add this
-    # terminal's hooks) goes back to the front before each command line:
-    # startup files and prompt hooks often prepend the directory of the real
-    # agent, and Codex runs its hooks in a shared daemon that cannot see this
-    # terminal's environment, so only the shim can route them. The daemon's
-    # own integration (cmux-tui shell_integration/agent-shims.zsh) carries the
-    # same functions; registering twice leaves one hook.
     if [[ -o 'interactive' && -n "${CMUX_TUI_AGENT_SHIMS-}" ]]; then
-        _cmux_tui_agent_shims_first() {
-            'builtin' 'local' '-i' ret=$?
-            'builtin' 'emulate' '-L' 'zsh' '-o' 'no_warn_create_global' '-o' 'no_aliases'
-            'builtin' 'local' dir=${CMUX_TUI_AGENT_SHIMS-}
-            if [[ -n $dir && -d $dir && ${path[1]-} != "$dir" ]]; then
-                path=("$dir" "${(@)path:#${~${(b)dir}}}")
-            fi
-            'builtin' 'return' ret
-        }
-        # Registered from the first precmd, after .zshrc: a framework that
-        # resets preexec_functions there would otherwise drop the hook.
-        _cmux_tui_agent_shims_install() {
-            'builtin' 'local' '-i' ret=$?
-            'builtin' 'emulate' '-L' 'zsh' '-o' 'no_warn_create_global' '-o' 'no_aliases'
-            'builtin' 'typeset' -ag precmd_functions preexec_functions
-            precmd_functions=("${(@)precmd_functions:#_cmux_tui_agent_shims_install}")
-            preexec_functions=("${(@)preexec_functions:#_cmux_tui_agent_shims_first}" _cmux_tui_agent_shims_first)
-            'builtin' 'unfunction' '_cmux_tui_agent_shims_install'
-            'builtin' 'return' ret
-        }
-        'builtin' 'typeset' -ag precmd_functions
-        precmd_functions+=(_cmux_tui_agent_shims_install)
+        'builtin' 'source' '--' "${${(%):-%x}:h}/agent-shims.zsh"
     fi
     # A terminal of an incognito workspace (CMUX_TUI_INCOGNITO, set by the
     # daemon) keeps no history: startup files set HISTFILE again (macOS
@@ -98,29 +70,8 @@ fi
         precmd_functions=("${(@)precmd_functions:#_cmux_tui_incognito_history}" _cmux_tui_incognito_history)
         zshaddhistory_functions=("${(@)zshaddhistory_functions:#_cmux_tui_incognito_addhistory}" _cmux_tui_incognito_addhistory)
     fi
-    # oh-my-zsh never checks for updates in a cmux terminal: its check asks
-    # "Would you like to update? [Y/n]" before the first prompt and takes the
-    # first keys. The `:omz:update` `mode` style is `disabled` before .zshrc
-    # runs, and stays so until the first prompt whatever .zshrc sets. The
-    # daemon's own integration (cmux-tui shell_integration/omz-update.zsh)
-    # carries the same functions; both running leaves one hook.
     if [[ -o 'interactive' ]]; then
-        'builtin' 'zstyle' ':omz:update' mode disabled
-        zstyle() {
-            'builtin' 'zstyle' "$@"
-            'builtin' 'local' '-i' ret=$?
-            'builtin' 'zstyle' ':omz:update' mode disabled
-            'builtin' 'return' ret
-        }
-        'builtin' 'typeset' -g _cmux_omz_update_zstyle="${functions[zstyle]}"
-        _cmux_omz_update_done() {
-            [[ ${functions[zstyle]-} != "${_cmux_omz_update_zstyle-}" ]] || 'builtin' 'unfunction' zstyle
-            precmd_functions=("${(@)precmd_functions:#_cmux_omz_update_done}")
-            'builtin' 'unset' _cmux_omz_update_zstyle
-            'builtin' 'unfunction' _cmux_omz_update_done
-        }
-        'builtin' 'typeset' -ag precmd_functions
-        precmd_functions=(_cmux_omz_update_done "${(@)precmd_functions:#_cmux_omz_update_done}")
+        'builtin' 'source' '--' "${${(%):-%x}:h}/omz-update.zsh"
     fi
     # A command that macOS refused a protected folder (Desktop, Documents, Downloads) prints only "Operation not
     # permitted"; the person who answered Don't Allow to macOS's prompt has no way to tell why or how to undo it
