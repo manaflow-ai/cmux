@@ -147,16 +147,16 @@ test("subscription rows keep their type and account details without Cloud contro
     expect(connection.querySelector(".row-main")?.firstElementChild?.classList.contains("models-provider-mark")).toBe(
       true,
     );
-    expect(connection.querySelectorAll(".models-row-detail")).toHaveLength(1);
+    // Only a key or endpoint row names its type; a sign-in row shows no "Subscription" line.
+    const keyed = connection.getAttribute("data-connection") === "openrouter-key";
+    expect(connection.querySelectorAll(".models-row-detail")).toHaveLength(keyed ? 1 : 0);
     if (connection.getAttribute("data-connection") === "codex-login") {
       expect(connection.textContent).toContain("alex@example.com");
-    } else if (connection.getAttribute("data-connection") !== "claude-login") {
-      expect(connection.textContent).not.toContain("@example.com");
     }
     expect(connection.querySelector('[draggable="true"]')).toBeNull();
   }
-  expect(detail(rendered, "codex-login")?.textContent).toBe("Subscription");
-  expect(detail(rendered, "claude-login")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "codex-login")?.textContent).toBeUndefined();
+  expect(detail(rendered, "claude-login")?.textContent).toBeUndefined();
   expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
   await click(menuButton(rendered, "codex-login"));
@@ -171,6 +171,7 @@ test("Connect requests browser approval, displays the device code and closes on 
   const rendered = await render(mockModels.macOnly, "/settings/cloud?provider=codex&open=1");
   expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
   expect(rendered.provider.modelRuns).toEqual([]);
+  await click(action(panel()!, "chatgptDeviceCode")!);
   await press(panel()!.querySelector(".models-dialog-heading")!, "Enter");
   await settle();
   const waiting = panel()!.querySelector('[data-chatgpt-device="waiting"]')!;
@@ -197,7 +198,7 @@ test("Connect requests browser approval, displays the device code and closes on 
       }),
     );
     expect(panel()?.textContent).toContain("Signed in as other@example.com");
-    expect(detail(rendered, "chatgpt-2")?.textContent).toBe("Subscription");
+    expect(detail(rendered, "chatgpt-2")?.textContent).toBeUndefined();
     await act(async () => jest.advanceTimersByTime(1500));
     expect(panel()).toBeNull();
   } finally {
@@ -509,7 +510,7 @@ test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reord
   });
   for (const { id, label } of detected) {
     expect(row(rendered, id).textContent).toContain(label);
-    expect(detail(rendered, id)?.textContent).toBe("Subscription");
+    expect(detail(rendered, id)?.textContent).toBeUndefined();
     expect(row(rendered, id).querySelector("[data-menu]")).toBeNull();
   }
   await chooseAction(rendered, "codex-login", "moveDown");
@@ -732,22 +733,30 @@ test("Escape closes an in-flight device dialog and cancels the attempt", async (
   expect(document.activeElement).toBe(add());
 });
 
-test.each(["models", "cloud"])("ChatGPT signs in with a device code only, in %s", async (section) => {
-  // One way in: Connect gets a device code. No second "Sign in with ChatGPT" browser button beside it,
-  // even when an earlier browser sign-in left an error.
-  const rendered = await render(
-    { ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt },
-    `/settings/${section}`,
-  );
+test.each(["models", "cloud"])(
+  "ChatGPT signs in with the browser first, a code as the fallback, in %s",
+  async (section) => {
+    // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
+    const rendered = await render(mockModels.empty, `/settings/${section}`);
+    await pick("chatgpt");
+    const dialog = panel()!;
+    const primary = action(dialog, "connectChatGPT")!;
+    expect(primary.textContent).toContain("Sign in with ChatGPT");
+    expect(primary.getAttribute("type")).toBe("submit");
+    expect(action(dialog, "connectChatGPTDevice")).toBeNull();
+    // One primary: the code is a link, never a second button in the footer.
+    expect(dialog.querySelectorAll(".models-footer-buttons button")).toHaveLength(2);
+    await click(action(dialog, "chatgptDeviceCode")!);
+    await click(action(panel()!, "connectChatGPTDevice")!);
+    expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
+  },
+);
+
+test("Sign in with ChatGPT starts the browser sign-in", async () => {
+  const rendered = await render(mockModels.empty, "/settings/models");
   await pick("chatgpt");
-  const dialog = panel()!;
-  expect(action(dialog, "connectChatGPT")).toBeNull();
-  expect(action(dialog, "retryChatGPT")).toBeNull();
-  expect(dialog.querySelector("[data-chatgpt]")).toBeNull();
-  await click(action(dialog, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
-  await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
-  expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
 });
 
 test("a ChatGPT browser sign-in already running still shows its wait, and Cancel stops it", async () => {
@@ -814,8 +823,8 @@ test("Models shows the key and local subscription rows with the same type line",
   });
   const rendered = await render(state);
   expect(detail(rendered, "openai-key")?.textContent).toBe("API key");
-  expect(detail(rendered, "codex-login")?.textContent).toBe("Subscription");
-  expect(detail(rendered, "claude-login")?.textContent).toBe("Subscription");
+  expect(detail(rendered, "codex-login")?.textContent).toBeUndefined();
+  expect(detail(rendered, "claude-login")?.textContent).toBeUndefined();
 });
 
 test("Mac Claude sign-in opens in the browser and cancels when the dialog closes", async () => {
@@ -848,9 +857,8 @@ test("Cloud Claude Connect starts setup with no machine and Escape cancels it", 
   expect(cloudModels.textContent).not.toContain("Sign in from your first Cloud chat");
   await pick("claude");
   const dialog = panel()!;
-  expect(dialog.textContent).toContain(
-    "Your Cloud machine runs Claude Code with your Claude plan. Sign in with Claude to connect it.",
-  );
+  // A sign-in dialog is its title and one action: no paragraph.
+  expect(dialog.querySelector(".models-dialog-heading p")).toBeNull();
   expect(action(dialog, "connectClaude")?.disabled).toBe(false);
   await click(action(dialog, "connectClaude")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaude", cloud: true }]);
@@ -1060,6 +1068,7 @@ test.each(["claude-login", "codex-login", "gemini-login"])(
 test("ChatGPT in Models opens the device code without starting the Codex CLI", async () => {
   const rendered = await render(mockModels.macOnly);
   await pick("chatgpt");
+  await click(action(panel()!, "chatgptDeviceCode")!);
   const connect = action(panel()!, "connectChatGPTDevice")!;
   expect(connect.textContent).toContain("Connect");
   await click(connect);
@@ -1750,18 +1759,8 @@ test("Morph opens its Ultra endpoint with the two plan models", async () => {
 });
 
 const providerDialogCopy = [
-  [
-    "chatgpt",
-    "Connect with ChatGPT",
-    "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT and enter the device code to connect.",
-    "Connect",
-  ],
-  [
-    "claude",
-    "Connect with Claude",
-    "cmux runs Claude Code with your Claude plan. Sign in with Claude in your browser to connect.",
-    "Connect",
-  ],
+  ["chatgpt", "Connect with ChatGPT", "", "Sign in with ChatGPT"],
+  ["claude", "Connect with Claude", "", "Connect"],
   [
     "kimi-code",
     "Connect with Kimi Code",
@@ -1927,7 +1926,7 @@ test.each(providerDialogCopy)("%s shows its own connection dialog copy", async (
   await render(mockModels.empty, `/settings/models?${focus}`);
   const dialog = panel()!;
   expect(dialog.querySelector("h2")?.textContent).toBe(title);
-  expect(dialog.querySelector(".models-dialog-heading p")?.textContent).toBe(description);
+  expect(dialog.querySelector(".models-dialog-heading p")?.textContent ?? "").toBe(description);
   const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>(".models-footer-buttons button"));
   expect(buttons).toHaveLength(2);
   expect(buttons[0]?.textContent).toContain("Cancel");

@@ -1185,6 +1185,7 @@ fn browser_offer_needs_the_listener_redirect() {
         "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F10.0.0.1%3A1455%2Fauth%2Fcallback",
         "https://evil.example/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback",
         "https://auth.openai.com/codex/device",
+        "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback",
     ] {
         assert!(super::parse::browser_offer(&format!("{bad}\n")).is_none(), "{bad}");
     }
