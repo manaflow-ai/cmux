@@ -28,7 +28,7 @@ const TICK: Duration = Duration::from_millis(250);
 static GATES: OnceLock<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>> = OnceLock::new();
 
 /// The gate of session `id`: held from before a resuming prompt is sent until the chat took it.
-pub(super) struct ResumeGate(OwnedMutexGuard<()>);
+pub(super) struct ResumeGate(#[allow(dead_code)] OwnedMutexGuard<()>); // held for its drop, never read
 
 impl ResumeGate {
     /// The gate for a prompt that wakes idle chat `session` for an ended subagent's task
