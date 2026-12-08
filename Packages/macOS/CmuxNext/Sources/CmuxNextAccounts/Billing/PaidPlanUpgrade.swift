@@ -2,12 +2,11 @@ package import CmuxNextCodeRouter
 package import Foundation
 
 /// The one upgrade path every paywall in the app takes (plans/cmux-next/paid-plans-DESIGN.md §2):
-/// the Cloud create gate, the Cloud server's refusal, the palette's "Upgrade to cmux Pro", and the
-/// model router's "See plans". It asks cmux.com for a Checkout page bound to the signed-in account
-/// that returns to this app (`cmux_scheme`), and opens it; signed out, a failed request, or a page
-/// the app may not open (a live-mode session while real charges are off) opens the refusal's own
-/// link, else the pricing page. It marks the upgrade pending, so the plan turning paid shows the
-/// welcome step (``PaidPlanOnboarding``).
+/// the Cloud create gate, the Cloud server's refusal, the palette's upgrade, and the
+/// model router's "See plans". Signed-in upgrades request a page for the app's account.
+/// Signed-out NEXT upgrades start at web sign-in. Both handoffs carry this app's return scheme.
+/// If checkout is unavailable, open the refusal link or pricing. Mark the upgrade pending
+/// so the welcome step can appear when the account's plan changes (``PaidPlanOnboarding``).
 @MainActor
 package struct PaidPlanUpgrade {
     /// Which paywall asked (logs only; every source takes the same path).
@@ -27,9 +26,7 @@ package struct PaidPlanUpgrade {
     package var onboarding: PaidPlanOnboarding
     /// The pricing page (the app's `StaticURL.pricing`).
     package var pricing: URL
-    /// The web origin (the Cloud configuration's `authWebOrigin`: cmux.com in production, never the Cloud API's
-    /// origin, which has no checkout page), whose checkout page a cmux NEXT plan opens (``nextPlans``); nil: those take
-    /// the native checkout too.
+    /// The billing web origin for the sign-in handoff when the app has no account session.
     package var web: URL?
 
     package init(checkout: (@MainActor (_ plan: String, _ scheme: String) async throws -> URL)?, open: @escaping @MainActor (URL) -> Void,
@@ -42,27 +39,27 @@ package struct PaidPlanUpgrade {
         self.web = web
     }
 
-    /// cmux NEXT's own plans: their checkout is cmux.com's page for the plan (`URL.billingCheckout(plan:)`),
-    /// which signs the person in first.
     package static let nextPlans = ["next_plus", "next_pro", "next_max"]
 
-    /// The plan an upgrade action names (the pricing card's Subscribe, `cloud.plan.subscribe`): `max`, `next_plus`,
-    /// `next_pro` or `next_max`, else `pro`.
+    /// The plan named by the action, or NEXT Pro for a generic NEXT upgrade.
     package static func plan(_ named: String?) -> String {
-        guard let named, named == "max" || nextPlans.contains(named) else { return "pro" }
+        guard let named, ["go", "pro", "max"].contains(named) || nextPlans.contains(named) else {
+            return BillingCheckoutRequest.defaultNextPlan
+        }
         return named
     }
 
     @discardableResult
-    package func start(plan: String = "pro", source: Source, fallback: URL? = nil) async -> Outcome {
+    package func start(plan: String = BillingCheckoutRequest.defaultNextPlan, source: Source, fallback: URL? = nil) async -> Outcome {
         onboarding.markPending(plan)
-        if Self.nextPlans.contains(plan), let page = web?.billingCheckout(plan: plan) {
+        if let checkout {
+            if let url = try? await checkout(plan, scheme), Self.opens(url) {
+                open(url)
+                return .checkout(url)
+            }
+        } else if Self.nextPlans.contains(plan), let page = web?.billingCheckout(plan: plan, scheme: scheme) {
             open(page)
             return .checkout(page)
-        }
-        if let checkout, let url = try? await checkout(plan, scheme), Self.opens(url) {
-            open(url)
-            return .checkout(url)
         }
         let page = fallback ?? pricing
         open(page)
