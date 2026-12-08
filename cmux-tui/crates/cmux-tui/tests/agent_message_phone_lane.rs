@@ -5,116 +5,110 @@
 //! the Web rules (a chat in a mode that does not ask is refused); removed, never. A message from
 //! anyone else is handed over on the daemon's own link, as before.
 
-use crate::harness;
+use crate::harness::{Daemon, delivery};
+use serde_json::{Value, json};
 
-/// One module, so `cargo test agent_message_phone_lane` selects these tests.
-mod agent_message_phone_lane {
-    use super::harness::{Daemon, delivery};
-    use serde_json::{Value, json};
+const PHONE: &str = "4F1C2B7A-90D3-4E65-8C21-A1B2C3D4E5F6";
 
-    const PHONE: &str = "4F1C2B7A-90D3-4E65-8C21-A1B2C3D4E5F6";
+/// A daemon whose fake acpmux runs chat `b`, in a mode that does not ask, and chat `c`, in
+/// one that asks.
+fn mac(name: &str) -> Daemon {
+    let daemon = Daemon::start_owner_with_acpmux(name);
+    let alpha = daemon.workspace("alpha");
+    daemon.place_session("b", &alpha.1);
+    daemon.place_session("c", &alpha.1);
+    daemon.not_asking("b");
+    daemon
+}
 
-    /// A daemon whose fake acpmux runs chat `b`, in a mode that does not ask, and chat `c`, in
-    /// one that asks.
-    fn mac(name: &str) -> Daemon {
-        let daemon = Daemon::start_owner_with_acpmux(name);
-        let alpha = daemon.workspace("alpha");
-        daemon.place_session("b", &alpha.1);
-        daemon.place_session("c", &alpha.1);
-        daemon.not_asking("b");
-        daemon
-    }
+fn state(message: &Value) -> String {
+    state_of(message, "acp:b")
+}
 
-    fn state(message: &Value) -> String {
-        state_of(message, "acp:b")
-    }
+fn state_of(message: &Value, recipient: &str) -> String {
+    delivery(message, recipient)["state"].as_str().unwrap_or_default().to_owned()
+}
 
-    fn state_of(message: &Value, recipient: &str) -> String {
-        delivery(message, recipient)["state"].as_str().unwrap_or_default().to_owned()
-    }
+/// The phone's `agent.message.send` to `b` on its daemon lane, once the pump settled it.
+fn from_phone(daemon: &Daemon, body: &str) -> Value {
+    from_phone_to(daemon, "acp:b", body)
+}
 
-    /// The phone's `agent.message.send` to `b` on its daemon lane, once the pump settled it.
-    fn from_phone(daemon: &Daemon, body: &str) -> Value {
-        from_phone_to(daemon, "acp:b", body)
-    }
+fn from_phone_to(daemon: &Daemon, recipient: &str, body: &str) -> Value {
+    let mut lane = daemon.phone_lane(PHONE);
+    let reply = lane.mutate("agent.message.send", json!({"recipients": [recipient], "body": body}));
+    assert_eq!(reply["ok"], true, "the send was refused: {reply}");
+    let id = reply["result"]["value"]["id"].as_str().unwrap().to_owned();
+    daemon.wait_for(&id, "the hand-over", |m| state_of(m, recipient) != "queued")
+}
 
-    fn from_phone_to(daemon: &Daemon, recipient: &str, body: &str) -> Value {
-        let mut lane = daemon.phone_lane(PHONE);
-        let reply =
-            lane.mutate("agent.message.send", json!({"recipients": [recipient], "body": body}));
-        assert_eq!(reply["ok"], true, "the send was refused: {reply}");
-        let id = reply["result"]["value"]["id"].as_str().unwrap().to_owned();
-        daemon.wait_for(&id, "the hand-over", |m| state_of(m, recipient) != "queued")
-    }
+/// The prompts the fake acpmux read whose text carries `body`.
+fn prompts_with(daemon: &Daemon, body: &str) -> Vec<Value> {
+    daemon
+        .prompts()
+        .into_iter()
+        .filter(|prompt| prompt["prompt"][0]["text"].as_str().is_some_and(|t| t.contains(body)))
+        .collect()
+}
 
-    /// The prompts the fake acpmux read whose text carries `body`.
-    fn prompts_with(daemon: &Daemon, body: &str) -> Vec<Value> {
-        daemon
-            .prompts()
-            .into_iter()
-            .filter(|prompt| prompt["prompt"][0]["text"].as_str().is_some_and(|t| t.contains(body)))
-            .collect()
-    }
+/// Full access on: the message reaches the chat, whatever its mode, as the Mac app's would,
+/// on the phone's link.
+#[test]
+fn full_access_on_delivers_a_phones_message_as_the_mac_app() {
+    let daemon = mac("phone-msg-on");
+    daemon.phone(PHONE, "on");
+    let message = from_phone(&daemon, "from the phone, on");
+    assert_eq!(state(&message), "delivered", "{message}");
+    let prompts = prompts_with(&daemon, "from the phone, on");
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts[0]["_lane"], PHONE, "handed over as the daemon's own: {prompts:?}");
+}
 
-    /// Full access on: the message reaches the chat, whatever its mode, as the Mac app's would,
-    /// on the phone's link.
-    #[test]
-    fn full_access_on_delivers_a_phones_message_as_the_mac_app() {
-        let daemon = mac("phone-msg-on");
-        daemon.phone(PHONE, "on");
-        let message = from_phone(&daemon, "from the phone, on");
-        assert_eq!(state(&message), "delivered", "{message}");
-        let prompts = prompts_with(&daemon, "from the phone, on");
-        assert_eq!(prompts.len(), 1, "{prompts:?}");
-        assert_eq!(prompts[0]["_lane"], PHONE, "handed over as the daemon's own: {prompts:?}");
-    }
+/// Full access off: the message goes on the phone's link and acpmux's Web rule refuses it in
+/// a chat whose mode does not ask; the delivery fails with acpmux's reason. Before T45's fix
+/// the pump handed it over on the daemon's own link, where it ran.
+#[test]
+fn full_access_off_holds_a_phones_message_to_the_web_rules() {
+    let daemon = mac("phone-msg-off");
+    daemon.phone(PHONE, "off");
+    let message = from_phone(&daemon, "from the phone, off");
+    assert_eq!(state(&message), "failed", "{message}");
+    let error = delivery(&message, "acp:b")["error"].as_str().unwrap_or_default().to_owned();
+    assert!(error.contains("remote.mode_not_asking"), "{message}");
+    let prompts = prompts_with(&daemon, "from the phone, off");
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts[0]["_lane"], PHONE, "{prompts:?}");
+    assert_eq!(prompts[0]["_refused"], true, "{prompts:?}");
+    // A chat that asks takes it: the asking rule, not a refusal of the phone.
+    let asking = from_phone_to(&daemon, "acp:c", "from the phone, off, asking");
+    assert_eq!(state_of(&asking, "acp:c"), "delivered", "{asking}");
+    let prompts = prompts_with(&daemon, "from the phone, off, asking");
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts[0]["_lane"], PHONE, "{prompts:?}");
+    assert!(prompts[0].get("_refused").is_none(), "{prompts:?}");
+}
 
-    /// Full access off: the message goes on the phone's link and acpmux's Web rule refuses it in
-    /// a chat whose mode does not ask; the delivery fails with acpmux's reason. Before T45's fix
-    /// the pump handed it over on the daemon's own link, where it ran.
-    #[test]
-    fn full_access_off_holds_a_phones_message_to_the_web_rules() {
-        let daemon = mac("phone-msg-off");
-        daemon.phone(PHONE, "off");
-        let message = from_phone(&daemon, "from the phone, off");
-        assert_eq!(state(&message), "failed", "{message}");
-        let error = delivery(&message, "acp:b")["error"].as_str().unwrap_or_default().to_owned();
-        assert!(error.contains("remote.mode_not_asking"), "{message}");
-        let prompts = prompts_with(&daemon, "from the phone, off");
-        assert_eq!(prompts.len(), 1, "{prompts:?}");
-        assert_eq!(prompts[0]["_lane"], PHONE, "{prompts:?}");
-        assert_eq!(prompts[0]["_refused"], true, "{prompts:?}");
-        // A chat that asks takes it: the asking rule, not a refusal of the phone.
-        let asking = from_phone_to(&daemon, "acp:c", "from the phone, off, asking");
-        assert_eq!(state_of(&asking, "acp:c"), "delivered", "{asking}");
-        let prompts = prompts_with(&daemon, "from the phone, off, asking");
-        assert_eq!(prompts.len(), 1, "{prompts:?}");
-        assert_eq!(prompts[0]["_lane"], PHONE, "{prompts:?}");
-        assert!(prompts[0].get("_refused").is_none(), "{prompts:?}");
-    }
+/// A removed phone's message never reaches the chat: acpmux refuses the phone's link, and the
+/// daemon does not hand it over on its own link instead.
+#[test]
+fn a_removed_phones_message_never_reaches_the_chat() {
+    let daemon = mac("phone-msg-removed");
+    daemon.phone(PHONE, "removed");
+    let message = from_phone(&daemon, "from a removed phone");
+    assert_eq!(state(&message), "failed", "{message}");
+    assert_eq!(prompts_with(&daemon, "from a removed phone"), Vec::<Value>::new());
+}
 
-    /// A removed phone's message never reaches the chat: acpmux refuses the phone's link, and the
-    /// daemon does not hand it over on its own link instead.
-    #[test]
-    fn a_removed_phones_message_never_reaches_the_chat() {
-        let daemon = mac("phone-msg-removed");
-        daemon.phone(PHONE, "removed");
-        let message = from_phone(&daemon, "from a removed phone");
-        assert_eq!(state(&message), "failed", "{message}");
-        assert_eq!(prompts_with(&daemon, "from a removed phone"), Vec::<Value>::new());
-    }
-
-    /// The person's own message (the CLI, no phone) goes on the daemon's own link, as before.
-    #[test]
-    fn a_message_from_the_mac_names_no_phone() {
-        let daemon = mac("phone-msg-mac");
-        let reply = daemon.send(None, json!({"recipients": ["acp:b"], "body": "from the Mac"}));
-        assert_eq!(reply["ok"], true, "{reply}");
-        let id = reply["result"]["value"]["id"].as_str().unwrap().to_owned();
-        let message = daemon.wait_for(&id, "the hand-over", |m| state(m) != "queued");
-        assert_eq!(state(&message), "delivered", "{message}");
-        let prompts = prompts_with(&daemon, "from the Mac");
-        assert_eq!(prompts.len(), 1, "{prompts:?}");
-        assert!(prompts[0].get("_lane").is_none(), "{prompts:?}");
-    }
+/// The person's own message (the CLI, no phone) goes on the daemon's own link, as before.
+#[test]
+fn a_message_from_the_mac_names_no_phone() {
+    let daemon = mac("phone-msg-mac");
+    let reply = daemon.send(None, json!({"recipients": ["acp:b"], "body": "from the Mac"}));
+    assert_eq!(reply["ok"], true, "{reply}");
+    let id = reply["result"]["value"]["id"].as_str().unwrap().to_owned();
+    let message = daemon.wait_for(&id, "the hand-over", |m| state(m) != "queued");
+    assert_eq!(state(&message), "delivered", "{message}");
+    let prompts = prompts_with(&daemon, "from the Mac");
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert!(prompts[0].get("_lane").is_none(), "{prompts:?}");
 }
