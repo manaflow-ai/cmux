@@ -40,7 +40,7 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
         self.content = content
         self.topBar = topBar
         super.init(frame: .zero)
-        content.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false; content.autoresizingMask = [] // pinned below. A page from the spare pool carries its parking's mask: with it AppKit grew the page by the pane's size when this view, still out of a window, got its frame, and the page laid out for twice the pane's width first (Settings' detail column far to the right for a frame)
         addSubview(content)
         if let topBar {
             topBar.translatesAutoresizingMaskIntoConstraints = false

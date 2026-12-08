@@ -8,10 +8,12 @@ import CmuxNextTestSupport
 import Testing
 
 /// Aziz, 2026-12-07 (film): Cmd-, showed Settings with its detail column 584 pt too far right and cut off by the
-/// pane's edge for 5 refreshes, then at its place ("there must be no incomprehensible state"). The page had painted,
-/// at the content area's width, and the pane's guard (`awaitsFirstPaint`) asked nothing else, so the pane showed the
-/// frame of that width until the web process drew at the pane's. A page tab's page counts as painted only with a frame
-/// laid out for the size it has in its tab (``PageDrawnSize/cameOnScreen(in:)``), so the pane's paint hold covers it.
+/// pane's edge for 5 refreshes, then at its place ("there must be no incomprehensible state"). Two things showed a
+/// frame laid out for another width. A page from the spare pool had painted at its parking's size, and the pane's
+/// guard (`awaitsFirstPaint`) asked nothing else: a page tab's page counts as painted only with a frame laid out for
+/// the size it has in its tab (``PageDrawnSize/cameOnScreen(in:)``), so the pane's paint hold covers it. And the page
+/// carried its parking's autoresizing mask: its tab's view, made empty, got the pane's frame before it was in a
+/// window, AppKit grew the page by that frame, and the page laid out for twice the pane's width before its own.
 @MainActor @Suite(.serialized, .closesItsWindows) struct PageTabAwaitsItsPaneSizeTests {
     /// The page's frame waits, answered by the test: `swift test` windows get no compositor frames.
     private final class Frames {
@@ -102,6 +104,22 @@ import Testing
         #expect(view.alphaValue == 1)
         #expect(page.drawn.lastArrival?.cause == .resized)
         #expect(page.drawn.lastArrival?.held == wide)
+    }
+
+    /// The frame he saw on a reopen, where the page kept the pane's size all along: the page carries the mask the spare
+    /// pool's parking gave it (`PageHostPool.park`), and the pane gives the tab's view its frame before it adds it
+    /// (`PaneContentView.install`). The page keeps the size it has until the tab's layout places it: a kept page gets
+    /// no other size at all, so its web content is never asked to lay out for one.
+    @Test(arguments: [CGSize(width: 437, height: 682), CGSize(width: 1_100, height: 720)])
+    func aPageKeepsItsSizeWhenItsTabsViewGetsThePanesFrame(_ had: CGSize) {
+        let pane = NSRect(x: 0, y: 0, width: 437, height: 682)
+        let page = NSView(frame: NSRect(origin: .zero, size: had))
+        page.autoresizingMask = [.width, .height]
+        let view = InternalPageView(key: "kept", page: .settings, content: page)
+        view.frame = pane
+        #expect(page.frame.size == had, "the page was resized before its tab's layout: its web content lays out for that size first")
+        view.layoutSubtreeIfNeeded()
+        #expect(page.frame == pane)
     }
 
     /// A native page (the docked Home) has no web page: its tab comes on screen as before.
