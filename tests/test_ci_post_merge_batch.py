@@ -1912,6 +1912,15 @@ class JudgeCheckoutTest(unittest.TestCase):
             step = job[job.rindex("      - name:", 0, at):at]
             self.assertIn("working-directory: ${{ runner.temp }}/judge-root", step, command)
 
+    def test_judges_use_the_actions_write_app_token_as_the_write_fallback(self) -> None:
+        workflow = yaml.safe_load(WORKFLOW.read_text())
+        for job_name in ("judge-early", "judge"):
+            job = workflow["jobs"][job_name]
+            mint = next(step for step in job["steps"] if step.get("id") == "read-token-bot")
+            self.assertEqual(mint["with"]["permission-actions"], "write", job_name)
+            judge = next(step for step in job["steps"] if step.get("id") == "judge")
+            self.assertEqual(judge["env"]["GH_FALLBACK_TOKEN"], "${{ steps.read-token-bot.outputs.token }}", job_name)
+
     def test_git_reads_run_where_the_script_lives(self) -> None:
         with mock.patch.object(pmb.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             pmb.git("rev-list", "a..b")

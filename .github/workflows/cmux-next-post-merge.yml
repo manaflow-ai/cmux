@@ -492,9 +492,10 @@ jobs:
         run: |
           # runner.temp is fresh per job; same filesystem as the workspace, so hard links cost no disk
           cp -al . "$RUNNER_TEMP/judge-root"
-      # Reads on the route App's own budget, not the GITHUB_TOKEN every workflow in the repository shares
-      # (cmux-next-quality-report.yml does the same); the script falls back to GITHUB_TOKEN when it is spent.
-      - name: Mint the cmux-bot read token
+      # Reads and probe dispatches use the cmux-bot installation budget, not the GITHUB_TOKEN every workflow in
+      # the repository shares (cmux-next-quality-report.yml does the same); the script falls back to GITHUB_TOKEN
+      # when the App token is spent.
+      - name: Mint the cmux-bot read and dispatch token
         # Every run reads on cmux-bot's installation budget, so per-PR reads
         # stop draining the build controller's routing App (5067688 read 0 remaining at 02:17Z and
         # 10:32Z on 2026-11-25 with the controller itself at 234 calls/h; an
@@ -509,7 +510,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-actions: read
+          permission-actions: write
           permission-contents: read
 
       - name: Mint the read token
@@ -541,6 +542,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          GH_FALLBACK_TOKEN: ${{ steps.read-token-bot.outputs.token }}
           MODE: ${{ inputs.mode || 'batch' }}
           BRANCH: ${{ github.ref_name }}
           # 0: a stuck red whose post-merge revert is open is bisected again anyway (post_merge_batch.py revert_hold_on).
@@ -631,9 +633,10 @@ jobs:
         run: |
           # runner.temp is fresh per job; same filesystem as the workspace, so hard links cost no disk
           cp -al . "$RUNNER_TEMP/judge-root"
-      # Reads on the route App's own budget, not the GITHUB_TOKEN every workflow in the repository shares
-      # (cmux-next-quality-report.yml does the same); the script falls back to GITHUB_TOKEN when it is spent.
-      - name: Mint the cmux-bot read token
+      # Reads and probe dispatches use the cmux-bot installation budget, not the GITHUB_TOKEN every workflow in
+      # the repository shares (cmux-next-quality-report.yml does the same); the script falls back to GITHUB_TOKEN
+      # when the App token is spent.
+      - name: Mint the cmux-bot read and dispatch token
         # Every run reads on cmux-bot's installation budget, so per-PR reads
         # stop draining the build controller's routing App (5067688 read 0 remaining at 02:17Z and
         # 10:32Z on 2026-11-25 with the controller itself at 234 calls/h; an
@@ -648,7 +651,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-actions: read
+          permission-actions: write
           permission-contents: read
 
       - name: Mint the read token
@@ -680,6 +683,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          GH_FALLBACK_TOKEN: ${{ steps.read-token-bot.outputs.token }}
           MODE: ${{ inputs.mode || 'batch' }}
           BRANCH: ${{ github.ref_name }}
           # 0: a stuck red whose post-merge revert is open is bisected again anyway (post_merge_batch.py revert_hold_on).
