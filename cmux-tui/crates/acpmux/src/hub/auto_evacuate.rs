@@ -151,11 +151,7 @@ impl Hub {
     fn evacuate_candidates(&self, keep: &[String], moved: &HashMap<String, u64>) -> Vec<Candidate> {
         self.live_session_handles()
             .iter()
-            .filter(|s| s.moving().is_none() && !self.store_moving(s))
-            // An Auto chat another holder runs for the Cloud store is not here to move.
-            .filter(|s| {
-                self.move_authority(s) != super::move_authority::Authority::Store { here: false }
-            })
+            .filter(|s| s.moving().is_none())
             .filter_map(|s| {
                 let (name, gone) = s.read_meta(|m| (m.name.clone(), m.moved_to.is_some()));
                 if gone {
@@ -187,15 +183,7 @@ impl Hub {
         let session = self.session_get(&m.id);
         let Some(session) = session else { return };
         let idle_min = m.idle_ms / 60_000;
-        // An Auto chat goes to the Cloud through the store and comes back the same way
-        // (`move_authority.rs`); any other chat by `cmux move`.
-        let by_store =
-            matches!(self.move_authority(&session), super::move_authority::Authority::Store { .. });
-        let back = if by_store {
-            crate::chat_place::person_command(&m.name, crate::chat_place::Place::Auto)
-        } else {
-            format!("cmux move {} --from MACHINE --to here", m.name)
-        };
+        let back = format!("cmux move {} --from MACHINE --to here", m.name);
         let text = format!(
             "Moved off this machine automatically: {} and this chat was idle for {idle_min} min. \
              To bring it back, run `{back}` with the machine it runs on now; to keep a chat here, \
@@ -213,7 +201,7 @@ impl Hub {
         // (RFD 0072 clause 1: "no move time has been measured"). It goes into the log line (and
         // a failed move's note), so every real move is a measurement.
         let started = std::time::Instant::now();
-        let moved = self.move_off_by_authority(&m.id, mover).await;
+        let moved = mover.move_off(&m.id).await;
         let move_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match moved {
             // No note here: the chat has left, and its history travels in the move's copy.
