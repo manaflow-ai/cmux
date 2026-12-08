@@ -500,6 +500,7 @@ class Client : public CefClient,
     info->SetString("link_url", params->GetLinkUrl());
     info->SetString("source_url", params->GetSourceUrl());
     info->SetString("page_url", params->GetPageUrl());
+    info->SetString("frame_url", params->GetFrameUrl());
     info->SetString("selection", params->GetSelectionText());
     info->SetBool("editable", params->IsEditable());
     info->SetInt("media_type", params->GetMediaType());
@@ -703,7 +704,12 @@ class Client : public CefClient,
       // it is a GET entry): such a page never hibernates (BR-R1).
       CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
       int64_t from_post = entry && entry->IsValid() && entry->HasPostData() ? 1 : 0;
-      Emit(CMUX_SHIM_LOAD_START, browser->GetIdentifier(), 0, from_post, 0, frame->GetURL().ToString());
+      std::string url = frame->GetURL().ToString();
+      if (entry && entry->IsValid()) {
+        const std::string display = entry->GetDisplayURL().ToString();
+        if (display.rfind("view-source:", 0) == 0) url = display;
+      }
+      Emit(CMUX_SHIM_LOAD_START, browser->GetIdentifier(), 0, from_post, 0, url);
     }
   }
 
