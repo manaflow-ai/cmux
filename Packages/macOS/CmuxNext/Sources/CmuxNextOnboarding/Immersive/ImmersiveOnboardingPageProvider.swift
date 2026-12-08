@@ -153,7 +153,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             backgrounds: backdropPayloads,
             cues: OnboardingSoundEngine.Cue.allCases.map { .init(id: $0.rawValue, label: $0.label) },
             completedShortcuts: Array(state.completedShortcuts).sorted(),
-            featureFlags: state.featureFlags
+            featureFlags: state.featureFlags,
+            handoffWait: state.model.handoff.wait
         )
     }
 
@@ -249,6 +250,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if !state.model.computerUse.personAllowsNext() {
                 state.model.computerUse.personAllows(.accessibility)
             }
+        case "handoffReturn": state.model.handoff.returnToStage()
         case "simGrant":
             state.simulatePermissionGrant()
         case "importDetect":
@@ -445,10 +447,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
         var preview: String?
     }
 
-    nonisolated struct CueItem: Encodable, Equatable, Sendable {
-        var id: String
-        var label: String
-    }
+    nonisolated struct CueItem: Encodable, Equatable, Sendable { var id: String, label: String }
 
     var immersive: Bool
     var surface: String
@@ -502,4 +501,5 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var cues: [CueItem]
     var completedShortcuts: [String]
     var featureFlags: OnboardingFeatureFlags
+    var handoffWait: OnboardingHandoffWait?
 }
