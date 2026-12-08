@@ -102,6 +102,12 @@ function setRefCurrent<T>(ref: React.RefObject<T>, value: T) {
   ref.current = value;
 }
 
+/// Plain helper so React Compiler does not misclassify `QuickFamilies.current` / `QuickEffort.current`
+/// (domain string fields, not React refs) as ref reads during render.
+function readCurrent(value: { current?: string } | undefined): string | undefined {
+  return value?.current;
+}
+
 /// Always-mounted outer shell: owns only the trigger chip, focus-return on close, and cached accounts.
 /// Does zero catalog/layout/observer work while closed.
 function ColumnsShell({
@@ -242,6 +248,8 @@ function ColumnsPopoverSession({
 }) {
   const t = useT();
   const { families, current, effort, fast, auth, search, setup } = menu;
+  const currentFamily = readCurrent(families);
+  const currentEffort = readCurrent(effort);
   const account = menu.ownModel ? undefined : menu.account;
 
   const starredText = t("picker.starred");
@@ -256,31 +264,31 @@ function ColumnsPopoverSession({
   const [state, dispatch] = useReducer(pickerSessionReducer, undefined, () => createInitialSessionState(list, families));
 
   // Clear optimistic session edit once the session reports its updated effort/fast.
-  const [seenSession, setSeenSession] = useState({ effort: effort?.current, fast: fast?.checked });
-  if (seenSession.effort !== effort?.current || seenSession.fast !== fast?.checked) {
-    setSeenSession({ effort: effort?.current, fast: fast?.checked });
+  const [seenSession, setSeenSession] = useState({ effort: currentEffort, fast: fast?.checked });
+  if (seenSession.effort !== currentEffort || seenSession.fast !== fast?.checked) {
+    setSeenSession({ effort: currentEffort, fast: fast?.checked });
     dispatch({ type: "setSessionEdit", edit: undefined });
   }
 
   const shown =
     list.find((family) => family.id === state.tab) ??
-    list.find((family) => family.id === families.current) ??
+    list.find((family) => family.id === currentFamily) ??
     list.find((family) => !family.starred);
 
   // An external harness switch while open moves the menu to that harness's tab (cmux#55750),
   // unless a pick made on Starred just landed (keep Starred).
-  const [seenCurrent, setSeenCurrent] = useState(families.current);
-  if (families.current !== seenCurrent) {
-    setSeenCurrent(families.current);
+  const [seenCurrent, setSeenCurrent] = useState(currentFamily);
+  if (currentFamily !== seenCurrent) {
+    setSeenCurrent(currentFamily);
     const pickedOnStarred =
       !!state.pendingPick &&
-      state.pendingPick.model.family === families.current &&
+      state.pendingPick.model.family === currentFamily &&
       !!shown?.starred &&
       !state.query;
-    if (families.current) {
+    if (currentFamily) {
       dispatch({
         type: "harnessChanged",
-        nextTab: heldTab(families) ?? families.current,
+        nextTab: heldTab(families) ?? currentFamily,
         keepCurrentTab: pickedOnStarred,
       });
     }
@@ -330,8 +338,8 @@ function ColumnsPopoverSession({
   // Search matches (at most one search call per unique query text).
   const found = useMemo(() => (state.query && search ? search.find(state.query) : undefined), [state.query, search]);
   const groups = useMemo(
-    () => (found ? searchGroups(found, list, families.current) : undefined),
-    [found, list, families.current],
+    () => (found ? searchGroups(found, list, currentFamily) : undefined),
+    [found, list, currentFamily],
   );
 
   // Flat model list for the active tab (order is invariant to selection).
@@ -340,8 +348,8 @@ function ColumnsPopoverSession({
     : shown
       ? [...shown.models, ...shown.more]
       : [];
-  const isRunning = (model: QuickModel) => isModelRunning(model, families.current, current);
-  if (!state.query && current && shown?.id && shown.id === families.current && rows.length > 0 && !rows.some(isRunning)) {
+  const isRunning = (model: QuickModel) => isModelRunning(model, currentFamily, current);
+  if (!state.query && current && shown?.id && shown.id === currentFamily && rows.length > 0 && !rows.some(isRunning)) {
     rows.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
   }
 
@@ -354,8 +362,8 @@ function ColumnsPopoverSession({
   const locked = !state.query && !!shown?.locked;
   const firstIndex = locked && rows.length > 0 ? 0 : rows.findIndex((model) => !model.disabled);
   const sessionRow: QuickModel | undefined =
-    runningIndex < 0 && families.current && (current || effort || fast) && (!shown || shown.id === families.current)
-      ? { id: current ?? "", name: current ? modelIdName(current, t) : "", family: families.current }
+    runningIndex < 0 && currentFamily && (current || effort || fast) && (!shown || shown.id === currentFamily)
+      ? { id: current ?? "", name: current ? modelIdName(current, t) : "", family: currentFamily }
       : undefined;
 
   // Highlighted row resolved by stable ModelKey — never drifts when rows change.
@@ -416,10 +424,10 @@ function ColumnsPopoverSession({
   const offers = focus?.offers && focus.offers.length > 1 ? focus.offers : [];
   const runningOffer = picked
     ? focus?.offers?.find((offer) => modelKeyOf(offer) === modelKeyOf(picked))
-    : focus?.offers?.find((offer) => offer.id === current && focus.family === families.current);
+    : focus?.offers?.find((offer) => offer.id === current && focus.family === currentFamily);
   const fastShown = focus ? (focusRuns ? !!fast : !!focus.canFast) : false;
   const focusOff = !!focus?.disabled;
-  const isChosen = (model: QuickModel) => isModelChosen(model, state.pendingPick, heldFor, families.current, current);
+  const isChosen = (model: QuickModel) => isModelChosen(model, state.pendingPick, heldFor, currentFamily, current);
 
   const tuneRows: TuneRow[] = [
     ...ladder.map((choice) => ({ kind: "level" as const, choice })),
@@ -461,7 +469,7 @@ function ColumnsPopoverSession({
     const rowHeld = state.sessionEdit?.key === rowKey ? state.sessionEdit : undefined;
     const now = runs(target)
       ? {
-          effort: rowHeld?.effort ?? (pendingHere ? pendingModel?.effort : undefined) ?? effort?.current,
+          effort: rowHeld?.effort ?? (pendingHere ? pendingModel?.effort : undefined) ?? currentEffort,
           fast: rowHeld?.fast ?? ((pendingHere && !!pendingModel?.fast) || !!fast?.checked),
         }
       : { effort: next.picked?.effort, fast: !!next.picked?.fast };
@@ -484,7 +492,7 @@ function ColumnsPopoverSession({
       return;
     }
     if (runs(target) && (heldFor || (pendingModel && !pendingHere))) {
-      if ((lands === undefined || lands === effort?.current) && next.fast === !!fast?.checked) {
+      if ((lands === undefined || lands === currentEffort) && next.fast === !!fast?.checked) {
         onPendingChange(false);
         dispatch({ type: "setPendingPick", pick: undefined });
         menu.families.onPick(withoutChoice(target));
@@ -494,7 +502,7 @@ function ColumnsPopoverSession({
     if (same && (runs(target) || (next.picked && modelKeyOf(next.picked) === targetKey))) return;
     if (next.fast && state.fastOffFor === rowKey) dispatch({ type: "setFastOffFor", key: undefined });
     hold(target, { ...(lands ? { effort: lands } : {}), fast: fastNamed(row, next.fast) });
-    if (state.fastOffFor === rowKey && !next.fast && target.family === families.current && fast?.checked) {
+    if (state.fastOffFor === rowKey && !next.fast && target.family === currentFamily && fast?.checked) {
       fast.onChange(false);
     }
   };
@@ -548,7 +556,7 @@ function ColumnsPopoverSession({
   const showTab = (index: number) => {
     const entry = tabs[index];
     if (!entry) return;
-    const family = leadRoute(entry, families.current);
+    const family = leadRoute(entry, currentFamily);
     if (entry.routes.length === 1 && family.launch && !family.note) {
       close();
       families.onLaunch?.(family.id);
@@ -560,7 +568,7 @@ function ColumnsPopoverSession({
   const moveTab = (index: number) => {
     const entry = tabs[index];
     if (!entry) return;
-    dispatch({ type: "selectTab", tab: leadRoute(entry, families.current).id, col: 0, railKeys: true });
+    dispatch({ type: "selectTab", tab: leadRoute(entry, currentFamily).id, col: 0, railKeys: true });
   };
 
   const showRoute = (route: QuickFamily) => {
@@ -665,7 +673,7 @@ function ColumnsPopoverSession({
   const owner =
     (focus && byId(focus.family)) ??
     (shown && !shown.starred ? shown : undefined) ??
-    (state.query ? byId(families.current) : undefined);
+    (state.query ? byId(currentFamily) : undefined);
   const ownerTab = owner ? tabs.find((entry) => entry.routes.some((route) => route.id === owner.id)) : undefined;
 
   const pendingKey = state.pendingPick ? modelKeyOf(state.pendingPick.model) : "";
@@ -759,7 +767,7 @@ function ColumnsPopoverSession({
               profileOpen={state.profileOpen}
               owner={owner}
               ownerTab={ownerTab}
-              currentFamily={families.current}
+              currentFamily={currentFamily}
               account={account}
               accounts={accounts}
               signIn={menu.signIn}
@@ -800,7 +808,7 @@ function ColumnsPopoverSession({
               tabs={tabs}
               shownTab={shownTab}
               shown={shown}
-              currentFamily={families.current}
+              currentFamily={currentFamily}
               query={state.query}
               focused={state.col === 0 && state.railKeys}
               used={used}
@@ -856,7 +864,7 @@ function ColumnsPopoverSession({
             activeTuneKey={resolvedTuneKey}
             used={used}
             currentModel={current}
-            currentFamily={families.current}
+            currentFamily={currentFamily}
             onPickLevel={pickLevel}
             onPickOffer={pickOffer}
             onToggleFast={toggleFast}
