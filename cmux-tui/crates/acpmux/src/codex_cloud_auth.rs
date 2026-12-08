@@ -295,13 +295,15 @@ pub fn explain_missing_key(message: &str) -> Option<String> {
     ))
 }
 
-/// The named failure for codex's "unexpected status 401 Unauthorized: …" (its model provider
-/// refused the credential; on a Cloud machine in team mode, the Cloud model route has no ChatGPT
-/// account or model plane for this person). None for any other text, or one already explained.
-/// Codex's own words stay at the end, so the text is still typed `auth.signed_out`
-/// (`recovery::says_codex_unauthorized`).
-pub fn explain_unauthorized(message: &str) -> Option<String> {
+/// A 401 from this Cloud machine's team model route can mean the person's ChatGPT connection
+/// is missing. Other providers own their own authentication and keep their error details.
+pub fn explain_unauthorized(message: &str, team_origin: &str) -> Option<String> {
     if !crate::recovery::says_codex_unauthorized(message) || message.starts_with(NOT_SIGNED_IN) {
+        return None;
+    }
+    let (_, url) = message.rsplit_once(", url: ")?;
+    let url = url.split_whitespace().next()?;
+    if !crate::cloud_model_plane::same_host(url, team_origin) {
         return None;
     }
     Some(format!(
