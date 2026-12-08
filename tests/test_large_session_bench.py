@@ -71,6 +71,150 @@ class Verdict(unittest.TestCase):
         self.assertEqual(bench.verdict({"crashed": "app crashed at launch"})[:2], ("crashed", 1))
 
 
+class FakeSeeder:
+    """What `Arm.seed_mock` needs of an arm: the app's CLI (each call written down) and the groups the app lists."""
+
+    def __init__(self, agents=200, replies=None, groups_after=None):
+        import types
+        self.agents, self.mock, self.calls = agents, "/mock", []
+        self.bench = types.SimpleNamespace(tag="t1")
+        self.opts = types.SimpleNamespace(approval_timeout=5, mock_pool=False, seed_timeout=60)
+        self.replies = list(replies or [])
+        # The names the app lists after each seeder call: one group a chat after the first, as asked.
+        self.groups_after = groups_after or [[f"Stress {n}" for n in range(8)], [f"Stress {n}" for n in range(8)]]
+
+    def cli(self, *args, timeout=0):
+        self.calls.append(args)
+        return self.replies.pop(0) if self.replies else {"ok": True, "chats": int(args[args.index("--count") + 1]), "terminals": 0, "made": 0, "failed": 0}
+
+    def topo(self):
+        names = self.groups_after[min(len(self.calls), len(self.groups_after)) - 1] if self.calls else []
+        return {"workspace_groups": [{"id": f"grp_{i}", "name": name} for i, name in enumerate(names)]}
+
+
+class Seed(unittest.TestCase):
+    """Every side is seeded into the same session: one chat a group first, then the rest."""
+
+    def flag(self, call, name):
+        return call[call.index(name) + 1]
+
+    def test_the_first_call_makes_one_chat_a_group_and_nothing_else(self):
+        fake = FakeSeeder()
+        out = bench.Arm.seed_mock(fake)
+        first, second = fake.calls
+        self.assertEqual((self.flag(first, "--count"), self.flag(first, "--terminals"), self.flag(first, "--groups")), ("8", "0", "8"))
+        self.assertEqual((self.flag(second, "--count"), self.flag(second, "--terminals"), self.flag(second, "--groups")), ("200", "66", "8"))
+        self.assertEqual((out["ok"], out["failed"], out["groups"], out["groups_named_twice"]), (True, 0, 8, 0))
+        self.assertEqual((out["first"]["chats"], out["first"]["groups_listed"]), (8, 8))
+
+    def test_a_session_with_no_more_chats_than_groups_is_one_call(self):
+        fake = FakeSeeder(agents=4, groups_after=[["Stress 0", "Stress 1", "Stress 2", "Stress 3"]])
+        out = bench.Arm.seed_mock(fake)
+        self.assertEqual((len(fake.calls), out["first"], out["ok"]), (1, None, True))
+
+    def test_a_step_that_failed_is_not_ok_whatever_the_seeder_says(self):
+        fake = FakeSeeder(replies=[{"ok": True, "chats": 8, "failed": 0},
+                                   {"ok": True, "chats": 200, "terminals": 51, "made": 251, "failed": 15, "firstFailure": "workspace group Stress Hotel add: selector.ambiguous"}],
+                          groups_after=[[f"Stress {n}" for n in range(8)], [f"Stress {n}" for n in range(8)] + ["Stress 7"]])
+        out = bench.Arm.seed_mock(fake)
+        self.assertEqual((out["ok"], out["seeder_ok"], out["failed"], out["groups"], out["groups_named_twice"]), (False, True, 15, 9, 1))
+        failures = bench.harness_failures({"arms": {"large": {"seed": {"mock": out}}}})
+        self.assertEqual(len(failures), 1)
+        self.assertIn("large: seed: 15 fixture steps failed and 1 group names are listed twice", failures[0])
+        self.assertIn("selector.ambiguous", failures[0])
+
+    def test_a_failure_of_the_first_call_counts_too(self):
+        out = bench.seed_outcome({"ok": True, "failed": 0}, {"chats": 7, "failed": 1}, ["a", "b"], 3.0)
+        self.assertEqual((out["ok"], out["failed"]), (False, 1))
+
+    def test_a_clean_seed_is_no_harness_failure_and_the_run_is_not_blind_for_it(self):
+        out = bench.seed_outcome({"ok": True, "chats": 200, "failed": 0}, {"chats": 8, "failed": 0}, [f"g{n}" for n in range(8)], 16.0)
+        self.assertEqual(bench.harness_failures({"arms": {"large": {"seed": {"mock": out}}}}), [])
+        small, large = arm(), arm(rows_made=2, tasks=5, workspaces=1500, wanted=1500)
+        large["seed"]["mock"] = dict(out)
+        self.assertEqual(bench.verdict({"arms": {"small": small, "large": large}})[0], "pass")
+        large["seed"]["mock"] = bench.seed_outcome({"ok": True, "chats": 200, "failed": 7}, None, ["g", "g"], 16.0)
+        self.assertEqual(bench.verdict({"arms": {"small": small, "large": large}})[0], "blind")
+
+
+def procargs(arguments, env, path="/Apps/cmux DEV x.app/Contents/MacOS/cmux"):
+    """One KERN_PROCARGS2 block as the system lays it out: argc, the executable, padding, the arguments, the environment."""
+    block = len(arguments).to_bytes(4, sys.byteorder, signed=True) + path.encode() + b"\0\0\0\0"
+    block += b"".join(a.encode() + b"\0" for a in arguments)
+    block += b"".join(f"{k}={v}".encode() + b"\0" for k, v in env.items())
+    return block + b"\0" + b"executable_path=" + path.encode() + b"\0ptr_munge=\0"
+
+
+class AppEnv(unittest.TestCase):
+    """--app-env: one side of a switch pair. The same app, a switch off on one side and on on the other; the side is
+    what the running app was started with, read from the process, never what the command line asked for."""
+
+    def test_pairs_become_one_dict_and_a_value_may_hold_an_equals_sign(self):
+        self.assertEqual(bench.parse_app_env(["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=1", "X_Y=a=b", "EMPTY="]),
+                         {"CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO": "1", "X_Y": "a=b", "EMPTY": ""})
+        self.assertEqual(bench.parse_app_env(None), {})
+        self.assertEqual(bench.parse_app_env(["A=1", "A=1"]), {"A": "1"})
+
+    def test_what_is_no_switch_is_refused_with_the_reason(self):
+        for bad, word in (("NOVALUE", "NAME=VALUE"), ("=1", "NAME=VALUE"), ("1A=1", "NAME=VALUE"), ("A B=1", "NAME=VALUE"),
+                          ("HOME=/tmp", "sets this one itself"), ("CMUX_NEXT_NO_ACTIVATE=0", "sets this one itself"),
+                          ("ACPMUX_AGENT_LAUNCH=allow", "sets this one itself")):
+            with self.assertRaises(ValueError) as raised:
+                bench.parse_app_env([bad])
+            self.assertIn(word, str(raised.exception), bad)
+        with self.assertRaises(ValueError) as raised:
+            bench.parse_app_env(["A=0", "A=1"])
+        self.assertIn("given twice", str(raised.exception))
+
+    def test_the_environment_is_read_after_the_arguments_and_before_the_systems_own_strings(self):
+        block = procargs(["cmux", "--flag", "A=not-the-environment"], {"HOME": "/Users/x", "SWITCH": "1", "PATHS": "a b=c"})
+        self.assertEqual(bench.procargs_env(block), {"HOME": "/Users/x", "SWITCH": "1", "PATHS": "a b=c"})
+
+    def test_a_block_with_no_environment_says_nothing(self):
+        # The system keeps a system binary's environment to itself: the block ends after the arguments.
+        self.assertIsNone(bench.procargs_env(procargs(["sleep", "6"], {})))
+        self.assertIsNone(bench.procargs_env(b""))
+        self.assertIsNone(bench.procargs_env(b"\x02\0\0\0no-terminator"))
+
+    def test_a_side_is_what_the_app_was_started_with(self):
+        asked = {"SWITCH": "1", "OTHER": "0"}
+        self.assertEqual(bench.app_env_seen(asked, {"SWITCH": "1", "OTHER": "0", "HOME": "/x"}),
+                         {"asked": asked, "in_process": {"OTHER": "0", "SWITCH": "1"}, "ok": True, "wrong": []})
+        off = bench.app_env_seen(asked, {"SWITCH": "0", "HOME": "/x"})
+        self.assertIs(off["ok"], False)
+        self.assertEqual(off["in_process"], {"OTHER": None, "SWITCH": "0"})
+        self.assertEqual(off["wrong"], ["OTHER: asked '0', the app was started with None", "SWITCH: asked '1', the app was started with '0'"])
+
+    def test_an_environment_the_system_did_not_give_claims_nothing(self):
+        self.assertEqual(bench.app_env_seen({"SWITCH": "1"}, None), {"asked": {"SWITCH": "1"}, "in_process": None, "ok": None, "wrong": []})
+
+    def test_a_switch_the_app_was_not_started_with_makes_the_run_blind(self):
+        wrong = bench.app_env_seen({"SWITCH": "1"}, {"SWITCH": "0"})
+        report = {"arms": {"small": arm(), "large": dict(arm(workspaces=1500, wanted=1500), app_env={"fresh": wrong})}}
+        self.assertEqual(bench.harness_failures(report),
+                         ["large: app environment (fresh launch): SWITCH: asked '1', the app was started with '0'"])
+        self.assertEqual(bench.verdict(report)[0], "blind")
+        right = bench.app_env_seen({"SWITCH": "1"}, {"SWITCH": "1"})
+        unread = bench.app_env_seen({"SWITCH": "1"}, None)
+        report = {"arms": {"small": arm(), "large": dict(arm(workspaces=1500, wanted=1500), app_env={"fresh": right, "relaunch": unread})}}
+        self.assertEqual(bench.harness_failures(report), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "kern.procargs2 is macOS's")
+    def test_this_process_reads_the_environment_of_one_it_started(self):
+        import subprocess
+        child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+                                 env=dict(os.environ, LARGE_SESSION_TEST_SWITCH="on 1"))
+        try:
+            seen = bench.process_env(child.pid)
+        finally:
+            child.stdin.close()
+            child.wait(timeout=30)
+        if seen is None:
+            self.skipTest("this Mac does not give the environment of this Python (a system binary)")
+        self.assertEqual(seen.get("LARGE_SESSION_TEST_SWITCH"), "on 1")
+        self.assertIsNone(bench.process_env(None))
+
+
 class Reductions(unittest.TestCase):
     def test_per_action_divides_by_the_rounds_and_keeps_counts_only(self):
         counts = bench.per_action({"rows_made": 10, "main_ns": 5_000_000, "rows_made@a.swift:3": 10, "ffi_calls": True}, 5)
