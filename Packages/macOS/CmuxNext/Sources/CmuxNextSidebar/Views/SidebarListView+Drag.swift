@@ -106,6 +106,11 @@ extension SidebarListViewComponents {
         setHovered(nil)
         for key in hidden { rowViews[key]?.alphaValue = 0 }
         SidebarEmptyZones.keepPinned(self, drag)
+        // A row drag's looks are spliced from its base (`SidebarDragLook`, `displayLayout`): the base is made here,
+        // once, so the lift's own look is the first of them. A drag on the document made no base at all: its lift
+        // laid the whole list out three times (this look, the geometry's base, the first target's look) and every
+        // new target once more (Aziz 2026-12-07: "there are still some lost frames").
+        if case .workspaces = payload { _ = dragBase(drag) }
         // The source slot closes on the drag's spring; the list does not reload while the drag is held.
         showDragLayout()
         SidebarEmptyZones.begin(self, drag)
@@ -153,10 +158,14 @@ extension SidebarListViewComponents {
         let sections = listSections
         let o = options(includeGap: false)
         let layout = SidebarLayout.make(sections: sections, metrics: metrics, options: o)
-        // One dragged row that is a chat may drop on the machines it can move to.
-        var moveTo: [MachineID] = []
-        if case let .workspaces(ids) = drag.payload, ids.count == 1, let id = ids.first { moveTo = model.chatMoveTargets?(id) ?? [] }
-        let rules = DropResolver.DragRules(payload: drag.payload, base: layout, sections: sections, ungroupedFirst: model.ungroupedFirst, moveTo: moveTo)
+        // A document drag asks the document's geometry (`updateDocDrag`), never these rules: its rows do not cross.
+        var rules: DropResolver.DragRules?
+        if drag.docItems == nil {
+            // One dragged row that is a chat may drop on the machines it can move to.
+            var moveTo: [MachineID] = []
+            if case let .workspaces(ids) = drag.payload, ids.count == 1, let id = ids.first { moveTo = model.chatMoveTargets?(id) ?? [] }
+            rules = DropResolver.DragRules(payload: drag.payload, base: layout, sections: sections, ungroupedFirst: model.ungroupedFirst, moveTo: moveTo)
+        }
         var look: SidebarDragLook?
         if case let .workspaces(ids) = drag.payload {
             look = SidebarDragLook(base: layout, sections: sections, options: SidebarDragLook.shown(o, leaving: leaving), moving: ids)
@@ -239,7 +248,8 @@ extension SidebarListViewComponents {
         if drag.docGeometry == nil {
             drag.geometryRevision = model.sectionsRevision
             (drag.blockBases, drag.blockGapShape) = (blockBases(), nil)
-            let base = SidebarLayout.make(sections: listSections, metrics: metrics, options: options(includeGap: false))
+            // The drag's one base (`dragBase`): the layout the row drag's looks are spliced from.
+            let base = dragBase(drag).layout
             drag.docGeometry = doc.geometry(base, width: bounds.width, acceptance: drag.docAcceptance, blocks: drag.blockBases)
             // The outliner rule: at a nested block's bottom edge the pointer's x picks the level (`SidebarIndent`).
             drag.docGeometry?.outline = (indent, inset, indentWidth)

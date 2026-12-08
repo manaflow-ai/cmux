@@ -54,8 +54,13 @@ final class SidebarListView: NSView {
     var sections: [SectionID: SidebarSection] = [:]
     /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document.
     var blocks: SidebarListBlocks? {
-        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move.
-        didSet { if blocks != oldValue { drag?.docGeometry = nil } }
+        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move, on a base laid
+        // out with them (the drag's kept base holds the old blocks' heights, and no reload has to follow new blocks).
+        didSet {
+            guard blocks != oldValue else { return }
+            drag?.docGeometry = nil
+            drag?.base = nil
+        }
     }
     /// Each block's height in the shown layout, as the last reload made it (its options' `blockHeights`): an in-place
     /// block patch keeps exactly these (`patchBlocks`). Nil after a reload under a drag, whose layout is the drag's own.
