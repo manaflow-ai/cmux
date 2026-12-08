@@ -222,36 +222,9 @@ pub(crate) fn launcher_ok(argv: &[String]) -> std::result::Result<(), String> {
 }
 
 pub(crate) fn which(bin: &str) -> Option<String> {
-    let path = crate::login_env::path().unwrap_or_default();
-    if home_only_search() {
-        return which_under_home(&path, dirs::home_dir().as_deref(), bin);
-    }
-    which_in(&path, bin).or_else(|| native_install(bin)).or_else(|| image_install(bin))
-}
-
-/// `ACPMUX_HARNESS_SEARCH=home`: harness CLIs are looked for under the home folder only. A from-zero
-/// copy of the app (`side-instance.sh make NAME --fresh`) runs with an empty HOME and this, so the
-/// Agents step sees what a new person's Mac has, not what this Mac's Homebrew or `/usr/local/bin`
-/// holds (Leo, 2026-12-07: "my things are already configured / how do we get a from-zero state of
-/// stuff"). An Install there puts the CLI under that home, where this search finds it.
-pub(crate) const HARNESS_SEARCH_ENV: &str = "ACPMUX_HARNESS_SEARCH";
-
-fn home_only_search() -> bool {
-    std::env::var(HARNESS_SEARCH_ENV).as_deref() == Ok("home")
-}
-
-/// [`which`] under `ACPMUX_HARNESS_SEARCH=home`: the login PATH's entries inside `home`, then the
-/// installers' own folders under it (`HOME_INSTALL_DIRS`); no system folder, no Cloud image folder.
-fn which_under_home(
-    path: &std::ffi::OsStr,
-    home: Option<&std::path::Path>,
-    bin: &str,
-) -> Option<String> {
-    let home = home?;
-    let inside: Vec<std::path::PathBuf> =
-        std::env::split_paths(path).filter(|dir| dir.starts_with(home)).collect();
-    let inside = std::env::join_paths(inside).unwrap_or_default();
-    which_in(&inside, bin).or_else(|| native_install_in(Some(home), &[], bin))
+    which_in(&crate::login_env::path().unwrap_or_default(), bin)
+        .or_else(|| native_install(bin))
+        .or_else(|| image_install(bin))
 }
 
 /// Where a Cloud machine's image puts its harnesses (`claude`, `codex`, ...): only a login shell
@@ -492,31 +465,6 @@ mod tests {
             super::native_install_in(Some(home.path()), &system, ".opencode/bin/opencode"),
             None
         );
-    }
-
-    /// `ACPMUX_HARNESS_SEARCH=home` (a from-zero copy): a `claude` on the login PATH outside home
-    /// (Homebrew, `/usr/local/bin`) is not found; one under home, on that PATH or in an installer's own
-    /// folder, is.
-    #[test]
-    fn home_only_search_skips_folders_outside_home() {
-        let home = tempfile::tempdir().unwrap();
-        let system = tempfile::tempdir().unwrap();
-        let install = |dir: &std::path::Path, name: &str| {
-            std::fs::create_dir_all(dir).unwrap();
-            let file = dir.join(name);
-            std::fs::write(&file, "#!/bin/sh\n").unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
-            file.to_string_lossy().into_owned()
-        };
-        install(system.path(), "claude");
-        let home_bin = home.path().join("bin");
-        let path = std::env::join_paths([system.path(), home_bin.as_path()]).unwrap();
-        assert_eq!(super::which_under_home(&path, Some(home.path()), "claude"), None);
-        assert_eq!(super::which_under_home(&path, None, "claude"), None);
-        let own = install(&home_bin, "claude");
-        assert_eq!(super::which_under_home(&path, Some(home.path()), "claude"), Some(own));
-        let codex = install(&home.path().join(".local/bin"), "codex");
-        assert_eq!(super::which_under_home(&path, Some(home.path()), "codex"), Some(codex));
     }
 
     /// A Cloud image keeps `claude` in `/opt/cmux/current/bin`, which only a login shell lists on
