@@ -181,7 +181,6 @@ cmux-wallpaper = { path = "../cmux-wallpaper", features = ["schema"] }
 cmux-config.workspace = true
 # Auto mode's shared core (src/auto_session/): the Cloud API's types, the holder's state machine
 # and the Cloud store as a trait.
-cmux-auto-session.workspace = true
 # Auto mode's owner transport (src/auto_session/laptop.rs): the Cloud store's routes as the
 # signed-in person. The tunnel tests also read the NEXT Cloud network list (`vm.networks`)
 # through it.
@@ -370,7 +369,6 @@ acpmux-book = { path = "../acpmux-book", features = ["gate-rounds"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 # The Cloud store in memory, under the real store's rules (tests/auto_session.rs), also behind
 # a fake agent socket (tests/auto_machine/agent.rs).
-cmux-auto-session = { workspace = true, features = ["test-support"] }
 # The simulated crash file system, for the journal store's crash tests.
 cmux-journal = { workspace = true, features = ["sim"] }
 rcgen = "0.14"

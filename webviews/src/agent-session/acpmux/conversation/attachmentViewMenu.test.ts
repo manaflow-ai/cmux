@@ -23,7 +23,7 @@ const rows = [
 ];
 const snapshot = { canFork: false, isWorking: false, connection: "connected", rows } as unknown as AcpmuxSnapshot;
 
-afterEach(() => setComposerSettings({ attachmentView: "strip" }));
+afterEach(() => setComposerSettings({ attachmentView: "inline" }));
 
 test("sent prompts do not report attachmentView for right-click menus", () => {
   setComposerSettings({ attachmentView: "strip" });
