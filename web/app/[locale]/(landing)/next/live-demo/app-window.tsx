@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Check } from "./icons";
 import { type State, DIVIDER, SIDEBAR_W, STAGE_H, STAGE_W, WALLPAPERS } from "./model";
 import { PaneView } from "./pane-view";
+import { ProfileMenu } from "./profile-menu";
 import { Sidebar } from "./sidebar";
 
 /** The cmux window: wallpaper, sidebar, the workspace's column strip, menus. */
@@ -9,10 +9,9 @@ export function AppWindow({ s }: { s: State }) {
   const ws = s.workspaces[s.ws];
   const f = s.frame ?? { w: STAGE_W, h: STAGE_H, sidebarW: SIDEBAR_W };
   const k = STAGE_W / f.w;
-  // The wallpapers (Starry Night is 380 KB) load once the menu first opens,
-  // not with the page.
+  // The wallpapers (Starry Night is 380 KB) load once one is shown, not with the page.
   const [walls, setWalls] = useState(false);
-  if (!walls && (s.menu || s.wallpaper)) setWalls(true);
+  if (!walls && s.wallpaper) setWalls(true);
   const wall = (css: string, i: number) => (i === 0 || walls ? css : "transparent");
   return (
     <div
@@ -55,22 +54,7 @@ export function AppWindow({ s }: { s: State }) {
           </div>
         </div>
       </main>
-      <div className={`menu${s.menu ? " open" : ""}`}>
-        <div className="menu-item">Settings…</div>
-        <div className="menu-item">Keyboard Shortcuts</div>
-        <div className="menu-sep" />
-        <div className="menu-label">Background</div>
-        <div className="swatches">
-          {WALLPAPERS.map((w, i) => (
-            <span key={w.name} className="swatch-wrap" data-t={`wall-${i}`}>
-              <span className="swatch" style={{ background: wall(w.css, i) }}>
-                {s.wallpaper === i && <Check size={12} strokeWidth={3} />}
-              </span>
-              <span className="swatch-name">{w.name}</span>
-            </span>
-          ))}
-        </div>
-      </div>
+      <ProfileMenu s={s} />
     </div>
   );
 }
