@@ -13,8 +13,17 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser } from "playwright";
+import type { TrustLevel } from "../src/agent-session/acpmux/folderTrust";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+
+async function waitForFixtureEvent(event: Promise<void>, stage: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The peer fixture did not observe ${stage}`)), 15_000);
+  });
+  await Promise.race([event, deadline]).finally(() => clearTimeout(timer));
+}
 
 await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -163,7 +172,7 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
         type Start = {
           cwd?: string;
           peer?: string;
-          level?: string;
+          level?: TrustLevel;
           _meta?: { acpmux?: { peer?: string; harness?: string; model?: string } };
         };
         type Prompt = { sessionId?: string; prompt?: { type: string; text?: string }[] };
@@ -184,6 +193,7 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
         const live = new Set<Bun.ServerWebSocket<unknown>>();
         const closed = Promise.withResolvers<void>();
         let created: string | undefined;
+        let peerTrust: TrustLevel = asksTrust ? "unknown" : "trusted";
         const chat = () => ({
           ...summary(),
           sessionId: created ?? SESSION,
@@ -227,17 +237,15 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
                 result = null;
               } else if (message.method === "acp.trust.get") {
                 trustReads.push(params);
-                result = { cwd: params.cwd, level: "unknown" };
+                const onPeer = params.peer === PEER || (created === SESSION && params.sessionId === SESSION);
+                result = { cwd: params.cwd, level: onPeer && params.cwd === cwd ? peerTrust : "unknown" };
               } else if (message.method === "acp.trust.set") {
                 trustWrites.push(params);
+                if (params.peer === PEER && params.cwd === cwd && params.level) peerTrust = params.level;
                 result = { cwd: params.cwd, level: params.level };
               } else if (message.method === "session/new") {
                 starts.push(params);
-                if (
-                  asksTrust &&
-                  params._meta?.acpmux?.peer === PEER &&
-                  !trustWrites.some((write) => write.peer === PEER && write.cwd === cwd && write.level === "trusted")
-                ) {
+                if (asksTrust && params._meta?.acpmux?.peer === PEER && peerTrust !== "trusted") {
                   ws.send(
                     JSON.stringify({
                       jsonrpc: "2.0",
@@ -346,7 +354,7 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
             );
             expect(await editor.textContent()).toBe("Keep this draft on the peer");
             await editor.press("Enter");
-            await prompted.promise;
+            await waitForFixtureEvent(prompted.promise, "session/prompt after Trust folder");
             const start = expect.objectContaining({ cwd, _meta: { acpmux: { peer: PEER, harness, model } } });
             expect(starts).toEqual([start, start]);
             expect(prompts).toEqual([
@@ -397,7 +405,7 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
             const editor = page.locator(".acpmux-composer-prompt .ProseMirror");
             await editor.fill("Run this only on the peer");
             await editor.press("Enter");
-            await prompted.promise;
+            await waitForFixtureEvent(prompted.promise, "session/prompt after the seeded retry");
             expect(prompts).toEqual([
               expect.objectContaining({
                 sessionId: SESSION,
@@ -432,7 +440,7 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
           expect(connections).toEqual({ opened: 1, initialized: 1, closed: 0 });
           expect(live.size).toBe(1);
           await page.close();
-          await closed.promise;
+          await waitForFixtureEvent(closed.promise, "the WebSocket close after page.close()");
           expect(connections.closed).toBe(1);
           expect(live.size).toBe(0);
         } finally {
