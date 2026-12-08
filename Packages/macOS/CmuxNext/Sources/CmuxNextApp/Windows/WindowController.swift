@@ -395,22 +395,15 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     func windowWillBeginSheet(_ notification: Notification) { focus.send(.overlayOpened(.sheet)) }
     func windowDidEndSheet(_ notification: Notification) { focus.send(.overlayClosed(.sheet)) }
+    func windowDidMiniaturize(_ notification: Notification) { services.windows.recordSaver.scheduleSave(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } } // the Dock state is saved (`miniaturized`)
+    func windowDidDeminiaturize(_ notification: Notification) { services.windows.recordSaver.scheduleSave() }
 
     func windowDidMove(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
     func windowDidEndLiveResize(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.light.windowDidMove() }
     /// A resize with no live resize (Zoom, macOS tiling, an Accessibility client such as Rectangle,
     /// a display change) keeps the origin and never ends a live resize: it saves here (#25568).
-    func windowDidResize(_ notification: Notification) {
-        if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
-        guard window?.inLiveResize != true else { return }
-        services.windows.recordSaver.geometryDidChange(state)
-    }
-    func windowDidChangeScreen(_ notification: Notification) {
-        services.windows.recordSaver.geometryDidChange(state)
-        BackdropImageStore.shared.desktop.windowDidChange()
-        if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }
-    }
-    func windowDidMiniaturize(_ notification: Notification) { if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
+    func windowDidResize(_ notification: Notification) { if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }; if window?.inLiveResize != true { services.windows.recordSaver.geometryDidChange(state) } }
+    func windowDidChangeScreen(_ notification: Notification) { services.windows.recordSaver.geometryDidChange(state); BackdropImageStore.shared.desktop.windowDidChange(); if let window { services.onboarding.immersiveController?.handleWindowGeometryEvent(window) } }
     /// Shown, unhidden or uncovered: the desktop picture behind it may be another one now, and tabs an agent drove off screen come back.
     func windowDidChangeOcclusionState(_ notification: Notification) { BackdropImageStore.shared.desktop.windowDidChange(); if let window { services.browserHost?.tabs.windowDidChangeOcclusion(window); services.onboarding.immersiveController?.handleWindowGeometryEvent(window) }; services.windows.recordSaver.launchImages.windowsChanged() }
 

@@ -12,6 +12,10 @@ public import Foundation
 /// Only a tagged DEV bundle (`com.cmuxterm.app.debug.<tag>`, not the NEXT DEV daily `.next`)
 /// starts it. `CMUX_DEV_KEEP_HELPERS=1` in the app's environment keeps the helpers, for testing
 /// that terminals survive a quit.
+///
+/// A relaunch keeps them too (Restart cmux UI, an update or rollback relaunch): once its quit is decided the app writes
+/// its pid to ``relaunchMarker`` (``markRelaunch(pid:)``), and the reaper, finding it there at the exit, ends nothing.
+/// The relaunched app adopts the helpers and starts a reaper of its own.
 public struct DevBuildReaper: Sendable, Equatable {
     /// Kept through `main`'s launch strip by `LaunchIdentity.devKeepHelpersKey` (CmuxNextControl), the same string.
     public static let keepHelpersKey = "CMUX_DEV_KEEP_HELPERS"
@@ -55,11 +59,21 @@ public struct DevBuildReaper: Sendable, Equatable {
     func arguments(appPID: Int32, log: String) -> [String] {
         ["-c", #"set -m; "$@" >>"$0" 2>&1 </dev/null &"#, log,
          executable.path, "__dev-reaper", "--app-pid", String(appPID), "--bundle", bundle.standardizedFileURL.path,
-         "--bundle-id", bundleIdentifier]
+         "--bundle-id", bundleIdentifier, "--relaunch-marker", relaunchMarker]
     }
 
     /// The reaper's log, beside the tag's other `/tmp` files.
     var log: String { NSTemporaryDirectory() + "cmux-dev-reaper-\(tag).log" }
+    /// The file a relaunching app writes its pid to (``markRelaunch(pid:)``), beside the log.
+    var relaunchMarker: String { NSTemporaryDirectory() + "cmux-dev-reaper-\(tag).relaunch" }
+
+    /// This app reopens itself after its exit: its reaper ends nothing then (`dev_reaper.rs`, `--relaunch-marker`).
+    /// Call once the quit is decided; written off the main thread, awaited so it is on disk before the exit. A build
+    /// without a reaper writes nothing.
+    @concurrent public static func markRelaunch(pid: Int32 = ProcessInfo.processInfo.processIdentifier) async {
+        guard let reaper = current() else { return }
+        try? Data("\(pid)\n".utf8).blockingWrite(to: URL(fileURLWithPath: reaper.relaunchMarker), options: .atomic)
+    }
 
     /// Starts the reaper for this process.
     public func start(appPID: Int32 = ProcessInfo.processInfo.processIdentifier) {

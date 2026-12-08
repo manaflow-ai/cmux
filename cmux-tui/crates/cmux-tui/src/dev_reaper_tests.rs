@@ -1,4 +1,4 @@
-use super::{Build, Options, Process, Table, parse, parse_ps, reap, targets};
+use super::{Build, Options, Process, Table, parse, parse_ps, reap, relaunch_follows, targets};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -161,7 +161,8 @@ fn parses_options() {
             app_pid: Some(42),
             bundle: "/x/cmux DEV t.app".into(),
             bundle_id: None,
-            grace: Duration::from_millis(250)
+            grace: Duration::from_millis(250),
+            relaunch_marker: None
         })
     );
     assert!(parse(&args(&["--bundle", "relative.app"])).is_err());
@@ -176,6 +177,29 @@ fn parses_options() {
             .as_deref(),
         Some("com.x")
     );
+}
+
+/// Restart cmux UI in a tagged DEV build: the quitting app writes its pid to the marker, and the reaper keeps the
+/// helpers only for that pid. A marker naming another pid (a stale one from an earlier run), garbage or no marker at all
+/// reaps as before; a marker that was read is gone, so a later plain quit of the same pid reaps.
+#[test]
+fn a_relaunch_marker_keeps_the_helpers_only_for_its_own_pid() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("cmux-dev-reaper-t.relaunch");
+    let path = marker.to_str().unwrap();
+
+    assert!(!relaunch_follows(path, 42), "no marker reaps");
+
+    std::fs::write(&marker, "42\n").unwrap();
+    assert!(relaunch_follows(path, 42), "the marker names this app");
+    assert!(!marker.exists(), "a read marker is gone");
+    assert!(!relaunch_follows(path, 42), "the next plain quit reaps");
+
+    std::fs::write(&marker, "41\n").unwrap();
+    assert!(!relaunch_follows(path, 42), "another app's marker reaps");
+
+    std::fs::write(&marker, "not a pid").unwrap();
+    assert!(!relaunch_follows(path, 42), "garbage reaps");
 }
 
 /// A fake table: SIGTERM ends a process unless it is stubborn; a dying acpmux restarts itself
