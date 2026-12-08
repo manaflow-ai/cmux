@@ -14,7 +14,7 @@ import os
 extension PageWebView {
     var chromiumZoomScript: String {
         PageChromiumDocumentScripts.pageZoomScript(
-            backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
+            backingScale: Double(window?.backingScaleFactor ?? WindowlessScale.current ?? 1))
     }
 
     /// Re-syncs every Chromium page in a view subtree with its AppKit state.

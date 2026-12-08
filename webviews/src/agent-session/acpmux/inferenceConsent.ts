@@ -46,6 +46,8 @@ export type InferenceTiers = {
     can_manage_team: boolean;
     active: boolean;
     quota: InferenceQuota[];
+    /** Shared-data mode is free for everyone signed in (cmux issue https://github.com/manaflow-ai/cmux/issues/74496). */
+    free?: boolean;
     retained_multiplier?: number | null;
     estimated_prompts?: { zdr: number | null; retained: number | null };
   } | null;
@@ -60,6 +62,8 @@ export type ConsentView =
       models: string[];
       /** "5x more included usage": the number, or null when the backend says none. */
       multiplier: number | null;
+      /** The backend says shared-data mode is free for everyone signed in, and cmux keeps the data to train models. */
+      free: boolean;
       /** "About N agent prompts a month" in this mode, or null. */
       prompts: number | null;
       /** The same for zero data retention, so a sheet can say the two side by side; null when the backend says none. */
@@ -85,6 +89,7 @@ export function consentView(tiers: InferenceTiers | undefined): ConsentView {
       r.providers.reduce((name, by) => (name.endsWith(` (${by})`) ? name.slice(0, -by.length - 3) : name), m.name),
     ),
     multiplier: typeof r.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null,
+    free: r.free === true,
     prompts: r.estimated_prompts?.retained ?? null,
     promptsZdr: r.estimated_prompts?.zdr ?? null,
     team,

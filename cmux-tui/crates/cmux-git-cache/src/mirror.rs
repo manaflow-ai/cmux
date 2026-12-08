@@ -595,6 +595,16 @@ impl Mirrors {
         dir.join(PARTIAL_ONLY).is_file()
     }
 
+    /// Drops the partial-only mark (`PARTIAL_ONLY`): the disk holds a full mirror after all.
+    pub fn unmark_partial_only(dir: &Path) {
+        if std::fs::remove_file(dir.join(PARTIAL_ONLY)).is_ok() {
+            eprintln!(
+                "git-cache: {} has room for a full mirror: partial-only mark dropped",
+                dir.display()
+            );
+        }
+    }
+
     /// Marks the repository partial-only here (`PARTIAL_ONLY`); a filled mirror is left as it is.
     pub fn mark_partial_only(dir: &Path) {
         if Self::filled(dir) || Self::partial_only(dir) {
@@ -681,6 +691,7 @@ impl Mirrors {
         peer_urls: &[String],
         authorization: Option<&[u8]>,
         wants: &[String],
+        sync_upstream: bool,
     ) -> bool {
         if Self::has_all(dir, wants).await {
             return true;
@@ -703,9 +714,21 @@ impl Mirrors {
                 return true;
             }
         }
-        Self::filled(dir)
-            && Self::fetch(git(), dir, upstream_url, authorization, "fetch upstream", CLONE_SYNC_LIMIT)
-                .await
+        // Only a whole clone waits for the mirror to fetch upstream first: its pack is large, so
+        // serving it here saves the download. A fetch with haves, a depth or a filter asks for a
+        // small pack: the mirror's own fetch of every ref is the slower of the two, so github.com
+        // answers it at once and the mirror fills behind it (`fill_later`).
+        sync_upstream
+            && Self::filled(dir)
+            && Self::fetch(
+                git(),
+                dir,
+                upstream_url,
+                authorization,
+                "fetch upstream",
+                CLONE_SYNC_LIMIT,
+            )
+            .await
             && Self::has_all(dir, wants).await
     }
 

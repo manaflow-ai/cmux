@@ -53,7 +53,6 @@ LEGACY = {
     ".github/workflows/cmux-vm-secrets-seal.yml": 1,
     ".github/workflows/fast-checks.yml": 1,
     ".github/workflows/gateway-e2e.yml": 1,
-    ".github/workflows/internal-token-staging.yml": 1,
     ".github/workflows/migrate-journey-pr.yml": 1,
     ".github/workflows/nightly.yml": 1,
     ".github/workflows/pool-build-path.yml": 1,

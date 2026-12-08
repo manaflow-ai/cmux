@@ -44,6 +44,13 @@ public final class DividerGlowBand {
     public let layer = CALayer()
     private let core = CALayer()
     public private(set) var state: State = .rest
+    /// Multiplier applied to hovered and dragged opacity so Shell Island moat dividers stay subtle.
+    public var opacityScale: Float = 1 {
+        didSet {
+            guard opacityScale != oldValue, state != .rest else { return }
+            Motion.feedback.set(layer, "opacity", to: Self.opacity(state) * opacityScale, fade: .hover)
+        }
+    }
 
     public init() {
         layer.opacity = 0
@@ -106,6 +113,6 @@ public final class DividerGlowBand {
             CATransaction.commit()
             return
         }
-        Motion.feedback.set(layer, "opacity", to: Self.opacity(state), fade: .hover)
+        Motion.feedback.set(layer, "opacity", to: Self.opacity(state) * opacityScale, fade: .hover)
     }
 }

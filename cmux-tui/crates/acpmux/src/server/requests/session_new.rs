@@ -5,6 +5,7 @@
 //! overflowing a default Tokio worker. `request_stack` exercises that path on a 2 MiB stack.
 
 use super::*;
+use crate::server::remote_guard::session_new_peer;
 
 pub(super) async fn create(
     hub: &Arc<Hub>,
@@ -12,10 +13,7 @@ pub(super) async fn create(
     params: Value,
     fixed_id: Option<String>,
 ) -> Result<Value, RpcError> {
-    // A peer name in _meta.acpmux.peer creates the session on that daemon.
-    if let Some(peer_name) = mux_meta(&params).and_then(|m| m.get("peer")).and_then(Value::as_str)
-        && !peer_name.is_empty()
-    {
+    if let Some(peer_name) = session_new_peer(&params) {
         return new_on_peer(hub, conn, &params, peer_name).await;
     }
     // A self-update swap holds while this start runs (`daemon/exe_swap.rs`, bounded).
@@ -172,13 +170,18 @@ pub(super) async fn create(
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();
-    // A fleet hold lets only its allowlist start, unless the person asks (`hub/session_hold.rs`),
-    // here or on their phone.
-    if !adopting
-        && let Some(refusal) =
-            hub.fleet_hold_refuses_new(pick("name").as_deref(), person_asks(conn) || app)
-    {
-        return Err(refusal);
+    // A fleet hold lets only its allowlist start, by name or by harness family (`harness:codex`),
+    // unless the person asks (`hub/session_hold.rs`), here or on their phone.
+    if !adopting {
+        let harness = succ.as_ref().and_then(|s| s.copy.as_ref()).and_then(|c| c.harness.clone());
+        let family = hub.admission_family(harness.or_else(|| pick("harness")).as_deref()).await;
+        if let Some(refusal) = hub.fleet_hold_refuses_new(
+            pick("name").as_deref(),
+            Some(&family),
+            person_asks(conn) || app,
+        ) {
+            return Err(refusal);
+        }
     }
     // No room here and a peer has some: it starts there (`hub/admission_redirect.rs`).
     // A fixed id, an adopt or a successor is this daemon's own; a start that fails
