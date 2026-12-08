@@ -296,7 +296,9 @@ extension LiveCoordinator {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             ConnectTimeline.shared.mark("daemon_channel_open")
             let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
-            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: pages)))
+            let known = macID.map(WorkspaceSync.pagedBefore) ?? false
+            return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
+                                                                                        pages: pages, known: known)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -480,6 +482,7 @@ extension LiveCoordinator {
         func rebinding() -> Bool { session.workspacesRebind?.link === link || Task.isCancelled }
         session.workspacesLoadsInFlight += 1
         defer { session.workspacesLoadsInFlight -= 1 }
+        if session.currentLink === link { noteListReading(session, true) }
         do {
             let cached = store.workspaces.filter { $0.macID == macID }
             if let prepared {
@@ -542,6 +545,14 @@ extension LiveCoordinator {
         listWhole(session) && session.workspaces.daemon != nil
     }
 
+    /// Says whether `session`'s list is being read: "Updating…" while it is and the list is not whole
+    /// (``AppStore/macListReading``). Set by each bind and try; cleared once whole, on a failure said,
+    /// when the tries give up, and when the link goes down.
+    func noteListReading(_ session: MacSession, _ reading: Bool) {
+        guard sessions[session.macID] === session || !reading else { return }
+        store.setMacListReading(reading && !listWhole(session), macID: session.macID)
+    }
+
     /// The store reads this Mac's list live and it is the whole list, not a long list's first pages.
     private func listWhole(_ session: MacSession) -> Bool {
         store.macData[session.macID]?.source == .live && !session.showsFirstRows
@@ -572,6 +583,7 @@ extension LiveCoordinator {
     /// deadline, already past that bound, says it `atOnce`.
     func failWorkspaces(_ session: MacSession, _ reason: String, atOnce: Bool = false) {
         let macID = session.macID
+        noteListReading(session, false)
         store.setMacStarting(nil, macID: macID)
         session.daemonError = reason
         updateDiagnostics(session)
@@ -757,6 +769,7 @@ extension LiveCoordinator {
             log.error("workspaces: didn't bind after \(owner.workspacesRebindTries, privacy: .public) tries: waiting for Retry or the link's return")
             // Still lost: the link's return (after a drop) binds it again (`workspacesLinkBack`).
             owner.workspacesAwaitLinkDrop = true
+            coordinator.noteListReading(owner, false)
             // A route that went while the last try ran is a drop from now: its return binds again.
             if case .connected(_, .noPath, _) = owner.link.phase, owner.workspacesNoPathSince == nil {
                 owner.workspacesNoPathSince = coordinator.instants.now()
@@ -864,6 +877,7 @@ extension LiveCoordinator {
               let resume = session.workspaces.freshResume, resume.macID == session.macID,
               let client = session.workspaces.daemon else { return false }
         log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on from there on a new channel")
+        noteListReading(session, true)
         await client.close()
         return true
     }
@@ -1518,6 +1532,7 @@ extension LiveCoordinator {
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         session.showsFirstRows = false
+        noteListReading(session, false)
         // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
         scheduleSnapshotSave(paced: true)
         // History items name their workspace and tab once the tree places their session.
@@ -1554,6 +1569,7 @@ extension LiveCoordinator {
     private func updateMacState(_ session: MacSession) {
         let macID = session.macID
         guard !macID.isEmpty, sessions[macID] === session else { return }
+        if !session.link.phase.isConnected { noteListReading(session, false) }
         switch session.link.phase {
         case .idle:
             // The link closed (idle, or the Mac left the policy): the list on
