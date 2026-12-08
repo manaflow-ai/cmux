@@ -27,10 +27,11 @@ struct BusyUnreadPlaygroundSection {
             let pitch = rowHeight + 2
             let rowCount = 6
             let total = pitch * CGFloat(rowCount)
-            let frame = NSRect(x: 0, y: root.bounds.height - total, width: Self.width, height: total)
+            let width = Self.width
+            let frame = NSRect(x: 0, y: root.bounds.height - total, width: width, height: total)
 
             func rowFrame(_ index: Int) -> NSRect {
-                NSRect(x: 0, y: frame.maxY - pitch * CGFloat(index + 1) + 1, width: Self.width, height: rowHeight)
+                NSRect(x: 0, y: frame.maxY - pitch * CGFloat(index + 1) + 1, width: width, height: rowHeight)
             }
 
             var selectedBusyUnread = SidebarWorkspace(
