@@ -186,13 +186,16 @@ public final class AgentPaneStartFolders {
     /// A project folder the person picked (hq#2569 item 1): their click on it makes it a root of
     /// this pane, so the chat's start there passes the relay. The gesture it spends (often the
     /// Send's own) goes on to the chat's first prompt (``AgentPaneTransport/grantPicked(_:)``). A
-    /// pick with no gesture behind it (page script) grants nothing, and a folder that is already a
-    /// root spends nothing. `gestureSpent`: the caller's own check already spent this pick's click.
+    /// pick with no gesture left (another frame spent it, or it aged past its lifetime on a loaded
+    /// Mac) still makes the folder a root: a folder under home is the chat's own to start in, as
+    /// the relay's `session/new` takes it (``AgentPaneTransport/startsFreely(_:)``, cmux#74853);
+    /// only its trust answer and the gesture's carry to the first prompt wait for a gesture.
+    /// `gestureSpent`: the caller's own check already spent this pick's click.
     private static func grantPicked(_ path: String, transport: AgentPaneTransport, gestureSpent: Bool = false) async {
         // The store's spelling is not always the canonical one the relay compares (a symlink).
-        guard let folder = await Task.detached(operation: { AcpmuxPathPolicy.canonical(path) }).value,
-              gestureSpent || transport.gestures.consume() else { return }
-        await transport.grantPicked(folder)
+        guard let folder = await Task.detached(operation: { AcpmuxPathPolicy.canonical(path) }).value else { return }
+        let gesture = gestureSpent || transport.gestures.consume()
+        await transport.grantPicked(folder, carryGesture: gesture, trust: gesture)
     }
 
     /// The home folder the user picked: asked about first; the answer (on its click) makes it a
