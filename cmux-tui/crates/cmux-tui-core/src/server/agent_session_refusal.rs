@@ -114,7 +114,7 @@ impl Refusal {
         match self {
             Self::NotTrusted => "agent session attach needs a trusted local connection",
             Self::PhoneRemoved => "this phone was removed from this Mac",
-            Self::PhoneLaneOutdated => super::agent_session_link::PHONE_LANE_OUTDATED,
+            Self::PhoneLaneOutdated => agent_session_link::PHONE_LANE_OUTDATED,
             Self::Unavailable => "this daemon has no acpmux to attach to",
             Self::BadRequest => "bad request",
             Self::UnknownTab => "not an agent tab with a session in this daemon",

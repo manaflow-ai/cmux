@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use super::super::{MessageWriter, Refusal, Response, ok, send_response, tab_session};
+use super::super::{MessageWriter, Refusal, ok, tab_session};
 use super::Teammate;
 use crate::apps::timer::{TimerId, Timers};
 use crate::mux::{Mux, MuxEvent};
