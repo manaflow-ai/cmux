@@ -62,6 +62,9 @@ final class TerminalGridReporter {
     private func deliver(_ grid: TerminalGridSize) {
         guard let view, let surface = view.surface else { return }
         TerminalSurfaceView.gridReports &+= 1
+        #if DEBUG || CMUX_BENCH_HOOKS
+        view.frameOwnership.gridTrace.sent()
+        #endif
         let size = ghostty_surface_size(surface)
         let metrics = TerminalGridMetrics(cellWidth: Int(size.cell_width_px), cellHeight: Int(size.cell_height_px),
                                           paddingWidth: 0, paddingHeight: 0)
