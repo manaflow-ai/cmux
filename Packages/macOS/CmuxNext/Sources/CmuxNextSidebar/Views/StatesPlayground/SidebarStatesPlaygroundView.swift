@@ -8,9 +8,12 @@ final class SidebarStatesPlaygroundView: NSView {
     private let renderer: SidebarStatesPlaygroundRenderer
     /// The sections other packages draw (the Home filter), each as its own sheets below the favicon styles sheets.
     private let sections: [SidebarStatesPlaygroundSection]
+    private let cardsView: NSView?
+    private let tabPicker = NSSegmentedControl(labels: ["Sidebar Cards", "All Sidebar Rows & States"], trackingMode: .selectOne, target: nil, action: nil)
     private let redraw = NSButton()
     private let scroll = OverlayScrollView()
     private let document = FlippedDocument()
+    private var drewRows = false
     /// The sheets, light then dark.
     private(set) var sheets: [SidebarStatesPlaygroundAppearance: SidebarStatesPlaygroundSheetView] = [:]
     /// The favicon styles sheets (`sidebar.faviconStyle`, Lawrence msg 19869) below the sheets: per appearance, light
@@ -23,9 +26,11 @@ final class SidebarStatesPlaygroundView: NSView {
     /// - Parameters:
     ///   - renderer: Draws the real sidebar for each column and appearance.
     ///   - sections: Sections other packages draw (``SidebarStatesPlaygroundSection``), below the sidebar's own sheets.
-    init(renderer: SidebarStatesPlaygroundRenderer, sections: [SidebarStatesPlaygroundSection] = []) {
+    init(renderer: SidebarStatesPlaygroundRenderer, sections: [SidebarStatesPlaygroundSection] = [],
+         cardsView: NSView? = nil, initialTab: Int = 0) {
         self.renderer = renderer
         self.sections = sections
+        self.cardsView = cardsView
         super.init(frame: NSRect(x: 0, y: 0, width: 1400, height: 900))
         redraw.title = Strings.statesPlaygroundRefresh
         redraw.bezelStyle = .rounded
@@ -39,26 +44,65 @@ final class SidebarStatesPlaygroundView: NSView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
-        NSLayoutConstraint.activate([
-            redraw.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.space4),
-            redraw.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space6),
-            scroll.topAnchor.constraint(equalTo: redraw.bottomAnchor, constant: Metrics.space4),
+        var constraints: [NSLayoutConstraint] = [
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        drawSheets()
+        ]
+        if let cardsView {
+            tabPicker.selectedSegment = initialTab == 0 ? 0 : 1
+            tabPicker.target = self
+            tabPicker.action = #selector(tabChanged)
+            tabPicker.translatesAutoresizingMaskIntoConstraints = false
+            cardsView.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(tabPicker)
+            addSubview(cardsView)
+            constraints += [
+                tabPicker.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.space4),
+                tabPicker.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space6),
+                redraw.centerYAnchor.constraint(equalTo: tabPicker.centerYAnchor),
+                redraw.leadingAnchor.constraint(equalTo: tabPicker.trailingAnchor, constant: Metrics.space4),
+                scroll.topAnchor.constraint(equalTo: tabPicker.bottomAnchor, constant: Metrics.space3),
+                cardsView.topAnchor.constraint(equalTo: tabPicker.bottomAnchor, constant: Metrics.space2),
+                cardsView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                cardsView.trailingAnchor.constraint(equalTo: trailingAnchor),
+                cardsView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ]
+            NSLayoutConstraint.activate(constraints)
+            selectTab(tabPicker.selectedSegment)
+        } else {
+            constraints += [
+                redraw.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.space4),
+                redraw.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space6),
+                scroll.topAnchor.constraint(equalTo: redraw.bottomAnchor, constant: Metrics.space4),
+            ]
+            NSLayoutConstraint.activate(constraints)
+            drawSheets()
+        }
+    }
+
+    @objc private func tabChanged() { selectTab(tabPicker.selectedSegment) }
+
+    func selectTab(_ index: Int) {
+        guard let cardsView else { return }
+        tabPicker.selectedSegment = index
+        let showCards = index == 0
+        cardsView.isHidden = !showCards
+        scroll.isHidden = showCards
+        redraw.isHidden = showCards
+        if !showCards, !drewRows { drawSheets() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// The playground in its own window, sized for a wide screen.
-    static func makeWindow(renderer: SidebarStatesPlaygroundRenderer, sections: [SidebarStatesPlaygroundSection] = []) -> NSWindow {
+    static func makeWindow(renderer: SidebarStatesPlaygroundRenderer, sections: [SidebarStatesPlaygroundSection] = [],
+                           cardsView: NSView? = nil, initialTab: Int = 0) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = Strings.statesPlaygroundTitle
-        window.contentView = SidebarStatesPlaygroundView(renderer: renderer, sections: sections)
+        window.contentView = SidebarStatesPlaygroundView(renderer: renderer, sections: sections, cardsView: cardsView, initialTab: initialTab)
         window.isReleasedWhenClosed = false
         window.center()
         return window
@@ -70,6 +114,7 @@ final class SidebarStatesPlaygroundView: NSView {
     /// sheets (one sheet per `sidebar.faviconStyle`, every density and text size, the favicon rows only), light on top,
     /// then each section's sheets (every density and text size), light on top.
     func drawSheets() {
+        drewRows = true
         document.subviews.forEach { $0.removeFromSuperview() }
         sheets = [:]
         faviconSheets = [:]

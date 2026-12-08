@@ -8,6 +8,7 @@ public import CmuxNextDesign
     private var window: NSWindow?
     private let design: DesignSettings
     private let sections: @MainActor () -> [SidebarStatesPlaygroundSection]
+    private let cardsView: (@MainActor (SidebarStatesPlaygroundThemes) -> NSView)?
 
     /// Creates the window's owner; nothing draws until ``show(themes:)``.
     /// - Parameters:
@@ -15,17 +16,23 @@ public import CmuxNextDesign
     ///     playground sets each column's density and text size on it while it draws that column, then puts the user's back.
     ///   - sections: Sections other packages draw below the sidebar's own sheets (the App's Home filter), read when the
     ///     window opens; none by default.
-    public init(design: DesignSettings, sections: @escaping @MainActor () -> [SidebarStatesPlaygroundSection] = { [] }) {
+    ///   - cardsView: Optional live interactive Sidebar Cards playground view shown in its own tab.
+    public init(design: DesignSettings, sections: @escaping @MainActor () -> [SidebarStatesPlaygroundSection] = { [] },
+                cardsView: (@MainActor (SidebarStatesPlaygroundThemes) -> NSView)? = nil) {
         self.design = design
         self.sections = sections
+        self.cardsView = cardsView
     }
 
     /// Opens the playground window, or brings the open one to the front.
     /// - Parameter themes: The light and dark sheets' themes.
     public func show(themes: SidebarStatesPlaygroundThemes) {
-        let window = window ?? SidebarStatesPlaygroundView.makeWindow(renderer: SidebarStatesPlaygroundRenderer(design: design, themes: themes),
-                                                                         sections: [GroupBackgroundPlaygroundSection().section(),
-                                                                                   WorkspaceColorPlaygroundSection().section()] + sections())
+        let window = window ?? SidebarStatesPlaygroundView.makeWindow(
+            renderer: SidebarStatesPlaygroundRenderer(design: design, themes: themes),
+            sections: [GroupBackgroundPlaygroundSection().section(), WorkspaceColorPlaygroundSection().section()] + sections(),
+            cardsView: cardsView?(themes),
+            initialTab: cardsView == nil ? 1 : 0
+        )
         self.window = window
         window.makeKeyAndOrderFront(nil)
     }

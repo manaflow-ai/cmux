@@ -29,7 +29,7 @@ public struct SidebarStatesPlaygroundThemes {
     }
 
     /// The theme name and colors of `appearance`'s sheet; nil when its file was not found.
-    func theme(_ appearance: SidebarStatesPlaygroundAppearance) -> (spec: ThemeSpec?, input: ThemeInput)? {
+    public func theme(_ appearance: SidebarStatesPlaygroundAppearance) -> (spec: ThemeSpec?, input: ThemeInput)? {
         inputs[appearance].map { (ThemeSpec(appearance == .dark ? Self.darkName : Self.lightName), $0) }
     }
 }

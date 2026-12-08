@@ -5,6 +5,7 @@ import CmuxNextWebUpdates
 import Foundation
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
+import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextPages
 import CmuxNextSidebar
@@ -148,9 +149,9 @@ extension AppControl {
                 case "open-changes":
                     SidebarCardFeed.handle(.openUpdateChanges, services: services)
                     return .value(.null)
-                case "open-whats-new":
-                    return .value(.bool(services.updater.openWhatsNewForLastUpdate()))
+                case "open-whats-new": return .value(.bool(services.updater.openWhatsNewForLastUpdate()))
                 case "hover-updated": return .value(.object(sidebar.debugHoverUpdatedCard().mapValues { JSONValue.string($0) }))
+                case "cards-playground": _ = services.registry.perform("debug.sidebarStatesPlayground", invocation: ActionInvocation(origin: .user)); return .value(.bool(true))
                 case let action:
                     throw ControlError.invalidParams("debug.update_surfaces: unknown action \(action)")
                 }

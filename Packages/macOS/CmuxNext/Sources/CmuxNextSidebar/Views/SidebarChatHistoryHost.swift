@@ -258,14 +258,17 @@ final class SidebarChatHistoryHost: NSView {
         history.open(chat)
     }
 
+    var onToggleEarlier: (() -> Void)?
+    var onShowMore: (() -> Void)?
+
     func fold() {
         guard part == .earlier else { return }
-        history.toggleEarlier()
+        if let onToggleEarlier { onToggleEarlier() } else { history.toggleEarlier() }
     }
 
     func showMore() {
         guard part == .earlier, block?.tail == .more else { return }
-        history.showMore()
+        if let onShowMore { onShowMore() } else { history.showMore() }
     }
 
     /// `chat`'s right-click menu: the registry's Pin or Unpin Chat row, named for what it does to this chat; nil
