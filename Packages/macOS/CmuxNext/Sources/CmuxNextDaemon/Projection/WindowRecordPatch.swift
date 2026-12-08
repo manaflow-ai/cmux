@@ -26,7 +26,8 @@ public struct WindowRecordImage: Equatable, Sendable {
 /// (`window_record.put {patch}`, cmux-tui `state/window_record_patch.rs`). A change of one tab or one
 /// workspace is one small patch whatever the window lists: the whole record is written whole on
 /// every change (twice: its row and its journal record) and refused past 1 MiB.
-public enum WindowRecordPatch {
+public struct WindowRecordPatch {
+    public init() {}
     /// List operations in one patch. The daemon takes 1,024; a first write or one after a conflict
     /// is sent as several patches, so none holds the daemon's registry for long.
     public static let maxOperations = 250
