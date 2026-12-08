@@ -11,7 +11,6 @@ import CmuxNextFocus
 import CmuxNextPages
 import CmuxNextResources
 import CmuxNextSettings
-import CmuxNextSidebar
 import CmuxNextWakeups
 import Darwin
 import WebKit
@@ -164,55 +163,41 @@ enum DebugNewTab {
     }
 }
 
-/// `debug.action_stages {run | key, modifiers, expect, args?, target?, content?, key_target?, sent_at?, timeout_ms?, window?}` (bench builds):
-/// one action as a person's (`key`: through `debug.key`'s dispatch, `key_target` its `target`; `run`: an action id, in `window` when named), timed
-/// stage by stage (``ActionStageRun``: dispatched, handler, local, commit, chrome, work_done, ack, content, focus, and `input_wait_ms`).
-/// `expect` names what shows once the action applied: a kind of ``ActionStageShot`` (the workspace shown and its focused pane) or of
-/// ``ActionStageSurround`` (the sidebar, a row, a group, the windows, the palette). `{read: true, target?}` runs nothing and answers what those
-/// compare. `content`: `prompt` (a new terminal's first prompt drawn), `none`, a mode of ``ActionStageSurround``, else the content's own readiness.
-/// The reply adds `workspace` (the one shown after), `content_kind`, the dispatch's answer (`dispatch`), a refusal's own text (`refusal`), `after`
-/// (the surround read after), the action budget's sample (`action_commit_ms`), the terminal's marks (`terminal_ms`) and the handler's `spans`.
+/// `debug.action_stages {run | key, modifiers, expect, args?, target?, content?, sent_at?, timeout_ms?, window?}` (bench builds):
+/// one action as a person's (`key`: through `debug.key`'s dispatch; `run`: an action id), timed stage by stage
+/// (``ActionStageRun``: dispatched, handler, local, commit, chrome, work_done, ack, content, focus, and `input_wait_ms`).
+/// `expect` names what the window shows once the action applied: `workspace` (another workspace), `tab` (the focused
+/// pane shows another tab), `tab_removed` (the tab it showed is gone), `pane_added`, `pane_removed`, `resized` (the
+/// focused pane's frame), `zoom`, `name` (the workspace's). `content`: `prompt` (a new terminal's first prompt drawn),
+/// `none`, else the content's own readiness. The reply adds `workspace` (the one shown after), `content_kind`, the dispatch's answer (`dispatch`), the
+/// action budget's sample (`action_commit_ms`), the terminal's marks (`terminal_ms`) and the handler's `spans`.
 extension DebugNewTab {
     static func stagesMethod(_ services: AppServices) -> ControlMethod {
         ControlMethod.async("debug.action_stages") { [weak services] call in await DebugNewTab.stages(call.params, services) }.withDeadline(.fixed(.seconds(45)))
     }
 
-    /// What `expect` compares in the window's content, read in one turn.
-    private static func stageShot(_ controller: WindowController) -> ActionStageShot {
-        let content = controller.content, focused = content?.focusedPane
-        var shot = ActionStageShot()
-        (shot.workspace, shot.name, shot.panes) = (content?.workspace.id, content?.workspace.displayName, content?.panes.count ?? 0)
-        (shot.pane, shot.tab, shot.tabs) = (focused.map(ObjectIdentifier.init), focused?.currentTabKey, focused?.stripModel.tabs.map(\.id.rawValue) ?? [])
-        (shot.zoomed, shot.frame) = (content?.layoutModel.screens.contains { $0.zoomed } ?? false, focused?.view.frame ?? .zero)
-        return shot
+    /// What `expect` compares, read from the window in one turn.
+    private struct StageShot {
+        var workspace: String?, name: String?, pane: ObjectIdentifier?, panes = 0, tab: String?, tabs: [String] = [], zoomed = false, frame = CGRect.zero
+        init(_ controller: WindowController) {
+            let content = controller.content, focused = content?.focusedPane
+            (workspace, name, panes) = (content?.workspace.id, content?.workspace.displayName, content?.panes.count ?? 0)
+            (pane, tab, tabs) = (focused.map(ObjectIdentifier.init), focused?.currentTabKey, focused?.stripModel.tabs.map(\.id.rawValue) ?? [])
+            (zoomed, frame) = (content?.layoutModel.screens.contains { $0.zoomed } ?? false, focused?.view.frame ?? .zero)
+        }
     }
 
-    /// What `expect` compares around the content, as a read to repeat; the run's `target` (a row, a group) is found once, here.
-    /// The stage timer repeats it inside the time it measures: stored state and lookups by id, no walk of the workspaces (the first
-    /// read of a row after the rows changed builds the sidebar's own order and row indexes, as its next reader would). `read` adds
-    /// what only a `{read: true}` answer holds: the group's row count, the row's group, each window's space.
-    private static func stageSurround(_ params: [String: JSONValue], _ controller: WindowController, _ services: AppServices,
-                                      read: Bool = false) -> @MainActor () -> ActionStageSurround {
-        let target = params["target"]?.stringValue.flatMap { ActionTargetRef(parsing: $0) }
-        let workspace = target?.kind == .workspace ? target.flatMap { services.workspace(id: $0.id) } : nil
-        let row = workspace.map { SidebarWorkspaceID($0.id) }
-        // As the fold actions find their group (`WorkspaceGroupHandlers.setCollapsed`).
-        let group = target?.kind == .workspaceGroup ? target.flatMap { (try? AppActionContext(services: services).shownGroup(ActionInvocation(target: $0)))?.id } : nil
-        return {
-            let model = controller.sidebar.model, window = controller.window, palette = services.palette
-            var now = ActionStageSurround()
-            (now.sidebarHidden, now.railOpen) = (model.isHidden, model.isRailOpen)
-            if let row { (now.rowPosition, now.rowArchived) = (model.workspaceOrder.position(of: row), model.workspace(row)?.isArchived) }
-            if let group { now.groupFolded = model.group(group)?.isCollapsed }
-            now.fullScreen = window?.styleMask.contains(.fullScreen) ?? false
-            now.inTransition = controller.isEnteringFullScreen || (window as? ShellWindow)?.isLeavingFullScreen == true
-            (now.windows, now.paletteOpen) = (services.windows.controllers.count, palette.isVisible)
-            (now.paletteQuery, now.paletteRanking) = (palette.model.query, palette.model.isRanking)
-            guard read else { return now }
-            now.groupRows = group.flatMap { model.group($0) }?.workspaces.count
-            now.rowGroup = workspace.flatMap { AppActionContext(services: services).personalGroupID(of: $0) }?.rawValue
-            now.spaces = services.windows.controllers.map { ActionStageSurround.Window(id: $0.state.id, space: $0.state.profileID.rawValue) }
-            return now
+    private static func stageChanged(_ expect: String, _ before: StageShot, _ now: StageShot) -> Bool {
+        switch expect {
+        case "workspace": now.workspace != nil && now.workspace != before.workspace
+        case "tab": now.workspace == before.workspace && now.tab != nil && now.tab != before.tab
+        case "tab_removed": before.tab.map { !now.tabs.contains($0) } ?? false
+        case "pane_added": now.workspace == before.workspace && now.panes > before.panes
+        case "pane_removed": now.workspace == before.workspace && now.panes < before.panes
+        case "resized": now.pane == before.pane && now.frame != before.frame
+        case "zoom": now.zoomed != before.zoomed
+        case "name": now.workspace == before.workspace && now.name != before.name
+        default: false
         }
     }
 
@@ -257,29 +242,21 @@ extension DebugNewTab {
 
     static func stages(_ params: [String: JSONValue], _ services: AppServices?) async -> JSONValue {
         guard let services, let controller = controller(params, services) else { return .object(["error": .string("no such window")]) }
-        if params["read"]?.boolValue == true {
-            let shot = stageShot(controller), kind: String? = controller.content?.focusedPane?.currentContent?.kind.rawValue
-            return stageSurround(params, controller, services, read: true)().read(workspace: shot.workspace, panes: shot.panes, tab: shot.tab, tabs: shot.tabs, contentKind: kind)
-        }
         guard let expect = params["expect"]?.stringValue, params["run"]?.stringValue != nil || params["key"]?.stringValue != nil else {
             return .object(["error": .string("expect and one of run, key are required")])
         }
-        let before = stageShot(controller), runs = services.actionBudget.runCount, mode = params["content"]?.stringValue
+        let before = StageShot(controller), runs = services.actionBudget.runCount, mode = params["content"]?.stringValue
         let traced = mode == "prompt" && NewTerminalTrace.shared.begin(), prompted = OSAllocatedUnfairLock(initialState: false)
         if traced { NewTerminalTrace.shared.markAction() }
         // task-owner: waits for the traced terminal's first prompt (or the trace's end below), then sets the flag the content probe reads.
         let prompt: Task<Void, Never>? = traced ? Task { if await NewTerminalTrace.shared.waitForPrompt(timeout: .seconds(30)) { prompted.withLock { $0 = true } } } : nil
         services.cache.cef.benchMarks.arm { _, _ in }
         BenchSpans.begin()
-        var dispatch = JSONValue.null, refusal: String?
-        // A kind for the sidebar, the windows or the palette reads those; every other kind reads the focused pane, as before.
-        let surround = stageSurround(params, controller, services), around = ActionStageSurround.kinds.contains(expect) ? surround() : nil
-        let changed: @MainActor () -> Bool = {
-            around.map { surround().changed(expect, since: $0) } ?? stageShot(controller).changed(expect, since: before)
-        }
+        var dispatch = JSONValue.null
+        let changed: @MainActor () -> Bool = { stageChanged(expect, before, StageShot(controller)) }
         let sawPrompt: @MainActor () -> Bool? = { traced ? prompted.withLock { $0 } : nil }
         var content: (@MainActor () -> Bool)?, focused: (@MainActor () -> Bool)?
-        if ActionStageSurround.settles(mode) { content = { surround().settled(mode) } } else if mode != "none" { content = { stageContentReady(controller, services, prompted: sawPrompt()) } }
+        if mode != "none" { content = { stageContentReady(controller, services, prompted: sawPrompt()) } }
         if params["focus"]?.boolValue != false { focused = { stageFocused(controller) } }
         let dispatchedAt: @MainActor () -> UInt64? = { services.actionBudget.recent(16).last(where: { $0.sequence >= runs })?.startUptimeNanos }
         let probes = ActionStageRun.Probes(changed: changed, acked: { stageAcked(controller) }, content: content, focused: focused,
@@ -287,29 +264,19 @@ extension DebugNewTab {
         let reply = await ActionStageRun().run(id: params["id"]?.stringValue ?? params["run"]?.stringValue ?? "key", sentAt: params["sent_at"]?.doubleValue,
                                        timeoutMilliseconds: params["timeout_ms"]?.doubleValue ?? 10_000, probes: probes) {
             var ran = true
-            // A run that names its window acts on it, as that window's key does (`DebugKey.send`): Close Window and Full Screen act on the active window.
-            let keyWindow = services.keyWindowSource
-            if params["key"] == nil, params["window"] != nil, let window = controller.window { services.keyWindowSource = { [window] in window } }
-            defer { services.keyWindowSource = keyWindow }
-            var unavailable: String?
             let work = services.registry.capturingRun {
-                let said = services.registry.reportingRefusal {
-                    if let key = params["key"] {
-                        var press: [String: JSONValue] = ["key": key, "modifiers": params["modifiers"] ?? .array([]), "window": .string(controller.state.id)]
-                        press["timestamp"] = params["sent_at"]
-                        press["target"] = params["key_target"]
-                        dispatch = DebugKey.send(press, services: services)
-                        ran = dispatch["error"] == nil && dispatch["refused_action"] == nil
-                    } else if let run = params["run"]?.stringValue {
-                        let arguments = (params["args"]?.objectValue ?? [:]).compactMapValues { value -> ActionValue? in
-                            value.stringValue.map(ActionValue.string) ?? value.boolValue.map(ActionValue.bool) ?? value.intValue.map(ActionValue.int)
-                        }
-                        let target = params["target"]?.stringValue.flatMap { ActionTargetRef(parsing: $0) }
-                        ran = services.registry.perform(ActionID(rawValue: run), invocation: ActionInvocation(target: target, arguments: arguments, origin: .user))
-                        if !ran { unavailable = services.registry.unavailableReason(for: ActionID(rawValue: run)) }
+                if let key = params["key"] {
+                    var press: [String: JSONValue] = ["key": key, "modifiers": params["modifiers"] ?? .array([]), "window": .string(controller.state.id)]
+                    press["timestamp"] = params["sent_at"]
+                    dispatch = DebugKey.send(press, services: services)
+                    ran = dispatch["error"] == nil && dispatch["refused_action"] == nil
+                } else if let run = params["run"]?.stringValue {
+                    let arguments = (params["args"]?.objectValue ?? [:]).compactMapValues { value -> ActionValue? in
+                        value.stringValue.map(ActionValue.string) ?? value.boolValue.map(ActionValue.bool) ?? value.intValue.map(ActionValue.int)
                     }
+                    let target = params["target"]?.stringValue.flatMap { ActionTargetRef(parsing: $0) }
+                    ran = services.registry.perform(ActionID(rawValue: run), invocation: ActionInvocation(target: target, arguments: arguments, origin: .user))
                 }
-                refusal = said ?? unavailable
             }.work
             return ran ? work : nil
         }
@@ -321,8 +288,6 @@ extension DebugNewTab {
         let kind: String? = controller.content?.focusedPane?.currentContent?.kind.rawValue
         result["expect"] = .string(expect)
         result["dispatch"] = dispatch
-        if let refusal { result["refusal"] = .string(refusal) }
-        if around != nil { result["after"] = .object(surround().json) }
         result["workspace"] = controller.content.map { JSONValue.string($0.workspace.id) } ?? JSONValue.null
         result["content_kind"] = kind.map { JSONValue.string($0) } ?? JSONValue.null
         result["action"] = sample.map { JSONValue.string($0.id.rawValue) } ?? JSONValue.null
