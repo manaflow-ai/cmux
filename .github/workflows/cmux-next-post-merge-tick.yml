@@ -65,4 +65,6 @@ jobs:
           NEXT_POST_MERGE_WINDOW_MINUTES: ${{ vars.NEXT_POST_MERGE_WINDOW_MINUTES }}
           NEXT_POST_MERGE_EVERY_MERGES: ${{ vars.NEXT_POST_MERGE_EVERY_MERGES }}
           NEXT_POST_MERGE_LAND_BATCH: ${{ vars.NEXT_POST_MERGE_LAND_BATCH }}
+          # Open batch reverts: shadow (the default) prints what the revert path would do; on labels them.
+          POST_MERGE_REVERT_LAND: ${{ vars.POST_MERGE_REVERT_LAND }}
         run: python3 scripts/ci/post_merge_batch.py tick --repo "$GITHUB_REPOSITORY" --branch feat-cmux-next

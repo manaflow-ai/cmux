@@ -275,6 +275,78 @@ class LandBatchTest(unittest.TestCase):
             self.assertEqual([p.rsplit("/", 2)[-2] for p, _ in dispatched], want)
 
 
+class RevertLandTest(unittest.TestCase):
+    """RFD 0281: a batch revert quotes its failing check, and each tick says what the revert path does next."""
+
+    def test_the_excerpt_ends_at_the_first_error(self) -> None:
+        log = "\n".join([f"2026-12-08T10:00:0{i}.1234567Z line {i}" for i in range(5)]
+                        + ["2026-12-08T10:00:06.0Z ##[error]boom: x.rs:3", "2026-12-08T10:00:07.0Z ##[error]Process completed with exit code 1"])
+        self.assertEqual(pmb.failing_excerpt(log, lines=3), "line 3\nline 4\n##[error]boom: x.rs:3")
+        self.assertEqual(pmb.failing_excerpt("a\nb\nc", lines=2), "b\nc")
+        self.assertEqual(pmb.failing_excerpt(None), "")
+
+    def test_the_quote_reads_the_red_job_of_the_origin_run(self) -> None:
+        jobs = [{"id": 1, "name": "web / Web tests (2/4)", "conclusion": "success"},
+                {"id": 2, "name": "rust / clippy", "conclusion": "failure"}]
+        logs = []
+
+        def log_of(repo, job_id):
+            logs.append(job_id)
+            return "warning: x\n##[error]error[E0308]: mismatched types"
+
+        with mock.patch.object(pmb, "run_jobs", lambda repo, run_id, api=None: jobs):
+            quoted = pmb.quote_failing_check("o/r", "77", "rust / clippy", log_of=log_of)
+            self.assertEqual(logs, [2])
+            self.assertIn("```\nwarning: x\n##[error]error[E0308]: mismatched types\n```", quoted[0])
+            self.assertEqual(pmb.quote_failing_check("o/r", "77", "no such job", log_of=log_of), [])
+        with mock.patch.object(pmb, "run_jobs", mock.Mock(side_effect=RuntimeError("HTTP 502"))):
+            self.assertEqual(pmb.quote_failing_check("o/r", "77", "rust / clippy", log_of=log_of), [])
+        self.assertEqual(pmb.quote_failing_check("o/r", "", "rust / clippy", log_of=log_of), [])
+
+    def pr(self, number, minutes, *, labels=(), held=False, title='Revert "x (#5)" (post-merge batch: j red on b)',
+           login="cmux-bot[bot]") -> dict:
+        body = ("HOLD: someone's merge.\n\n" if held else "") + "Reverts #5 (`abc`): the post-merge batch ..."
+        created = (NOW - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"number": number, "title": title, "user": {"login": login}, "body": body, "created_at": created,
+                "labels": [{"name": n} for n in labels]}
+
+    def test_followups(self) -> None:
+        rows = pmb.revert_followups([
+            self.pr(1, 5),                                   # new, unlabelled: label and ping
+            self.pr(2, 400, labels=[pmb.LAND_LABEL]),        # labelled and old: nothing
+            self.pr(3, 400),                                 # lost its label: label again
+            self.pr(4, 10, held=True),                       # a teammate's hold, young: ping only
+            self.pr(5, 31, held=True),                       # the hold is past 30 min: label
+            self.pr(6, 5, title="Revert something else"),    # not a batch revert
+            self.pr(7, 5, login="someone"),                  # not a bot's
+        ], NOW)
+        self.assertEqual([(r["pr"], r["acts"]) for r in rows],
+                         [(1, ["label", "ping"]), (3, ["label"]), (4, ["ping"]), (5, ["label"])])
+        self.assertEqual(rows[0]["culprit"], 5)
+
+    def test_the_pass_labels_only_when_on_and_never_stops_the_tick(self) -> None:
+        prs = [self.pr(3, 400)]
+        for mode, labelled in (("shadow", 0), ("on", 1), ("off", 0)):
+            calls = []
+
+            def api(path, method="GET", fields=None, **_):
+                calls.append((method, path))
+                return prs if "/pulls?" in path else {}
+
+            args = Namespace(repo="o/r", branch="feat-cmux-next", revert_land=mode, dry_run=False)
+            out = io.StringIO()
+            with mock.patch.object(pmb, "gh_api", api), mock.patch("sys.stdout", out):
+                pmb.revert_land_pass(args, NOW, api=api)
+            self.assertEqual(sum(1 for m, p in calls if m == "POST" and p.endswith("/issues/3/labels")), labelled, mode)
+            self.assertEqual(f"revert-land {mode}" in out.getvalue(), mode != "off")
+
+        def broken(path, **_):
+            raise AssertionError("a test api that refuses this path")
+
+        with mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(pmb.revert_land_pass(Namespace(repo="o/r", branch="b", revert_land="shadow", dry_run=False), NOW, api=broken), [])
+
+
 class WebTickTest(unittest.TestCase):
     """The batch's `web` suite replaced cmux-next-web.yml's coalescing tick: a tick dispatches no web run."""
 
