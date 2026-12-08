@@ -124,6 +124,7 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     /// The members' loading, the one state a group header shows by default (Lawrence 2026-10-20:
     /// "All we care about is the loading"): working or busy when any member is, else idle.
     public var loadingActivity: StatusIndicatorState {
+        SidebarPerfCounters.add(.groupStatusReads, workspaces.count)
         // A spinner: a command or page loading (busy) or an agent working; not paused, waiting or done.
         let loading = workspaces.filter { member in
             switch member.activity {
@@ -150,7 +151,10 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
         var waiting = false
         var success = false
         var loading = false
+        var read = 0
+        defer { SidebarPerfCounters.add(.groupStatusReads, read) }
         for workspace in workspaces {
+            read += 1
             switch workspace.activity {
             case .error:
                 return .error
@@ -182,7 +186,10 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
         guard collapsed else { return false }
         var success = false
         var loading = false
+        var read = 0
+        defer { SidebarPerfCounters.add(.groupStatusReads, read) }
         for workspace in workspaces {
+            read += 1
             switch workspace.activity {
             case .error, .waiting:
                 return false
