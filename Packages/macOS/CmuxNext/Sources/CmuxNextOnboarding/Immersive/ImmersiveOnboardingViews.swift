@@ -362,7 +362,7 @@ public final class ImmersiveLaunchCurtain {
 
     public func show() {
         guard window == nil else { return }
-        let screen = NSScreen.screens.first ?? NSScreen.main
+        let screen = OnboardingScreen.preferred()
         let frame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         let metrics = SplashStageGeometry.stageMetrics(screenFrame: frame, notchTop: notchTop)

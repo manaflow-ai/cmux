@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import type { MachineFolderProjectRequest, ProjectionFetch } from "@cloud-ts/protocol/ext/folder";
@@ -282,6 +282,232 @@ test("foldersFeature binds inline FolderStart.projection without waiting for POS
   expect(relayed.status).toBe(200);
   expect(await relayed.json()).toEqual({ dirs: { "": [] } });
   sql.db.close();
+});
+
+test("foldersFeature pins the active projection server across periodic serve heartbeats and secondary tabs, ignores secondary changed wakes, and fails over on timeout or close", async () => {
+  const sql = new BunSql(join(dir, "folders-pin.sqlite"));
+  const feature = foldersFeature({ fetchMs: 120 });
+  const sentA: { body: { req: string; op: string } }[] = [];
+  const sentB: { body: { req: string; op: string } }[] = [];
+  const machineExt: unknown[] = [];
+  const clientA = { principal: { userId: "u_1" }, send: (msg: unknown) => sentA.push(msg as (typeof sentA)[number]) } as unknown as LiveClient;
+  const clientB = { principal: { userId: "u_1" }, send: (msg: unknown) => sentB.push(msg as (typeof sentB)[number]) } as unknown as LiveClient;
+  const ctx = {
+    sql,
+    control: {
+      append: () => {},
+      machineToken: (id: string) => (id === "m_1" ? "tok_m1" : undefined),
+    },
+    requestMachine: async () => ({ cwd: "/home/cmux/hq", ms: 5, transport: "nfs4" }),
+    sendToMachine: (_mid: string, msg: unknown) => machineExt.push(msg),
+  } as unknown as FeatureCtx;
+  feature.init!(ctx);
+
+  const id = "fd_pinserver01";
+  const projection = { v: 1 as const, name: "hq", root: { n: "", t: "d" as const, m: 0o755, s: 0, mt: 1 } };
+  feature.onClientExt!(clientA, { op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [id] } }, ctx);
+  await feature.beforeSessionStart!(
+    {
+      thread: { id: "t_1", sessionId: "s_1", createdBy: "u_1" } as never,
+      machine: { id: "m_1" } as never,
+      req: { prompt: "hi", agent: "claude", folder: { id, name: "hq", projected: true, projection } as never },
+    },
+    ctx,
+  );
+
+  // Secondary tab registers `serve` and both tabs send periodic 5s `serve` heartbeats: active server stays pinned to clientA.
+  feature.onClientExt!(clientB, { op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [id] } }, ctx);
+  feature.onClientExt!(clientA, { op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [id] } }, ctx);
+  feature.onClientExt!(clientB, { op: "ext", ns: FOLDER_NS, type: "serve", body: { ids: [id] } }, ctx);
+
+  // Secondary tab's startup `changed` wake is ignored while clientA is pinned; clientA's own `changed` IS forwarded.
+  feature.onClientExt!(clientB, { op: "ext", ns: FOLDER_NS, type: "changed", body: { ids: [id] } }, ctx);
+  expect(machineExt).toHaveLength(0);
+  feature.onClientExt!(clientA, { op: "ext", ns: FOLDER_NS, type: "changed", body: { ids: [id] } }, ctx);
+  expect(machineExt).toHaveLength(1);
+
+  const routes = feature.routes!(ctx);
+  const fetchRoute = (routes["POST /v1/folders/machine/:id/fetch"] as { handler: (req: Request & { params: Record<string, string> }, rc: unknown) => Promise<Response> }).handler;
+  const answerRoute = routes["POST /v1/folders/:id/answers/:req"] as (req: Request & { params: Record<string, string> }, rc: unknown) => Promise<Response>;
+  const askMachine = (body: unknown) => {
+    const req = Object.assign(new Request(`http://localhost/v1/folders/machine/${id}/fetch?machine=m_1&token=tok_m1`, { method: "POST", body: JSON.stringify(body) }), { params: { id } });
+    return fetchRoute(req, { url: new URL(`http://localhost/v1/folders/machine/${id}/fetch?machine=m_1&token=tok_m1`) });
+  };
+  const answer = (reqId: string, body: unknown) => {
+    const req = Object.assign(new Request(`http://localhost/v1/folders/${id}/answers/${reqId}`, { method: "POST", body: JSON.stringify(body) }), { params: { id, req: reqId } });
+    return answerRoute(req, { principal: { userId: "u_1" }, url: new URL(`http://localhost/v1/folders/${id}/answers/${reqId}`) });
+  };
+
+  // Fetch 1 & 2 both go to pinned clientA, never ping-ponging to clientB.
+  for (let i = 0; i < 2; i++) {
+    const p = askMachine({ op: "changes", since: "eA:1" });
+    await Bun.sleep(5);
+    expect(sentA).toHaveLength(i + 1);
+    expect(sentB).toHaveLength(0);
+    await answer(sentA[i]!.body.req, { at: `eA:${i + 2}`, dirs: [] });
+    expect((await p).status).toBe(200);
+  }
+
+  // If pinned clientA stalls and times out (504), it is demoted so the next request fails over to clientB.
+  const timedOut = await askMachine({ op: "changes", since: "eA:3" });
+  expect(timedOut.status).toBe(504);
+  expect(sentA).toHaveLength(3);
+  expect(sentB).toHaveLength(0);
+
+  const failOver = askMachine({ op: "changes", since: "eA:3" });
+  await Bun.sleep(5);
+  expect(sentB).toHaveLength(1);
+  await answer(sentB[0]!.body.req, { at: "eB:1", all: true });
+  expect((await failOver).status).toBe(200);
+
+  // When clientB disconnects, traffic cleanly fails back to clientA.
+  feature.onClientClose!(clientB, ctx);
+  const backToA = askMachine({ op: "changes", since: "eB:1" });
+  await Bun.sleep(5);
+  expect(sentA).toHaveLength(4);
+  await answer(sentA[3]!.body.req, { at: "eA:4", all: true });
+  expect((await backToA).status).toBe(200);
+  sql.db.close();
+});
+
+test("ProjectedTree batches relists after { all: true } instead of serial listOnly, preserves inodes, and keeps only:true for single-dir edits", async () => {
+  const root = join(dir, "batched-relist");
+  for (let i = 0; i < 30; i++) {
+    mkdirSync(join(root, `g${i}`, "sub"), { recursive: true });
+    for (let k = 0; k < 10; k++) writeFileSync(join(root, `g${i}`, "sub", `f${k}.txt`), `v1-${i}-${k}\n`);
+  }
+  const src1 = new ProjectionSource(root);
+  const src2 = new ProjectionSource(root); // simulates a second bridge / restarted server with a fresh epoch
+  try {
+  let activeSrc = src1;
+  const asked: ProjectionFetch[] = [];
+  let onListFetch: (() => Promise<void> | void) | null = null;
+  const fetcher: Fetcher = async (ask) => {
+    asked.push(ask);
+    try {
+      const a = ask.op === "list" && !ask.only ? { json: await activeSrc.list(ask.path, 200, ask.forgot, ask.walk) } : await activeSrc.answer(ask);
+      return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+    } catch (e) {
+      return Response.json({ code: e instanceof ProjectionError ? e.code : "EIO" }, { status: 404 });
+    }
+  };
+
+  const tree = new ProjectedTree(src1.projection(), fetcher, join(dir, "cache", "batched-relist"));
+  // Walk the entire 61-directory tree initially so every directory is held in memory.
+  const walkAll = async () => {
+    let dirs = 0;
+    let files = 0;
+    const visit = async (d: P9Node) => {
+      tree.opened(d);
+      const kids = await tree.children(d);
+      dirs++;
+      for (const k of kids.values()) {
+        if (k.t === "d") await visit(k);
+        else files++;
+      }
+    };
+    await visit(tree.root);
+    return { dirs, files };
+  };
+  const firstWalk = await walkAll();
+  expect(firstWalk).toEqual({ dirs: 61, files: 300 });
+  const g0Sub = (await tree.children((await tree.children(tree.root)).get("g0")!)).get("sub")!;
+  const f0 = (await tree.children(g0Sub)).get("f0.txt")!;
+  const f1 = (await tree.children(g0Sub)).get("f1.txt")!;
+  expect(new TextDecoder().decode(await tree.read(f0, 0, 100))).toBe("v1-0-0\n");
+
+  // Modify f0, delete f1, and add f_new on disk, then switch to src2 so `changes` returns `{ all: true }`.
+  writeFileSync(join(root, "g0", "sub", "f0.txt"), "v2-updated-content\n");
+  rmSync(join(root, "g0", "sub", "f1.txt"));
+  writeFileSync(join(root, "g0", "sub", "f_new.txt"), "brand-new\n");
+  activeSrc = src2;
+  await tree.askNow();
+
+  const beforeRelistWalk = asked.length;
+  const secondWalk = await walkAll();
+  expect(secondWalk).toEqual({ dirs: 61, files: 300 });
+
+  const relistAsks = asked.slice(beforeRelistWalk).filter((a) => a.op === "list");
+  // Zero serial `only: true` RPCs during bulk post-`{ all: true }` refresh, and far fewer RPCs than the 61 directories.
+  expect(relistAsks.filter((a) => a.op === "list" && a.only === true)).toHaveLength(0);
+  expect(relistAsks.length).toBeLessThan(12);
+
+  // Existing inode survived, updated file dropped old cached bytes, new file appeared, deleted file is gone.
+  const refreshedKids = await tree.children(g0Sub);
+  expect(refreshedKids.get("f0.txt")).toBe(f0);
+  expect(new TextDecoder().decode(await tree.read(f0, 0, 100))).toBe("v2-updated-content\n");
+  expect(refreshedKids.has("f_new.txt")).toBe(true);
+  expect(refreshedKids.has("f1.txt")).toBe(false);
+  expect(f1.gone).toBe(true);
+
+  // Concurrent invalidation safety: if a child directory is marked stale AGAIN while a batched relist is in flight,
+  // it stays stale and picks up the newer edit on its next read.
+  let pollMode: "all" | "single" | "none" = "none";
+  let singleDir = "";
+  const tree2 = new ProjectedTree(
+    src2.projection(),
+    async (ask) => {
+      if (ask.op === "changes") {
+        if (pollMode === "all") {
+          pollMode = "none";
+          return Response.json({ at: "e:2", all: true });
+        }
+        if (pollMode === "single") {
+          pollMode = "none";
+          return Response.json({ at: "e:3", dirs: [singleDir] });
+        }
+        return Response.json({ at: "e:4", dirs: [] });
+      }
+      const a = ask.op === "list" && !ask.only ? { json: await src2.list(ask.path, 500, ask.forgot, ask.walk) } : await src2.answer(ask);
+      if (ask.op === "list" && onListFetch) {
+        const hook = onListFetch;
+        onListFetch = null;
+        await hook();
+      }
+      return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+    },
+    join(dir, "cache", "batched-relist-race"),
+  );
+  const top2 = await tree2.children(tree2.root);
+  const g1 = top2.get("g1")!;
+  const g1Sub = (await tree2.children(g1)).get("sub")!;
+  await tree2.children(g1Sub);
+
+  // Trigger `{ all: true }`; while `relist(root)` is in flight, write a newer file in `g1/sub` and deliver a targeted mark.
+  pollMode = "all";
+  await tree2.askNow();
+  onListFetch = async () => {
+    writeFileSync(join(root, "g1", "sub", "race.txt"), "during-relist\n");
+    pollMode = "single";
+    singleDir = "g1/sub";
+    await tree2.askNow();
+  };
+  await tree2.children(tree2.root);
+  // `g1/sub` was marked at a newer generation than the in-flight batched relist, so reading it now fetches `race.txt`.
+  expect((await tree2.children(g1Sub)).has("race.txt")).toBe(true);
+
+  // After bulk staleness clears, a single-directory change still uses targeted `{ only: true }`.
+  const targetedAsks: ProjectionFetch[] = [];
+  const tree3 = new ProjectedTree(
+    src2.projection(),
+    async (ask) => {
+      targetedAsks.push(ask);
+      if (ask.op === "changes") return Response.json({ at: "e:10", dirs: ["g2/sub"] });
+      const a = await src2.answer(ask);
+      return "json" in a ? Response.json(a.json) : new Response(a.bytes as unknown as BodyInit);
+    },
+    join(dir, "cache", "single-only"),
+  );
+  const g2Sub = (await tree3.children((await tree3.children(tree3.root)).get("g2")!)).get("sub")!;
+  await tree3.children(g2Sub);
+  await tree3.askNow();
+  const beforeSingle = targetedAsks.length;
+  await tree3.children(g2Sub);
+  expect(targetedAsks.slice(beforeSingle)).toEqual([{ op: "list", path: "g2/sub", only: true }]);
+  } finally {
+    src1.stopWatching();
+    src2.stopWatching();
+  }
 });
 
 test("ProjectedTree.fresh() never blocks steady active calls even while a slow changes poll is in flight", async () => {

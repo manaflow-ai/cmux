@@ -19,8 +19,14 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private weak var controller: ImmersiveOnboardingController?
     private(set) var state = OnboardingHandoffState()
     private var task: Task<Void, Never>?
-    private var keyObserver: (any NSObjectProtocol)?
+    private var watchingStageKey = false
     private var stage: ImmersiveStage?
+    /// The levels from before the stack stepped aside, put back on return without a layout.
+    private var snapshot: StageLevelSnapshot?
+    /// The display the stage left to follow a hand-off that opened on another one; it goes back on return.
+    private var home: NSScreen?
+    /// The stage must be laid out on return (it went back to its display, or the cmux window came forward).
+    private var needsLayout = false
     /// How long another app, panel or alert may take to come in front before the stage comes back.
     static let leaveBoundMs = 4000
 
@@ -57,10 +63,10 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     // MARK: Controller events
 
     /// cmux stopped being the active app. Mid hand-off the stack is already aside; reordering it now
-    /// would raise it over System Settings and the alert again. With no hand-off, Permissions and
-    /// Import still drop to `.normal` (Keychain sheets, a click on another display).
+    /// would raise it over System Settings and the alert again. With no hand-off, Permissions, Import,
+    /// Pricing Wall and Cloud still drop to `.normal` (Keychain sheets, browser checkout, a click on another display).
     func appResigned() {
-        guard state.isIdle, let stage = controller?.state.stage, stage == .permissions || stage == .importData else { return }
+        guard state.isIdle, let stage = controller?.state.stage, [.permissions, .importData, .pricingWall, .cloud].contains(stage) else { return }
         controller?.syncPresentationOptions(for: stage)
         yieldLevels(appWindowToo: true)
     }
@@ -68,11 +74,18 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     /// Called by every layout: a stage change ends the hand-off (the person moved on).
     func stageChanged(to stage: ImmersiveStage) {
         defer { self.stage = stage }
-        guard let previous = self.stage, previous != stage, state.end() == .restore else { return }
+        guard let previous = self.stage, previous != stage else { return }
+        snapshot = nil
+        goHome()
+        needsLayout = false // this is the layout
+        guard state.end() == .restore else { return }
         tearDown()
     }
 
     func stop() {
+        snapshot = nil
+        home = nil
+        needsLayout = false
         _ = state.end()
         tearDown()
         stage = nil
@@ -96,6 +109,10 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     /// Every stage window to `.normal` in place: whatever activates next opens over the stage.
     private func yieldLevels(appWindowToo: Bool) {
         guard let controller else { return }
+        if snapshot == nil {
+            snapshot = StageLevelSnapshot(stageWindows + [controller.featuredAppWindow].compactMap(\.self), stage: controller.state.stage,
+                                          screenFrame: controller.lockedStageScreenFrame)
+        }
         controller.syncPresentationOptions(for: controller.state.stage)
         for window in stageWindows where window.level != .normal { window.level = .normal }
         if appWindowToo, let app = controller.featuredAppWindow, controller.state.stage != .splash {
@@ -119,17 +136,49 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
 
     private func apply(_ effect: OnboardingHandoffState.Effect) {
         guard effect == .restore else { return }
+        let reason = state.reason
         tearDown()
-        // Inactive: the next activation lays the stage out (`handleAppDidBecomeActive`, idle again).
-        guard let controller, controller.isPresented, NSApp.isActive else { return }
+        if reason?.showsAppWindow == true { snapshot = nil; needsLayout = true } // the cmux window came forward: the layout hides it
+        goHome()
+        // Inactive: the next activation puts the stage back (`refocused`).
+        guard let controller, controller.isPresented, NSApp.isActive, !refocused() else { return }
         controller.applyWindowLayout(stage: controller.state.stage, beat: controller.state.tourBeat)
+    }
+
+    /// cmux is active again (or a hand-off ended while it is): true when the stage is back as it was, its
+    /// levels restored in place, so the caller lays nothing out (a refocus never moves a window). False when
+    /// the stage or its display changed since it stepped aside, or the cmux window came forward: lay it out.
+    func refocused() -> Bool {
+        guard state.isIdle, let controller else { return true }
+        if needsLayout {
+            needsLayout = false
+            snapshot = nil
+            return false
+        }
+        guard let saved = snapshot else {
+            controller.syncPresentationOptions(for: controller.state.stage)
+            return true
+        }
+        snapshot = nil
+        guard saved.isCurrent(stage: controller.state.stage, screenFrame: controller.resolveLockedStageScreen()?.frame) else { return false }
+        controller.syncPresentationOptions(for: controller.state.stage)
+        saved.restore()
+        return true
+    }
+
+    /// Screen parameters changed: true only when the stage's display itself changed (moved, resized, gone),
+    /// not for the Dock or menu bar showing on another display.
+    func stageScreenChanged() -> Bool {
+        guard let controller else { return false }
+        let before = controller.lockedStageScreenFrame
+        return before == nil || controller.resolveLockedStageScreen()?.frame != before
     }
 
     private func tearDown() {
         task?.cancel()
         task = nil
-        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
-        keyObserver = nil
+        watchingStageKey = false
+        for window in stageWindows { (window as? ImmersiveStageWindow)?.onBecomeKey = nil }
         publish()
     }
 
@@ -139,11 +188,11 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
 
     /// A stage window taking key is the person back on onboarding.
     private func observeStageKey() {
-        guard keyObserver == nil else { return }
-        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
-            let window = note.object as? NSWindow
-            MainActor.assumeIsolated {
-                guard let self, let window, self.stageWindows.contains(where: { $0 === window }) else { return }
+        guard !watchingStageKey else { return }
+        watchingStageKey = true
+        for window in stageWindows {
+            (window as? ImmersiveStageWindow)?.onBecomeKey = { [weak self] in
+                guard let self, self.watchingStageKey else { return }
                 self.apply(self.state.stageTookKey())
             }
         }
@@ -167,17 +216,36 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         let elapsedMs = Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
         await OnboardingClock.pause(milliseconds: Self.leaveBoundMs - elapsedMs, reason: "handoff-bound")
         guard !Task.isCancelled else { return }
-        apply(state.nothingTookOver(appActive: NSApp.isActive, stageKey: controller.overlayWindow?.isKeyWindow == true))
+        // Nothing took over: cmux is still active and no panel or window of the hand-off has key (no key window, a
+        // stage window, or the cmux window when the hand-off did not bring it forward).
+        let key = NSApp.keyWindow
+        let stageKey = key == nil || key is ImmersiveStageWindow || (key === controller.featuredAppWindow && !reason.showsAppWindow)
+        apply(state.nothingTookOver(appActive: NSApp.isActive, stageKey: stageKey))
     }
 
-    /// The hand-off's window is on another display and cmux cannot move it: onboarding moves there.
-    /// Not for an agent's Sign In, whose terminal tab stays with the cmux window on onboarding's display.
+    /// The hand-off's window is on another display and cmux cannot move it (macOS placed it: a TCC alert,
+    /// System Settings before cmux has Accessibility, the default browser): onboarding never fights macOS,
+    /// it moves there and goes back to its own display when the person returns (`goHome`). Not for an
+    /// agent's Sign In, whose terminal tab stays with the cmux window on onboarding's display.
     private func followDisplay(_ target: NSScreen, reason: OnboardingHandoffReason) {
         guard let controller, !reason.showsAppWindow else { return state.placed(.otherDisplay) }
+        if home == nil { home = controller.resolveLockedStageScreen() }
         controller.lockedStageScreen = target
         controller.lockedStageScreenFrame = target.frame
+        snapshot = nil
         controller.applyWindowLayout(stage: controller.state.stage, beat: controller.state.tourBeat)
         state.placed(.followed)
+    }
+
+    /// The hand-off ended: a stage that followed it to another display goes back to its own.
+    private func goHome() {
+        guard let home, let controller else { return }
+        self.home = nil
+        guard NSScreen.screens.contains(where: { $0 === home }) else { return }
+        controller.lockedStageScreen = home
+        controller.lockedStageScreenFrame = home.frame
+        snapshot = nil
+        needsLayout = true
     }
 
     // MARK: Debug
