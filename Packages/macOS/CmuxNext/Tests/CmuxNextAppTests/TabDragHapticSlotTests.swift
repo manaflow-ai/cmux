@@ -1,21 +1,47 @@
 import AppKit
 @testable import CmuxNextBridge
 @testable import CmuxNextDesign
+@testable import CmuxNextSidebar
 import Foundation
 import Testing
 
-/// A tab dragged between surfaces ticks the trackpad once per new drop slot (`TabDragHapticSlot`): another
-/// strip's slot, a sidebar gap, a pane zone. The tear-off follows the pointer with no slot and never ticks.
+/// A tab or workspace dragged between surfaces ticks the trackpad only for a horizontal tab strip's slot
+/// or a vertical left-sidebar slot (`TabDragHapticSlot`). Pane splits, columns, docks, pane merges,
+/// window drops and tear-offs never tick.
 @MainActor
 struct TabDragHapticSlotTests {
-    @Test func slotsFollowTheOutcomeAndPointerOnlyOutcomesHaveNone() {
+    @Test func slotsFollowTabStripAndSidebarOutcomesAndPaneOrPointerOutcomesHaveNone() {
         let strip = UUID()
         #expect(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)) != TabDragHapticSlot(.strip(stripID: strip, index: 2, groupID: nil)))
         #expect(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)) == TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)))
+        // Dragging over panes never ticks.
+        #expect(TabDragHapticSlot(.newSplit(paneID: "p1", edge: .right)) == nil)
+        #expect(TabDragHapticSlot(.newColumn(screenID: "s1", afterColumnID: "c1")) == nil)
+        #expect(TabDragHapticSlot(.newDock(screenID: "s1", edge: "bottom")) == nil)
         #expect(TabDragHapticSlot(.tearOff(screenPoint: CGPoint(x: 1, y: 2))) == nil)
         #expect(TabDragHapticSlot(TabDragOutcome.moveWindow(screenPoint: .zero)) == nil)
         #expect(TabDragHapticSlot(.moveWorkspaceToNewWindow(screenPoint: .zero)) == nil)
         #expect(TabDragHapticSlot(TabDragOutcome.cancel) == nil)
+    }
+
+    @Test func workspaceDragOnlyTicksForSidebarSlotsNeverPanes() {
+        let pos0 = DropPosition(section: .pinned, index: 0)
+        let pos1 = DropPosition(section: .pinned, index: 1)
+        let slot0 = TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .position(pos0)))
+        let slot1 = TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .position(pos1)))
+        let groupSlot = TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .intoGroup(GroupID("g1"))))
+        #expect(slot0 != nil)
+        #expect(slot1 != nil)
+        #expect(slot0 != slot1)
+        #expect(groupSlot != nil)
+        // Pane merges, beside-pane placement, window body and tear-off stay quiet.
+        #expect(TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .merge(.newSplit(paneID: "p1", edge: .left)))) == nil)
+        #expect(TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .merge(.strip(stripID: UUID(), index: 0, groupID: nil)))) == nil)
+        #expect(TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .beside(.right))) == nil)
+        #expect(TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .window)) == nil)
+        #expect(TabDragHapticSlot(WorkspaceDragOutcome.newWindow(screenPoint: .zero)) == nil)
+        #expect(TabDragHapticSlot(WorkspaceDragOutcome.moveWindow(screenPoint: .zero)) == nil)
+        #expect(TabDragHapticSlot(WorkspaceDragOutcome.cancel) == nil)
     }
 
     @Test func aMoveWithinOneSurfaceAligns_anotherSurfaceChangesLevel() throws {
