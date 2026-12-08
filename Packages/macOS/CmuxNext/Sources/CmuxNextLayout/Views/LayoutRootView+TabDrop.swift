@@ -102,11 +102,13 @@ extension LayoutRootView {
 
     /// Hides the drop highlight `updateTabDrag` showed, for a zone the App
     /// refuses: it draws nothing. The drag goes on, and the zone held near
-    /// its line stays for the next hit test.
+    /// its line stays for the next hit test. It fades, not snaps: a target
+    /// shown again during the fade (a pane drag that crosses its own pane)
+    /// moves the ring from where it is, and does not grow in again.
     public func hideTabDragHighlight() {
         tabDragRefusedTarget = tabDragShownTarget
         tabDragHighlightOnScreen = nil
-        if highlight.hide(animated: false) { driver.start() }
+        if highlight.hide(animated: canAnimate) { driver.start() }
     }
 
     /// Labels the current drop preview with why a drop there is refused

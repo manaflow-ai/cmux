@@ -163,7 +163,8 @@ final class PaletteScopeChipView: NSView {
 /// keyword. A click enters the scope like Tab.
 final class PaletteKeywordHintView: NSView {
     var onClick: (() -> Void)?
-    private let label = PaletteText.label(Typography.caption, tone: .secondary)
+    /// Yab's right end hint: the words at 13.5 in the muted ink, 8 before the ⇥ plate.
+    private let label = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     private let keys = PaletteKeycapsView()
 
     override init(frame: NSRect) {
@@ -187,7 +188,10 @@ final class PaletteKeywordHintView: NSView {
         needsLayout = true
     }
 
-    var fittingWidth: CGFloat { PaletteText.fittingWidth(label) + Metrics.space2 + keys.intrinsicContentSize.width }
+    /// The words' text, 8, the plate; the label's frame starts its cell's inset before the text.
+    var fittingWidth: CGFloat {
+        PaletteText.fittingWidth(label) - PaletteText.textInset(label) * 2 + PaletteLayout.hintWordsToKeys + keys.intrinsicContentSize.width
+    }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
 
@@ -198,10 +202,12 @@ final class PaletteKeywordHintView: NSView {
 
     override func layout() {
         super.layout()
+        label.refreshFont()
+        let inset = PaletteText.textInset(label)
         let labelSize = NSSize(width: PaletteText.fittingWidth(label), height: PaletteText.height(label))
         let keySize = keys.intrinsicContentSize
-        label.frame = pixelAligned(NSRect(x: 0, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
-        keys.frame = pixelAligned(NSRect(x: labelSize.width + Metrics.space2, y: (bounds.height - keySize.height) / 2,
+        label.frame = pixelAligned(NSRect(x: -inset, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
+        keys.frame = pixelAligned(NSRect(x: labelSize.width - inset * 2 + PaletteLayout.hintWordsToKeys, y: (bounds.height - keySize.height) / 2,
                                          width: keySize.width, height: keySize.height))
     }
 }

@@ -15,10 +15,10 @@ final class OmnibarPillView: NSView {
     /// fade here kept the focusing click's editing fill from showing for
     /// several frames after the press (omnibar mouse-down latency).
     var state: State = .idle { didSet { if oldValue != state { refresh(animated: false) } } }
-    /// Frameless omnibar across the shipped window styles: bare on New Tab, active-tab fill on browser pages, unified 1 pt card on focus.
+    /// Frameless omnibar inside the rounded shell whenever the bar sits in its own row below the tabs.
     private var isFramelessShell: Bool {
         look.material == .off && look.backgroundOpacity == 0
-            && OmnibarPlacement.current == .separate && CornerFlush.current.isOn
+            && !BrowserTabRowField.isInTabRow(self) && CornerFlush.isShellActive
     }
     /// At rest a browser chrome's bar takes this share of the selected tab's fill, and the tab's corners: the whole
     /// fill in its own row under the tabs (Lucas 2026-12-04: the tab drew #212327 and the bar #25272B, "make sure that
@@ -280,7 +280,7 @@ final class OmnibarPillView: NSView {
                             fill = Palette.pressedFill
                         } else {
                             let highlighted = (tabFillShare ?? 1) >= 1
-                            let shellDark = CornerFlush.isShellActive && TabLayoutStyle.current == .shell && OmnibarStyle.isDarkTheme
+                            let shellDark = TabLayoutStyle.current == .shell && OmnibarStyle.isDarkTheme
                             fill = shellDark ? Palette.shellActiveTabFill(highlighted: highlighted) : (tabFill ?? Palette.selectionFill)
                         }
                     case .editing:
