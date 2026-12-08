@@ -222,9 +222,15 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     if (!(await probeEngineOrSkip(`composer-shift-enter-load ${name}`, name, engine))) return undefined;
     const browser: Browser = await engine.launch({ headless: true });
     try {
-      const page = await browser.newPage({
+      // SHIFT_ENTER_VIDEO=<label>: each case recorded to $FAST_CHECKS_OUT (the recorder takes CPU, so the numbers
+      // come from a run without it).
+      const video = process.env.SHIFT_ENTER_VIDEO;
+      const videoDir = process.env.FAST_CHECKS_OUT || "/tmp";
+      const context = await browser.newContext({
         viewport: { width: 1100, height: 820 },
+        ...(video ? { recordVideo: { dir: videoDir, size: { width: 1100, height: 820 } } } : {}),
       });
+      const page = await context.newPage();
       await page.emulateMedia({ reducedMotion: "no-preference" });
       const { port } = vite!.httpServer!.address() as { port: number };
       await page.goto(`http://127.0.0.1:${port}/?mock`);
@@ -330,6 +336,13 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         perf,
       )) as Record<string, number>;
       await page.close();
+      await context.close();
+      if (video) {
+        const recorded = await page.video()?.path();
+        const named = path.join(videoDir, `shift-enter-${video}-${name}-${prefill ? "past-cap" : "one-line"}.webm`);
+        if (recorded) await Bun.write(named, Bun.file(recorded));
+        console.log(`SHIFT-ENTER-VIDEO ${named}`);
+      }
       return { frames, pressedAt, renders, marks };
     } finally {
       await browser.close();
