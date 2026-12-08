@@ -161,9 +161,7 @@ extension BrowserHibernation {
             let mayDiscard = !leased.contains(key) && setting.isEnabled && (HibernationPlanner.discardsOnItsOwn(setting, agentOpened: cache.agentMarks.opened.contains(key)) || workspaceDue.contains(key))
             if hoverRestores.graceEnded(key, mayDiscard: mayDiscard), prepare(key, cause: "hover-grace") { return nil }
             var facts = candidate(key, entry: entry, hiddenFor: (now - at).seconds, now: now)
-            if let kept = history.probeKeptAt[key] {
-                if (now - kept).seconds < Self.keptBackoff { facts.recentlyKept = true } else { history.probeKeptAt[key] = nil }
-            }
+            facts.recentlyKept = history.recentlyKept(key, now: now, backoff: Self.keptBackoff)
             return facts
         }
         guard !freezeOnly else { return replanFreeze(candidates) }

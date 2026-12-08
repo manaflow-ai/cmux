@@ -28,4 +28,12 @@ package struct BrowserHibernationHistory {
         return nil
     }
 
+    /// A kept page ranks behind others only until its backoff expires.
+    package mutating func recentlyKept(_ key: String, now: ContinuousClock.Instant, backoff: Double) -> Bool {
+        guard let kept = probeKeptAt[key] else { return false }
+        if (now - kept).seconds < backoff { return true }
+        probeKeptAt[key] = nil
+        return false
+    }
+
 }
