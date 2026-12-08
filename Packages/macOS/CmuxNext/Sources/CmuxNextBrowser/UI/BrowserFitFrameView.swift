@@ -47,7 +47,7 @@ public final class BrowserFitFrameView: NSView {
             field.font = .systemFont(ofSize: TypeScale.caption)
             field.lineBreakMode = .byTruncatingTail
         }
-        label.themedToolTip = Strings.explain
+        label.setAccessibilityHelp(Strings.explain) // a label: no tooltip (a1315's cut 2: a control that shows its own text has no tooltip)
         for button in [choose, off] {
             button.isBordered = false
             button.target = self
@@ -176,7 +176,9 @@ public final class BrowserFitFrameView: NSView {
         menu.addItem(.separator())
         add(Strings.turnOff, .fit(nil), to: menu)
         // Upward: the bar is at the bottom of the pane.
-        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: choose.bounds.minY - 4), in: choose)
+        let gap = PopupPlacement.defaultGap
+        let y = choose.isFlipped ? choose.bounds.minY - gap - menu.size.height : choose.bounds.maxY + gap + menu.size.height
+        menu.popUp(positioning: nil, at: CGPoint(x: 0, y: y), in: choose)
     }
 
     @objc private func turnOff() { run(.fit(nil)) }

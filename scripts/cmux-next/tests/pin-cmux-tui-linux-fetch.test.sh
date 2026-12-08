@@ -105,12 +105,12 @@ out=$(run Linux x86_64 fetch) || status=$?
 $out"
 (( $(date +%s) - started < 30 )) || fail "fetch on Linux waited for a target the tree will never have:
 $out"
-grep -q 'x86_64-unknown-linux-musl' <<<"$out" || fail "the macOS-only refusal does not name the Linux target:
+grep -q 'x86_64-unknown-linux-musl' < <(printf '%s\n' "$out") || fail "the macOS-only refusal does not name the Linux target:
 $out"
 
 # Gate commands keep reading the macOS binary on a Linux runner.
 out=$(run Linux x86_64 probe) || true
-grep -q ': ready (published)' <<<"$out" || fail "probe on a Linux runner no longer reads the macOS tree:
+grep -q ': ready (published)' < <(printf '%s\n' "$out") || fail "probe on a Linux runner no longer reads the macOS tree:
 $out"
 
 # The tree now carries both Linux targets.
@@ -145,7 +145,7 @@ out=$(FLAKE_ONCE="$sha/manifest.json" CMUX_TUI_DOWNLOAD_BACKOFF_SECONDS=0 run Da
 $out"
 [[ -e "$TMP/flaked" ]] || fail "the flake shim never fired; the test proves nothing:
 $out"
-grep -q 'curl exit 35' <<<"$out" || fail "the retry is not reported:
+grep -q 'curl exit 35' < <(printf '%s\n' "$out") || fail "the retry is not reported:
 $out"
 
 echo "pin-cmux-tui-linux-fetch.test.sh: ok"

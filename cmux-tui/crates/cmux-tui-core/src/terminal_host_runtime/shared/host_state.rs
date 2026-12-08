@@ -208,14 +208,15 @@ pub(crate) fn record_root_removed() -> bool {
 }
 
 /// How long a host serves no client before it ends its terminal in every
-/// build, normal installs included: no cmux has shown the terminal for a
-/// week, so no daemon will adopt it again (a renamed tag's or a deleted
-/// build's record directory). A running daemon keeps a stream to every host
-/// it adopted. The holder's `cmux_holder::ABANDONED_GRACE` is the same week;
-/// the holder builds only on Unix, so this host-side copy stands on its own.
-/// Leo, 2026-11-09, on 35 terminal processes, some weeks old: "well those
-/// need to get auto cleaned up...".
-pub(crate) const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// build, normal installs included. A replacement daemon has this bounded
+/// window to adopt the host after its owner dies. A running daemon keeps a
+/// stream to every host it adopted, so active terminals are unaffected.
+/// Keep this aligned with `cmux_holder::ABANDONED_GRACE`.
+///
+/// Leo, 2026-11-21: a dead owner must not leave terminal hosts behind for
+/// days. Ten minutes matches the existing DEV/staging orphan window while
+/// leaving enough time for a restart on a loaded machine.
+pub(crate) const ABANDONED_HOST_GRACE: Duration = Duration::from_secs(10 * 60);
 
 /// Whether a stray `SIGTERM` may end an orphaned host: only in a build with
 /// an orphan grace of its own, or once its record directory is gone. A
@@ -270,7 +271,7 @@ pub(crate) fn kitty_graphics_limits_within(
 }
 
 pub(crate) fn input_request_is_supported(selected_version: u16, request_id: u64) -> bool {
-    request_id == 0 || selected_version >= PROTOCOL_VERSION
+    request_id == 0 || selected_version >= INPUT_ACK_PROTOCOL_VERSION
 }
 
 pub(crate) fn persist_and_claim_host_exit_after_drain(
@@ -355,7 +356,28 @@ pub(crate) struct HostTap {
     pub(crate) queued_output_bytes: Arc<AtomicUsize>,
     pub(crate) shutdown: Arc<HostStream>,
     pub(crate) max_queued_bytes: usize,
+    /// Set for the daemon's own mirror (the owner's smart admin
+    /// connection): the PTY reader waits for room in this tap's output queue
+    /// ([`SmartStreamState::wait_for_owner_room`]) instead of cutting it off
+    /// 8 MiB behind. `None` for every other client, which keeps the cutoff.
+    pub(crate) room: Option<Arc<TapRoom>>,
 }
+
+/// Wakes a PTY reader that waits for room in a backpressured tap: its
+/// writer notifies after every write it releases.
+#[derive(Default)]
+pub(crate) struct TapRoom {
+    pub(crate) lock: Mutex<()>,
+    pub(crate) freed: Condvar,
+}
+
+/// The longest the PTY reader waits for the daemon's mirror to make room in
+/// its 8 MiB output queue. A mirror that drains (about 100-140 MB/s under a
+/// flood, 8 MiB in under 100 ms) never comes near it; one that stops for
+/// longer is cut off and resyncs from a snapshot, as every client was before.
+pub(crate) const OWNER_BACKPRESSURE_MAX_WAIT: Duration = Duration::from_secs(1);
+/// One slice of that wait: a tap that left the map stops the wait within it.
+const OWNER_BACKPRESSURE_SLICE: Duration = Duration::from_millis(5);
 
 impl HostTap {
     pub(crate) fn new(
@@ -369,7 +391,20 @@ impl HostTap {
             queued_output_bytes: Arc::new(AtomicUsize::new(0)),
             shutdown,
             max_queued_bytes,
+            room: None,
         }
+    }
+
+    /// This tap backpressures the PTY reader instead of being cut off.
+    pub(crate) fn with_backpressure(mut self) -> Self {
+        self.room = Some(Arc::new(TapRoom::default()));
+        self
+    }
+
+    /// True when `retained` more output bytes would not fit the output queue.
+    fn output_full(&self, retained: usize) -> bool {
+        self.queued_output_bytes.load(Ordering::Acquire).saturating_add(retained)
+            > MAX_HOST_CLIENT_OUTPUT_QUEUED_BYTES
     }
 
     pub(crate) fn try_reserve(counter: &AtomicUsize, retained: usize, limit: usize) -> bool {
@@ -431,6 +466,12 @@ impl HostTap {
         self.queued_bytes.fetch_sub(retained, Ordering::AcqRel);
         if frame.kind == MessageKind::Output {
             self.queued_output_bytes.fetch_sub(retained, Ordering::AcqRel);
+            if let Some(room) = &self.room {
+                // Under the lock, so a reader between its check and its wait
+                // cannot miss this wake.
+                let _room = room.lock.lock().recover_poison();
+                room.freed.notify_all();
+            }
         }
     }
 
@@ -476,6 +517,58 @@ pub(crate) struct SmartStreamState {
     pub(crate) source_cursor: AtomicU64,
     pub(crate) applied_cursor: AtomicU64,
     pub(crate) retained: Mutex<SmartRetention>,
+    pub(crate) successor_hold: SuccessorHold,
+}
+
+/// The longest a host holds its PTY reader for a successor owner that has
+/// not subscribed yet; past it the host reads on, as before the hold.
+pub(crate) const SUCCESSOR_HOLD_MAX: Duration = Duration::from_secs(5);
+
+/// Set by a daemon's `Detach` for a successor ([`DETACH_FOR_SUCCESSOR`]):
+/// the PTY reader waits before publishing until the next owner mirror
+/// subscribes, so the bytes between the old owner's fence and the new
+/// owner's subscribe stay in the PTY and reach the new owner as output.
+#[derive(Default)]
+pub(crate) struct SuccessorHold {
+    until: Mutex<Option<Instant>>,
+    released: Condvar,
+}
+
+impl SuccessorHold {
+    pub(crate) fn hold(&self) {
+        *self.until.lock().recover_poison() = Some(Instant::now() + SUCCESSOR_HOLD_MAX);
+    }
+
+    pub(crate) fn release(&self) {
+        if self.until.lock().recover_poison().take().is_some() {
+            self.released.notify_all();
+        }
+    }
+
+    pub(crate) fn is_held(&self) -> bool {
+        let mut until = self.until.lock().recover_poison();
+        match *until {
+            Some(deadline) if Instant::now() < deadline => true,
+            Some(_) => {
+                *until = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Block until released or the bound passes.
+    pub(crate) fn wait(&self) {
+        let mut until = self.until.lock().recover_poison();
+        while let Some(deadline) = *until {
+            let now = Instant::now();
+            if now >= deadline {
+                *until = None;
+                break;
+            }
+            until = self.released.wait_timeout(until, deadline - now).recover_poison().0;
+        }
+    }
 }
 
 impl SmartStreamState {
@@ -486,6 +579,7 @@ impl SmartStreamState {
             source_cursor: AtomicU64::new(0),
             applied_cursor: AtomicU64::new(0),
             retained: Mutex::new(SmartRetention::default()),
+            successor_hold: SuccessorHold::default(),
         }
     }
 
@@ -506,6 +600,40 @@ impl SmartStreamState {
         self.retained.lock().recover_poison().push(frame.clone());
         self.taps.lock().recover_poison().retain(|_, tap| tap.try_send(frame.clone()));
         (cursor, frame)
+    }
+
+    /// Called by the PTY reader before it publishes `retained` bytes of
+    /// Output, holding no lock: waits until every backpressured tap (the
+    /// daemon's mirror) has room for them, so the reader drains the PTY at
+    /// the mirror's pace instead of cutting the mirror off 8 MiB behind and
+    /// losing the bytes in between. Each such tap then holds at most
+    /// `MAX_HOST_CLIENT_OUTPUT_QUEUED_BYTES` of output, as before. The wait
+    /// ends after [`OWNER_BACKPRESSURE_MAX_WAIT`]; the publish that follows
+    /// then cuts the tap off as it does every other client. Only the PTY
+    /// reader publishes Output, so the room it waited for is still there.
+    pub(crate) fn wait_for_owner_room(&self, retained: usize) {
+        self.wait_for_owner_room_until(retained, Instant::now() + OWNER_BACKPRESSURE_MAX_WAIT);
+    }
+
+    pub(crate) fn wait_for_owner_room_until(&self, retained: usize, deadline: Instant) {
+        loop {
+            let full = self.taps.lock().recover_poison().values().find_map(|tap| {
+                tap.room
+                    .as_ref()
+                    .filter(|_| tap.output_full(retained))
+                    .map(|room| (tap.clone(), room.clone()))
+            });
+            let Some((tap, room)) = full else { return };
+            let now = Instant::now();
+            if now >= deadline {
+                return;
+            }
+            let slice = deadline.saturating_duration_since(now).min(OWNER_BACKPRESSURE_SLICE);
+            let guard = room.lock.lock().recover_poison();
+            if tap.output_full(retained) {
+                let _ = room.freed.wait_timeout(guard, slice).recover_poison();
+            }
+        }
     }
 
     pub(crate) fn publish_after_targeted(
@@ -835,10 +963,11 @@ pub(crate) fn snapshot_cwd(
     // belongs to this host. Use only the authenticated spawn fallback.
     let _ = term;
     let path = spawn_cwd.and_then(crate::platform::spawn_cwd_to_local_path)?;
-    // Only the negotiated current protocol understands authenticated
-    // provenance markers. Treat legacy and unknown values as legacy wire
-    // format so peers never receive a marker they cannot decode.
-    if protocol_version != PROTOCOL_VERSION {
+    // Authenticated provenance markers arrived with
+    // SPAWN_CWD_MARKER_PROTOCOL_VERSION and every version this build knows
+    // keeps them. Older and unknown versions get the legacy wire format, so
+    // a peer never receives a marker it cannot decode.
+    if !(SPAWN_CWD_MARKER_PROTOCOL_VERSION..=PROTOCOL_VERSION).contains(&protocol_version) {
         return Some(path.to_string_lossy().into_owned());
     }
     Some(format!(

@@ -233,7 +233,9 @@ impl Mux {
             }
             return;
         }
-        if !marked || !participant.device_kind.is_desktop() || !self.is_this_mac_connection(client)
+        if !marked
+            || !participant.device_kind.is_desktop()
+            || !(crate::server_hooks::server_hooks().is_this_mac_connection)(self, client)
         {
             return;
         }

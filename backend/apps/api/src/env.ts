@@ -11,12 +11,12 @@ import type { HostDO } from "./host-do.ts"
 import type { HandDO } from "./hand-do.ts"
 import type { WireTicketDO } from "./wire-ticket.ts"
 import type { TeamVmDO } from "./team-vm-do.ts"
-import type { TrajectoryDO } from "./cloud-trajectory-store.ts"
 import type { ConnectionDO } from "./connection-do.ts"
 import type { FeedDO } from "./feed-do.ts"
 import type { UsageMeterDO } from "./usage-meter-do.ts"
 import type { SpendGuardDO } from "./inference/spend-guard-do.ts"
 import type { ModelCatalogDO } from "./models-catalog/catalog-do.ts"
+import type { ClientCensusDO } from "./client-census.ts"
 import type { FreeDeviceDO } from "./inference/free-device-do.ts"
 import type { AutomationRunParams, SchedulerDO } from "./scheduler-do.ts"
 import type { TeamDO } from "./team-do.ts"
@@ -72,14 +72,29 @@ export interface WorkerBindings {
   readonly HAND_DO: DurableObjectNamespace<HandDO>
   /** "1": Chief hands are on (the /hand and /v1/hands routes, and the brain's hands tools). Off by default; production keeps it off until hands are ready (decision 2026-10-19). */
   readonly HANDS_ENABLED?: string
+  /** Who may pair a hand (hand-api.ts handsAllowed): comma-separated team or user ids, "*" = everyone; unset = nobody. */
+  readonly HANDS_ALLOWED_TEAMS?: string
   /** "1": Cloud requests may reach a `mac` profile hand. Off until the Mac hand trust post (#13742) is confirmed. */
   readonly HANDS_MAC_ENABLED?: string
   /** Comma list of user ids: with HANDS_MAC_ENABLED, only their mac hands take Cloud requests (a scoped test). */
   readonly HANDS_MAC_OWNERS?: string
   /** Base URL of the published acpmux files the hand installer downloads (default https://files.cmux.com/cmux-tui). */
   readonly HAND_RELEASE_BASE?: string
-  /** Secret: the hands-only Freestyle key (hand-sandbox.ts is its only reader). Never logged. */
+  /**
+   * Hand sandbox provider settings (hand-providers.ts): secrets and vars the platform's adapters read, sent with
+   * each provider call (machine-providers.ts). Keys are never logged.
+   */
   readonly HAND_FREESTYLE_API_KEY?: string
+  /** HAND_FREESTYLE_API_KEY's neutral name (the platform catalog's aliases). */
+  readonly HAND_VM_API_KEY?: string
+  readonly HAND_E2B_API_KEY?: string
+  readonly HAND_E2B_TEMPLATE?: string
+  readonly HAND_E2B_API_URL?: string
+  readonly HAND_E2B_DOMAIN?: string
+  readonly HAND_DAYTONA_API_KEY?: string
+  readonly HAND_DAYTONA_SNAPSHOT?: string
+  readonly HAND_DAYTONA_TARGET?: string
+  readonly HAND_DAYTONA_API_URL?: string
   /** The mac-hand classifier's model (hand-classify.ts; default claude-haiku-5-5, else the route's model). */
   readonly HAND_CLASSIFIER_MODEL?: string
   /** The classifier's time limit in ms (at most and by default 8000); a test sets it low to prove the timeout path. */
@@ -96,10 +111,8 @@ export interface WorkerBindings {
   readonly HAND_RELEASE_COMMIT?: string
   /** Single-use wire tickets for browser sockets, 256 shards (wire-ticket.ts). */
   readonly WIRE_TICKET_DO: DurableObjectNamespace<WireTicketDO>
-  /** ACP chat trajectories kept outside Cloud VMs, one object per team and machine (cloud-trajectory.ts, #25584). */
-  readonly TRAJECTORY_DO: DurableObjectNamespace<TrajectoryDO>
-  /** "1": the trajectory routes answer (development, tests). Unset: 404 cloud.trajectory.disabled. */
-  readonly CLOUD_TRAJECTORIES_ENABLED?: string
+  /** "1": integration.approval.approve answers (approve-one-call.ts; development, staging and production). Unset: approval.one_call_off, and the Mac answers through feed.answer. */
+  readonly CLOUD_APPROVE_ONE_CALL?: string
   /** One TeamVmDO per team: the team VM record, wake leases, provider calls (plans/cmux-next/team-vm-plan.md S2). */
   readonly TEAM_VM_DO: DurableObjectNamespace<TeamVmDO>
   /**
@@ -108,6 +121,8 @@ export interface WorkerBindings {
    * Until then production refuses every provider call with team_vm.plan_gate_missing (PRODUCTION_PLAN_GATE_LANDED).
    */
   readonly FREESTYLE_API_KEY?: string
+  /** FREESTYLE_API_KEY's neutral name (the platform catalog's aliases). */
+  readonly TEAM_VM_API_KEY?: string
   readonly FREESTYLE_API_URL?: string
   /** Var: the snapshot team VMs boot from (lane 1's image with the team role). */
   readonly TEAM_VM_SNAPSHOT?: string
@@ -171,8 +186,6 @@ export interface WorkerBindings {
   readonly CLOUD_FREESTYLE_SNAPSHOT?: string
   /** Var: provider name prefix; must equal this environment's (cmuxnp-dev-cld-, cmuxnp-stg-cld-, cmuxnp-prod-cld-; FREESTYLE-NAMES) or the provider is off. */
   readonly CLOUD_NAME_PREFIX?: string
-  /** Var (development only): the public coderouter host the coderouter.cmux.internal edge rule forwards to (cloud-coderouter-edge.ts); unset = no rule. */
-  readonly CLOUD_CODEROUTER_EDGE_HOST?: string
   /** Var: comma-separated team ids that get the stub plan and provider calls outside production (P1-1); unset = nobody. */
   readonly CLOUD_ALLOWED_TEAMS?: string
   /** Var: "on" = Cloud machine limits follow the team's paid plan (cloud-entitlements.ts); anything else = off (stub plan only). Production stays off until go-live. */
@@ -181,6 +194,8 @@ export interface WorkerBindings {
   readonly CLOUD_IDLE_PAUSE?: string
   /** Named AgentGateway binding: on only in development; every MCP write still requires exact approval. */
   readonly PLATFORM_AGENT_GATEWAY?: string
+  /** Named MachineGitHub binding (integrations/machine-github.ts): "on" only in development; off, every method refuses. */
+  readonly PLATFORM_MACHINE_GITHUB?: string
   /** Service binding to cmux-platform-<env> (platform-forward.ts); absent in every environment until its cutover deploy. */
   readonly PLATFORM?: Fetcher
   /** Binding-internal Slack bridge token shared with cmux-platform; never a public client credential. */
@@ -244,6 +259,8 @@ export interface WorkerBindings {
   readonly CHIEF_CREDITS_DOGFOOD_ROUND?: string
   /** `e2e` (development only): the e2e price set (1 USD included); `v2` (development or staging only): Team 25 USD per seat (billing-catalog.ts). Production is always v1. */
   readonly BILLING_USAGE_PRICE_SET?: string
+  /** A live usage sync's allowlist (billing-usage-sync.ts liveAllowList): subscription ids, comma separated; unset = all. */
+  readonly BILLING_USAGE_LIVE_ALLOW?: string
   /** The raise lock (billing-catalog.ts teamCapUnpaidMaxPools): before its first paid renewal invoice an account's cap counts up to this many pools (default 4). */
   readonly TEAM_CAP_UNPAID_MAX_POOLS?: string
   /** `1`: a team the usage sync has not seen on a billable subscription stops at its plan's included AI amount (inference/included-stop.ts). */
@@ -279,6 +296,7 @@ export interface WorkerBindings {
   /** The low lane of the Stack read pace (stack-server.ts stackLowReadPace): syncs of never-mirrored teams no person waits on. */
   readonly STACK_READ_LOW_LIMIT?: RateLimit
   /** Secrets per provider; a provider without its secrets reports `configured: false`. */
+  /** Only the fallback: the slug is read from GitHub's GET /app (providers.ts githubAppSlug), so a renamed App needs no change here. */
   readonly GITHUB_APP_SLUG?: string
   readonly GITHUB_APP_CLIENT_ID?: string
   readonly GITHUB_APP_CLIENT_SECRET?: string
@@ -398,12 +416,19 @@ export interface WorkerBindings {
   readonly CHIEF_CC_ENABLED?: string
   /** The chief-cc VM snapshot id (backend/chief-cc/bake.sh). */
   readonly CHIEF_CC_SNAPSHOT?: string
+  /** The Chief's computer image (backend/chief-cc/bake-computer.sh): small Ubuntu with the desktop and cua-driver baked in,
+   * for `chief-vm create --image computer`. Unset: computer setup installs the desktop on the sandbox. */
+  readonly CHIEF_CC_COMPUTER_SNAPSHOT?: string
   /** Comma-separated exact owner ids (team_ or user_) whose Chiefs use the Claude Code route; each must also be on CHIEF_BRAIN_CLAUDE_OWNERS. */
   readonly CHIEF_CC_OWNERS?: string
   /** Secret: the Freestyle key of the account that holds CHIEF_CC_SNAPSHOT (no other code reads it). */
   readonly CHIEF_CC_FREESTYLE_API_KEY?: string
+  /** CHIEF_CC_FREESTYLE_API_KEY's neutral name (vm.ts ccKey: read first). */
+  readonly CHIEF_CC_VM_API_KEY?: string
   /** Test only: the Freestyle API base for the Claude Code route. */
   readonly CHIEF_CC_FREESTYLE_API_URL?: string
+  /** CHIEF_CC_FREESTYLE_API_URL's neutral name (vm.ts ccApiUrl: read first). */
+  readonly CHIEF_CC_VM_API_URL?: string
   /** Secret: {"client_id","client_secret"} of the Tailscale OAuth client that mints one-use tag:agent-cloud keys (scope auth_keys). */
   readonly CHIEF_CC_TS_OAUTH?: string
   /** The tag of each turn machine's tailnet node (default tag:agent-cloud); the OAuth client above must own it. Production: tag:lawrence-chief. */
@@ -491,8 +516,18 @@ export interface WorkerBindings {
   readonly SPEND_GUARD_DO: DurableObjectNamespace<SpendGuardDO>
   /** The live model catalog (src/models-catalog): one instance "global" holds published versions, kills and scout runs. */
   readonly MODEL_CATALOG_DO?: DurableObjectNamespace<ModelCatalogDO>
+  /** RFD 0224 Phase 6 (src/client-census.ts): one instance "global" counts client versions and refusals, no ids. */
+  readonly CLIENT_CENSUS_DO?: DurableObjectNamespace<ClientCensusDO>
+  /** The floor every client must meet (`client.too_old` below it, header absent passes). Unset: off. */
+  readonly CLIENT_MINIMUM_VERSION?: string
   /** Secret: the bearer of the catalog's internal routes (publish, kill switch, scout runs). Unset: they answer 401. */
   readonly MODELS_CATALOG_TOKEN?: string
+  /** Secret: the bearer of the feature-flags admin routes (/internal/v1/flags/*). Unset: they answer 401. */
+  readonly FEATURE_FLAGS_ADMIN_TOKEN?: string
+  /** Optional override for PostHog ingestion key used by the feature-flags exposure bridge. */
+  readonly POSTHOG_PROJECT_KEY?: string
+  /** Optional override for PostHog ingestion host used by the feature-flags exposure bridge. */
+  readonly POSTHOG_HOST?: string
   /** Free tier (src/inference/free.ts): one FreeDeviceDO per App Attest key. */
   readonly FREE_DEVICE_DO: DurableObjectNamespace<FreeDeviceDO>
   /** Per-IP limits of the free tier: every free route, and new device grants. */

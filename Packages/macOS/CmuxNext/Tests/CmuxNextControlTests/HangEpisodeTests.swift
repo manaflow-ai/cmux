@@ -58,6 +58,38 @@ struct HangEpisodeTrackerTests {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).sorted()
     }
 
+    /// hq#20008: `begin` runs on the main thread (the watchdog's late probe answer). Its file I/O and the
+    /// toggle read stay on the recorder's queue, so a recorder stuck for a second costs `begin` nothing.
+    @Test func beginNeverWaitsOnTheRecordersQueue() {
+        let directory = scratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = HangEpisodeRecorder(directory: directory, isEnabled: {
+            Thread.sleep(forTimeInterval: 0.5)
+            return true
+        }, symbolicate: { $0.map { String($0) } })
+        let start = ContinuousClock.now
+        for beat in 1...3 { recorder.begin(beat: UInt64(beat), elapsed: .seconds(2), main: [1, 2, 3], others: []) }
+        let elapsed = ContinuousClock.now - start
+        #expect(elapsed < .milliseconds(50), "3 begins took \(elapsed)")
+        recorder.drain()
+        #expect(recorder.entries.count == 3)
+    }
+
+    /// hq#20008: two hangs that start in the same millisecond keep two files and two entries.
+    @Test func hangsStartingInTheSameMillisecondKeepTheirOwnFiles() {
+        let directory = scratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = HangEpisodeRecorder(directory: directory, isEnabled: { true }, symbolicate: { $0.map { String($0) } })
+        let now = Date(timeIntervalSince1970: 1_790_000_000.123)
+        for beat in 1...3 { recorder.begin(beat: UInt64(beat), elapsed: .seconds(2), main: [1, 2, 3], others: [], observedAt: now) }
+        recorder.drain()
+        #expect(recorder.entries.count == 3)
+        let names = files(in: directory)
+        #expect(names.count == 3)
+        #expect(names.allSatisfy { $0.hasPrefix("hang-") && $0.hasSuffix(".txt") })
+        #expect(names.contains(HangEpisodeRecorder.fileName(now.addingTimeInterval(-2), sequence: 2)))
+    }
+
     @Test func writesTheStackWhenTheHangStartsAndTheDurationWhenItEnds() throws {
         let directory = scratch()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -124,6 +156,31 @@ struct HangEpisodeTrackerTests {
         let reloaded = HangEpisodeRecorder(directory: directory)
         reloaded.drain()
         #expect(reloaded.entries.first?.duration == .milliseconds(2_500))
+    }
+
+    /// A hang sampled inside a checked blocking call names it in the file, and a later checkpoint
+    /// (sampled after the call returned) keeps it.
+    @Test func namesTheBlockingCallTheHangWasSampledIn() throws {
+        let directory = scratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = HangEpisodeRecorder(directory: directory, symbolicate: { $0.map { String($0) } })
+        recorder.begin(beat: 3, elapsed: .seconds(2), main: [], others: [],
+                       load: HangLoad(mainThreadCPU: .milliseconds(100), blockingCall: "file-io at CmuxNextFiles/FileStore.swift:42"))
+        recorder.drain()
+        let url = try #require(recorder.entries.first?.url)
+        #expect(try String(contentsOf: url, encoding: .utf8).contains("blocking call: file-io at CmuxNextFiles/FileStore.swift:42"))
+        recorder.update(beat: 3, duration: .seconds(3), ongoing: false, load: HangLoad(mainThreadCPU: .milliseconds(200)))
+        recorder.drain()
+        #expect(try String(contentsOf: url, encoding: .utf8).contains("blocking call: file-io at CmuxNextFiles/FileStore.swift:42"))
+    }
+
+    @Test func aHangOutsideABlockingCallHasNoBlockingCallLine() throws {
+        let directory = scratch()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recorder = HangEpisodeRecorder(directory: directory, symbolicate: { $0.map { String($0) } })
+        recorder.begin(beat: 4, elapsed: .seconds(2), main: [], others: [], load: HangLoad())
+        recorder.drain()
+        #expect(!(try String(contentsOf: try #require(recorder.entries.first?.url), encoding: .utf8)).contains("blocking call:"))
     }
 
     @Test func anUnknownLoadSaysSo() throws {
@@ -411,6 +468,51 @@ struct HangEpisodeCompletionTests {
         #expect(text.contains("main thread cpu: ") && !text.contains("main thread cpu: unknown"), "no CPU reading in the hang file")
         #expect(text.contains("page-ins: ") && !text.contains("page-ins: unknown"), "no page-in reading in the hang file")
     }
+
+    #if DEBUG
+    /// The watchdog first sees a hang while the main thread is already ending its stall (f25371c1bd,
+    /// cmuxterm-hq#8670: under load every such hang's stack was the heartbeat logging it). The hang keeps the
+    /// stack sampled during the stall, and the stall record keeps that same stack, not a later sample's.
+    @MainActor
+    @Test func aHangSeenAsItsStallEndsKeepsTheStallsStack() throws {
+        let clock = ManualUptime()
+        let sampled = SampleSignal()
+        let hangs = HangStacks()
+        let watchdog = MainThreadWatchdog(configuration: .init(threshold: .milliseconds(50), logStalls: false,
+                                                               hangAssertThreshold: nil), uptime: clock.read)
+        watchdog.afterSampleForTesting.withLock { $0 = { sampled.fire() } }
+        watchdog.onHang = { hang in hangs.values.withLock { $0.append(hang.addresses) } }
+        let sampler = ThreadStackSampler(thread: mach_thread_self())
+        watchdog.heartbeat(.afterWaiting)
+        watchdog.running.store(true, ordering: .releasing)
+        let thread = Thread { watchdog.watch(sampler: sampler) }
+        thread.start()
+        defer { watchdog.stop() }
+        // A stall: the watchdog samples it.
+        clock.advance(by: .milliseconds(100))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !sampled.hasFired, ContinuousClock.now < deadline { usleep(2_000) }
+        #expect(sampled.hasFired, "the watchdog thread did not sample the stall")
+        // It ends, and before its heartbeat publishes the next beat the watchdog looks again, past the hang threshold.
+        watchdog.whileEndingStallForTesting.withLock { hook in
+            hook = {
+                clock.advance(by: .seconds(3))
+                let deadline = ContinuousClock.now + .seconds(10)
+                while hangs.values.withLock({ $0.isEmpty }), ContinuousClock.now < deadline { usleep(2_000) }
+            }
+        }
+        watchdog.heartbeat(.beforeWaiting)
+        let hang = try #require(hangs.values.withLock { $0.first }, "the hang was not reported")
+        let stall = try #require(watchdog.log.records().first, "no stall recorded")
+        #expect(!stall.addresses.isEmpty, "the stall lost its sample")
+        #expect(hang == stall.addresses, "the hang's stack is not the stall's: \(hang.count) frames against \(stall.addresses.count)")
+    }
+    #endif
+}
+
+/// Stacks `onHang` received (a class: `Mutex` cannot be captured).
+final class HangStacks: Sendable {
+    let values = Mutex<[[UInt]]>([])
 }
 
 /// Symbolicator calls (a class: an `Atomic` cannot be captured).

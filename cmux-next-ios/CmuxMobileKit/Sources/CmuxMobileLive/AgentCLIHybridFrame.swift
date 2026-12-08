@@ -81,7 +81,7 @@ struct AgentCLIHybridFrame: Sendable, Equatable {
                 style = want
             }
         }
-        for span in delta.spans {
+        for span in Self.runs(delta.spans) {
             switch span {
             case let .set(row, column, cells):
                 out += "\u{1b}[\(row + 1);\(column + 1)H"
@@ -128,6 +128,26 @@ struct AgentCLIHybridFrame: Sendable, Equatable {
         out += "\u{1b}[0m\u{1b}[\(cursorY + 1);\(cursorX + 1)H"
         if cursorVisible { out += "\u{1b}[?25h" }
         return Data(out.utf8)
+    }
+
+    /// The spans with each run of `.set` spans that continue one another on a row joined as one
+    /// (cmux-tui's `vt::runs`): a span holds cells of one style, and a blank cell's foreground is
+    /// not compared, so a wide glyph's empty right cell can begin the next span. Drawn apart, the
+    /// glyph went first and the next span's space on its right half erased it (the 958-test agent
+    /// set's full-screen frames parity failure, 2026-12-03); joined, the empty cell goes first.
+    static func runs(_ spans: [Span]) -> [Span] {
+        var out: [Span] = []
+        out.reserveCapacity(spans.count)
+        for span in spans {
+            if case let .set(row, column, more) = span,
+               case let .set(lastRow, lastColumn, cells)? = out.last,
+               lastRow == row, lastColumn + cells.count == column {
+                out[out.count - 1] = .set(row: lastRow, column: lastColumn, cells: cells + more)
+                continue
+            }
+            out.append(span)
+        }
+        return out
     }
 
     /// Why this frame cannot be drawn on a grid of its size, or nil when it can: every span

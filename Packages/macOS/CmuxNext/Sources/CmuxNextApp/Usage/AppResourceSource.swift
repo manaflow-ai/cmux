@@ -16,7 +16,7 @@ import Foundation
 ///   `--renderer-client-id`). GPU, network, utility and extension
 ///   renderers are shared, never a tab's; so is a renderer that also hosts
 ///   another page's frames, for one tab's card.
-/// - WebKit tabs and agent chats: the web view's WebContent process.
+/// - WebKit tabs: the web view's WebContent process; agent chats also their agent (acpmux: `AcpmuxSessionResources`).
 /// - The app process is shared (chrome, Ghostty, Chromium's browser process).
 ///
 /// Resolution reads the main-actor model; process counters are read off
@@ -30,12 +30,12 @@ final class AppResourceSource: ResourceSampleSource {
     }
 
     /// A terminal whose numbers come from its daemon.
-    private struct TerminalQuery {
+    struct TerminalQuery {
         var tabID: String
         var surface: SurfaceID
     }
 
-    private struct DaemonQuery {
+    struct DaemonQuery {
         var host: String
         var connection: DaemonConnection?
         var supported: Bool
@@ -45,8 +45,7 @@ final class AppResourceSource: ResourceSampleSource {
     func sample(_ target: ResourceTarget) async -> ResourceSampleSet {
         let resolved = resolve(target)
         var tabs = resolved.tabs
-        var tabIndex: [String: Int] = [:]
-        tabIndex.reserveCapacity(tabs.count)
+        var tabIndex: [String: Int] = [:]; tabIndex.reserveCapacity(tabs.count)
         for (index, tab) in tabs.enumerated() { tabIndex[tab.tabID] = index }
         var localPIDs = Set<Int32>([getpid()])
         var shared: [SharedProcess] = []
@@ -74,25 +73,26 @@ final class AppResourceSource: ResourceSampleSource {
             }
             if !resolved.includesAppShare { shared.removeAll() }
         }
-        for tab in tabs where tab.kind != .terminal { localPIDs.formUnion(tab.processes.map(\.pid)) }
-        localPIDs.formUnion(shared.map(\.key.pid))
+        for tab in tabs where tab.kind != .terminal { localPIDs.formUnion(tab.processes.map(\.pid)) }; localPIDs.formUnion(shared.map(\.key.pid))
 
         var samples = await ProcessSample.sampleLocal(Array(localPIDs))
+
+        let agents = await AcpmuxSessionResources.samples(of: resolved.agents, socketPath: resolved.agents.isEmpty ? nil
+            : QuitAgents.environment(services)?.socketPath, localInstallID: try? services.cloud.localDeviceID())
+        for (tabID, found) in agents { guard let index = tabIndex[tabID] else { continue }
+            for sample in found { samples[sample.key] = sample; tabs[index].processes.append(sample.key) }; tabs[index].available = true }
 
         // Terminals: one request per daemon.
         for query in resolved.daemons {
             let request = TerminalResourcesRequest(surfaces: query.terminals.map(\.surface))
             guard query.supported, let connection = query.connection,
                   let response = try? await connection.request(request, timeout: .seconds(1)) else {
-                for terminal in query.terminals {
-                    if let index = tabIndex[terminal.tabID] { tabs[index].available = false }
-                }
+                for terminal in query.terminals { if let index = tabIndex[terminal.tabID] { tabs[index].available = false } }
                 continue
             }
             let bySurface = Dictionary(response.terminals.map { ($0.surface, $0) }, uniquingKeysWith: { first, _ in first })
             for terminal in query.terminals {
-                guard let index = tabIndex[terminal.tabID] else { continue }
-                guard let tree = bySurface[terminal.surface] else { continue }
+                guard let index = tabIndex[terminal.tabID], let tree = bySurface[terminal.surface] else { continue }
                 var keys: [ProcessKey] = []
                 for process in [tree.host].compactMap({ $0 }) + tree.processes {
                     let key = ProcessKey(host: query.host, pid: process.pid)
@@ -108,16 +108,17 @@ final class AppResourceSource: ResourceSampleSource {
 
     // MARK: Resolution (main actor)
 
-    private struct Resolved {
+    struct Resolved {
         var tabs: [TabResourceSources] = []
         var daemons: [DaemonQuery] = []
         var rendererClients: [String: [Int32]] = [:]
+        var agents: [AcpmuxSessionResources.Query] = []
         /// One tab's sample: the renderer clients of every other page (a renderer they share is not its own).
         var foreignRendererClients: [Int32] = []
         var includesAppShare = false
     }
 
-    private func resolve(_ target: ResourceTarget) -> Resolved {
+    func resolve(_ target: ResourceTarget) -> Resolved {
         var resolved = Resolved()
         let entries: [(TabModel, DaemonService)]
         switch target {
@@ -127,6 +128,7 @@ final class AppResourceSource: ResourceSampleSource {
             resolved.foreignRendererClients = services.cache.browsers.filter { $0.key != tab.id }.flatMap { _, entry -> [Int32] in
                 if case .chromiumRendererClients(let clients) = (entry.tab as? any BrowserProcessReporting)?.contentProcesses { clients } else { [] }
             }
+        case .pages(let keys): entries = keys.compactMap { key in services.locateTabOnAnyMachine(key).map { ($0.0, services.daemon(for: $0.1)) } }.filter { $0.0.kind != .pty }
         case .workspace(let id):
             guard let (workspace, daemon) = services.machines.workspace(id: id) else { return resolved }
             var seen = Set<String>()
@@ -157,12 +159,8 @@ final class AppResourceSource: ResourceSampleSource {
                 } else {
                     index = resolved.daemons.count
                     daemonIndex[key] = index
-                    resolved.daemons.append(DaemonQuery(
-                        host: daemon.isLocal ? ProcessKey.localHost : daemon.machineID,
-                        connection: daemon.connection,
-                        supported: daemon.supports(TerminalResourcesRequest.capability),
-                        terminals: []
-                    ))
+                    resolved.daemons.append(DaemonQuery(host: daemon.isLocal ? ProcessKey.localHost : daemon.machineID, connection: daemon.connection,
+                                                        supported: daemon.supports(TerminalResourcesRequest.capability), terminals: []))
                 }
                 resolved.daemons[index].terminals.append(TerminalQuery(tabID: tab.id, surface: tab.surface))
             case .browser:
@@ -182,9 +180,10 @@ final class AppResourceSource: ResourceSampleSource {
             case .conversation where tab.agentSession != nil:
                 // An agent chat's page (its acpmux agent runs apart); none while it hibernates.
                 let view = services.madeAgentTabs.flatMap { $0.views[$0.tabKey(of: tab)] }
-                let pid = view.flatMap { WebContentProcess.identifier(of: $0.webView) }
+                let pid = view.flatMap { $0.webKitViewIfLoaded.flatMap(WebContentProcess.identifier(of:)) }
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .webkit,
                                                         processes: pid.map { [ProcessKey(pid: $0)] } ?? [], available: pid != nil))
+                if let ref = tab.agentSession, let session = ref.session, target.measuresAgents { resolved.agents.append(.init(tabID: tab.id, session: session, host: ref.host)) }
             case .remoteTerminal, .conversation, .other:
                 // A remote reference or a conversation's processes run on its own session.
                 resolved.tabs.append(TabResourceSources(tabID: tab.id, title: tab.displayTitle, kind: .other,

@@ -79,13 +79,16 @@ import Testing
         #expect(PaidPlanUpgrade.plan("next_plus") == "next_plus" && BillingStrings.planName("next_plus") == "cmux NEXT Plus")
     }
 
-    @Test func aLiveModeCheckoutIsNeverOpened() async {
-        // Real charges stay off (BillingLivePolicy.shipped): a live session falls back to pricing.
+    @Test func aLiveModeCheckoutOpensWhenLiveCheckoutIsEnabledAndUnknownHostsFallBack() async {
         let calls = Calls()
         let live = URL(string: "https://checkout.stripe.com/c/pay/cs_live_abc")!
         let outcome = await upgrade(calls) { _, _ in live }.start(source: .palette)
-        #expect(outcome == .pricing(StaticURL.pricing.url))
-        #expect(!calls.opened.contains(live))
+        #expect(outcome == .checkout(live))
+        #expect(calls.opened == [live])
+        let unknown = URL(string: "https://evil.example/pay")!
+        let fallback = await upgrade(calls) { _, _ in unknown }.start(source: .palette)
+        #expect(fallback == .pricing(StaticURL.pricing.url))
+        #expect(!calls.opened.contains(unknown))
     }
 
     @Test func checkoutRequestCarriesTheReturnScheme() throws {

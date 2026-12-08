@@ -44,25 +44,16 @@ const READY_TIMEOUT: Duration = Duration::from_secs(10);
 const HEALTHY_RUN: Duration = Duration::from_secs(30);
 /// How long the host may serve nothing before it exits (the idle stop).
 pub(crate) const DEFAULT_IDLE_EXIT: Duration = Duration::from_secs(5 * 60);
-/// The agent socket's file name. The host puts its provider socket
-/// (`browser-host-provider.sock`) in the same directory.
-const SOCKET_FILE: &str = "browser-host.sock";
-const PROVIDER_SOCKET_FILE: &str = "browser-host-provider.sock";
+// The host puts its provider socket (`browser-host-provider.sock`) beside its agent socket.
+use cmux_tui_platform::browser_host_socket::PROVIDER_SOCKET_FILE;
 
 /// The agent socket of the browser host of the daemon on `daemon_socket`:
 /// `bh-<digest>/browser-host.sock` beside it (12 hex digits of the daemon
 /// socket path's SHA-256), else under `/tmp/cmux-tui-<uid>/` when that path
-/// is too long for a Unix socket.
+/// is too long for a Unix socket. One rule with every client
+/// (`cmux_tui_platform::browser_host_socket`).
 pub fn socket_path_for(daemon_socket: &Path) -> PathBuf {
-    use sha2::{Digest, Sha256};
-    let digest = format!("{:x}", Sha256::digest(daemon_socket.as_os_str().as_encoded_bytes()));
-    let leaf = format!("bh-{}", &digest[..12]);
-    let beside = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
-    #[cfg(unix)]
-    if !crate::server::unix_socket_path_fits(&beside.join(PROVIDER_SOCKET_FILE)) {
-        return crate::platform::fallback_runtime_dir().join(leaf).join(SOCKET_FILE);
-    }
-    beside.join(SOCKET_FILE)
+    cmux_tui_platform::browser_host_socket::for_daemon(daemon_socket)
 }
 
 /// The `CMUX_BROWSER_HOST_SOCKET` entry for the terminals of the daemon on
@@ -83,7 +74,7 @@ impl crate::mux::Mux {
     /// ([`terminal_env`]) now, and starts the host on the first agent connect
     /// or `browser-host-provider`.
     pub fn configure_browser_host(self: &Arc<Self>, daemon_socket: &Path) {
-        let supervisor = &self.control_clients.browser_host;
+        let supervisor = &self.browser_host;
         supervisor.set_history_link(Arc::downgrade(self));
         supervisor.configure(resolve_binary(), socket_path_for(daemon_socket));
     }

@@ -19,15 +19,15 @@ import React, {
   useState,
 } from "react";
 import { age } from "../homeListsModel";
-import { useT, type Translate } from "../i18n";
-import { Keycap } from "../Keycap";
-import { AgentMark } from "../NewTabPage";
+import { useT } from "../i18n";
+import { KeyHint } from "../../../ui/KeyHint";
+import { AgentMark } from "../tabMarks";
 import type { NeedsYouAnswer } from "../needsYou/model";
-import { formatCost } from "../ledger/ledgerModel";
 import { SHORTCUT_ACTIONS, useShortcut } from "../shortcuts";
-import { queueAnswers, queueCommand, queueReasons, type QueueItem, type QueueReason } from "./queueModel";
+import { queueAnswers, queueCommand, queueReasons, type QueueItem } from "./queueModel";
 import { useQueue, type QueueCache } from "./useQueue";
 import { paneComments, useComments, type Comments } from "./comments";
+import { reasonText } from "./queueReasonText";
 import "./queue.css";
 
 /// How a row reads (gallery `agent-pane.review-queue`): `inbox` two lines with the answers on the
@@ -349,28 +349,28 @@ export function QueueScreen({
       <div className="wq-foot">
         <div className="wq-keys">
           <span>
-            <Keycap>j</Keycap>
-            <Keycap>k</Keycap>
+            <KeyHint keys="j" aria-hidden="true" />
+            <KeyHint keys="k" aria-hidden="true" />
             {t("waiting.key.move")}
           </span>
           <span>
-            <Keycap>↩</Keycap>
+            <KeyHint keys="↩" aria-hidden="true" />
             {t("waiting.key.open")}
           </span>
           {allowKey && (
             <span>
-              <Keycap>{allowKey}</Keycap>
+              <KeyHint keys={allowKey} aria-hidden="true" />
               {t("waiting.key.allow")}
             </span>
           )}
           {denyKey && (
             <span>
-              <Keycap>{denyKey}</Keycap>
+              <KeyHint keys={denyKey} aria-hidden="true" />
               {t("waiting.key.deny")}
             </span>
           )}
           <span>
-            <Keycap>x</Keycap>
+            <KeyHint keys="x" aria-hidden="true" />
             {t("waiting.key.export")}
           </span>
         </div>
@@ -403,21 +403,6 @@ function withoutId(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
   const next = new Set(set);
   next.delete(id);
   return next;
-}
-
-export function reasonText(reason: QueueReason, t: Translate): string {
-  switch (reason.kind) {
-    case "blocksTurn":
-      return t("waiting.reason.blocksTurn");
-    case "queuedPrompts":
-      return t("waiting.reason.queuedPrompts", { n: reason.n });
-    case "subsessions":
-      return t("waiting.reason.subsessions", { n: reason.n });
-    case "costUsd":
-      return t("waiting.reason.costUsd", { cost: formatCost(reason.usd, document.documentElement.lang || undefined) });
-    case "age":
-      return t("waiting.reason.age");
-  }
 }
 
 type RowProps = {
@@ -529,7 +514,7 @@ const Row = memo(function Row({
                     aria-keyshortcuts={acceptKey}
                     onClick={() => onVerdict(item, "accept")}
                   >
-                    {acceptKey && <Keycap>{acceptKey}</Keycap>}
+                    {acceptKey && <KeyHint keys={acceptKey} aria-hidden="true" />}
                     {t("waiting.pr.accept")}
                   </button>
                   <button
@@ -539,7 +524,7 @@ const Row = memo(function Row({
                     aria-keyshortcuts={changesKey}
                     onClick={() => onOpenComment(item.id)}
                   >
-                    {changesKey && <Keycap>{changesKey}</Keycap>}
+                    {changesKey && <KeyHint keys={changesKey} aria-hidden="true" />}
                     {t("waiting.pr.changes")}
                   </button>
                 </>
@@ -556,7 +541,7 @@ const Row = memo(function Row({
                       aria-keyshortcuts={key}
                       onClick={() => onAnswer(item, each)}
                     >
-                      {key && <Keycap>{key}</Keycap>}
+                      {key && <KeyHint keys={key} aria-hidden="true" />}
                       {each.label}
                     </button>
                   );

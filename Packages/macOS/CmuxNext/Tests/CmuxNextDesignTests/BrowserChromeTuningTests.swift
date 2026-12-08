@@ -35,10 +35,15 @@ import Testing
         let nudge = preset == .spacious ? DensityPreset.spaciousGapNudge : 0
         let rowGap: Double = preset.scaleFactor >= 1 ? half(DensityPreset.defaultStripPadding * preset.scaleFactor) + nudge : half(3 * preset.scaleFactor)
         #expect(derived(.rowGap) == rowGap)
-        #expect(derived(.closeSize) == half(15 * preset.scaleFactor))
-        #expect(derived(.closeCorner) == half(4.5 * preset.scaleFactor))
-        #expect(derived(.closeInk) == half(8.5 * preset.scaleFactor))
-        #expect(derived(.closeTrailing) == half(6.5 * preset.scaleFactor))
+        // Close button matches workspace row controls: square `2/3` of the row height, proportional corner,
+        // row-matched icon-pack glyph side, and even trailing padding inside the tab pill.
+        let row = CGFloat(preset.tokens.tokens["browserRowHeight"] ?? 0)
+        let expectedSide = Metrics.rowControlSize(rowHeight: row)
+        let expectedCorner = DensityTokens.$scoped.withValue(preset.tokens) { Metrics.buttonCornerRadius(proportionalTo: expectedSide) }
+        #expect(derived(.closeSize) == Double(expectedSide))
+        #expect(derived(.closeCorner) == Double(expectedCorner))
+        #expect(derived(.closeInk) == Double(Metrics.rowCloseGlyphSide(tokens: preset.tokens, rowHeight: row)))
+        #expect(derived(.closeTrailing) == Double(Metrics.rowCloseTrailingInset(rowHeight: row)), "\(preset): row \(row)")
         let o = preset.omnibarScaleFactor // Default's omnibar is Compact's
         #expect(derived(.chipLeading) == half(2 * o))
         let bar = preset == .cozy ? 34 : half(28 / 0.9 * o) // Default: Chrome's 34 pt bar

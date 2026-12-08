@@ -6,9 +6,8 @@ import CmuxNextDesign
 import Testing
 
 /// Inspect Element (#24707, the UI pointer inspector) is a feature Leo asked for (ask-5077a4ec48),
-/// so it ships on, for web content only: the agent chat page's menu offers it (in Tools), and
-/// leaves it out once Debug Settings' "UI pointer inspector" is turned off. Native menus such as
-/// the tab bar's + never offer it.
+/// so it ships on: the agent pane's own menu offers it (the chat's catalog menu does not, so it shows once), and leaves it out once Debug
+/// Settings' "UI pointer inspector" is turned off. The tab bar's + names no object and never offers it.
 @MainActor @Suite(.serialized) struct PointerInspectorMenuGateTests {
     private static let inspector: ActionID = "agentPane.togglePointerInspector"
 
@@ -37,14 +36,13 @@ import Testing
         #expect(AgentPaneTunables.pointerInspector.defaultValue == true)
     }
 
-    @Test func theAgentChatMenuOffersInspectElementByDefault() {
-        for on in [nil, true] as [Bool?] {
-            #expect(rows(for: .agentChat, inspector: on).contains(Self.inspector.rawValue))
+    /// The agent pane's native menu has its own Point at Element… row (AgentPaneContextMenu's inspect row),
+    /// so the chat's catalog menu, which that menu appends on empty space, has none: one row, not two
+    /// (Leo dogfooding the menu redesign, 2026-12-06).
+    @Test func theAgentChatMenuLeavesPointAtElementToThePanesOwnRow() {
+        for on in [nil, true, false] as [Bool?] {
+            #expect(!rows(for: .agentChat, inspector: on).contains(Self.inspector.rawValue))
         }
-    }
-
-    @Test func theAgentChatMenuLeavesInspectElementOutWhenTheInspectorIsOff() {
-        #expect(!rows(for: .agentChat, inspector: false).contains(Self.inspector.rawValue))
     }
 
     @Test func theNewTabMenuNeverOffersInspectElement() {

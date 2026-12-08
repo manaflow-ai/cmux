@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_SCOPES, bearer } from "../support/endpoints.ts";
 import { makeHarness, type HarnessOptions } from "../support/harness.ts";
 import { enrollBody, makeInstallKey } from "../support/mesh-signing.ts";
+import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS } from "../../src/limits/create-admission.ts";
+import { createAnswerBy } from "../../src/upstream/live-create.ts";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
 const TEAM = "team_alpha";
@@ -271,6 +273,121 @@ describe("the vm_create and vm_start lines", () => {
     expect(typeof lines[0]!["recoverAfterMs"]).toBe("number");
   });
 
+  // Staging 2026-11-28 15:14-15:29Z (cmuxterm-hq#37692): 45 of 69 creates failed at createMs ~44 s with no field saying
+  // whether the provider held the POST, accepted it and never finished, or refused it. Each line now says which.
+  it("says why a create failed: the provider's status, and what it answered the POST", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    h.upstream.fail("create", 503);
+    const lines = await linesOf("vm_create", async () => { expect((await create(key, {})).status).toBe(503); });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ ok: false, recovered: false, failStatus: 503, createCut: false, send: { sendStatus: 503 } });
+    expect(Number(record(lines[0]!["send"])["sendMs"])).toBeGreaterThanOrEqual(0);
+    expect(record(lines[0]!["send"])).not.toHaveProperty("polls");
+    expect(lines[0]).not.toHaveProperty("failKind");
+  });
+
+  // Staging 2026-11-29 06:25-06:28Z: 9 retries that found their cut create's VM failed after the provider call with
+  // failedStep "ServiceUnavailable" and nothing else, so no line said whether the grow, the fence or the write failed.
+  it("names the dependency of a 503 after the provider answered: the ownership write of a made VM", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    h.recordFault.before = 1;
+    const lines = await linesOf("vm_create", async () => { expect((await create(key, {}, "names-record-step")).status).toBe(503); });
+    expect(lines[0]).toMatchObject({ ok: false, failedStep: "database.ownership.record", failedStatus: null });
+    const retried = await linesOf("vm_create", async () => { expect((await create(key, {}, "names-record-step")).status).toBe(201); });
+    expect(retried[0]).toMatchObject({ ok: true, recovered: true });
+    expect(retried[0]).not.toHaveProperty("failedStep");
+  });
+
+  it("says a create with no answer was cut, by a network error, and keeps that on the line of the VM it recovered", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    h.upstream.faults.lostCreateResponses = 1;
+    const lines = await linesOf("vm_create", async () => { expect((await create(key, {})).status).toBe(201); });
+    expect(lines[0]).toMatchObject({ ok: true, recovered: true, failStatus: "none", createCut: true, send: { sendStatus: "none", sendError: "network" } });
+  });
+
+  it("counts the polls of a create the provider answered 202, and a successful create names no failure", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    h.upstream.faults.slowCreates = 1;
+    h.upstream.faults.slowCreatePolls = 2;
+    const lines = await linesOf("vm_create", async () => { expect((await create(key, {})).status).toBe(201); });
+    expect(lines[0]).toMatchObject({ ok: true, recovered: false, send: { sendStatus: 202, polls: 3, lastPollStatus: 201 } });
+    expect(record(lines[0]!["send"])).not.toHaveProperty("pollFails");
+    for (const field of ["failStatus", "failKind", "createCut"]) expect(lines[0], field).not.toHaveProperty(field);
+  });
+
+  /**
+   * Production 2026-11-29 06:25-06:39Z (cmuxterm-hq#40301): 37 of 81 vm_create rows were failedStep createVm, sendStatus
+   * 202, lastPollStatus 202, 7-12 polls, createMs 43-45 s: creates the provider accepted, cut at the 45 s slot budget
+   * and answered 503. Each background poll here moves the clock `ms`.
+   */
+  const pollsTake = (ms: number) => {
+    let skew = 0;
+    const realNow = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    const fetch = h.upstream.fetch;
+    h.upstream.fetch = async (request: Request) => {
+      if (request.method === "GET" && new URL(request.url).pathname.startsWith("/v5/background-requests/")) skew += ms;
+      return fetch(request);
+    };
+  };
+
+  it("answers a create the provider accepted (202) and answers past the 45 s slot budget, with its own VM, not a cut", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    // 6 s a poll: 9 polls are 54 s, past the 45 s budget. The skewed Date.now does not run the idempotency heartbeat
+    // (Effect's clock), so 90 s of skew would lapse the 90 s IDEMPOTENCY_LEASE_MS here, never live.
+    pollsTake(6_000);
+    h.upstream.faults.slowCreates = 1;
+    h.upstream.faults.slowCreatePolls = 8;
+    try {
+      const lines = await linesOf("vm_create", async () => { expect((await create(key, {})).status).toBe(201); });
+      expect(lines[0]).toMatchObject({ ok: true, recovered: false, send: { sendStatus: 202, polls: 9, lastPollStatus: 201 } });
+      expect(Number(lines[0]!["createMs"])).toBeGreaterThan(PROVIDER_CREATE_BUDGET_MS);
+      for (const field of ["failStatus", "failKind", "createCut"]) expect(lines[0], field).not.toHaveProperty(field);
+      expect(providerCreates()).toHaveLength(1);
+      expect(h.upstream.vms.size).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("still cuts an accepted create the provider has not answered by the answer wait, or by the caller's deadline less its margin", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    pollsTake(10_000);
+    h.upstream.faults.slowCreates = 2;
+    h.upstream.faults.slowCreatePolls = 100;
+    try {
+      const lines = await linesOf("vm_create", async () => {
+        await create(key, {}, "unanswered");
+        await create(key, {}, "deadline", { "x-cmux-create-deadline": String(Date.now() + 180_000) });
+      });
+      // The VM exists upstream (the fake makes it at once), so each cut create's exact-slug read adopts it.
+      const polls = lines.map((line) => Number(record(line["send"])["polls"]));
+      expect(lines.map((line) => line["createCut"])).toEqual([true, true]);
+      expect(lines.map((line) => record(line["send"])["lastPollStatus"])).toEqual([202, 202]);
+      // The answer wait's 10 s polls (225 s: 21 to 23), and 180 s less the margin (75 s) = 105 s of them: never the slot's 45 s (4 or 5 polls).
+      // The deadline is 180 s so that the margin leaves more than that 45 s floor; at 120 s the two are equal.
+      const deadlinePolls = (180_000 - CREATE_DEADLINE_MARGIN_MS) / 10_000;
+      expect(deadlinePolls).toBeGreaterThan(PROVIDER_CREATE_BUDGET_MS / 10_000 + 2);
+      expect(polls[0]).toBeGreaterThanOrEqual(Math.floor(PROVIDER_CREATE_ANSWER_WAIT_MS / 10_000) - 1);
+      expect(polls[0]).toBeLessThanOrEqual(Math.ceil(PROVIDER_CREATE_ANSWER_WAIT_MS / 10_000));
+      expect(polls[1]).toBeGreaterThanOrEqual(Math.floor(deadlinePolls) - 1);
+      expect(polls[1]).toBeLessThanOrEqual(Math.ceil(deadlinePolls));
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("holds the answer wait inside the caller's deadline, and never below the slot's 45 s", () => {
+    const at = 1_000_000;
+    expect(createAnswerBy(at, undefined)).toBe(at + PROVIDER_CREATE_ANSWER_WAIT_MS);
+    expect(createAnswerBy(at, at + 300_000)).toBe(at + PROVIDER_CREATE_ANSWER_WAIT_MS);
+    expect(createAnswerBy(at, at + 120_000)).toBe(at + 120_000 - CREATE_DEADLINE_MARGIN_MS);
+    expect(createAnswerBy(at, at + 10_000)).toBe(at + PROVIDER_CREATE_BUDGET_MS);
+    expect(createAnswerBy(at, Number.NaN)).toBe(at + PROVIDER_CREATE_ANSWER_WAIT_MS);
+    // Production 2026-12-01: one accepted create existed only 198 s after its send; a caller's 300 s create polls past it.
+    expect(createAnswerBy(at, at + 300_000) - at).toBeGreaterThan(198_000);
+  });
+
   it("logs nothing for a create refused before it reached the provider", async () => {
     const key = await h.addKey(TEAM, ["vm:read"]);
     const lines = await linesOf("vm_create", async () => { expect((await create(key, {})).status).toBe(403); });
@@ -291,7 +408,43 @@ describe("the vm_create and vm_start lines", () => {
     for (const line of lines) {
       expect(Number(line["startMs"])).toBeGreaterThanOrEqual(0);
       expect(Number(line["totalMs"])).toBeGreaterThanOrEqual(Number(line["startMs"]));
+      // Where the rest of totalMs went: entry to proven ownership, and a budgeted key's running/spend check.
+      for (const field of ["ownMs", "gateMs"]) expect(Number(line[field]), field).toBeGreaterThanOrEqual(0);
+      expect(Number(line["totalMs"])).toBeGreaterThanOrEqual(Number(line["ownMs"]) + Number(line["gateMs"]) + Number(line["startMs"]));
+      // ownMs's two halves, which run at once: the rate spend and the ownership read; neither outlasts ownMs.
+      for (const field of ["rateMs", "ownReadMs"]) {
+        expect(Number(line[field]), field).toBeGreaterThanOrEqual(0);
+        expect(Number(line[field]), field).toBeLessThanOrEqual(Number(line["ownMs"]));
+      }
+      expect(line).not.toHaveProperty("enteredAt");
     }
+  });
+
+  it("names a start's wait for a provider slot apart from the provider's start call", async () => {
+    await h.dispose();
+    const createAdmission = {
+      admit: async () => { await new Promise((resolve) => setTimeout(resolve, 40)); return { admitted: true as const, waitedMs: 40, inFlight: 1, queued: 0 }; },
+      release: async () => {},
+    };
+    await harness({ createAdmission });
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "stopped");
+    const lines = await linesOf("vm_start", async () => {
+      expect((await h.request(`/v1/vms/${vm.vmId}/start`, bearer(key), { method: "POST" })).status).toBe(200);
+    });
+    expect(lines).toHaveLength(1);
+    expect(Number(lines[0]!["admitMs"])).toBeGreaterThanOrEqual(35);
+    expect(Number(lines[0]!["admitMs"])).toBeLessThanOrEqual(Number(lines[0]!["startMs"]));
+  });
+
+  it("names no slot wait where the environment has no provider queue", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    const vm = h.addVm(TEAM, "stopped");
+    const lines = await linesOf("vm_start", async () => {
+      expect((await h.request(`/v1/vms/${vm.vmId}/start`, bearer(key), { method: "POST" })).status).toBe(200);
+    });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toHaveProperty("admitMs");
   });
 
   it("logs a start the provider refused, and nothing for a VM the caller does not own", async () => {

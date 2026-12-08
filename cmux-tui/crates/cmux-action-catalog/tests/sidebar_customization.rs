@@ -6,29 +6,16 @@ fn sidebar_customization_is_discoverable_and_localized() {
     let action = find("sidebar.customize").expect("sidebar customization action");
     assert_ne!(action.surfaces & PALETTE, 0);
     assert_eq!(action.surface_plan.palette, Decision::Offered);
-    // First row of the sidebar menu's Options folder: the menu's top level is full
-    // (ActionSurfaceParityTests.everyMenuKeepsAShortTopLevel caps it at 12 rows).
-    let placement = action
-        .surface_plan
-        .context_menus
-        .iter()
-        .find(|placement| placement.context == "sidebarBackground")
-        .expect("placed in the sidebar's menu");
-    assert!(placement.parent.is_none());
-    assert_eq!(placement.folder, Some("options"));
-    // It leads the folder's view rows.
-    let first_view_option = cmux_action_catalog::actions()
-        .flat_map(|other| other.surface_plan.context_menus.iter())
-        .filter(|other| {
-            other.context == "sidebarBackground"
-                && other.folder == Some("options")
-                && other.group == placement.group
-        })
-        .map(|other| other.rank)
-        .min()
-        .expect("the Options folder has view rows");
-    assert_eq!(placement.group, "view");
-    assert_eq!(first_view_option, placement.rank);
+    // The sidebar background menu and every section header's menu offer it once each, flat in
+    // their View group: the header's layout rows left for it in the Menu Redesign (Wave 0, Cut 4).
+    // Customize… (`customize.open`) opens an agent chat, not Settings > Sidebar, and is off
+    // right-click menus, so it is no second way to this screen.
+    let contexts: Vec<&str> = action.surface_plan.context_menus.iter().map(|p| p.context).collect();
+    assert_eq!(contexts, ["sidebarBackground", "sidebarSection"]);
+    assert!(
+        action.surface_plan.context_menus.iter().all(|p| p.group == "view" && p.folder.is_none())
+    );
+    assert_eq!(action.surface_plan.context_menu(), Some(Decision::Offered));
     assert_eq!(action.title.en, "Customize Sidebar…");
     for (index, locale) in strings::LOCALES.iter().enumerate() {
         let title = strings::lookup(action.title.table, action.title.key, index)

@@ -18,6 +18,11 @@ export type NewTabIntent =
 export type NewTabIntentOptions = {
   /// The user's home folder, for `~` and `~/path`; without it those are text.
   home?: string;
+  /// The agent's command and skill names, without the `/` (the names the field draws blue). A
+  /// `/name` whose first word is one of them is a prompt, not a file at the disk's root (user
+  /// 2026-11-26: a picked `/emil-ask-emil` offered `file:///emil-ask-emil` on top). The page alone
+  /// knows them; the Swift `NewTabIntent` (CLI, MCP) has no agent list.
+  commands?: ReadonlySet<string>;
 };
 
 /// The leading character that turns the tab into a terminal.
@@ -102,7 +107,7 @@ export function classifyNewTabInput(input: string, options: NewTabIntentOptions 
   if (!trimmed) return { kind: "none" };
   if (containsPairingLink(trimmed)) return { kind: "refused", reason: "pairing_link" };
   if (trimmed.startsWith(TERMINAL_PREFIX)) return { kind: "terminal", command: trimmed.slice(1).trim() };
-  const url = newTabURL(trimmed, options.home);
+  const url = newTabURL(trimmed, options.home, options.commands);
   if (url) return { kind: "url", url };
   return { kind: "prompt", text: trimmed };
 }
@@ -110,18 +115,49 @@ export function classifyNewTabInput(input: string, options: NewTabIntentOptions 
 /// The address to load for `text`, or undefined for text. BrowserURLResolver's rules, plus
 /// Chromium internal pages (`chrome://`, `chrome-extension://`, `about:` aliases) in canonical
 /// form, which the app opens in a Chromium tab; then the file-name filter.
-export function newTabURL(input: string, home?: string): string | undefined {
+export function newTabURL(input: string, home?: string, commands?: ReadonlySet<string>): string | undefined {
   const trimmed = input.trim();
   if (!trimmed) return undefined;
+  // Before the wrap breaks go: `/emil-color` on its own line is no part of `/emil-colornow`.
+  if (namesCommand(trimmed, commands)) return undefined;
   const text = removingWrapBreaks(trimmed);
   if (text === undefined) return undefined;
-  const file = fileURL(text, home);
+  const file = fileURL(text, home, commands);
   if (file !== undefined) return file;
-  if (/\s/u.test(text)) return undefined;
+  if (/\s/u.test(text)) return encodingSpaces(text);
   const scheme = explicitScheme(text);
   if (scheme !== undefined) return explicitURL(text, scheme);
   if (looksLikeFileName(text)) return undefined;
   return schemeLessURL(text);
+}
+
+/// Like BrowserURLResolver.encodingSpaces: a pasted HTTP(S) or file URL may have literal
+/// spaces in its path/query, but never in its authority. Only ASCII spaces are encoded;
+/// other whitespace keeps the input as a prompt.
+function encodingSpaces(text: string): string | undefined {
+  const scheme = explicitScheme(text);
+  if (scheme !== "http" && scheme !== "https" && scheme !== "file") return undefined;
+  const delimiter = text.indexOf("://");
+  if (delimiter < 0) return undefined;
+  const start = delimiter + 3;
+  const endAfterHost = text.slice(start).search(/[/?#]/u);
+  if (endAfterHost < 0) return undefined;
+  const authorityEnd = start + endAfterHost;
+  const firstSpace = text.search(/\s/u);
+  if (firstSpace < 0 || authorityEnd >= firstSpace || /[^\S ]/u.test(text)) return undefined;
+  const encoded = text.replace(/ /g, "%20");
+  // The ordinary explicitURL check only extracts a nonempty host. This new path
+  // must refuse malformed authorities/ports instead of turning bad pasted text
+  // into an Open action (for example https://example.com:bad/path with space).
+  if (scheme === "http" || scheme === "https") {
+    try {
+      const parsed = new URL(encoded);
+      if (parsed.protocol !== `${scheme}:` || !parsed.hostname) return undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return explicitURL(encoded, scheme);
 }
 
 /// The text with wrap breaks from a terminal paste removed when every break comes after the
@@ -143,8 +179,14 @@ function removingWrapBreaks(text: string): string | undefined {
 /// path with a space after a folder (`/Users/me/My Notes.txt`) still is one.
 const isSlashCommandText = (text: string) => /^\/[^/\s]+\s/u.test(text);
 
-function fileURL(text: string, home?: string): string | undefined {
-  if (isSlashCommandText(text)) return undefined;
+/// `/emil-color`, `/cmux:cmux-chat`: a first word that names one of the agent's `commands`, alone too.
+const namesCommand = (text: string, commands?: ReadonlySet<string>) => {
+  const name = /^\/([^/\s]+)(?:\s|$)/u.exec(text)?.[1];
+  return name !== undefined && !!commands?.has(name);
+};
+
+function fileURL(text: string, home?: string, commands?: ReadonlySet<string>): string | undefined {
+  if (isSlashCommandText(text) || namesCommand(text, commands)) return undefined;
   if (text.startsWith("/")) return "file://" + encodePath(text);
   if (!home || (text !== "~" && !text.startsWith("~/"))) return undefined;
   const base = home.endsWith("/") ? home : home + "/";

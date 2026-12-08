@@ -4,7 +4,7 @@
 // line of text per row (popupHost.ts popupItems). David Beyer (2026-11-20): the `/` menu on the main
 // screen had a messy font and ran over the screen's edge. Each row there read as its parts run
 // together ("/modelcmuxModel", "/customize<change>cmuxCustomize cmux by asking"). A row's line
-// must read as the command, then its arguments, then a dash and what it does.
+// must read as the command; the highlighted row's, then its arguments, a dash and what it does.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -63,18 +63,36 @@ const MATCHES: SlashMatch[] = [
   { command: { name: "review", description: "Review a pull request", source: "skill" }, ranges: [] },
 ];
 
-test("each row reads as command, arguments, then a dash and what it does in the native panel", async () => {
+// Every row says what its command does since #50541 (Leo, 2026-11-22: "i think we should have short
+// descriptions of the skills/commands in the composer"); the highlighted row also reads its arguments,
+// and the panel's line follows the highlight (popupHost re-reads the rows on every change).
+test("every row reads as command, a dash and what it does; the highlighted one its arguments too, in the native panel", async () => {
   const host = installDom();
   root = createRoot(host);
-  await act(async () => {
-    root!.render(
-      <SlashMenu matches={MATCHES} active={0} empty="No commands" onHover={() => undefined} onPick={() => undefined} />,
-    );
-  });
+  const show = (active: number) =>
+    act(async () => {
+      root!.render(
+        <SlashMenu
+          matches={MATCHES}
+          active={active}
+          empty="No commands"
+          onHover={() => undefined}
+          onPick={() => undefined}
+        />,
+      );
+    });
+  await show(0);
   const list = dom!.window.document.querySelector("#acpmux-slash-menu")!;
   expect(list).not.toBeNull();
-  const labels = popupItems(list, "list").items.map((item) => item.label);
-  expect(labels).toEqual([
+  const labels = () => popupItems(list, "list").items.map((item) => item.label);
+  expect(labels()).toEqual([
+    "/compact — Clear conversation history but keep a summary",
+    "/model — Model",
+    "/customize — Customize cmux by asking: it changes live, then you apply or discard",
+    "/review — Review a pull request",
+  ]);
+  await show(2);
+  expect(labels()).toEqual([
     "/compact — Clear conversation history but keep a summary",
     "/model — Model",
     "/customize <change> — Customize cmux by asking: it changes live, then you apply or discard",

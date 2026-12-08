@@ -7,6 +7,9 @@ import { translate, type StringKey } from "./i18n";
 const TRANSPORT_TEXT: Record<string, StringKey> = {
   "transport.gesture_required": "transport.gestureRequired",
   "transport.path_outside_roots": "transport.pathOutsideRoots",
+  // A folder or file that is not there: never the generic "The app refused this request."
+  // (a Codex start after a reboot named a wiped folder and read as a dead end).
+  "transport.path_invalid": "transport.pathInvalid",
   "transport.person_required": "transport.personRequired",
   "transport.session_not_in_pane": "transport.sessionNotInPane",
   "transport.intent_invalid": "transport.intentInvalid",
@@ -30,6 +33,19 @@ function refusalCode(error: unknown): unknown {
   return (typeof reason === "string" ? DAEMON_REASON_CODE[reason] : undefined) ?? code;
 }
 
+/// The folder a `transport.path_invalid` names as gone (reason `path.missing`, AcpmuxPathPolicy):
+/// the relay's refusal carries it as `detail`, a native reply (`workspace.useFolder`) in `details.path`.
+export function missingFolder(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const typed = error as { code?: unknown; reason?: unknown; detail?: unknown; details?: unknown };
+  if (typed.code !== "transport.path_invalid") return undefined;
+  if (typed.reason === "path.missing" && typeof typed.detail === "string" && typed.detail) return typed.detail;
+  const details = typed.details as { reason?: unknown; path?: unknown } | undefined;
+  return details?.reason === "path.missing" && typeof details.path === "string" && details.path
+    ? details.path
+    : undefined;
+}
+
 /// Whether the pane's host or acpmux refused the request with a reason the user should see.
 export function isHostRefusal(error: unknown): boolean {
   const code = refusalCode(error);
@@ -50,6 +66,12 @@ const DAEMON_REASON_TEXT: Record<string, StringKey> = {
   // A remote link's folder outside the machine's webRoots and known projects
   // (server/remote_guard.rs `outside_roots`): a save that can never pass reads as one.
   "remote.cwd_outside_roots": "error.cwdOutsideRoots",
+  // Switch to Chat on a terminal whose conversation one process runs (hub/terminal_owner.rs): the
+  // terminal's agent did not quit, or the program in front there is not the agent.
+  "terminal.still_runs": "error.terminalStillRuns",
+  "terminal.not_agent": "error.terminalNotAgent",
+  // The terminal's idle agent still runs a process it started, and nobody agreed to end it.
+  "terminal.works_below": "error.terminalWorksBelow",
 };
 
 // What a malformed-request refusal blocked, by the method the host names (`data.method`): the
@@ -104,6 +126,8 @@ export function knownRefusalText(
       console.error("agent pane: the host refused a request", error);
       return translate(intentInvalidKey(error, intentInvalid));
     }
+    const missing = missingFolder(error);
+    if (missing) return translate("transport.pathMissing", { path: missing });
     return translate(key);
   }
   return undefined;
@@ -132,6 +156,15 @@ export function switchFailedText(kind: "mode" | "model", name: string, error: un
   return reason
     ? translate("switch.modelFailed", { model: name, reason })
     : translate("switch.modelFailedPlain", { model: name });
+}
+
+/// "Couldn't set {option} to {value}: {reason}" for a held pick of a start (its level, its machine size) the host
+/// refused: the option and the choice by the names the menu showed, so the person knows which pick to make again.
+/// Before, the line was the bare reason ("Click the choice again to apply it.") and named no choice. A pick whose
+/// option the chat does not name (`option` undefined) keeps the bare reason.
+export function optionFailedText(option: string | undefined, value: string, error: unknown): string {
+  const reason = errorMessage(error);
+  return option ? translate("switch.optionFailed", { option, value, reason }) : reason;
 }
 
 /// A New Tab start that ended because it was cancelled, not because it failed: Not now on the

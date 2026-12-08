@@ -3,7 +3,7 @@ public import CoreGraphics
 /// The workspace hover card's sizes at one sidebar density and text size (``SidebarRowTokens/hoverCard``), in
 /// points. A pinned row and a list row open the same card, so it follows the rows it opens from (Lawrence
 /// 2026-11-03: "make sure size of the pinned summary thing reflect size of ui compactness i chose").
-public nonisolated struct SidebarHoverCardMetrics: Equatable, Sendable {
+public nonisolated struct SidebarHoverCardMetrics: Equatable, Sendable, Decodable {
     /// Around the card's content.
     public var padding: CGFloat
     /// The card's one icon column: the kind icon, the status mark, each fact's and each tab's icon.

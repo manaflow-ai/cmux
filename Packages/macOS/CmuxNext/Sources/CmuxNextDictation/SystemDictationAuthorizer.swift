@@ -1,4 +1,5 @@
 import AVFoundation
+import CmuxNextCompat
 import Foundation
 import Speech
 
@@ -21,7 +22,7 @@ public struct SystemDictationAuthorizer: DictationAuthorizing {
     }
 
     public func requestMicrophoneAuthorization() async -> Bool {
-        await AVCaptureDevice.requestAccess(for: .audio)
+        await requestCaptureAccess(.audio)
     }
 
     public func speechRecognitionAuthorization() async -> DictationAuthorizationStatus {

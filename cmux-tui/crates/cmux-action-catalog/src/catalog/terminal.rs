@@ -117,6 +117,45 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "terminal paste-last-screenshot",
         ..Action::DEFAULT
     },
+    // Insert Path: a file panel, then the chosen files' and folders' paths, shell-quoted and
+    // space-separated, pasted into the terminal's input, as a drop of those files does. A `path`
+    // argument (action.run, MCP) inserts that path without the panel. Ctrl-Cmd-I in a terminal
+    // only: the browser's View Site Information keeps it there.
+    Action {
+        id: "insertPath",
+        group: GROUP,
+        title: t("ActionCatalog", "action.insertPath", "Insert Path…"),
+        keywords: &["file", "folder", "path", "choose", "browse", "paste"],
+        default_shortcut: Some(Shortcut { key: "i", modifiers: CTRL | CMD }),
+        category: "terminal",
+        symbol: "text.insert",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menu_exemption: Some("liveInput"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::PATH.optional()],
+        requires: &["terminalFocused"],
+        targets: &["pane"],
+        cli_name: "terminal insert-path",
+        ..Action::DEFAULT
+    },
+    // Connected Devices: the tab's terminal's shared grid and why, every device showing it with the
+    // size it asks for, and this Mac's Terminal Size When Shared (`mobile.terminalSizing`,
+    // `mobile.terminalSizingOrder`), in one popover. The iPhone's terminal title menu has the same
+    // row, and the Mac pane's size chip (top-trailing, while another device sizes the terminal)
+    // opens the same popover. Aziz, 2026-12-04: "Similar configuration should be accessible via
+    // the context menu of the tab on Mac."
+    Action {
+        id: "terminal.connectedDevices",
+        group: GROUP,
+        title: t("ActionCatalog", "action.terminal.connectedDevices", "Connected Devices…"),
+        keywords: &["iphone", "phone", "ipad", "device", "devices", "connected", "shared", "size", "sizing", "resize", "dimensions", "columns", "rows", "grid", "take over"],
+        category: "terminal",
+        symbol: "iphone",
+        surfaces: PALETTE | CONTEXT_MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menus: &[Placement::at("tab", "identity", 592)], ..SurfacePlan::DEFAULT },
+        targets: &["tab"],
+        cli_name: "action terminal-connected-devices",
+        ..Action::DEFAULT
+    },
     Action {
         id: "terminal.keep",
         group: GROUP,
@@ -128,6 +167,23 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::ON.optional()],
         targets: &["tab"],
         cli_name: "terminal keep",
+        ..Action::DEFAULT
+    },
+    // Show Last Line in Sidebar: the tab's terminal's last output line under its workspace in the
+    // sidebar (`terminal-tail-pin-v1`), as `cmux terminal <term> pin-tail on|off`; off clears it.
+    // In the workspace category, where the line shows: a row in a terminal category needs its App
+    // handler before it lands (HandlerCoverage), and this one's follows the re-pin.
+    Action {
+        id: "terminal.pinTail",
+        group: GROUP,
+        title: t("ActionCatalog", "action.terminal.pinTail", "Show Last Line in Sidebar"),
+        keywords: &["pin", "tail", "last line", "output", "status", "sidebar"],
+        category: "workspace",
+        symbol: "sidebar.left",
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::ON.optional()],
+        targets: &["tab"],
+        cli_name: "terminal pin-tail",
         ..Action::DEFAULT
     },
     // Show Terminal in New Tab: a new tab in the pane showing a live terminal (one kept running
@@ -156,7 +212,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "eraser",
         surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "reset", 300).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         requires: &["terminalFocused"],
         targets: &["pane"],
         cli_name: "terminal clear-screen-keep-scrollback",
@@ -192,6 +248,25 @@ pub static ACTIONS: &[Action] = &[
         targets: &["pane"],
         cli_name: "terminal find-in-directory",
         main_menu: Some("edit"),
+        ..Action::DEFAULT
+    },
+    // Go to Directory: the focused terminal's shell changes to a typed directory (`cd`), as
+    // Finder's Go to Folder (Shift-Cmd-G). Shift-Cmd-G's other owners (Group Selected Workspaces,
+    // the browser's Find Previous) keep it outside a focused terminal.
+    Action {
+        id: "terminal.goToDirectory",
+        group: GROUP,
+        title: t("ActionCatalog", "action.terminal.goToDirectory", "Go to Directory…"),
+        keywords: &["cd", "folder", "path", "change directory", "jump"],
+        default_shortcut: Some(Shortcut { key: "g", modifiers: SHIFT | CMD }),
+        category: "terminal",
+        symbol: "arrow.right.circle",
+        surfaces: PALETTE | KEYBOARD,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menu_exemption: Some("liveInput"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::PATH],
+        requires: &["terminalFocused"],
+        targets: &["tab"],
+        cli_name: "terminal go-to-directory",
         ..Action::DEFAULT
     },
     Action {
@@ -248,7 +323,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "text.magnifyingglass",
         surfaces: PALETTE | KEYBOARD | MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menus: &[Placement::at("terminalSelection", "edit", 3)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         targets: &["pane"],
         cli_name: "terminal use-selection-for-find",
         main_menu: Some("edit"),
@@ -292,7 +367,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "arrow.counterclockwise",
         surfaces: CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "reset", 301).folder("options")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         requires: &["terminalFocused"],
         targets: &["pane"],
         cli_name: "terminal reset",
@@ -364,7 +439,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "arrow.clockwise.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "edit", 5).folder("tools")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         requires: &["terminalFocused"],
         targets: &["pane"],
         cli_name: "terminal run-last-command-again",
@@ -378,7 +453,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "wrench.and.screwdriver",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "edit", 9).folder("tools")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "edit", 9)], ..SurfacePlan::DEFAULT },
         requires: &["terminalFocused"],
         targets: &["tab"],
         cli_name: "terminal fix-last-command",
@@ -392,7 +467,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "text.bubble",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "edit", 8).folder("tools")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         requires: &["terminalFocused"],
         targets: &["tab"],
         cli_name: "terminal send-last-output-to-chat",
@@ -406,7 +481,7 @@ pub static ACTIONS: &[Action] = &[
         category: "terminal",
         symbol: "bubble.left.and.text.bubble.right",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menus: &[Placement::at("terminalSelection", "edit", 7).folder("tools")], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("liveInput")), context_menus: &[Placement::at("terminalSelection", "edit", 7)], ..SurfacePlan::DEFAULT },
         requires: &["terminalFocused"],
         targets: &["tab"],
         cli_name: "terminal send-selection-to-chat",
@@ -419,8 +494,9 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["finder", "editor", "open in"],
         category: "terminal",
         symbol: "arrow.up.forward.app",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "inspect", 0).folder("tools")], ..SurfacePlan::DEFAULT },
-        arguments: &[args::APP],
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("terminalSelection", "inspect", 0)], ..SurfacePlan::DEFAULT },
+        // `app`: an editor id (listed, the default first), `finder`, `terminal`, or any app by name, bundle id or path.
+        arguments: &[args::EDITOR],
         targets: &["pane"],
         cli_name: "terminal open-current-directory-in",
         ..Action::DEFAULT

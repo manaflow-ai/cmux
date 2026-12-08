@@ -32,8 +32,9 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
         WebProjection.shared.served(webView, isDocument: task.request.mainDocumentURL == task.request.url) // a projection window's pane loads from its server
         if task.request.httpMethod.map({ $0 == "GET" }) ?? true,
            let url = task.request.url, AgentPaneRenderFrame.isFrame(url) {
-            let data = AgentPaneRenderFrame.document
-            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: AgentPaneRenderFrame.isArtifact(url))
+            let artifact = AgentPaneRenderFrame.isArtifact(url)
+            let data = AgentPaneRenderFrame.body(artifact: artifact)
+            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: artifact)
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
             task.didReceive(response ?? URLResponse(url: url, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8"))
             task.didReceive(data)
@@ -100,7 +101,9 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Reads `file` off the main thread.
     @concurrent nonisolated static func read(_ file: URL) async -> Data? {
         // concurrency-allow: @concurrent, so this read never runs on the main actor
-        try? Data(contentsOf: file, options: .mappedIfSafe)
+        if let data = try? Data(contentsOf: file, options: .mappedIfSafe) { return data }
+        // The app stores the pane's lazy chunks packed (pack-webviews-chunks.py, CMUX-570).
+        return PagePackedFile.read(file)
     }
 
     /// The file `url` names inside `root`, or nil for another scheme or

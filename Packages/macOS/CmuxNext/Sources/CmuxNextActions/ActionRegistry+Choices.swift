@@ -11,11 +11,15 @@ extension ActionRegistry {
     func makeChoicesItem(for descriptor: ActionDescriptor, target: ActionTargetRef?, in context: ActionContext,
                          arguments: [String: ActionValue] = [:]) -> NSMenuItem? {
         guard let title = title(for: descriptor.id), let action = action(for: descriptor.id),
-              Self.isAvailable(descriptor, in: context, debugActionsOffered: debugActions.offeredToPerson), action.isEnabled(),
-              let (argument, cases, current) = ActionTargetChoices.resolve(descriptor, target: target, in: self)
+              Self.isAvailable(descriptor, in: context, debugActionsOffered: debugActions.offeredToPerson), action.isEnabled()
         else { return nil }
         let trailer = choiceTrailer(for: descriptor.id, target: target, in: context)
-        guard !cases.isEmpty || trailer != nil else { return nil }
+        // A row with a trailer shows with no values listed too (Add Tab to Group > Add Tab to New Group), so its
+        // first listable target argument stands in when nothing lists it here.
+        guard let (argument, cases, current) = ActionTargetChoices.resolve(descriptor, target: target, in: self)
+                ?? trailer.flatMap({ _ in descriptor.arguments.first { ActionTargetChoices.kind(of: $0, in: descriptor) != nil }.map { ($0, [], nil) } }),
+              !cases.isEmpty || trailer != nil
+        else { return nil }
         let submenu = NSMenu(title: title)
         let coordinator = ActionChoicesMenuCoordinator(registry: self, action: descriptor.id, argument: argument.name, target: target)
         // `NSMenu.delegate` is weak; the coordinator lives as long as the menu.
@@ -80,9 +84,7 @@ extension ActionRegistry {
     /// The menu items of an argument: every case of an enumeration, or the
     /// pinned values of a suggested string.
     nonisolated static func menuChoices(_ argument: ActionArgument) -> (ActionArgument, [ActionEnumCase])? {
-        if case .enumeration(let cases) = argument.kind { return (argument, cases) }
-        if let suggestions = argument.suggestions, !suggestions.pinned.isEmpty { return (argument, suggestions.pinned) }
-        return nil
+        MenuChoiceRules.menuChoices(argument)
     }
 }
 

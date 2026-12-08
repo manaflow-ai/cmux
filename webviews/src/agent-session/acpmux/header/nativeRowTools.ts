@@ -11,9 +11,7 @@ import { HEADER_SYMBOLS } from "./headerSymbols";
 import type { HeaderQuickTool } from "./headerQuickTools";
 import type { HeaderPullRequest } from "./headerState";
 import type { PullRequestOps, HeaderOperationAction } from "./pullRequestOps";
-import type { WorktreeOps } from "./worktreeOps";
 import { pullRequestStatus, checkPresentation } from "./pullRequestOps";
-import type { HeaderWorktree } from "./worktreePillModel";
 import { intl } from "../../../ui/intl";
 
 export const NATIVE_MAX_TOOLS = 16;
@@ -68,7 +66,6 @@ export interface NativeRowNeedsYou {
   onFailure?: (item: NeedsYouItem, action: "answer" | "ask", error: unknown) => void;
 }
 export interface NativeRowExtras {
-  worktree?: { value: HeaderWorktree; ops: WorktreeOps };
   pullRequest?: { value: HeaderPullRequest; ops: PullRequestOps };
   needsYou?: NativeRowNeedsYou;
 }
@@ -82,7 +79,9 @@ export interface RowToolBinding {
   variableMenu?: NativeRowMenuItem[];
 }
 
-const characters = intl.Segmenter(undefined, { granularity: "grapheme" });
+// Made on first use, not while the pane's modules evaluate ahead of its handshake.
+let segmenter: Intl.Segmenter | undefined;
+const characters = () => (segmenter ??= intl.Segmenter(undefined, { granularity: "grapheme" }));
 const encoder = new TextEncoder();
 
 /// Match AgentPaneTabRowTools.swift: non-empty, at most 64 graphemes and 256 UTF-8 bytes.
@@ -103,7 +102,7 @@ export function boundedNativeText(value: string, fallback = "…"): string {
 function boundTextNow(value: string, fallback: string): string {
   // Only the first graphemes are read: a long label (a prompt) is not segmented whole.
   const parts: string[] = [];
-  for (const part of characters.segment(value.trim())) {
+  for (const part of characters().segment(value.trim())) {
     if (parts.length >= NATIVE_MAX_TEXT_GRAPHEMES) break;
     parts.push(part.segment);
   }
@@ -114,7 +113,7 @@ function boundTextNow(value: string, fallback: string): string {
   }
   if (result) return result;
   const safeFallback =
-    Array.from(characters.segment(fallback), (part) => part.segment)
+    Array.from(characters().segment(fallback), (part) => part.segment)
       .slice(0, 1)
       .join("") || "…";
   return encoder.encode(safeFallback).byteLength <= NATIVE_MAX_TEXT_BYTES ? safeFallback : "…";
@@ -122,7 +121,7 @@ function boundTextNow(value: string, fallback: string): string {
 /// Visible text has a tighter budget than accessibility/menu labels. Keep both ends of branch names.
 export function nativeVisibleText(value: string, fallback = "…"): string {
   const clean = (value || fallback).replace(/[\r\n\v\f\u0085\u2028\u2029]/g, " ").trim() || "…";
-  const parts = Array.from(characters.segment(clean), (part) => part.segment);
+  const parts = Array.from(characters().segment(clean), (part) => part.segment);
   let left = Math.ceil(parts.length / 2),
     right = Math.floor(parts.length / 2);
   if (
@@ -231,43 +230,13 @@ function addMessages(menu: NativeRowMenuItem[], prefix: string, messages: string
     menu.push({ id: `${prefix}.message:${index}`, label: menuLabel(message), enabled: false }),
   );
 }
-function worktreeBinding(
-  extra: NonNullable<NativeRowExtras["worktree"]>,
-  t: Translate,
-  key: NativeMenuKey,
-): RowToolBinding {
-  const { value, ops } = extra;
-  const identity = key(ops.identity || "worktree");
-  const menu: NativeRowMenuItem[] = [],
-    runs = new Map<string, () => void>();
-  // Like the DOM popover, a new chat still opens the worktree facts before mutations are available.
-  const detail = value.base
-    ? t("header.worktreeFrom", { main: value.mainRoot, base: value.base })
-    : t("header.worktreeOf", { main: value.mainRoot });
-  addMessages(menu, "worktree.facts", [value.branch, detail]);
-  addAction(menu, runs, `worktree.apply:${identity}`, ops.apply);
-  addAction(menu, runs, `worktree.${ops.keep ? "removeAnyway" : "remove"}:${identity}`, ops.remove);
-  addAction(menu, runs, `worktree.keep:${identity}`, ops.keep);
-  addMessages(menu, "worktree", ops.messages);
-  return {
-    tool: {
-      id: "worktree",
-      symbol: HEADER_SYMBOLS["git.worktree"]!,
-      label: boundedNativeText(value.branch, "Worktree"),
-      text: nativeVisibleText(value.branch, "Worktree"),
-      enabled: true,
-      toggled: false,
-      menu,
-    },
-    runMenu: (id) => runs.get(id)?.(),
-  };
-}
 function pullRequestBinding(
   extra: NonNullable<NativeRowExtras["pullRequest"]>,
   t: Translate,
   key: NativeMenuKey,
 ): RowToolBinding {
-  const { value, ops } = extra;
+  const { ops } = extra;
+  const value = ops.displayed ?? extra.value;
   const identity = key(ops.identity || "pullRequest");
   const revision = key(JSON.stringify(value.checkList));
   const menu: NativeRowMenuItem[] = [],
@@ -283,6 +252,9 @@ function pullRequestBinding(
   addAction(menu, runs, `pullRequest.merge:${identity}`, ops.start);
   addAction(menu, runs, `pullRequest.confirm:${identity}`, ops.confirm);
   addAction(menu, runs, `pullRequest.cancel:${identity}`, ops.cancel);
+  ops.actions?.forEach((action) => addAction(menu, runs, `pullRequest.action:${identity}:${action.id}`, action));
+  if (ops.headSha) addMessages(menu, "pullRequest.head", [ops.headSha]);
+  addMessages(menu, "pullRequest.action", ops.actionMessages ?? []);
   addMessages(menu, "pullRequest", ops.question ? [ops.question, ...ops.messages] : ops.messages);
   const variableMenu = value.checkList.map((check, index) => {
     const id = `pullRequest.check:${identity}:${revision}:${index}`;
@@ -434,7 +406,6 @@ export function nativeRowToolBindings(
 ): RowToolBinding[] {
   const key = menuKeys();
   const bindings: RowToolBinding[] = [
-    ...(extras?.worktree ? [worktreeBinding(extras.worktree, t, key)] : []),
     ...(extras?.pullRequest ? [pullRequestBinding(extras.pullRequest, t, key)] : []),
     ...(panel
       ? [

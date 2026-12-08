@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agentDisplayName } from "./agents";
 import { translate, type Translate } from "./i18n";
 import { providerName } from "./modelVariants";
+import { afterNextPaint } from "./afterNextPaint";
 /** The session/selected-route auth verdict from acpmux. Unknown is never a refusal. */
 export type SessionAuthState =
   | "ready"
@@ -269,7 +270,59 @@ export function slashLogin(
 export type SessionAuthQuery =
   | { sessionId: string }
   | { target: { harness: string; host?: string; routeId?: string; cwd?: string } };
+
+/// The sign-in the composer's Send waits on (cmux#65995). A started chat's own, unless its next
+/// message runs on another harness: a held pick of another harness's model, which the send forks
+/// the chat onto (forkHold.ts), or a switch that waits for the next prompt (harnessSwitch.ts). Then
+/// that harness's, asked as a new chat's target on this Mac, and nothing for a chat off this Mac
+/// (the fork starts on the chat's host, which answers for its own start). A chat whose last turn
+/// failed signed out never holds the message that switches away from it: before, the source chat's
+/// "signed out" refused the very send that forked to a signed-in harness, so the chat never forked.
+/// A chat with no session yet asks about the harness its composer shows, on this Mac only.
+export function composerAuthQuery({
+  sessionId,
+  harness,
+  next,
+  cwd,
+  local,
+}: {
+  sessionId?: string;
+  /// The harness the chat runs (or, with no session, the one its composer shows).
+  harness?: string;
+  /// The harness the next message runs on when it is not the chat's own.
+  next?: string;
+  cwd?: string;
+  /// The composer's agent runs on this Mac (App.tsx `agentLocal`).
+  local: boolean;
+}): SessionAuthQuery | undefined {
+  const folder = cwd?.startsWith("/") ? { cwd } : {};
+  if (sessionId && next && next !== harness) return local ? { target: { harness: next, ...folder } } : undefined;
+  if (sessionId) return { sessionId };
+  return harness && local ? { target: { harness, ...folder } } : undefined;
+}
 export type ReadSessionAuth = (query: SessionAuthQuery, refresh?: boolean) => Promise<unknown>;
+
+/// The last verdict each reader (a page's acpmux link) had for a harness on a machine and route,
+/// whatever the folder. A New Tab spare checks its harness with no folder (it knows none); the Cmd-T
+/// that adopts it names one, which is a new check that probes again (hundreds of ms). Until it
+/// answers the page draws this verdict (`drawn`), so the adopted page's first frame already has its
+/// sign-in line and nothing moves in later (Leo, 2026-11-08: "the animation makes the thing blank in
+/// between"). Kept outside the hook, so an adoption that remounts the screen keeps it too.
+const lastVerdicts = new WeakMap<ReadSessionAuth, Map<string, SessionAuth>>();
+
+/// What a target check names but its folder (and the auth epoch); none for a chat's own check.
+function verdictKey(query: SessionAuthQuery | undefined, epoch: string | number): string | undefined {
+  return query && "target" in query
+    ? JSON.stringify([query.target.harness, query.target.host ?? null, query.target.routeId ?? null, epoch])
+    : undefined;
+}
+
+/// How many chats' last sign-in answers a pane keeps (useSessionAuth `answered`).
+const ANSWERS_KEPT = 32;
+
+/// `auth` is this query's verdict (its answer, or its own last one): unknown until it has one, and the
+/// only one that may hold a send. `drawn` is what the page shows: the same, or while a check of another
+/// folder runs, the last verdict for this harness, machine and route (`lastVerdicts`).
 
 export function useSessionAuth(
   query: SessionAuthQuery | undefined,
@@ -289,42 +342,78 @@ export function useSessionAuth(
     refreshEpoch,
   });
   const [result, setResult] = useState<{ selection: typeof selection; auth: SessionAuth }>();
+  /// Each chat's last answer, so a chat shown again draws its sign-in state at once rather than
+  /// "Checking…": its probe still runs, and an answer that says the same thing renders nothing (a
+  /// chat switch rendered the whole pane once more for it before its first frame painted).
+  const answered = useRef<{ read: typeof read; byKey: Map<string, SessionAuth> }>({ read, byKey: new Map() });
+  if (answered.current.read !== read) answered.current = { read, byKey: new Map() };
+  const answerKey = JSON.stringify([key, epoch]);
+  const known = answered.current.byKey.get(answerKey);
   useEffect(() => {
     if (!read || !selected) return;
     let live = true;
     const selectionChanged = checked.current.selection !== selection;
     const probe =
       selectionChanged || checked.current.refresh !== refresh || checked.current.refreshEpoch !== refreshEpoch;
-    checked.current = { selection, refresh, refreshEpoch };
-    void read(selected, probe).then(
-      (reply) => {
-        if (!live) return;
-        const auth = readSessionAuth(reply);
-        const scopeMismatch =
-          ("sessionId" in selected && auth.fromSessionId && auth.fromSessionId !== selected.sessionId) ||
-          ("target" in selected &&
-            ((auth.harness !== undefined && auth.harness !== selected.target.harness) ||
-              (auth.host ?? undefined) !== selected.target.host ||
-              (selected.target.routeId !== undefined && auth.routeId !== selected.target.routeId)));
-        if (scopeMismatch) {
-          setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
-          return;
-        }
-        setResult({ selection, auth });
-      },
-      () => {
-        if (live)
-          setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
-      },
-    );
+    // A new selection reads its sign-in after the frame that draws it: a reply that came first (a
+    // local daemon answers at once) would render the pane again before that frame paints. What was
+    // checked is noted when the read goes out, so a run again before that frame (it cancels this
+    // read) still reads after the frame, and still fresh.
+    const ask = () => {
+      checked.current = { selection, refresh, refreshEpoch };
+      void read(selected, probe).then(
+        (reply) => {
+          if (!live) return;
+          const auth = readSessionAuth(reply);
+          const scopeMismatch =
+            ("sessionId" in selected && auth.fromSessionId && auth.fromSessionId !== selected.sessionId) ||
+            ("target" in selected &&
+              ((auth.harness !== undefined && auth.harness !== selected.target.harness) ||
+                (auth.host ?? undefined) !== selected.target.host ||
+                (selected.target.routeId !== undefined && auth.routeId !== selected.target.routeId)));
+          if (scopeMismatch) {
+            setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
+            return;
+          }
+          const verdict = verdictKey(selected, epoch);
+          if (verdict) {
+            const verdicts = lastVerdicts.get(read) ?? new Map<string, SessionAuth>();
+            lastVerdicts.set(read, verdicts);
+            if (auth.state === "unknown") verdicts.delete(verdict);
+            else verdicts.set(verdict, auth);
+          }
+          const kept = answered.current.byKey;
+          const before = kept.get(answerKey);
+          kept.delete(answerKey);
+          kept.set(answerKey, auth);
+          if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value as string);
+          // The chat drawn from its last answer, and this one says the same: nothing changes on screen.
+          setResult((previous) =>
+            previous?.selection !== selection && before && JSON.stringify(before) === JSON.stringify(auth)
+              ? previous
+              : { selection, auth },
+          );
+        },
+        () => {
+          if (live)
+            setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
+        },
+      );
+    };
+    const cancel = selectionChanged ? afterNextPaint(ask) : (ask(), undefined);
     return () => {
       live = false;
+      cancel?.();
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- answerKey is key and epoch, which selection holds.
   }, [read, selected, selection, refresh, refreshEpoch, version]);
   const recheck = useCallback(() => setRefresh((n) => n + 1), []);
+  const current = result?.selection === selection ? result.auth : known;
+  const fallback = current ? undefined : verdictKey(selected, epoch);
   return {
-    auth: result?.selection === selection ? result.auth : UNKNOWN_AUTH,
-    pending: Boolean(read && selected) && result?.selection !== selection,
+    auth: current ?? UNKNOWN_AUTH,
+    drawn: current ?? (read && fallback ? lastVerdicts.get(read)?.get(fallback) : undefined) ?? UNKNOWN_AUTH,
+    pending: Boolean(read && selected) && current === undefined,
     recheck,
   };
 }

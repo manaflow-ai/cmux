@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! What one small update costs as the sessions grow (Leo 2026-11-04: "never ... acceptable ...
 //! linear time growth degradation"): the hub's per-event paths at 100, 1,000 and 3,000 sessions.
 //! Manual: `cargo test -p acpmux --lib update_cost -- --ignored --nocapture --test-threads=1`.
@@ -94,12 +95,12 @@ fn update_cost_usage_pass_prune() {
             // One more tracked chat than listed: it goes.
             let mut trackers: HashMap<String, u64> =
                 (0..=n).map(|i| (format!("s-{i:05}"), 0)).collect();
-            let mut stats = trackers.clone();
+            let stats: std::collections::HashSet<String> = trackers.keys().cloned().collect();
             let started = Instant::now();
-            let gone = super::usage_view::prune_unlisted(&mut trackers, &mut stats, &sources);
+            let gone = super::usage_view::prune_unlisted(&mut trackers, &stats, &sources);
             took += started.elapsed();
             assert_eq!(gone.len(), 1);
-            assert_eq!(stats.len(), n);
+            assert_eq!(trackers.len(), n);
         }
         report("usage_pass_prune", n, rounds, took);
     }

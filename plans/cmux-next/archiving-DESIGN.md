@@ -66,3 +66,15 @@ The document keeps rule 1 (an archived item keeps its section and group) and rul
 list draws them apart: archived workspaces and wholly archived groups (archived, or every workspace archived) sit
 under one "Archive (N)" row at the bottom of the sidebar, closed by default (`SidebarLayout+ArchiveSection`). The
 active workspace, a filter, the session tree and Group by Status draw them in place.
+
+## Drawn: in place again, last and dimmed (2026-11-28, Aziz)
+
+Aziz asked for the look of rule 1-3 back after cmux#51734 took archived rows out of the sidebar: "on archived
+workspaces, bring back the old behavior where they go to the end of the workspace group and are dimmed". The list
+draws every archived workspace in its group (or its section's loose rows), after the live ones, in their manual order,
+dimmed (`SidebarLayoutOptions.sinksArchived`, on by default; `sinkingArchived` in `SidebarLayout+DoneFold.swift`). The
+document already keeps them last (rule 2); the layout keeps them last too for a list whose model order does not
+(a projection, a test fixture). A selected archived row stays at the end; a filter lists every row in place; sunk rows
+never count toward the row limit. The Archive section (`archiveSection`) and the per-list "Archived (N)" row
+(`foldsArchived`) default off and still work when set. Settings > Sidebar > Archived Workspaces keeps its list. Tests:
+`SidebarArchivedAtGroupEndTests`; captures: `tour:sidebar-archived-at-group-end`.

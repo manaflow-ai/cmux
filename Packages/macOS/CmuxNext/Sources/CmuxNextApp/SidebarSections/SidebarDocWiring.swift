@@ -90,10 +90,9 @@ extension SidebarDocument {
     /// document is not active (the older path handles it).
     func handle(_ intent: SidebarIntent, bridge: SidebarBridge, undoable: Bool = true) -> Bool {
         guard docMachines.handle(intent, model: bridge.model, pinTitle: PinStrings.pinWorkspace, unpinTitle: PinStrings.unpinWorkspace,
-                                 undoable: undoable)
-        else { return false }
+                                 undoable: undoable, onShownPatched: { bridge.rows.applyDocumentGroupEdit(intent) }) else { return false }
         // A pin is the home daemon's document; the workspace's own daemon (any session) gets the flag too.
-        if case let .setPinned(ids, pinned) = intent { WorkspacePinFlags.live(bridge.services.machines).mirror(ids.map(\.rawValue), pinned: pinned) }
+        if case let .setPinned(ids, pinned) = intent { WorkspacePinFlags.live(owner: bridge.services.machines.workspace(id:)).mirror(ids.map(\.rawValue), pinned: pinned) }
         return true
     }
 }

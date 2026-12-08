@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! `_acpmux/sessions {pendingOnly: true}`: only the chats that wait on an ask, no other row built.
 //! On 2026-11-02 a Mac whose daemon mirrored 8,572 chats from its peers paced each
 //! 64-row page of its list 4-9 s, and the app's dialog list (`cmux agents dialog list`, the

@@ -9,17 +9,17 @@ struct NewProfileColorTests {
     /// OKLab distance between two tokens' vibrant swatches, the smaller of light and dark: two colors must look apart
     /// in both appearances. Computed here on its own, not with the code under test.
     static func distance(_ a: GroupColor, _ b: GroupColor) -> Double {
-        func lab(_ hex: UInt32) -> (Double, Double, Double) {
-            let lch = ThemeRGB(hex: hex).oklch
+        func lab(_ color: ThemeRGB) -> (Double, Double, Double) {
+            let lch = color.oklch
             let radians = lch.hue * .pi / 180
             return (lch.lightness, lch.chroma * cos(radians), lch.chroma * sin(radians))
         }
-        func apart(_ x: UInt32?, _ y: UInt32?) -> Double {
-            let p = lab(x ?? 0), q = lab(y ?? 0)
+        func apart(_ x: ThemeRGB, _ y: ThemeRGB) -> Double {
+            let p = lab(x), q = lab(y)
             return ((p.0 - q.0) * (p.0 - q.0) + (p.1 - q.1) * (p.1 - q.1) + (p.2 - q.2) * (p.2 - q.2)).squareRoot()
         }
-        return min(apart(GroupColor.vibrantDark[a], GroupColor.vibrantDark[b]),
-                   apart(GroupColor.vibrantLight[a], GroupColor.vibrantLight[b]))
+        return min(apart(a.rgb(.swatch, dark: true), b.rgb(.swatch, dark: true)),
+                   apart(a.rgb(.swatch, dark: false), b.rgb(.swatch, dark: false)))
     }
 
     static func closest(_ colors: [GroupColor]) -> Double {

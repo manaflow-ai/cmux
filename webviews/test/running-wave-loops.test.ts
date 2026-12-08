@@ -25,6 +25,7 @@ await requireBrowserLane("running-wave-loops.test.ts", async () => {
   // The wave's runtime half (ui/wave.ts installWave), as the page bundle runs it.
   const install = await Bun.build({
     entrypoints: [path.join(import.meta.dir, "support/installWave.entry.ts")],
+    format: "iife",
     target: "browser",
   }).then((result) => result.outputs[0].text());
   const items =

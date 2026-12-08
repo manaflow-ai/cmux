@@ -302,6 +302,32 @@ async fn status_reads_the_live_sessions_and_says_the_same() {
     assert_eq!(stuck, [older_stuck]);
 }
 
+/// `_acpmux/status` with `listCounts` (the read `ls --json` makes before its list) answers the
+/// full status's `closedListed`, `closedRemoteListed` and `peers`, and nothing else: none of the
+/// host, disk or agent reads that wait under load (#58414).
+#[tokio::test]
+async fn list_counts_are_the_full_statuss_counts_and_nothing_else() {
+    let hub = memory_hub();
+    session(&hub, 0, "idle");
+    stuck_session(&hub, 1, 1_791_540_000_100);
+    for n in 2..5 {
+        session(&hub, n, "closed");
+    }
+    let (full, _) = call(&hub, method::MUX_STATUS, json!({})).await;
+    let full = full.unwrap();
+    let (counts, _) = call(&hub, method::MUX_STATUS, json!({"listCounts": true})).await;
+    let counts = counts.unwrap();
+    let keys: Vec<&str> = counts.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys.len(), 3, "{counts}");
+    for key in ["closedListed", "closedRemoteListed", "peers"] {
+        assert_eq!(counts[key], full[key], "{key}");
+    }
+    assert_eq!(counts["closedListed"], 3);
+    // Anything but `true` is the full status.
+    let (other, _) = call(&hub, method::MUX_STATUS, json!({"listCounts": false})).await;
+    assert!(other.unwrap().get("stuckSessions").is_some());
+}
+
 /// A hub with a hundred live chats, and `closed` closed ones beside them: the hundred's keys.
 fn batch_hub(closed: usize) -> (Arc<Hub>, Vec<String>) {
     let hub = memory_hub();
@@ -410,4 +436,40 @@ async fn status_cost_beside_closed_rows() {
             let _ = writeln!(file, "{line}");
         }
     }
+}
+
+/// A resolve of this daemon's own chat (`acpmux last`, `send`: `{sessionId, row: true}`) reads
+/// the row the list holds, not the whole detail: on a lane, 60-130 KB a read (2026-11-29).
+#[tokio::test]
+async fn a_resolve_of_an_own_chat_reads_its_row_not_the_detail() {
+    let hub = memory_hub();
+    let id = crate::god_fixture::chat_id(7);
+    let mut meta = crate::god_fixture::session_meta(
+        &id,
+        "chat-7",
+        "/work",
+        &crate::god_fixture::agent_session_id(7),
+        400,
+        1_791_540_000_000,
+    );
+    // What a Claude chat's detail carries and its row does not: its slash commands.
+    let commands: Vec<Value> = (0..300)
+        .map(|n| json!({"name": format!("skill-{n}"), "description": "x".repeat(200)}))
+        .collect();
+    meta["availableCommands"] = Value::Array(commands);
+    hub.insert_test_session(serde_json::from_value(meta).unwrap());
+    let (detail, detail_bytes) = call(&hub, method::MUX_INFO, json!({"sessionId": id})).await;
+    assert!(detail.unwrap().get("availableCommands").is_some());
+    let (row, row_bytes) =
+        call(&hub, method::MUX_INFO, json!({"sessionId": "chat-7", "row": true})).await;
+    let row = row.unwrap();
+    let (list, _) = call(&hub, method::MUX_SESSIONS, json!({})).await;
+    let mut listed = listed_by_key(&list.unwrap())[&id].clone();
+    listed["row"] = json!(true);
+    assert_eq!(row, listed, "the reply is the list's row, marked");
+    assert_eq!(crate::session_identity::routed_id(&row).unwrap(), id);
+    eprintln!(
+        "info reply bytes for a resolve: before {detail_bytes} (the detail), after {row_bytes} (the row)"
+    );
+    assert!(row_bytes * 20 < detail_bytes, "row {row_bytes} B vs detail {detail_bytes} B");
 }

@@ -52,6 +52,9 @@ pub(super) struct SessionEventStreamStart {
     /// What this stream sent of its terminals; at the start, what the
     /// replayed batches of a resume carry.
     sent: SentTerminals,
+    /// What a remote device's stream leaves out of each item: an incognito
+    /// workspace's rows, judged again at each item (`incognito_remote.rs`).
+    incognito: super::incognito_remote::StreamFilter,
 }
 
 /// A stream cursor: the registry `generation` and `revision` and, for a
@@ -91,7 +94,7 @@ pub(super) fn prepare_session_event_stream(
     // Before the snapshot: a live change after it reaches this stream.
     let mut live_sequence = mux.terminal_live_sequence();
     let live_cursor =
-        mux.control_clients.supports_capability(client, super::SESSION_LIVE_CURSOR_CAPABILITY);
+        mux.control_clients().supports_capability(client, super::SESSION_LIVE_CURSOR_CAPABILITY);
     let position = |sequence: u64| live_cursor.then(|| mux.terminal_live_position(sequence));
     let mut snapshot = resource_session_snapshot(mux, client, &request.selectors)?;
     if let (Some(live), Some(cursor)) =
@@ -314,6 +317,7 @@ pub(super) fn prepare_session_event_stream(
             live_sequence,
             live_cursor,
             sent,
+            incognito: super::incognito_remote::StreamFilter::start(mux, client),
         },
     ))
 }
@@ -330,9 +334,10 @@ pub(super) fn start_session_event_stream(
     let worker_writer = writer.clone();
     let spawn = std::thread::Builder::new()
         .name("mux-resource-session-events".into())
+        .stack_size(super::RESOURCE_WORKER_STACK_BYTES)
         .spawn(move || run_session_event_stream(&worker_mux, client, &worker_writer, start));
     if spawn.is_err() {
-        let _ = mux.control_clients.take_resource_stream(client, &stream_id);
+        let _ = mux.control_clients().take_resource_stream(client, &stream_id);
         let end = resource_stream_end(
             &stream_id,
             "error",
@@ -357,7 +362,8 @@ pub(super) fn run_session_event_stream(
     writer: &MessageWriter,
     mut stream: SessionEventStreamStart,
 ) {
-    for (cursor, item) in stream.initial_items.drain(..) {
+    for (cursor, mut item) in stream.initial_items.drain(..) {
+        stream.incognito.prune(mux, &mut item);
         if stream.canceled.load(Ordering::Acquire)
             || !send_resource_stream_item(
                 writer,
@@ -368,7 +374,7 @@ pub(super) fn run_session_event_stream(
                 item,
             )
         {
-            mux.control_clients.finish_resource_stream(
+            mux.control_clients().finish_resource_stream(
                 client,
                 &stream.stream_id,
                 stream.outbound.id,
@@ -446,7 +452,7 @@ pub(super) fn run_session_event_stream(
         }
         stream.live_sequence = live;
     }
-    mux.control_clients.finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
+    mux.control_clients().finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
 }
 
 /// What a send step left of the stream.
@@ -576,7 +582,7 @@ fn send_committed(
             let cursor = stream.cursor(mux, &page.generation, batch.revision, stream.live_sequence);
             let revision = batch.revision;
             note_committed_terminals(&batch.changes, &mut stream.sent, false);
-            let item = match delta_item(mux, client, &page.generation, &cursor, batch) {
+            let mut item = match delta_item(mux, client, &page.generation, &cursor, batch) {
                 Ok(item) => item,
                 Err(error) => {
                     eprintln!("cmux-tui: session.events: placement restatement failed: {error:#}");
@@ -584,6 +590,7 @@ fn send_committed(
                     return Sent::Ended;
                 }
             };
+            stream.incognito.prune(mux, &mut item);
             let _ =
                 writer.update_stream_overflow(&stream.outbound, &gap(stream, Some(cursor.clone())));
             if stream.canceled.load(Ordering::Acquire)
@@ -596,7 +603,7 @@ fn send_committed(
                     item,
                 )
             {
-                mux.control_clients.finish_resource_stream(
+                mux.control_clients().finish_resource_stream(
                     client,
                     &stream.stream_id,
                     stream.outbound.id,
@@ -672,7 +679,7 @@ fn send_live_terminal(
         mark.unwrap_or(stream.live_sequence),
     );
     let revision = stream.last_revision.to_string();
-    let item = json!({
+    let mut item = json!({
         "kind":"delta",
         "cursor":cursor,
         "previous_revision":revision,
@@ -681,6 +688,7 @@ fn send_live_terminal(
             "kind":"upsert", "sequence":0, "resource":"terminal", "id":terminal, "value":value,
         }],
     });
+    stream.incognito.prune(mux, &mut item);
     if stream.canceled.load(Ordering::Acquire)
         || !send_resource_stream_item(
             writer,
@@ -691,7 +699,7 @@ fn send_live_terminal(
             item,
         )
     {
-        mux.control_clients.finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
+        mux.control_clients().finish_resource_stream(client, &stream.stream_id, stream.outbound.id);
         return Sent::Closed;
     }
     stream.next_sequence = stream.next_sequence.saturating_add(1);
@@ -712,7 +720,7 @@ fn delta_item(
 ) -> anyhow::Result<Value> {
     let mut changes = batch.changes;
     if let Some(shift) = batch.placement_shift.as_ref().and_then(PlacementShift::from_value)
-        && !mux.control_clients.supports_capability(client, PLACEMENT_SHIFT_CAPABILITY)
+        && !mux.control_clients().supports_capability(client, PLACEMENT_SHIFT_CAPABILITY)
         && let Some(array) = changes.as_array_mut()
     {
         let all = current_placements(mux, generation)?;

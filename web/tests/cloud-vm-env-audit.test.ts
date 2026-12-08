@@ -381,7 +381,7 @@ describe("required runtime env keys cover the production provider path", () => {
     }
   });
 
-  test("retired subrouter and coderouter access-gate keys are flagged as legacy, not demanded", () => {
+  test("retired model pool gateway and coderouter access-gate keys are flagged as legacy, not demanded", () => {
     // Access is team membership only; the runtime ignores these keys, so the
     // audit must tell operators to delete them rather than ask for them.
     for (const key of [

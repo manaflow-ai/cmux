@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A chat's summary names its newest transcript record (`transcriptSeq`), which bookkeeping
 //! never moves. The app's agent pane re-reads a chat it keeps ahead (webviews `direct.ts`
 //! `readAhead`, up to 128 KiB a chat) when this passes the value it read at: `updatedAt` moved

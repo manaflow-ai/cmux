@@ -25,12 +25,13 @@ extension NSView {
             view.alphaValue = fades ? 0 : 1
             view.isHidden = false
         }
-        // Hidden, or fading out (its fade hides it).
-        guard shown || (!view.isHidden && view.alphaValue > 0) else {
-            if !shown, view.isHidden { onHidden?() }
-            return
+        // Hidden, or already fading out while this call also requests a fade.
+        if !shown {
+            if view.isHidden { onHidden?(); return }
+            if fades, view.alphaValue == 0 { return }
         }
         guard fades else {
+            view.layer?.removeAnimation(forKey: "opacity")
             if !shown { view.isHidden = true; onHidden?() }
             if shown, view.alphaValue != 1 { fadeOpacity(view, to: 1, fades: false) }
             return
@@ -39,7 +40,10 @@ extension NSView {
         if !shown {
             CATransaction.setCompletionBlock { [weak view] in // main-proof: CATransaction.h: the completion block is called on the main thread
                 MainActor.assumeIsolated {
-                    if let view, view.alphaValue == 0 { view.isHidden = true; onHidden?() }
+                    if let view, !view.isHidden, view.alphaValue == 0, view.layer?.animation(forKey: "opacity") == nil {
+                        view.isHidden = true
+                        onHidden?()
+                    }
                 }
             }
         }
@@ -56,38 +60,51 @@ extension NSView {
                            token: MotionFade = .hoverReveal, onHidden: (@MainActor () -> Void)? = nil) {
         let fades = requested && Motion.sidebar.duration(token) > 0
         let wasShown = !slot.isHidden && slot.alphaValue > 0
-        let before = slot.layer.map { ($0.presentation() ?? $0).position }
+        let activeBounds = slot.layer.flatMap { $0.animation(forKey: "bounds") != nil ? (Motion.presentationValue($0, "bounds") as? NSValue)?.rectValue : nil }
+        let activePosition = slot.layer.flatMap { $0.animation(forKey: "position") != nil ? (Motion.presentationValue($0, "position") as? NSValue)?.pointValue : nil }
+        let before = slot.layer.flatMap { (Motion.presentationValue($0, "position") as? NSValue)?.pointValue }
         if shown || !wasShown { slot.frame = frame }
-        // The collapse leaves the layer's model narrow; once hidden it gets its resting geometry
-        // back, so the next reveal starts from the slot's real frame.
-        let rest = slot.layer.map { ($0.bounds, $0.position) }
+        let full = CGRect(origin: .zero, size: slot.frame.size)
+        // The collapse leaves the layer's model narrow and shifted; compute resting geometry from
+        // `slot.frame` so a same-frame mid-collapse interruption never captures the collapsed layer state.
+        let rest = slot.layer.map { (full, CGPoint(x: slot.frame.minX + full.width * $0.anchorPoint.x, y: $0.position.y)) }
         setHoverShown(slot, shown, fades: fades, token: token) { [weak slot] in
             if let layer = slot?.layer, let rest {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 layer.removeAnimation(forKey: "bounds")
                 layer.removeAnimation(forKey: "position")
                 layer.bounds = rest.0
                 layer.position = rest.1
+                CATransaction.commit()
             }
             onHidden?()
         }
         guard let layer = slot.layer else { return }
         guard fades else {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             layer.removeAnimation(forKey: "bounds")
             layer.removeAnimation(forKey: "position")
+            if let rest {
+                layer.bounds = rest.0
+                layer.position = rest.1
+            }
+            CATransaction.commit()
             return
         }
-        let full = CGRect(origin: .zero, size: slot.frame.size)
+        let restPosition = rest?.1 ?? layer.position
         // Collapsed: no width, its one edge on the slot's trailing edge.
         let collapsed = CGRect(x: full.width, y: 0, width: 0, height: full.height)
-        let shift = CGPoint(x: layer.position.x + full.width, y: layer.position.y)
+        let shift = CGPoint(x: restPosition.x + full.width, y: restPosition.y)
         if shown, !wasShown {
-            Motion.sidebar.set(layer, "bounds", to: NSValue(rect: full), movementFade: token, from: NSValue(rect: collapsed))
-            Motion.sidebar.set(layer, "position", to: NSValue(point: layer.position), movementFade: token, from: NSValue(point: shift))
+            Motion.sidebar.set(layer, "bounds", to: NSValue(rect: full), movementFade: token, from: NSValue(rect: activeBounds ?? collapsed))
+            Motion.sidebar.set(layer, "position", to: NSValue(point: restPosition), movementFade: token, from: NSValue(point: activePosition ?? shift))
         } else if !shown, wasShown {
-            Motion.sidebar.set(layer, "bounds", to: NSValue(rect: collapsed), movementFade: token, from: NSValue(rect: full))
-            Motion.sidebar.set(layer, "position", to: NSValue(point: shift), movementFade: token, from: NSValue(point: layer.position))
-        } else if shown, let before, before != layer.position {
-            Motion.sidebar.set(layer, "position", to: NSValue(point: layer.position), movementFade: token, from: NSValue(point: before))
+            Motion.sidebar.set(layer, "bounds", to: NSValue(rect: collapsed), movementFade: token, from: NSValue(rect: activeBounds ?? full))
+            Motion.sidebar.set(layer, "position", to: NSValue(point: shift), movementFade: token, from: NSValue(point: activePosition ?? restPosition))
+        } else if shown, let before, before != restPosition {
+            Motion.sidebar.set(layer, "position", to: NSValue(point: restPosition), movementFade: token, from: NSValue(point: before))
         }
     }
 
@@ -95,7 +112,7 @@ extension NSView {
     /// is on screen, so a reversal mid-fade never jumps.
     func fadeOpacity(_ view: NSView, to alpha: CGFloat, fades: Bool, from: CGFloat? = nil, token: MotionFade = .hover) {
         guard view.alphaValue != alpha || from != nil else { return }
-        let shown = from.map { Float($0) } ?? view.layer.map { ($0.presentation() ?? $0).opacity }
+        let shown = from.map { Float($0) } ?? view.layer.map { (Motion.presentationValue($0, "opacity") as? NSNumber)?.floatValue ?? $0.opacity }
         view.alphaValue = alpha
         guard let layer = view.layer else { return }
         guard fades, let shown else { return layer.removeAnimation(forKey: "opacity") }
@@ -126,5 +143,36 @@ extension SidebarRowView {
         // A pointer already on it (the next row's x as the pointer moves down the column) gets its tooltip.
         if drawn { view.themedToolTipDrawn() }
         if reached != (view.alphaValue > 0) { hoverControlReachChanged(view) }
+    }
+}
+
+extension NSView {
+    /// No two icons in a row (this view) share a box, at any width, hovered or not (Leo 2026-11-22: "this too. overlapping
+    /// icons. over 24 hours ago."). The row's last layout pass: `keep` (the controls a person points at: the ✕, the ⋮,
+    /// the pin, a tree chevron, the speaker), then `marks` (the dots, spinners, counts and chips), in priority order.
+    /// Every drawn mark whose box meets an icon drawn before it clears (alpha 0) until the next layout, which shows
+    /// it again by its own rules; a kept control never clears. Half a point of each edge is ignored, so icons that
+    /// only touch do not count. Returns the marks it cleared.
+    @discardableResult
+    func clearMarksMeetingIcons(keep: [NSView?], marks: [NSView?], fades: Bool) -> [NSView] {
+        var taken = keep.compactMap { $0 }.compactMap(drawnIconBox)
+        var cleared: [NSView] = []
+        for mark in marks.compactMap(\.self) {
+            guard let box = drawnIconBox(mark) else { continue }
+            if taken.contains(where: { $0.intersects(box) }) {
+                fadeOpacity(mark, to: 0, fades: fades)
+                cleared.append(mark)
+            } else {
+                taken.append(box)
+            }
+        }
+        return cleared
+    }
+
+    /// `view`'s box in this row's coordinates, less half a point each side, while it draws; nil when it does not.
+    func drawnIconBox(_ view: NSView) -> CGRect? {
+        guard !view.isHidden, view.alphaValue > 0.01, view.frame.width > 0, view.frame.height > 0 else { return nil }
+        let box = view.superview === self ? view.frame : convert(view.bounds, from: view)
+        return box.insetBy(dx: 0.5, dy: 0.5)
     }
 }

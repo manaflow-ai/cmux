@@ -7,6 +7,7 @@ nonisolated final class ManualMemoryPressureSource: MemoryPressureSource {
         var deliver: (@MainActor @Sendable (MemoryPressureLevel) -> Void)?
         var isCancelled = false
         var level: MemoryPressureLevel?
+        var reads = 0
     }
 
     // The events start and cancel the source on whichever thread runs their init and deinit; a test sends on main.
@@ -26,7 +27,17 @@ nonisolated final class ManualMemoryPressureSource: MemoryPressureSource {
         set { state.withLock { $0.level = newValue } }
     }
 
-    func currentLevel() -> MemoryPressureLevel? { level }
+    /// How many times the events read the level (``currentLevel()``: one `sysctl` each in the app).
+    var reads: Int {
+        state.withLock { $0.reads }
+    }
+
+    func currentLevel() -> MemoryPressureLevel? {
+        state.withLock { state in
+            state.reads += 1
+            return state.level
+        }
+    }
 
     /// Whether the events cancelled the source.
     var isCancelled: Bool {

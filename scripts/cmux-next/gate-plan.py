@@ -48,9 +48,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import cmux_next_route as route_mod  # noqa: E402
+import swift_static_suites as static_suites  # noqa: E402
 
 CMUX_CI = "~/.local/bin/cmux-ci"  # unquoted in the step line, so bash expands ~
-XCODE_APP = "/Applications/Xcode_26.6.app"
+
+
+def _pinned_xcode_app(pins: Path = ROOT / "scripts" / "ci" / "xcode-pins.txt") -> str:
+    """The Xcode the newest macOS row of scripts/ci/xcode-pins.txt names (27.2 fleet-wide since 2026-11-27), as an app
+    path. A literal version here once held every gate step on workers that no longer carry it."""
+    rows = []
+    for line in pins.read_text().splitlines() if pins.is_file() else []:
+        parts = line.split("#", 1)[0].split()
+        if len(parts) == 2 and parts[0].isdigit():
+            rows.append((int(parts[0]), parts[1]))
+    return f"/Applications/Xcode_{max(rows)[1]}.app" if rows else "/Applications/Xcode_27.2.app"
+
+
+XCODE_APP = _pinned_xcode_app()
 CMUXNEXT_DIR = "Packages/macOS/CmuxNext"
 RUST_WORKSPACE_FILES = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml")
 # The cmux-ci controller's ci-step limits (hq build-fleet/cmd/controller/ci_step.go): at most
@@ -144,6 +158,224 @@ def suites_in(text: str) -> set[str]:
 
 CAMEL = re.compile(r"[A-Z][a-z0-9]+|[A-Z]+(?![a-z])")
 
+# A suite whose every test needs an environment variable the gate step never sets (`.enabled(if:
+# ProcessInfo.processInfo.environment["CMUX_TEST_REQUIRE_GUI"] == "1")`: galleries, benches) or is
+# `.disabled("...")` runs nothing on a step host. package-test-lane.sh reads a named suite that ran none
+# of its tests as "no result" and fails the step, so naming one made every gate that reached it red
+# (lane C's 4f799fa8 gate, 2026-12-02: 52 of 81 suites). Such a suite is SKIPPED in the plan, never a gate unit.
+TOP_DECL = re.compile(r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_]\w*)")
+HELPER = re.compile(r"\bstatic\s+(?:var|let)\s+(\w+)\s*(?::\s*Bool)?\s*(?:=\s*(.*)|\{(.*))$")
+ENV_ALIAS = re.compile(r"\blet\s+(\w+)\s*=\s*ProcessInfo\.processInfo\.environment\s*$", re.M)
+ENV = r"(?:ProcessInfo\.processInfo\.environment{aliases})"
+# The only forms that are false while the variable is unset: `env["X"] == "1"`, `env["X"] != nil`,
+# `env["X"]?.contains("Y") == true`, `["X", "Y"].contains { env[$0] == "1" }`. Anything else can pass.
+ENV_TERMS = (r"{env}\[[^\]]+\]\s*(?:==\s*\"[^\"]+\"|!=\s*nil)",
+             r"{env}\[[^\]]+\]\?\.\w+\([^()]*\)\s*==\s*true",
+             r"\[[^\]]*\]\.contains\s*\{\s*{env}\[\$0\]\s*==\s*\"[^\"]+\"\s*\}")
+
+
+def _swift_code(text: str) -> str:
+    """`text` with comments blanked and string contents replaced by `x`, same length and lines, so braces and
+    parentheses count only code (a `@Test("opens (a window")` name no longer unbalances its attribute)."""
+    out, i, n = list(text), 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                out[i] = " "
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            for j in range(i, end):
+                out[j] = out[j] if text[j] == "\n" else " "
+            i = end
+        elif text[i] == '"' or (text[i] == "#" and re.match(r'#+"', text[i:])):
+            hashes = len(text[i:]) - len(text[i:].lstrip("#"))
+            i += hashes
+            quote = ('"""' if text.startswith('"""', i) else '"') + "#" * hashes
+            j = i + len(quote) - hashes
+            while j < n and not text.startswith(quote, j):
+                if text[j] == "\\" and not hashes:
+                    out[j] = "x"
+                    j += 1
+                if j < n and text[j] != "\n":
+                    out[j] = "x"
+                j += 1
+                if quote.rstrip("#") == '"' and j < n and text[j] == "\n":
+                    break
+            i = j + len(quote)
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _balanced(text: str, start: int) -> str:
+    """text[start:] up to the parenthesis that closes the first one opened at or after start."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return text[start:]
+
+
+def _split_top(text: str, separator: str) -> list[str]:
+    parts, depth, last, i = [], 0, 0, 0
+    while i < len(text):
+        if text[i] in "([{":
+            depth += 1
+        elif text[i] in ")]}":
+            depth -= 1
+        elif depth == 0 and text.startswith(separator, i):
+            parts.append(text[last:i])
+            last = i + len(separator)
+            i += len(separator) - 1
+        i += 1
+    return parts + [text[last:]]
+
+
+def _needs_env(condition: str, helpers: dict[str, str], aliases: set[str], depth: int = 0) -> bool:
+    """True when `condition` is false whenever the variables it reads are unset: each `||` branch has an
+    `&&` term of an ENV_TERMS form, or names a helper of this file that does. A branch with anything else
+    (`!NSScreen.screens.isEmpty`, `env["X"] == nil`, `env["X"] != "1"`) can pass on a step host."""
+    env = ENV.format(aliases="".join(f"|{re.escape(a)}" for a in sorted(aliases)))
+    forms = [re.compile(form.replace("{env}", env)) for form in ENV_TERMS]
+    for branch in _split_top(condition, "||"):
+        needed = False
+        for term in _split_top(branch, "&&"):
+            term = term.strip()
+            while term.startswith("(") and _balanced(term, 0) == term:
+                term = term[1:-1].strip()
+            name = term.rsplit(".", 1)[-1]
+            if re.fullmatch(r"[A-Za-z_][\w.]*", term) and name in helpers and depth < 2:
+                needed = needed or _needs_env(helpers[name], helpers, aliases, depth + 1)
+            elif any(form.fullmatch(term) for form in forms):
+                needed = True
+        if not needed:
+            return False
+    return True
+
+
+def _gates_every_run(attribute: str, raw: str, helpers: dict[str, str], aliases: set[str]) -> bool:
+    """An @Test/@Suite attribute whose trait keeps it from running on a step host. `attribute` is the code
+    form (strings blanked, for the brackets); `raw` the same span as written (for the string literals)."""
+    if re.search(r"\.disabled\(\s*\"", attribute):
+        return True
+    for match in re.finditer(r"\.enabled\(\s*if:", attribute):
+        start = match.start() + len(".enabled")
+        call = raw[start:start + len(_balanced(attribute, start))][1:-1]
+        condition = _split_top(call.split(":", 1)[1], ",")[0]
+        if _needs_env(condition, helpers, aliases):
+            return True
+    return False
+
+
+def _decl_outside_parens(header: str):
+    """The first TOP_DECL match in `header` that is not inside an attribute's parentheses."""
+    for match in TOP_DECL.finditer(header):
+        before = header[:match.start()]
+        if before.count("(") == before.count(")"):
+            return match
+    return None
+
+
+def skip_only_suites(files: list[Path]) -> set[str]:
+    """The suites of `files` none of whose tests can run on a step host (see TOP_DECL above): the suite's own
+    @Suite trait needs an unset variable, or it has tests and every one's @Test trait does (an XCTest
+    `func test...` always runs). A type declared directly in a skip-only top-level type is skip-only too."""
+    gated: dict[str, bool] = {}
+    tests: dict[str, list[bool]] = {}
+    nested: dict[str, set[str]] = {}
+    for file in files:
+        raw = file.read_text(encoding="utf-8", errors="replace")
+        code = _swift_code(raw)
+        lines, raw_lines = code.splitlines(), raw.splitlines()
+        aliases = set(ENV_ALIAS.findall(code))
+        xctest = "XCTestCase" in code
+        helpers: dict[str, str] = {}
+        for i, line in enumerate(lines):
+            match = HELPER.search(line)
+            if match:
+                if match.group(2) is not None:
+                    body = raw_lines[i][match.start(2):]
+                elif "}" in match.group(3):
+                    body = raw_lines[i][match.start(3):].rsplit("}", 1)[0]
+                else:
+                    body = "\n".join(raw_lines[i + 1:i + 8])
+                ret = re.search(r"\breturn\s+(.*)", body)
+                expression = (ret.group(1) if ret else body).split("\n")
+                continued = len(expression) > 1 and expression[1].strip().startswith(("||", "&&", "?", ":"))
+                if match.group(2) is not None and i + 1 < len(lines):
+                    continued = continued or lines[i + 1].strip().startswith(("||", "&&", "?", ":"))
+                name = match.group(1)
+                # A helper defined twice in the file, or whose expression goes on past its line, may run: no gate.
+                helpers[name] = "" if name in helpers or continued else expression[0].strip()
+        current, header, raw_header, depth = None, "", "", 0
+        for i, line in enumerate(lines):
+            at_depth = depth
+            depth += line.count("{") - line.count("}")
+            if not line.strip():
+                continue
+            if at_depth == 0:
+                # A declaration's header: its attribute lines (one may span lines) and the line that names it.
+                continuation = header.count("(") > header.count(")")  # inside an attribute's parentheses
+                header += line + "\n"
+                raw_header += raw_lines[i] + "\n"
+                decl = _decl_outside_parens(header)
+                if decl:
+                    current = decl.group(2)
+                    tests.setdefault(current, [])
+                    attributes = header[:decl.start()]
+                    if decl.group(1) != "extension" and "@Suite" in attributes and _gates_every_run(
+                            attributes, raw_header[:decl.start()], helpers, aliases):
+                        gated[current] = True
+                    header = raw_header = ""
+                elif not (line.lstrip().startswith("@") or continuation or header.count("(") > header.count(")")):
+                    current, header, raw_header = None, "", ""
+                continue
+            if current is None:
+                continue
+            if at_depth == 1:
+                inner = re.match(r"^\s*(?:@\S+\s+|\w+\s+)*(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)", line)
+                if inner:
+                    nested.setdefault(current, set()).add(inner.group(1))
+            found = re.search(r"@Test\b", line)
+            at = found.start() if found else -1
+            if found:
+                code_span, raw_span = "\n".join(lines[i:i + 12]), "\n".join(raw_lines[i:i + 12])
+                attribute = _balanced(code_span, at) if line[at + 5:at + 6] == "(" else "@Test"
+                tests[current].append(_gates_every_run(attribute, raw_span[at:at + len(attribute)], helpers, aliases))
+            elif xctest and re.match(r"^\s*(?:override\s+)?func\s+test\w*\(", line):
+                tests[current].append(False)
+    skip = {name for name, runs in tests.items() if gated.get(name) or (runs and all(runs))}
+    for parent in list(skip):
+        skip |= nested.get(parent, set())
+    return skip
+
+
+def drop_skip_only(suites: list[str], files: list[Path]) -> tuple[list[str], list[str]]:
+    """(suites a step host can run, suites it skips whole), each sorted. A name that holds no test the Debug
+    build compiles (a helper type named *Tests, a suite inside an #if the build leaves out, a suite in a string
+    literal) is dropped too: package-test-lane.sh would fail its shard on it after the build (2026-12-03,
+    AddMachineShotsTests and BlockingCheckCostTests: two shards, about 1 h 45 min of gate time)."""
+    skip = skip_only_suites(files)
+    compiled, _ = static_suites.runnable(suites, files, static_suites.package_defines(ROOT / CMUXNEXT_DIR, "debug"))
+    compiled = set(compiled)
+    return (sorted(s for s in suites if s not in skip and s in compiled),
+            sorted(s for s in suites if s in skip or s not in compiled))
+
+
+def skipped_note(skipped: list[str]) -> str:
+    if not skipped:
+        return ""
+    return (f"; SKIPPED {len(skipped)} suites whose every test needs a variable the step does not set or is disabled,"
+            f" or that hold no test the Debug build compiles"
+            f" (a gallery or bench; run it with its variable, e.g. CMUX_TEST_REQUIRE_GUI=1 on a display step):"
+            f" {', '.join(skipped)}")
+
 
 def suite_filters(graph: dict, target: str, changed: list[str], every: bool = False) -> tuple[list[str], str]:
     """Suites (test type names) of a big test target that the change names, and why.
@@ -157,7 +389,8 @@ def suite_filters(graph: dict, target: str, changed: list[str], every: bool = Fa
     if every:
         # A change every test reads (Package.swift, the graph): each suite is its own filter, under the limit.
         suites = sorted(set().union(*(suites_in(f.read_text(encoding="utf-8", errors="replace")) for f in files)))
-        return suites, f"every suite ({len(suites)}), each its own filter"
+        suites, skipped = drop_skip_only(suites, files)
+        return suites, f"every suite ({len(suites)}), each its own filter" + skipped_note(skipped)
     names: set[str] = set()
     prefixes: set[str] = set()
     for path in changed:
@@ -177,9 +410,10 @@ def suite_filters(graph: dict, target: str, changed: list[str], every: bool = Fa
     suites = sorted(set().union(*(suites_in(text) for text in picked)))
     if not suites:
         return [target], f"whole target: no test file of its {len(files)} names the change (may pass the 900 s limit)"
+    suites, skipped = drop_skip_only(suites, files)
     total = len(set().union(*(suites_in(f.read_text(encoding="utf-8", errors="replace")) for f in files)))
     return suites, (f"{len(picked)} of {len(files)} test files name the change: {len(suites)} of {total} suites;"
-                    " the other suites run in the feat-cmux-next push's CI")
+                    " the other suites run in the feat-cmux-next push's CI" + skipped_note(skipped))
 
 
 def pushed(head: str) -> bool:
@@ -220,9 +454,73 @@ def nx_worker(hq: Path, name: str) -> Path:
     return hq / ".cmux-scratch" / "nx-worker" / name
 
 
+def declared_webviews_bun() -> str:
+    """The bun webviews/package.json declares (scripts/webviews_bun_version.py, the one reader); "" when none."""
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "webviews_bun_version.py"),
+                           str(ROOT / "webviews" / "package.json")], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", text)[:3])
+
+
+def webviews_bun_problem(tool: Path, want: str) -> str | None:
+    """Why `tool` (a freestyle-run.sh) would run the web bundle build with a bun older than `want`, or None.
+    Its webviews snapshot carries WEBVIEWS_BUN (freestyle-run/main.ts); a tool that installs the bun the
+    checkout declares (declaredBun + bunStep, hq#36436) is fine whatever its snapshot has."""
+    try:
+        source = (tool.parent / "freestyle-run" / "main.ts").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return f"{tool}: no freestyle-run/main.ts beside it"
+    if "function declaredBun" in source and "function bunStep" in source:
+        return None
+    baked = re.search(r'WEBVIEWS_BUN\s*=\s*"([^"]+)"', source)
+    if not want or (baked and _version(baked.group(1)) >= _version(want)):
+        return None
+    return (f"{tool}: its webviews snapshot has bun {baked.group(1) if baked else '(unknown)'} and it does not"
+            f" install the bun webviews/package.json declares ({want}); build-web-bundles.sh would refuse on the VM")
+
+
+def freestyle_run_tool(hq: Path, want: str) -> Path:
+    """The freestyle-run.sh a gate step names: the installed copy of hq main ($CMUX_HQ_TOOLS_HOME/current, which
+    hq_installed.py keeps at main) before the hq checkout's own, which can be months behind (2026-12-03: the
+    primary checkout was 32,818 commits behind and its webviews snapshot had bun 1.4.2, so every web bundle step
+    of the omnibar gate failed). The first whose webviews VM gets the declared bun; none stops the plan."""
+    home = Path(os.environ.get("CMUX_HQ_TOOLS_HOME") or Path.home() / ".local" / "share" / "cmux" / "hq-tools")
+    problems = []
+    for tool in (home / "current" / "scripts" / "freestyle-run.sh", hq / "scripts" / "freestyle-run.sh"):
+        if not tool.is_file():
+            continue
+        problem = webviews_bun_problem(tool, want)
+        if problem is None:
+            return tool
+        problems.append(problem)
+    raise SystemExit("gate-plan: no freestyle-run.sh fits the web bundle step: " + ("; ".join(problems) or "none found")
+                     + ". Update hq main's installed tools (any hq entrypoint, e.g. scripts/new-cmux-worktree.sh) or set HQ_ROOT"
+                     " to a current hq checkout.")
+
+
+# A tool path in an installed release (hq_installed.py: $CMUX_HQ_TOOLS_HOME/versions/<main sha>/...). Pruning keeps only
+# the newest releases, so a gate step written now names the `current` link, which always holds hq main's tools.
+RELEASE_PATH = re.compile(r"(/hq-tools)/versions/[0-9a-f]{40}/")
+
+
+def stable_release_paths(line: str) -> str:
+    return RELEASE_PATH.sub(r"\1/current/", line)
+
+
 def hq_tool(hq: Path, name: str, *args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-I", str(hq / "scripts" / name), *args],
-                          cwd=ROOT, capture_output=True, text=True)
+    """Run an hq tool as installed hq main: hq's scripts/lib/hq_installed.py fetches main and runs the tool from
+    its release, never the checkout's files (a shared primary checkout can be months behind; 2026-11-28 its
+    receipts.py called a keyer function cmux had removed). CMUX_HQ_RUN_CHECKOUT_CODE=1 runs the checkout's
+    file, as hq's own entrypoints do; a directory that is not a checkout is a release already."""
+    installer = hq / "scripts" / "lib" / "hq_installed.py"
+    if (hq / ".git").exists() and installer.is_file() and os.environ.get("CMUX_HQ_RUN_CHECKOUT_CODE") != "1":
+        argv = [sys.executable, "-I", "-B", str(installer), "exec", f"scripts/{name}", str(hq), *args]
+    else:
+        argv = [sys.executable, "-I", str(hq / "scripts" / name), *args]
+    return subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
 
 
 def main(argv: list[str]) -> int:
@@ -239,12 +537,13 @@ def main(argv: list[str]) -> int:
     if not changed:
         raise SystemExit(f"gate-plan: HEAD has no change against {args.base}")
 
-    hq = hq_root()
-    for tool in ("scripts/cmux-next-affected.py", "scripts/cmux-next-receipts.py"):
+    hq = hq_root()  # affected.py and receipts.py run as installed hq main (hq_tool)
+    # The steps gate-plan writes itself still name the checkout's rbx and freestyle-run.sh.
+    for tool in ("build-fleet/rust-builder/rbx", "scripts/freestyle-run.sh"):
         stale = subprocess.run(["git", "-C", str(hq), "diff", "--quiet", "HEAD", "origin/main", "--", tool]).returncode
         if stale == 1:
             print(f"gate-plan: {hq}/{tool} differs from hq origin/main (stale checkout?); set HQ_ROOT to a current hq"
-                  " checkout if it fails", file=sys.stderr)
+                  " checkout if its step fails", file=sys.stderr)
     steps: list[str] = []      # parallel members, each run as "& <step>"
     after: list[str] = []      # plain lines, run alone after the group
     notes: list[str] = [f"# gate plan for {head} ({len(changed)} files against {args.base} {base[:12]})"]
@@ -291,7 +590,7 @@ def main(argv: list[str]) -> int:
                 continue
             # The side-branch push is written below, with the primary checkout's safe-push.sh.
             if not line.startswith("SAFE_PUSH_NEW_BRANCH_BASE="):
-                steps.append(line)
+                steps.append(stable_release_paths(line))
         if crates and not rust_wide and not any("cargo test" in s for s in steps):
             # Every crate is green, but safe-push wants a Rust compile step for a push with Rust files.
             steps.append(shlex.join([str(hq / "build-fleet" / "rust-builder" / "rbx"), "--lane", args.lane, "--", "cargo", "check", "--locked", "--all-targets",
@@ -325,6 +624,15 @@ def main(argv: list[str]) -> int:
                 picked, why = suite_filters(graph, target, changed, every=result.full)
                 names += picked
                 notes.append(f"#   {target}: {why}")
+            if not names:
+                # Every suite the change names is SKIPPED: still compile its test targets, so a gallery-only edit
+                # has its compile step (safe-push wants one) and a compile error is not hidden.
+                steps.append(CMUX_CI + " " + shlex.join(["run", "--class", "light", "--script", "scripts/ci/package-test-lane.sh",
+                                                         "--ref", head, "--key", f"{args.lane}-ct-{head[:12]}",
+                                                         "--arg=compile-tests", f"--arg={base}",
+                                                         "--env", f"CMUX_CI_XCODE_APP={XCODE_APP}"]))
+                notes.append("#   CmuxNext: every suite the change names is SKIPPED; the step compiles the test targets"
+                             " the change reaches (package-test-lane.sh compile-tests) and runs none")
             # One step while the filters fit the controller's arg limits; more steps (each its own build) past them.
             suite_group = suite_steps(names, head, args.lane)
             steps += suite_group
@@ -358,7 +666,7 @@ def main(argv: list[str]) -> int:
         left_out.append("Release compile: the change reaches no native tier")
 
     if any(fnmatch.fnmatch(p, pattern) for p in changed for pattern in route_mod.BUNDLE_INPUTS):
-        steps.append(shlex.join([str(hq / "scripts" / "freestyle-run.sh"), "--label", args.lane, "--snapshot", "webviews", "--sync", ".",
+        steps.append(shlex.join([str(freestyle_run_tool(hq, declared_webviews_bun())), "--label", args.lane, "--snapshot", "webviews", "--sync", ".",
                                  "--", "./scripts/cmux-next/build-web-bundles.sh", "--force"]))
         notes.append("#   web bundles: a bundle input changed (safe-push needs this build in the receipt)")
 

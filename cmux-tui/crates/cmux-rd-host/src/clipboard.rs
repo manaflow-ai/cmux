@@ -1,4 +1,5 @@
-//! The host's half of clipboard text sync (cap `clipboard.text`, cmux-rd-proto `clipboard`).
+//! The host's half of clipboard sync (caps `clipboard.text` and `clipboard.media`,
+//! cmux-rd-proto `clipboard`): text, and with `clipboard.media` PNG images and files.
 //!
 //! Only a control session touches the shared machine's clipboard: a viewer's `clipboard`
 //! in a view session is refused and counted, and the host reads its own clipboard only
@@ -8,15 +9,17 @@
 //! count after the write is taken as seen, and `ClipboardSync` skips a text both sides
 //! already have.
 //!
-//! macOS: NSPasteboard (mac/pasteboard.rs). X11 has no change count: a clipboard there is
-//! a selection the owner serves on request (ICCCM), so it needs an owner window and an
-//! XFixes selection watch; not done yet, and an X11 host does not offer the cap. Windows
-//! has no `serve` session yet (windows_host.rs), so it offers nothing either.
+//! macOS: NSPasteboard (mac/pasteboard.rs). Linux: the session's X display (x11_clipboard.rs:
+//! an owner window serves CLIPBOARD and PRIMARY, an XFixes watch counts other apps' copies).
+//! A Wayland session without XWayland has no X display, so it offers nothing. Windows has no
+//! `serve` session yet (windows_host.rs), so it offers nothing either.
 
-// Off macOS no real pasteboard constructs a channel; the tests' fake one does.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+// Off macOS and Linux no real pasteboard constructs a channel; the tests' fake one does.
+#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
-use cmux_rd_proto::clipboard::{ClipboardPart, ClipboardSync, Offer, MAX_CLIPBOARD_TEXT};
+use cmux_rd_proto::clipboard::{
+    ClipboardItem, ClipboardPart, ClipboardSync, Offer, MAX_CLIPBOARD_MEDIA, MAX_CLIPBOARD_TEXT,
+};
 use cmux_rd_proto::control::Control;
 
 /// How often a control session reads the pasteboard's change count (4 Hz).
@@ -32,6 +35,18 @@ pub enum TextRead {
     TooLarge(usize),
 }
 
+/// What a pasteboard read of an image or files found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MediaRead {
+    /// No image or files, or a copy whose text is what was copied
+    /// (`cmux_rd_proto::clipboard::preferred`): send the text instead.
+    None,
+    /// A PNG image or files (each one read whole).
+    Item(ClipboardItem),
+    /// An image or files over the bound, of this many bytes; not read.
+    TooLarge(usize),
+}
+
 /// The shared machine's clipboard (a fake one in tests).
 pub trait Pasteboard {
     /// Grows on every change of the clipboard, by any app.
@@ -40,43 +55,78 @@ pub trait Pasteboard {
     fn read_text(&mut self, max: usize) -> TextRead;
     /// Replaces the clipboard with `text`.
     fn write_text(&mut self, text: &str) -> Result<(), String>;
+    /// Whether this pasteboard reads and writes images and files (`clipboard.media`).
+    fn media(&self) -> bool {
+        false
+    }
+    /// The clipboard's image or files when they are the copy, refused unread over `max` bytes.
+    fn read_media(&mut self, max: usize) -> MediaRead {
+        let _ = max;
+        MediaRead::None
+    }
+    /// Replaces the clipboard with an image or files (files staged on disk first,
+    /// `clipboard_files::stage`).
+    fn write_media(&mut self, item: &ClipboardItem) -> Result<(), String> {
+        let _ = item;
+        Err("this clipboard takes text only".into())
+    }
 }
 
-/// Whether this host offers `clipboard.text`: only when the person sharing turned clipboard
-/// sync on for this session (`serve`'s setup `"clipboard": true`; `host` never offers it), and
-/// only where the host has a clipboard it can watch (macOS). Off by default: a new way for
-/// the shared machine's clipboard to leave it is opt-in until a person decides otherwise.
-/// With `link` only, as its one caller (`serve`).
+/// Whether this host offers `clipboard.text`: only when the app that approved the session
+/// asked for it (`serve`'s setup `"clipboard": true`, which the app and `linux-host` send for
+/// every session that holds control: Leo, 2026-11-29, "the clipboard was not shared to the
+/// screen sharing thing"; `host` never offers it), and only where the host has a clipboard it
+/// can watch (macOS, an X display). With `link` only, as its one caller (`serve`).
 #[cfg(feature = "link")]
-pub fn offered(opted_in: bool) -> bool {
-    opted_in && available()
+pub fn offered(asked: bool, display: &str) -> bool {
+    asked && available(display)
 }
 
 #[cfg(feature = "link")]
-fn available() -> bool {
+fn available(display: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
+        let _ = display;
         crate::mac::pasteboard::available()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
+        crate::x11_clipboard::available(display)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = display;
         false
     }
 }
 
-/// The session's clipboard channel when the viewer and this host both listed the cap.
-pub fn open(negotiated_caps: &[String], now_us: u64) -> Option<ClipboardChannel> {
+/// The session's clipboard channel when the viewer and this host both listed the cap;
+/// `display` is the session's (Linux: its X display).
+pub fn open(negotiated_caps: &[String], display: &str, now_us: u64) -> Option<ClipboardChannel> {
     if !negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::CLIPBOARD_TEXT) {
         return None;
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = display;
         let board = crate::mac::pasteboard::MacPasteboard::open()?;
-        Some(ClipboardChannel::new(Box::new(board), now_us))
+        Some(ClipboardChannel::with_caps(Box::new(board), negotiated_caps, now_us))
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        let _ = now_us;
+        match crate::x11_clipboard::X11Clipboard::open(display) {
+            Ok(board) => {
+                Some(ClipboardChannel::with_caps(Box::new(board), negotiated_caps, now_us))
+            }
+            Err(e) => {
+                eprintln!("cmux-rd host: no clipboard on {display}: {e}");
+                None
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (display, now_us);
         None
     }
 }
@@ -84,7 +134,7 @@ pub fn open(negotiated_caps: &[String], now_us: u64) -> Option<ClipboardChannel>
 /// What became of one received `clipboard` message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Received {
-    /// The text `seq` is on the shared machine's clipboard now.
+    /// The item `seq` is on the shared machine's clipboard now.
     Applied(u64),
     /// A part of a longer text; more follow.
     Partial,
@@ -99,6 +149,8 @@ pub struct Counters {
     pub view_refused: u64,
     pub write_failed: u64,
     pub local_too_large: u64,
+    /// Local images or files over [`MAX_CLIPBOARD_MEDIA`].
+    pub local_media_too_large: u64,
 }
 
 impl Counters {
@@ -106,8 +158,8 @@ impl Counters {
     pub fn log_line(&self) -> Option<String> {
         (*self != Self::default()).then(|| {
             format!(
-                "cmux-rd host: clipboard: {} refused in view, {} writes failed, {} local texts over {MAX_CLIPBOARD_TEXT} bytes",
-                self.view_refused, self.write_failed, self.local_too_large
+                "cmux-rd host: clipboard: {} refused in view, {} writes failed, {} local texts over {MAX_CLIPBOARD_TEXT} bytes, {} local images or files over {MAX_CLIPBOARD_MEDIA} bytes",
+                self.view_refused, self.write_failed, self.local_too_large, self.local_media_too_large
             )
         })
     }
@@ -125,11 +177,25 @@ pub struct ClipboardChannel {
 impl ClipboardChannel {
     /// A channel that sends only changes after `now_us`, not what the clipboard holds at the
     /// session's start.
-    pub fn new(mut board: Box<dyn Pasteboard>, now_us: u64) -> Self {
+    #[cfg(test)]
+    pub fn new(board: Box<dyn Pasteboard>, now_us: u64) -> Self {
+        Self::with_media(board, false, now_us)
+    }
+
+    /// A channel that carries images and files too when both sides listed `clipboard.media`
+    /// and the pasteboard can.
+    pub fn with_caps(board: Box<dyn Pasteboard>, negotiated_caps: &[String], now_us: u64) -> Self {
+        let media =
+            negotiated_caps.iter().any(|c| c == cmux_rd_core::service::caps::CLIPBOARD_MEDIA);
+        Self::with_media(board, media, now_us)
+    }
+
+    pub fn with_media(mut board: Box<dyn Pasteboard>, media: bool, now_us: u64) -> Self {
         let seen_change = board.change_count();
+        let media = media && board.media();
         Self {
             board,
-            sync: ClipboardSync::new(),
+            sync: ClipboardSync::with_media(media),
             seen_change,
             next_poll_us: now_us.saturating_add(POLL_INTERVAL_US),
             counters: Counters::default(),
@@ -143,7 +209,7 @@ impl ClipboardChannel {
             return Received::Refused("view");
         }
         match self.sync.receive(part) {
-            Ok(Some((seq, text))) => match self.board.write_text(&text) {
+            Ok(Some((seq, item))) => match self.write(&item) {
                 Ok(()) => {
                     // Our own write is not a change to send back.
                     self.seen_change = self.board.change_count();
@@ -183,7 +249,32 @@ impl ClipboardChannel {
         self.sync.next_part(now_us).map(Control::from)
     }
 
+    fn write(&mut self, item: &ClipboardItem) -> Result<(), String> {
+        match item {
+            ClipboardItem::Text(text) => self.board.write_text(text),
+            media => self.board.write_media(media),
+        }
+    }
+
     fn offer_current(&mut self) {
+        if self.sync.media() {
+            match self.board.read_media(MAX_CLIPBOARD_MEDIA) {
+                MediaRead::Item(item) => {
+                    if self.sync.offer_item(item) == Offer::TooLarge {
+                        self.counters.local_media_too_large += 1;
+                    }
+                    return;
+                }
+                MediaRead::TooLarge(len) => {
+                    self.counters.local_media_too_large += 1;
+                    eprintln!(
+                        "cmux-rd host: clipboard image or files of {len} bytes not sent (over {MAX_CLIPBOARD_MEDIA})"
+                    );
+                    return;
+                }
+                MediaRead::None => {}
+            }
+        }
         match self.board.read_text(MAX_CLIPBOARD_TEXT) {
             TextRead::Text(text) => {
                 if self.sync.offer(&text) == Offer::TooLarge {
@@ -212,149 +303,5 @@ impl ClipboardChannel {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    /// A pasteboard in memory: the test changes it as another app would.
-    #[derive(Default)]
-    struct Fake {
-        count: i64,
-        text: Option<String>,
-        reads: usize,
-        writes: Vec<String>,
-    }
-
-    #[derive(Clone, Default)]
-    struct Shared(Rc<RefCell<Fake>>);
-
-    impl Shared {
-        fn copy(&self, text: &str) {
-            let mut f = self.0.borrow_mut();
-            f.count += 1;
-            f.text = Some(text.to_owned());
-        }
-    }
-
-    impl Pasteboard for Shared {
-        fn change_count(&mut self) -> i64 {
-            self.0.borrow().count
-        }
-        fn read_text(&mut self, max: usize) -> TextRead {
-            let mut f = self.0.borrow_mut();
-            f.reads += 1;
-            match &f.text {
-                None => TextRead::None,
-                Some(t) if t.len() > max => TextRead::TooLarge(t.len()),
-                Some(t) => TextRead::Text(t.clone()),
-            }
-        }
-        fn write_text(&mut self, text: &str) -> Result<(), String> {
-            let mut f = self.0.borrow_mut();
-            f.count += 1;
-            f.text = Some(text.to_owned());
-            f.writes.push(text.to_owned());
-            Ok(())
-        }
-    }
-
-    fn part(seq: u64, text: &str) -> ClipboardPart {
-        ClipboardPart { seq, text: text.into(), offset: None, total: None }
-    }
-
-    fn sent_text(c: Option<Control>) -> Option<String> {
-        c.and_then(Control::into_clipboard_part).map(|p| p.text)
-    }
-
-    #[cfg(feature = "link")]
-    #[test]
-    fn the_cap_is_never_offered_unless_the_person_sharing_turned_it_on() {
-        assert!(!offered(false));
-        // Off macOS there is no clipboard to watch, opt-in or not.
-        if !cfg!(target_os = "macos") {
-            assert!(!offered(true));
-        }
-    }
-
-    #[test]
-    fn a_view_session_never_applies_the_viewers_clipboard() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        assert_eq!(ch.on_part(part(1, "secret"), false), Received::Refused("view"));
-        assert!(board.0.borrow().writes.is_empty());
-        assert_eq!(ch.counters().view_refused, 1);
-        assert_eq!(ch.on_part(part(2, "ok"), true), Received::Applied(2));
-        assert_eq!(board.0.borrow().writes, vec!["ok".to_owned()]);
-    }
-
-    #[test]
-    fn the_session_log_names_refusals_and_says_nothing_without_them() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board), 0);
-        assert_eq!(ch.counters().log_line(), None);
-        ch.on_part(part(1, "secret"), false);
-        let line = ch.counters().log_line().expect("a refusal is logged");
-        assert!(line.contains("1 refused in view"), "{line}");
-    }
-
-    #[test]
-    fn a_view_session_never_reads_or_sends_the_hosts_clipboard() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        board.copy("host secret");
-        for t in 0..10 {
-            assert!(ch.poll(t * POLL_INTERVAL_US, false).is_none());
-        }
-        assert_eq!(board.0.borrow().reads, 0);
-        assert_eq!(ch.next_deadline_us(false), None);
-        // Control comes back: the change made in view is not sent later.
-        assert!(ch.poll(11 * POLL_INTERVAL_US, true).is_none());
-        assert_eq!(board.0.borrow().reads, 0);
-    }
-
-    #[test]
-    fn a_host_change_goes_out_once_at_the_poll_rate() {
-        let board = Shared::default();
-        board.copy("before the session");
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        // What the clipboard held at the start is not sent.
-        assert!(ch.poll(POLL_INTERVAL_US, true).is_none());
-        board.copy("copied on the host");
-        // Not before the next poll.
-        assert!(ch.poll(POLL_INTERVAL_US + 1, true).is_none());
-        assert_eq!(ch.next_deadline_us(true), Some(2 * POLL_INTERVAL_US));
-        assert_eq!(
-            sent_text(ch.poll(2 * POLL_INTERVAL_US, true)).as_deref(),
-            Some("copied on the host")
-        );
-        assert!(ch.poll(3 * POLL_INTERVAL_US, true).is_none());
-        assert_eq!(board.0.borrow().reads, 1);
-    }
-
-    #[test]
-    fn the_viewers_text_is_not_echoed_back() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        assert_eq!(ch.on_part(part(1, "from viewer"), true), Received::Applied(1));
-        for t in 1..5 {
-            assert!(ch.poll(t * POLL_INTERVAL_US, true).is_none());
-        }
-        // Another app copies the same text again (a new change count): still not sent,
-        // the viewer has it.
-        board.copy("from viewer");
-        assert!(ch.poll(6 * POLL_INTERVAL_US, true).is_none());
-        // A different text is.
-        board.copy("new on host");
-        assert_eq!(sent_text(ch.poll(7 * POLL_INTERVAL_US, true)).as_deref(), Some("new on host"));
-    }
-
-    #[test]
-    fn a_host_text_over_the_bound_is_counted_not_sent() {
-        let board = Shared::default();
-        let mut ch = ClipboardChannel::new(Box::new(board.clone()), 0);
-        board.copy(&"x".repeat(MAX_CLIPBOARD_TEXT + 1));
-        assert!(ch.poll(POLL_INTERVAL_US, true).is_none());
-        assert_eq!(ch.counters().local_too_large, 1);
-    }
-}
+#[path = "clipboard_tests.rs"]
+mod tests;

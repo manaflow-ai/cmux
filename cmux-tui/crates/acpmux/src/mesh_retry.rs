@@ -67,9 +67,76 @@ where
     tries(not_found_passes, Some(deadline), call).await
 }
 
+/// The longest `retryAfterSeconds` a send waits out ([`retry_send`]): the hub's windows are one
+/// minute long, so its answer is never longer than this.
+pub const SEND_MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// A send to the hub (it carries an idempotency key, so posting it again is the same message),
+/// tried again as [`retry`] does, but a 429's `retryAfterSeconds` is waited out up to
+/// [`SEND_MAX_RETRY_AFTER`] instead of failing the send: before this, every send behind a full
+/// rate window failed at once with `the hub answered 429 mesh.rate_limited`, though the window
+/// reopened within the minute (2026-11-23, every relayed send to a busy host for two hours).
+pub async fn retry_send<T, F, Fut>(call: F) -> Result<T, HubError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, HubError>>,
+{
+    tries_with(true, None, SEND_MAX_RETRY_AFTER, call).await
+}
+
+/// The spacing of [`ride_out`]'s tries.
+pub const OUTAGE_STEP: Duration = Duration::from_secs(2);
+
+/// A call whose caller already waits minutes for its answer (a session move's `move`,
+/// `move_out`, `move_forget` control, `hub/transfer_pull.rs`), tried again on every failure that
+/// passes, [`OUTAGE_STEP`] apart (or the hub's `retryAfterSeconds`), until `deadline`. [`retry`]'s
+/// few seconds do not cover a hub outage of minutes: on 2026-11-28 10:15..10:18Z the hub answered
+/// `503 mesh.unavailable` for about three minutes, and a move begun in it failed in 338 ms though
+/// it had ten minutes to land. The call must carry an idempotency key or be a read;
+/// `not_found_passes` as [`transient`] takes it (false for a receipt read: a 404 there is gone).
+pub async fn ride_out<T, F, Fut>(
+    not_found_passes: bool,
+    deadline: Instant,
+    mut call: F,
+) -> Result<T, HubError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, HubError>>,
+{
+    loop {
+        let e = match tokio::time::timeout_at(deadline, call()).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(e)) => e,
+            Err(_) => return Err(HubError::unavailable("the mesh hub did not answer in time")),
+        };
+        if !transient(&e, not_found_passes) {
+            return Err(e);
+        }
+        let wait = e.retry_after.map_or(OUTAGE_STEP, |after| after.max(OUTAGE_STEP));
+        if Instant::now() + wait >= deadline {
+            return Err(e);
+        }
+        tracing::debug!(error = %e, "mesh hub call failed; riding it out to the caller's deadline");
+        tokio::time::sleep(wait).await;
+    }
+}
+
 async fn tries<T, F, Fut>(
     not_found_passes: bool,
     deadline: Option<Instant>,
+    call: F,
+) -> Result<T, HubError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, HubError>>,
+{
+    tries_with(not_found_passes, deadline, MAX_RETRY_AFTER, call).await
+}
+
+async fn tries_with<T, F, Fut>(
+    not_found_passes: bool,
+    deadline: Option<Instant>,
+    max_retry_after: Duration,
     mut call: F,
 ) -> Result<T, HubError>
 where
@@ -92,7 +159,7 @@ where
             return Err(e);
         }
         let wait = match e.retry_after {
-            Some(after) if after > MAX_RETRY_AFTER => return Err(e),
+            Some(after) if after > max_retry_after => return Err(e),
             Some(after) => after.max(wait),
             None => wait,
         };
@@ -105,188 +172,66 @@ where
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+/// How long a control to a daemon this machine already resolved (a move's target, a move's
+/// source) rides out the hub's `404 mesh.unknown_recipient`: two heartbeats
+/// (`server/mesh_relay.rs` `heartbeat_every`, 30 s) and a step. The hub lists a daemon only from
+/// its live heartbeat, so a daemon whose beat is late, or whose hub link is reconnecting, is
+/// briefly unknown to it though it is up. Before this the first such answer failed the move at
+/// once: gcp-agent-lane-21's moves to hetzner-2 on 2026-11-30 17:03..17:44Z failed 12 of 48 so
+/// while the other 35 landed, each leaving its chat frozen for the move's lease.
+pub const UNLISTED_RIDE: Duration = Duration::from_secs(65);
 
-    fn status(status: u16, code: Option<&str>) -> HubError {
-        let mut e = HubError::refused(format!("the hub answered {status}"));
-        e.refused = !(status == 408 || status == 429 || status >= 500);
-        e.status = Some(status);
-        e.code = code.map(str::to_owned);
-        e
-    }
+/// Whether `e` is the hub saying it lists no such recipient (`404 mesh.unknown_recipient`).
+pub fn unlisted(e: &HubError) -> bool {
+    e.refused && e.status == Some(404) && e.code.as_deref() == Some("mesh.unknown_recipient")
+}
 
-    /// The failures seen in the field pass; a refusal of the request or the credential does not.
-    #[test]
-    fn only_failures_that_pass_are_tried_again() {
-        assert!(transient(&HubError::unavailable("the hub: error sending request"), false));
-        assert!(transient(&status(503, Some("mesh.unavailable")), false));
-        assert!(transient(&status(502, None), false));
-        assert!(transient(&status(429, Some("mesh.rate_limited")), false));
-        assert!(transient(&status(404, Some("mesh.not_found")), true));
-        assert!(!transient(&status(404, Some("mesh.not_found")), false));
-        assert!(!transient(&status(404, Some("mesh.unknown_recipient")), true));
-        assert!(!transient(&status(401, None), true));
-        assert!(!transient(&status(403, Some("mesh.forbidden")), true));
-        assert!(!transient(&status(400, Some("mesh.bad_request")), true));
-        assert!(!transient(&HubError::refused("no token command"), true));
-    }
+/// Whether the failure `e` proves the hub holds nothing of the call: it never left this daemon,
+/// or the hub answered a 4xx refusal (it checks a send before it queues it). A lost answer or a
+/// 5xx may come after the hub took it.
+pub fn nothing_held(e: &HubError) -> bool {
+    e.unsent || (e.refused && e.status.is_some_and(|s| (400..500).contains(&s)))
+}
 
-    /// Two blips then an answer: the caller sees the answer, after the two backoffs.
-    #[tokio::test(start_paused = true)]
-    async fn a_blip_then_an_answer_is_the_answer() {
-        let tries = AtomicUsize::new(0);
-        let started = tokio::time::Instant::now();
-        let got = retry(false, || async {
-            match tries.fetch_add(1, Ordering::SeqCst) {
-                0 => Err(HubError::unavailable("the hub: error sending request")),
-                1 => Err(status(503, Some("mesh.unavailable"))),
-                _ => Ok(7),
+/// What [`ride_out_listing`] ended on, when it failed.
+#[derive(Debug)]
+pub struct Unsent {
+    pub error: HubError,
+    /// Every try failed in a way that proves the hub holds nothing ([`nothing_held`]): the
+    /// caller may end what it began, for no message of it can arrive later.
+    pub nothing_held: bool,
+}
+
+/// [`ride_out`] for a send to a daemon the caller already resolved: a `404
+/// mesh.unknown_recipient` passes too, for [`UNLISTED_RIDE`] from the first try (and never past
+/// `deadline`). The failure says whether the hub provably holds nothing of the send.
+pub async fn ride_out_listing<T, F, Fut>(deadline: Instant, mut call: F) -> Result<T, Unsent>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, HubError>>,
+{
+    let unlisted_until = Instant::now() + UNLISTED_RIDE;
+    let mut held_nothing = true;
+    loop {
+        let e = match tokio::time::timeout_at(deadline, call()).await {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(e)) => e,
+            Err(_) => {
+                let error = HubError::unavailable("the mesh hub did not answer in time");
+                return Err(Unsent { error, nothing_held: false });
             }
-        })
-        .await;
-        assert_eq!(got.unwrap(), 7);
-        assert_eq!(tries.load(Ordering::SeqCst), 3);
-        assert_eq!(started.elapsed(), BACKOFF[0] + BACKOFF[1]);
-    }
-
-    /// A hub that stays down is tried [`ATTEMPTS`] times and its last failure returned.
-    #[tokio::test(start_paused = true)]
-    async fn a_hub_that_stays_down_is_tried_a_bounded_number_of_times() {
-        let tries = AtomicUsize::new(0);
-        let got: Result<(), _> = retry(true, || async {
-            tries.fetch_add(1, Ordering::SeqCst);
-            Err(status(503, Some("mesh.unavailable")))
-        })
-        .await;
-        assert_eq!(got.unwrap_err().status, Some(503));
-        assert_eq!(tries.load(Ordering::SeqCst), ATTEMPTS);
-    }
-
-    /// A refusal is returned at once; a retryAfter past the cap fails now; one under it is waited.
-    #[tokio::test(start_paused = true)]
-    async fn a_refusal_or_a_long_retry_after_is_not_waited_on() {
-        let tries = AtomicUsize::new(0);
-        let got: Result<(), _> = retry(true, || async {
-            tries.fetch_add(1, Ordering::SeqCst);
-            Err(status(403, Some("mesh.forbidden")))
-        })
-        .await;
-        assert_eq!(got.unwrap_err().status, Some(403));
-        assert_eq!(tries.load(Ordering::SeqCst), 1);
-
-        let long = || {
-            let mut e = status(429, Some("mesh.rate_limited"));
-            e.retry_after = Some(Duration::from_secs(60));
-            e
         };
-        let tries = AtomicUsize::new(0);
-        let got: Result<(), _> = retry(false, || async {
-            tries.fetch_add(1, Ordering::SeqCst);
-            Err(long())
-        })
-        .await;
-        assert_eq!(got.unwrap_err().retry_after, Some(Duration::from_secs(60)));
-        assert_eq!(tries.load(Ordering::SeqCst), 1);
-
-        let tries = AtomicUsize::new(0);
-        let started = tokio::time::Instant::now();
-        let got = retry(false, || async {
-            if tries.fetch_add(1, Ordering::SeqCst) == 0 {
-                let mut e = status(429, Some("mesh.rate_limited"));
-                e.retry_after = Some(Duration::from_secs(2));
-                Err(e)
-            } else {
-                Ok(())
-            }
-        })
-        .await;
-        assert!(got.is_ok());
-        assert_eq!(started.elapsed(), Duration::from_secs(2));
-    }
-
-    /// A deadline nearer than the first backoff: the failure is returned at once, with no sleep
-    /// and no second try.
-    #[tokio::test(start_paused = true)]
-    async fn a_deadline_shorter_than_the_first_backoff_ends_after_one_try() {
-        let tries = AtomicUsize::new(0);
-        let started = Instant::now();
-        let deadline = started + BACKOFF[0] / 2;
-        let got: Result<(), _> = retry_within(false, deadline, || async {
-            tries.fetch_add(1, Ordering::SeqCst);
-            Err(status(503, Some("mesh.unavailable")))
-        })
-        .await;
-        assert_eq!(got.unwrap_err().status, Some(503));
-        assert_eq!(tries.load(Ordering::SeqCst), 1);
-        assert_eq!(started.elapsed(), Duration::ZERO);
-    }
-
-    /// A retryAfter under the cap but past the deadline is not waited: the 429 is returned now.
-    /// One that ends before the deadline is waited and the call tried again.
-    #[tokio::test(start_paused = true)]
-    async fn a_retry_after_that_would_cross_the_deadline_is_not_waited() {
-        let limited = |after: u64| {
-            let mut e = status(429, Some("mesh.rate_limited"));
-            e.retry_after = Some(Duration::from_secs(after));
-            e
-        };
-        let tries = AtomicUsize::new(0);
-        let started = Instant::now();
-        let deadline = started + Duration::from_secs(2);
-        let got: Result<(), _> = retry_within(false, deadline, || async {
-            tries.fetch_add(1, Ordering::SeqCst);
-            Err(limited(MAX_RETRY_AFTER.as_secs()))
-        })
-        .await;
-        assert_eq!(got.unwrap_err().status, Some(429));
-        assert_eq!(tries.load(Ordering::SeqCst), 1);
-        assert_eq!(started.elapsed(), Duration::ZERO);
-
-        let tries = AtomicUsize::new(0);
-        let started = Instant::now();
-        let deadline = started + Duration::from_secs(5);
-        let got = retry_within(false, deadline, || async {
-            if tries.fetch_add(1, Ordering::SeqCst) == 0 { Err(limited(2)) } else { Ok(()) }
-        })
-        .await;
-        assert!(got.is_ok());
-        assert_eq!(tries.load(Ordering::SeqCst), 2);
-        assert_eq!(started.elapsed(), Duration::from_secs(2));
-    }
-
-    /// A try still waiting at the deadline ends there, as a hub that did not answer (retryable),
-    /// and none starts after it; the same after a failed first try and its backoff.
-    #[tokio::test(start_paused = true)]
-    async fn a_try_still_waiting_at_the_deadline_ends_there() {
-        let tries = AtomicUsize::new(0);
-        let started = Instant::now();
-        let deadline = started + Duration::from_secs(5);
-        let got: Result<(), _> = retry_within(true, deadline, || async {
-            tries.fetch_add(1, Ordering::SeqCst);
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            Ok(())
-        })
-        .await;
-        let e = got.unwrap_err();
-        assert!(!e.refused && e.status.is_none(), "{e:?}");
-        assert_eq!(tries.load(Ordering::SeqCst), 1);
-        assert_eq!(started.elapsed(), Duration::from_secs(5));
-
-        let tries = AtomicUsize::new(0);
-        let started = Instant::now();
-        let got: Result<(), _> = retry_within(true, started + Duration::from_secs(5), || async {
-            if tries.fetch_add(1, Ordering::SeqCst) == 0 {
-                return Err(HubError::unavailable("the hub: error sending request"));
-            }
-            tokio::time::sleep(Duration::from_secs(60)).await;
-            Ok(())
-        })
-        .await;
-        assert!(!got.unwrap_err().refused);
-        assert_eq!(tries.load(Ordering::SeqCst), 2);
-        assert_eq!(started.elapsed(), Duration::from_secs(5));
+        held_nothing &= nothing_held(&e);
+        let passes = transient(&e, true) || (unlisted(&e) && Instant::now() < unlisted_until);
+        let wait = e.retry_after.map_or(OUTAGE_STEP, |after| after.max(OUTAGE_STEP));
+        if !passes || Instant::now() + wait >= deadline {
+            return Err(Unsent { error: e, nothing_held: held_nothing });
+        }
+        tracing::debug!(error = %e, "mesh hub send failed; riding it out");
+        tokio::time::sleep(wait).await;
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "mesh_retry_tests.rs"]
+mod tests;

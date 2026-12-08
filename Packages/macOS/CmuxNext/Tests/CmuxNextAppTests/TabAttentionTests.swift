@@ -302,6 +302,26 @@ import Testing
         #expect(!notifications.hasHighlight(local), "a remote re-mark revived the local ring")
     }
 
+    /// Dismiss Highlight acts on the right-clicked workspace only, so the menu of several selected rows has none, also
+    /// when the right-clicked row rings: that menu's More is the one-row menu's (#67066), which lists the row.
+    @Test func aSelectionMenuOffersNoDismissHighlight() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let (local, _) = try Self.markedWorkspace(in: services.daemon.store, name: "local", reason: "Local", markedUnread: true)
+        AppActions.bind(services)
+        #expect(services.notifications.hasHighlight(local))
+        func offers(_ ids: [String]) throws -> Bool {
+            let menu = try #require(SidebarContextMenus.menu(for: .workspaces(ids.map { CmuxNextSidebar.WorkspaceID($0) }),
+                                                             model: SidebarModel(), services: services, scope: ThemeScope(level: .room),
+                                                             workspaceMachineID: MachineRegistry.localID))
+            func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items + menu.items.compactMap(\.submenu).flatMap(items) }
+            return items(menu).contains { ActionRegistry.menuRun(of: $0)?.id == "notifications.dismissHighlight" }
+        }
+        let one = try offers([local.id]), several = try offers([local.id, "ws-other"])
+        #expect(one, "a ringing row's menu has no Dismiss Highlight")
+        #expect(!several, "the menu of several rows offers Dismiss Highlight, which acts on one")
+    }
+
     /// A tab on this Mac and one on an SSH machine with the same id (a forked machine keeps its
     /// tab ids): going into the remote one hides only its ring, and Dismiss Highlight on one
     /// workspace leaves the other's.

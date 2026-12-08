@@ -81,7 +81,8 @@ class FetchSpanTests(unittest.TestCase):
                         "--branch", "main", self.remote.as_uri(), str(self.work)], check=True)
 
     def fetch(self, depth):
-        env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": str(depth), "RELEASE_NOTES_DEEPEN_STEP": "4"}
+        env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": str(depth), "RELEASE_NOTES_DEEPEN_STEP": "4",
+               "CMUX_NOTES_GIT_MIRRORS": ""}
         subprocess.run(["bash", str(FETCH), "origin", self.head, "nightly-next"], cwd=self.work,
                        env=env, check=True, capture_output=True, text=True)
 
@@ -152,7 +153,8 @@ class MergedBranchCutShortTests(unittest.TestCase):
                               cwd=self.work, capture_output=True, text=True), out / "1.json"
 
     def test_the_fetch_deepens_past_a_cut_merged_branch(self):
-        env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": "4", "RELEASE_NOTES_DEEPEN_STEP": "4"}
+        env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": "4", "RELEASE_NOTES_DEEPEN_STEP": "4",
+               "CMUX_NOTES_GIT_MIRRORS": ""}
         subprocess.run(["bash", str(FETCH), "origin", self.head, "nightly-next", self.since], cwd=self.work,
                        env=env, check=True, capture_output=True, text=True)
         result, path = self.notes()
@@ -160,6 +162,33 @@ class MergedBranchCutShortTests(unittest.TestCase):
         notes = path.read_text()
         self.assertIn("Fresh", notes)
         self.assertNotIn("Old 0", notes)
+
+    def test_the_host_mirror_serves_the_span_without_the_remote(self):
+        # Nightly run 46207768934: the notes span made 2 github.com fetches on a Mac whose mirror had both ends.
+        mirror = self.tmp / "mirror.git"
+        git_fixture_env.clone_repo(self.remote.as_uri(), mirror, "--mirror")
+        self.remote.rename(self.tmp / "gone")  # the remote answers nothing now
+        env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": "4", "RELEASE_NOTES_DEEPEN_STEP": "4",
+               "CMUX_NOTES_GIT_MIRRORS": f"{self.tmp / 'no-such.git'}:{mirror}", "ORIGIN_NET_SLEEP_S": "0"}
+        run = subprocess.run(["bash", str(FETCH), "origin", self.head, "nightly-next", self.since], cwd=self.work,
+                             env=env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("github.com git fetches: 0", run.stderr)
+        result, path = self.notes()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Fresh", path.read_text())
+
+    def test_a_mirror_missing_an_end_is_passed_over(self):
+        mirror = self.tmp / "mirror.git"
+        git_fixture_env.clone_repo(self.remote.as_uri(), mirror, "--mirror", "--no-local")
+        git(str(self.remote), "commit", "-q", "--allow-empty", "-m", "after the mirror")
+        head = git(str(self.remote), "rev-parse", "HEAD")
+        env = {**os.environ, "RELEASE_NOTES_FETCH_DEPTH": "4", "CMUX_NOTES_GIT_MIRRORS": str(mirror)}
+        run = subprocess.run(["bash", str(FETCH), "origin", head, "nightly-next", self.since], cwd=self.work,
+                             env=env, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn("host's git mirror", run.stderr)
+        git(str(self.work), "cat-file", "-e", head)
 
     def test_build_refuses_a_span_cut_short(self):
         w = str(self.work)

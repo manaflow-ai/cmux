@@ -39,13 +39,22 @@ pub struct Install {
     pub writes: Option<PathBuf>,
 }
 
-/// The vendor installers cmux knows: a folder under the home, the npm package
-/// that publishes the same versions, and the program's own update verb.
+/// The vendor installers cmux knows: a folder (or file) under the home, the package that
+/// publishes the same versions (`latest::url`: an npm package, or a vendor's own release
+/// manifest), and the program's own update verb.
 const NATIVE: &[(&str, &str, &str)] = &[
     (".local/share/claude", "@anthropic-ai/claude-code", "update"),
     (".claude/local", "@anthropic-ai/claude-code", "update"),
     (".opencode", "opencode-ai", "upgrade"),
+    // Google's Antigravity installer writes the one binary `~/.local/bin/agy`, a plain file;
+    // `agy update` replaces it. Read as a standalone binary, an outdated agy never offered an
+    // update (#74405).
+    (".local/bin/agy", ANTIGRAVITY_PACKAGE, "update"),
 ];
+
+/// The Antigravity CLI's package: no npm package publishes it, its installer's release
+/// manifest does (`latest::url`).
+pub const ANTIGRAVITY_PACKAGE: &str = "antigravity-cli";
 
 /// Programs that run another program (a launcher fetching it per launch, an
 /// interpreter, a shell): the harness is behind them, not them.

@@ -187,6 +187,20 @@ impl Mux {
     ) -> anyhow::Result<T> {
         self.workspace_registry.lock().unwrap().read_state(read)
     }
+
+    /// Run one icon asset operation on the workspace registry. A poisoned
+    /// lock is a refused request, not a panic.
+    #[track_caller]
+    pub(crate) fn with_icon_registry<T>(
+        &self,
+        operation: impl FnOnce(&mut crate::workspace_registry::WorkspaceRegistry) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let mut registry = self
+            .workspace_registry
+            .lock()
+            .map_err(|_| anyhow::anyhow!("the workspace registry lock is poisoned"))?;
+        operation(&mut registry)
+    }
 }
 
 /// A typed `resource.not_found` for a state resource, carried through

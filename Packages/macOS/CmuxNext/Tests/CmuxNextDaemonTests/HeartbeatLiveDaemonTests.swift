@@ -138,6 +138,9 @@ nonisolated final class SlowDaemon: @unchecked Sendable {  // the fd is written 
         return .timedOut
     }
 
+    /// The `identify` asks read so far.
+    var identifyAskCount: Int { state.withLock { $0.identifyAsks } }
+
     func answerEverything() {
         let pending = state.withLock { state -> [(client: Int32, id: Int)] in
             state.answering = true

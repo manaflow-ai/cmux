@@ -1,4 +1,5 @@
-import { knownMark } from "../../shared/AgentMark";
+import { hasAgentMark, knownMark } from "../../shared/AgentMark";
+import { agentBrand } from "../../shared/agentBrands.generated";
 import { harnessLabel, runModel } from "../subagents/agentRuns";
 
 /// The harness whose mark a sender draws: the listed chat's, else the one the message names (acpmux's
@@ -8,6 +9,37 @@ import { harnessLabel, runModel } from "../subagents/agentRuns";
 /// and the line draws the neutral agent glyph.
 export function senderHarness(listed: string | undefined, named: string | undefined): string | undefined {
   return knownMark(listed, named, listed ?? named);
+}
+
+/// Model names whose maker the brand catalog does not read from the id's first word.
+const MODEL_MAKERS: readonly (readonly [RegExp, string])[] = [
+  [/^(opus|sonnet|haiku|fable)\b/, "claude"],
+  [/^(gpt|o\d|chatgpt|codex)\b/, "openai"],
+];
+
+/// The mark of the model a sender runs (the listed chat's, else the one the message names), for a
+/// sender whose harness has no mark: a model id ("claude-opus-5-5", "gpt-6.1-sol",
+/// "openrouter/x-ai/grok-5") names its maker. Undefined when no model is known or its maker has no
+/// mark (Leo, 2026-11-30, on received lines drawing the generic sparkle: "we might want to just show
+/// the model logo icon instead").
+export function modelMark(model: string | undefined): string | undefined {
+  const id = model?.trim().toLowerCase();
+  if (!id) return undefined;
+  const last = id.split("/").filter(Boolean).at(-1) ?? id;
+  for (const candidate of [id, last]) {
+    const brand = agentBrand(candidate);
+    if (brand) return brand;
+  }
+  const word = last.split(/[\s:]/)[0] ?? last;
+  for (const [pattern, maker] of MODEL_MAKERS) if (pattern.test(word)) return maker;
+  return undefined;
+}
+
+/// The mark a sender's line draws: its harness's when that has one, else its model's maker's, else
+/// the harness id (the neutral glyph unless a profile icon arrives later).
+export function senderMarkHarness(harness: string | undefined, model: string | undefined): string | undefined {
+  if (hasAgentMark(harness)) return harness;
+  return modelMark(model) ?? harness;
 }
 
 /// What a sender runs on, for its line's hover: "Codex · gpt-6.1-sol high", its harness's name, then
@@ -26,7 +58,7 @@ export function senderAbout(
 /// A sender's name as its line shows it beside its machine: a peer's chat comes named
 /// `<machine>/<name>` (acpmux hub/peers.rs), and the line names the machine after the name already,
 /// so the name drops that prefix: "merge-timeout · lane-vm-01", never "lane-vm-01/merge-timeout ·
-/// lane-vm-01" (Leo, 2026-11-02, on that line: "wtf these tool call spacing things are still weird").
+/// lane-vm-01" (Leo, 2026-11-02, on that line: "these tool call spacing things are still weird").
 export function senderLabel(name: string, host: string | undefined): string {
   const prefix = host ? `${host}/` : "";
   return prefix && name.toLowerCase().startsWith(prefix.toLowerCase()) && name.length > prefix.length

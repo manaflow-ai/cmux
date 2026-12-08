@@ -20,11 +20,13 @@ segment, and only the cmux NEXT classification accepts ring-tagged items. Every 
       The build to promote, as GITHUB_OUTPUT lines: build, run_id, short_version, url, length,
       minimum_system_version, and skip=true with skip_reason when the stable feed already serves
       that build or a newer one. The newest item Nightly apps are offered (untagged, cmux-next or
-      cmux-next-stable) that was never pulled from the stable feed, or B. Refuses (exit 1) a build
-      pulled from the cmux NEXT feed, a build pulled from the stable feed, and a fail verdict.
+      cmux-next-stable) that was never pulled from either feed, has no fail verdict and has release
+      notes, or B. A newer build passed over for a pull or a fail verdict is named in refused_newer.
+      Refuses (exit 1) when no offered build qualifies, and B when it was pulled from either feed or
+      has a fail verdict.
   published-tonight --stable STABLE.xml --night-start ISO
       published=true|false: whether the stable feed's newest item was published since night_start.
-  merge-feed --new NEW.xml [--live LIVE.xml] --out OUT.xml [--keep N]
+  merge-feed --new NEW.xml [--live LIVE.xml] --out OUT.xml --source-sha SHA [--keep N]
       The stable feed after publishing NEW's one item: that item, tagged cmux-next-stable, then the
       live feed's items below its build, newest first, KEEP (3) items in all, so a rollback always
       has earlier stable builds to serve. Refuses when the live feed already has this build or a newer.
@@ -206,22 +208,35 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
     if not offered:
         raise Refused("the cmux NEXT feed offers Nightly apps no build that was not pulled from stable")
     offered.sort(key=lambda entry: entry[1], reverse=True)
-    passed = []
-    if has_notes is not None:
-        # The gates test the commit a build's release notes record (notes/<build>.json "head"). nightly.yml
-        # publishes them after the feed, sometimes much later, and some runs not at all (4424316677601, 2026-11-17:
-        # plan failed on every tick that night). Take the newest build with notes; a newer one is tested next tick.
-        first = next(((m, b) for m, b in offered if has_notes(b)), None)  # stop at the newest with notes
-        if first is None:
+    # Newest first, the first build that qualifies. The gates test the commit a build's release notes record
+    # (notes/<build>.json "head"). nightly.yml publishes them after the feed, sometimes much later, and some runs
+    # not at all (4424316677601, 2026-11-17: plan failed on every tick that night): a build without notes is passed
+    # over and tested next tick. A build pulled from the cmux NEXT feed or with a canary fail verdict is passed over
+    # too: plan refused every tick while the newest nightly had a fail verdict (build 4745175953701, run
+    # 47503262052, 2026-12-05), though the build before it was a candidate. An explicit --build is still refused.
+    passed, refused, found, verdict = [], [], None, None
+    for match, candidate in offered:
+        if has_notes is not None and not has_notes(candidate):
+            passed.append(candidate)
+            continue
+        if candidate in pulled:
+            why = f"build {candidate} was pulled from the cmux NEXT feed"
+        else:
+            verdict = verdict_of(candidate)
+            why = f"build {candidate} has a fail verdict from the cmux NEXT canary" if verdict == "fail" else ""
+        if why and build is not None:
+            raise Refused(why)
+        if why:
+            refused.append(why)
+            continue
+        found = (match, candidate)
+        break
+    if found is None:
+        if not refused:
             raise Refused(f"no build on the feed has published release notes (newest {offered[0][1]})")
-        passed = [b for _, b in offered if b > first[1]]
-        offered = [first]
-    match, chosen = offered[0]
-    if chosen in pulled:
-        raise Refused(f"build {chosen} was pulled from the cmux NEXT feed")
-    verdict = verdict_of(chosen)
-    if verdict == "fail":
-        raise Refused(f"build {chosen} has a fail verdict from the cmux NEXT canary")
+        raise Refused("no build on the cmux NEXT feed qualifies: " + "; ".join(refused)
+                      + (f"; without release notes: {', '.join(str(b) for b in passed)}" if passed else ""))
+    match, chosen = found
     item = match.group(0)
     enclosure = enclosure_of(item)
     url, length = enclosure.get("url", ""), enclosure.get("length", "")
@@ -244,6 +259,7 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
         "published_at": published.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if published else "",
         "verdict": verdict or "none",
         "passed_without_notes": ",".join(str(b) for b in passed),
+        "refused_newer": "; ".join(refused),
         "skip": "false",
         "skip_reason": "",
     }
@@ -291,12 +307,27 @@ def set_channel(item: str, channel: str) -> str:
     return item.replace("<item>", f"<item>\n            <sparkle:channel>{channel}</sparkle:channel>", 1)
 
 
-def merge_feed(new: str, live: str | None, keep: int = KEEP) -> str:
+SOURCE_TAG = re.compile(r"<cmux:sourceCommit(?:\s[^>]*)?>\s*[0-9a-fA-F]{7,40}\s*</cmux:sourceCommit>")
+
+
+def set_source(item: str, source: str) -> str:
+    """Stamp the build's source commit on the new stable item, as the nightly writer does."""
+    if not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise Refused(f"the stable item needs a full lowercase source commit, got {source!r}")
+    tag = f'<cmux:sourceCommit xmlns:cmux="https://cmux.com/xml-namespaces/cmux">{source}</cmux:sourceCommit>'
+    if SOURCE_TAG.search(item):
+        return SOURCE_TAG.sub(tag, item, count=1)
+    return item.replace("</item>", f"    {tag}\n        </item>", 1)
+
+
+def merge_feed(new: str, live: str | None, keep: int = KEEP, source: str | None = None) -> str:
     fresh = items(new)
     if len(fresh) != 1:
         raise Refused(f"the new feed must hold exactly one item, it holds {len(fresh)}")
     match, build = fresh[0]
     item = set_channel(match.group(0).strip("\n"), STABLE_CHANNEL)
+    if source is not None:
+        item = set_source(item, source)
     kept = []
     if live:
         older = []
@@ -426,6 +457,7 @@ def sentry_new_crashes(release: str, org: str, project: str, token: str) -> list
     params = urllib.parse.urlencode({"project": project, "query": query, "statsPeriod": "14d", "limit": 25})
     request = urllib.request.Request(f"https://sentry.io/api/0/organizations/{org}/issues/?{params}",
                                      headers={"Authorization": f"Bearer {token}"})
+    # user-agent: sentry.io's API, no CDN of ours
     _, body, _ = deadline_http.request(request, 60, raise_errors=True)
     return json.loads(body)
 
@@ -469,6 +501,8 @@ def main(argv: list[str]) -> int:
     m.add_argument("--live")
     m.add_argument("--out", required=True)
     m.add_argument("--keep", type=int, default=KEEP)
+    m.add_argument("--source-sha", required=True,
+                   help="the build's full source commit, stamped as the new item's cmux:sourceCommit")
     r = sub.add_parser("rollback")
     r.add_argument("--live", required=True)
     r.add_argument("--out", required=True)
@@ -512,7 +546,8 @@ def main(argv: list[str]) -> int:
             out({"published": "true" if published_tonight(read_optional(args.stable), start) else "false"},
                 github_output)
         elif args.command == "merge-feed":
-            merged = merge_feed(Path(args.new).read_text(encoding="utf-8"), read_optional(args.live), args.keep)
+            merged = merge_feed(Path(args.new).read_text(encoding="utf-8"), read_optional(args.live), args.keep,
+                                args.source_sha.lower())
             Path(args.out).write_text(merged, encoding="utf-8")
             print(f"stable feed: {', '.join(str(b) for _, b in items(merged))}")
         elif args.command == "rollback":

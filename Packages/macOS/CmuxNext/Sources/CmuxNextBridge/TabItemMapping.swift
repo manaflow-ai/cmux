@@ -64,7 +64,8 @@ public struct TabItemMapping {
             // The New Tab and blank pages' addresses are no place a person went: no address line.
             subtitle: isConversation ? nil : isBrowser ? tab.url.flatMap { Self.isBlankPageAddress($0) ? nil : $0 }
                 : tab.cwd.map(SidebarMapping.shared.abbreviate),
-            icon: isNewTabPage ? .icon(.tabNew) : icon(tab, isBrowser: isBrowser, isConversation: isConversation, harnessIcons: harnessIcons),
+            icon: isNewTabPage ? .icon(.tabNew) : icon(tab, isBrowser: isBrowser, isConversation: isConversation, harnessIcons: harnessIcons,
+                                                       turns: turns),
             isPinned: tab.pinned,
             isUnread: tab.showsUnread,
             isBusy: busy.state.isLoading || isReportingProgress(tab),
@@ -109,17 +110,22 @@ public struct TabItemMapping {
 
     /// A tab's kind icon from the cmux icon registry. A terminal whose agent session is live,
     /// and an agent chat whose harness is known, wear the agent's brand mark (design/agent-icons),
-    /// a chat on a custom harness its own icon (`harnessIcons`);
-    /// others, ended sessions and agents without a mark keep their kind's icon.
-    func icon(_ tab: TabModel, isBrowser: Bool, isConversation: Bool, harnessIcons: HarnessIconLookup = .none) -> TabIcon {
+    /// a chat on a custom harness its own icon (`harnessIcons`), and a chat whose session set its own icon
+    /// (acpmux `icon`, ``AgentSessionIdentity``) that one; others, ended sessions and agents without a mark keep
+    /// their kind's icon. The user's per-tab icon (``applyUserIcon(_:to:asset:)``) still wins over all of these.
+    func icon(_ tab: TabModel, isBrowser: Bool, isConversation: Bool, harnessIcons: HarnessIconLookup = .none,
+              turns: AgentTurnStateStore = .shared) -> TabIcon {
         if isConversation {
-            // A custom harness's own icon (user 12922), else its brand mark, else the chat icon.
-            return harnessIcons.tabIcon(for: tab.agentSession?.harness)
+            // The session's own icon (Leo: "SET CUSTOM ICONS FOR YOURSELVES IN THE TABS"), else a custom
+            // harness's (user 12922), else its brand mark, else the chat icon.
+            return tab.agentSession.flatMap(turns.iconArt(for:)).map(HarnessIconLookup.tabIcon)
+                ?? harnessIcons.tabIcon(for: tab.agentSession?.harness)
                 ?? tab.agentBrand.map(TabIcon.agentMark) ?? .icon(.agentChat)
         }
         if isBrowser { return .browser }
         if tab.dead { return .terminalDead }
-        if let brand = tab.agentBrand { return .agentMark(brand) }
+        // A terminal's agent (a hook's report) is a terminal agent: its mark sits on the rounded square.
+        if let brand = tab.agentBrand { return .terminalAgentMark(brand) }
         return .terminal
     }
 
@@ -137,7 +143,12 @@ public struct TabItemMapping {
     /// The strip title of `tab`, with `fallbackTitle` for a tab that has
     /// none of its own (see ``item(_:fallbackTitle:isNewTabPage:)``). The
     /// App's `TabTitleResolver` picks the fallback.
-    public func title(_ tab: TabModel, fallbackTitle: String) -> String {
+    public func title(_ tab: TabModel, fallbackTitle: String) -> String { title(tab, fallbackTitle: { fallbackTitle }) }
+
+    /// As ``title(_:fallbackTitle:)``, with a fallback worked out only for a tab that shows it: a tab with a
+    /// title of its own, or a terminal that shows its folder, never asks (the App's fallback reads the New Tab
+    /// pages, the chat's title and a localized name, once per sidebar row and tab otherwise).
+    public func title(_ tab: TabModel, fallbackTitle: () -> String) -> String {
         let isBrowser = tab.kind == .browser
         let isConversation = tab.kind == .conversation
         let untitled = tab.displayTitle.isEmpty
@@ -147,7 +158,7 @@ public struct TabItemMapping {
         // shell's first title usually is, so the label does not change a
         // frame after the tab opens.
         let folder = untitled && !isBrowser && !isConversation ? tab.cwd.map(SidebarMapping.shared.abbreviate) : nil
-        return untitled ? folder ?? fallbackTitle : isBrowser ? Self.browserTitle(tab) : tab.displayTitle
+        return untitled ? folder ?? fallbackTitle() : isBrowser ? Self.browserTitle(tab) : tab.displayTitle
     }
 
     /// The New Tab page's and the blank page's addresses

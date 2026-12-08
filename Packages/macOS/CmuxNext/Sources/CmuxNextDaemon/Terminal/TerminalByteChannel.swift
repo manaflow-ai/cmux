@@ -13,7 +13,7 @@ public enum TerminalChannelCloseReason: Sendable, Hashable {
 }
 
 /// Ordered stream for one attached terminal view:
-/// `(replay | snapshot) -> (output | resized | snapshot | colorsChanged | scrollChanged)* -> closed`.
+/// `(replay | snapshot) -> (output | resized | snapshot | digest | colorsChanged | scrollChanged)* -> closed`.
 public enum TerminalChannelEvent: Sendable, Hashable {
     /// Initial snapshot. Feed into a fresh surface before any output.
     case replay(TerminalReplay)
@@ -28,6 +28,9 @@ public enum TerminalChannelEvent: Sendable, Hashable {
     case resized(TerminalReplay)
     case colorsChanged(TerminalColors)
     case scrollChanged(offset: UInt64, atBottom: Bool)
+    /// The host's idle screen digest (snapshot attach): what the host's screen holds at this point of the
+    /// stream. The view compares it with its own and asks for a snapshot when they differ.
+    case digest(TerminalScreenDigest)
     /// The terminal's shared-sizing state changed (`size-state`); `participant` is this view's id
     /// in it, so the view can tell whether it sets the grid.
     case sizeState(TerminalSizeState, participant: String?)

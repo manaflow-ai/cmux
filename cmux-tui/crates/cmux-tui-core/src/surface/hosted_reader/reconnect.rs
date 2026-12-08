@@ -240,6 +240,10 @@ impl HostedReader {
                     // hands over none.
                     match replacement_snapshot.shell_activity {
                         Some(activity) => {
+                            // The replay carries no OSC 133 marks (surface.rs).
+                            if let Some(at_prompt) = activity.at_prompt() {
+                                term.restore_prompt_phase(at_prompt);
+                            }
                             replacement_metadata.activity.restore(activity);
                             replacement_metadata.activity.keep_output_of(&metadata.activity);
                         }

@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! The owned-tasks number (cmuxterm-hq#9096, proposal 2): open and close 50 chats on one hub,
 //! then shut the hub down as the daemon does and drop it, counting the runtime's live tasks and
 //! this process's live descendant processes before the hub and after each step. Everything the

@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { EnvironmentStore } from "./environmentStore";
 import type { CloudEnvironment, EnvironmentPatch, EnvironmentSection } from "./environmentModel";
@@ -119,6 +119,61 @@ test("summary rows drill in and back to the same draft; Cancel never writes", as
     });
     expect(mounted.store.getSnapshot().open).toBe(false);
     expect(mounted.writes).toEqual([]);
+  } finally {
+    await mounted.dispose();
+  }
+});
+
+/// Moves the pointer onto `element`, waits out ui/Tooltip's open delay on the real clock, and reads the
+/// tooltip's words (undefined when none opened).
+async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
+  await act(async () => {
+    for (const type of ["pointerover", "pointerenter", "pointermove"])
+      element.dispatchEvent(new dom.window.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    for (const type of ["mouseover", "mouseenter", "mousemove"])
+      element.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
+    const deadline = Date.now() + 5000;
+    while (!document.querySelector('[role="tooltip"]') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const tip = document.querySelector('[role="tooltip"]');
+  // The one tooltip look: the glass label, as a title tooltip draws.
+  if (tip) expect(tip.className).toContain("ui-tooltip ui-glass");
+  return tip?.textContent ?? undefined;
+}
+
+test("a row's whole value is its ui/Tooltip on hover, never a native title", async () => {
+  const mounted = await mount();
+  try {
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>("button.env-row"));
+    expect(rows.map((row) => row.querySelector(".env-row-title")?.textContent)).toEqual([
+      "Network access",
+      "Network secrets",
+      "Setup script",
+      "Environment variables",
+    ]);
+    for (const row of rows) {
+      // The row as before: its own classes on a native button, no title.
+      expect(row.type).toBe("button");
+      expect(row.className).toBe("env-drill env-row");
+      expect(row.hasAttribute("title")).toBe(false);
+    }
+    const secrets = rows[1]!;
+    expect(await tooltipOn(secrets)).toBe(secrets.querySelector(".env-row-detail")!.textContent!);
+    expect(secrets.querySelector(".env-row-detail")?.textContent).toContain("PACKAGE_TOKEN");
+  } finally {
+    await mounted.dispose();
+  }
+});
+
+test("the default environment's read-only name is whole in its ui/Tooltip on hover, never a native title", async () => {
+  const mounted = await mount();
+  try {
+    const name = document.querySelector<HTMLInputElement>(".env-field input")!;
+    expect(name.readOnly).toBe(true);
+    expect(name.hasAttribute("title")).toBe(false);
+    expect(await tooltipOn(name)).toBe("Default");
   } finally {
     await mounted.dispose();
   }
@@ -296,6 +351,9 @@ const vaultSentences: Record<string, string> = {
   // Only a machine's start gives these, or the platform adds one later: the generic save sentence.
   "vault.boot_superseded": "Could not save changes. Your edits are kept; try again.",
   "vault.something_new": "Could not save changes. Your edits are kept; try again.",
+  // The app saves only on the person's own click; a click another process posted (a driver, a script) is refused.
+  "transport.gesture_required":
+    "Your edits are kept but not saved: saving needs your own click. Click Save changes again.",
 };
 
 for (const [code, sentence] of Object.entries(vaultSentences)) {
@@ -316,3 +374,72 @@ for (const [code, sentence] of Object.entries(vaultSentences)) {
     }
   });
 }
+
+// Leo, 2026-11-22: "vacuous decisions like that should be just done". A failed read of the environment
+// is read again on its own: no Retry button and no alert while it recovers, and the fields come once it answers.
+test("a failed environment read is read again on its own, with no Retry", async () => {
+  jest.useFakeTimers();
+  let reads = 0;
+  const store = new EnvironmentStore({
+    list: async () => {
+      if (++reads <= 2) throw new Error("down");
+      return [sample];
+    },
+    get: async () => sample,
+    update: async () => sample,
+    derive: async () => ({ setup: { script: "#!/bin/bash\nnpm ci\n" } }),
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(<EnvironmentSheet store={store} strings={strings} />);
+      await store.open();
+      await settle();
+    });
+    expect(store.getSnapshot().error).toBe("load");
+    expect(button("Retry")).toBeUndefined();
+    expect(document.querySelector(".cloud-environment-sheet [role=alert]")).toBeNull();
+    // Jittered 1 s, then 2 s: the third read answers within 4 s.
+    for (let i = 0; i < 4; i++)
+      await act(async () => {
+        jest.advanceTimersByTime(1_000);
+        await settle();
+      });
+    expect(reads).toBe(3);
+    expect(store.getSnapshot().error).toBeUndefined();
+    expect(document.querySelector(".cloud-environment-sheet .env-fields")).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    jest.useRealTimers();
+  }
+});
+
+test("a failed create keeps its message and Retry: asking again makes an environment", async () => {
+  const store = new EnvironmentStore({
+    list: async () => [sample],
+    get: async () => sample,
+    update: async () => sample,
+    derive: async () => ({ setup: { script: "" } }),
+    create: async () => {
+      throw new Error("down");
+    },
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(<EnvironmentSheet store={store} strings={strings} />);
+      await store.open({ create: { name: "Build" } });
+      await settle();
+    });
+    expect(document.querySelector(".cloud-environment-sheet [role=alert]")).not.toBeNull();
+    expect(button("Retry")).toBeDefined();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

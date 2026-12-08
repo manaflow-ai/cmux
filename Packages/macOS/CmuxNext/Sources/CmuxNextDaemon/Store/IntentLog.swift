@@ -41,6 +41,9 @@ enum IntentUndo: Equatable {
     case createdWorkspace(key: WorkspaceKey, inserted: Bool, hidden: HiddenScreens)
     /// What a dock's overlay changed (``ProvisionalDock``).
     case dockTab(ProvisionalDock.Undo)
+    /// A tab's split (``ProvisionalTabSplit``): the split's own undo, and the tab the overlay moved into the new pane
+    /// (nil when the daemon's records already had it there).
+    indirect case splitTab(split: IntentUndo, moved: ProvisionalTabSplit.MovedTab?)
     /// A creation whose stand-in tab the person closed while the creation goes on (a dock's fresh tab,
     /// ``CancelledCreation/closeStandIn(_:in:)``): its overlay without the stand-in, then the daemon's fresh tab
     /// hidden once the records hold it.
@@ -244,6 +247,7 @@ struct IntentLog {
     private static let replacedStandInLimit = 64
 
     func replacement(ofStandIn id: String) -> SurfaceID? { replacedStandIns.last { $0.standIn == id }?.surface }
+    func standIn(replacedBy surface: SurfaceID) -> String? { replacedStandIns.last { $0.surface == surface }?.standIn }
 
     /// The daemon tabs the person closed lately (bounded, newest last), still known after their close settled: a new
     /// tab's move that waits for its tab to be listed stops waiting for one already closed (``DaemonStore/closedLately(_:)``).

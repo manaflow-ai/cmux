@@ -242,6 +242,39 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.problems('.target(name: "CmuxNextCompat"), "CmuxNextDaemon"',
                                        "import CmuxNextCompat\n@testable import CmuxNextDaemon\n"), [])
 
+    def product_problems(self, deps: str, source: str, daemon_deps: str = '"CmuxNextCompat"') -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("Sources/CmuxNextCompat", "Sources/CmuxNextDaemon", "Tests/CmuxNextDaemonTests"):
+                (root / folder).mkdir(parents=True)
+            (root / "Tests/CmuxNextDaemonTests/RowsTests.swift").write_text(source, encoding="utf-8")
+            text = (self.PACKAGE.replace("DEPS", deps)
+                    .replace('dependencies: []', 'dependencies: [.product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")]')
+                    .replace('dependencies: ["CmuxNextCompat"]', f"dependencies: [{daemon_deps}]"))
+            with unittest.mock.patch.object(lint, "IMPORT_BASELINE", frozenset()):
+                return lint.import_problems(text, root)
+
+    def test_an_imported_product_nothing_links_fails(self):
+        # pr-pipeline-mac on feat-cmux-next after #46277: CmuxNextAgentPaneTests imported CmuxVisibleRowsTesting
+        # without linking it, and the test bundle failed with "Undefined symbols".
+        source = "import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
+        problems = self.product_problems('"CmuxNextDaemon"', source, daemon_deps="")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("CmuxNextDaemonTests: imports CmuxVisibleRowsTesting but nothing in its dependencies links it",
+                      problems[0])
+        self.assertIn('.product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")', problems[0])
+
+    def test_a_product_linked_directly_or_through_a_local_target_passes(self):
+        source = "import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
+        direct = '"CmuxNextDaemon", .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")'
+        self.assertEqual(self.product_problems(direct, source, daemon_deps=""), [])
+        # CmuxNextDaemon depends on CmuxNextCompat, which links the product: the closure links it.
+        self.assertEqual(self.product_problems('"CmuxNextDaemon"', source), [])
+
+    def test_a_product_import_in_a_comment_is_no_import(self):
+        source = "// import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
+        self.assertEqual(self.product_problems('"CmuxNextDaemon"', source, daemon_deps=""), [])
+
     def test_a_baseline_line_that_is_fixed_must_go(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -775,6 +808,48 @@ class HealTests(unittest.TestCase):
         workflow = (HERE.parents[2] / ".github/workflows/cmux-next-package-deps-heal.yml").read_text()
         self.assertIn("if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'",
                       workflow)
+
+    def open_step_script(self) -> str:
+        """The bash of the workflow's "Open the fix pull request" step, dedented."""
+        lines = (HERE.parents[2] / ".github/workflows/cmux-next-package-deps-heal.yml").read_text().splitlines()
+        start = lines.index("      - name: Open the fix pull request")
+        run = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+        indent = len(lines[run]) - len(lines[run].lstrip()) + 2
+        body = []
+        for line in lines[run + 1:]:
+            if line.strip() and len(line) - len(line.lstrip()) < indent:
+                break
+            body.append(line[indent:])
+        return "\n".join(body) + "\n"
+
+    def run_open_step(self, has_app: str) -> subprocess.CompletedProcess:
+        temp = self.root / "runner"
+        (temp / "heal").mkdir(parents=True)
+        (temp / "heal" / "body.md").write_text("the planned fix\n")
+        env = dict(self.env, GH_TOKEN="", BRANCH="autofix/package-deps-0123456789ab", HAS_APP=has_app,
+                   MINT="failure", RUNNER_TEMP=str(temp), GITHUB_STEP_SUMMARY=str(temp / "summary.md"))
+        return subprocess.run(["bash", "-c", self.open_step_script()], cwd=self.repo, env=env, text=True,
+                              capture_output=True, check=False)
+
+    def test_a_planned_fix_whose_app_token_did_not_mint_fails_the_run(self):
+        # Runs 48041406973 to 48047386938 (2026-12-08): the plan said red=true fixable=true, "Mint the autofix
+        # token" was refused (the installation lacked the permissions) and the run still reported success,
+        # opening nothing, while every pull request into feat-cmux-next carried the red.
+        workflow = (HERE.parents[2] / ".github/workflows/cmux-next-package-deps-heal.yml").read_text()
+        self.assertIn("HAS_APP: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID != '' }}", workflow)
+        self.assertIn("MINT: ${{ steps.app-token.outcome }}", workflow)
+        failed = self.run_open_step("true")
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("::error title=package deps heal::the autofix App token did not mint (step outcome: failure)",
+                      failed.stdout)
+        self.assertIn("the planned fix", (self.root / "runner" / "summary.md").read_text())
+
+    def test_with_no_app_secrets_the_run_only_reports_what_it_would_open(self):
+        reported = self.run_open_step("false")
+        self.assertEqual(reported.returncode, 0, reported.stdout + reported.stderr)
+        self.assertIn("::warning title=package deps heal::no autofix App token; would open autofix/package-deps-",
+                      reported.stdout)
+        self.assertNotIn("::error", reported.stdout)
 
     def test_open_refuses_any_branch_but_an_autofix_one(self):
         self.bad_push()

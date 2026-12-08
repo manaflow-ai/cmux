@@ -50,7 +50,9 @@ afterAll(async () => {
 
 const rows = (popup: Element) =>
   [...popup.querySelectorAll(".acpmux-chat-menu-item")].map((row) =>
-    [row.querySelector(".acpmux-chat-menu-label")?.textContent, row.querySelector("kbd")?.textContent].filter(Boolean),
+    [row.querySelector(".acpmux-chat-menu-label")?.textContent, row.querySelector(".ui-key-hint")?.textContent].filter(
+      Boolean,
+    ),
   );
 
 test("Copy offers the link with its keycap, the last response and the chat as Markdown", async () => {
@@ -84,7 +86,7 @@ test("Copy offers the link with its keycap, the last response and the chat as Ma
   await act(async () => (doc.querySelector(".acpmux-chat-menu-popover .acpmux-chat-menu-item") as HTMLElement).click());
   const popups = doc.querySelectorAll(".acpmux-chat-menu-popover");
   expect(popups.length).toBe(2);
-  expect(rows(popups[1])).toEqual([["Copy link", "⇧⌘C"], ["Copy last response"], ["Copy as Markdown"]]);
+  expect(rows(popups[1])).toEqual([["Copy Chat Link", "⇧⌘C"], ["Copy Last Response"], ["Copy as Markdown"]]);
   const items = [...popups[1].querySelectorAll<HTMLElement>(".acpmux-chat-menu-item")];
   await act(async () => items[1].click());
   await act(async () => void openPicker("Chat actions"));

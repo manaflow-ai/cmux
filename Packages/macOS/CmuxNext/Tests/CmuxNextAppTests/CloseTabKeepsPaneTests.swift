@@ -8,7 +8,7 @@ import CmuxNextTabs
 import Foundation
 import Testing
 
-/// Leo 2026-10-21: "there's some bullshit where when i close a tab in the browser then it
+/// Leo 2026-10-21: "there's some nonsense where when i close a tab in the browser then it
 /// refocuses immediately back to the agent pane and so when im trying to close all stuff in the
 /// brwoser area tabs... it hopss over to my main pane and closes that". The browser tabs were
 /// opened from the agent chat (a clicked link, the header's Preview), and each one's close gave
@@ -98,23 +98,25 @@ struct CloseTabKeepsPaneTests {
         }
     }
 
-    /// Leo's case, addressed to what the person saw: a Cmd-W pressed before the frame that shows the
-    /// focus in the left pane (queued behind the press that emptied the right pane), and a key repeat
-    /// of the held Cmd-W that emptied it, are aimed at the right pane, which is gone. They close
-    /// nothing in the left pane, and each says so (the refusal HUD), never silently.
+    /// A Cmd-W (fresh or repeat) timestamped before the frame that shows focus in the left pane is
+    /// aimed at the emptied right pane and refused with a reason; a held repeat made after that
+    /// frame was drawn closes in the left pane so holding Cmd-W sweeps across panes.
     @Test func cmdWAimedAtTheEmptiedPaneClosesNothingElsewhereAndSaysWhy() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let setup = try await Self.emptiablePanes(services, connection)
             let emptiedAt = try await Self.emptyTheRightPane(services, setup)
             let refusals = Self.recordRefusals(services)
-            // Pressed 1 ms after the emptying press: before any frame could show the focus move.
+            // Pressed 1 ms and repeated 2 ms after the emptying press: before any frame could show the focus move.
             _ = Self.press(services, .key(repeat: false, at: emptiedAt + 0.001))
+            _ = Self.press(services, .key(repeat: true, at: emptiedAt + 0.002))
             try await Self.nextCommit()
-            // The held Cmd-W repeats after the move was drawn: still the same press.
-            _ = Self.press(services, .key(repeat: true, at: ProcessInfo.processInfo.systemUptime))
-            try await Task.sleep(for: .milliseconds(300))
             #expect(services.daemon.store.tab(id: setup.leftPage) != nil, "a press aimed at the emptied pane closed the left pane's tab")
             #expect(refusals.reasons.count == 2, "each press aimed at the emptied pane says why: \(refusals.reasons)")
+            // Once the move was presented (next refresh), a held Cmd-W repeat continues closing in the left pane.
+            try await Task.sleep(for: .milliseconds(50))
+            _ = Self.press(services, .key(repeat: true, at: ProcessInfo.processInfo.systemUptime))
+            try await PinnedPageTests.until({ services.daemon.store.tab(id: setup.leftPage) == nil },
+                                            report: { "held repeat after frame presentation closed nothing; refusals \(refusals.reasons)" })
         }
     }
 

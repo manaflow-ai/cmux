@@ -26,7 +26,7 @@ const slider = (key: string) =>
 
 describe("font pictures", () => {
   test("the Interface Font row draws a tile per choice, each in its own face, the current one marked", async () => {
-    page = await renderPage({ path: "/settings/chat" });
+    page = await renderPage({ path: `/settings/chat?focus=${UI}` });
     const all = tiles(UI);
     expect(all.map((tile) => tile.dataset.fontChoice)).toContain("cmux-sans");
     expect(all.length).toBeGreaterThanOrEqual(10);
@@ -37,7 +37,7 @@ describe("font pictures", () => {
   });
 
   test("a click on a tile writes that choice", async () => {
-    page = await renderPage({ path: "/settings/chat" });
+    page = await renderPage({ path: `/settings/chat?focus=${UI}` });
     const geist = tiles(UI).find((tile) => tile.dataset.fontChoice === "geist")!;
     await click(geist);
     expect(ops(page.provider, "cmux.settings.set").at(-1)).toEqual({ key: UI, value: "geist" });
@@ -45,6 +45,10 @@ describe("font pictures", () => {
 
   test("the size slider resizes every tile while it drags, and its release keeps the size", async () => {
     page = await renderPage({ path: "/settings/chat" });
+    await changeValue(
+      page.container.querySelector<HTMLInputElement>("[data-settings-search]")!,
+      "agentPane.display.font.",
+    );
     expect(picture(tiles(UI)[0]!).style.fontSize).toBe("14px");
     await changeValue(slider(SIZE), "20");
     for (const tile of tiles(UI)) expect(picture(tile).style.fontSize).toBe("20px");
@@ -54,8 +58,8 @@ describe("font pictures", () => {
   });
 
   test("the Chat Font's Markdown choice draws the Markdown viewer's preset", async () => {
-    page = await renderPage({ path: "/settings/chat" });
     const preset = "agentPane.display.font.preset";
+    page = await renderPage({ path: `/settings/chat?focus=${preset}` });
     const markdown = () => tiles(preset).find((tile) => tile.dataset.fontChoice === "markdown")!;
     expect(picture(markdown()).style.fontFamily).toContain("system-ui");
     await run(() => page!.store.set("markdown.font.preset", "serif"));
@@ -63,8 +67,8 @@ describe("font pictures", () => {
   });
 
   test("the Chat Font choices that follow the interface face draw in the Interface Font", async () => {
-    page = await renderPage({ path: "/settings/chat" });
     const preset = "agentPane.display.font.preset";
+    page = await renderPage({ path: `/settings/chat?focus=${preset}` });
     const tile = (choice: string) => picture(tiles(preset).find((t) => t.dataset.fontChoice === choice)!);
     // On the default Interface Font both System and a system-preset Markdown draw the system face.
     expect(tile("system").style.fontFamily).toContain("system-ui");
@@ -78,8 +82,8 @@ describe("font pictures", () => {
   });
 
   test("the mono tiles draw in the configured code family, the chat's before the viewer's before the terminal's", async () => {
-    page = await renderPage({ path: "/settings/chat" });
     const preset = "agentPane.display.font.preset";
+    page = await renderPage({ path: `/settings/chat?focus=${preset}` });
     const mono = () => picture(tiles(preset).find((t) => t.dataset.fontChoice === "mono")!);
     expect(mono().style.fontFamily).toContain("ui-monospace");
     await run(() => page!.store.set("terminal.fontFamily", "Menlo"));

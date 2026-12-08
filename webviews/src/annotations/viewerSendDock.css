@@ -1,0 +1,160 @@
+/* A viewer's send dock (ViewerSendDock.tsx): the browser annotate dock's shape and sizes
+   (BrowserDesignModeRuntime.js `.dock`): a 40 px capsule (32 px buttons, 4 px in), the blue Send group
+   with its caret. The glass is the popover role's ("find and prompt bars"); the capsule and its
+   insets here outrank the role's own (the doubled class). */
+.cv-send-dock.cv-send-dock[data-surface-role] {
+  --ui-surface-radius: calc(20 * var(--ui-px, 1px));
+  --ui-surface-pad: calc(4 * var(--ui-px, 1px));
+  --ui-surface-gap: calc(2 * var(--ui-px, 1px));
+  position: fixed;
+  z-index: var(--layer-dropdown);
+  left: 50%;
+  bottom: calc(16 * var(--ui-px, 1px));
+  display: flex;
+  box-sizing: border-box;
+  width: max-content;
+  flex-direction: row;
+  align-items: center;
+  font: var(--weight-emphasis) var(--text-detail) / var(--text-detail--line-height) var(--font-ui);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  transform: translateX(-50%);
+  animation: cv-send-dock-in var(--cmux-motion-standard) var(--cmux-ease-out);
+}
+.cv-send-dock.cv-send-dock[data-moved] {
+  bottom: auto;
+  transform: none;
+  animation: none;
+}
+/* Spawned by a page's first annotation: rises in where it stands. */
+.cv-send-dock.cv-send-dock[data-moved][data-spawned] {
+  animation: cv-send-dock-spawn var(--cmux-motion-standard) var(--cmux-ease-out);
+}
+@keyframes cv-send-dock-spawn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+@keyframes cv-send-dock-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
+.cv-send-dock button {
+  display: flex;
+  box-sizing: border-box;
+  height: calc(32 * var(--ui-px, 1px));
+  margin: 0;
+  padding: 0;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+  transition:
+    color var(--cmux-motion-micro) var(--cmux-ease-out),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+.cv-send-dock__grip {
+  width: calc(20 * var(--ui-px, 1px));
+  border-radius: var(--ds-radius-full);
+  opacity: 0.55;
+  cursor: grab;
+  touch-action: none;
+}
+.cv-send-dock button.cv-send-dock__grip:active {
+  cursor: grabbing;
+}
+.cv-send-dock__count {
+  padding: 0 var(--ds-space-fixed-2) 0 var(--ds-space-fixed-1);
+  font-variant-numeric: tabular-nums;
+  line-height: calc(32 * var(--ui-px, 1px));
+  white-space: nowrap;
+}
+.cv-send-dock__group {
+  display: flex;
+  height: calc(32 * var(--ui-px, 1px));
+  margin-inline-start: var(--ui-surface-gap);
+  border-radius: calc(16 * var(--ui-px, 1px));
+  background: var(--ds-color-accent, rgb(10, 132, 255));
+  color: var(--ds-color-on-accent, rgb(255, 255, 255));
+  transition: opacity var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+.cv-send-dock__group[data-busy] {
+  opacity: 0.6;
+}
+.cv-send-dock .cv-send-dock__send {
+  padding: 0 var(--ds-space-fixed-3) 0 var(--ds-space-fixed-4);
+  border-radius: calc(16 * var(--ui-px, 1px)) 0 0 calc(16 * var(--ui-px, 1px));
+  gap: var(--ds-space-fixed-2);
+  font: var(--weight-emphasis) var(--text-body) / var(--text-body--line-height) var(--font-ui);
+}
+.cv-send-dock .cv-send-dock__caret {
+  width: calc(26 * var(--ui-px, 1px));
+  border-radius: 0 calc(16 * var(--ui-px, 1px)) calc(16 * var(--ui-px, 1px)) 0;
+  box-shadow: inset 1px 0 0 color-mix(in srgb, currentColor 28%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .cv-send-dock__grip:hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+  }
+  .cv-send-dock__group button:hover,
+  .cv-send-dock__caret[data-popup-open] {
+    background: color-mix(in srgb, currentColor 14%, transparent);
+  }
+}
+.cv-send-dock__failed.cv-send-dock__failed[data-surface-role] {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + var(--ds-space-fixed-2));
+  width: max-content;
+  max-width: calc(320 * var(--ui-px, 1px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+/* ⌘↩ after the word, quieter. */
+.cv-send-dock__key {
+  font: inherit;
+  opacity: 0.6;
+}
+/* The menu: the shared menu grid (popupSurface.css) lays out its rows: the 14 px icon at the
+   leading, the name 6 after it, the check at the trailing edge. The target Send goes to now rests
+   filled; the row under the pointer or keys takes the fill from it, so one row is filled at a time. */
+.cv-send-dock__menu {
+  min-width: calc(220 * var(--ui-px, 1px));
+}
+/* The hover fill itself (ui.css .ui-menu-item[data-highlighted]), so the row looks the same when
+   the pointer leaves the menu (Lucas, 2026-12-06: "lets keep it consistent here"). */
+.cv-send-dock__menu:not(:has([data-highlighted])) .cv-send-dock__current {
+  background: var(--ui-row);
+}
+.cv-send-dock__menu .ui-menu-icon {
+  color: var(--ui-fg-2);
+}
+.cv-send-dock__name {
+  min-width: 0;
+  max-width: calc(260 * var(--ui-px, 1px));
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-send-dock.cv-send-dock[data-surface-role],
+  .cv-send-dock.cv-send-dock[data-moved][data-spawned] {
+    animation: none;
+  }
+  .cv-send-dock button,
+  .cv-send-dock__group {
+    transition: none;
+  }
+}

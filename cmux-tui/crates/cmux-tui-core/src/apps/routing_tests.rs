@@ -13,12 +13,21 @@ fn every_stream_the_daemon_publishes_is_in_the_sdks_event_table() {
         .chain(SETTINGS_STREAMS)
         .chain(SETTINGS_AND_THEME_STREAMS)
         .chain(GITHUB_STREAMS)
+        .chain(WINDOW_RECORD_STREAMS)
+        .chain(&[super::super::subscriptions::TERMINAL_INPUT_STREAM])
     {
         assert!(
             declared.contains_key(*stream),
             "{stream} is published to apps but not declared in schema/v2/events.json"
         );
     }
+    assert_eq!(streams(&MuxEvent::WindowRecordsChanged), ["window_record.changed"]);
+    // The typing stream carries a body under its own scope, beside its reads op's.
+    assert_eq!(
+        super::super::subscriptions::own_scope("terminal.input"),
+        Some("terminal_typing:read")
+    );
+    assert_eq!(super::super::subscriptions::own_scope("terminal.changed"), None);
 }
 
 fn settings_changed(keys: &[&str]) -> MuxEvent {
@@ -143,6 +152,21 @@ fn chat_list_and_agent_chat_list_answer_the_same_chats() {
     assert_eq!(
         router.route("a/b", "agent_chat.list", json!({"x": 1}), None, Origin::Script).unwrap_err()
             ["code"],
+        "validation.invalid"
+    );
+    // A New Tab look's recent chats: chat.list's fields, read from the index's order.
+    let recent = router
+        .route("a/b", "agent_chat.list", json!({"limit": 3, "state": "idle"}), None, Origin::Script)
+        .unwrap();
+    assert_eq!(recent["value"]["chats"].as_array().map(Vec::len), Some(1));
+    let none = router
+        .route("a/b", "chat.list", json!({"limit": 3, "state": "input"}), None, Origin::Script)
+        .unwrap();
+    assert_eq!(none["value"], json!([]));
+    assert_eq!(
+        router
+            .route("a/b", "agent_chat.list", json!({"limit": 0}), None, Origin::Script)
+            .unwrap_err()["code"],
         "validation.invalid"
     );
     assert_eq!(

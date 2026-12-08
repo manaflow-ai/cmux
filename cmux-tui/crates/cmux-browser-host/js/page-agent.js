@@ -1891,6 +1891,32 @@
     return doc.activeElement === target;
   }
 
+  // Each trusted click, counted, with the elements it went through: a press
+  // whose target the page replaced between mousedown and mouseup (a
+  // re-render) sends no click to it, and the runtime presses again
+  // (pressLanded).
+  let clickSerial = 0;
+  let lastClickPath = [];
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!event.isTrusted) return;
+      clickSerial++;
+      lastClickPath = event.composedPath();
+    },
+    true,
+  );
+  function clickCount() {
+    return clickSerial;
+  }
+  // False only when the pressed element left the DOM and no click since
+  // `since` reached it: the page replaced it mid-press, so nothing was clicked.
+  function pressLanded(id, since) {
+    const el = element(id);
+    if (el.isConnected) return true;
+    return clickSerial > since && lastClickPath.includes(el);
+  }
+
   // The file input whose click (user, driver or page script `input.click()`)
   // most recently happened; WebKit does not say which input opened a chooser,
   // and `document.activeElement` is the button when a page opens a hidden input.
@@ -2209,6 +2235,8 @@
     clickPoint,
     hitTarget,
     emulateClickFocus,
+    clickCount,
+    pressLanded,
     activeHandle,
     chooserHandle,
     fill,

@@ -30,10 +30,10 @@ fn daemon() -> (Arc<Mux>, u64, u64, Arc<FakeBackend>) {
     assert!(
         mux.install_cloud_conversations(CloudConversations::with_options(backend.clone(), options))
     );
-    let app = mux.control_clients.register(ClientTransport::Unix, writer());
+    let app = mux.control_clients().register(ClientTransport::Unix, writer());
     set_role_for_test(&mux, app, "main");
     set_verified_app_for_test(&mux, app, true);
-    let plain = mux.control_clients.register(ClientTransport::Unix, writer());
+    let plain = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, app, plain, backend)
 }
 
@@ -173,11 +173,99 @@ fn cloud_environment_reads_and_patch_use_the_install_token_and_never_return_secr
     assert_eq!(patched[0].bearer, "install.jwt");
     drop(patched);
     assert!(backend.got().iter().all(|read| read.bearer == "install.jwt"));
-    assert_forbidden(&reply(&mux, plain, environment("list", json!({}))), "environment read");
-    assert_forbidden(
-        &reply(&mux, plain, environment("update", json!({"id":"env_default","patch":{}}))),
-        "environment write",
+    // `cmux env` on the local socket forwards its own install token (`cmux auth token`) too.
+    backend.reply("/v1/cloud-environments", 200, json!([]));
+    let local = reply(&mux, plain, environment("list", json!({})));
+    assert_eq!(local["ok"], true, "{local}");
+}
+
+/// A refusal of `cloud-environment` to a connection that is not this machine's person: by this
+/// op's own gate, or earlier by the connection's admission.
+fn assert_environment_forbidden(reply: &Value, what: &str) {
+    assert_eq!(reply["ok"], false, "{what}: {reply}");
+    if reply["error_code"] == "cloud_conversation_rejected" {
+        assert_eq!(reply["reason"], "forbidden", "{what}: {reply}");
+    }
+}
+
+#[test]
+fn cloud_environment_refuses_a_websocket_or_remote_connection_before_sending_anything() {
+    let (mux, _, _, backend) = daemon();
+    for transport in [ClientTransport::WebSocket, ClientTransport::Remote] {
+        let page = mux.control_clients().register(transport, writer());
+        assert_environment_forbidden(
+            &reply(&mux, page, environment("list", json!({}))),
+            "environment read",
+        );
+        assert_environment_forbidden(
+            &reply(&mux, page, environment("update", json!({"id":"env_default","patch":{}}))),
+            "environment write",
+        );
+    }
+    assert!(backend.got().is_empty());
+    assert!(backend.patched.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cloud_environment_project_default_reads_and_puts_one_repository() {
+    let (mux, _, plain, backend) = daemon();
+    backend.reply(
+        "/v1/cloud-environments/project-defaults?repo=manaflow-ai/cmux",
+        200,
+        json!([{"scope":"personal","repo":"manaflow-ai/cmux","environment":"env_a"}]),
     );
+    let read = reply(&mux, plain, environment("default-get", json!({"repo":"manaflow-ai/cmux"})));
+    assert_eq!(read["data"][0]["environment"], "env_a", "{read}");
+    assert_eq!(
+        backend.got()[0].url,
+        format!("{PLATFORM_BASE}/v1/cloud-environments/project-defaults?repo=manaflow-ai/cmux")
+    );
+    backend.reply(
+        "/v1/cloud-environments/project-defaults",
+        200,
+        json!({"repo":"manaflow-ai/cmux"}),
+    );
+    let set = reply(
+        &mux,
+        plain,
+        environment("default-set", json!({"repo":"manaflow-ai/cmux","environment":"env_a"})),
+    );
+    assert_eq!(set["ok"], true, "{set}");
+    let put = backend.platform_put.lock().unwrap();
+    assert_eq!(put.len(), 1);
+    assert_eq!(put[0].body, json!({"repo":"manaflow-ai/cmux","environment":"env_a"}));
+    assert_eq!(put[0].bearer, "install.jwt");
+    drop(put);
+    for request in [
+        environment("default-get", json!({"repo":"manaflow-ai/cmux&next=x"})),
+        environment("default-get", json!({"repo":"../cmux"})),
+        environment("default-get", json!({"repo":"manaflow-ai"})),
+        environment("default-set", json!({"repo":"a/b","environment":"../x"})),
+        environment("default-set", json!({"repo":"a/b"})),
+    ] {
+        assert_eq!(reply(&mux, plain, request)["ok"], false);
+    }
+    assert_eq!(backend.got().len(), 1, "a refused default read sends nothing");
+    assert_eq!(backend.platform_put.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn cloud_environment_update_and_create_forward_the_newer_fields() {
+    let (mux, _, plain, backend) = daemon();
+    let patch = json!({"repo":"a/b","ref":"main","maintenance_script":"bun install",
+        "files":[{"path":".env.example","content":"A=1"}],"image":"ubuntu-24.04","expected_revision":7,
+        "network":{"mode":"off","package_managers":false,"domains":[]}});
+    backend.reply("/v1/cloud-environments/env_default", 200, json!({"id":"env_default"}));
+    let updated =
+        reply(&mux, plain, environment("update", json!({"id":"env_default","patch":patch})));
+    assert_eq!(updated["ok"], true, "{updated}");
+    assert_eq!(backend.patched.lock().unwrap()[0].body, patch);
+    let body = json!({"name":"web","repo":"a/b","ref":"dev","setup_script":"make",
+        "maintenance_script":"make update"});
+    backend.reply("/v1/cloud-environments", 200, json!({"id":"env_new"}));
+    let created = reply(&mux, plain, environment("create", json!({"environment":body})));
+    assert_eq!(created["ok"], true, "{created}");
+    assert_eq!(backend.posted()[0].body, body);
 }
 
 #[test]
@@ -322,8 +410,116 @@ fn cloud_environment_create_posts_only_the_platform_create_fields() {
         assert_eq!(reply(&mux, app, request)["ok"], false);
     }
     assert_eq!(backend.posted().len(), 1, "a refused create sends nothing");
-    assert_forbidden(
-        &reply(&mux, plain, environment("create", json!({"environment":{"name":"x"}}))),
+    let page = mux.control_clients().register(ClientTransport::WebSocket, writer());
+    assert_environment_forbidden(
+        &reply(&mux, page, environment("create", json!({"environment":{"name":"x"}}))),
         "environment create",
     );
+    let _ = plain;
+}
+
+fn vault(action: &str, params: Value) -> Value {
+    json!({"id":12,"cmd":"vault-env","action":action,"params":params,
+        "platform_origin":PLATFORM_BASE,"access_token":"install.jwt"})
+}
+
+#[test]
+fn vault_env_lists_sets_and_removes_without_ever_returning_a_value() {
+    let (mux, app, plain, backend) = daemon();
+    backend.reply(
+        "/v1/vault/env",
+        200,
+        json!({"entries":[
+        {"name":"GITHUB_TOKEN","revision":3,"updatedAt":17,"delivery":"proxy",
+         "allowedHosts":["api.github.com"],"value":"hunter2","fingerprint":"ab12"}]}),
+    );
+    let listed = reply(&mux, plain, vault("list", json!({})));
+    assert_eq!(listed["ok"], true, "{listed}");
+    assert_eq!(listed["data"]["entries"][0]["name"], "GITHUB_TOKEN");
+    assert!(!listed.to_string().contains("hunter2") && !listed.to_string().contains("ab12"));
+
+    backend.reply(
+        "/v1/vault/env/GITHUB_TOKEN",
+        200,
+        json!({"name":"GITHUB_TOKEN","revision":4,"fingerprint":"echoed"}),
+    );
+    let set = reply(
+        &mux,
+        app,
+        vault(
+            "set",
+            json!({"name":"GITHUB_TOKEN","value":"s3cret",
+        "delivery":"proxy","allowedHosts":["api.github.com"]}),
+        ),
+    );
+    assert_eq!(set["ok"], true, "{set}");
+    assert_eq!(set["data"], json!({"name":"GITHUB_TOKEN","revision":4}));
+    let put = backend.platform_put.lock().unwrap().pop().unwrap();
+    assert_eq!(put.url, format!("{PLATFORM_BASE}/v1/vault/env/GITHUB_TOKEN"));
+    assert_eq!(put.bearer, "install.jwt");
+    assert_eq!(put.body["valueBase64"], "czNjcmV0");
+    assert_eq!(
+        put.body["fingerprint"],
+        "1ec1c26b50d5d3c58d9583181af8076655fe00756bf7285940ba3670f99fcba0"
+    );
+    assert_eq!(put.body["delivery"], "proxy");
+
+    backend.reply("/v1/vault/env/GITHUB_TOKEN/policy", 200,
+        json!({"name":"GITHUB_TOKEN","revision":5,"delivery":"proxy","allowedHosts":["*.github.com"]}));
+    let policy = reply(
+        &mux,
+        app,
+        vault("policy", json!({"name":"GITHUB_TOKEN","allowedHosts":["*.github.com"]})),
+    );
+    assert_eq!(policy["data"]["allowedHosts"], json!(["*.github.com"]), "{policy}");
+
+    backend.reply("/v1/vault/env/GITHUB_TOKEN", 200, json!({"name":"GITHUB_TOKEN","revision":6}));
+    let removed = reply(&mux, app, vault("rm", json!({"name":"GITHUB_TOKEN"})));
+    assert_eq!(removed["data"]["revision"], 6, "{removed}");
+    assert_eq!(backend.deleted.lock().unwrap().len(), 1);
+
+    backend.reply(
+        "/v1/vault/grants",
+        200,
+        json!({"grants":[{"kind":"cloud","id":"m1","expiresAt":0,"grantedAt":1}]}),
+    );
+    let grants = reply(&mux, app, vault("grants", json!({})));
+    assert_eq!(grants["data"]["grants"][0]["id"], "m1", "{grants}");
+}
+
+#[test]
+fn vault_env_refuses_bad_requests_and_pages_before_sending_anything() {
+    let (mux, app, _, backend) = daemon();
+    for (request, reason) in [
+        (
+            vault("set", json!({"name":"GITHUB_TOKEN","value":"x","delivery":"env"})),
+            "vault.key_shaped_variable",
+        ),
+        (vault("set", json!({"name":"PATH","value":"x"})), "vault.invalid_name"),
+        (
+            vault("set", json!({"name":"A","value":"x","allowedHosts":["Bad"]})),
+            "vault.invalid_hosts",
+        ),
+        (vault("set", json!({"name":"A","value":"x".repeat(16_385)})), "vault.invalid_value"),
+        (vault("set", json!({"name":"A","value":"x","url":"https://elsewhere"})), "vault.invalid"),
+        (vault("rm", json!({"name":"../grants"})), "vault.invalid"),
+        (vault("policy", json!({"name":"A"})), "vault.invalid"),
+        (vault("list", json!({"name":"A"})), "vault.invalid"),
+    ] {
+        let answer = reply(&mux, app, request);
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(answer["reason"], reason, "{answer}");
+        assert!(!answer.to_string().contains("xxxx"));
+    }
+    for transport in [ClientTransport::WebSocket, ClientTransport::Remote] {
+        let page = mux.control_clients().register(transport, writer());
+        assert_environment_forbidden(&reply(&mux, page, vault("list", json!({}))), "vault read");
+    }
+    assert!(backend.got().is_empty());
+    assert!(backend.platform_put.lock().unwrap().is_empty());
+    assert!(backend.deleted.lock().unwrap().is_empty());
+    backend.reply("/v1/vault/env/A", 413, json!({"code":"vault.too_large","message":"hunter2"}));
+    let refused = reply(&mux, app, vault("set", json!({"name":"A","value":"hunter2"})));
+    assert_eq!(refused["reason"], "vault.too_large", "{refused}");
+    assert!(!refused.to_string().contains("hunter2"));
 }

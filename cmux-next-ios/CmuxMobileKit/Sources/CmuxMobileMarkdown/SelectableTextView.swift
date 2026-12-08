@@ -6,9 +6,8 @@ import UIKit
 /// menu's Copy, links and VoiceOver's text rotor (a `UITextView`).
 ///
 /// SwiftUI's `.textSelection(.enabled)` on iOS takes a long press for itself and selects the
-/// whole `Text` at once, with no handles, and that press then fights the row's context menu
-/// (CMUX-33). Chat text follows ChatGPT on iOS instead: a long press opens the context menu,
-/// and its Select Text opens this view, where a range can be selected and copied.
+/// whole `Text` at once, with no handles (CMUX-33). Text that must select a range in place uses
+/// this view, or `InPlaceTextSelection` over drawn labels (the chat's and the Feed's rows).
 public struct SelectableTextView: UIViewRepresentable {
     public let text: String
     public let textStyle: UIFont.TextStyle
@@ -48,7 +47,7 @@ public struct SelectableTextView: UIViewRepresentable {
         return CGSize(width: width, height: fitted.height)
     }
 
-    /// The configured text view, for UIKit callers (`ChatSelectText`) and tests.
+    /// The configured text view, for UIKit callers and tests.
     public func makeTextView() -> UITextView {
         let view = UITextView()
         view.text = text

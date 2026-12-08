@@ -82,9 +82,32 @@ fn refused_fields(response: &Value) -> Value {
     details["extra"]["fields"].clone()
 }
 
+/// `created_by` comes from the verified caller, never from the request: the catalog does not
+/// declare it, so a forged one is dropped unread (an unknown param never refuses a request)
+/// and the stored record names the real caller.
+#[test]
+fn a_forged_created_by_is_dropped_unread() {
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-forged-created-by");
+    let mut home = Conn::open(&server.socket);
+    let forged = make(
+        &mut home,
+        "person-forged",
+        json!({"display_name": "Forged", "created_by": "agent_someone_else"}),
+    );
+    let id = forged["id"].as_str().unwrap().to_owned();
+    let db = rusqlite::Connection::open_with_flags(
+        chiefs_file(&server.state).expect("chiefs.sqlite3 in the session state"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let record: String =
+        db.query_row("SELECT record FROM chief WHERE id = ?1", [&id], |row| row.get(0)).unwrap();
+    assert!(!record.contains("agent_someone_else"), "the forged creator was stored: {record}");
+}
+
 #[test]
 fn a_chief_with_the_chiefs_tool_makes_and_edits_chiefs_within_its_grant() {
-    let server = HeadlessServer::start("chief-manage");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-manage");
     let mut home = Conn::open(&server.socket);
     let lead = make(
         &mut home,
@@ -117,17 +140,8 @@ fn a_chief_with_the_chiefs_tool_makes_and_edits_chiefs_within_its_grant() {
     assert_eq!(docs["engine"]["model"], "m1", "{docs}");
     // The full self_edit, narrowed to what the caller holds.
     assert_eq!(docs["self_edit"], json!(["avatar", "role"]), "{docs}");
-    // created_by comes from the verified caller, never from the request:
-    // the catalog refuses the field from anyone.
-    for (conn, key) in [(&mut chief, "lead-forged"), (&mut home, "person-forged")] {
-        let forged = v2(
-            conn,
-            "chief.profile.create",
-            json!({"display_name": "Forged", "created_by": "agent_someone_else"}),
-            Some(key),
-        );
-        assert_eq!(reason(&forged), "validation.invalid", "{forged}");
-    }
+    // created_by comes from the verified caller, never from the request
+    // (`a_forged_created_by_is_dropped_unread`).
     // Idempotent: the same key is the same Chief.
     let again = ok(&v2(
         &mut chief,
@@ -384,7 +398,7 @@ fn a_chief_with_the_chiefs_tool_makes_and_edits_chiefs_within_its_grant() {
 
 #[test]
 fn every_other_caller_is_refused() {
-    let server = HeadlessServer::start("chief-manage-refused");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-manage-refused");
     let mut home = Conn::open(&server.socket);
     let plain = make(&mut home, "make-plain", json!({"display_name": "Plain", "tools": ["tell"]}));
     let plain_id = plain["id"].as_str().unwrap().to_owned();
@@ -430,7 +444,7 @@ fn every_other_caller_is_refused() {
 
 #[test]
 fn the_chiefs_grant_reaches_only_records_whose_tools_the_person_never_set() {
-    let server = HeadlessServer::start("chief-manage-migrate");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-manage-migrate");
     // A registry from before `chiefs` was on by default: written before the
     // daemon first opens it (it opens on first use).
     // Any request: the session's state directory exists once it answers.
@@ -529,4 +543,87 @@ fn the_chiefs_grant_reaches_only_records_whose_tools_the_person_never_set() {
         None,
     ));
     assert_eq!(narrowed["self_edit"], json!(["avatar"]), "{narrowed}");
+}
+
+#[test]
+fn single_chief_policy_blocks_chief_and_owner_create_until_debug_tunable_enables_it() {
+    let dir = unique_temp_dir("chief-single-policy-tunables");
+    fs::create_dir_all(&dir).unwrap();
+    let tunables = dir.join("debug-tunables.json");
+    let tunables_path = tunables.to_string_lossy().into_owned();
+    let server = HeadlessServer::start_with_options(
+        "chief-single-policy",
+        None,
+        None,
+        &[("CMUX_NEXT_DEBUG_TUNABLES_FILE", &tunables_path)],
+    );
+    let mut home = Conn::open(&server.socket);
+    let mut default_chief = as_chief(&server, &mut home, "agent_mux");
+
+    // Default (no file / false): neither Owner nor Chief can create a Chief, and `chiefs` tool is hidden.
+    for (label, conn, key) in
+        [("owner", &mut home, "owner-blocked"), ("chief", &mut default_chief, "chief-blocked")]
+    {
+        let refused = v2(conn, "chief.profile.create", json!({"display_name": "Extra"}), Some(key));
+        assert_eq!(refused["ok"], false, "{label}: {refused}");
+        assert_eq!(
+            refused["error"]["details"]["reason"], "multiple_chiefs_disabled",
+            "{label}: {refused}"
+        );
+    }
+    let got = ok(&v2(&mut default_chief, "chief.profile.get", json!({"chief": "agent_mux"}), None));
+    assert!(
+        !got["tools"].as_array().unwrap().iter().any(|t| t == "chiefs"),
+        "default Chief must not see chiefs tool while disabled: {got}"
+    );
+
+    // Flip Debug Setting on live: takes effect immediately without restarting the daemon.
+    fs::write(&tunables, r#"{"values":{"home.multipleChiefs":true},"version":1}"#).unwrap();
+    let made = make(&mut home, "owner-enabled", json!({"display_name": "Ops"}));
+    assert_eq!(made["display_name"], "Ops", "{made}");
+
+    // Flip Debug Setting back off: existing extra Chief is hidden from list and new creates fail again.
+    fs::write(&tunables, r#"{"values":{"home.multipleChiefs":false},"version":1}"#).unwrap();
+    let listed = ok(&v2(&mut home, "chief.profile.list", json!({}), None));
+    assert_eq!(listed["chiefs"].as_array().unwrap().len(), 1, "{listed}");
+    let blocked_again = v2(
+        &mut default_chief,
+        "chief.profile.create",
+        json!({"display_name": "Again"}),
+        Some("k3"),
+    );
+    assert_eq!(blocked_again["ok"], false, "{blocked_again}");
+    assert_eq!(
+        blocked_again["error"]["details"]["reason"], "multiple_chiefs_disabled",
+        "{blocked_again}"
+    );
+}
+
+impl HeadlessServer {
+    pub(crate) fn start_with_multiple_chiefs(name: &str) -> Self {
+        Self::start_with_options_and_multiple_chiefs(name, None, None, &[])
+    }
+
+    pub(crate) fn start_with_config_and_multiple_chiefs(
+        name: &str,
+        config_contents: Option<&str>,
+    ) -> Self {
+        Self::start_with_options_and_multiple_chiefs(name, config_contents, None, &[])
+    }
+
+    pub(crate) fn start_with_options_and_multiple_chiefs(
+        name: &str,
+        config_contents: Option<&str>,
+        launch_cwd: Option<&std::path::Path>,
+        env: &[(&str, &str)],
+    ) -> Self {
+        let dir = unique_temp_dir(&format!("{name}-tunables"));
+        fs::create_dir_all(&dir).unwrap();
+        let tunables = dir.join("debug-tunables.json");
+        fs::write(&tunables, r#"{"values":{"home.multipleChiefs":true},"version":1}"#).unwrap();
+        let path = tunables.to_string_lossy().into_owned();
+        let mut combined: Vec<(&str, &str)> = env.to_vec();
+        combined.push(("CMUX_NEXT_DEBUG_TUNABLES_FILE", &path));
+        Self::start_with_options(name, config_contents, launch_cwd, &combined)
+    }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import CmuxMobileAgentChat
 
@@ -173,5 +174,12 @@ import Testing
         """
         #expect(try #require(AgentIncoming.parse(text: text, provenance: digest)).messages.map(\.senderID)
             == [nil, "0193a6f2-7c41-7e0b-9d2a-5f1e8c3b4a63"])
+    }
+
+    /// The dot is the sender's tone; a card from several senders has none and draws it secondary.
+    @Test func theDotIsTheSendersToneElseSecondary() {
+        #expect(AgentSenderIcon.dotColor(assignedTone: 2, identity: "lane-a") == AgentSenderIcon.toneColor(2))
+        #expect(AgentSenderIcon.dotColor(assignedTone: nil, identity: "lane-a") == AgentSenderIcon.toneColor(1))
+        #expect(AgentSenderIcon.dotColor(assignedTone: nil, identity: nil) == .secondary)
     }
 }

@@ -6,7 +6,7 @@
 //! a link that rode the old route waited out its whole silence budget (6 s at least, measured
 //! 7.0 s from an address change to the first answer at 1 ms RTT), and a parked one its backoff.
 //!
-//! Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+//! Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 //! faster/percievably load faster / whatever it takes / desktop gui, ios, remote, cloud, etc".
 
 use std::sync::OnceLock;

@@ -6,18 +6,19 @@
 // no point having it be the same size? just make it good? incl. the symbol hints". The buttons are
 // sized to their labels; the scope is one muted line. Leo 2026-11-05, on Claude desktop's card: a
 // bold title over a muted reason, a quiet details band, then Deny (esc) and the filled Allow once
-// (⌘↩) at the trailing edge with their keycaps. scopeStyle and rowStyle draw gallery-only
-// alternatives over the shipped card.
+// (⌘↩) at the trailing edge with their keycaps. Unified C2 (Lucas 2026-11-29): no scope line and
+// no answer letters; the folder is the title's tooltip. rowStyle draws gallery-only alternatives over
+// the shipped card.
 import { type ComponentProps, useRef } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 import type { ChatUiFont } from "./chatUiFont";
 import type { AcpmuxPermission } from "./model";
 import { PermissionCard } from "./PermissionCard";
-import { CardFontCaption, fontMeasured, PAIRED_UI_FONTS, useCardFont } from "./permissions/cardFontGallery";
+import { CardFontCaption } from "./permissions/CardFontCaption";
+import { fontMeasured, PAIRED_UI_FONTS, useCardFont } from "./permissions/cardFontGallery";
 import { SHORTCUT_ACTIONS, ShortcutsContext } from "./shortcuts";
 
-type ScopeStyle = "under" | "labelled" | "front";
 type RowStyle = "light" | "keycap" | "hover" | "trailing";
 /// How the one-time line of an ask the chat's highest mode does not answer reads: "line" (shipped,
 /// a muted line under the title), "callout" (an inset tinted box) or "pill" (a small pill).
@@ -26,13 +27,12 @@ type OneTimeStyle = "line" | "callout" | "pill";
 /// the filled Approve plan), "quiet" (a quiet "Build elsewhere" button at the row's leading edge) or
 /// "detached" (a separate quiet chevron just before Approve plan).
 type BuildStyle = "split" | "quiet" | "detached";
-/// How each answer's letter (y, a, n) sits beside its other keys: "slash" (shipped, "Y / ⌘ ↩"),
-/// "only" (the letter alone; Esc and ⌘↩ still answer) or "joined" (no slash, a wider gap).
-type LetterStyle = "slash" | "only" | "joined";
+/// Where Edit plan sits on a Claude Code plan: "leading" (shipped, a quiet button before Keep
+/// planning), "trailing" (beside Approve plan) or "link" (an underlined text link, no button chrome).
+type EditStyle = "leading" | "trailing" | "link";
 type Props = Pick<ComponentProps<typeof PermissionCard>, "permission" | "harness" | "fullAccessMode" | "shortcuts"> & {
   buildStyle?: BuildStyle;
-  letterStyle?: LetterStyle;
-  scopeStyle?: ScopeStyle;
+  editStyle?: EditStyle;
   rowStyle?: RowStyle;
   oneTimeStyle?: OneTimeStyle;
   /// The chat's Interface Font for the card (chatUiFont.ts), with a caption of the row estimator's
@@ -61,6 +61,15 @@ const buildStyles: Record<Exclude<BuildStyle, "split">, string> = {
   `,
 };
 
+const editStyles: Record<Exclude<EditStyle, "leading">, string> = {
+  trailing: `
+    .acpmux-permission-ask .acpmux-permission-buttons button.acpmux-permission-plan-edit { order: 2; margin-inline-start: auto; }`,
+  link: `
+    .acpmux-permission-ask .acpmux-permission-buttons button.acpmux-permission-plan-edit {
+      background: none; padding-inline: 2px; text-decoration: underline; text-underline-offset: 3px; color: var(--agent-muted);
+    }`,
+};
+
 const oneTimeStyles: Record<Exclude<OneTimeStyle, "line">, string> = {
   callout: `
     [data-one-time-style="callout"] .acpmux-permission-one-time { padding: 6px 8px; border-radius: 6px;
@@ -70,40 +79,18 @@ const oneTimeStyles: Record<Exclude<OneTimeStyle, "line">, string> = {
       border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); }`,
 };
 
-const letterStyles: Record<Exclude<LetterStyle, "slash">, string> = {
-  only: `
-    [data-letter-style="only"] .acpmux-permission-keys-or,
-    [data-letter-style="only"] .acpmux-permission-keys .acpmux-keycap:not(:first-child),
-    [data-letter-style="only"] .acpmux-permission-keys .acpmux-permission-action-shortcut { display: none; }`,
-  joined: `
-    [data-letter-style="joined"] .acpmux-permission-keys-or { display: none; }
-    [data-letter-style="joined"] .acpmux-permission-keys .acpmux-keycap:first-child { margin-inline-end: 6px; }`,
-};
-
 const rowStyles: Record<Exclude<RowStyle, "light">, string> = {
   // The hint as a small keycap: a faint rounded box around it, Claude desktop's menu style.
   keycap: `
-    [data-row-style="keycap"] .acpmux-permission-ask .acpmux-permission-action-shortcut { padding: 1px 4px;
+    [data-row-style="keycap"] .acpmux-permission-ask .acpmux-permission-action-label + .ui-key-hint { padding: 1px 4px;
       border-radius: 4px; background: color-mix(in srgb, currentColor 12%, transparent); }`,
   // The hint only on hover or focus: the resting row reads as three words.
   hover: `
-    [data-row-style="hover"] .acpmux-permission-ask .acpmux-permission-action-shortcut { opacity: 0; }
-    [data-row-style="hover"] .acpmux-permission-ask button:is(:hover, :focus-visible) .acpmux-permission-action-shortcut { opacity: 1; }`,
+    [data-row-style="hover"] .acpmux-permission-ask .acpmux-permission-action-label + .ui-key-hint { opacity: 0; }
+    [data-row-style="hover"] .acpmux-permission-ask button:is(:hover, :focus-visible) .acpmux-permission-action-label + .ui-key-hint { opacity: 1; }`,
   // The light hint, the row grouped at the trailing edge, as a macOS dialog's buttons.
   trailing: `
-    [data-row-style="trailing"] .acpmux-permission-ask .acpmux-permission-buttons { justify-content: flex-end; }
-    [data-row-style="trailing"] .acpmux-permission-ask .acpmux-permission-scope { text-align: end; }`,
-};
-
-const scopeStyles: Record<Exclude<ScopeStyle, "under">, string> = {
-  // The line under the buttons, named: "Scope: …".
-  labelled: `
-    [data-scope-style="labelled"] .acpmux-permission-scope::before { content: "Scope: "; color: var(--agent-soft); }`,
-  // The line in front of the buttons, between the command and the row.
-  front: `
-    [data-scope-style="front"] .acpmux-permission-ask { display: flex; flex-direction: column; }
-    [data-scope-style="front"] .acpmux-permission-scope { order: 1; margin: 8px 0 0; }
-    [data-scope-style="front"] .acpmux-permission-buttons { order: 2; align-self: flex-start; margin-top: 6px; }`,
+    [data-row-style="trailing"] .acpmux-permission-ask .acpmux-permission-buttons { justify-content: flex-end; }`,
 };
 
 const labels = {
@@ -220,6 +207,7 @@ const claudePlan: AcpmuxPermission = {
   kind: "other",
   title: "Approve plan",
   plan: PLAN,
+  planEditable: true,
   pending: true,
   options: [
     { id: "allow_once", name: "Allow", kind: "allow_once", allow: true },
@@ -245,11 +233,10 @@ function GalleryPermissionCard({
   harness,
   fullAccessMode,
   shortcuts,
-  scopeStyle,
   rowStyle,
   oneTimeStyle,
   buildStyle,
-  letterStyle,
+  editStyle,
   uiFont,
 }: Props) {
   const stack = useRef<HTMLDivElement>(null);
@@ -257,19 +244,16 @@ function GalleryPermissionCard({
   return (
     <div
       className="acpmux-shell"
-      data-scope-style={scopeStyle}
       data-row-style={rowStyle}
       data-one-time-style={oneTimeStyle}
-      data-letter-style={letterStyle}
       style={{ paddingTop: 12, ...font.style }}
     >
-      {scopeStyle && scopeStyle !== "under" && <style>{scopeStyles[scopeStyle]}</style>}
       {rowStyle && rowStyle !== "light" && <style>{rowStyles[rowStyle]}</style>}
       {oneTimeStyle && oneTimeStyle !== "line" && <style>{oneTimeStyles[oneTimeStyle]}</style>}
       {buildStyle && buildStyle !== "split" && <style>{buildStyles[buildStyle]}</style>}
-      {letterStyle && letterStyle !== "slash" && <style>{letterStyles[letterStyle]}</style>}
+      {editStyle && editStyle !== "leading" && <style>{editStyles[editStyle]}</style>}
       <div className="acpmux-main">
-        <div className="acpmux-permission acpmux-asks-stack" ref={stack}>
+        <div className="acpmux-permission acpmux-asks-stack" ref={stack} data-tooltip-escape="">
           <ShortcutsContext value={labels}>
             <PermissionCard
               permission={permission}
@@ -279,6 +263,10 @@ function GalleryPermissionCard({
               onAnswer={() => undefined}
               // A plan offers its other builds, as the chat's card does (rows/PermissionAsk.tsx).
               onBuildPlan={permission.plan ? () => new Promise(() => undefined) : undefined}
+              // Claude Code's plan takes an edit before Approve plan, as the chat's card does.
+              onApproveEditedPlan={
+                permission.plan && permission.planEditable ? () => new Promise(() => undefined) : undefined
+              }
             />
           </ShortcutsContext>
         </div>
@@ -288,15 +276,18 @@ function GalleryPermissionCard({
   );
 }
 
-/// The scope shows once, never inside a button.
+/// Unified C2: no visible scope line. What the ask covers is read once, by a screen reader, and no
+/// button repeats it.
 const scopeOnce: Play = async (ctx) => {
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-scope"));
-  const scope = ctx.document.querySelector(".acpmux-permission-scope")!.textContent ?? "";
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-ask"));
+  if (ctx.document.querySelector(".acpmux-permission-scope")) throw new Error("The card drew a scope line");
+  const notes = [...ctx.document.querySelectorAll(".acpmux-permission-ask .acpmux-permission-sr-only")];
+  const scope = notes.find((note) => note.hasAttribute("data-scope-kind"))?.textContent ?? "";
+  if (ctx.document.querySelectorAll("[data-scope-kind]").length > 1)
+    throw new Error("The scope is read more than once");
   const buttons = [...ctx.document.querySelectorAll(".acpmux-permission-buttons button")];
-  if (buttons.some((button) => scope && (button.textContent ?? "").includes(scope.split(" · ").at(-1)!)))
-    throw new Error("A button repeats the scope line");
-  if (ctx.document.querySelectorAll(".acpmux-permission-scope").length !== 1)
-    throw new Error("The scope is drawn more than once");
+  if (buttons.some((button) => scope && (button.textContent ?? "").includes(scope)))
+    throw new Error("A button repeats the scope");
 };
 
 /// The build menu opens from Approve plan's chevron with its three targets, and Approve plan keeps
@@ -307,6 +298,21 @@ const buildMenu: Play = async (ctx) => {
   const approve = ctx.document.querySelector(".acpmux-plan-build-split button.acpmux-permission-primary");
   if (approve?.getAttribute("aria-label") !== "Approve plan") throw new Error("Approve plan lost its label");
   if (!approve.getAttribute("aria-keyshortcuts")?.includes("Meta+Enter")) throw new Error("Approve plan lost ⌘↩");
+};
+
+/// Edit plan turns the plan into its text; Discard edit takes the button's place.
+const openPlanEdit: Play = async (ctx) => {
+  await ctx.click({ selector: "button.acpmux-permission-plan-edit" });
+  await ctx.waitFor(() => ctx.document.querySelector("textarea.acpmux-permission-plan-editor"));
+  if (ctx.document.querySelector(".acpmux-permission-plan-edited"))
+    throw new Error("An unchanged plan says it was edited");
+};
+
+/// A changed plan says Approve plan sends the edited version.
+const editPlan: Play = async (ctx) => {
+  await openPlanEdit(ctx);
+  await ctx.type("\n4. Note the retry in the changelog.", { selector: "textarea.acpmux-permission-plan-editor" });
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-plan-edited"));
 };
 
 export default componentEntry<Props>({
@@ -321,7 +327,6 @@ export default componentEntry<Props>({
       import("../../ui/glass/glass.css"),
       import("./styles.css"),
       import("./conversation/conversation.css"),
-      import("./keys.css"),
     ]),
   widths: { narrow: 360, normal: 540, wide: 760 },
   height: 260,
@@ -335,7 +340,7 @@ export default componentEntry<Props>({
       props: { permission: externalRead, harness: "claude", rowStyle: "keycap" },
     },
     "external-access-trailing": {
-      note: "Alternative: the trailing row style, with the scope line also at the trailing edge.",
+      note: "Alternative: the trailing row style.",
       props: { permission: externalRead, harness: "claude", rowStyle: "trailing" },
     },
     "grid-transcript": {
@@ -359,7 +364,7 @@ export default componentEntry<Props>({
       ]),
     ),
     "long-rule": {
-      note: 'Leo 2026-11-05, on Claude desktop\'s "Allow Claude to use …?" card: "The whole, like, allow whatever to use, allow for this session, or deny. And then it shows the hotkeys." A bold title and a muted reason, a quiet details band with the command and the long rule on one muted line (cut, whole on hover), then the answers at the trailing edge: Deny with its esc keycap, Always allow with ⌥⌘2, and the filled Allow once with ⌘↩.',
+      note: 'Leo 2026-11-05, on Claude desktop\'s "Allow Claude to use …?" card: "The whole, like, allow whatever to use, allow for this session, or deny. And then it shows the hotkeys." Unified C2: the command whole in the well, the long rule as the Always Allow tooltip, then Deny with its esc keycap, Always Allow, and the filled Allow with ⌘return.',
       props: { permission: longRule, harness: "claude" },
       play: scopeOnce,
     },
@@ -369,13 +374,35 @@ export default componentEntry<Props>({
       play: scopeOnce,
     },
     "four-options": {
-      note: "Four Codex options: each a short button in the request's kinds; the Always allow's own long name moves to the scope line.",
+      note: "Four Codex options: each a short button in the request's kinds; the Always allow's own long name moves to its button's tooltip.",
       props: { permission: fourOptions, harness: "codex" },
       play: scopeOnce,
     },
     "plan-claude": {
       note: 'Leo 2026-11-05: "i like these plans too... i want us to be able to render it in ours". Claude Code\'s ExitPlanMode: the plan renders as Markdown in the card, with Approve plan and Keep planning (which opens a field for what to change).',
       props: { permission: claudePlan, harness: "claude" },
+    },
+    "plan-edit": {
+      note: 'Leo 2026-11-23, the feature map: "plan pane that stays during the build, editable plan sent back". Shipped: a Claude Code plan offers Edit plan as a quiet button before Keep planning; Approve plan keeps ⌘↩.',
+      props: { permission: claudePlan, harness: "claude" },
+    },
+    "plan-edit-editing": {
+      note: "Shipped: Edit plan turns the plan into its Markdown text in place; the button becomes Discard edit and Esc in the text discards too.",
+      props: { permission: claudePlan, harness: "claude" },
+      play: openPlanEdit,
+    },
+    "plan-edit-edited": {
+      note: "Shipped: once the text differs, a muted line says Approve plan sends this version; Approve plan (and every build target) sends the edited plan to the agent.",
+      props: { permission: claudePlan, harness: "claude" },
+      play: editPlan,
+    },
+    "plan-edit-trailing": {
+      note: "Alternative: Edit plan beside Approve plan. Reads as a second way to approve rather than a change to the plan.",
+      props: { permission: claudePlan, harness: "claude", editStyle: "trailing" },
+    },
+    "plan-edit-link": {
+      note: "Alternative: Edit plan as an underlined link with no button chrome. Quietest, but easy to miss next to Keep planning.",
+      props: { permission: claudePlan, harness: "claude", editStyle: "link" },
     },
     "plan-build-split": {
       note: 'Shipped. Leo 2026-11-08: "esp valuable things that people would think "wow this is awesome"". Approve plan stays the filled primary with ⌘↩; a chevron joined to it opens Build here, Build in a new worktree, and Build on two agents and compare (Claude and Codex), one split button instead of more buttons.',
@@ -423,14 +450,6 @@ export default componentEntry<Props>({
       props: { permission: fourOptions, harness: "codex", fullAccessMode: "Full access" },
       play: scopeOnce,
     },
-    "scope-labelled": {
-      note: 'Scope line variant B: under the buttons, named "Scope: …".',
-      props: { permission: longRule, harness: "claude", scopeStyle: "labelled" },
-    },
-    "scope-front": {
-      note: "Scope line variant C: in front of the buttons, between the command and the row.",
-      props: { permission: longRule, harness: "claude", scopeStyle: "front" },
-    },
     "keycap-long-rule": {
       note: "Key hint variant B: each hint in a faint keycap box.",
       props: { permission: longRule, harness: "claude", rowStyle: "keycap" },
@@ -454,18 +473,6 @@ export default componentEntry<Props>({
     "trailing-four-options": {
       note: "Row variant D with four options.",
       props: { permission: fourOptions, harness: "codex", rowStyle: "trailing" },
-    },
-    "letters-slash": {
-      note: "Answer letters variant A (shipped): Y / ⌘ ↩, A / ⌥⌘2, N / Esc.",
-      props: { permission: longRule, harness: "claude", letterStyle: "slash" },
-    },
-    "letters-only": {
-      note: "Answer letters variant B: the letter alone on each answer; Esc and ⌘↩ still answer.",
-      props: { permission: longRule, harness: "claude", letterStyle: "only" },
-    },
-    "letters-joined": {
-      note: "Answer letters variant C: the letter, a wider gap, then the other keys, no slash.",
-      props: { permission: longRule, harness: "claude", letterStyle: "joined" },
     },
   },
 });

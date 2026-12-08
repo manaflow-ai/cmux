@@ -13,8 +13,10 @@ trap 'rm -rf "$TMP"' EXIT
 fail() { printf 'FAIL: %s\n' "$@" >&2; exit 1; }
 
 fake="$TMP/root"
-mkdir -p "$fake/scripts/cmux-next" "$fake/webviews/scripts/pages" "$TMP/bin"
+mkdir -p "$fake/scripts/cmux-next" "$fake/scripts/lib" "$fake/webviews/scripts/pages" "$TMP/bin"
 cp "$ROOT/scripts/cmux-next/build-web-bundles.sh" "$fake/scripts/cmux-next/"
+# The script sources it (an inherited BUN_OPTIONS --preload join, #56054).
+cp "$ROOT/scripts/lib/bun-options.sh" "$fake/scripts/lib/"
 printf '{}\n' > "$fake/webviews/package.json"
 printf '#!/bin/sh\nexit 0\n' > "$fake/scripts/check-webviews-bun-version.sh"
 printf 'print("1.0.0")\n' > "$fake/scripts/webviews_bun_version.py"
@@ -28,6 +30,7 @@ record() {
 {
   echo "pages=\${CMUX_PAGES_METAFILE:-}"
   echo "artifact=\${CMUX_ARTIFACT_RUNTIME_METAFILE:-}"
+  echo "prepared=\${CMUX_WEB_BUNDLES_PREPARED:-}"
 } > "$TMP/$2.env"
 EOF
 }
@@ -61,4 +64,16 @@ PATH="$TMP/bin:$PATH" CMUX_ARTIFACT_RUNTIME_METAFILE='' CMUX_BUNDLE_REPORT_DIR='
   >"$TMP/log" 2>&1 || fail "plain build failed" "$(cat "$TMP/log")"
 grep -qx "artifact=" "$TMP/pages.env" || fail "a plain build set an artifact metafile" "$(cat "$TMP/pages.env")"
 grep -qx "pages=" "$TMP/pages.env" || fail "a plain build set a Pages metafile" "$(cat "$TMP/pages.env")"
-echo "ok: report runs hand the Pages builder its artifact-runtime metafile"
+# The builders run at once: each is told its inputs are prepared, a failing one fails the build and
+# is named, and every builder's log and wall time is printed.
+grep -qx "prepared=1" "$TMP/pages.env" || fail "the Pages builder was not told the strings are fresh" "$(cat "$TMP/pages.env")"
+printf '#!/bin/sh\necho pages broke\nexit 3\n' > "$fake/scripts/cmux-next/build-pages-web.sh"
+if PATH="$TMP/bin:$PATH" "$fake/scripts/cmux-next/build-web-bundles.sh" --out-root "$TMP/out3" >"$TMP/log" 2>&1; then
+  fail "a failing builder passed the build" "$(cat "$TMP/log")"
+fi
+grep -q "error: web bundle builders failed: pages$" "$TMP/log" || fail "the failed builder is not named" "$(cat "$TMP/log")"
+grep -q "^pages broke$" "$TMP/log" || fail "the failed builder's log was not printed" "$(cat "$TMP/log")"
+for name in agent-pane pages agent-activity webviews-app optchat-inspector; do
+  grep -q "^== $name ([0-9.]* s, exit " "$TMP/log" || fail "no wall time for $name" "$(cat "$TMP/log")"
+done
+echo "ok: report runs hand the Pages builder its artifact-runtime metafile; builders run at once, failures fail"
