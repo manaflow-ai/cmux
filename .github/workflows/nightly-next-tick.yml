@@ -1027,7 +1027,9 @@ jobs:
               return next((j for j in jobs if j.get("name") == "golden Release compile"), None)
           now = datetime.datetime.now(datetime.timezone.utc)
           held = []
-          for run in api(wf + "5&status=in_progress").get("workflow_runs", []):
+          # A run whose only started job waits for a runner reads "queued", not "in_progress" (run 48071892791,
+          # 2026-12-08: the first version of this step read only in_progress and never saw the held run).
+          for run in api(wf + "5&status=queued").get("workflow_runs", []) + api(wf + "5&status=in_progress").get("workflow_runs", []):
               job = compile_job(run["id"])
               if job and job.get("status") == "queued" and not job.get("runner_name") and not any(s.get("started_at") for s in job.get("steps") or []):
                   held.append((run, (now - ts(job["created_at"])).total_seconds() / 60))
