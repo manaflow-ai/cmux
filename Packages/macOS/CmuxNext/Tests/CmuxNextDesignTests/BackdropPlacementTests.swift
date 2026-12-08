@@ -88,8 +88,11 @@ struct BackdropPlacementMathTests {
                                         view: CGSize(width: item.view[0], height: item.view[1]),
                                         dx: item.delta[0], dy: item.delta[1])
             let what = "\(item.placement) by \(item.delta) in \(item.view): \(got.text) is not \(item.after)"
+            // The fixture's `after` is Rust's stored text, whose anchor and zoom keep three decimals: the drag lands
+            // on the same stored placement, and the exact anchor is within half of its last digit.
             #expect(got.mode == want.mode, "\(what)")
-            #expect(abs(got.x - want.x) < 1e-6 && abs(got.y - want.y) < 1e-6 && abs(got.zoom - want.zoom) < 1e-6, "\(what)")
+            #expect(got.text == item.after, "\(what)")
+            #expect(abs(got.x - want.x) <= 5e-4 + 1e-9 && abs(got.y - want.y) <= 5e-4 + 1e-9 && abs(got.zoom - want.zoom) <= 5e-4 + 1e-9, "\(what)")
         }
     }
 
