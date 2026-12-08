@@ -45,6 +45,7 @@ mod group_create;
 mod health;
 mod join;
 mod keybinding;
+mod launch;
 mod launch_times;
 mod live;
 mod mac_screen_replay;
@@ -244,6 +245,8 @@ pub(super) enum AppCommand {
     Published(cmux_apps::cli::Parsed),
     /// Recorded launches (app/launch_times.rs).
     LaunchTimes(launch_times::Command),
+    /// `cmux app launch|list [--on MACHINE]`: open an app there, or list them (app/launch.rs).
+    AppLaunch(launch::Command),
     /// Clip from app screenshots (app/record.rs).
     Record(record::Request),
     /// Chat/picker/terminal (app/health.rs).
@@ -380,6 +383,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("capabilities")) => call("system.capabilities", json!({})),
         ("app", Some("renderers")) => renderers::parse(rest)?,
         ("app", Some("launch-times")) => launch_times::parse(rest)?,
+        ("app", Some("launch" | "list")) => launch::parse(rest)?,
         ("app", Some("health")) => health::parse(rest)?,
         ("app", Some("web-pieces")) => web_pieces::parse(rest)?,
         ("app", Some("web-cas")) => web_cas::parse(rest)?,
@@ -1010,6 +1014,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
         AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, command)),
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, parsed)),
         AppCommand::LaunchTimes(command) => return Ran::Done(launch_times::run(global, command)),
+        AppCommand::AppLaunch(command) => return Ran::Done(launch::run(global, command)),
         // Its own connections, one per capture in flight.
         AppCommand::Record(request) => return Ran::Done(record::run(global, request.clone())),
         AppCommand::Health(command) => return Ran::Done(health::run(global, command)),
@@ -1188,6 +1193,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Share(command) => return Ran::Done(try_cmd::run_share(global, &command)),
         AppCommand::Published(parsed) => return Ran::Done(published::run(global, &parsed)),
         AppCommand::LaunchTimes(command) => return Ran::Done(launch_times::run(global, &command)),
+        AppCommand::AppLaunch(command) => return Ran::Done(launch::run(global, &command)),
         AppCommand::Health(command) => return Ran::Done(health::run(global, &command)),
         AppCommand::MachinePorts(command) => {
             return Ran::Done(machine_ports::run(global, &command));

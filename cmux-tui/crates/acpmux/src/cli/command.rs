@@ -324,6 +324,10 @@ pub enum Command {
     /// bytes, `open [HOST] SERVICE` sends stdin and prints what comes back, like netcat.
     #[command(subcommand)]
     Channel(crate::cli::channel::ChannelCommand),
+    /// Open an app on this machine or a connected one (`app launch --machine M APP -- ARGS`), and
+    /// list what can be opened there and what runs (`app list`). `cmux app launch --on` runs it.
+    #[command(subcommand)]
+    App(crate::cli::app::AppCmd),
     /// What turns on this machine cost, whatever harness ran them: totals, then one line per
     /// repository, pull request, day, person, workspace, vendor, model or account.
     #[command(aliases = aliases::LEDGER)]

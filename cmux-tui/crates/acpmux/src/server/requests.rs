@@ -2709,6 +2709,9 @@ async fn dispatch_method(
         super::autocloud_enroll::METHOD => {
             super::autocloud_enroll::handle(hub, conn, &params).await
         }
+        m @ (super::app_launch::LAUNCH | super::app_launch::LIST) => {
+            super::app_launch::handle(hub, conn, m, &params).await
+        }
         // This daemon's copy of a peer session's events (`hub/peer_snapshot.rs`): transcripts
         // this machine's clients read, so for the app and the unix socket only.
         "_acpmux/peer_snapshot" if conn.origin.web_class() => Err(RpcError::invalid_params(
