@@ -3,6 +3,7 @@ import CmuxNextAgentPane
 import CmuxAgentBrands
 public import CmuxNextOnboarding
 import CmuxNextPages
+import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 
