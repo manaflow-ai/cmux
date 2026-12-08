@@ -42,6 +42,13 @@ export function ImmersiveAgentsList({
   }, [store, shared]);
   const readiness = useOnboardingReadiness(store, shared);
   const value = useMemo(() => ({ strings, store }), [strings, store]);
+  // Back on the stage (after a Sign In, an Install's guide, a sign-in page): the host checks the agents
+  // and the providers' sign-ins again, as the card does on focus.
+  useEffect(() => {
+    const focused = () => void client?.call("cmux.onboarding.focused", {}).catch(() => {});
+    window.addEventListener("focus", focused);
+    return () => window.removeEventListener("focus", focused);
+  }, [client]);
   // A vendor's setup guide link goes to the host, which opens it with the stage stepped aside.
   const box = useRef<HTMLDivElement>(null);
   const open = useRef(onOpenLink);
