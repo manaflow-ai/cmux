@@ -45,7 +45,8 @@ public nonisolated struct BrowserProfileCookieSummary: Equatable, Sendable {
 
 /// Reads unexpired cookie domains for browser profiles from Chromium's `Cookies` SQLite store
 /// (metadata only, never values) and WebKit's `WKHTTPCookieStore`.
-public nonisolated enum BrowserProfileCookieStats {
+public nonisolated struct BrowserProfileCookieStats {
+    public nonisolated init() {}
     /// Microseconds between 1601-01-01 (Chromium epoch) and 1970-01-01.
     private static let chromiumEpochOffsetSeconds: Double = 11_644_473_600
 
