@@ -73,6 +73,7 @@ import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
 import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
+import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
 import { pageHostClient } from "./pageHost";
@@ -508,7 +509,14 @@ import { artifactLiveSource, mergeArtifactVersions } from "./conversation/artifa
 import { RenderPages, renderPages, renderVersions } from "./conversation/renderCall";
 import { ShortcutsContext, type ShortcutLabels } from "./shortcuts";
 import { revealedAsk, runRevealedAsk } from "./needsYou/askReveal";
-import { notifyRevealRowsChanged, revealedMessage, revealMessageWhenShown, revealTurnWhenShown } from "./links";
+import {
+  notifyRevealRowsChanged,
+  openAppLink,
+  revealedMessage,
+  revealMessageWhenShown,
+  revealTurnWhenShown,
+  settingsLink,
+} from "./links";
 import { useNeedsYou } from "./needsYou/useNeedsYou";
 import type { ChatImage } from "./conversation/chatImages";
 import { viewerImages } from "./summary/chatGallery";
@@ -539,6 +547,7 @@ import { subagentChipFacts } from "./subagents/subagentForkChipsModel";
 import { sessionModels } from "./modelCatalog";
 import { subagentForkChipsLook } from "./subagents/subagentForkChips.experiment";
 import { useExperimentArm } from "../../experiments/useExperimentArm";
+import { useShellCardHeaderHeight } from "./header/shellCard";
 import { runsUnderTabRow, type UnderHeaderLines } from "./header/underHeader";
 import { AutoSessionBanner } from "./autoSession/AutoSessionBanner";
 import { autoUnderHeader } from "./autoSession/autoSession";
@@ -5008,6 +5017,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
     snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
   );
+  const hostDefaultCloudSize = useDefaultCloudSize();
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
   const applyRunMode = (mode: RunMode) => {
     if (mode === "cloud") cloudHint.used();
@@ -5279,7 +5289,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   cloudV2DraftTarget.current =
     cloudPicked && cloudOfferable && !cloudV2MachinePick()
       ? (() => {
-          const { size } = cloudOptions.forSend();
+          const size = cloudOptions.forSend().size ?? hostDefaultCloudSize;
           const harness = cloudAgentPicked?.harness ?? heldPick(snapshot).harness ?? switchView.intent?.harness;
           const agent = cloudV2Agent(
             cloudV2Model(
@@ -6119,6 +6129,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
+  const shellCardHeight = useShellCardHeaderHeight();
+  const shellCardUnder = runsUnderTabRow(!inTabRow && !quick && shellCardHeight > 0, underHeader);
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -7156,15 +7168,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     },
     [showToolRow],
   );
-  // The Quick Composer cannot show the Harnesses page: it registers no opener, so its + hides.
+  // Add new harness (+) opens Settings > Models directly instead of switching the tab to HarnessesScreen.
+  // The Quick Composer registers no opener, so its + stays hidden.
   useEffect(
     () =>
       quick
         ? undefined
         : registerHarnessesPage(() => {
-            setupContinuation.current = undefined;
-            setupStart.current = undefined;
-            setHarnessesOpen(true);
+            openAppLink(settingsLink("models"));
           }),
     [quick],
   );
@@ -11348,6 +11359,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 <VirtualTranscript
                                                                   key={chatPresentation}
                                                                   topInset={soloUnder ? tabRow.height : 0}
+                                                                  extraTopInset={shellCardUnder ? shellCardHeight : 0}
                                                                   rows={transcriptRows}
                                                                   streams={!childRows}
                                                                   earlier={
@@ -12868,6 +12880,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     premountsChatView,
     chatViewMount,
     soloUnder,
+    shellCardUnder,
     parkStyle,
     parked,
     chatName,

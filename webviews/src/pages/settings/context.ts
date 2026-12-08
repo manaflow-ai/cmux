@@ -61,6 +61,13 @@ export function useSettingsSelector<T>(
   return useSyncExternalStore(store.subscribe, read, read);
 }
 
+const isDevBuild = (state: SettingsState) => state.host?.dev_build === true;
+
+/** Whether the host is a DEV build (its DEV-only categories show). */
+export function useDevBuild(): boolean {
+  return useSettingsSelector(isDevBuild);
+}
+
 /** What one setting's row shows. */
 export type RowState = {
   value: unknown;
