@@ -248,7 +248,7 @@ final class NewTabSparePool {
         }
         covers.forget(view)
         view.autoresizingMask = [.width, .height]
-        view.isHidden = false
+        view.isHidden = false; if !view.model.hasPainted { slot.note("taken unpainted") }
         if refill != .idle { view.handOutOpenTiming() } // the tab's open starts here, not at the spare's load; a reservation opens nothing
         // The launch's page took the prewarmed spare: the next one starts once that page painted,
         // not after quiet input, so a Cmd-N right after launch finds a page loading (cx-ec99).
@@ -352,12 +352,12 @@ final class NewTabSparePool {
         warmNative()
         guard services.agentTabs.canHostChat else { return }
         returns.expire(after: AgentPaneSpareReturns.limit, in: parking)
-        guard webKit.state == .ready else { return webKit.probe { [weak self] in self?.scheduleWarm() } }
-        guard wantsPage, allowed, !held, let content = target?.contentView else { return }
+        guard webKit.state == .ready else { slot.note("no make: web setup \(webKit.state)"); return webKit.probe { [weak self] in self?.scheduleWarm() } }
+        guard wantsPage, allowed, !held, let content = target?.contentView else { if wantsPage { slot.note("no make: \(!allowed ? "memory pressure" : held ? "held" : "no window")") }; return }
         let start = ContinuousClock.now, page = NewTabPage.sparePage(services)
         let made = BenchSpans.measure("pool.makeSpare") { makeSpare?(page) ?? services.agentTabs.makeSpare(page) }
-        if ContinuousClock.now - start > .seconds(1) { webKit.markSlow() } // it held the main thread
-        guard let view = made else { return }
+        slot.note("make ms \(Int(Self.milliseconds(since: start)))"); if ContinuousClock.now - start > .seconds(1) { webKit.markSlow(); slot.note("slow make: web setup \(webKit.state)") } // it held the main thread
+        guard let view = made else { slot.note("no make: no page"); return }
         // Pre-attach the New Tab omnibar row while parked off-keypress so adopting the spare neither
         // builds a `BrowserChromeView` during `presentation.showNow` (~7 ms) nor shrinks the Chromium
         // page area on first show (which previously forced an offscreen resize wait even on exact-size hits).
