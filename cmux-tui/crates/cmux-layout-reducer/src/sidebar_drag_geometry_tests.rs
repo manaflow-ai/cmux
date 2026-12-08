@@ -917,6 +917,155 @@ fn the_sideways_move_is_given_back_when_the_pointer_comes_back() {
     assert_eq!(drag.to(90.0, 60.0), "last");
 }
 
+/// `end_geometry` as the base of a drag whose rows were lifted from under `m2` (the gap at 96, where the card
+/// rests), with the drop that puts them back as the app names it: `home`.
+fn home_geometry(home: &Target) -> Geometry {
+    let mut geometry = end_geometry(true, None);
+    geometry.home = Some(home.clone());
+    geometry
+}
+
+/// The row right under an open group, pressed and moved up by less than a quarter of the last member (5 of its
+/// 20 points, past the 4 between them), stays after the group; a point more and it is the group's last. It
+/// joined at the first point its top was over the member: 2 points up in the app, under the 6 a press must
+/// travel before it is a drag, so the drag's first reading was already "last in the group".
+#[test]
+fn a_row_under_a_group_joins_it_with_a_quarter_of_the_last_member_under_the_card() {
+    for home in [after("g", None), before("w", None)] {
+        let geometry = home_geometry(&home);
+        let mut drag = Drag::held(&geometry, home);
+        let path = runs(&drag.sweep(87.0, 100.0));
+        assert_eq!(path, [("after", 9)], "up to a quarter of the member");
+        assert_eq!(drag.to(86.0, 100.0), "last");
+        // From the quarter to the member's middle (82), where the member gives way as every row does.
+        let path = runs(&drag.sweep(82.0, 100.0));
+        assert_eq!(path, [("last", 4)]);
+        drag.to(81.0, 100.0);
+        assert_eq!(drag.current, Some(before("m2", Some("g"))));
+    }
+}
+
+/// Driven in a running copy on 2026-12-08: the row under a group, dragged up into the group and brought back to
+/// where it was pressed, still read "last in the group", and a release there made it a member. A card clear of
+/// the last member again is after the group, its own place; so is one that went far up the list and came back.
+#[test]
+fn a_row_under_a_group_brought_back_to_its_place_is_after_the_group_again() {
+    for home in [after("g", None), before("w", None)] {
+        for turn in [75.0, 30.0] {
+            let geometry = home_geometry(&home);
+            let mut drag = Drag::held(&geometry, home.clone());
+            drag.sweep(turn, 100.0);
+            let back = runs(&drag.sweep(96.0, 100.0));
+            let order: Vec<&str> =
+                back.iter().map(|(name, _)| *name).filter(|name| *name != "else").collect();
+            assert_eq!(order, ["last", "after"], "turn at {turn}: {back:?}");
+            // Clear of the member (its bottom edge is 92): 92 to 96.
+            assert_eq!(back.last(), Some(&("after", 5)), "turn at {turn}: {back:?}");
+            assert_eq!(drag.to(96.0, 100.0), "after", "turn at {turn}");
+        }
+    }
+}
+
+/// A turn between the two thresholds flips nothing there either: in from 86 up, out from 92 down.
+#[test]
+fn a_turn_between_joining_and_leaving_flips_nothing_for_a_row_from_under_the_group() {
+    let home = after("g", None);
+    let geometry = home_geometry(&home);
+    let mut drag = Drag::held(&geometry, home);
+    for top in [87.0, 96.0, 87.0, 91.0] {
+        let places = drag.sweep(top, 100.0);
+        assert!(places.iter().all(|place| *place == "after"), "to {top}: {:?}", runs(&places));
+    }
+    assert_eq!(drag.to(86.0, 100.0), "last");
+    for top in [91.0, 86.0, 91.0] {
+        let places = drag.sweep(top, 100.0);
+        assert!(places.iter().all(|place| *place == "last"), "to {top}: {:?}", runs(&places));
+    }
+    assert_eq!(drag.to(92.0, 100.0), "after");
+}
+
+/// The mirror: a group's own last member, dragged down until it is after the group (its centre past the gap,
+/// 14 points) and brought back, is the last member again once the card is back in the gap it left (96 to 120).
+/// It stayed "after the group" at the point it was pressed at, until its top was over the member above.
+#[test]
+fn a_groups_last_member_brought_back_to_its_place_is_the_last_member_again() {
+    let home = after("m2", Some("g"));
+    for turn in [112.0, 150.0] {
+        let geometry = home_geometry(&home);
+        let mut drag = Drag::held(&geometry, home.clone());
+        let out = runs(&drag.sweep(turn, 100.0));
+        assert_eq!(out.first(), Some(&("last", 13)), "turn at {turn}: {out:?}");
+        assert!(held(&out, "after") >= 2, "turn at {turn}: {out:?}");
+        let back = runs(&drag.sweep(96.0, 100.0));
+        // Back in its gap: the card's bottom at the gap's (120), its top at 100.
+        assert_eq!(back.last(), Some(&("last", 5)), "turn at {turn}: {back:?}");
+        assert!(held(&back, "after") >= 1, "turn at {turn}: {back:?}");
+        assert_eq!(drag.to(96.0, 100.0), "last", "turn at {turn}");
+    }
+}
+
+/// Which events came does not decide: a card that lands over its rows' own place in one move reads that place,
+/// from above and from below.
+#[test]
+fn a_card_that_lands_on_its_own_place_in_one_move_reads_that_place() {
+    for (home, want) in [(after("g", None), "after"), (after("m2", Some("g")), "last")] {
+        for from in [40.0, 150.0] {
+            for top in [93.0, 96.0, 99.0] {
+                let geometry = home_geometry(&home);
+                let mut drag = Drag::held(&geometry, home.clone());
+                drag.sweep(from, 100.0);
+                assert_eq!(drag.to(top, 100.0), want, "from {from} to {top}");
+            }
+        }
+    }
+}
+
+/// A drag whose rows came from elsewhere reads the end as before: the place named is this drag's alone.
+#[test]
+fn a_card_from_elsewhere_reads_a_groups_end_as_before() {
+    for home in [None, Some(after("a", None)), Some(before("z", None))] {
+        let mut geometry = end_geometry(true, None);
+        geometry.home = home;
+        let mut drag = Drag::new(&geometry, 20.0);
+        let down = runs(&drag.sweep(140.0, 100.0));
+        assert_eq!((held(&down, "last"), held(&down, "after")), (24, 10), "{down:?}");
+        let mut drag = Drag::new(&geometry, 150.0);
+        let up = runs(&drag.sweep(30.0, 100.0));
+        assert_eq!((held(&up, "after"), held(&up, "last")), (14, 10), "{up:?}");
+    }
+}
+
+/// The place travels in the request, beside the outline: the same question, with it and without it.
+#[test]
+fn the_request_names_the_place_the_rows_came_from() {
+    let ask = |home: Option<Target>| {
+        let geometry = end_geometry(true, None);
+        let request = Request {
+            slots: geometry.lines.iter().flatten().cloned().collect(),
+            acceptance: HashMap::new(),
+            outline: geometry.outline,
+            home,
+            queries: vec![Query::EdgeY {
+                top: 91.0,
+                bottom: 111.0,
+                x: 100.0,
+                moving_up: true,
+                gap_y: Some(96.0),
+                gap_height: 24.0,
+                current: Some(after("g", None)),
+                reversing: false,
+            }],
+        };
+        let sent = serde_json::to_string(&request).expect("request");
+        let read: Request = serde_json::from_str(&sent).expect("the request reads back");
+        respond(&read).answers
+    };
+    // Its top a point over the last member: in the group for a card from elsewhere (asked on the member),
+    // still after the group for the row that was lifted from under it (asked at the member's bottom edge).
+    assert_eq!(ask(None), [Answer::EdgeY { edge_y: Some(91.0) }]);
+    assert_eq!(ask(Some(after("g", None))), [Answer::EdgeY { edge_y: Some(92.0) }]);
+}
+
 /// A row of the list over a pinned group: it may join the group and never rests beside it, so the header's top
 /// and bottom quarters, which mean "before" and "after" the group, were a band where no drop was shown.
 #[test]

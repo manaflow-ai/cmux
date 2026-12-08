@@ -254,6 +254,11 @@ pub struct Geometry {
     subtree_bottom: HashMap<String, f64>,
     first_member: HashMap<String, Slot>,
     pub outline: Option<Outline>,
+    /// The drop that leaves the dragged rows where they are, when the app
+    /// named one: at a group's end a card back over the place it was lifted
+    /// from reads that place ([`Self::edge_y`]). None reads every card as one
+    /// that came from elsewhere.
+    pub home: Option<Target>,
 }
 
 impl Geometry {
@@ -345,6 +350,7 @@ impl Geometry {
             subtree_bottom,
             first_member,
             outline: None,
+            home: None,
         }
     }
 
@@ -988,6 +994,9 @@ pub struct Request {
     pub acceptance: HashMap<String, Acceptance>,
     #[serde(default)]
     pub outline: Option<Outline>,
+    /// The drop that leaves the dragged rows where they are ([`Geometry::home`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Target>,
     #[serde(default)]
     pub queries: Vec<Query>,
 }
@@ -1001,6 +1010,7 @@ pub struct Reply {
 pub fn respond(request: &Request) -> Reply {
     let mut geometry = Geometry::new(&request.slots, request.acceptance.clone());
     geometry.outline = request.outline;
+    geometry.home = request.home.clone();
     let answers = request
         .queries
         .iter()
