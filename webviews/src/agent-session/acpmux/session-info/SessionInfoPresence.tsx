@@ -640,7 +640,11 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
           />
         )}
         <LazyNativeSessionInfo
-          key={scope ? `${snapshot.sessionId}:subagent:${scope.agent.id}` : snapshot.sessionId}
+          key={
+            scope
+              ? `${snapshot.chatKey ?? snapshot.sessionId}:subagent:${scope.agent.id}`
+              : (snapshot.chatKey ?? snapshot.sessionId)
+          }
           shown={drawn && !gallery}
           width={panelWidth}
           top={nativeTop(shell, tabRowHeight)}
@@ -736,7 +740,11 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     >
       {/* Another chat's sections start drawn with what that chat has: none of its rows drops in. */}
       <MemoSessionInfoSections
-        key={scope ? `${snapshot.sessionId}:subagent:${scope.agent.id}` : snapshot.sessionId}
+        key={
+          scope
+            ? `${snapshot.chatKey ?? snapshot.sessionId}:subagent:${scope.agent.id}`
+            : (snapshot.chatKey ?? snapshot.sessionId)
+        }
         banner={banner}
         agent={scope?.agent}
         summary={summary}

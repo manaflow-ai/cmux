@@ -216,7 +216,7 @@ export function useSessionInfo({
   // State is per chat: a relaunched pane shows Session Info as left, and other panes' toggles never
   // reach it (sessionInfoState.ts). Read from the first frame (`useSessionInfoOpen(paneSession)`),
   // before the bind, and keyed by chat, so a switched pane shows that chat's state at once.
-  const paneSession = sessionInfoPaneKey(snapshot.sessionId ?? snapshot.summary?.sessionId, split);
+  const paneSession = sessionInfoPaneKey(snapshot.chatKey ?? snapshot.sessionId ?? snapshot.summary?.sessionId, split);
   useLayoutEffect(() => bindSessionInfoPane(paneSession), [paneSession]);
   // Open alone: width and folds belong to the panel (SessionInfoPresence), so a drag or fold
   // doesn't redraw the chat pane.

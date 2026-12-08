@@ -83,6 +83,8 @@ export type TranscriptShellDeps = {
   /// Optional like the prop it forwards: a list that cannot read a reply (the anchored list) omits it.
   loadTurnPreview?: MinimapProps["loadTurnPreview"];
   sessionId: string | undefined;
+  /// The chat the minimap keys on (`AcpmuxSnapshot.chatKey`); `sessionId` when not given.
+  chatKey?: string | undefined;
   room: number;
   railBox: { height: number; foot: number; live: number };
   paneWidth: number;
@@ -161,6 +163,7 @@ export function drawTranscriptShell({
   loadPromptIndex,
   loadTurnPreview,
   sessionId,
+  chatKey,
   room,
   railBox,
   paneWidth,
@@ -272,8 +275,9 @@ export function drawTranscriptShell({
             )}
             {/* The VS Code-style minimap at the right edge (Settings > Agent Chat > VS Code Minimap, off by default). */}
             <ChatMinimapMemo
-              // Another chat is another minimap: no canvas, placeholder or scale carried over.
-              key={sessionId}
+              // Another chat is another minimap: no canvas, placeholder or scale carried over. The chat, not
+              // its session: a harness switch or fork keeps it (chatLineage.ts).
+              key={chatKey ?? sessionId}
               rows={rows}
               layout={layout}
               scroller={ref}
