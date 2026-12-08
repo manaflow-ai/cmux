@@ -11,7 +11,7 @@ import Foundation
 /// the app, and only its own (`cmux_shim_browser_set_file_dialogs`).
 extension CEFRuntime {
     /// Shim modes (`CEFShimEvent.fileDialog`).
-    private enum FileDialogMode: Int32 {
+    private nonisolated enum FileDialogMode: Int32 {
         case open = 0, openMultiple = 1, folder = 2, save = 3
     }
 
@@ -35,8 +35,21 @@ extension CEFRuntime {
         shim?.browserSetFileDialogs(browser, tab.pageFilesChosen != nil ? 1 : 0)
     }
 
+    /// True when a CEF `FILE_DIALOG_SAVE` event came from Chromium's `SavePackageFilePicker` (`IDC_SAVE_PAGE` on an
+    /// HTML document): CEF's `SelectFileDoneByDelegateCallback` passes filter index 0 to `FileSelected`, which maps to
+    /// `SAVE_PAGE_TYPE_UNKNOWN (-1)` and SIGTRAPs in `SavePackage::Init`. Answering with a path must never happen.
+    nonisolated static func isUnsafeSavePackageDialog(mode raw: Int32, acceptTypes: [String]) -> Bool {
+        guard raw == FileDialogMode.save.rawValue else { return false }
+        return acceptTypes.contains { entry in
+            entry.split(separator: ";").contains { part in
+                let token = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return token == ".mhtml" || token == ".mht"
+            }
+        }
+    }
+
     /// Answers chooser `dialogID` (shim `mode`) from `tab`: its agent offer, else the person's panel.
-    func answerFileDialog(_ dialogID: Int32, mode raw: Int32, defaultPath: String, tab: CEFTab?) {
+    func answerFileDialog(_ dialogID: Int32, mode raw: Int32, acceptTypes: [String] = [], defaultPath: String, tab: CEFTab?) {
         let mode = FileDialogMode(rawValue: raw) ?? .open
         fileDialogTrace.received += 1
         if let tab, let offered = tab.agentFiles.answer(multiple: mode == .openMultiple, folder: mode == .folder, save: mode == .save) {
@@ -44,7 +57,17 @@ extension CEFRuntime {
             return answerFileDialog(dialogID, multiple: mode == .openMultiple, offered)
         }
         let window = tab?.contentView.window
-        if mode == .save { fileDialogTrace.last = "save_panel"; return askWhereToSave(dialogID, defaultPath: defaultPath, window: window) }
+        if mode == .save {
+            if Self.isUnsafeSavePackageDialog(mode: raw, acceptTypes: acceptTypes) {
+                fileDialogTrace.last = "save_package_cancelled"
+                fileDialogTrace.answered = "cancel"
+                answerFileDialog(dialogID, multiple: false, [])
+                _ = tab?.promptSavePage(suggestedPath: defaultPath)
+                return
+            }
+            fileDialogTrace.last = "save_panel"
+            return askWhereToSave(dialogID, defaultPath: defaultPath, window: window)
+        }
         guard let fileInput else { fileDialogTrace.last = "no_file_input"; return answerFileDialog(dialogID, multiple: false, []) }
         fileDialogTrace.last = window == nil ? "open_panel_no_window" : "open_panel_sheet"
         fileInput.answerFileInput(allowsMultipleSelection: mode == .openMultiple, allowsDirectories: mode == .folder,
@@ -64,16 +87,34 @@ extension CEFRuntime {
 
     /// A save chooser (`showSaveFilePicker`) from a tab with no offer: the person picks where.
     private func askWhereToSave(_ dialogID: Int32, defaultPath: String, window: NSWindow?) {
+        let suggested = defaultPath.isEmpty ? nil : URL(fileURLWithPath: defaultPath)
+        let directory = defaultPath.hasPrefix("/") ? suggested?.deletingLastPathComponent() : nil
+        let name = suggested?.lastPathComponent ?? ""
+        presentSavePanel(name, directory, window) { [weak self] chosen in
+            self?.fileDialogTrace.answered = chosen != nil ? "1 file(s)" : "cancel"
+            self?.answerFileDialog(dialogID, multiple: false, chosen.map { [$0] } ?? [])
+        }
+    }
+
+    typealias SavePanelPresenter = @MainActor (_ suggestedName: String, _ directory: URL?, _ window: NSWindow?,
+                                               _ onFinish: @escaping @MainActor (URL?) -> Void) -> Void
+
+    /// Presents a save panel (`CEFRuntime+FileDialogs`, `CEFTab+Saving`); tests replace it so they never touch
+    /// AppKit's panel view service.
+    var presentSavePanel: SavePanelPresenter {
+        get { fileDialogTrace.presentSavePanel }
+        set { fileDialogTrace.presentSavePanel = newValue }
+    }
+
+    /// The default system save panel for `presentSavePanel`.
+    static func runSystemSavePanel(suggestedName: String, directory: URL?, window: NSWindow?,
+                                   onFinish: @escaping @MainActor (URL?) -> Void) {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
-        if !defaultPath.isEmpty {
-            let suggested = URL(fileURLWithPath: defaultPath)
-            if defaultPath.hasPrefix("/") { panel.directoryURL = suggested.deletingLastPathComponent() }
-            panel.nameFieldStringValue = suggested.lastPathComponent
-        }
-        let finish: (NSApplication.ModalResponse) -> Void = { [weak self, weak panel] response in
-            let chosen = response == .OK ? panel?.url : nil
-            self?.answerFileDialog(dialogID, multiple: false, chosen.map { [$0] } ?? [])
+        if let directory { panel.directoryURL = directory }
+        if !suggestedName.isEmpty { panel.nameFieldStringValue = suggestedName }
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak panel] response in
+            onFinish(response == .OK ? panel?.url : nil)
         }
         // A popup can close under its sheet: the sheet ends with it, so the chooser is still answered.
         if let window { panel.beginSheet(endingWith: window, completionHandler: finish) } else { panel.begin(completionHandler: finish) }
@@ -87,6 +128,8 @@ struct CEFFileDialogTrace {
     var received = 0
     var last: String?
     var answered: String?
+    /// Save-panel presenter stored here to keep `CEFRuntime.swift` unchanged; accessed via `CEFRuntime.presentSavePanel`.
+    var presentSavePanel: CEFRuntime.SavePanelPresenter = CEFRuntime.runSystemSavePanel
 
     var reportFields: [String: String] {
         ["routed_to_app": routedToApp ? "yes" : "no", "received": String(received), "last": last ?? "none",
