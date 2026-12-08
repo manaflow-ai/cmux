@@ -2997,8 +2997,8 @@
 * blob cmux-tui/crates/acpmux-build-id/build.rs
 * blob cmux-tui/crates/acpmux-standalone/build.rs
 * blob cmux-tui/crates/acpmux/build.rs
-* blob cmux-tui/crates/acpmux-sandbox/src/accept_errors.rs
-* blob cmux-tui/crates/acpmux-sandbox/src/accept_errors_tests.rs
+* blob cmux-tui/crates/acpmux/src/accept_errors.rs
+* blob cmux-tui/crates/acpmux/src/accept_errors_tests.rs
 * blob cmux-tui/crates/acpmux/src/acp_todo_plan.rs
 * blob cmux-tui/crates/acpmux/src/acp_todo_plan_tests.rs
 * blob cmux-tui/crates/acpmux/src/acpmux_mcp.rs
@@ -6828,7 +6828,7 @@
 * tree cmux-tui/crates/acpmux/src/harness_fixture
 * tree cmux-tui/crates/acpmux/src/harness_health
 * tree cmux-tui/crates/acpmux/src/hub
-* tree cmux-tui/crates/acpmux-sandbox/src/linux_sandbox
+* tree cmux-tui/crates/acpmux/src/linux_sandbox
 * tree cmux-tui/crates/acpmux/src/live_models
 * tree cmux-tui/crates/acpmux/src/login_env
 * tree cmux-tui/crates/acpmux/src/pairing
