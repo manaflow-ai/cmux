@@ -188,7 +188,7 @@ extension WorkspaceTabsSource {
             return show("That workspace is no longer listed.")
         }
         store.requestOpen(tabID: tabID, in: destination.id)
-        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.") }
+        guard let openWorkspace else { return show("Open \(destination.title) from Workspaces.", symbol: ToastSymbol.info) }
         openWorkspace(destination)
     }
 
@@ -209,7 +209,7 @@ extension WorkspaceTabsSource {
         let macs = Array(Set(store.activeWorkspaces.map(\.macID))).sorted()
         let place = kind == .unread ? backend.latestUnreadTab(on: macs) : backend.lastPromptedTab(on: macs)
         guard let place, store.workspace(id: place.workspaceID)?.tabStubs.contains(where: { $0.id == place.tabID }) == true else {
-            return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt)
+            return show(kind == .unread ? TabAttentionPlace.noUnread : TabAttentionPlace.noPrompt, symbol: ToastSymbol.info)
         }
         go(toTab: place.tabID, in: place.workspaceID)
     }
@@ -318,7 +318,7 @@ extension WorkspaceTabsSource {
                                 systemImage: muted ? "bell" : "bell.slash") { [weak self] in
             mutes.setMuted(!muted, mac: workspace.macID, session: session)
             self?.show(muted ? "Notifications from this chat are on again on this iPhone."
-                             : "This chat's notifications arrive quietly on this iPhone.")
+                             : "This chat's notifications arrive quietly on this iPhone.", symbol: ToastSymbol.done)
         }]
     }
 }

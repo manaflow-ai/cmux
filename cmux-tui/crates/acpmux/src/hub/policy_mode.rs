@@ -338,14 +338,19 @@ impl Hub {
                 self.remote_floor_cancel(s, "remote.full_access_ended");
             }
         }
-        // A Web turn the owner's phone drove in a mode that does not ask, in a chat no policy
-        // holds (a chat started on this machine): with the phone removed or its setting off, the
-        // floor no longer lets it go on (`remote_floor_breach`). It ends now, as the held ones do.
+        // A turn the owner's phone drove in a mode that does not ask, in a chat no policy holds (a
+        // chat started on this machine): a Web turn, or the phone's own non-Web turn
+        // (`TurnInfo::device`, T45) once its Full access ended. With the phone removed or its
+        // setting off, the floor no longer lets it go on (`remote_floor_breach`). It ends now, as
+        // the held ones do.
+        let phone_ended = |t: &TurnInfo| {
+            t.device.as_deref().is_some_and(|d| !self.owner_phone_full_access(Some(d)))
+        };
         let floored: Vec<Arc<Session>> = self
             .sessions()
             .into_iter()
             .filter(|s| !held.iter().any(|h| Arc::ptr_eq(h, s)))
-            .filter(|s| s.turn().is_some_and(|t| t.control == Control::Web))
+            .filter(|s| s.turn().is_some_and(|t| t.control == Control::Web || phone_ended(&t)))
             .filter(|s| self.remote_floor_breach(s).is_some())
             .collect();
         for s in &floored {

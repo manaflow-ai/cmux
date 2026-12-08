@@ -163,7 +163,7 @@ import Testing
         let device = ["cmuxMobile.settings.terminalFontSize", "cmuxMobile.workspaces.sort", "cmuxMobile.dev.relayOnly", "cmuxMobile.settings.appearance"]
         for key in account + device { defaults.set("x", forKey: key) }
 
-        let store = AppStore.mock(tabMemory: TabMemory(defaults: defaults))
+        let store = AppStore.mock(tabMemory: .inMemory())
         store.accountMacCount = 2
         store.macLinkStatus = ["m": "Connected"]
         store.macLinkDiagnostics = ["m": "private diagnostic"]

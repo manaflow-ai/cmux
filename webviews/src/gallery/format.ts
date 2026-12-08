@@ -119,6 +119,7 @@ export type ChipHostFixture = {
     outsideRoots?: "confirm" | "text" | "open";
     remoteImages?: "click" | "never" | "always";
     clickFreeImageHosts?: string[];
+    clickFreeMediaSources?: string[];
   };
   images?: Record<string, string | null>;
   media?: Record<string, string>;
@@ -277,8 +278,6 @@ export type DiffPageVariant = VariantBase & {
   comments?: DiffCommentRecord[];
   commentsSend?: boolean;
   commentsReview?: DiffReviewTarget;
-  /** The diff chat's review brief the host answers (`cmux.diff.brief`), as `_acpmux/review_brief`; absent, no brief. */
-  reviewBrief?: unknown;
   /** Plain English: the sentence the host writes (`cmux.diff.summary`, after `delayMs`) for a hunk whose patch contains each key, or a `summaryCheck` refusal reason. Absent, no summary op. */
   summaries?: { sentences: Record<string, string>; delayMs?: number } | { refused: string };
   /** Experiment arms pinned by id (experiments/experiment.ts) before the page's scripts run, so an arm's look survives default changes. */

@@ -3,7 +3,7 @@ import { runInDurableObject } from "cloudflare:test"
 import { importJWK, SignJWT, type JWK } from "jose"
 import { beforeEach, describe, expect, it } from "vitest"
 import { github, type Http } from "../src/integrations/providers.ts"
-import { forgetUserTokens, grantOf, resetUserTokensForTest, storeUserGrant, userAccessToken, userTokensSealable } from "../src/integrations/github-user-tokens.ts"
+import { forgetUserTokens, grantOf, resetUserTokensForTest, storeUserGrant, userAccessToken, userAccessTokenWithExpiry, userTokensSealable } from "../src/integrations/github-user-tokens.ts"
 
 // Fix 7 of github-integration-audit.md: what a person starts posts as them (their GitHub App
 // user-to-server token), only the refresh token is stored and sealed, and the App identity stays
@@ -142,6 +142,24 @@ describe("GitHub user-to-server tokens", () => {
       await storeUserGrant(sql, testEnv as any, f.http, "conn-b", "user-a", { access_token: "ghu_b", refresh_token: "ghr_b", expires_at: now + 3600_000, refresh_expires_at: now + 86400_000 }, now)
       forgetUserTokens(sql, "conn-b")
       expect(await userAccessToken(sql, testEnv as any, f.http, "conn-b", "user-a", now)).toBeUndefined()
+
+      // Proactive refresh (< 10 min left) and forceRefresh (upstream 401 recovery) return fresh token + expiry.
+      refreshes = 0
+      await storeUserGrant(sql, testEnv as any, f.http, "conn-c", "user-a", { access_token: "ghu_soon", refresh_token: "ghr_1", expires_at: now + 9 * 60_000, refresh_expires_at: now + 86400_000 }, now)
+      const proactive = await userAccessTokenWithExpiry(sql, testEnv as any, f.http, "conn-c", "user-a", now)
+      expect(proactive).toEqual({ token: "ghu_2", expires_at: now + 28800_000 })
+      expect(refreshes).toBe(1)
+
+      // While fresh (> 10 min left), cached without refresh; forceRefresh bypasses cache and refreshes.
+      const cached = await userAccessTokenWithExpiry(sql, testEnv as any, f.http, "conn-c", "user-a", now)
+      expect(cached).toEqual({ token: "ghu_2", expires_at: now + 28800_000 })
+      expect(refreshes).toBe(1)
+
+      // Next refresh uses rotated ghr_2 (which fakeHttp rejects with bad_refresh_token) -> drops row & returns undefined.
+      const forced = await userAccessTokenWithExpiry(sql, testEnv as any, f.http, "conn-c", "user-a", now, { forceRefresh: true })
+      expect(forced).toBeUndefined()
+      expect(refreshes).toBe(2)
+      expect(sql.exec(`SELECT 1 FROM github_user_tokens WHERE connection = 'conn-c'`).toArray()).toHaveLength(0)
     })
   })
 

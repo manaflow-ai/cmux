@@ -246,6 +246,10 @@ public final class ChiefSession {
         live = nil
         answeredLiveStep = nil
         self.backend = backend
+        // A recording Chief names on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
+        if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
+            daemon.useMovies(.over(files))
+        }
         store = ConversationStore(backend: backend)
         attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control
@@ -377,7 +381,7 @@ public final class ChiefSession {
 
     /// Chief's message box with `text` and the keyboard up: in the Chief screen on screen now
     /// (``unsentTextSink``), else in the next one as it shows (``carryComposerText(_:focused:)``).
-    /// Message Chief and Send Message… open the Chief tab's root, which may already be up.
+    /// Message Chief and Mention in Chief… open the Chief tab's root, which may already be up.
     public func openComposer(with text: String) {
         if let sink = unsentTextSink, sink.takeComposer(text) { return }
         carryComposerText(text, focused: true)
@@ -760,7 +764,7 @@ public final class ChiefSession {
     /// connects. Memory only: a backend swap puts their text back in Chief's composer (``use(_:identity:)``).
     private var awaitingSender: [ConversationComposeMessage] = []
 
-    /// A text message (Send Message… on a workspace or a tab, with its link at the start).
+    /// A text message (Mention in Chief… on a workspace or a tab, with its link at the start).
     @discardableResult
     public func send(text: String) -> Bool {
         send(ConversationComposeMessage(text: text))
