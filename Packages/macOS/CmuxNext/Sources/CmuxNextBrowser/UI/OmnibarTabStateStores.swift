@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
+import CmuxNextWakeups
 
 /// Per-tab omnibar state for a pane's shared compact address field (`PaneTabRowFieldRow.ownRow`).
 /// Every non-browser tab (terminal, agent chat, Home, non-Markdown internal page) in compact layout
@@ -12,6 +13,7 @@ public final class PaneOwnOmnibarStates {
     public private(set) var boundTabKey: String?
 
     public init() {}
+    nonisolated deinit {}
 
     /// Binds a freshly created `ownRow` to `currentTabKey` and restores any saved state for it.
     public func bindNewRow(_ row: NewTabOmnibarRow, to currentTabKey: String?) {
@@ -65,8 +67,7 @@ public final class PaneOwnOmnibarStates {
         let hadEditor = row.chrome.addressBar.editsAsFirstResponder
         let resting = row.saveAndEndEditingForTabSwitch(resignKeyboard: !deferKeyboardResign)
         if deferKeyboardResign, hadEditor {
-            // task-owner: one turn to resign the hidden row's field editor outside NSView.layout().
-            Task { @MainActor [weak row] in
+            AfterFrameCommit().run { [weak row] in
                 guard let row, row.isHidden, let window = row.window,
                       let responder = window.firstResponder as? NSView, responder.isDescendant(of: row) else { return }
                 FocusRoute(.system, "hidden compact omnibar resigns keyboard").moveKeyboard(in: window, to: nil)
@@ -116,6 +117,7 @@ public final class NewTabOmnibarStateStore<Key: Hashable> {
     private var states: [Key: Snapshot] = [:]
 
     public init() {}
+    nonisolated deinit {}
 
     /// Saves `row`'s omnibar state under `key` (when non-empty) and resets the row clean before its
     /// view is handed to another tab or workspace.
