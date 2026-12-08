@@ -145,9 +145,9 @@ import CmuxPagePushBound
     /// A Cloud chat's Sign in took the person's click (`_acpmux/agent_login/start`): it also opens
     /// that sign-in's page once (``takeSignInPage(_:)``), so Sign in is one click.
     var signInPageCredit = AgentPaneGestureCredit()
-    /// Home folders of the chat's machine the person chose by Use Home Folder (cx-1bhjj): only
-    /// these may be trusted or started in there. Never this Mac's roots (``addedRoots``).
+    /// Home folders the person chose on a remote machine (cx-1bhjj); never `addedRoots`.
     public internal(set) var remoteHomeChosen: Set<String> = []
+    public internal(set) var confirmedStartFolders: Set<String> = []
     /// When this chat last sent a prompt (`session/prompt`, epoch ms): the person's Send, a queued message, Send
     /// Prompt Again or an act-as-me send; messages from other agents arrive from the daemon and do not count. A
     /// chat tab reports no agent status (`AgentRoster/lastPromptBySurface` is for terminals), so a file's

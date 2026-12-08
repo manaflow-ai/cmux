@@ -103,10 +103,13 @@ async fn the_fleet_hold_keeps_all_but_its_allowlist() {
         hub.set_fleet_hold(&json!({"on": true, "allow": ["coord*"], "reason": "Leo"})).unwrap();
     assert_eq!(set["held"], 1, "{set}");
     assert!(hub.session_held(&s));
-    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), false).is_some());
-    assert!(hub.fleet_hold_refuses_new(None, false).is_some());
-    assert!(hub.fleet_hold_refuses_new(Some("coord-2"), false).is_none());
-    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), true).is_none(), "the person was refused");
+    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), None, false).is_some());
+    assert!(hub.fleet_hold_refuses_new(None, None, false).is_some());
+    assert!(hub.fleet_hold_refuses_new(Some("coord-2"), None, false).is_none());
+    assert!(
+        hub.fleet_hold_refuses_new(Some("lane-x"), None, true).is_none(),
+        "the person was refused"
+    );
 
     let receipt = hub.prompt_with(&s, text("merged"), "test", false, notice_opts("n-3")).await;
     assert_eq!(receipt.unwrap().pointer("/_meta/acpmux/sessionHeld"), Some(&json!(true)));
@@ -115,7 +118,7 @@ async fn the_fleet_hold_keeps_all_but_its_allowlist() {
     hub.set_fleet_hold(&json!({"on": true, "allow": [name]})).unwrap();
     assert!(!hub.session_held(&s), "the allowlisted chat is held");
     hub.set_fleet_hold(&json!({"on": false})).unwrap();
-    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), false).is_none());
+    assert!(hub.fleet_hold_refuses_new(Some("lane-x"), None, false).is_none());
     assert_eq!(hub.set_fleet_hold(&json!({})).unwrap()["fleetHold"]["on"], false);
 }
 
@@ -329,4 +332,43 @@ fn thaw_rank_follows_the_first_matching_entry() {
     assert_eq!(hold.thaw_rank("lane-coord", ""), 0);
     assert_eq!(hold.thaw_rank("lane-7", ""), 1);
     assert_eq!(hold.thaw_rank("other", ""), 2);
+}
+
+/// `harness:codex` lets every Codex chat run and start under a fleet hold, whatever its name,
+/// and holds the rest. Leo, 2026-12-08: "the codexes can continue".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_harness_entry_lets_that_family_run_and_start() {
+    let (hub, s) = chat().await;
+    let dir = tempfile::tempdir().unwrap();
+    hub.fleet_hold.lock().unwrap().path = Some(dir.path().join(FILE));
+    let family = s.read_meta(|m| m.family.clone().unwrap_or_else(|| m.harness.clone()));
+
+    hub.set_fleet_hold(&json!({"on": true, "allow": ["harness:codex"]})).unwrap();
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), Some("codex"), false).is_none());
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), Some("Codex"), false).is_none());
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), Some("claude"), false).is_some());
+    assert!(hub.fleet_hold_refuses_new(Some("prism-dogfood-1"), None, false).is_some());
+    assert!(
+        hub.fleet_hold_refuses_new(Some("harness:codex"), Some("claude"), false).is_some(),
+        "a chat named like the entry passed as if it were the family"
+    );
+    assert_eq!(hub.session_held(&s), !family.eq_ignore_ascii_case("codex"));
+
+    hub.set_fleet_hold(&json!({"on": true, "allow": [format!("harness:{family}")]})).unwrap();
+    assert!(!hub.session_held(&s), "a chat of the allowed family stayed held");
+    assert!(!hub.fleet_held_ids().contains(&s.id));
+}
+
+#[test]
+fn a_harness_entry_never_matches_by_name() {
+    let hold = FleetHold { on: true, allow: vec!["harness:codex".into()], ..FleetHold::default() };
+    assert!(!hold.allows("harness:codex", ""));
+    assert!(!hold.allows("codex", ""));
+    assert!(hold.admits("lane-1", "", Some("codex")));
+    assert!(!hold.admits("lane-1", "", Some("claude")));
+    assert!(!hold.admits("lane-1", "", None));
+    assert!(
+        !FleetHold { on: true, allow: vec!["harness:".into()], ..FleetHold::default() }
+            .allows_family("")
+    );
 }

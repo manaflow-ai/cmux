@@ -1364,6 +1364,20 @@ impl KeyLease {
         use cmux_link::key_holder::{KeyHolder, KeyHolderError};
         let holder = match KeyHolder::acquire(home) {
             Ok(holder) => Arc::new(holder),
+            // A link that outlived its state directory holds it for nothing: stop that one
+            // process and take the lock (`hub_carrier_orphan_link.rs`).
+            Err(KeyHolderError::KeyHeld { pid: Some(pid) }) if orphan_link::reclaim(home, pid) => {
+                match KeyHolder::acquire(home) {
+                    Ok(holder) => Arc::new(holder),
+                    Err(e) => {
+                        tracing::warn!(
+                            "hub carrier off for this run: the node key lock stayed held after \
+                             its orphaned cmux link was stopped: {e}"
+                        );
+                        return None;
+                    }
+                }
+            }
             Err(KeyHolderError::KeyHeld { pid }) => {
                 tracing::warn!(
                     holder_pid = ?pid,
@@ -1806,6 +1820,9 @@ mod key_lock_tests;
 #[cfg(test)]
 #[path = "hub_carrier_services_tests.rs"]
 mod services_tests;
+
+#[path = "hub_carrier_orphan_link.rs"]
+mod orphan_link;
 
 #[cfg(test)]
 #[path = "hub_carrier_peer_refresh_tests.rs"]

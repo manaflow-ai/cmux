@@ -262,6 +262,14 @@ test("a peer's transport reads the same from the relayed reply and the daemon's 
   expect(peerKindsFromStatus(relayedStatus)).toEqual(kinds);
   expect(peerKindsFromStatus(status)).toEqual(kinds);
   expect(peerKindsFromStatus({ peers: [{ name: "bare" }] })).toEqual({ bare: "cloud" });
+  expect(
+    peerKindsFromStatus({
+      peers: [
+        { name: "macbook-pro-189", where: "device", via: "hub", connected: true },
+        { name: "cloud-chats-11", where: "cloud", via: "hub", connected: true },
+      ],
+    }),
+  ).toEqual({ "macbook-pro-189": "ssh", "cloud-chats-11": "cloud" });
 });
 
 test("a peer's connected flag reads the same from the relayed reply and the daemon's own", async () => {
