@@ -64,7 +64,8 @@ public final class CmuxDialogPresentation {
     }
 
     /// Whether the card draws the transient (theme-tinted) glass: its spec asks for it, or it floats over other apps.
-    public var usesTransientMaterial: Bool { spec.usesTransientMaterial || floatsOverApps }
+    /// Neutral sheet dialogs (`usesNeutralSheetStyle`) opt out of the theme tint and draw the neutral sheet surface.
+    public var usesTransientMaterial: Bool { !spec.usesNeutralSheetStyle && (spec.usesTransientMaterial || floatsOverApps) }
 
     /// The window the dialog shows in (its overlay panel), while it shows.
     public var window: NSWindow? { view?.window }

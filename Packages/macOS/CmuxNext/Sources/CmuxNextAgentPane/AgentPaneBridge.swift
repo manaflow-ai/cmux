@@ -131,7 +131,7 @@ final class AgentPaneBridge: NSObject, WKScriptMessageHandlerWithReply {
         // missing actions from a reply: it would keep the context of the tab that had it before. The page listens
         // for the event before it sends `ready`, so the take's call runs again here, one time (it clears the mark).
         if model.newTabAdoptUnheard, model.hasHandshake, !model.newTabPrepared, let page = model.newTab {
-            view?.adoptNewTab(page)
+            view?.adoptNewTab(page, replay: true)
         }
         return reply
     }

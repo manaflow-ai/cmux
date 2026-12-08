@@ -406,6 +406,38 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(record["env"]["DIAGNOSTIC"], "${{ needs.compile.outputs.diagnostic }}")
         self.assertIn('--diagnostic="$DIAGNOSTIC"', record["run"])
 
+    def test_the_compile_job_writes_the_green_status_itself(self):
+        # 2026-12-08: b1db0e50c compiled green at 03:32Z and its verdict waited 31 min for a runner, so the tick
+        # refused it until 04:03Z. The compile job is the status's second writer; the verdict still records it.
+        steps = self.workflow()["jobs"]["compile"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        early = [i for i, step in enumerate(steps) if "context=nightly-golden/compile" in step.get("run", "")
+                 and "state=success" in step.get("run", "")]
+        self.assertEqual(len(early), 1, names)
+        step = steps[early[0]]
+        self.assertGreater(early[0], names.index("Release compile (the nightly's Xcode, defines and settings)"))
+        self.assertIn("steps.compile.outcome == 'success'", step["if"])
+        self.assertIn("refs/heads/feat-cmux-next", step["if"])
+        self.assertTrue(step.get("continue-on-error"))  # a lost early write never reds the compile
+        self.assertEqual(step["env"]["COMPILED_SHA"], "${{ steps.compile.outputs.sha }}")
+        self.assertIn(golden.STATUS_CONTEXT, step["run"])
+        for sha, writes in [("a" * 40, True), ("b" * 40, False), ("", False)]:
+            with self.subTest(sha=sha):
+                import os  # noqa: PLC0415
+                import tempfile  # noqa: PLC0415
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    log = Path(tmp) / "gh.log"
+                    (Path(tmp) / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {log}\n")
+                    (Path(tmp) / "gh").chmod(0o755)
+                    env = {"PATH": f"{tmp}:{os.environ['PATH']}", "BUILD_SHA": "a" * 40, "COMPILED_SHA": sha,
+                           "GITHUB_REPOSITORY": "manaflow-ai/cmux", "RUN_URL": "https://example.invalid/run"}
+                    run = subprocess.run(["bash", "-ec", step["run"]], check=False, capture_output=True, env=env)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(log.exists(), writes)
+                    if writes:
+                        self.assertIn("state=success", log.read_text())
+
     def test_verdict_rejects_a_different_or_missing_compiled_sha_before_checkout(self):
         verify = self.workflow()["jobs"]["verdict"]["steps"][0]
         expected = "A" * 40

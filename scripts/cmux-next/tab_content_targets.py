@@ -489,7 +489,8 @@ def remove(path: str):
 
 def reachable(url: str) -> bool:
     try:
-        with urllib.request.urlopen(url, timeout=5) as reply:
+        request = urllib.request.Request(url, headers={"User-Agent": "cmux-tab-content-targets"})
+        with urllib.request.urlopen(request, timeout=5) as reply:
             return reply.status == 200
     except OSError:
         return False
