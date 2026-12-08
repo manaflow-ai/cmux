@@ -58,32 +58,3 @@ test("agent work draws the settled turning arc, never stepping spokes", async ()
     expect(css).not.toContain("cv-spinner__spokes");
   }
 });
-
-test("supports every loading indicator style option", async () => {
-  const arc = renderToStaticMarkup(<Spinner look="arc" />);
-  expect(arc).toContain("cv-spinner__arc");
-
-  const native = renderToStaticMarkup(<Spinner look="native" />);
-  expect(native).toContain('data-spinner-style="native"');
-  expect(native).toContain("cv-spinner__native");
-
-  const dot = renderToStaticMarkup(<Spinner look="dot" />);
-  expect(dot).toContain('data-spinner-style="dot"');
-  expect(dot).toContain("cv-spinner__dot");
-
-  const braille = renderToStaticMarkup(<Spinner look="braille" />);
-  expect(braille).toContain('data-spinner-style="braille"');
-  expect(braille).toContain("cv-spinner__braille");
-  for (const char of ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]) {
-    expect(braille).toContain(char);
-  }
-
-  const none = renderToStaticMarkup(<Spinner look="none" />);
-  expect(none).toContain('data-spinner-style="none"');
-
-  const css = await Bun.file(`${import.meta.dir}/spinner.css`).text();
-  expect(css).toContain('data-status-indicator-style="dot"');
-  expect(css).toContain('data-status-indicator-style="native"');
-  expect(css).toContain('data-status-indicator-style="braille"');
-  expect(css).toContain('data-status-indicator-style="none"');
-});

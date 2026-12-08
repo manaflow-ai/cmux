@@ -88,7 +88,9 @@ public nonisolated struct StatusIndicatorPlan: Hashable, Sendable {
     public static let workingGlyph: Glyph = .arc
 
     /// Agent work's spinner (the agent working-state mark), turning on the shared clock so every
-    /// working row moves in phase (#29903).
+    /// working row moves in phase (#29903). `style` is `appearance.statusIndicator.style`: the default
+    /// arc is the mark above; any other style draws agent work the way it draws loading (the setting
+    /// says "an agent or command is running"), and `none` hides it.
     public static func working(tint: Tint, style: StatusIndicatorStyle = .arc) -> StatusIndicatorPlan {
         switch style {
         case .none:
@@ -138,12 +140,12 @@ public nonisolated struct StatusIndicatorPlan: Hashable, Sendable {
             // apart from the moving working mark.
             return StatusIndicatorPlan(glyph: .dot, animation: nil, tint: .attention)
         case .working:
-            // Agent work has its own mark in every loading style (also
-            // `none`): its off switch is `showAgentWorkingOnTabs` and the row's
-            // working element, not the loading style.
             if let progress = state.progress {
                 return StatusIndicatorPlan(glyph: .ring(progress: progress), animation: nil, tint: .accent)
             }
+            // The default style keeps agent work's own waving dots, so the default look is unchanged; a style
+            // the person picks (Settings > Loading Indicator) draws agent work in that style too.
+            guard style != .arc else { return StatusIndicatorPlan(glyph: .dots, animation: .wave, tint: .accent) }
             return StatusIndicatorPlan.working(tint: .accent, style: style)
         case .error:
             return StatusIndicatorPlan(glyph: .dot, animation: nil, tint: .danger)

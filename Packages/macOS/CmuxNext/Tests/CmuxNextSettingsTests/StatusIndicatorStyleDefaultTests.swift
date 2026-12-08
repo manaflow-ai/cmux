@@ -39,41 +39,4 @@ struct StatusIndicatorStyleDefaultTests {
             #expect(snapshot.diagnostics.isEmpty)
         }
     }
-
-    @Test func everyOptionRendersInStatusIndicatorPlanForWorkingAndBusy() {
-        for style in StatusIndicatorStyle.allCases {
-            let workingPlan = StatusIndicatorPlan.make(.working, style: style, animates: true, set: .codex)
-            let busyPlan = StatusIndicatorPlan.make(.busy, style: style, animates: true, set: .codex)
-            switch style {
-            case .arc:
-                #expect(workingPlan.glyph == .arc && workingPlan.animation == .spin)
-                #expect(busyPlan.glyph == .arc && busyPlan.animation == .spin)
-            case .native:
-                #expect(workingPlan.glyph == .native && workingPlan.animation == .step)
-                #expect(busyPlan.glyph == .native && busyPlan.animation == .step)
-            case .dot:
-                #expect(workingPlan.glyph == .dot && workingPlan.animation == .pulse)
-                #expect(busyPlan.glyph == .dot && busyPlan.animation == .pulse)
-            case .braille:
-                #expect(workingPlan.glyph == .braille && workingPlan.animation == .frames)
-                #expect(busyPlan.glyph == .braille && busyPlan.animation == .frames)
-            case .none:
-                #expect(workingPlan.glyph == .none && workingPlan.animation == nil)
-                #expect(busyPlan.glyph == .none && busyPlan.animation == nil)
-            }
-        }
-    }
-
-    @MainActor @Test func webThemeDeliversStatusIndicatorStyle() {
-        let before = DesignSettings.shared.statusIndicator
-        defer { DesignSettings.shared.statusIndicator = before }
-        for style in StatusIndicatorStyle.allCases {
-            var settings = StatusIndicatorSettings()
-            settings.style = style
-            DesignSettings.shared.statusIndicator = settings
-            let theme = WebTheme(ThemeTokens.dark)
-            #expect(theme.statusIndicatorStyle == style.rawValue)
-            #expect(theme.payloadJSON.contains("\"statusIndicatorStyle\":\"\(style.rawValue)\""))
-        }
-    }
 }

@@ -1,6 +1,7 @@
 // The one working mark every spinner draws. Its own module, importing no icon pack, so a page that needs only the
 // spinner (the diff viewer) stays small.
 import type { CSSProperties } from "react";
+import { type StatusIndicatorStyle, useStatusIndicatorStyle } from "../../../ui/statusIndicatorStyle";
 import "./spinner.css";
 
 type SpinnerProps = {
@@ -16,15 +17,26 @@ type SpinnerProps = {
 /// ring: still, it reads as a ring part way round, never as the letter "C" an open arc alone draws
 /// (Leo, 2026-11-21: "this spinner is incredibly ugly"). `arc` is the open arc this replaced and
 /// `dots` three pulsing dots; both stay for the gallery's side by sides (BackgroundSpinner.gallery.ts).
-/// `native`, `dot`, `braille`, `none` follow `appearance.statusIndicator.style` (or an explicit look).
-export type SpinnerLook = "track" | "arc" | "dots" | "native" | "dot" | "braille" | "none";
+export type SpinnerLook = "track" | "arc" | "dots";
 
-const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+/// The terminal's braille spinner (CmuxNextDesign `BrailleSpinnerImage.frames`), one frame per tenth of a spinner period.
+export const BRAILLE_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
 
-export const Spinner = ({ size = 16, className, style, strokeWidth, loading = false, look = "arc" }: SpinnerProps) => {
+/// The macOS spinner's spokes (CmuxNextDesign `NativeSpinnerImage`, `nativeSteps` 8): the top one solid, each
+/// one after it clockwise fainter, so the stepping turn reads as the native control's.
+const NATIVE_SPOKES = Array.from({ length: 8 }, (_, i) => ({ angle: i * 45, opacity: 1 - i / 8 }));
+
+export const Spinner = (props: SpinnerProps) => {
+  // Settings > Loading Indicator > Indicator style (appearance.statusIndicator.style). The default arc keeps the
+  // drawing below as it was; the gallery's dots are a look of their own and stay.
+  const indicator = useStatusIndicatorStyle();
+  if (indicator !== "arc" && props.look !== "dots") return <StyledSpinner {...props} indicator={indicator} />;
+  return <WorkingMark {...props} />;
+};
+
+const WorkingMark = ({ size = 16, className, style, strokeWidth, loading = false, look = "arc" }: SpinnerProps) => {
   // The ring takes the line icons' weight (iconSize.ts ICON_STROKE) so it sits with the clock and terminal beside it.
   const weight = strokeWidth ?? (look === "track" ? 1.25 : 1.5);
-  const isExplicitStyle = look === "native" || look === "dot" || look === "braille" || look === "none";
   return (
     <svg
       className={`cv-spinner${look === "dots" ? " cv-spinner--dots" : ""}${className ? ` ${className}` : ""}`}
@@ -36,7 +48,6 @@ export const Spinner = ({ size = 16, className, style, strokeWidth, loading = fa
       aria-hidden="true"
       data-working={loading ? undefined : ""}
       data-spinner-look={look}
-      data-spinner-style={isExplicitStyle ? look : undefined}
     >
       {look === "dots" ? (
         [3.5, 8, 12.5].map((cx, i) => (
@@ -62,34 +73,55 @@ export const Spinner = ({ size = 16, className, style, strokeWidth, loading = fa
             strokeWidth={weight}
             strokeLinecap="round"
           />
-          <circle className="cv-spinner__dot" cx="8" cy="8" r="3" />
-          <g className="cv-spinner__native">
-            <path d="M8 2v2.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="1.0" />
-            <path d="M12.2 3.8L10.5 5.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="0.875" />
-            <path d="M14 8h-2.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="0.75" />
-            <path d="M12.2 12.2L10.5 10.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="0.625" />
-            <path d="M8 14v-2.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="0.5" />
-            <path d="M3.8 12.2L5.5 10.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="0.375" />
-            <path d="M2 8h2.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="0.25" />
-            <path d="M3.8 3.8L5.5 5.5" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" opacity="0.125" />
-          </g>
-          <g className="cv-spinner__braille">
-            {BRAILLE_FRAMES.map((char, index) => (
-              <text
-                key={char}
-                className={`cv-spinner__braille-frame cv-spinner__braille-frame--${index}`}
-                x="8"
-                y="8"
-                textAnchor="middle"
-                dominantBaseline="central"
-                fill="currentColor"
-              >
-                {char}
-              </text>
-            ))}
-          </g>
         </>
       )}
+      {!loading && look !== "dots" && <circle className="cv-spinner__dot" cx="8" cy="8" r="3" />}
     </svg>
   );
 };
+
+/// The working mark in a style other than the default arc: the native spokes stepping round, a pulsing dot, the
+/// braille frames, or nothing (the slot keeps its size so the row does not shift).
+const StyledSpinner = ({
+  size = 16,
+  className,
+  style,
+  loading = false,
+  indicator,
+}: SpinnerProps & { indicator: Exclude<StatusIndicatorStyle, "arc"> }) => (
+  <svg
+    className={`cv-spinner${className ? ` ${className}` : ""}`}
+    style={style}
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="none"
+    aria-hidden="true"
+    data-working={loading ? undefined : ""}
+    data-spinner-style={indicator}
+  >
+    {indicator === "native" &&
+      NATIVE_SPOKES.map(({ angle, opacity }) => (
+        <path
+          key={angle}
+          className="cv-spinner__native-spoke"
+          d="M8 1.75v3"
+          transform={`rotate(${angle} 8 8)`}
+          stroke="currentColor"
+          strokeWidth={1.5}
+          strokeLinecap="round"
+          opacity={opacity}
+        />
+      ))}
+    {indicator === "dot" && <circle className="cv-spinner__pulse" cx="8" cy="8" r="3" fill="currentColor" />}
+    {indicator === "braille" && (
+      <g className="cv-spinner__braille">
+        {BRAILLE_FRAMES.map((frame, i) => (
+          <text key={frame} x="8" y={8 + i * 16} textAnchor="middle" dominantBaseline="central" fill="currentColor">
+            {frame}
+          </text>
+        ))}
+      </g>
+    )}
+  </svg>
+);
