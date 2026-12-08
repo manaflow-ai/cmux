@@ -800,7 +800,7 @@ final class AgentTabStore {
     func promoteNewTabToChat(_ key: String, machine: String? = nil) {
         let scoped = resolvedKey(tabKey(key, machine: machine))
         guard newTabPages.removeValue(forKey: scoped) != nil else { return }
-        views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
+        newTabOmnibars.release(scoped); views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
     }
 
     /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,

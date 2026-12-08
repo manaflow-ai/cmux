@@ -202,8 +202,9 @@ struct BrowserChromeTabSwitch {
         if let other { BrowserChromeTabSwitch(chrome: other).release(state) }
         state.chrome = chrome
         chrome.boundState = state
-        restore(from: state, for: tab)
+        let seededURL = restore(from: state, for: tab)
         BrowserChromeTabHooks(chrome: chrome, state: state).apply()
+        if let seededURL { state.onPageURLChange?(seededURL) }
         // Before the page binds: the toolbar's modes become this tab's, and the leaving tab's stay as they were.
         chrome.toolbarButtons.bind(tab, modes: state.modes)
         if tab === leaving {
@@ -283,13 +284,18 @@ struct BrowserChromeTabSwitch {
     }
 
     /// The tab that shows: its own toolbar state, before the page binds and renders.
-    private func restore(from state: BrowserChromeTabState, for tab: (any BrowserTab)? = nil) {
+    /// Returns the synthesized URL when `state.omnibar == nil` (first-time bind of a background tab) so
+    /// the caller notifies `onPageURLChange` once hooks are applied.
+    @discardableResult
+    private func restore(from state: BrowserChromeTabState, for tab: (any BrowserTab)? = nil) -> URL? {
         let shown = tab.map { BrowserWakingAddress.shownState(for: $0.state, holding: state.wakingAddress) }
-        let resting = state.omnibar ?? OmnibarState(pageURL: shown.flatMap(BrowserChromeView.omnibarURL(for:)))
+        let shownURL = shown.flatMap(BrowserChromeView.omnibarURL(for:))
+        let resting = state.omnibar ?? OmnibarState(pageURL: shownURL)
         Self.restore(resting, security: shown.map(PageInfoSite.omnibarSecurity(for:)), into: chrome.addressBar)
         chrome.isOmnibarHidden = state.isOmnibarHidden
         chrome.wakingAddress = state.wakingAddress
         chrome.loads = state.loads
+        return state.omnibar == nil ? shownURL : nil
     }
 
     /// The tab's find pill, as it left it: shown with its query, not focused (the page keeps the keyboard).

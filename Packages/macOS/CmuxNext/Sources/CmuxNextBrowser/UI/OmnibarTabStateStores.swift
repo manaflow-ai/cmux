@@ -102,7 +102,7 @@ public final class PaneOwnOmnibarStates {
             if Self.hasUserState(resting) { states[ownerKey] = resting } else { states.removeValue(forKey: ownerKey) }
         } else {
             if let ownerKey { states.removeValue(forKey: ownerKey) }
-            row.resetOmnibarState()
+            row.resetOmnibarState(resignKeyboard: !deferKeyboardResign)
             row.key = ""
             boundTabKey = nil
         }

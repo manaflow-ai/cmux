@@ -211,10 +211,11 @@ import Foundation
     }
 
     /// A restore made inside a step goes back before the inputs queued after it (they are the new tab's).
+    /// Always forces `onStep?()` because `step(_:)` deferred its chrome update to this point.
     private func putRestored() {
         guard let pending = restoreAfterRun else { return }
         restoreAfterRun = nil
-        put(pending.state, forceChromeUpdate: pending.forceChromeUpdate)
+        put(pending.state, forceChromeUpdate: true)
     }
 
     private func put(_ resting: OmnibarState, forceChromeUpdate: Bool = false) {
