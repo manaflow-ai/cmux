@@ -33,6 +33,7 @@ public enum ArtifactFilter: String, CaseIterable, Identifiable, Sendable {
 
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxTelemetryUplink
 import SwiftUI
 
 /// Navigation and view state of one artifacts browser (the demo driver sets it too).
@@ -70,7 +71,9 @@ public struct ArtifactsBrowser: View {
     /// Pauses web snapshots while the grid moves (not observed: no body work per scroll frame).
     @State private var gridMotion = ArtifactGridMotion()
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.files) }
+
+    private var screenBody: some View {
         // Derived once per body: the shown items, the chip counts and which chips appear.
         let shown = artifacts.filter { state.filter.includes($0.kind) }.sorted { $0.order > $1.order }
         let counts = ArtifactFilter.counts(artifacts)

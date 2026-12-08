@@ -113,7 +113,7 @@ import UIKit
                 let shell = makeShell()
                 shell.tab = .workspaces
                 shell.workspacesPath = before.compactMap { shell.store.workspace(id: $0) }
-                shell.tab = .home
+                shell.tab = .chief
                 open(shell)
                 #expect(shell.tab == .workspaces, "\(name) from \(before)")
                 #expect(shell.workspacesPath.map(\.id) == ["ws-cmux"], "\(name) from \(before)")

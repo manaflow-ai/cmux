@@ -188,7 +188,7 @@ public final class BookmarksBarView: NSView {
     private func popUp(_ folderMenu: BookmarkFolderMenu, below view: NSView) {
         menus = [folderMenu]
         folderMenu.menuNeedsUpdate(folderMenu.menu)
-        folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: 2), in: view)
+        folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: PopupPlacement.defaultGap), in: view)
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(source?.contextMenu(for: nil)?.themeRows(in: themeScope.fullStrength)) }

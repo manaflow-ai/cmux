@@ -224,9 +224,13 @@ class BrokenTip(unittest.TestCase):
     def test_the_hold_builds_again_once_the_tip_moves_past_the_failed_base(self):
         hold = self.text[self.text.index("  _pair-hold)"):]
         hold = hold[:hold.index("ensure_device")]
+        self.assertIn("hold_heal", hold)
+        heal = self.text[self.text.index("hold_heal() {"):]
+        heal = heal[:heal.index("\n}\n")]
         for needle in ('failed="$(state_get failed_base)"', '! lock_busy "$drive_lock"', '"$tip" != "$failed"',
                        'bash "$self" pair-start'):
-            self.assertIn(needle, hold)
+            self.assertIn(needle, heal)
+        # Its behavior (a vanished Mac app with no failed_base, once per tip): tests/test_ios_live_pair_selfheal.py.
 
 
 class StaleMirror(unittest.TestCase):
@@ -253,14 +257,18 @@ class MacShot(unittest.TestCase):
 
 
 class Axe(unittest.TestCase):
-    """host.sh: AXe is pinned and fetched like xcodegen; setup and tap/type/tree make sure of it."""
+    """host.sh: AXe is pinned and fetched like xcodegen; setup, pair-up and tap/type/tree make sure of the device-set
+    AXe (tests/test_ios_live_pair_device.py runs them)."""
 
     def test_axe_is_ensured_by_setup_and_every_command_that_uses_it(self):
         text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
         self.assertRegex(text, r"axe_sha256=[0-9a-f]{64}")
-        self.assertIn('[[ "$cmd" == pair-start ]] && ensure_axe', text)
-        for cmd in ("  tap) ensure_device; ensure_axe;", "  type) ensure_device; ensure_axe;"):
+        self.assertIn('[[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }', text)
+        self.assertIn("ensure_device; t1=$(now_ms)\n    (ensure_axe_set) ||", text)
+        for cmd in ('    ensure_device; axe_set tap --udid "$udid" "$@" ;;', "  type) ensure_device; axe_set type",
+                    "    ensure_device; axe_set describe-ui"):
             self.assertIn(cmd, text)
+        self.assertIn("axe_set() {\n  ensure_axe_set\n", text)
         self.assertNotIn("brew install cameroncooke", text)
         client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
         self.assertIn('pull_file() {\n  rm -f "$2"', client)
@@ -284,7 +292,8 @@ class SupervisePair(unittest.TestCase):
         body = text[text.index("supervise_one() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
-        self.assertLess(body.index("! app_running; then"), guard)
+        self.assertLess(body.index("app_running || running=$?"), body.index("(( running == 1 )); then"))
+        self.assertLess(body.index("(( running == 1 )); then"), guard)
         self.assertLess(guard, body.index('bash "$self" _launch'))
 
 
@@ -297,7 +306,8 @@ class StaleSimService(unittest.TestCase):
         body = text[text.index("sim_create() {"):]
         body = body[:body.index("\n}\n")]
         guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
-        restart = body.index('pkill -u "$(id -u)" -f com.apple.CoreSimulator.CoreSimulatorService')
+        # By its launchd job in this user's domain, so no other process whose arguments name the service is hit.
+        restart = body.index('launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService"')
         self.assertLess(guard, restart)
         self.assertLess(restart, body.rindex('simctl create "$@"'))
         self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)

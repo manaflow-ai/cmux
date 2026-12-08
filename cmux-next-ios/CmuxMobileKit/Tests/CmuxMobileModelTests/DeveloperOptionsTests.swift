@@ -31,6 +31,29 @@ import Testing
         #expect(defaults.bool(forKey: "cmuxMobile.setupComplete"))
     }
 
+    /// Settings > Internal is cmux INTERNAL's alone: no other shipping bundle id has it, and what
+    /// it stores counts only where it is offered.
+    @Test func internalSettingsAreTheInternalBuildsAlone() throws {
+        #expect(InternalSettings.isOffered(bundleIdentifier: "dev.cmux.app.internal", environment: [:]))
+        for other in ["com.cmux.app", "com.cmux.app.beta", "dev.cmux.mobile", "dev.cmux.mobile.prod", nil] {
+            #expect(!InternalSettings.isOffered(bundleIdentifier: other, environment: [:]), "\(other ?? "nil") has the section")
+        }
+        // A DEBUG build can show it for a simulator check.
+        #expect(InternalSettings.isOffered(bundleIdentifier: "dev.cmux.mobile", environment: [InternalSettings.environmentKey: "1"]))
+
+        let suite = "cmuxMobile.tests.internal-settings.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == nil)
+        defaults.set("length", forKey: InternalSettings.workspacesIndicatorKey)
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == "length")
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: false) == nil)
+        // A value the section does not offer is no choice.
+        defaults.set("proxy", forKey: InternalSettings.workspacesIndicatorKey)
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == nil)
+        #expect(InternalSettings.workspacesIndicators.map(\.value).contains(InternalSettings.workspacesIndicatorDefault))
+    }
+
     @Test func storedKeysCoverTheDeveloperPage() {
         let keys = Set(DeveloperOptions.storedKeys)
         #expect(keys.isSuperset(of: [DeveloperOptions.mockDataKey, DeveloperOptions.launchDemoKey, DeveloperOptions.relayOnlyKey,

@@ -1,9 +1,10 @@
-// The Files page's buttons (#75699) through the page and its mock host: the sidebar header's Refresh,
-// New File and New Folder and the root's folder; a folder row's New File and New Folder; Files Home's
-// Browse Files, New File and recent files; an image's zoom pill; a binary file's Open in Tab; the
-// notice's Dismiss. They are ui/Button, and their names ui/Tooltip. The tests named "Files buttons..."
-// hold what each did when #75699 drew them as raw buttons with title attributes (they pass on that
-// version too); the last two hold the tooltips that replace the titles and their layer.
+// The Files page's buttons (#75699) through the page and its mock host: a folder row's New File and New
+// Folder; Files Home's Browse Files, New File and recent files; an image's zoom pill; a binary file's Open
+// in Tab; the notice's Dismiss. They are ui/Button, and a folder row's names ui/Tooltip. The tests named
+// "Files buttons..." hold what each did when #75699 drew them as raw buttons with title attributes (they
+// pass on that version too); the last two hold the tooltips that replace the titles and their layer.
+// The sidebar header (Refresh, New File, New Folder, the root's folder menu) and Home's Open Folder are
+// #76369's own raw buttons, not converted here; the first test holds the header's behavior all the same.
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { act } from "react";
@@ -196,7 +197,10 @@ test("Files buttons: a folder row's New File starts a file in that folder withou
 
 test("Files buttons: Files Home's Browse Files, New File and a recent file do what they say", async () => {
   const { doc, store } = await render();
-  expect([...doc.querySelectorAll(".fv-home-actions button")].map((node) => node.textContent)).toEqual(["New File"]);
+  expect([...doc.querySelectorAll(".fv-home-actions button")].map((node) => node.textContent)).toEqual([
+    "New File",
+    "Open Folder…",
+  ]);
   await click(button(doc, "New File"));
   expect(creator(doc)?.placeholder).toBe("new-file.txt");
 
@@ -249,9 +253,9 @@ test("Files buttons: the notice's Dismiss clears it", async () => {
   expect(doc.querySelector(".fv-notice-bar")).toBeNull();
 });
 
-test("the sidebar's names are ui/Tooltip, not title attributes: each shows on hover after the app's delay", async () => {
+test("a folder row's names are ui/Tooltip, not title attributes: each shows on hover after the app's delay", async () => {
   const { doc } = await render();
-  expect(doc.querySelectorAll(".fv-root [title]").length).toBe(0);
+  expect(doc.querySelectorAll(".fv-row-actions [title]").length).toBe(0);
   const shownTip = () => doc.querySelector('[role="tooltip"][data-open]');
   const hover = async (target: Element) => {
     for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "mousemove"]) {
@@ -272,10 +276,7 @@ test("the sidebar's names are ui/Tooltip, not title attributes: each shows on ho
     await until(() => shownTip() === null, actTurn);
     return shown;
   };
-  expect(await hover(doc.querySelector(".fv-sb-root")!)).toBe("/Users/you/code/app");
-  expect(await hover(button(doc, "Refresh files"))).toBe("Refresh");
-  expect(await hover(button(doc, "New file"))).toBe("New File");
-  expect(await hover(button(doc, "New folder"))).toBe("New Folder");
+  expect(await hover(button(doc, "New file in src"))).toBe("New File");
   expect(await hover(button(doc, "New folder in src"))).toBe("New Folder");
 });
 

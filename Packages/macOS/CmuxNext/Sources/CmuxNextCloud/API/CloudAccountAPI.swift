@@ -16,8 +16,9 @@ public import Foundation
 public struct CloudAccountAPI: Sendable {
     /// The person's cmux access token, or a throw when signed out.
     public typealias Bearer = @Sendable () async throws -> String
-    /// The team the calls are for; nil sends none (the backend then uses the account's own).
-    public typealias Team = @Sendable () async -> String?
+    /// The team the calls are for; nil sends none (the backend then uses the account's own). Throws when the active
+    /// team cannot be used (for example a managed-team restriction).
+    public typealias Team = @Sendable () async throws -> String?
     /// One HTTP exchange (a fake in tests).
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
@@ -92,7 +93,7 @@ public struct CloudAccountAPI: Sendable {
     /// usable data space, on a transport failure and past the deadline; an HTTP refusal is an answer, not a throw.
     public func send(_ method: String, _ path: String, body: Data? = nil) async throws -> (status: Int, body: Data) {
         try buildSpace.check()
-        let prepared = try request(method, path, body: body, bearer: try await bearer(), team: await team())
+        let prepared = try request(method, path, body: body, bearer: try await bearer(), team: try await team())
         let transport = transport
         let (data, response) = try await withDeadline(timeout, label: "\(method) \(path)") { try await transport(prepared) }
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }

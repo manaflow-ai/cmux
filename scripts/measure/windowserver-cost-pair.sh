@@ -50,8 +50,12 @@ PY
     continue
   fi
   echo "WINDOWSERVER-PAIR-BUILT $arm $sha $app"
+  # Keep the controller's silent-step watchdog informed while retaining a per-arm
+  # log.  The probe runs several GUI scenarios and can spend minutes between its
+  # own rows; hiding all of its output behind a redirect made a healthy probe look
+  # hung and caused the paired step to be stopped before it could write a report.
   if ! scripts/measure/windowserver-cost.sh --app="$app" --app-source-sha="$sha" --out="$out/$arm" \
-      ${probe_args[@]+"${probe_args[@]}"} > "$out/$arm/probe.log" 2>&1; then
+      ${probe_args[@]+"${probe_args[@]}"} 2>&1 | tee "$out/$arm/probe.log"; then
     echo "WINDOWSERVER-PAIR-FAIL $arm probe transport; see $out/$arm/probe.log" >&2
     status=1
   fi
