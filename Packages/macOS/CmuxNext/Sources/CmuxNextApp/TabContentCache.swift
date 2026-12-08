@@ -46,7 +46,7 @@ final class TabContentCache {
     var pageThumbnailVersions: [String: Int] = [:], pageThumbnailURLs: [String: String] = [:]
     var pageCapturesInFlight: Set<String> = []
     var pageCaptureDeadline: Duration = .seconds(2)
-    var shownPages: Set<String> = []
+    var shownPages: Set<String> = []; let owedHides = OwedPageHides { InputJournal.shared.append(window: nil, .content(tab: $0, event: $1)) } // a leaving page's hide while its pane's paint hold still shows it (`PaneController.showSelected`)
     let webKit: WebKitEngine
     let cef: CEFEngine
     let history = InMemoryBrowserHistory()
