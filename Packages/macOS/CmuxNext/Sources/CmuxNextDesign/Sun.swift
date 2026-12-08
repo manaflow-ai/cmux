@@ -52,9 +52,9 @@ nonisolated extension BackdropLocation {
     public func sunEvents(on date: Date, calendar: Calendar) -> SunEvents {
         let ask = SunAsk(location: .init(self), t: date.timeIntervalSince1970, zone: .init(calendar.timeZone, around: date))
         let reply = DesignCore.value("wallpaper.sunEvents", ask, else: SunEventsReply(noon: date.timeIntervalSince1970))
-        func date(_ t: Double?) -> Date? { t.map(Date.init(timeIntervalSince1970:)) }
-        return SunEvents(dawn: date(reply.dawn), sunrise: date(reply.sunrise), noon: Date(timeIntervalSince1970: reply.noon),
-                         sunset: date(reply.sunset), dusk: date(reply.dusk))
+        func at(_ t: Double?) -> Date? { t.map(Date.init(timeIntervalSince1970:)) }
+        return SunEvents(dawn: at(reply.dawn), sunrise: at(reply.sunrise), noon: Date(timeIntervalSince1970: reply.noon),
+                         sunset: at(reply.sunset), dusk: at(reply.dusk))
     }
 }
 
