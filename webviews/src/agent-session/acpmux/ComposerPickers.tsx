@@ -15,7 +15,7 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
-import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
+import { useGenericFullAccessChip, useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
 import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
 import { CloudServedContext } from "./cloudServed";
@@ -785,7 +785,13 @@ export function ComposerPickers({
     } else if (
       targetEffort &&
       targetEffort !== runningEffort &&
-      (effort ? effortTakes(targetEffort, efforts.map((choice) => choice.id), hasUltracode) : presession)
+      (effort
+        ? effortTakes(
+            targetEffort,
+            efforts.map((choice) => choice.id),
+            hasUltracode,
+          )
+        : presession)
     )
       pickEffort(targetEffort);
   };
@@ -2147,13 +2153,20 @@ function AccessMenu({
     ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "shield-alert" }
     : reportedMode;
   const fullAccess = answeredForYou || unrestricted(value);
+  // A look's generic chip (GENERIC_FULL_ACCESS_CHIP_KEY, the t3-code profile): full access reads Full
+  // access with a lock, not the agent's own name and shield. The menu's rows keep the agent's names.
+  const genericChip = useGenericFullAccessChip();
+  const chipMode: ModeChoice | undefined =
+    genericChip && fullAccess && !isPlan(value)
+      ? { id: value, name: t(PICKER_LABELS.approvesAll), icon: "lock" }
+      : currentMode;
   // The row's fit counts the room of the longest name a pick can show (`.acpmux-mode-room`,
   // composerRowFit.ts), so picking another mode never changes the row's forms: the model chip stays
   // where it is (Leo, cmux#53226: "the model picker doesn't move around and stuff when i select
   // cloud, change modes and stuff"; a wider mode at 400 px took the row's room, and the row's fit
   // shortened the model's level to "Med" to make it). The chip itself hugs its label, its chevron
   // right after it: the label no longer holds that room as blank space ("Auto      ⌄", cmux#68790).
-  const widest = [...modes.map((choice) => choice.name), offMenu?.name, currentMode?.name].reduce<string>(
+  const widest = [...modes.map((choice) => choice.name), offMenu?.name, chipMode?.name].reduce<string>(
     (longest, name) => (name && name.length > longest.length ? name : longest),
     "",
   );
@@ -2219,14 +2232,14 @@ function AccessMenu({
     return (
       <span
         className={`acpmux-mode acpmux-access acpmux-access-fixed${fullAccess ? " acpmux-unrestricted" : ""}`}
-        data-fit-title={currentMode?.name ?? label}
+        data-fit-title={chipMode?.name ?? label}
         data-fit-title-unit="access"
         /* tooltip-allow: shield-only chip; the tooltip says what it is and why it is fixed */
         title={`${tooltip}\n${refusedReason}`}
       >
-        <ModeIcon modeId={value} icon={currentMode?.icon} />
+        <ModeIcon modeId={value} icon={chipMode?.icon} />
         <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full">
-          {currentMode?.name ?? label}
+          {chipMode?.name ?? label}
         </span>
       </span>
     );
@@ -2235,7 +2248,7 @@ function AccessMenu({
     <span
       className={`acpmux-mode acpmux-access${fullAccess ? " acpmux-unrestricted" : ""}`}
       // A narrow row shows the glyph alone; the mode's name goes in a tooltip (composerRowFit.ts).
-      data-fit-title={currentMode?.name ?? label}
+      data-fit-title={chipMode?.name ?? label}
       data-fit-title-unit="access"
     >
       <Menu open={open} onOpenChange={setOpen}>
@@ -2246,9 +2259,9 @@ function AccessMenu({
           {...tooltipProps(tooltip, modeShortcut)}
           aria-haspopup="menu"
         >
-          <ModeIcon modeId={value} icon={currentMode?.icon} />
+          <ModeIcon modeId={value} icon={chipMode?.icon} />
           <span className="acpmux-mode-text" data-fit-part="access" data-fit-forms="full">
-            {currentMode?.name ?? label}
+            {chipMode?.name ?? label}
             {/* The longest name, unseen and out of the row: the row's fit counts its room, the chip hugs its label. */}
             <span className="acpmux-mode-room" data-label={widest} aria-hidden="true" />
           </span>
@@ -3052,6 +3065,13 @@ const HandIcon = () => (
     <path d="M10.9 7.4a.9.9 0 0 1 1.8 0v1.9a4.6 4.6 0 0 1-4.6 4.6h-.3a4 4 0 0 1-3-1.4L3.3 10.8a.9.9 0 0 1 1.3-1.2l.9.9" />
   </Icon>
 );
+/** The generic Full access chip (GENERIC_FULL_ACCESS_CHIP_KEY): an open padlock, as the T3 Code reference draws it. */
+const LockIcon = () => (
+  <Icon modeIcon="lock">
+    <rect x="3.5" y="7" width="9" height="6.5" rx="1.4" />
+    <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0" />
+  </Icon>
+);
 const TerminalShieldIcon = () => (
   <Icon modeIcon="terminal-shield">
     <path d={SHIELD} />
@@ -3061,6 +3081,7 @@ const TerminalShieldIcon = () => (
 /** A mode's symbol: the harness's own icon when its menu draws one, else the shield family. */
 export function ModeIcon({ modeId, icon }: { modeId?: unknown; icon?: ModeIconName }) {
   if (icon === "hand") return <HandIcon />;
+  if (icon === "lock") return <LockIcon />;
   if (icon === "terminal-shield") return <TerminalShieldIcon />;
   if (icon === "shield-alert") return <ShieldIcon shield="alert" modeIcon="shield-alert" />;
   return <ModeShield modeId={modeId} />;

@@ -235,6 +235,11 @@ export type ModelMenuSearchField = "always" | "typed" | "long";
 /// Settings > Agent Chat > Account Row in Model Menu (ComposerPickers.tsx `quickAccount`): on by
 /// default; off, the compact menu has no Account row, as in the codex-app reference. A look turns it off. Not in ChatDisplay.
 export const MODEL_MENU_ACCOUNT_ROW_KEY = "agentPane.display.modelMenu.accountRow";
+/// Settings > Agent Chat > Generic Full Access Chip (ComposerPickers.tsx AccessMenu): off by default, the
+/// access chip names the agent's own full-access mode (Claude Code's Bypass permissions, with a shield);
+/// on, it says Full access with a lock, as the T3 Code reference's composer does (customize-app-profiles,
+/// the t3-code profile). A look turns it on. Not in ChatDisplay.
+export const GENERIC_FULL_ACCESS_CHIP_KEY = "agentPane.display.genericFullAccessChip";
 /// Viewer picks the page makes and the host keeps (`pane.setDisplay`): owning modules read them with
 /// `pickedDisplayValue` and follow `subscribeChatDisplay`.
 const PICKED_KEYS = [MODEL_CHIP_ICON_KEY, QUEUEING_KEY, MODEL_PICKER_ORDER_KEY] as const;
@@ -596,6 +601,7 @@ let modelPickerStyle: ModelPickerStyle = "list";
 let ownHarnessUpdatesOnly = false;
 let modelMenuSearchField: ModelMenuSearchField = "always";
 let modelMenuAccountRow = true;
+let genericFullAccessChip = false;
 /// PICKED_KEYS values as JSON, so a change to one reaches its listeners alone.
 let picked = "[]";
 /// Whether a `display` value has come (host's or the page's own change); until then picks are unknown and modules keep the page's copy.
@@ -748,6 +754,7 @@ function showChatDisplay(values: Values): void {
   const menuSearchField: ModelMenuSearchField =
     storedSearchField === "typed" || storedSearchField === "long" ? storedSearchField : "always";
   const menuAccountRow = raw[MODEL_MENU_ACCOUNT_ROW_KEY] !== false;
+  const genericAccessChip = raw[GENERIC_FULL_ACCESS_CHIP_KEY] === true;
   const pickedNow = JSON.stringify(PICKED_KEYS.map((key) => raw[key] ?? null));
   const first = !received;
   received = true;
@@ -793,6 +800,7 @@ function showChatDisplay(values: Values): void {
     ownUpdates === ownHarnessUpdatesOnly &&
     menuSearchField === modelMenuSearchField &&
     menuAccountRow === modelMenuAccountRow &&
+    genericAccessChip === genericFullAccessChip &&
     sameHiddenSections
   )
     return;
@@ -806,6 +814,7 @@ function showChatDisplay(values: Values): void {
   ownHarnessUpdatesOnly = ownUpdates;
   modelMenuSearchField = menuSearchField;
   modelMenuAccountRow = menuAccountRow;
+  genericFullAccessChip = genericAccessChip;
   minimapOn = minimap;
   renderPipelineOn = renderPipeline;
   statusPillsOn = statusPills;
@@ -1007,6 +1016,10 @@ const modelMenuAccountRowSnapshot = () => modelMenuAccountRow;
 /// Whether the compact model menu draws its Account row (MODEL_MENU_ACCOUNT_ROW_KEY).
 export const useModelMenuAccountRow = (): boolean =>
   useSyncExternalStore(subscribe, modelMenuAccountRowSnapshot, modelMenuAccountRowSnapshot);
+const genericFullAccessChipSnapshot = () => genericFullAccessChip;
+/// Whether the access chip names full access generically, Full access with a lock (GENERIC_FULL_ACCESS_CHIP_KEY).
+export const useGenericFullAccessChip = (): boolean =>
+  useSyncExternalStore(subscribe, genericFullAccessChipSnapshot, genericFullAccessChipSnapshot);
 const trayTuckedSnapshot = () => trayTuckedOn;
 /// Whether a sent prompt pops in, read on row entry (VirtualTranscript.tsx): the root's
 /// `data-send-pop` gate (SEND_POP_KEY, or a bench's manual arm), as the CSS reads it.

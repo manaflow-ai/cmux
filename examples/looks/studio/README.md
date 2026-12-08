@@ -21,6 +21,7 @@ It is built only from public surfaces, so you can copy any part of it.
 | Right-click and more-button menus in the theme's colors | `sidebar.drawnMenus` |
 | A hover card per thread: project and age, title, approval, branch, PR | `customize/` (`cmux.hovercard/1`) |
 | The composer: one rounded card, the prompt over a row of model, effort and access chips, the attach clip and a round accent send button at the right, the branch and checkout in a tray under it | `agentPane.composerLook: studio` |
+| The access chip reads Full access with a lock, not the agent's own name (Claude Code's Bypass permissions, with a shield) | `agentPane.display.genericFullAccessChip: true` |
 | A new, empty chat: the composer in the middle of the pane under its heading | `agentPane.emptyChatComposerPosition: center` |
 | The chat: system font, 14 px type in a 736 px column, no minimap, "Thinking" as the status verb | `agentPane.display.*` |
 | The filled, borderless 16 px prompt bubble, faint cards, muted secondary text, accent links | `agent-pane/theme.css` (`cmux.agentPane.style/1` tokens, every color mixed from the theme's own) |

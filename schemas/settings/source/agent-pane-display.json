@@ -2455,6 +2455,30 @@
           ]
         },
         {
+          "key": "agentPane.display.genericFullAccessChip",
+          "note": "Whether the composer's access chip (webviews ComposerPickers.tsx AccessMenu) names a full-access mode with one generic label and icon, Full access with a lock, instead of the agent's own mode name and shield (Claude Code's Bypass permissions, Codex's Full access). Off, the default: the agent's own name. On: Full access with a lock whatever the agent calls its highest mode, as the T3 Code reference's composer does (customize-app-profiles, the t3-code profile). The menu still lists the agent's own modes. A look turns it on.",
+          "title": {
+            "key": "settings.agentPane.display.genericFullAccessChip",
+            "text": "Generic Full Access Chip"
+          },
+          "help": {
+            "key": "settings.agentPane.display.genericFullAccessChip.help",
+            "text": "The access chip shows Full access with a lock, whatever the agent calls its full-access mode."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agent",
+            "chat",
+            "composer",
+            "access",
+            "permissions",
+            "bypass",
+            "full access",
+            "t3"
+          ]
+        },
+        {
           "key": "agentPane.display.modelMenu.accountRow",
           "note": "Whether the compact model menu (webviews QuickModelMenu.tsx, ComposerPickers.tsx quickAccount) draws its Account row, which switches the chat's account route. On, the default. Off: the menu lists models, Effort and Fast mode only, as the codex-app reference's model menu does; accounts stay in the sidebar's account menu and Settings > Accounts. A look turns it off.",
           "title": {
