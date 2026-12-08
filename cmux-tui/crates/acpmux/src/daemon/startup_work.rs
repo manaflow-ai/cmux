@@ -73,6 +73,8 @@ pub(super) async fn run(
             drop(_phase);
             let _phase = gauges.phase("adopt agent hosts");
             hub.adopt_agent_hosts().await;
+            // The rows' view of the hosts follows what the pass left (`hub/host_view.rs`).
+            hub.hosts_adopted();
             drop(_phase);
             let _phase = gauges.phase("settle unadopted");
             hub.settle_unadopted().await;

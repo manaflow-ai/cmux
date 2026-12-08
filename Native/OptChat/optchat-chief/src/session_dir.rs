@@ -287,7 +287,13 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// workspace versus groups, you don't need to make a workspace for that"):
 /// the Chief lists, renames, moves and groups the person's workspaces in its
 /// own turn instead of spawning a helper.
-pub const CHIEF_CMUX_TOOLS: [&str; 39] = [
+///
+/// `video_info` and `video_frames` read a video file's length and frames
+/// through the app's decoder, the tools an agent chat has: a video sent to
+/// the Chief reaches its turn as the first frame and the saved file
+/// (`brain::images`, `brain::files`), and these show the rest (Aziz,
+/// 2026-12-06, videos in the iPhone's Chief). They only read.
+pub const CHIEF_CMUX_TOOLS: [&str; 41] = [
     "agents_snapshot",
     "agents_workspace_create",
     "agents_workspace_select",
@@ -327,6 +333,8 @@ pub const CHIEF_CMUX_TOOLS: [&str; 39] = [
     "workspace_group_list",
     "workspace_group_create",
     "workspace_group_update",
+    "video_info",
+    "video_frames",
 ];
 
 /// The turn presets' env that keeps `cmux` and its folded `acpmux` server

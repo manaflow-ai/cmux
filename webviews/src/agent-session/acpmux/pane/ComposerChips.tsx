@@ -162,7 +162,9 @@ function PickerChips({
     // The pick is also its bucket's last one (newChatMode.ts, cmux#57157), the mode the next new chat
     // starts in: Auto and Cloud chats use Cloud's bucket, This Mac's chats its own.
     const bucket = modeBucket(snapshot);
-    if (bucket) rememberNewChatMode(bucket, shown.summary?.harness ?? faceHarness, modeId);
+    const pendingHarness =
+      summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
+    if (bucket) rememberNewChatMode(bucket, pendingHarness ?? shown.summary?.harness ?? faceHarness, modeId);
     if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };

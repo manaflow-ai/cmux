@@ -282,12 +282,12 @@ final class SessionInfoListView: NSView {
     let listWork = ListWorkMeter()
     /// Keys measured in this placing pass: a line measured and framed in one pass is laid out once.
     private var laidThisPass: Set<String> = []
-    private var items: [SessionInfoItem] = []
+    var items: [SessionInfoItem] = []
     /// Each item's key (its line's id, else its kind and place), and each key's index.
     private var keys: [String] = []
     private var indexByKey: [String: Int] = [:]
     /// Each item's slot: its top and the room it takes, by index, and the items in view (RowSlots).
-    private var slots = RowSlots(start: Double(SessionInfoMetrics.padding))
+    var slots = RowSlots(start: Double(SessionInfoMetrics.padding))
     /// View heights measured at `measuredWidth`, by key; an item without one has its estimate.
     private var measured: [String: CGFloat] = [:]
     private var measuredWidth: CGFloat = -1
@@ -301,7 +301,7 @@ final class SessionInfoListView: NSView {
     private var fit: (width: CGFloat, height: CGFloat)?
     private var placing = false
     private var scrolledWhilePlacing = false
-    private var ink = SessionInfoInk(colors: AgentPaneSessionInfoColors(), act: { _, _ in }, rect: { _ in nil }, move: { _, _, _ in }, flush: {})
+    var ink = SessionInfoInk(colors: AgentPaneSessionInfoColors(), act: { _, _ in }, rect: { _ in nil }, move: { _, _, _ in }, flush: {})
     private var pendingItems: [SessionInfoItem]?
     private var pendingInk: SessionInfoInk?
     /// Clears a revealed row's highlight; a new reveal replaces the pending one.
@@ -368,20 +368,6 @@ final class SessionInfoListView: NSView {
     func scrolled() {
         if placing { scrolledWhilePlacing = true; return }
         place()
-    }
-
-    func move(from id: String, view: NSView, point: NSPoint) {
-        let drop = convert(point, from: view)
-        var before: String?
-        if !items.isEmpty {
-            for index in slots.index(at: Double(drop.y))..<items.count {
-                guard case .line(let line) = items[index], line.kind == .header || line.reorderable, let candidate = line.id else { continue }
-                if Double(drop.y) < slots.tops[index] + slots.extents[index] / 2 { before = candidate; break }
-            }
-        }
-        guard before != id else { return }
-        ink.act("move:\(id):\(before ?? "end")", ink.rect(view))
-        flushPending()
     }
 
     func reveal(section: String) {
@@ -1197,7 +1183,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         isDragging = false
     }
     override func mouseDragged(with event: NSEvent) {
-        guard let start = dragStart, line.reorderable, line.id != nil else { return }
+        guard let start = dragStart, line.reorderable, let id = line.id else { return }
         let point = convert(event.locationInWindow, from: nil)
         if !isDragging, hypot(point.x - start.x, point.y - start.y) >= 4 {
             isDragging = true
