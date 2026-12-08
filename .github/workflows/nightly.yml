@@ -798,7 +798,7 @@ jobs:
       - &x1
         name: Find an earlier helper with the same inputs
         id: reuse
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         continue-on-error: true
         timeout-minutes: 5
         env:
@@ -6613,8 +6613,13 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x1
       - *x2
+      - name: Reuse the validated on-host Ghostty CLI helper
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
+      - *x1
       # Why: docs/ci/nightly-workflow-notes.md#note-15
       - &one-zig-kept
         name: Read whether the kept Zig package cache is complete
@@ -6630,18 +6635,18 @@ jobs:
       - &one-helper-key
         name: Key the Ghostty CLI helper cache
         id: helper-cache-key
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         run: bash scripts/ci/nightly-steps/helper-cache-key.sh
       - name: Cache the Ghostty CLI helper
         id: helper-cache
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/Library/Caches/cmux/ghostty-cli-helper
           key: ${{ steps.helper-cache-key.outputs.key }}
       - &one-helper-build
         name: Build Ghostty CLI helper
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         env:
           HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
