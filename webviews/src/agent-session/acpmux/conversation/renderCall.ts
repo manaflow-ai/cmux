@@ -65,20 +65,60 @@ function readCall(tool: Tool): RenderCall | undefined {
     if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
     return buildRenderCall(parseInput(tool.inputSummary));
   }
-  if (EXEC_NAME.test(title)) return readExecRender(tool.output);
+  if (EXEC_NAME.test(title) || isWrappedCmuxExec(tool)) return readExecRender(tool.output);
   return undefined;
+}
+
+/// A harness wrapper (such as OpenCode's code-mode `execute` tool) that runs `cmux_exec` without
+/// naming `cmux_exec` in `tool.title`. Never matches shell commands or file/search/fetch tools.
+function isWrappedCmuxExec(tool: Tool): boolean {
+  if (tool.command) return false;
+  if (tool.kind && tool.kind !== "other") return false;
+  return Boolean(tool.inputSummary?.includes("cmux_exec"));
 }
 
 function readExecRender(output: string | undefined): RenderCall | undefined {
   if (!output) return undefined;
-  const log = readAnswer(output)?.callLog;
+  const fromAnswer = pickShownRender(readAnswer(output)?.callLog);
+  if (fromAnswer) return fromAnswer;
+  if (!output.includes('"call_log"')) return undefined;
+  return findNestedRender(parseInput(output), 0);
+}
+
+function pickShownRender(
+  log: readonly { name?: unknown; ok?: unknown; shown?: unknown }[] | undefined,
+): RenderCall | undefined {
   if (!log) return undefined;
   for (let i = log.length - 1; i >= 0; i -= 1) {
     const entry = log[i];
-    if (entry?.name === "render" && entry.ok && entry.shown) {
+    if (entry?.name === "render" && entry.ok === true && isRecord(entry.shown)) {
       const call = buildRenderCall(entry.shown);
       if (call) return call;
     }
+  }
+  return undefined;
+}
+
+function findNestedRender(value: unknown, depth: number): RenderCall | undefined {
+  if (depth > 4 || value == null) return undefined;
+  if (typeof value === "string") {
+    return value.includes('"call_log"') ? findNestedRender(parseInput(value), depth + 1) : undefined;
+  }
+  if (Array.isArray(value)) {
+    for (let i = value.length - 1; i >= 0; i -= 1) {
+      const call = findNestedRender(value[i], depth + 1);
+      if (call) return call;
+    }
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  if (Array.isArray(value.call_log)) {
+    const call = pickShownRender(value.call_log);
+    if (call) return call;
+  }
+  for (const child of Object.values(value)) {
+    const call = findNestedRender(child, depth + 1);
+    if (call) return call;
   }
   return undefined;
 }

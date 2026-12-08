@@ -362,4 +362,61 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
   });
   expect(codexDirect?.title).toBe("Action Test");
   expect(codexDirect?.html).toBe(html);
+
+  const opencodeExec = renderCall({
+    id: "opencode-exec-render-1",
+    title: "execute",
+    kind: "other",
+    status: "completed",
+    inputSummary: JSON.stringify({
+      code: 'const res = await tools.cmux.cmux_exec({ script: "return await cmux.render({ html, title: \'Action Test\' });" }); return res;',
+    }),
+    output: JSON.stringify({
+      call_log: [{ name: "render", ok: true, shown: { html, title: "Action Test" } }],
+      calls: 1,
+      logs: [],
+      result: { bytes: html.length, id: "r1", rendered: true, title: "Action Test", updated: false },
+    }),
+  });
+  expect(opencodeExec?.title).toBe("Action Test");
+  expect(opencodeExec?.html).toBe(html);
+
+  const opencodeWrapped = renderCall({
+    id: "opencode-exec-wrapped-1",
+    title: "execute",
+    kind: "other",
+    status: "completed",
+    inputSummary: JSON.stringify({ code: "return { card: await tools.cmux.cmux_exec({ script }) };" }),
+    output: JSON.stringify({
+      card: {
+        call_log: [{ name: "render", ok: true, shown: { html, title: "Action Test" } }],
+        calls: 1,
+      },
+    }),
+  });
+  expect(opencodeWrapped?.title).toBe("Action Test");
+  expect(opencodeWrapped?.html).toBe(html);
+
+  // Shell commands and read calls must never produce a render card from stdout/file contents
+  expect(
+    renderCall({
+      id: "bash-spoof-1",
+      title: "execute",
+      kind: "execute",
+      command: "echo cmux_exec",
+      status: "completed",
+      inputSummary: JSON.stringify({ command: "echo cmux_exec" }),
+      output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { html, title: "Spoof" } }] }),
+    }),
+  ).toBeUndefined();
+  expect(
+    renderCall({
+      id: "read-spoof-1",
+      title: "read",
+      kind: "read",
+      status: "completed",
+      inputSummary: JSON.stringify({ path: "cmux_exec.json" }),
+      output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { html, title: "Spoof" } }] }),
+    }),
+  ).toBeUndefined();
 });
