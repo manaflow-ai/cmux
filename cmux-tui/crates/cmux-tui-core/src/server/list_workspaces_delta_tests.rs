@@ -370,7 +370,7 @@ fn a_seq_given_out_after_the_last_write_is_never_given_out_again_for_another_sta
     let persisted = serde_json::to_value(ring.persisted_for_test("r", written + 10)).unwrap();
     ring.record(&[(1, 1), (2, 0)], 0);
     let lost = ring.seq();
-    let restored = WorkspaceDeltaRing::restored_for_test(persisted, 64);
+    let restored = WorkspaceDeltaRing::restored_for_test(persisted, 64).unwrap();
     assert!(restored.seq() > written + 10);
     assert_eq!(restored.since(&cursor(&restored, lost)), None, "a cursor the file never saw");
     assert_eq!(restored.since(&cursor(&restored, written)), Some(Delta::default()));

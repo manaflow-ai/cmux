@@ -167,8 +167,8 @@ impl WorkspaceDeltaRing {
     }
 
     #[cfg(test)]
-    pub(crate) fn restored_for_test(persisted: serde_json::Value, capacity: usize) -> Self {
-        Self::restored(serde_json::from_value(persisted).unwrap(), capacity)
+    pub(crate) fn restored_for_test(persisted: serde_json::Value, capacity: usize) -> Option<Self> {
+        serde_json::from_value(persisted).ok().map(|persisted| Self::restored(persisted, capacity))
     }
 
     /// The ring a stopped run wrote: its epoch, ids and digests, with `seq` past every seq that
