@@ -178,9 +178,10 @@ every resource operation, on any of the person's machines and sessions.
   roots is refused with `remote.cwd_outside_roots` (the phone says a chat
   can't start in that folder). A change
   of how the record serves the link (the switch, a removal, the phone's first
-  record) ends the link and refuses requests read before it ended; a new
-  credential alone (the Mac app issues one at each launch and reconnect, with
-  the same setting) leaves it open. A phone with no record
+  record) ends the link and refuses requests and Stops read before it ended;
+  a new credential alone (the Mac app issues one at each launch and
+  reconnect, with the same setting) leaves it open, and its prompts and Stop
+  run as before. A phone with no record
   yet gets the dashboard token's rules, as the `acpmux` service gives it
   before its credential comes. The Cloud mobile marker (`via: cloud-mobile`)
   gives such a link nothing. An agent message (`agent.message.send`) or a
