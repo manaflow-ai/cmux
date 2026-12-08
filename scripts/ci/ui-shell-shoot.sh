@@ -126,7 +126,16 @@ if [ "$gallery" = 1 ]; then
   "$bin_dir/cmux-ui-gallery" "${gallery_args[@]}" || status=$?
   shoot_s=$(since "$t")
   count="$(find "$out" -name '*.png' | wc -l | tr -d ' ')"
-  echo "ui-shell-shoot: {\"mode\": \"gallery\", \"build_s\": $build_s, \"shoot_s\": $shoot_s, \"pngs\": $count, \"status\": $status}"
+  # The gallery cycling through every state, as a video (tour.mp4 beside the shots; its frames stay out of the diff).
+  tour_status=skipped
+  if [ -z "$scenes" ] && [ "$status" -ne 2 ]; then
+    tour="$(dirname "$out")/ui-gallery-tour"
+    rm -rf "$tour"
+    tour_status=0
+    "$bin_dir/cmux-ui-gallery" --tour "$tour" --appearance dark --seconds 1.5 || tour_status=$?
+    [ ! -f "$tour/tour.mp4" ] || cp "$tour/tour.mp4" "$out/tour.mp4"
+  fi
+  echo "ui-shell-shoot: {\"mode\": \"gallery\", \"build_s\": $build_s, \"shoot_s\": $shoot_s, \"pngs\": $count, \"status\": $status, \"tour\": \"$tour_status\"}"
   tar -cf "$(dirname "$out")/ui-shell-shoot.tar" -C "$out" .
   echo "ui-shell-shoot: $(dirname "$out")/ui-shell-shoot.tar" >&2
   # A state that failed to draw is reported, not a red: the diff job shows it; a gallery that drew nothing is.

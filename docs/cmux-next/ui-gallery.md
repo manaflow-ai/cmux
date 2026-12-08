@@ -15,6 +15,7 @@ Prototypes/UiLayerHost/gallery.sh                          # build and open; com
 Prototypes/UiLayerHost/gallery.sh --select sidebar/expanded --size 1512x982 --appearance dark
 Prototypes/UiLayerHost/gallery.sh --list                   # every scene and its variants: [{id, variants, ...}]
 Prototypes/UiLayerHost/gallery.sh --shoot /tmp/shots       # every state, light and dark, PNGs + gallery.json
+Prototypes/UiLayerHost/gallery.sh --tour /tmp/tour         # the gallery clicking through every state: tour.mp4
 ```
 
 ## Why this shape (the seams)
@@ -44,7 +45,7 @@ piece in its `gallery` field, and ui-goto's test reads `cmux-ui-gallery --list`.
 `gallery-shots` shoots every state in light and dark on a display Mac (`scripts/ci/ui-shell-shoot.sh --gallery`). A
 push to feat-cmux-next keeps its shots as the `ui-gallery-shots` artifact; a pull request diffs its shots against the
 newest base shots (`scripts/ci/ui-gallery-diff.py`) and lists each changed state in the job summary, with head, base
-and diff PNGs in the `ui-gallery-diff` artifact. A visual change is not a red; a gallery that draws nothing is. One
+and diff PNGs in the `ui-gallery-diff` artifact. The same job records the gallery cycling through every state (`tour.mp4` in `ui-gallery-shots`). A visual change is not a red; a gallery that draws nothing is. One
 state from a fleet Mac:
 
 ```sh
