@@ -1173,7 +1173,10 @@ public final class WorkspaceSync {
             return try await client.requestReceiving("list-workspaces").data
         }
         let takesKnown = daemonCapabilities?.contains(Self.knownCapability) == true
-        let params = try JSONSerialization.data(withJSONObject: takesKnown ? ["known": [String: Any]()] : [String: Any]())
+        // Typed first: the ternary of an untyped literal crashed the type checker (Xcode 27.2, "failed to produce
+        // diagnostic for expression").
+        let fields: [String: Any] = takesKnown ? ["known": [String: Any]()] : [:]
+        let params = try JSONSerialization.data(withJSONObject: fields)
         return try await Self.wholeList(params: params, pages: true, first: first, resume: freshResume, macID: macID,
                                         saved: resumeSaver(for: client), firstRows: firstRowsHandler(for: client)) { json in
             let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
