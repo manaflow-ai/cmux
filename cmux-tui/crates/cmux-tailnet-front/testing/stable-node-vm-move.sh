@@ -406,12 +406,22 @@ place() { # place JSON -> {"ok":true,"t":...}
 }
 (umask 077; mkdir -p "$WORK/front/home/tailnet" "$WORK/front/user" && echo 1 >"$WORK/front/home/tailnet/enabled")
 printf '{"tailnet.stableNode.enabled": true}\n' >"$WORK/front/cmux-next.json"
+# The embedded node names itself after the host (gethostname, no override). Docker gave the front the
+# host name `cmux`; a plain process gets the runner's (run 48037557020). An unprivileged UTS namespace
+# gives it `cmux` again: an outer user namespace may set the name, an inner one maps back to this
+# runner's uid and gid, so acpmux runs as the runner user with no added privilege. Where user
+# namespaces are off, the front keeps the host name and name_front renames it in headscale.
+AS_CMUX=()
+if unshare --user --map-root-user --uts sh -c 'hostname cmux && exec unshare --user --map-user="$1" --map-group="$2" hostname' _ "$(id -u)" "$(id -g)" 2>/dev/null | grep -qx cmux; then
+  AS_CMUX=(unshare --user --map-root-user --uts sh -c 'hostname cmux && u=$1 g=$2 && shift 2 && exec unshare --user --map-user="$u" --map-group="$g" "$@"' _ "$(id -u)" "$(id -g)")
+  log "front runs with host name cmux (user + UTS namespace)"
+fi
 start_front() {
   ACPMUX_HOME="$WORK/front/home" HOME="$WORK/front/user" \
     CMUX_NEXT_CONFIG_FILE="$WORK/front/cmux-next.json" \
     CMUX_TAILNET_CONTROL_URL="$CONTROL" \
     CMUX_TAILNET_AUTHKEY_FILE="$WORK/keys/front" \
-    "$ACPMUX" daemon run --log info >>"$WORK/front/out.log" 2>&1 &
+    "${AS_CMUX[@]}" "$ACPMUX" daemon run --log info >>"$WORK/front/out.log" 2>&1 &
   FRONT_PID=$!
 }
 T0=$(date +%s.%N)
@@ -432,7 +442,7 @@ name_front() {
   local id
   id=$(hs nodes list -o json 2>/dev/null | jq -r --arg h "$(hostname)" \
     '[.[]? | select(.name == $h and .given_name != "cmux")][0].id // empty' || true)
-  [[ -n $id ]] && hs nodes rename -i "$id" cmux >/dev/null 2>&1 && log "front node $id renamed to cmux"
+  [[ -n $id ]] && hs nodes rename -i "$id" cmux >/dev/null 2>&1 && log "front node $id renamed to cmux" >&2
   return 0
 }
 identity() {
