@@ -147,6 +147,7 @@ jobs:
             const pool = process.env.POOL_READ_TOKEN ? getOctokit(process.env.POOL_READ_TOKEN) : null;
             const retryTransient = async (request, label) => {
               let delay = 10;
+              const jobEndEpoch = Number(process.env.JOB_END_EPOCH || 0);
               for (let attempt = 1; ; attempt += 1) {
                 try {
                   return await request();
@@ -156,6 +157,9 @@ jobs:
                   const transient = status >= 500 || /timeout|timed out|socket hang up|ECONNRESET|server error/i.test(message);
                   if (!transient || attempt >= 4) throw error;
                   core.warning(`${label} got a transient GitHub error (${status || message}); retrying in ${delay}s (attempt ${attempt + 1} of 4)`);
+                  if (jobEndEpoch && Date.now() + delay * 1000 >= jobEndEpoch * 1000) {
+                    throw new Error(`${label} retry would pass JOB_END_EPOCH`);
+                  }
                   await new Promise((resolve) => setTimeout(resolve, delay * 1000));
                   delay *= 2;
                 }
