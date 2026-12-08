@@ -46,6 +46,11 @@ enum BrowserHitStrings {
     static var downloadFailedShort: String { t("browserHits.downloads.failed", "Failed") }
     static var downloadCancelled: String { t("browserHits.downloads.cancelled", "Cancelled") }
     static var downloadBlockedShort: String { t("browserHits.downloads.blocked", "Blocked") }
+    static var downloadDangerousShort: String { t("browserHits.downloads.dangerous", "Dangerous download blocked") }
+    static var downloadUnwantedShort: String { t("browserHits.downloads.unwanted", "Suspicious download blocked") }
+    static var downloadInsecureShort: String { t("browserHits.downloads.insecure", "Insecure download blocked") }
+    static var downloadDiscard: String { t("browserHits.downloads.discard", "Discard") }
+    static var downloadKeepAnyway: String { t("browserHits.downloads.keepAnyway", "Keep") }
     /// A `browser.download.*` row run on a download that offers no such row now (a running file has nothing to open).
     static var downloadUnavailable: String { t("browserHits.downloads.unavailable", "This download can't do that now.") }
     /// `browser.goToHistoryEntry` with an offset the tab's back/forward list does not have.

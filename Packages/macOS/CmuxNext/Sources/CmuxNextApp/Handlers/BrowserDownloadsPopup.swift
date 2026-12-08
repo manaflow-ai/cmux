@@ -266,6 +266,7 @@ private struct BrowserDownloadPopupRow: View {
     private var hovered: Bool { overContent || overRow }
 
     private var failed: Bool {
+        if download.securityWarning != nil { return true }
         if case .failed = download.status { return true }
         return false
     }
@@ -300,23 +301,20 @@ private struct BrowserDownloadPopupRow: View {
                     if inside { model.pointerEntered() }
                 }
             ))
-            // Show in Finder on the hovered row (Chrome's folder button). Its
-            // slot is always there, so the name does not shift on hover.
-            ZStack {
-                if hovered, let file = BrowserDownloadsMenu.draggableFile(download) {
-                    Button { model.onReveal(file) } label: {
-                        Image(systemName: "folder")
-                            .font(Font(Typography.body))
-                            .foregroundStyle(model.colors.secondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.cmuxPressFill)
-                    .themedHelp(BrowserHitStrings.downloadShowInFinder)
-                    .accessibilityLabel(BrowserHitStrings.downloadShowInFinder)
+            if download.canKeepOrDiscardWarning {
+                HStack(spacing: 4) {
+                    Button(BrowserHitStrings.downloadDiscard) { download.discardWarning() }.buttonStyle(.cmuxPressFill).font(Font(Typography.caption)).foregroundStyle(model.colors.danger)
+                    Button(BrowserHitStrings.downloadKeepAnyway) { download.keepAnyway() }.buttonStyle(.cmuxPressFill).font(Font(Typography.caption)).foregroundStyle(model.colors.secondary)
                 }
+            } else {
+                ZStack {
+                    if hovered, let file = BrowserDownloadsMenu.draggableFile(download) {
+                        Button { model.onReveal(file) } label: {
+                            Image(systemName: "folder").font(Font(Typography.body)).foregroundStyle(model.colors.secondary).frame(width: 24, height: 24).contentShape(Rectangle())
+                        }.buttonStyle(.cmuxPressFill).themedHelp(BrowserHitStrings.downloadShowInFinder).accessibilityLabel(BrowserHitStrings.downloadShowInFinder)
+                    }
+                }.frame(width: 24, height: 24)
             }
-            .frame(width: 24, height: 24)
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
@@ -380,64 +378,5 @@ private struct BrowserDownloadRowEvents: NSViewRepresentable {
         view.menuProvider = menu
         view.onOpen = open
         view.onHover = hover
-    }
-}
-
-final class BrowserDownloadRowEventView: NSView, NSDraggingSource {
-    var fileProvider: () -> URL? = { nil }
-    var menuProvider: () -> NSMenu? = { nil }
-    var onOpen: (URL) -> Void = { _ in }
-    var onHover: (Bool) -> Void = { _ in }
-    private var downEvent: NSEvent?
-    private var dragged = false
-    private var tracking: NSTrackingArea?
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .assumeInside], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { onHover(true) }
-    override func mouseExited(with event: NSEvent) { onHover(false) }
-
-    override func mouseDown(with event: NSEvent) {
-        downEvent = event
-        dragged = false
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard !dragged, let down = downEvent else { return }
-        let start = down.locationInWindow, now = event.locationInWindow
-        guard hypot(now.x - start.x, now.y - start.y) >= 3, let file = fileProvider() else { return }
-        dragged = true
-        let item = NSDraggingItem(pasteboardWriter: file as NSURL)
-        let icon = NSWorkspace.shared.icon(forFile: file.path(percentEncoded: false))
-        icon.size = NSSize(width: 32, height: 32)
-        let point = convert(down.locationInWindow, from: nil)
-        item.setDraggingFrame(NSRect(x: point.x - 16, y: point.y - 16, width: 32, height: 32), contents: icon)
-        beginDraggingSession(with: [item], event: down, source: self)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        defer { downEvent = nil }
-        guard !dragged, bounds.contains(convert(event.locationInWindow, from: nil)), let file = fileProvider() else { return }
-        onOpen(file)
-    }
-
-    /// The row's right-click menu: a standard macOS menu in this row's light or dark look.
-    func themedMenu() -> NSMenu? { menuProvider()?.themeRows(in: themeScope.fullStrength) }
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let menu = themedMenu() else { return super.rightMouseDown(with: event) }
-        NSMenu.popUpContextMenu(menu.withoutSystemItems(), with: event, for: self)
-    }
-
-    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .generic] : [.copy, .generic, .link]
     }
 }

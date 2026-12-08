@@ -1,0 +1,4 @@
+{
+  "agent": "privacy",
+  "why": "Off, cmux stops checking sites and downloads against Safe Browsing and ClickFix warnings."
+}

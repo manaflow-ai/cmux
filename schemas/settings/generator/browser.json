@@ -17,6 +17,7 @@
     "openingLinks": ["openingLinks", "LinkRouting"],
     "files": ["files", "TextEditorSetting"],
     "passwords": ["passwords", "BrowserPasswordsSetting"],
-    "verificationAutofill": ["verificationAutofill", "BrowserVerificationAutofillSetting"]
+    "verificationAutofill": ["verificationAutofill", "BrowserVerificationAutofillSetting"],
+    "security": ["security", "BrowserSecuritySetting"]
   }
 }
