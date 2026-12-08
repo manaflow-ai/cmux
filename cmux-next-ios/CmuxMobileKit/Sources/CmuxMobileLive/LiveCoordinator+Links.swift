@@ -126,6 +126,14 @@ extension LiveCoordinator {
             session.daemonError = nil
             self.store.replaceWorkspaces(macID: macID, with: part.workspaces)
             self.store.handleMacData(.received(count: part.workspaces.count), macID: macID)
+            // Part of the list: it says "Updating…" until whole, and a read that stops here is
+            // watched by the list's bound (whichever path read it: a bind, a try, a refresh), never
+            // left as if it were the list.
+            self.noteListReading(session, true)
+            // (Re-armed: a part is progress, so the silence window starts again here.)
+            if let link = session.currentLink, session.servedLink === link {
+                self.armWorkspacesDeadline(session, link)
+            }
             ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
         }
         session.workspaces.movesFast = { [weak self] in
@@ -861,11 +869,17 @@ extension LiveCoordinator {
     /// first. Before, the read was failed for good at that point ("Updating…" for about two minutes
     /// over TURN, then dimmed rows that never came back; the real-link rig, 2026-12-08). False when
     /// nothing was read yet (a Mac that answers nothing still fails as before).
+    ///
+    /// A list showing its first rows (`showsFirstRows`, a cold load) that stopped goes the same way
+    /// even with no page kept to go on from: failing it left its channel open and nothing to read the
+    /// rest, and a later read on that channel showed its part as the live list (the rig, 2026-12-08:
+    /// a 15 s drop the link never reported, then partial rows, undimmed, with no Retry, for good).
     func resumeWorkspaces(_ session: MacSession, _ link: any MacLink) async -> Bool {
         guard session.currentLink === link, session.link.phase.isConnected,
-              let resume = session.workspaces.freshResume, resume.macID == session.macID,
               let client = session.workspaces.daemon else { return false }
-        log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on from there on a new channel")
+        let resume = session.workspaces.freshResume.flatMap { $0.macID == session.macID ? $0 : nil }
+        guard resume != nil || session.showsFirstRows else { return false }
+        log.info("workspaces: the list stopped after \(resume?.count ?? 1, privacy: .public) pages: going on on a new channel")
         noteListReading(session, true)
         await client.close()
         return true

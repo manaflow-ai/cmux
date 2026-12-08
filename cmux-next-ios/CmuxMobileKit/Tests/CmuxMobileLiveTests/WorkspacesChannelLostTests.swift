@@ -1448,6 +1448,67 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.saidNotAnswering)
     }
 
+    /// The rig on 3ba77076 (cellular, 1,488 workspaces): a cold load showed its first rows, then the
+    /// link dropped every packet for 15 s with its phase still connected. The list's bound said it did
+    /// not arrive, the read's channel stayed open, and once packets flowed again nothing read the rest:
+    /// for two minutes the partial rows showed undimmed, with no Retry and no "Updating…". Now a partial
+    /// list that stops goes on on a new channel through the rebind, and at no step is a part shown as
+    /// the whole list (live with nothing saying it is still coming).
+    @Test(.timeLimit(.minutes(3))) func aColdLoadCutBySilentDropGoesWholeAndNeverShowsAPartAsTheList() async throws {
+        WorkspaceSync.notePages(true, macID: "m1")
+        defer { WorkspaceSync.forgetPages(macID: "m1") }
+        let pages = 60
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.pagedWorkspaces = pages
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        let first = try #require(rig.dialer.channels(on: link).last)
+        func rows() -> Int { rig.store.workspaces.filter { $0.macID == "m1" }.count }
+        /// Never a part shown as the list: live with fewer rows than the Mac has, and nothing saying
+        /// it is still coming.
+        func checkHonest(_ when: String) {
+            if rig.phase == .live, rows() < pages {
+                #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows shown as the list \(when)")
+            }
+        }
+        // The setup's answers and a few pages: the first rows show.
+        var lines = 0
+        while !(rig.phase == .live && rig.session.showsFirstRows) {
+            try await eventually("answer \(lines) on the slow path", within: .seconds(30)) { first.heldBytes > 0 }
+            first.deliverLine()
+            try await letWokenTasksRun()
+            lines += 1
+            try #require(lines < 30, "the first rows never showed")
+        }
+        checkHonest("once the first rows show")
+        // The drop: nothing goes through for 15 s, and the link's phase never says so. New channels
+        // open into nothing.
+        rig.dialer.holdsDaemon = true
+        for second in 1...15 {
+            rig.clock.advance(by: .seconds(1))
+            try await letWokenTasksRun()
+            checkHonest("\(second) s into the drop")
+        }
+        #expect(rig.session.link.phase.isConnected, "the drop must be one the link never reports")
+        // Packets flow again: held opens go on, and the Mac answers at once.
+        rig.dialer.dripsDaemon = false
+        rig.dialer.holdsDaemon = false
+        rig.dialer.releaseHeld()
+        first.deliverAll()
+        var steps = 0
+        while !(rig.phase == .live && rows() == pages && !rig.session.showsFirstRows) {
+            rig.clock.advance(by: .seconds(1))
+            try await letWokenTasksRun()
+            checkHonest("\(steps) s after the drop")
+            steps += 1
+            try #require(steps < 120, "the list never went whole after the drop (phase \(rig.phase), \(rows()) rows)")
+        }
+        try await eventually("the list's updating to end once whole") { !rig.store.macListReading.contains("m1") }
+        #expect(!rig.offersRetry)
+    }
+
     /// The list's channel is lost while the link says no route and nothing reaches the Mac (opens
     /// time out: a network switch that takes minutes). Those tries are not counted, so nothing says
     /// Offline, and they back off to every 30 s instead of spinning; once the route is back the list
