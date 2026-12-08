@@ -11,9 +11,9 @@ private let theme = CmuxMobileTheme.standard
 /// Transition choreography after tapping "Rate cmux":
 /// 1. Light haptic fires on frame 0 and `AppStoreReviewBridge.request(using:)` invokes StoreKit's
 ///    native 5-star review dialog immediately.
-/// 2. The leading 28×28 star emblem smoothly morphs in place (`symbolEffect(.replace)`) into a
-///    soft green checkmark badge while the headline crossfades from "Enjoying cmux?" to
-///    "Thanks for rating cmux" at the exact same anchor.
+/// 2. The leading star glyph smoothly morphs in place (`symbolEffect(.replace)`) into a green
+///    checkmark while the headline transitions from "Enjoying cmux?" to "Thanks for rating cmux"
+///    at the exact same anchor.
 /// 3. The subtitle and action row fade/scale out smoothly while the transcript list springs the
 ///    card height from asking (~124 pt) down to the compact confirmation (~56 pt) with
 ///    `.cmuxMobileSmooth` (0.35 s critically damped; crossfade under Reduce Motion).
@@ -50,23 +50,11 @@ struct AppRatingPromptCard: View {
 
     private var isThanked: Bool { prompt.phase == .thanked }
 
-    /// High-contrast warm gold for the star emblem: ≥3.9:1 on `#F2F2F7` light, ≥12.6:1 on `#1C1C1E` dark.
+    /// High-contrast warm gold for the star icon: ≥3.9:1 on `#F2F2F7` light, ≥12.6:1 on `#1C1C1E` dark.
     private static let starTint = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 1)     // #FFD60A
             : UIColor(red: 0.706, green: 0.412, blue: 0.055, alpha: 1) // #B4690E
-    })
-
-    private static let starBadgeFill = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 1.0, green: 0.84, blue: 0.04, alpha: 0.14)
-            : UIColor(red: 0.706, green: 0.412, blue: 0.055, alpha: 0.11)
-    })
-
-    private static let thankedBadgeFill = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.188, green: 0.820, blue: 0.345, alpha: 0.16)
-            : UIColor(red: 0.204, green: 0.780, blue: 0.349, alpha: 0.12)
     })
 
     /// Hold duration after returning from Apple's 5-star review sheet before gently collapsing away.
@@ -90,20 +78,14 @@ struct AppRatingPromptCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: isThanked ? 0 : 11) {
-            HStack(alignment: isThanked ? .center : .top, spacing: 10) {
-                // Persistent emblem container: star morphs smoothly in place to a green checkmark.
-                ZStack {
-                    Image(systemName: isThanked ? "checkmark.circle.fill" : "star.fill")
-                        .font(.system(size: isThanked ? 15 : 13, weight: .semibold))
-                        .foregroundStyle(isThanked ? Color.cmuxMobileSuccess : Self.starTint)
-                        .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace.offUp.byLayer))
-                }
-                .frame(width: 28, height: 28)
-                .background(
-                    isThanked ? Self.thankedBadgeFill : Self.starBadgeFill,
-                    in: .rect(cornerRadius: 8, style: .continuous)
-                )
-                .accessibilityHidden(true)
+            HStack(alignment: isThanked ? .center : .top, spacing: 9) {
+                Image(systemName: isThanked ? "checkmark.circle.fill" : "star.fill")
+                    .font(.system(size: isThanked ? 16 : 15, weight: .semibold))
+                    .foregroundStyle(isThanked ? Color.cmuxMobileSuccess : Self.starTint)
+                    .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace.offUp.byLayer))
+                    .frame(width: 20, height: 20)
+                    .padding(.top, isThanked ? 0 : 1)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     if isThanked {
