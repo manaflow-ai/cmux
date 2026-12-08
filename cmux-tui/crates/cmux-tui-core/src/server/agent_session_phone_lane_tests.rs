@@ -1083,7 +1083,7 @@ fn a_bound_guest_keeps_its_role_until_acpmux_refuses_the_granting_phone() {
         ("closed", Served::On, Served::Closed, Some("drive")),
         ("talk, silent", off.clone(), Served::Silent, Some("talk")),
         ("removed", Served::On, Served::Removed, None),
-        ("off", Served::On, off.clone(), None),
+        ("off", Served::On, off, None),
     ] {
         let mut mac = mac("lane-drive-kept", Served::On);
         mac.mark_phone(PHONE);
