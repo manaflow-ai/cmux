@@ -4,7 +4,8 @@ import CoreGraphics
 import Testing
 
 /// A view above the row being read that changes height while the person pulls the list past its top
-/// edge is taken up by the offset (stress runs 47393789191 and 47393777151 at e059088b).
+/// edge is taken up by the offset (stress runs 47393789191 and 47393777151 at e059088b; the full set
+/// passed with it in stress run 47671220495 at 909b340).
 @Suite struct PagedListPastTopTests {
     /// up-fast-edits: trail `d-22.7,@a37+0.0,m-22.0,m_+22.0,m_+22.0,m_+22.0,r-22.0,c-22.0` at offset
     /// -44.7 with no top inset; the three rows above the row read grew 22 pt each and moved it 66 pt.
