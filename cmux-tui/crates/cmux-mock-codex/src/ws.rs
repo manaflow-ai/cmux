@@ -33,8 +33,16 @@ pub fn sha1(data: &[u8]) -> [u8; 20] {
         for (word, bytes) in w.iter_mut().zip(block.chunks_exact(4)) {
             *word = bytes.iter().fold(0u32, |acc, b| (acc << 8) | u32::from(*b));
         }
+        // The message schedule without indexing (the panic ratchet denies it in production code):
+        // word i is built from words i-3, i-8, i-14 and i-16, all already set.
         for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+            let word = match (w.get(i - 3), w.get(i - 8), w.get(i - 14), w.get(i - 16)) {
+                (Some(a), Some(b), Some(c), Some(d)) => (a ^ b ^ c ^ d).rotate_left(1),
+                _ => 0,
+            };
+            if let Some(slot) = w.get_mut(i) {
+                *slot = word;
+            }
         }
         let [mut a, mut b, mut c, mut d, mut e] = h;
         for (i, word) in w.iter().enumerate() {
