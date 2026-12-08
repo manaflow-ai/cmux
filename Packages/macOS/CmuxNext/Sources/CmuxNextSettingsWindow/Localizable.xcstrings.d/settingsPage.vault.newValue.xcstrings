@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.grantsHelp" : {
+    "settingsPage.vault.newValue" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "العناصر التي يمكن لكل جهاز استخدامها، وحتى متى."
+            "value" : "قيمة جديدة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Koje stavke svaka mašina smije koristiti i do kada."
+            "value" : "Nova vrijednost"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hvilke poster hver maskine må bruge, og indtil hvornår."
+            "value" : "Ny værdi"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Welche Einträge jeder Rechner nutzen darf und bis wann."
+            "value" : "Neuer Wert"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Which entries each machine may use, and until when."
+            "value" : "New value"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Qué entradas puede usar cada máquina y hasta cuándo."
+            "value" : "Valor nuevo"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les entrées que chaque machine peut utiliser, et jusqu'à quand."
+            "value" : "Nouvelle valeur"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quali voci può usare ogni macchina e fino a quando."
+            "value" : "Nuovo valore"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "各マシンが使える項目と期限。"
+            "value" : "新しい値"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ធាតុដែលម៉ាស៊ីននីមួយៗអាចប្រើ និងរហូតដល់ពេលណា។"
+            "value" : "តម្លៃថ្មី"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "머신별로 쓸 수 있는 항목과 기한입니다."
+            "value" : "새 값"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hvilke oppføringer hver maskin kan bruke, og til når."
+            "value" : "Ny verdi"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Które wpisy może używać każda maszyna i do kiedy."
+            "value" : "Nowa wartość"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quais itens cada máquina pode usar e até quando."
+            "value" : "Novo valor"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Какие записи может использовать каждая машина и до какого срока."
+            "value" : "Новое значение"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "รายการที่แต่ละเครื่องใช้ได้ และใช้ได้ถึงเมื่อใด"
+            "value" : "ค่าใหม่"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Her makinenin hangi girdileri ne zamana kadar kullanabileceği."
+            "value" : "Yeni değer"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Які записи може використовувати кожна машина і до коли."
+            "value" : "Нове значення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mỗi máy được dùng mục nào và đến khi nào."
+            "value" : "Giá trị mới"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每台机器可以使用哪些条目，以及截止时间。"
+            "value" : "新值"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "每台機器可以使用哪些項目，以及截止時間。"
+            "value" : "新值"
           }
         }
       }
