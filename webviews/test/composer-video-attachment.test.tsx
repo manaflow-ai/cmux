@@ -208,7 +208,7 @@ try {
   });
 
   // Leo, 2026-10-26: "not for screen recordings. Don't do it for screen recordings. We know it's a
-  // video. ... Just do the square. Why do we have these long-ass rectangles anyway?"
+  // video. ... Just do the square. Why do we have these long rectangles anyway?"
   test("a video the host cannot read keeps its square tile with the play glyph and holds nothing", async () => {
     await render([video()]);
     await act(async () => calls[0]!.answer(undefined));

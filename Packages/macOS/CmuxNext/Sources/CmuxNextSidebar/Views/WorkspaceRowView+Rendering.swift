@@ -119,7 +119,7 @@ extension WorkspaceRowView {
             // The one border: the focus ring of the group this row stands for, as its header draws it.
             layer?.borderColor = Palette.focusRing.cgColor
             layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
-            (rowBadge.ringColor, rowBadge.chipColor) = (Self.badgeBackdrop(painted), Palette.sidebarStep.cgColor)
+            (rowBadge.ringColor, rowBadge.chipColor) = (badgeBackdropColor(painted), Palette.sidebarStep.cgColor)
             updateNeedsYouGlow()
             // The sidebar's own tonal step, once more: a bar a step apart.
             placeholderBar.layer?.backgroundColor = Palette.sidebarStep.cgColor
@@ -366,7 +366,7 @@ extension WorkspaceRowView {
         giveWayToControls(shownControls, fades: fades)
         // Whatever the rules above left drawn, no two icons share a box: the ✕, the ⋮, the pin, the tree chevron, the
         // speaker and the drive button keep theirs; a dot, spinner, chip or count meeting one of them, or an icon kept
-        // before it, clears (Leo 2026-11-22: "this too. fucking overlapping icons. over 24 hours ago.": the blue dot
+        // before it, clears (Leo 2026-11-22: "this too. overlapping icons. over 24 hours ago.": the blue dot
         // drew on a tree parent's ⋮ beside its chevron).
         clearMarksMeetingIcons(keep: [closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator],
                                marks: [rowBadge, badge, activity, agentMark, keycap, pullRequests, rollUp, pinMark, mutedMark,

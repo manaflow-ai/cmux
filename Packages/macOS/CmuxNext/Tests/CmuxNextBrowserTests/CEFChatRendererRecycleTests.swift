@@ -82,9 +82,11 @@ import Testing
         #expect(CEFChatRendererRecycle.decide(pages, personIdle: true, shuttingDown: true) == .skip("shutting down"))
     }
 
-    @Test func onlySparesIsNothingToWin() {
-        #expect(CEFChatRendererRecycle.decide([.spare, .spare], personIdle: true, shuttingDown: false) == .skip("no chat page"))
-        #expect(CEFChatRendererRecycle.decide([], personIdle: true, shuttingDown: false) == .skip("no chat page"))
+    @Test func onlySparesStillRecycles() {
+        // Only spares left (the New Tab spare, the reserved Cmd-N page): the released chats' memory is still there.
+        #expect(CEFChatRendererRecycle.decide([.spare, .spare], personIdle: true, shuttingDown: false) == .recycle(release: [], show: []))
+        #expect(CEFChatRendererRecycle.decide([.spare, .spare], personIdle: false, shuttingDown: false) == .skip("the person is using the app"))
+        #expect(CEFChatRendererRecycle.decide([], personIdle: true, shuttingDown: false) == .skip("no page"))
     }
 
     @Test func tabPagesFollowTheHiddenPagePolicy() {

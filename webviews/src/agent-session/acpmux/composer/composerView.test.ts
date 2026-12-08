@@ -96,7 +96,7 @@ test("a turn's token counts and subagent progress, and another chat's status, le
 });
 
 test("a reconnect's rebuilt members with the same contents, and its wait, leave the view the same", () => {
-  // Leo, 2026-11-22: "idk if the waiting for agent service bullshit has anything to do with it".
+  // Leo, 2026-11-22: "idk if the waiting for agent service nonsense has anything to do with it".
   const before = composerView(snapshot([start, prompt, reply]));
   // The reattach builds every row, the commands and the queue anew with the same contents.
   const rebuilt = composerView(snapshot([{ ...start }, { ...prompt }, { ...reply }], "connected", [{ name: "plan" }]));

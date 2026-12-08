@@ -411,6 +411,9 @@ pub(super) fn push_failure(error: &anyhow::Error) -> (String, String) {
     if let Some(missing) = error.downcast_ref::<SourceFolderMissing>() {
         return (SOURCE_FOLDER_MISSING.to_string(), missing.to_string());
     }
+    if let Some(promoted) = error.downcast_ref::<SeedPromoted>() {
+        return (SEED_PROMOTED.to_string(), promoted.to_string());
+    }
     if let Some(too_big) = error.downcast_ref::<TooBig>() {
         return ("folder_too_big".to_string(), too_big.to_string());
     }
@@ -927,6 +930,11 @@ fn parse(args: &[String]) -> Option<Parsed> {
 
 /// Chat copy (`sync push`, `start-chat copy`); stderr progress.
 pub(super) fn push(socket: &Path, local: &Path, remote_root: &str) -> anyhow::Result<Summary> {
+    // The person kept the Cloud copy as the source (RFD 0206 option 3): this Mac no longer
+    // writes over it, even from a folder back at the old path.
+    if let Some(refused) = super::seed_cli::promote_refusal(local, remote_root) {
+        return Err(refused);
+    }
     let mut printer = progress_printer();
     push_inner(socket, local, remote_root, &|_, _| true, false, None, Some(&mut printer))
 }
@@ -1370,6 +1378,11 @@ const SOURCE_FOLDER_MISSING: &str = "source_folder_missing";
 #[derive(Debug)]
 struct SourceFolderMissing(PathBuf);
 
+/// The [`SOURCE_FOLDER_MISSING`] refusal for `local`, as a push of a deleted folder answers it.
+pub(super) fn source_folder_missing(local: &Path) -> anyhow::Error {
+    SourceFolderMissing(local.to_owned()).into()
+}
+
 impl std::fmt::Display for SourceFolderMissing {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
@@ -1381,6 +1394,30 @@ impl std::fmt::Display for SourceFolderMissing {
 }
 
 impl std::error::Error for SourceFolderMissing {}
+
+/// RFD 0206 option 3: the pair's seed record says the Cloud copy is the source
+/// (`cmux link seed promote`), so a push from this Mac refuses before it dials.
+pub(super) const SEED_PROMOTED: &str = "seed.promoted";
+
+#[derive(Debug)]
+struct SeedPromoted(PathBuf);
+
+/// The [`SEED_PROMOTED`] refusal for `local`.
+pub(super) fn promoted_error(local: &Path) -> anyhow::Error {
+    SeedPromoted(local.to_owned()).into()
+}
+
+impl std::fmt::Display for SeedPromoted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "The Cloud copy of {} is now the source. Bring it back to a new folder, or push this folder to a new machine folder.",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for SeedPromoted {}
 
 /// Store fetch of `deferred` ([`store::send`]): `store` summary and what was written
 /// (`None`: failed or too small); rest via [`finish_deferred`].

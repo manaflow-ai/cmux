@@ -200,6 +200,10 @@ TEAMMATE_HOLD = ("HOLD: {login}'s merge. This revert is ready for {login} to lan
 # (scripts/ci/head_tier.py LAND_LABEL). Goal base-batch-reverts-culprit: a confirmed culprit's revert lands
 # with no person. A teammate's held revert never gets it (TEAMMATE_HOLD): it waits for them.
 LAND_LABEL = "ready-to-land"
+# A red feat-cmux-next holds the NIGHTLY, so its revert or swap-out also gets NIGHTLY_LABEL: with it, leo-workspace
+# tools/review_approve.py has an App approve the PR's head as soon as its compile is green. Leo, 2026-12-04: "we cant
+# have approval holds for these. we need to remove these in thsi case". A teammate's held revert gets neither.
+NIGHTLY_LABEL = "nightly-blocker"
 
 
 def hand_off(repo: str, number: int, author: str, api=None) -> str:
@@ -208,11 +212,12 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
     if author:
         return f"Held for {author}: not labelled {LAND_LABEL}."
     try:
-        (api or gh_api)(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [LAND_LABEL]})
+        (api or gh_api)(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [LAND_LABEL, NIGHTLY_LABEL]})
     except RuntimeError as err:
         print(f"label {LAND_LABEL} on #{number}: {err}", file=sys.stderr)
         return f"Could not label it {LAND_LABEL} ({str(err)[-160:]}); it waits for normal landing."
-    return f"Labelled {LAND_LABEL}: next-autoland lands it once it is reviewed and green."
+    return (f"Labelled {LAND_LABEL} and {NIGHTLY_LABEL}: an App approves it at compile-green, next-autoland lands it "
+            "once green.")
 
 
 # ---------------------------------------------------------------------------- GitHub and git
@@ -289,13 +294,16 @@ def read_tokens() -> list[str]:
     return _distinct(env("GH_READ_TOKEN", ""), env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
-def write_tokens() -> list[str]:
-    """Tokens a write may use, in order: GH_TOKEN, then GH_FALLBACK_TOKEN. A rate-limited write never ran, so
+def write_tokens(path: str = "") -> list[str]:
+    """A workflow dispatch can specify an Actions-only DISPATCH_TOKEN. Other writes use GH_TOKEN, then GH_FALLBACK_TOKEN.
+    A rate-limited write never ran, so
     trying it on another budget is safe. main's cmux-next-post-merge-dispatch.yml ticks on the cmux bot App's
     token with the job token as the fallback: from 2026-11-27 23:55Z every tick for over 2 h ended "tick
     skipped: ... API rate limit exceeded for installation ID 175618676" (the bot App, which every post-merge
     read had moved onto) with the job token, on its own budget, never tried, and no batch ran."""
     env = os.environ.get
+    if path.endswith("/dispatches") and (dispatch := env("DISPATCH_TOKEN", "")):
+        return [dispatch]
     return _distinct(env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
@@ -309,7 +317,7 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
         argv += ["--input", "-"]
         data = json.dumps(fields)
     if tokens is None:
-        tokens = read_tokens() if method == "GET" else write_tokens()
+        tokens = read_tokens() if method == "GET" else write_tokens(path)
     if reset_at is None:
         def reset_at() -> float | None:
             return _core_reset(tokens)
@@ -2006,7 +2014,7 @@ def dispatch_probe(repo: str, branch: str, probe: Probe, api=None, sleep=time.sl
     """Dispatch one probe; False when it is not dispatched because the tip's tooling cannot run at its commit
     (probe_tooling_gap). A 5xx may still have started the run, so before each retry this looks for a probe
     run of the same title (the workflow's run-name) on the branch, and stops if one is there."""
-    # DISPATCH_TOKEN: the revert job's GITHUB_TOKEN (actions: write), whose GH_TOKEN may be the App's, which has none.
+    # The workflow gives probe dispatches an Actions token apart from its read and revert PR tokens.
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
     token = os.environ.get("DISPATCH_TOKEN") or os.environ.get("GH_TOKEN", "")
     title = probe_title(probe)

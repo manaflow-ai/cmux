@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Name the first commit in a landing range that grew what a hibernated item costs (acpmux + cmux-tui, Linux).
 
-Leo, 2026-11-22 (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite f***ing tabs and
+Leo, 2026-11-22 (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and
 workspaces and s*** without getting starved of cpu/ram". memory_gate.py says whether one change grew the cost;
 this walks a range (say the landings between two nightlies, or a PR's commits) and binary-searches it:
 

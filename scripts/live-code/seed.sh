@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The live code build's DerivedData seed: a first `cmux live start --swift` build starts from the build a
+# fleet Mac made of the same commit instead of compiling the app cold (docs/cmux-next/live-code.md).
+# It is scripts/ci/seed_derived_data.py's record, prune and adopt on the live code build's own DerivedData,
+# under its own key prefix, so compile admission's seeds stay what they were.
+#   scripts/live-code/seed.sh prefix [TAG [CONFIG]]        the key prefix
+#   scripts/live-code/seed.sh restore DD [REVISION [TAG [CONFIG]]]
+#                                                          into an absent or empty DD: the seed of REVISION
+#                                                          (default HEAD) or its nearest ancestor with one,
+#                                                          input times replayed; exit 0 on a hit, 1 on a miss
+#   scripts/live-code/seed.sh build REVISION [TAG [CONFIG]]
+#                                                          the seed job: build.sh in a fresh DD recorded
+#                                                          first, then pruned, saved under REVISION's key
+#                                                          and kept on this Mac (CMUX_SEED_LOCAL_CACHE)
+# Saving to R2 needs the bucket's credentials (scripts/ci/r2-cache.sh); without them the seed is kept on this
+# Mac only, which still serves every later build here. build.sh restores by itself, CMUX_LIVE_CODE_SEED=0 skips.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+seed="python3 scripts/ci/seed_derived_data.py"
+fingerprint() { # the toolchain and the package pins the DerivedData depends on
+  { xcodebuild -version 2>/dev/null; shasum -a 256 cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved 2>/dev/null; } | shasum -a 256 | cut -c1-16
+}
+prefix() { echo "live-code-derived-data-v1-${2:-live-code}-${3:-debug}-$(uname -s)-$(uname -m)-$(fingerprint)-"; }
+case "${1:-}" in
+  prefix) prefix "$@" ;;
+  restore)
+    dd="${2:?usage: seed.sh restore DD [REVISION [TAG [CONFIG]]]}"
+    if [[ -d "$dd/Build" ]]; then echo "live-code seed: $dd already has a build"; exit 1; fi
+    start=$SECONDS
+    out="$($seed adopt "$PWD" "$dd" "$(prefix x "${4:-live-code}" "${5:-debug}")" "$(git rev-parse "${3:-HEAD}")" | tail -n 1)"
+    echo "live-code seed: $out ($((SECONDS - start)) s)"
+    [[ "$out" == *'"hit": "true"'* ]]
+    ;;
+  build)
+    rev="$(git rev-parse "${2:?usage: seed.sh build REVISION [TAG [CONFIG]]}")"; tag="${3:-live-code}"; config="${4:-debug}"
+    dd="${CMUX_LIVE_CODE_SEED_DERIVED_DATA:-${TMPDIR:-/tmp}/cmux-live-code-seed/$tag-$config}"
+    rm -rf "$dd"
+    $seed record "$PWD" "$dd"
+    CMUX_LIVE_CODE_SEED=0 CMUX_LIVE_CODE_DERIVED_DATA="$dd" ./scripts/live-code/build.sh "${CMUX_LIVE_CODE_SEED_OUT:-${TMPDIR:-/tmp}/cmux-live-code-seed-out}" "$tag" "$config"
+    saved="$($seed prune "$dd" | tail -n 1)"; echo "live-code seed: $saved"
+    [[ "$saved" == *'"save": "true"'* ]] || exit 1
+    key="$($seed scope "$(prefix x "$tag" "$config")")$rev"
+    $seed keep "$dd" "$key" "$(prefix x "$tag" "$config")"
+    bash scripts/ci/r2-cache.sh save "$dd" "$key" || echo "live-code seed: not saved to R2 (no bucket credentials); kept on this Mac"
+    ;;
+  *) sed -n 2,17p "$0"; exit 2 ;;
+esac

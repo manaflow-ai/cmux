@@ -156,10 +156,49 @@ def read_source(root, rel):
     except OSError:
         pass
     if rel in tracked(root)[0]:
-        blob = subprocess.run(["git", "-C", root, "cat-file", "blob", f":{rel}"], capture_output=True)
-        if blob.returncode == 0:
-            return blob.stdout.decode("utf-8", errors="replace")
+        blob = index_blob(root, rel)
+        if blob is not None:
+            return blob.decode("utf-8", errors="replace")
     return None
+
+
+_BATCH = {}
+
+
+def index_blob(root, rel):
+    """REL's blob in ROOT's index, through one `git cat-file --batch` per ROOT, or None. One process for every read:
+    a `git cat-file blob :PATH` each opened the repository again (its ~1,000 promisor packs listed per process), and a
+    sparse blob-less checkout read webviews/ that way, file by file, for 40+ min (2026-12-06). 300 files: 11.3 s one
+    process each, 0.1 s through one --batch. A dead or confused reader falls back to the old one-shot read for that
+    file."""
+    proc = _BATCH.get(root)
+    if proc is None or proc.poll() is not None:
+        try:
+            proc = subprocess.Popen(["git", "-C", root, "cat-file", "--batch"], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            proc = None
+        _BATCH[root] = proc
+    if proc is not None and "\n" not in rel:
+        try:
+            proc.stdin.write(f":{rel}\n".encode())
+            proc.stdin.flush()
+            header = proc.stdout.readline().split()
+            if len(header) == 2 and header[1] == b"missing":
+                return None
+            if len(header) == 3:
+                body = proc.stdout.read(int(header[2]) + 1)
+                if len(body) == int(header[2]) + 1:
+                    return body[:-1] if header[1] == b"blob" else None
+        except (OSError, ValueError):
+            pass
+        _BATCH[root] = None  # out of step: never read another answer from it
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    blob = subprocess.run(["git", "-C", root, "cat-file", "blob", f":{rel}"], capture_output=True)
+    return blob.stdout if blob.returncode == 0 else None
 
 
 def git_files(root, pathspecs):

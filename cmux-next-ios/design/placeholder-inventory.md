@@ -1,6 +1,6 @@
 # iPhone app loading placeholders: inventory
 
-Leo, 2026-11-24: "holy shit this is a huge problem in ios... wer need to chase all these placeholders doen and prevent them".
+Leo, 2026-11-24: "wow this is a huge problem in ios... wer need to chase all these placeholders doen and prevent them".
 Also (ask-6e4dab7cf1): "the loading has layout shifts and placeholder states that likely dont need to be so placeholder and better diffed".
 
 The rule: a screen the phone has seen before draws what it last had (cached rows, the last transcript, the last frame) and updates in place.

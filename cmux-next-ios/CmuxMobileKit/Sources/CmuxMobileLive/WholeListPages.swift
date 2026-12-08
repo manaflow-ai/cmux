@@ -9,14 +9,28 @@ import Foundation
 /// pages, each answer is at most 64 KiB plus one row, and the link carries the phone's other
 /// requests (a terminal's attach) between them instead of behind one long line.
 ///
-/// A page carries no `tree_revision` (a part of the tree is not a tree to hold), so the joined
-/// tree has none either: the next list after it sends `known: {}` and reads the tree again.
+/// A page carries no `tree_revision` (a part of the tree is not a tree to hold). A daemon that
+/// says which revision each page was read at (`page_tree_revision`) lets the joined tree hold it
+/// when every page agrees, so the next list is answered `unchanged`; without it the joined tree
+/// has none, and the next list after it sends `known: {}` and reads the tree again.
 extension WorkspaceSync {
     /// The rows a page asks for: the daemon's 64 KiB bound ends each page first.
     nonisolated static let wholeListPageLimit = 100_000
     /// Reads again from the first page when the workspaces changed while the pages were read
     /// (a page past a moved row may repeat or skip one), at most this many times.
     nonisolated static let wholeListAttempts = 3
+    /// A read of more pages than this is not started again when the workspaces changed under
+    /// it. Reading again is cheap for a short list and likely to find it still. A long list on
+    /// a busy Mac changes during every read of it: 10,000 workspaces took 16 s to read, changed
+    /// each time, and were read three times over before the list went live (48 s; 2026-12-05).
+    /// The pages of such a read are joined as they came, with the rows around each change read
+    /// again (`wholeListBridgeRows`), and the changes themselves reach the caller as the events
+    /// it received while the pages were read (`WorkspaceSync` replays them over the joined tree).
+    nonisolated static let wholeListRestartPages = 16
+    /// When the workspaces changed between two pages, the rows just before the place the pages
+    /// meet are read again, at least this many: a workspace that closed (or moved away) among
+    /// the pages read pulls the next rows back across that place, where no page would read them.
+    nonisolated static let wholeListBridgeRows = 8
     /// A runaway bound: a tree of 64 KiB pages this many long is past any real Mac.
     nonisolated static let wholeListMaxPages = 4096
 
@@ -26,21 +40,41 @@ extension WorkspaceSync {
     /// `unchanged` in O(1)), then each page from its `next`, joined into the whole reply's shape
     /// with no `total`, `next` or `tree_revision`. An error, `unchanged` or a whole-tree answer
     /// comes back as the daemon sent it.
-    nonisolated static func wholeList(params: Data, pages: Bool,
+    ///
+    /// `firstRows` gets the pages read so far, joined the same way, while the rest are read: after
+    /// the first page, then each time the pages read have doubled (1, 2, 4, 8, ...), so a tree of
+    /// any length is shown a handful of times and its rows are joined about twice in all. It never
+    /// gets fewer rows than it got before (a read that starts again shows nothing until it is
+    /// past what was shown), and never the last page: the whole tree is the return value.
+    ///
+    /// `first` is the first page's reply when the caller holds it already (a setup that asked for
+    /// it, `prepare`): it is not asked again, unless the read starts again.
+    nonisolated static func wholeList(params: Data, pages: Bool, first held: Data? = nil,
+                                      firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @Sendable (Data) async throws -> Data) async throws -> Data {
         guard pages else { return try await request(params) }
+        var shown = 0
         var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
         fields["limit"] = wholeListPageLimit
         let first = try JSONSerialization.data(withJSONObject: fields)
         var attempt = 0
         while true {
             attempt += 1
-            let reply = try await request(first)
+            let reply: Data
+            if attempt == 1, let held { reply = held } else { reply = try await request(first) }
             guard let start = Page(reply), start.next != nil else { return reply }
             var rows = start.workspaces
+            // The revision every page so far was read at; nil once one page says another, or none.
+            var revision = start.pageTreeRevision
             var last = start
             var position = 0
             var count = 1
+            var showAt = 1
+            if let firstRows, rows.count > shown {
+                shown = rows.count
+                showAt = 2
+                await firstRows(start.joined(rows))
+            }
             while let next = last.next {
                 guard next > position, count < wholeListMaxPages else {
                     throw DaemonReplyError(message: "list-workspaces pages did not advance", code: nil)
@@ -52,15 +86,31 @@ extension WorkspaceSync {
                     try check(reply)
                     throw DaemonReplyError(message: "list-workspaces page is not a page", code: nil)
                 }
+                if let before = last.workspaceRevision, let now = page.workspaceRevision, now != before {
+                    // Each change moves a row by one place at most (a group's move, by its rows).
+                    let reach = min(next, max(wholeListBridgeRows, abs(now - before) * 2))
+                    let bridge = try await request(JSONSerialization.data(withJSONObject: ["limit": reach, "after": next - reach]))
+                    // Before this page's rows, where they are in the Mac's order; rows read already stay where they were (`joined`).
+                    if let bridge = Page(bridge) { rows += bridge.workspaces }
+                }
                 rows += page.workspaces
+                if page.pageTreeRevision != revision { revision = nil }
                 last = page
                 count += 1
+                if let firstRows, page.next != nil, count >= showAt, rows.count > shown {
+                    shown = rows.count
+                    showAt = count * 2
+                    await firstRows(start.joined(rows))
+                }
             }
-            if last.registryID != start.registryID || last.generation != start.generation
-                || last.workspaceRevision != start.workspaceRevision {
+            let replaced = last.registryID != start.registryID || last.generation != start.generation
+            if replaced || (last.workspaceRevision != start.workspaceRevision && count <= wholeListRestartPages) {
                 guard attempt >= wholeListAttempts else { continue }
             }
-            return start.joined(rows)
+            // The daemon reads the revision before it reads a page's rows: pages that all name one
+            // revision were read with nothing changing between them, and a change that landed under
+            // the last page moved the daemon's revision past the one held, so the next list reads again.
+            return start.joined(rows, treeRevision: revision)
         }
     }
 
@@ -74,6 +124,8 @@ extension WorkspaceSync {
         var registryID: String?
         var generation: String?
         var workspaceRevision: Int?
+        /// The daemon's tree revision when it read this page (a daemon that says it).
+        var pageTreeRevision: String?
 
         /// Nil for an error line, `unchanged`, or a reply with no `workspaces`.
         init?(_ reply: Data) {
@@ -90,10 +142,12 @@ extension WorkspaceSync {
             registryID = fields["registry_id"] as? String
             generation = fields["generation"] as? String
             workspaceRevision = fields["workspace_revision"] as? Int
+            pageTreeRevision = fields["page_tree_revision"] as? String
         }
 
-        /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole tree.
-        func joined(_ rows: [[String: Any]]) -> Data {
+        /// This page's reply holding `rows`, each workspace once (by `key`, else `id`), as a whole
+        /// tree: with `treeRevision` when the pages were all read at it, else with none.
+        func joined(_ rows: [[String: Any]], treeRevision: String? = nil) -> Data {
             var seen: Set<String> = []
             var unique: [[String: Any]] = []
             unique.reserveCapacity(rows.count)
@@ -104,7 +158,8 @@ extension WorkspaceSync {
             }
             var fields = data
             fields["workspaces"] = unique
-            for key in ["next", "total", "tree_revision"] { fields.removeValue(forKey: key) }
+            for key in ["next", "total", "tree_revision", "page_tree_revision"] { fields.removeValue(forKey: key) }
+            if let treeRevision { fields["tree_revision"] = treeRevision }
             var whole = object
             if wrapped { whole["data"] = fields } else { whole = fields }
             return (try? JSONSerialization.data(withJSONObject: whole)) ?? Data()

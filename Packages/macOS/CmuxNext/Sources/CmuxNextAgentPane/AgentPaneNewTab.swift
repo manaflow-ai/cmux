@@ -103,9 +103,10 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     /// answer from the store replaces it only when it differs. Set on the context the page gets
     /// (``AgentPaneModel/newTabForPage``), never on the tab's own, so it draws no other screen.
     public var start: AgentPaneNewTabStart?
-    /// The chat a person's Split Right or Split Down left (``AgentChatStartPick``): the page's chips start
-    /// on its agent, model and place instead of the remembered last pick. nil for every other New Tab.
+    /// The chat a person's Split Right or Split Down left (``AgentChatStartPick``).
     public var startAs: AgentChatStartPick?
+    /// true: parked New Tab spare (`NewTabSparePool`); `#nt-boot` stays hidden until adopted.
+    public var parked: Bool?
 
     public init(kind: AgentPaneTabKind, hotkeys: [AgentPaneTabKind: String] = [:], cwd: String? = nil,
                 location: String? = nil, omnibar: AgentPaneOmnibar = AgentPaneOmnibar(), projects: [String] = [],
@@ -131,18 +132,11 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
 
 extension AgentPaneNewTab {
     /// The page with `app`'s `cmux.newtab/1` over its composer (`tabs.newTabApp`); nil draws none.
-    public func showingApp(_ app: String?) -> AgentPaneNewTab {
-        var page = self
-        page.app = app
-        return page
-    }
-
+    public func showingApp(_ app: String?) -> AgentPaneNewTab { var page = self; page.app = app; return page }
     /// The page with the New Tab clock over its composer (`tabs.newTabClock.*`); nil draws none.
-    public func showingClock(_ clock: AgentPaneNewTabClock?) -> AgentPaneNewTab {
-        var page = self
-        page.clock = clock
-        return page
-    }
+    public func showingClock(_ clock: AgentPaneNewTabClock?) -> AgentPaneNewTab { var page = self; page.clock = clock; return page }
+    /// Marks this context as a parked `NewTabSparePool` spare so `#nt-boot` stays hidden while parked.
+    public func parkedSpare() -> AgentPaneNewTab { var page = self; page.parked = true; return page }
 
     /// The page with the clock `setting` asks for (`tabs.newTabClock.*`); nil (off, the default) draws none.
     public func showingClock(_ setting: NewTabClockSetting?) -> AgentPaneNewTab {

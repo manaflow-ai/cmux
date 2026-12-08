@@ -50,10 +50,10 @@ public struct MacLinkReport: Equatable, Sendable {
         Duration.milliseconds(Int64(value)).formatted(.units(allowed: [.milliseconds], width: .abbreviated))
     }
 
-    /// The transport's product name: `WireGuard`, `WebRTC` or `Tailnet`.
+    /// The transport's name: `Built-in` (WireGuard, named as Settings > Connection names it), `WebRTC` or `Tailnet`.
     public var transportTitle: String {
         switch transport {
-        case "wireguard": "WireGuard"
+        case "wireguard": String(localized: "mobile.transport.builtIn", defaultValue: "Built-in", bundle: .module)
         case "webrtc": "WebRTC"
         case "tailnet": "Tailnet"
         default: transport

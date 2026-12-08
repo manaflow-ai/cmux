@@ -71,7 +71,7 @@ const menuRows = (): ChatMenuItem[] => [
     onSelect: () => undefined,
   },
   "separator",
-  { key: "sideChat", label: "New side chat", icon: "agent.chat.new", onSelect: () => undefined },
+  { key: "sideChat", label: "New Side Chat", icon: "agent.chat.new", onSelect: () => undefined },
   { key: "fork", label: "Fork", icon: FORK_ICON, onSelect: () => undefined },
   { key: "forkTo", label: "Fork to…", icon: FORK_ICON, onSelect: () => undefined },
   "separator",
@@ -90,7 +90,12 @@ const menuRows = (): ChatMenuItem[] => [
     label: "Copy",
     icon: "action.copy",
     children: [
-      { key: "copyLink", label: "Copy link", shortcutAction: "palette.copySurfaceLink", onSelect: () => undefined },
+      {
+        key: "copyLink",
+        label: "Copy Chat Link",
+        shortcutAction: "palette.copySurfaceLink",
+        onSelect: () => undefined,
+      },
       { key: "copyResponse", label: "Copy last response", onSelect: () => undefined },
       { key: "copyMarkdown", label: "Copy as Markdown", onSelect: () => undefined },
       { key: "saveMarkdown", label: "Save as Markdown…", onSelect: () => undefined },
@@ -219,8 +224,8 @@ const groupTreatment =
   };
 
 // Plain icons (Leo 2026-10-25: "why do the icons have their own background border situation instead of
-// just being, you know, good"; 2026-10-31: "AND THE FUCKING BACKGROUND ON THIS FUCKING BUILD ON THESE
-// BUTTONS STILL ISN'T FUCKING REMOVESD"): with the right-side panel and Terminal's split open, Terminal
+// just being, you know, good"; 2026-10-31: "And the background on this build on these
+// buttons still isn't removesd"): with the right-side panel and Terminal's split open, Terminal
 // hovered and the chat menu open, no header tool draws a border or a shadow, and none at rest draws a fill.
 // A pressed one reads as on by the filled rounded square and its lit ink, hovered or not, and the open
 // menu's trigger keeps the square too (Leo, 2026-10-26: "why is the button not toggled?"; 2026-11-02:

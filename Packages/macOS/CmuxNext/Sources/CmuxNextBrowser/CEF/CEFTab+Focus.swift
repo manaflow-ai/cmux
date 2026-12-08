@@ -241,8 +241,9 @@ extension CEFRuntime {
     func windowBecameKey(_ window: NSWindow) {
         grantAsks(waitingFor: window)
         guard let parent = window.parent, WindowOverlayHost.isPageWindow(window) else { return }
-        grantAsks(waitingFor: parent)
-        grantAsks(waitingForAPageWindowOf: parent)
+        if !window.canBecomeMain, !parent.isMainWindow, parent.canBecomeMain,
+           NSClassFromString("CefNSWindow").map({ window.isKind(of: $0) }) == true { parent.makeMain() }
+        grantAsks(waitingFor: parent); grantAsks(waitingForAPageWindowOf: parent)
     }
 
     /// Grants, after this pass's frame commit, the asks that wait for `window`. Each is told once, then forgotten: a

@@ -24,6 +24,20 @@ export default agentPaneEntry({
         summary(3.4, { status: "completed", durationMs: 30_000, toolCount: 0 }),
       ]),
     },
+    "answering-again": {
+      height: 640,
+      note: "The chat went on and the agent answers again, its turn still running: the failure's card is already gone (Lawrence, 2026-12-07).",
+      snapshot: chat(
+        [
+          user("Run the sidebar tests", 6),
+          assistant("Running the sidebar tests first.", 5.95),
+          summary(5.9, { status: "failed", durationMs: 4_000, toolCount: 0, error }),
+          user("Try again", 4),
+          assistant("Resuming: the sidebar suite runs now.", 3.5),
+        ],
+        { isWorking: true },
+      ),
+    },
     "said-something": {
       note: "The failed turn wrote half an answer: its card goes, its row stays with Copy.",
       snapshot: chat([

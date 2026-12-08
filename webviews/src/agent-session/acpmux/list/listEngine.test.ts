@@ -867,6 +867,92 @@ describe("a window of a chat that goes on past its last row", () => {
     expect(rig.events.nearEnd).toBe(2);
   });
 
+  test("newer records the client let go of are not asked for again until the reader moves toward them", () => {
+    const { rig, rows } = windowed();
+    rig.update({ rows: rows.slice(0, 90), loadsNewer: true, heldFrom: 1, heldThrough: 900 });
+    expect(rig.events.nearEnd).toBe(0);
+    // A page that landed at the other end made the client let go of the newest 30 rows: the rows now end
+    // under six views past the view's foot. Asked for again, they came back and the other end went, with no end.
+    rig.update({ rows: rows.slice(0, 60), heldThrough: 600 });
+    expect(rig.events.nearEnd).toBe(0);
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearEnd).toBe(0);
+    // On the way up they are behind the reader: read back, the next older page made the client let go of them again.
+    rig.scroll(-40);
+    expect(rig.events.nearEnd).toBe(0);
+    rig.scroll(40);
+    expect(rig.events.nearEnd).toBe(1);
+  });
+
+  test("newer records the client let go of are asked for at once when the rows end in the view", () => {
+    const { rig, rows } = windowed();
+    rig.update({ rows: rows.slice(0, 90), loadsNewer: true, heldFrom: 1, heldThrough: 900 });
+    // The view's foot is at 1415 + 400: 28 rows end at 16 + 28 x 58 - 8, over it.
+    rig.update({ rows: rows.slice(0, 28), heldThrough: 280 });
+    expect(rig.events.nearEnd).toBe(1);
+  });
+
+  test("older records the client let go of are not asked for again until the reader moves toward them", () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows, loadsOlder: true, heldFrom: 100 });
+    rig.render();
+    // A slow read up (a scrollbar's thumb) to 3,015 px under the first row: over six views of 400 px.
+    for (let step = 0; step < 120; step += 1) {
+      rig.scroll(-20, false);
+      rig.advance(200);
+    }
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearTop.length).toBe(0);
+    // A page that landed at the other end made the client let go of the oldest 20 rows, 1,160 px.
+    rig.update({ rows: rows.slice(20), heldFrom: 300 });
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearTop.length).toBe(0);
+    rig.scroll(40);
+    expect(rig.events.nearTop.length).toBe(0);
+    rig.scroll(-40);
+    expect(rig.events.nearTop.length).toBe(1);
+  });
+
+  test("a wheel the page eases toward the newer records the client let go of asks for them", () => {
+    const { rig, rows } = windowed();
+    rig.update({ rows: rows.slice(0, 90), loadsNewer: true, heldFrom: 1, heldThrough: 900 });
+    rig.update({ rows: rows.slice(0, 60), heldThrough: 600 });
+    expect(rig.events.nearEnd).toBe(0);
+    rig.engine.moveBy(-40);
+    expect(rig.events.nearEnd).toBe(0);
+    rig.engine.moveBy(40);
+    expect(rig.events.nearEnd).toBe(1);
+  });
+
+  test("a view at the foot of a window does not read back the oldest records the client let go of", () => {
+    const rows = makeRows(30);
+    const rig = makeRig({ rows, loadsOlder: true, loadsNewer: true, heldFrom: 100, heldThrough: 400 });
+    rig.render();
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.engine.following).toBe(true);
+    const asked = rig.events.nearTop.length;
+    // A newer page landed, and the client let go of the oldest 10 rows for it.
+    rig.update({ rows: rows.slice(10), heldFrom: 200 });
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    expect(rig.events.nearTop.length).toBe(asked);
+  });
+
+  test("a jump after the client let go of older records reads ahead of its place again", () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows, loadsOlder: true, heldFrom: 100 });
+    rig.render();
+    for (let step = 0; step < 120; step += 1) {
+      rig.scroll(-20, false);
+      rig.advance(200);
+    }
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    rig.update({ rows: rows.slice(20), heldFrom: 300 });
+    expect(rig.events.nearTop.length).toBe(0);
+    expect(rig.engine.scrollToRow("row-40")).toBe(true);
+    rig.render();
+    expect(rig.events.nearTop.length).toBe(1);
+  });
+
   test("a chat whose rows reach its end asks for none", () => {
     const { rig } = windowed();
     rig.scroll(4000);
@@ -1520,6 +1606,55 @@ describe("the reader's move that the page makes for them (moveBy)", () => {
     rig.engine.moveBy(-300, glide);
     for (let frame = 0; frame < 5; frame += 1) rig.advance(50);
     expect(rig.scroller.scrollTop).toBe(END - 400);
+  });
+
+  test("a glide that outruns the rows drawn renders the rows at the view in each of its frames", () => {
+    const rig = makeRig({ rows: makeRows(2000) });
+    rig.render();
+    const glide = { ...GLIDE, viewports: Infinity };
+    for (let frame = 0; frame < 6; frame += 1) {
+      // A wheel spun fast: a notch of 25 views before each frame. It starts the glide anew, so the
+      // glide's step runs after the frame's other callbacks: the window's growth, which renders.
+      rig.engine.moveBy(-10_000, glide);
+      rig.render();
+      rig.advance(50, true);
+      // The view (400 px high) is full of rows (50 px each, 8 px between them: at most 56 px of gaps).
+      // Left to the next frame's render, the step painted the rows the growth drew for the place
+      // before it, views away.
+      let covered = 0;
+      for (const id of rig.mountedIds()) {
+        const y = rig.screenY(id);
+        if (y !== undefined) covered += Math.max(0, Math.min(400, y + 50) - Math.max(0, y));
+      }
+      expect(covered).toBeGreaterThanOrEqual(344);
+    }
+  });
+
+  test("a glide's frame renders once, also when its step leaves the rows drawn", () => {
+    const rig = makeRig({ rows: makeRows(2000) });
+    rig.render();
+    const glide = { ...GLIDE, viewports: Infinity };
+    const renders: number[] = [];
+    for (let frame = 0; frame < 6; frame += 1) {
+      rig.engine.moveBy(-10_000, glide);
+      rig.render();
+      const before = rig.renders;
+      rig.advance(50, true);
+      renders.push(rig.renders - before);
+    }
+    // The window's growth joins the glide's step. Apart, the growth rendered the place before the
+    // step, and the step rendered the frame again.
+    expect(renders).toEqual([1, 1, 1, 1, 1, 1]);
+    // The glide goes on and lands, and the window grows on to its margins: a render a frame at most,
+    // until no frame is asked for.
+    const mounted = rig.mountedIds().length;
+    for (let frame = 0; frame < 16; frame += 1) {
+      const before = rig.renders;
+      rig.advance(50, true);
+      expect(rig.renders - before).toBeLessThanOrEqual(1);
+    }
+    expect(rig.mountedIds().length).toBeGreaterThan(mounted);
+    expect(rig.pendingFrames).toBe(0);
   });
 
   test("a wheel heard before it (a wheel over Jump to latest, sent on) leaves the view where the move puts it", () => {

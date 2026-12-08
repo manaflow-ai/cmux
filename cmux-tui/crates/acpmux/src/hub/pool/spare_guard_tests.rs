@@ -17,6 +17,7 @@ fn key(harness: &str) -> PoolKey {
         auth: String::new(),
         account: None,
         binding: None,
+        session_rules: None,
         machine: None,
         prompt_suggestions: None,
         tool_servers: String::new(),

@@ -1,4 +1,4 @@
-//! Leo, 2026-11-23: "i think we personally have a LOOOOT of good-ass scripts
+//! Leo, 2026-11-23: "i think we personally have a LOOOOT of good scripts
 //! and skills for our stuff... let's go improve the base chief." The skills
 //! cmux ships (`~/.cmux/chief/skills`) reach the Chief's subagents too, not
 //! only the Chief, so a subagent reads the recipe instead of working it out.

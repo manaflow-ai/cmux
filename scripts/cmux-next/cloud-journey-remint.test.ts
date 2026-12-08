@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Api, expiresAtMs } from "./cloud-journey";
+import { activeInstallToken, Api, expiresAtMs, installChallengeParams, scopedInstallForMachines } from "./cloud-journey";
 
 // Job 139905166641: the install token (600 s) was minted at 12:33:45 and connect_info read it at 12:45:12 -> HTTP 401.
 describe("an install token the journey holds past its 600 s", () => {
@@ -29,5 +29,34 @@ describe("an install token the journey holds past its 600 s", () => {
     api.expiresAt = 0;
     await api.fresh();
     expect(api.bearer).toBe("kept");
+  });
+
+  test("the shared-team mint becomes the active install token", () => {
+    const install = { id: "install", token: "personal", expiresAt: 10, team: "personal-team" };
+    expect(activeInstallToken(install, { token: "shared", expiresAt: 20, team: "shared-team" })).toEqual({
+      id: "install",
+      token: "shared",
+      expiresAt: 20,
+      team: "shared-team",
+    });
+  });
+
+  test("the original install remains active when no shared-team mint exists", () => {
+    const install = { id: "install", token: "personal", expiresAt: 10 };
+    expect(activeInstallToken(install)).toBe(install);
+  });
+
+  test("the shared-team mint is promoted only when the machines are made in that team", () => {
+    const scoped = { token: "shared", expiresAt: 20, team: "shared-team" };
+    expect(scopedInstallForMachines(scoped, "shared-team")).toBe(scoped);
+    // No --team: the machine is made in the default team, and connect_info with the shared-team token reads not_found.
+    expect(scopedInstallForMachines(scoped, undefined)).toBeUndefined();
+    expect(scopedInstallForMachines(scoped, "other-team")).toBeUndefined();
+    expect(scopedInstallForMachines(undefined, "shared-team")).toBeUndefined();
+  });
+
+  test("a team is included in a challenge only when supplied", () => {
+    expect(installChallengeParams("user", "install")).toEqual({ user: "user", install: "install" });
+    expect(installChallengeParams("user", "install", "team")).toEqual({ user: "user", install: "install", team: "team" });
   });
 });

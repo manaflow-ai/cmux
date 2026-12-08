@@ -1,5 +1,5 @@
 // The intro walk's Trust screen also sets Computer Use and the finish chime (cmux#56827, Leo: "immensely
-// easy ways to undo and redo and whatever turn shit on and off"): the Computer Use row opens on the current
+// easy ways to undo and redo and whatever turn stuff on and off"): the Computer Use row opens on the current
 // mode (Full Access on a new Mac) and the chime switch on its current value (off); neither flips a default
 // by itself; the walk switched off shows neither.
 import { afterAll, describe, expect, test } from "bun:test";

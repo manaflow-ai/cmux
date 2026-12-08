@@ -114,7 +114,7 @@ fn message(seq: u64, n: usize) -> EventRecord {
 /// it from seq 0 to learn whether a chat holds its message) reads the copies, not every line of
 /// the log. It looked at every line's head on each page: with 8 messages held against 1-3 GB
 /// chats, a peer's once-a-minute checks took 38% of a core of the NIGHTLY daemon on a person's
-/// Mac (Leo, 2026-12-03: "you guys are fucking using 100% cpu all of you rn so figure out how to
+/// Mac (Leo, 2026-12-03: "you guys are using 100% cpu all of you rn so figure out how to
 /// do better"). The pages are the same records, in order, paged by `afterSeq` and `limit`.
 #[test]
 fn a_forward_page_of_copied_kinds_reads_the_copies_not_the_log() {

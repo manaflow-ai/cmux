@@ -2,10 +2,12 @@
 # nightly.yml await-nightly-tree-marker: "Wait for the build commit's tree-commit marker".
 # NIGHTLY_NEXT_TREE_AT_INSTALL: main's promote guard skipped its tree-commit
 # marker check (G5) for a build that started before its tree was published, so
-# it runs here before publish-nightly: the build commit's marker must exist,
-# name the build's tree key, and name the commit whose client build-nightly-app
-# installed as the tree's publisher. Then the published app carries exactly the
-# tree's client. Read-only: files.cmux.com only.
+# it runs here before publish-nightly. A verified installed tree must name the
+# publisher whose client build-nightly-app installed. Without an installed key,
+# the build commit's marker must name its tree key and that publisher.
+# Read-only: files.cmux.com only.
+# A commit with unchanged client inputs reuses its verified tree immediately:
+# its per-commit marker is an alias and need not have been written yet.
 # A build that bundled the newest published tree because its own was not published
 # yet (app-bundle-cmux-tui-client.sh, INSTALLED_KEY differs from KEY) cannot wait for
 # its commit's marker: that names a tree it did not install. It passes once tree
@@ -23,22 +25,26 @@ base="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}"
 marker="$base/tree-commits/$BUILD_SHA.json"
 deadline=$(( $(date +%s) + ${CMUX_TREE_MARKER_WAIT_SECONDS:-3000} ))
 installed_key="${INSTALLED_KEY:-}"
-if [[ -n "$installed_key" && "$installed_key" != "$KEY" ]]; then
+if [[ -n "$installed_key" ]]; then
   [[ "$installed_key" =~ ^[0-9a-f]{40}$ ]] || { echo "error: INSTALLED_KEY '$installed_key' is not a 40-hex tree key" >&2; exit 1; }
   # One read, no wait: a tree the bundle step installed is already published. tree-ready
   # verifies its sha256 against its publisher's manifest; any read failure refuses.
   rc=0
   out="$(bash "$here/scripts/cmux-next/tree-commit-marker.sh" tree-ready "$installed_key" 2>/dev/null)" || rc=$?
   if (( rc != 0 )); then
-    echo "::error title=tree marker::fallback tree $installed_key is not published or could not be verified (tree-ready exit $rc); nothing is published"
+    echo "::error title=tree marker::installed tree $installed_key is not published or could not be verified (tree-ready exit $rc); nothing is published"
     exit 1
   fi
   published_by="$(sed -n 's/^publishedBy=//p' < <(printf '%s\n' "$out") | head -1)"
   if [[ "$published_by" != "$INSTALLED" ]]; then
-    echo "::error title=tree marker::fallback tree $installed_key was published by ${published_by:-nobody}, but this build installed the client of $INSTALLED; nothing is published"
+    echo "::error title=tree marker::installed tree $installed_key was published by ${published_by:-nobody}, but this build installed the client of $INSTALLED; nothing is published"
     exit 1
   fi
-  echo "::warning title=cmux-tui fallback tree::this build ships the client of published tree $installed_key (by $INSTALLED), not its own tree $KEY, which was not published when it bundled"
+  if [[ "$installed_key" == "$KEY" ]]; then
+    echo "tree $KEY is published by $INSTALLED, the client this build installed; no commit-marker wait is needed"
+  else
+    echo "::warning title=cmux-tui fallback tree::this build ships the client of published tree $installed_key (by $INSTALLED), not its own tree $KEY, which was not published when it bundled"
+  fi
   exit 0
 fi
 while :; do
