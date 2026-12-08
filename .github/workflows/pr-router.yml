@@ -40,13 +40,17 @@ concurrency:
   # 2026-11-27T10Z. The re-add now waits for the in-flight run, and the callees' input-keyed caches skip what passed.
   # A newer push still cancels the old head's run (ci-pr-superseded-cancel.yml). CI_PR_ROUTER_HANDOFF_QUEUE=0 restores
   # the shared group and cancel-in-progress for ready-to-land.
+  # The queue is not this group: a handoff event's run gets a group of its own (`-land-run-<run_id>`), so its router job
+  # posts cmux/land-tier at once; the per-head queue sits on each callee job (`concurrency:` there). In one per-head
+  # workflow group the router job of cmux#77467's ready-to-land pulse (2026-12-08 14:00:49Z) waited behind the earlier
+  # run's 35 min pr pipeline, and cmux/land-tier posted at 14:36:30Z, 36 min after the ask (RFD 0045, the landing tail).
   # A draft marked ready and an added full-ci or ready-to-land at the same head join that one per-head queue too (the
   # land group): lane-gh marks a draft ready and adds full-ci within a second, and each event started its own full
   # route of the same commit beside the other (cmux#75395 head 34aa9cad: runs 47605515761 and 47605516199 both ran the
   # 38-62 min cmux-tui compile; about 4,100 runner-min a day). The later event now waits for the earlier run and never
   # cancels it (so no cancelled check sits beside the verdict, cmux#62221); its callees' input-keyed reuse skips what
   # passed, and a red still re-runs. CI_PR_ROUTER_HANDOFF_QUEUE=0 restores the separate full and ready groups.
-  group: pr-router-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && github.event.label.name == 'full-ci' && format('-{0}-{1}', format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && 'land' || 'full', github.event.pull_request.head.sha) || '' }}${{ github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && format('-land-{0}', github.event.pull_request.head.sha) || '' }}${{ github.event.action == 'edited' && format('-edit-{0}', github.run_id) || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && (format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && format('-land-{0}', github.event.pull_request.head.sha) || format('-ready-{0}', github.run_id)) || '' }}
+  group: pr-router-${{ github.event.pull_request.number }}${{ github.event.action == 'labeled' && github.event.label.name == 'full-ci' && format('-{0}-{1}', format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && 'land-run' || 'full', format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.run_id || github.event.pull_request.head.sha) || '' }}${{ github.event.action == 'labeled' && github.event.label.name == 'ready-to-land' && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && format('-land-run-{0}', github.run_id) || '' }}${{ github.event.action == 'edited' && format('-edit-{0}', github.run_id) || '' }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && (format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && format('-land-run-{0}', github.run_id) || format('-ready-{0}', github.run_id)) || '' }}
   cancel-in-progress: ${{ !((github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'ready_for_review') && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0') }}
 
 env:
@@ -85,6 +89,8 @@ jobs:
       # The land tier's `cmux/land-tier` commit status (below).
       statuses: write
     outputs:
+      # The handoff queue's key (the callee jobs' `concurrency:`): the head on a land handoff, else this run.
+      qkey: ${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
       start: ${{ steps.route.outputs.start }}
       # The change's CI areas (docs/benches/relevance-map.toml, pr_router.py change_areas) as a JSON list, or `all`
       # when the router cannot tell: a callee reads them instead of a raw path filter.
@@ -652,6 +658,9 @@ jobs:
     # (lane/merge-train, never labeled) builds too: its last member squashes to the tip's tree.
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-machine-channel.yml') && (github.event_name != 'pull_request' || (github.event.pull_request.head.ref == 'lane/merge-train' && github.event.pull_request.head.repo.full_name == github.repository) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && (contains(github.event.pull_request.labels.*.name, 'ready-to-land') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) }}
     uses: ./.github/workflows/cmux-machine-channel.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-machine-channel-pr-head-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     with:
       build: ${{ needs.route.outputs.machine_channel_build }}
       x86_64_target_set: ${{ needs.route.outputs.machine_channel_x86_64_target_set }}
@@ -672,6 +681,9 @@ jobs:
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
     if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!cancelled() && !failure() && needs.compile-preflight.result == 'success' && (contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-size-budget.yml'))) }}
     uses: ./.github/workflows/cmux-next-size-budget.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-size-budget-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     with:
       web_bundle_key: ${{ needs.compile-preflight.outputs.web_bundle_key }}
       web_bundle_transport: ${{ needs.compile-preflight.outputs.web_bundle_transport }}
@@ -685,6 +697,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-pane-transport-bench.yml') }}
     uses: ./.github/workflows/cmux-next-pane-transport-bench.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-next-pane-transport-bench-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -693,6 +708,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-ui-shells.yml') }}
     uses: ./.github/workflows/cmux-next-ui-shells.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-next-ui-shells-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -701,6 +719,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-sidebar-bench.yml') }}
     uses: ./.github/workflows/cmux-next-sidebar-bench.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-next-sidebar-bench-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -710,6 +731,9 @@ jobs:
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
     if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (contains(fromJSON(needs.route.outputs.start || '[]'), 'swift-acpmux-protocol.yml')) }}
     uses: ./.github/workflows/swift-acpmux-protocol.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-swift-logic-ratchet-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     with:
       check: ratchet
     permissions:
@@ -720,6 +744,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-motion-frames.yml') }}
     uses: ./.github/workflows/cmux-next-motion-frames.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-motion-frames-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
     permissions:
@@ -733,6 +760,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'bench-relevance-pr.yml') }}
     uses: ./.github/workflows/bench-relevance-pr.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-bench-baselines-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -741,6 +771,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'transcript-replay-perf-report.yml') }}
     uses: ./.github/workflows/transcript-replay-perf-report.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-transcript-replay-perf-report-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -751,6 +784,9 @@ jobs:
     needs: [route, fast-gates]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'screen-share-drop-gate.yml') }}
     uses: ./.github/workflows/screen-share-drop-gate.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-screen-share-drop-gate-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -761,6 +797,9 @@ jobs:
     needs: [route, fast-gates]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-chat-index-bench.yml') }}
     uses: ./.github/workflows/cmux-chat-index-bench.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-chat-index-bench-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
   cmux-relay-bench:
@@ -770,6 +809,9 @@ jobs:
     needs: [route, fast-gates]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-relay-bench.yml') }}
     uses: ./.github/workflows/cmux-relay-bench.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-relay-bench-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -778,6 +820,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'nightly-pr-build.yml') }}
     uses: ./.github/workflows/nightly-pr-build.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-nightly-pr-build-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     # actions: read is its coalesce job's (skipped on a pull request); GitHub checks the callee's permissions at startup.
     permissions:
       actions: read
@@ -789,6 +834,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'first-run-setup-check.yml') }}
     uses: ./.github/workflows/first-run-setup-check.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-first-run-setup-check-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -797,6 +845,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'first-run-decisions-check.yml') }}
     uses: ./.github/workflows/first-run-decisions-check.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-first-run-decisions-check-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     # pull-requests: write is the post job's, which puts the count in the PR's cmux status comment.
     permissions:
       contents: read
@@ -807,6 +858,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-cef-shim-compile.yml') }}
     uses: ./.github/workflows/cmux-next-cef-shim-compile.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-next-cef-shim-compile-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -815,6 +869,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'classic-api-guard.yml') }}
     uses: ./.github/workflows/classic-api-guard.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-classic-api-guard-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: read
@@ -824,6 +881,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cloud-ops-served-by-platform.yml') }}
     uses: ./.github/workflows/cloud-ops-served-by-platform.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cloud-ops-served-by-platform-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     # The cmux-platform app token's key (cmux-bot), by name; a fork's pull request gets none and is judged on the readers.
     # Never `secrets: inherit`: that hands a pull request's run the R2 cache write credentials too
     # (tests/test_ci_pull_request_caches_are_read_only.py, red on feat-cmux-next since #71316).
@@ -837,6 +897,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-guards.yml') }}
     uses: ./.github/workflows/cmux-next-guards.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-next-guards-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     # By name, never `secrets: inherit` (tests/test_ci_pull_request_caches_are_read_only.py): the pinned asset
     # store check, the base-red tooling check's pool tokens and app keys.
     secrets:
@@ -863,6 +926,9 @@ jobs:
     # A pull request does not run Swift package tests. A push of feat-cmux-next still starts swift-linux-packages.yml on its own.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'swift-linux-packages.yml') }}
     uses: ./.github/workflows/swift-linux-packages.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-swift-linux-packages-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     # A called workflow may ask no more than its caller job grants; with none granted here, every run
     # ended startup_failure with 0 jobs (swift-linux-packages.yml asks contents: read).
     permissions:
@@ -875,6 +941,9 @@ jobs:
     needs: [route, fast-gates]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'ios-link-ffi-linux.yml') }}
     uses: ./.github/workflows/ios-link-ffi-linux.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-ios-link-ffi-linux-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -885,6 +954,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-rd-windows.yml') }}
     uses: ./.github/workflows/cmux-rd-windows.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-cmux-rd-windows-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write  # the callee's live-host jobs (never on pull_request) request it; GitHub checks it at startup
@@ -896,6 +968,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'ios-source-scanners-linux.yml') }}
     uses: ./.github/workflows/ios-source-scanners-linux.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-ios-source-scanners-linux-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
 
@@ -911,6 +986,9 @@ jobs:
     needs: route
     if: ${{ !cancelled() && needs.route.result == 'success' }}
     uses: ./.github/workflows/cmux-next-compile-preflight.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-compile-preflight-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     with:
       web: ${{ needs.route.outputs.preflight_web || 'true' }}
       source_ref: ${{ github.sha }}
@@ -930,6 +1008,9 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
     uses: ./.github/workflows/cmux-next-fast-gates.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-fast-gates-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     # Reusable workflows do not receive repository secrets implicitly (including status-post fallbacks).
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -953,6 +1034,9 @@ jobs:
     needs: [route, fast-gates]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') }}
     uses: ./.github/workflows/pr-pipeline.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     with:
       defer_web_browser: true
       jobs: ${{ needs.route.outputs.table || '' }}
@@ -978,6 +1062,9 @@ jobs:
     needs: [route, fast-gates, compile-preflight]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'full-ci') || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && needs.compile-preflight.result == 'success' && contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') && contains(fromJSON(needs.route.outputs.table || '[]'), 'web-browser') }}
     uses: ./.github/workflows/pr-pipeline.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-web-pipeline-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
     with:
       jobs: '["web-browser"]'
       web_browser_only: true
@@ -1207,6 +1294,9 @@ jobs:
     needs: pipeline
     if: ${{ (failure() && needs.pipeline.result == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && format('{0}', vars.CI_HEAD_FAIL_FAST) != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/head-fail-fast.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-fail-fast-${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
+      cancel-in-progress: false
     with:
       workflow: pr-router.yml
     permissions:
