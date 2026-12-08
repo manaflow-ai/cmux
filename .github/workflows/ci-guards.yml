@@ -920,6 +920,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_quota_rerun.py
 
+      - name: Validate the CLA guard admits exactly the lander-bot successor pin
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cla_guard_lander_successor.py
+
       - name: Validate shallow complexity comparison fetching
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_fetch_complexity_base.py
