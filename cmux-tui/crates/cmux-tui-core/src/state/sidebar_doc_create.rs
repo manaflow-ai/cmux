@@ -21,14 +21,19 @@
 //! - `afterCurrent`: right after the item of the active workspace (an agent
 //!   or script create: after its creator and the creator's earlier
 //!   children), in its group; `top` when that workspace is Home, is one of
-//!   the new ones, or has no item in this machine's section (pinned, a
-//!   custom section, closed), or its group shows in another room than the
-//!   new workspace's.
+//!   the new ones, or has no item in this machine's section or in a group of
+//!   the Pinned band (pinned at the band's top level, a custom section,
+//!   closed), or its group shows in another room than the new workspace's.
 //! - `bottom`: not decided here. The old order appends the row and the
 //!   document follows (after the last loose row, before trailing groups).
+//!
+//! A member of a pinned group is a row of its group like any other (only a
+//! row at the band's top level is pinned), so a new workspace made from one
+//! joins that group under both values, as in a machine section's group. It
+//! is not pinned: only an item placed at the band's top level is.
 
 use cmux_layout_reducer::sidebar_doc::reduce::Batch;
-use cmux_layout_reducer::sidebar_doc::{Body, Doc, Op, Target, WorkspaceRef};
+use cmux_layout_reducer::sidebar_doc::{Body, Doc, Op, PINNED_SECTION_ID, Target, WorkspaceRef};
 use rusqlite::Transaction;
 
 use super::sidebar_doc_store as store;
@@ -215,7 +220,12 @@ fn after_anchor(
     }
     let Some(id) = workspace_public_id_for_key(transaction, anchor)? else { return Ok(None) };
     let Some(item) = doc.workspace_item(&WorkspaceRef::new(local, &id)) else { return Ok(None) };
-    if doc.section(&item.section).and_then(|section| section.kind.machine()) != Some(local) {
+    let in_machine =
+        doc.section(&item.section).and_then(|section| section.kind.machine()) == Some(local);
+    // A group of the Pinned band lists its members there: such a member is a
+    // row of its group, not a pinned row (that is the band's top level).
+    let in_pinned_group = item.section == PINNED_SECTION_ID && item.parent.is_some();
+    if !in_machine && !in_pinned_group {
         return Ok(None);
     }
     let mut last = item;
