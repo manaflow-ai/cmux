@@ -231,8 +231,10 @@ dispatch context and answers `routes: ["hit"]`, and `debug.mouse` answers an err
 the short way unseen. A window that was never ordered in gets no scroll from the application.
 
 `debug.key` for a window that is not key stays the verb's own routing: only the key window gets a key
-from AppKit. A lane that needs every local monitor to see its keys in an app that is never activated
-plays them as a `sequence` with `key_window`, which gives a window the keyboard first.
+from AppKit. A lane that needs every local monitor to see its keys plays them as a `sequence` with
+`key_window`, which gives a window the keyboard first. In an app that is not active no window becomes
+key, and the verb answers an error; `address_when_inactive: true` then addresses each key to that
+window, and the keys pass the application and every monitor all the same.
 
 ## 5. Replay
 
