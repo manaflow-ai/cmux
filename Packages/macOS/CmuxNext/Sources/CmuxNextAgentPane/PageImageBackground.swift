@@ -37,6 +37,17 @@ enum PageImageBackground {
         pageIsOpaque || image.cgImage(forProposedRect: nil, context: nil, hints: nil)?.keepsClearPixels == true
     }
 
+    /// How a page's picture is taken (``AgentPaneView/pageImage()``).
+    enum Plan: Equatable { case snapshot, clearPicture, none }
+
+    /// A page whose snapshot keeps clear areas, or paints an opaque background, is its ordinary snapshot. A Chromium
+    /// page that is clear (its snapshot is a JPEG: black there) is its alpha-keeping PNG picture, so a relaunch and a
+    /// reload have a last frame over a see-through window too; any other clear page has none.
+    static func plan(keepsClearAreas: Bool, pageIsOpaque: Bool, isChromium: Bool) -> Plan {
+        if keepsClearAreas || pageIsOpaque { return .snapshot }
+        return isChromium ? .clearPicture : .none
+    }
+
     @MainActor
     static func cover(_ page: NSImage?, color: ThemeRGB, pageIsOpaque: Bool, keepsClearAreas: Bool) -> NSImage? {
         guard let page, keepsClearAreas || pageIsOpaque else { return nil }

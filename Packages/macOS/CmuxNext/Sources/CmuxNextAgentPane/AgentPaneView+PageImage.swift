@@ -8,10 +8,21 @@ extension AgentPaneView {
     /// (``PageImageBackground/cover(_:color:pageIsOpaque:keepsClearAreas:)``).
     public func pageImage() async -> NSImage? {
         // Read before and after: the page can move to or from Chromium while its picture is taken.
-        guard snapshotKeepsClearAreas || Self.pageIsOpaque(surfaceKind, in: self) else { return nil }
-        let image = await snapshotPage()
+        let opaque = Self.pageIsOpaque(surfaceKind, in: self)
         let under = performWithTheme { AgentPaneTheme.underPageColor(themeTokens, surface: surfaceKind) }
-        return PageImageBackground.cover(image, color: under, pageIsOpaque: Self.pageIsOpaque(surfaceKind, in: self),
+        switch PageImageBackground.plan(keepsClearAreas: snapshotKeepsClearAreas, pageIsOpaque: opaque, isChromium: pageDrawsOverCovers) {
+        case .none:
+            return nil
+        case .clearPicture:
+            // A Chromium page over a see-through window: its JPEG snapshot is black where the page is clear, so it
+            // was never a picture and no relaunch had a last frame to draw. Its PNG keeps the clear pixels.
+            guard let page, let shot = await page.picture(maxPixelWidth: max(1, page.bounds.width * (window?.backingScaleFactor ?? 2))) else { return nil }
+            return PageImageBackground.cover(NSImage(cgImage: shot, size: page.bounds.size), color: under, pageIsOpaque: false, keepsClearAreas: true)
+        case .snapshot:
+            break
+        }
+        let image = await snapshotPage()
+        return PageImageBackground.cover(image, color: under, pageIsOpaque: opaque,
                                          keepsClearAreas: snapshotKeepsClearAreas)
     }
 
