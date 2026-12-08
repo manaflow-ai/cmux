@@ -203,4 +203,4 @@ jobs:
         timeout-minutes: 1
         env:
           APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
-        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py end cmux-next-tip-suite-dispatch/dispatch
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py end cmux-next-tip-swift-suite-dispatch/dispatch
