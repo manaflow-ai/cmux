@@ -240,12 +240,17 @@ describe("billing checkout route", () => {
       }));
     }
 
-    test.each(["next_plus", "next_pro", "next_max"])("binds %s to the native account and callback", async (plan) => {
+    test.each([
+      ["next_plus", "next_plus"],
+      ["next_pro", "next_pro"],
+      ["next_max", "next_max"],
+      [" NEXT_PRO ", "next_pro"],
+    ])("binds %s to the native account and callback", async (requestedPlan, plan) => {
       stripeConfigured = true;
       process.env[`STRIPE_PRICE_${plan.toUpperCase()}_MONTHLY`] = "price_configured";
       userResponses = [{ ...signedInUser, clientReadOnlyMetadata: {} }];
 
-      const response = await checkout(plan);
+      const response = await checkout(requestedPlan);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ url: "https://checkout.stripe.com/c/session", plan, flow: "checkout" });
       expect(getUser).toHaveBeenCalledTimes(1);

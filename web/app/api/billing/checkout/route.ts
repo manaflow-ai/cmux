@@ -71,6 +71,7 @@ import {
 import { teamPortalSession } from "../../../../services/billing/teamPortal";
 import {
   isNextPlanId,
+  nextPlanId,
   nextPlanPriceId,
   nextPlanRank,
   type NextPlanId,
@@ -212,8 +213,9 @@ async function nativePersonalCheckout(
 
 function nativeCheckoutPlan(body: unknown): PersonalPlanId | NextPlanId | "team" | null {
   const plan = body && typeof body === "object" ? (body as { plan?: unknown }).plan : null;
-  if (isNextPlanId(plan)) return plan;
-  return plan === "go" || plan === "pro" || plan === "max" || plan === "team" ? plan : null;
+  return plan === "go" || plan === "pro" || plan === "max" || plan === "team"
+    ? plan
+    : nextPlanId(plan);
 }
 
 function nativeCheckoutAttribution(): CheckoutAttribution {
