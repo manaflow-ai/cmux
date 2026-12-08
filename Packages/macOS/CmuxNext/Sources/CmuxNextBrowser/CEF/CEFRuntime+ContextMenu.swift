@@ -1,7 +1,11 @@
 import AppKit
+import CmuxNextDesign
 import Foundation
 
 extension CEFRuntime {
+    /// Chromium's `IDC_SAVE_PAGE` (`chrome_command_ids.h`), shown as "Save As…" in the page context menu.
+    static let chromiumSavePageCommandID = 35004
+
     /// Chromium's page menu. A tab with a host gets the model without the
     /// link, image and selection rows (the host shows the cmux rows for
     /// them, the same in both engines) and with the link's text, which
@@ -17,6 +21,14 @@ extension CEFRuntime {
         let location = CGPoint(x: x, y: y)
         let done: (Int?) -> Void = { [weak self, weak tab] id in
             guard let self else { return }
+            // In-tree pages cannot run Chromium's native SavePackageFilePicker (IsInvisiblePageWindow cancels
+            // unhandled dialogs, and CEF's OnFileDialog passes filter index 0 which SIGTRAPs SavePackage::Init).
+            // Dismiss Chromium's menu and run cmux's download-backed Save Page As panel instead.
+            if id == Self.chromiumSavePageCommandID, InTreePages.shared.isActive, let tab {
+                self.shim?.contextMenuDone(token, -1, 0)
+                _ = tab.promptSavePage()
+                return
+            }
             switch BrowserViewSource.contextMenuAction(for: id, target: target, pageURL: tab?.state.url, canOpenInHost: tab?.delegate != nil) {
             case .openViewSource(let source):
                 self.shim?.contextMenuDone(token, -1, 0)
