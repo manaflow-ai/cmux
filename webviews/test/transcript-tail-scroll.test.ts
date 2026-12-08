@@ -152,6 +152,25 @@ await requireBrowserLane("transcript-tail-scroll.test.ts", async () => {
       const afterRows = await page.evaluate(visibleRows);
       const after = afterRows.find((row) => row.id === before.id);
       console.log(`transcript-tail-scroll ${tail} rows after prepend: ${JSON.stringify({ before, afterRows })}`);
+      if (!after) {
+        console.log(
+          "transcript-tail-scroll missing anchor:",
+          await page.evaluate(() => {
+            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+            const view = scroller.getBoundingClientRect();
+            return {
+              scrollTop: scroller.scrollTop,
+              scrollHeight: scroller.scrollHeight,
+              height: scroller.clientHeight,
+              rows: Array.from(scroller.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")).map((row) => ({
+                id: row.dataset.rowId,
+                top: row.getBoundingClientRect().top - view.top,
+                height: row.getBoundingClientRect().height,
+              })),
+            };
+          }),
+        );
+      }
       expect(after?.id).toBe(before.id);
       expect(Math.abs(after!.top - before.top)).toBeLessThanOrEqual(1);
       // And the reader goes on up into it.
