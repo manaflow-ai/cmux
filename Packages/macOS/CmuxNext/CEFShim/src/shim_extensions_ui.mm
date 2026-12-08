@@ -68,6 +68,9 @@ std::string DisplayAddress(CefRefPtr<CefBrowser> browser, const std::string& url
   if (display == "chrome://newtab/" || display == "chrome://newtab") {
     return "chrome://newtab/";
   }
+  if (display.rfind("view-source:", 0) == 0) {
+    return display;
+  }
   return url;
 }
 
