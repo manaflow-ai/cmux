@@ -7,7 +7,7 @@ public import AppKit
 /// One per drag source. Feed it the live slot on every drag update with `update(_:)`; call
 /// `reset()` when the drag ends or is cancelled so the next drag starts quiet. The slot is any
 /// `Hashable` (an insertion index, a row id, an enum of "before X / into group Y"), shared by
-/// tab drags in the vertical left sidebar and the horizontal tab bar.
+/// tab drags in the vertical left sidebar.
 ///
 /// System settings: the tap goes through `NSHapticFeedbackManager.defaultPerformer`, which plays
 /// nothing when the person turned off "Force Click and haptic feedback" in System Settings >

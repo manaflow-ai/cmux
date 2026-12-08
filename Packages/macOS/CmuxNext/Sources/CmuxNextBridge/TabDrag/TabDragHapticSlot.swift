@@ -2,24 +2,21 @@ package import AppKit
 package import CmuxNextSidebar
 
 /// Where a tab or workspace drag between surfaces would drop (`TabDragSession`), as its trackpad tick reads
-/// it (`DragReorderHaptics`): only a horizontal tab strip's slot or a vertical left-sidebar slot ticks.
-/// Pane splits, columns, docks, pane merges, tear-offs and window moves tap nothing.
-/// The drag inside its own strip ticks there (`TabStripDrag.haptics`); the session starts where it left off.
+/// it (`DragReorderHaptics`): only a vertical left-sidebar slot ticks. Horizontal tab strips, pane splits,
+/// columns, docks, pane merges, tear-offs and window moves tap nothing.
 package struct TabDragHapticSlot: Hashable {
-    /// The surface the slot belongs to (`strip:<id>`, `sidebar`, `sidebar:<window>`): moving to another one
-    /// is the deeper tap.
+    /// The sidebar surface the slot belongs to (`sidebar`, `sidebar:<window>`): moving to another window's
+    /// sidebar is the deeper tap.
     package var surface: String
     package var place: String
 
     package init?(_ outcome: TabDragOutcome) {
         switch outcome {
-        case let .strip(stripID, index, groupID):
-            (surface, place) = ("strip:\(stripID)", "\(index):\(groupID ?? "")")
         case let .newWorkspace(groupID, index), let .moveWorkspace(groupID, index):
             (surface, place) = ("sidebar", "gap:\(groupID ?? ""):\(index.map(String.init) ?? "")")
         case let .workspace(id):
             (surface, place) = ("sidebar", "into:\(id)")
-        case .newSplit, .newColumn, .newDock, .tearOff, .moveWindow, .moveWorkspaceToNewWindow, .cancel:
+        case .strip, .newSplit, .newColumn, .newDock, .tearOff, .moveWindow, .moveWorkspaceToNewWindow, .cancel:
             return nil
         }
     }

@@ -5,16 +5,18 @@ import AppKit
 import Foundation
 import Testing
 
-/// A tab or workspace dragged between surfaces ticks the trackpad only for a horizontal tab strip's slot
-/// or a vertical left-sidebar slot (`TabDragHapticSlot`). Pane splits, columns, docks, pane merges,
-/// window drops and tear-offs never tick.
+/// A tab or workspace dragged between surfaces ticks the trackpad only for a vertical left-sidebar slot
+/// (`TabDragHapticSlot`). Horizontal tab strips, pane splits, columns, docks, pane merges, window drops
+/// and tear-offs never tick.
 @MainActor
 struct TabDragHapticSlotTests {
-    @Test func slotsFollowTabStripAndSidebarOutcomesAndPaneOrPointerOutcomesHaveNone() {
-        let strip = UUID()
-        #expect(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)) != TabDragHapticSlot(.strip(stripID: strip, index: 2, groupID: nil)))
-        #expect(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)) == TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)))
-        // Dragging over panes never ticks.
+    @Test func slotsFollowSidebarOutcomesOnlyAndStripPaneOrPointerOutcomesHaveNone() {
+        #expect(TabDragHapticSlot(.newWorkspace(groupID: nil, index: 1)) != TabDragHapticSlot(.newWorkspace(groupID: nil, index: 2)))
+        #expect(TabDragHapticSlot(.newWorkspace(groupID: nil, index: 1)) == TabDragHapticSlot(.newWorkspace(groupID: nil, index: 1)))
+        #expect(TabDragHapticSlot(.moveWorkspace(groupID: nil, index: 0)) != nil)
+        #expect(TabDragHapticSlot(.workspace(id: "w")) != nil)
+        // Horizontal tab strips and dragging over panes never tick.
+        #expect(TabDragHapticSlot(.strip(stripID: UUID(), index: 1, groupID: nil)) == nil)
         #expect(TabDragHapticSlot(.newSplit(paneID: "p1", edge: .right)) == nil)
         #expect(TabDragHapticSlot(.newColumn(screenID: "s1", afterColumnID: "c1")) == nil)
         #expect(TabDragHapticSlot(.newDock(screenID: "s1", edge: "bottom")) == nil)
@@ -44,28 +46,23 @@ struct TabDragHapticSlotTests {
         #expect(TabDragHapticSlot(WorkspaceDragOutcome.cancel) == nil)
     }
 
-    @Test func aMoveWithinOneSurfaceAligns_anotherSurfaceChangesLevel() throws {
-        let strip = UUID()
-        let a = try #require(TabDragHapticSlot(.strip(stripID: strip, index: 0, groupID: nil)))
-        let b = try #require(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)))
-        let other = try #require(TabDragHapticSlot(.strip(stripID: UUID(), index: 0, groupID: nil)))
+    @Test func aMoveWithinOneSidebarAligns_anotherWindowSidebarChangesLevel() throws {
         let gap = try #require(TabDragHapticSlot(.newWorkspace(groupID: nil, index: 2)))
         let into = try #require(TabDragHapticSlot(.workspace(id: "w")))
-        #expect(TabDragHapticSlot.pattern(a, b) == .alignment)
+        let win1 = try #require(TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w1", target: .position(DropPosition(section: .pinned, index: 0)))))
+        let win2 = try #require(TabDragHapticSlot(WorkspaceDragOutcome.window(id: "w2", target: .position(DropPosition(section: .pinned, index: 0)))))
         #expect(TabDragHapticSlot.pattern(gap, into) == .alignment, "both in the sidebar")
-        #expect(TabDragHapticSlot.pattern(a, other) == .levelChange)
-        #expect(TabDragHapticSlot.pattern(b, gap) == .levelChange)
+        #expect(TabDragHapticSlot.pattern(win1, win2) == .levelChange, "crossing to another window's sidebar")
     }
 
-    @Test func aTearOffBetweenTwoSlotsTicksOnlyForTheSlotChange() {
+    @Test func aTearOffBetweenTwoSidebarSlotsTicksOnlyForTheSlotChange() {
         var played: [NSHapticFeedbackManager.FeedbackPattern] = []
         var haptics = DragReorderHaptics<TabDragHapticSlot>(pattern: TabDragHapticSlot.pattern) { played.append($0) }
-        let strip = UUID()
-        haptics.update(TabDragHapticSlot(.strip(stripID: strip, index: 0, groupID: nil)))
+        haptics.update(TabDragHapticSlot(.newWorkspace(groupID: nil, index: 0)))
         for x in 0..<5 { haptics.update(TabDragHapticSlot(.tearOff(screenPoint: CGPoint(x: x, y: 0)))) }
-        haptics.update(TabDragHapticSlot(.strip(stripID: strip, index: 0, groupID: nil)))
+        haptics.update(TabDragHapticSlot(.newWorkspace(groupID: nil, index: 0)))
         #expect(played.isEmpty, "out and back to the same slot")
-        haptics.update(TabDragHapticSlot(.strip(stripID: strip, index: 1, groupID: nil)))
+        haptics.update(TabDragHapticSlot(.newWorkspace(groupID: nil, index: 1)))
         #expect(played == [.alignment])
     }
 }
