@@ -1,4 +1,5 @@
 public import Foundation
+import CmuxNextDesignTokens
 
 /// A background that changes through the day (`appearance.backgroundSchedule`): each entry's
 /// picture shows from its time until the next entry's. A time is a local clock time (`07:00`) or a
@@ -36,24 +37,10 @@ public nonisolated struct BackdropTimeOfDay: Equatable, Sendable {
 
     /// Reads one schedule key: `H:MM` or `HH:MM` (24 h), or `dawn` | `sunrise` | `noon` | `sunset` |
     /// `dusk` with an optional `+N` / `-N` offset in `m` or `h` (`sunset-30m`, `dusk+90m`, `sunrise+1h`), as written.
+    /// cmux-design-core's `wallpaper.timeOfDayWhen`.
     public static func when(_ text: String) -> When? {
-        if let colon = text.firstIndex(of: ":") {
-            let hour = text[..<colon], minute = text[text.index(after: colon)...]
-            guard (1...2).contains(hour.count), minute.count == 2, Self.digits(hour), Self.digits(minute),
-                  let h = Int(hour), let m = Int(minute), (0..<24).contains(h), (0..<60).contains(m) else { return nil }
-            return .clock(minutes: h * 60 + m)
-        }
-        let sign = text.firstIndex { $0 == "+" || $0 == "-" } ?? text.endIndex
-        guard let event = SunEvent(rawValue: String(text[..<sign])) else { return nil }
-        guard sign != text.endIndex else { return .sun(event, offset: 0) }
-        var amount = text[text.index(after: sign)...]
-        guard let unit = amount.popLast(), unit == "m" || unit == "h", !amount.isEmpty, Self.digits(amount),
-              let count = Int(amount), count <= (unit == "m" ? 1_440 : 24) else { return nil }
-        let seconds = TimeInterval(count) * (unit == "h" ? 3_600 : 60)
-        return .sun(event, offset: text[sign] == "-" ? -seconds : seconds)
+        DesignCore.value("wallpaper.timeOfDayWhen", ["text": text], as: When?.self, else: nil)
     }
-
-    private static func digits(_ text: Substring) -> Bool { text.allSatisfy { $0.isASCII && $0.isWholeNumber } }
 
     /// Reads a schedule object: every key must be a valid `when` and every value a string
     /// `isValue` accepts; nil otherwise.
@@ -66,59 +53,56 @@ public nonisolated struct BackdropTimeOfDay: Equatable, Sendable {
         return BackdropTimeOfDay(entries: entries)
     }
 
-    /// The entry shown at `date` and when the next one starts (nil: none within a week).
+    /// The entry shown at `date` and when the next one starts (nil: none within a week), from
+    /// cmux-design-core's `wallpaper.timeOfDayResolve` (occurrences over a week around `date`).
     public func resolve(at date: Date, location: BackdropLocation?, calendar: Calendar) -> (value: String?, next: Date?) {
         guard !entries.isEmpty else { return (nil, nil) }
-        // Occurrences over a week around `date`, so a day whose sun events are all skipped (polar
-        // night) and an offset that crosses midnight both find their neighbours.
-        var times: [(date: Date, value: String)] = []
-        for day in -3...3 {
-            guard let other = calendar.date(byAdding: .day, value: day, to: date) else { continue }
-            let start = calendar.startOfDay(for: other)
-            let sun = usesSun ? location.map { $0.sunEvents(on: start, calendar: calendar) } : nil
-            for entry in entries {
-                if let time = occurrence(entry.when, dayStart: start, sun: sun, calendar: calendar) {
-                    times.append((time, entry.value))
-                }
+        let ask = ResolveAsk(entries: entries.map { .init(when: $0.when, value: $0.value) }, t: date.timeIntervalSince1970,
+                             location: location,
+                             zone: BackdropZone(calendar.timeZone, around: date))
+        let reply = DesignCore.value("wallpaper.timeOfDayResolve", ask, else: ResolveReply())
+        return (reply.value, reply.next.map(Date.init(timeIntervalSince1970:)))
+    }
+}
+
+/// `When` as the crate writes it: `{"kind": "clock", "minutes"}` or `{"kind": "sun", "event", "offset"}`.
+nonisolated extension BackdropTimeOfDay.When: Codable {
+    private enum Key: String, CodingKey { case kind, minutes, event, offset }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        switch try c.decode(String.self, forKey: .kind) {
+        case "clock": self = .clock(minutes: try c.decode(Int.self, forKey: .minutes))
+        case "sun":
+            guard let event = BackdropTimeOfDay.SunEvent(rawValue: try c.decode(String.self, forKey: .event)) else {
+                throw DecodingError.dataCorruptedError(forKey: .event, in: c, debugDescription: "unknown sun event")
             }
+            self = .sun(event, offset: try c.decode(Double.self, forKey: .offset))
+        case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "unknown kind \(kind)")
         }
-        times.sort { $0.date < $1.date }
-        let shown = times.last { $0.date <= date }?.value
-        return (shown, times.first { $0.date > date }?.date)
     }
 
-    /// When `when` happens on the local day starting at `dayStart`; nil for a sun event that day lacks.
-    func occurrence(_ when: When, dayStart: Date, sun: SunEvents?, calendar: Calendar) -> Date? {
-        switch when {
-        case .clock(let minutes):
-            return Self.wallTime(minutes * 60, dayStart: dayStart, timeZone: calendar.timeZone)
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        switch self {
+        case .clock(let minutes): try c.encode("clock", forKey: .kind); try c.encode(minutes, forKey: .minutes)
         case .sun(let event, let offset):
-            guard let sun else { return nil }
-            let time: Date? = switch event {
-            case .dawn: sun.dawn
-            case .sunrise: sun.sunrise
-            case .noon: sun.noon
-            case .sunset: sun.sunset
-            case .dusk: sun.dusk
-            }
-            return time?.addingTimeInterval(offset)
+            try c.encode("sun", forKey: .kind); try c.encode(event.rawValue, forKey: .event); try c.encode(offset, forKey: .offset)
         }
     }
+}
 
-    /// The instant the local clock reads `seconds` past midnight on the day starting at `dayStart`:
-    /// its first occurrence when a fall-back repeats it, the end of the gap when a spring-forward skips it.
-    static func wallTime(_ seconds: Int, dayStart: Date, timeZone: TimeZone) -> Date {
-        // The day's wall clock as if it were UTC, then each offset the zone uses around it.
-        let wallMidnight = dayStart.timeIntervalSince1970 + Double(timeZone.secondsFromGMT(for: dayStart))
-        let wall = wallMidnight + Double(seconds)
-        let offsets = Set([timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: wall - 86_400)),
-                           timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: wall)),
-                           timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: wall + 86_400))])
-        let candidates = offsets.map { Date(timeIntervalSince1970: wall - Double($0)) }
-        let valid = candidates.filter { Double(timeZone.secondsFromGMT(for: $0)) + $0.timeIntervalSince1970 == wall }
-        if let first = valid.min() { return first }
-        // In a gap: the transition that skipped it.
-        let earliest = candidates.min() ?? Date(timeIntervalSince1970: wall)
-        return timeZone.nextDaylightSavingTimeTransition(after: earliest.addingTimeInterval(-1)) ?? earliest
-    }
+/// `wallpaper.timeOfDayResolve`'s request.
+private nonisolated struct ResolveAsk: Encodable {
+    struct Entry: Encodable { let when: BackdropTimeOfDay.When; let value: String }
+    let entries: [Entry]
+    let t: Double
+    let location: BackdropLocation?
+    let zone: BackdropZone
+}
+
+/// `wallpaper.timeOfDayResolve`'s reply: the value shown and the next change, in Unix seconds.
+private nonisolated struct ResolveReply: Decodable {
+    var value: String?
+    var next: Double?
 }

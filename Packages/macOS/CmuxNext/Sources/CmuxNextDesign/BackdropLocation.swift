@@ -1,9 +1,10 @@
 public import Foundation
+import CmuxNextDesignTokens
 
 /// Where the sun events and a dynamic wallpaper's sun positions are read for
 /// (`appearance.backgroundLocation`): degrees north and east. Unset, the system time zone's city
 /// from the tz database's `zone.tab`, so cmux never asks for the person's location.
-public nonisolated struct BackdropLocation: Equatable, Hashable, Sendable {
+public nonisolated struct BackdropLocation: Equatable, Hashable, Sendable, Codable {
     public let latitude: Double
     public let longitude: Double
 
@@ -15,11 +16,9 @@ public nonisolated struct BackdropLocation: Equatable, Hashable, Sendable {
     /// Reads `"LAT,LON"` (`"37.77,-122.42"`, spaces allowed); nil for anything else or a value
     /// outside -90...90, -180...180.
     public init?(text: String) {
-        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count == 2, let latitude = Double(parts[0]), let longitude = Double(parts[1]),
-              latitude.isFinite, longitude.isFinite, abs(latitude) <= 90, abs(longitude) <= 180 else { return nil }
-        self.init(latitude: latitude, longitude: longitude)
+        guard let location = DesignCore.value("wallpaper.locationParse", ["text": text], as: BackdropLocation?.self, else: nil)
+        else { return nil }
+        self = location
     }
 
     /// The tz database's table of time zones and their cities.
@@ -44,33 +43,13 @@ public nonisolated struct BackdropLocation: Equatable, Hashable, Sendable {
         Task.detached(priority: .utility) { _ = Self.zones.count }
     }
 
-    /// The rows of a `zone.tab`: `CC<TAB>±DDMM[SS]±DDDMM[SS]<TAB>Zone[<TAB>comment]`.
+    /// The rows of a `zone.tab`: `CC<TAB>±DDMM[SS]±DDDMM[SS]<TAB>Zone[<TAB>comment]` (`wallpaper.zoneTable`).
     static func parseZoneTable(_ text: String) -> [String: BackdropLocation] {
-        var zones: [String: BackdropLocation] = [:]
-        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
-            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard fields.count >= 3, let location = coordinates(String(fields[1])) else { continue }
-            zones[String(fields[2])] = location
-        }
-        return zones
+        DesignCore.value("wallpaper.zoneTable", ["text": text], else: [:])
     }
 
-    /// ISO 6709 `±DDMM±DDDMM` or `±DDMMSS±DDDMMSS`.
+    /// ISO 6709 `±DDMM±DDDMM` or `±DDMMSS±DDDMMSS` (`wallpaper.locationCoordinates`).
     static func coordinates(_ text: String) -> BackdropLocation? {
-        guard let split = text.dropFirst().firstIndex(where: { $0 == "+" || $0 == "-" }) else { return nil }
-        guard let latitude = angle(text[..<split], degreeDigits: 2), let longitude = angle(text[split...], degreeDigits: 3)
-        else { return nil }
-        return BackdropLocation(latitude: latitude, longitude: longitude)
-    }
-
-    private static func angle(_ text: Substring, degreeDigits: Int) -> Double? {
-        guard let sign = text.first, sign == "+" || sign == "-" else { return nil }
-        let digits = Array(text.dropFirst())
-        guard digits.count == degreeDigits + 2 || digits.count == degreeDigits + 4, digits.allSatisfy(\.isASCII),
-              let degrees = Double(String(digits[..<degreeDigits])),
-              let minutes = Double(String(digits[degreeDigits..<(degreeDigits + 2)])) else { return nil }
-        let seconds = digits.count > degreeDigits + 2 ? Double(String(digits[(degreeDigits + 2)...])) ?? 0 : 0
-        let value = degrees + minutes / 60 + seconds / 3_600
-        return sign == "-" ? -value : value
+        DesignCore.value("wallpaper.locationCoordinates", ["text": text], as: BackdropLocation?.self, else: nil)
     }
 }

@@ -44,13 +44,13 @@ nonisolated extension SunPosition {
 nonisolated extension BackdropLocation {
     /// The sun's position at `date` seen from here.
     public func sunPosition(at date: Date) -> SunPosition {
-        DesignCore.value("wallpaper.sunPosition", SunAsk(location: .init(self), t: date.timeIntervalSince1970),
+        DesignCore.value("wallpaper.sunPosition", SunAsk(location: self, t: date.timeIntervalSince1970),
                          else: SunPosition(altitude: 90, azimuth: 180))
     }
 
     /// The sun events of the local day holding `date` in `calendar`'s time zone.
     public func sunEvents(on date: Date, calendar: Calendar) -> SunEvents {
-        let ask = SunAsk(location: .init(self), t: date.timeIntervalSince1970, zone: .init(calendar.timeZone, around: date))
+        let ask = SunAsk(location: self, t: date.timeIntervalSince1970, zone: .init(calendar.timeZone, around: date))
         let reply = DesignCore.value("wallpaper.sunEvents", ask, else: SunEventsReply(noon: date.timeIntervalSince1970))
         func at(_ t: Double?) -> Date? { t.map(Date.init(timeIntervalSince1970:)) }
         return SunEvents(dawn: at(reply.dawn), sunrise: at(reply.sunrise), noon: Date(timeIntervalSince1970: reply.noon),
@@ -60,13 +60,7 @@ nonisolated extension BackdropLocation {
 
 /// The `{location, t, zone}` request of the sun ops.
 private nonisolated struct SunAsk: Encodable {
-    struct Location: Encodable {
-        let latitude: Double
-        let longitude: Double
-        init(_ location: BackdropLocation) { (latitude, longitude) = (location.latitude, location.longitude) }
-    }
-
-    let location: Location
+    let location: BackdropLocation
     let t: Double
     var zone: BackdropZone?
 }
