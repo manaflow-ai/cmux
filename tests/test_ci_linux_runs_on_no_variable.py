@@ -65,8 +65,6 @@ REMAINING: dict[str, int] = {
     "language-boundaries.yml": 1,
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 3,
-    # handoff: SIGNER_HANDOFF_RUNNER names the signer that receives the NIGHTLY signing keys (RFD 0265).
-    "signer-key-handoff.yml": 1,
 }
 
 

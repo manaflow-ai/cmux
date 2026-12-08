@@ -364,10 +364,6 @@
     "CI_REPAIR_SKIP_FLEET": {
       "fallback": "another runner pool",
       "after_minutes": 10
-    },
-    "SIGNER_HANDOFF_RUNNER": {
-      "fallback": "none by design: unset skips the one-shot job (its if: needs the variable), and the keys must land on the one signing Mac named, so no other pool may take it",
-      "after_minutes": 5
     }
   },
   "nightly_workflow_marker": "nightly",
