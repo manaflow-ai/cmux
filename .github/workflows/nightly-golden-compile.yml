@@ -67,6 +67,21 @@ jobs:
       CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS: "0"
       BUILD_SHA: ${{ inputs.sha || github.sha }}
     steps:
+      - name: Preserve the previous checkout for Git fetch negotiation
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: sh
+        env:
+          GIT_NO_LAZY_FETCH: "1"
+        run: |
+          [ -d .git ] && [ ! -L .git ] || exit 0
+          origin=$(git --git-dir=.git config --local --get remote.origin.url) || exit 0
+          [ "$origin" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" ] || exit 0
+          # A detached HEAD is not advertised by itself. Keep one local ref outside the branches
+          # actions/checkout clears so the fetch can negotiate the objects already in this slot.
+          base=$(git --git-dir=.git rev-parse --verify -q 'HEAD^{commit}') || exit 0
+          git -c core.hooksPath=/dev/null --git-dir=.git update-ref --no-deref refs/cmux/nightly-golden-checkout-base "$base"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ env.BUILD_SHA }}
