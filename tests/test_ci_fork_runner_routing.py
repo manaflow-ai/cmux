@@ -1206,8 +1206,10 @@ def pull_request_target_fork_errors(name: str, text: str) -> list[str]:
     return errors
 
 
-# Pinned CLA workflows: their fork-head branch lands as its own reviewed CLA policy change.
-PULL_REQUEST_TARGET_FORK_PENDING = {"cla.yml", "cla-policy-guard.yml"}
+# Pinned workflows: their fork-head branch lands as its own reviewed change. The CLA pair is pinned by
+# scripts/ci/validate-cla-policy.rb; web-complexity-trusted.yml is a trusted policy file the complexity gate refuses
+# to see changed beside anything else.
+PULL_REQUEST_TARGET_FORK_PENDING = {"cla.yml", "cla-policy-guard.yml", "web-complexity-trusted.yml"}
 
 
 def fork_exercised_workflows(roots: list[Path] | None = None) -> list[Path]:
@@ -1786,8 +1788,8 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 checked.append(path.name)
             with self.subTest(workflow=path.name):
                 self.assertEqual(pull_request_target_fork_errors(path.name, text), [])
-        # Not vacuous: the write-token bots and the fork-source checkout of web-complexity-trusted are in it.
-        for name in ("web-complexity-trusted.yml", "risk-tier.yml", "backend-migrations.yml", "merge-freeze.yml"):
+        # Not vacuous: the write-token bots are in it.
+        for name in ("risk-tier.yml", "backend-migrations.yml", "merge-freeze.yml"):
             self.assertIn(name, checked)
         owner = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         flow = "on:\n  pull_request_target:\n    types: [opened]\njobs:\n  a:\n    runs-on: "
