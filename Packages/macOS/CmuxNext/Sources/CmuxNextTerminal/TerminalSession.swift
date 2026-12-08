@@ -92,6 +92,8 @@ public final class TerminalSession {
     }
     /// This terminal's content changes, for the launch frame keeper (``TerminalLaunchFrameKeeper``).
     public nonisolated let frameChanges = TerminalFrameChanges()
+    /// The output's pause while this terminal's pane moves in a split, a close, a zoom or an unzoom (``TerminalOutputPause``).
+    nonisolated let outputPause = TerminalOutputPause()
     /// ``close()`` ran: the launch frame keeper forgets this terminal.
     private(set) var isClosed = false
 
@@ -251,7 +253,7 @@ public final class TerminalSession {
             }
         }
 
-        eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, for: self)
+        eventsTask = Self.consume(io.events, probeSource: io.typingProbeSource, changes: frameChanges, pause: outputPause, for: self)
         // Defer first grid report until the view is shown with valid non-zero target layout bounds.
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed { traceSurfaceCreated(io: io) }
@@ -261,6 +263,7 @@ public final class TerminalSession {
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
     // Sendable cleanup only, so it runs on whatever thread releases the session.
     nonisolated deinit {
+        outputPause.close()
         eventsTask?.cancel()
         writerTask?.cancel()
         input.finish()
@@ -361,6 +364,7 @@ public final class TerminalSession {
     /// program enabled it). The encoded bytes reach `io.write`.
     public func sendText(_ text: String) {
         guard let surface = surfaceView.surface, !text.isEmpty else { return }
+        surfaceView.endOutputPauseForInput()
         text.withCString { pointer in
             ghostty_surface_text(surface, pointer, UInt(text.utf8.count))
         }
@@ -472,6 +476,8 @@ public final class TerminalSession {
         view.onClose = nil
         onClose?()
         surfaceView.clipboardRequests.cancelPendingWrite()
+        // A paused loop goes on to its cancel: nothing waits for a pane's move after the close.
+        outputPause.close()
         eventsTask?.cancel(); eventsTask = nil
         writerTask?.cancel(); writerTask = nil
         closeCancels.forEach { $0.cancel() }
@@ -494,11 +500,15 @@ public final class TerminalSession {
     /// may use (nil while the surface still waits for its first content, or none is live). Only
     /// ``handle(_:)`` swaps surfaces, so that lane stays current until the next main-actor event.
     /// `probeSource` names the IO's terminal to the typing probe (``TerminalIO/typingProbeSource``).
+    /// While `pause` is on (the terminal's pane moves, ``TerminalOutputPause``) the loop handles no event: each waits,
+    /// in order, for the pause's end. At rest that costs one atomic load per event.
     private nonisolated static func consume(_ events: AsyncStream<TerminalIOEvent>, probeSource: TypingLatencyProbe.Source?,
-                                            changes: TerminalFrameChanges, for session: TerminalSession) -> Task<Void, Never> {
+                                            changes: TerminalFrameChanges, pause: TerminalOutputPause,
+                                            for session: TerminalSession) -> Task<Void, Never> {
         Task.detached(priority: .high) { [weak session] in
             var lane: TerminalOutputLane?
             for await event in events {
+                if pause.isPaused { await pause.passed() }
                 changes.bump()
                 if case .output(let data) = event, let lane {
                     TypingLatencyProbe.shared.mark(.outputReceived, source: probeSource, next: .object(ObjectIdentifier(lane)))

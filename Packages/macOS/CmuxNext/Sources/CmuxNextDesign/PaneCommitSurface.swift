@@ -32,6 +32,15 @@ public protocol PaneCommitSurface: NSView {
     ///   - ready: Call it once, on the main actor: when a picture drawn for the new size shows in a commit made from
     ///     then on, or in this call (one already shows, or the surface trails its pane, as a Chromium page does).
     func commitWillResize(by change: CGSize, ready: @escaping @MainActor () -> Void)
+
+    /// A frame tick came while the pane's change still waits for this surface's report (at most
+    /// `ScreenContentView.commitBound` of them per change). A surface that learns of its picture only by looking (a
+    /// terminal: its renderer draws on its own thread) looks here and reports. Nothing by default.
+    func commitStillAwaited()
+}
+
+public extension PaneCommitSurface {
+    func commitStillAwaited() {}
 }
 
 public extension NSView {

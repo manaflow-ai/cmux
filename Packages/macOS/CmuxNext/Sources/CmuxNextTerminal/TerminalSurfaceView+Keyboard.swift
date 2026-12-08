@@ -140,6 +140,7 @@ extension TerminalSurfaceView {
         composing: Bool = false
     ) {
         guard let surface else { return }
+        if action != GHOSTTY_ACTION_RELEASE { endOutputPauseForInput() }
         var keyEvent = GhosttyInput.keyEvent(event, action: action, translationMods: translationEvent?.modifierFlags)
         keyEvent.composing = composing
         // Ghostty encodes control characters from keycode + mods itself so
@@ -159,6 +160,7 @@ extension TerminalSurfaceView {
     /// still interpret it.
     func sendCommittedText(_ text: String, action: ghostty_input_action_e) {
         guard let surface else { return }
+        endOutputPauseForInput()
         var keyEvent = ghostty_input_key_s()
         keyEvent.action = action
         keyEvent.mods = GHOSTTY_MODS_NONE

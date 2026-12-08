@@ -109,6 +109,10 @@ extension ScreenContentView {
     ///
     /// A held snap waits only for the ``PaneCommitSurface``s of its resized panes, at most ``commitBound`` ticks.
     ///
+    /// A terminal reports once its own renderer drew its reflow at the new size, or at its second tick (it then trails
+    /// its pane, as before): `TerminalHostView.commitWillResize`. So a split or a close shows its terminals' new text
+    /// in the frame that shows their panes' new sizes (Aziz, 2026-12-07).
+    ///
     /// It never waits for a terminal's program (the user's rule, 2026-11-28: "resizing windows or panes should never be
     /// blocked by waiting for something for any reason"; it supersedes RESIZE P0 20 and 21, where a key press's snap
     /// waited for each full-screen program's redraw at its new grid, up to 4 refreshes). A key press's grid goes to
@@ -119,6 +123,11 @@ extension ScreenContentView {
         guard frameInput.snapWaitsForContent, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         frameInput.snapRefreshesWaited += 1
         let waited = frameInput.snapRefreshesWaited
+        // A surface that reports only when asked (a terminal's reflow, drawn on its renderer's thread) is asked now.
+        for pane in frameInput.commitAwaited where frameInput.commitSurfaces[pane] != nil {
+            guard let host = context.hosts[pane], host.superview === self else { continue }
+            for surface in host.content.paneCommitSurfaces() { surface.commitStillAwaited() }
+        }
         return waited <= Self.commitBound && frameInput.commitAwaited.contains { frameInput.commitSurfaces[$0] != nil }
     }
 

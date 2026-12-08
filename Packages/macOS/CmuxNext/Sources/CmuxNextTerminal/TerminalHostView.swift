@@ -382,6 +382,8 @@ public final class TerminalHostView: NSView {
     var followsResizeGesture = false
     /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
     var commitMotionRides = 0
+    /// The report a layout change waits for (``commitWillResize(by:ready:)``), and the frame ticks it has waited.
+    var commitReport: (ready: @MainActor () -> Void, ticks: Int)?
     /// Monotonic token bumped each time a commit motion begins so stale pre-resize frames never unlock it.
     var commitMotionGeneration: UInt64 = 0
 

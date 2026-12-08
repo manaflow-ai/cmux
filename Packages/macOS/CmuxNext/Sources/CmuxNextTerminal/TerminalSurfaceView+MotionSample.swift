@@ -12,7 +12,8 @@ extension TerminalSurfaceView {
     /// `debug.motion` `trace_*` sampler (FRAME OWNER S4 defect (a): which present path drew each terminal frame in a
     /// drag): per display frame, each shown terminal surface as `terminal`:
     /// `[x, y, width, height, shown width px, shown height px, frames, off-main presents, fresh presents,
-    /// display passes, main draws, late presents, owned, presenter, host frame]`.
+    /// display passes, main draws, late presents, owned, presenter, host frame, output paused, pauses, pauses ended at
+    /// the limit, pauses ended by a key, pauses refused]` (the last five: ``TerminalOutputPause``).
     /// The rect is the surface layer in window points with a top-left origin (the committed model); `shown` is the
     /// IOSurface the layer shows (0 before the first frame); the counters are Ghostty's render counters, cumulative
     /// (a frame that went through main is one of `frames` that is neither an off-main nor a fresh present);
@@ -37,7 +38,14 @@ extension TerminalSurfaceView {
                           counters.frames, counters.host_off_main_presents, counters.host_fresh_presents,
                           counters.host_display_passes, counters.host_main_draws, counters.host_late_presents,
                           owned ? 1 : 0, presenter, owned ? Self.name(surfaceView.hostFrame(present: false)) : "-"]
+            + Self.pauseValues(surfaceView.session?.outputPause)
         return ["terminal": [row]]
+    }
+
+    private static func pauseValues(_ pause: TerminalOutputPause?) -> [Any] {
+        guard let pause else { return [0, 0, 0, 0, 0] }
+        let stats = pause.stats
+        return [pause.isPaused ? 1 : 0, stats.pauses, stats.expired, stats.typed, stats.refused]
     }
 
     private static func name(_ state: ghostty_host_frame_e) -> String {

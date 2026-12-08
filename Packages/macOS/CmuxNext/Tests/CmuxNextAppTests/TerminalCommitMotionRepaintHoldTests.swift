@@ -10,16 +10,22 @@ import GhosttyNextKit
 import IOSurface
 import Testing
 
-/// A zoom (Cmd-Shift-Enter) or an unzoom keeps the terminal on screen to the motion's end, never the screen its program
-/// erased to repaint at the new grid (Aziz, 2026-12-01, a zoomed Claude Code: "the terminal disappears briefly towards the
-/// end of the full screen transition ... should keep terminal alive until the very end of the transition").
+/// A split, a close, a zoom (Cmd-Shift-Enter) or an unzoom changes a terminal's text in the frame that changes its pane,
+/// and never shows the screen its program erased to repaint at the new grid.
 ///
-/// The terminal has its final size from the motion's first frame. Its grid went to the program only once that size's
-/// frame showed (``TerminalSurfaceView`` `frameDidLand()`, 62 ms into a zoom on cmux15), and a program that erases its
-/// screen at a new grid and repaints it later (Claude Code: `ESC [2J ESC [3J ESC [H`, then its transcript) showed the
-/// zoomed pane empty from then to its repaint, near the motion's end. Now the grid goes with the size asked of Ghostty at
-/// the motion's begin, as a key resize's does (RESIZE P0 11), and a frame of the new size only waits for the program's
-/// whole picture or the motion's end (``TerminalFramePresenter/ridesCommitMotion(_:)``).
+/// Two reports, one rule each:
+/// - Aziz, 2026-12-07 (a film of seven splits and five closes in a column of shells): "make it atomic with the pane
+///   resizing and introduction of new panes ... terminal change should be instant". cmux#72678 had kept every
+///   terminal's last picture, at its old size, to the motion's end: a shell's reflow came 4 to 6 frames after its pane
+///   began to move, and until then its old picture sat on a guessed edge (53 px low in one close, then back). Now a
+///   primary-screen terminal's first frame of its new size (Ghostty's reflow at the final grid) presents with its bounds
+///   in the commit that begins the motion.
+/// - Aziz, 2026-12-01 (a zoomed Claude Code): "the terminal disappears briefly towards the end of the full screen
+///   transition ... should keep terminal alive until the very end of the transition". A program that erases its screen
+///   at a new grid and repaints it later (Claude Code: `ESC [2J ESC [3J ESC [H`, then its transcript) must not show the
+///   pane empty in the motion. cmux#72678 covered it with that hold; now the terminal's output waits for the motion's
+///   end (``TerminalOutputPause``), bounded, in order, and a full-screen program's terminal (the alternate screen, no
+///   reflow) still keeps its last picture for the program's whole one (``TerminalSurfaceView/keepsPictureForProgram``).
 ///
 /// p1 | p2 (``TerminalKeyResizeFrameTests/PaneScreen``). Each motion is stepped frame by frame, each frame a refresh of
 /// wall-clock time, so the PTY's answers are parsed and drawn in the motion.
@@ -63,6 +69,28 @@ struct TerminalCommitMotionRepaintHoldTests {
         var ink: [Double] = []
         /// Steps of the motion past the hold's bound: not judged.
         var late = 0
+        /// The steps of the motion, from its first frame, at which the terminal did not show a frame of its pane's final
+        /// size in bounds of that size ("step: bounds, wanted").
+        var notAtItsSize: [String] = []
+        /// The steps of the motion.
+        var steps = 0
+        /// What the terminal's last line of text was at each step at which its output was paused.
+        var pausedTails: [String] = []
+        /// How many of ``ink``'s steps came before the pause ended at its limit (``TerminalOutputPause/limit``); nil: it
+        /// ended with the motion. A motion stepped here spends more wall-clock time than its own, so it can outlast the
+        /// limit, past which the output shows by design.
+        var inkAtExpiry: Int?
+        /// The wall-clock time the stepped motion took.
+        var wall = Duration.zero
+    }
+
+    /// p1 alone: p2 closed (and, from it, ``unzoomed`` is a split that brings p2 back).
+    static let closed = [LayoutScreen(id: "s", name: "s", layout: .columns([LayoutColumn(id: "c0", width: 1, root: .leaf("p1"))]))]
+
+    /// The last line of `session`'s viewport that has text.
+    static func tail(_ session: TerminalSession) -> String {
+        let lines = (session.surfaceView.viewportText() ?? "").split(whereSeparator: \.isNewline)
+        return lines.last { !$0.allSatisfy(\.isWhitespace) }.map(String.init) ?? ""
     }
 
     /// Whether `presenter`'s hold of a size asked at or after refresh `start` still applies: its bound
@@ -78,12 +106,13 @@ struct TerminalCommitMotionRepaintHoldTests {
     /// while its time still runs.
     static func moves(_ screen: ScreenContentView) -> Bool { screen.zoomDim.motion.inFlight }
 
-    /// Applies `screens` with the commit motion on and steps it to its end, recording p2's presents and on-screen frames,
-    /// then waits for p2's new size to show.
-    static func run(_ rig: Frames.PaneScreen, to screens: [LayoutScreen]) async throws -> Motion {
+    /// Applies `screens` with the commit motion on and steps it to its end, recording the presents and on-screen frames
+    /// of the terminal `index` (p2 unless said), then waits for its new size to show.
+    static func run(_ rig: Frames.PaneScreen, to screens: [LayoutScreen], terminal index: Int = 1) async throws -> Motion {
         let screen = try #require(rig.root.screenViews.values.first, "SETUP: the rig's screen has no view")
-        let p2 = rig.sessions[1].surfaceView
-        let owner = try #require(rig.sessions[1].io as? AnnouncingTerminalIO, "SETUP: p2's IO does not record its reports")
+        let session = rig.sessions[index]
+        let p2 = session.surfaceView
+        let owner = try #require(session.io as? AnnouncingTerminalIO, "SETUP: the terminal's IO does not record its reports")
         let presenter = TerminalFramePresenter.forWindow(rig.window)
         let before = p2.bounds.size
         var motion = Motion()
@@ -98,12 +127,20 @@ struct TerminalCommitMotionRepaintHoldTests {
         defer { presenter.presentingHook = nil }
 
         let sentBefore = owner.reports.withLock { $0.count }
+        let expiredBefore = session.outputPause.stats.expired
+        let began = ContinuousClock.now
         rig.model.apply(screens: screens)
         rig.root.syncWithModel()
         _ = await Frames.stepFrame(rig)
         try #require(Self.moves(screen), "SETUP: the change showed in one frame (no motion)")
         var frames = 1
         while Self.moves(screen), frames < 240 {
+            motion.steps += 1
+            if p2.bounds.size != p2.frameOwnership.wanted?.size ?? p2.bounds.size || !Frames.showsItsOwnFrame(session) {
+                motion.notAtItsSize.append("\(frames): \(Frames.text(p2.bounds.size)), \(p2.frameOwnership.wanted.map { Frames.text($0.size) } ?? "-")")
+            }
+            if session.outputPause.isPaused { motion.pausedTails.append(Self.tail(session)) }
+            if motion.inkAtExpiry == nil, session.outputPause.stats.expired > expiredBefore { motion.inkAtExpiry = motion.ink.count }
             if let ink = ink(p2.presentedFrame) {
                 if Self.inBound(presenter, since: start) { motion.ink.append(ink) } else { motion.late += 1 }
             }
@@ -112,9 +149,10 @@ struct TerminalCommitMotionRepaintHoldTests {
             frames += 1
         }
         try #require(!Self.moves(screen), "SETUP: the motion ran \(frames) frames and did not end")
+        motion.wall = began.duration(to: .now)
         motion.gridsSent = owner.reports.withLock { $0.count } - sentBefore
         // The hold ends with the motion: the new size shows at the next refreshes, repaint or not.
-        let shown = await Frames.commits(rig, seconds: 2) { _ in p2.bounds.size != before && Frames.showsItsOwnFrame(rig.sessions[1]) }
+        let shown = await Frames.commits(rig, seconds: 2) { _ in p2.bounds.size != before && Frames.showsItsOwnFrame(session) }
         try #require(shown, "p2 kept its size before the change, \(Frames.text(p2.bounds.size)), after the motion ended")
         return motion
     }
@@ -150,60 +188,211 @@ struct TerminalCommitMotionRepaintHoldTests {
         return Double(text) / Double(pixels.count)
     }
 
-    /// The new grid reaches the program before the new size shows, in a zoom and in an unzoom: before, it went only once
-    /// that size's frame had presented, so a program's repaint at it always came after the frame. A program that prints
-    /// nothing keeps its last picture to the motion's end too: no frame of the size only shows while the pane moves.
-    @Test(arguments: [true, false])
-    func theProgramGetsItsNewGridBeforeItsNewSizeShows(zoom: Bool) async throws {
+    /// What moves a terminal's pane.
+    enum Act: String, CaseIterable, CustomTestStringConvertible {
+        case zoom, unzoom, close, split
+        var testDescription: String { rawValue }
+        /// The terminal whose size the act changes and that the test reads: p2 in a zoom, p1 beside a close or a split.
+        var terminal: Int { self == .zoom || self == .unzoom ? 1 : 0 }
+    }
+
+    /// Brings `rig` to where `act` starts, runs it and returns what its terminal showed.
+    static func run(_ act: Act, on rig: Frames.PaneScreen) async throws -> Motion {
+        switch act {
+        case .zoom: break
+        case .unzoom: _ = try await run(rig, to: zoomed("p2"))
+        case .close: break
+        case .split: _ = try await run(rig, to: closed, terminal: 0)
+        }
+        await Frames.settle(rig)
+        // The output had its share since the motion that set the act up (``TerminalOutputPause``).
+        try await Task.sleep(for: TerminalOutputPause.limit)
+        switch act {
+        case .zoom: return try await run(rig, to: zoomed("p2"))
+        case .unzoom: return try await run(rig, to: unzoomed)
+        case .close: return try await run(rig, to: closed, terminal: 0)
+        case .split: return try await run(rig, to: unzoomed, terminal: 0)
+        }
+    }
+
+    /// A shell's terminal (the primary screen, a program that prints nothing at a new grid) shows its new size, reflowed,
+    /// from the first frame of each motion: no step of the motion shows it at its old size in its moving pane. Its PTY
+    /// gets one grid for the motion, the final one. Red before: every step of the motion kept the old size.
+    @Test(arguments: Act.allCases)
+    func aShellsTerminalChangesInTheFrameThatMovesItsPane(act: Act) async throws {
+        let rig = try await Self.rig()
+        defer { rig.close() }
+        let session = rig.sessions[act.terminal]
+        let motion = try await Self.run(act, on: rig)
+        await Frames.settle(rig)
+        try #require(motion.steps >= 4, "SETUP: the \(act) had only \(motion.steps) steps")
+        #expect(motion.notAtItsSize.isEmpty,
+                "the \(act) showed its terminal at another size than its pane's in \(motion.notAtItsSize.count) of \(motion.steps) frames (step: bounds, wanted): \(motion.notAtItsSize.prefix(6))")
+        #expect(motion.gridsSent == 1, "the \(act) sent its terminal's PTY \(motion.gridsSent) grids, not one")
+        let owner = try #require(session.io as? AnnouncingTerminalIO)
+        #expect(owner.reports.withLock { $0.last?.grid } == session.surfaceView.fittedGrid, "the PTY's last grid is not the grid the terminal rests at")
+        #expect(motion.inkAtExpiry == nil || motion.wall >= TerminalOutputPause.limit,
+                "a pause ended at its limit in a motion of \(motion.wall)")
+        #expect(!session.outputPause.isPaused, "the terminal's output is still paused after its motion")
+    }
+
+    /// A full-screen program's terminal (the alternate screen) has no reflow: it keeps its last whole picture until the
+    /// program's whole one or the motion's end, its PTY has the new grid before its new size shows, and its output is
+    /// not paused (the program's picture must be parsed to show).
+    @Test func aFullScreenProgramsTerminalKeepsItsPictureForItsRedraw() async throws {
         let rig = try await Self.rig()
         defer { rig.close() }
         let p2 = rig.sessions[1].surfaceView
-        if !zoom {
-            _ = try await Self.run(rig, to: Self.zoomed("p2"))
-            await Frames.settle(rig)
+        for (io, session) in zip(rig.ios, rig.sessions) {
+            let grid = try #require(session.surfaceView.fittedGrid, "SETUP: a terminal fits no grid")
+            io.send(.output(TerminalResizeProgramHoldTests.ring(cols: grid.columns, rows: grid.rows)))
         }
+        let screenShown = await Frames.commits(rig, seconds: 2) { _ in p2.lane?.showsAlternateScreen == true }
+        try #require(screenShown, "SETUP: p2's program is not on the alternate screen")
+        await Frames.settle(rig)
         let before = try #require(p2.fittedGrid, "SETUP: p2 fits no grid")
-        let motion = try await Self.run(rig, to: zoom ? Self.zoomed("p2") : Self.unzoomed)
+        let motion = try await Self.run(rig, to: Self.zoomed("p2"))
         await Frames.settle(rig)
         let after = try #require(p2.fittedGrid, "SETUP: p2 fits no grid after the motion")
-        try #require(after != before, "SETUP: p2's grid stayed \(Frames.text(before)) through the \(zoom ? "zoom" : "unzoom")")
+        try #require(after != before, "SETUP: p2's grid stayed \(Frames.text(before)) through the zoom")
         let sent = try #require(motion.gridAtFirstPresent, "SETUP: no frame of p2's new size presented")
-        #expect(sent == after,
-                "p2's first frame of its new size presented while its PTY had \(Frames.text(sent)), not its new grid \(Frames.text(after)) (\(Frames.text(before)) before the \(zoom ? "zoom" : "unzoom")): the program repainted only after the frame showed")
-        #expect(motion.sizeOnly.isEmpty,
-                "the \(zoom ? "zoom" : "unzoom") showed p2's frame of its new size only in its motion \(motion.sizeOnly.count) times: \(motion.sizeOnly.prefix(6))")
+        #expect(sent == after, "p2's first frame of its new size presented while its PTY had \(Frames.text(sent)), not its new grid \(Frames.text(after))")
+        #expect(motion.sizeOnly.isEmpty, "the zoom showed p2's frame of its new size only in its motion \(motion.sizeOnly.count) times: \(motion.sizeOnly.prefix(6))")
+        #expect(rig.sessions[1].outputPause.stats.pauses == 0, "a full-screen program's output was paused")
     }
 
-    /// A program that erases its screen at each new grid and has not repainted (Claude Code on the primary screen, or a
-    /// full-screen program on the alternate one) keeps its last whole picture on screen to the zoom's end, and the new size
-    /// shows then, repaint or not (``run(_:to:)``).
-    @Test(arguments: [false, true])
-    func aZoomedTerminalWhoseProgramErasesItsScreenStaysOnScreenToTheMotionsEnd(alternate: Bool) async throws {
+    /// A program that erases its screen at each new grid (Claude Code on the primary screen, or a full-screen program
+    /// on the alternate one) never shows its terminal empty or half drawn while its pane moves, in a zoom, a close and a
+    /// split, whether its repaint comes 40 ms later, 200 ms later or never; a repaint that came shows after the motion.
+    /// One eraser: its screen, the act that moves its pane, and how long after its erase its repaint comes (nil: never).
+    struct Erasing: Sendable, CustomTestStringConvertible {
+        var alternate = false
+        var act = Act.zoom
+        var repaintsAfter: Int?
+        var testDescription: String { "\(alternate ? "alternate" : "primary") \(act) repaint \(repaintsAfter.map { "\($0) ms" } ?? "never")" }
+    }
+
+    @Test(arguments: [Erasing(repaintsAfter: 40), Erasing(repaintsAfter: 200), Erasing(), Erasing(act: .close, repaintsAfter: 40),
+                      Erasing(act: .split, repaintsAfter: 40), Erasing(alternate: true, repaintsAfter: 40), Erasing(alternate: true)])
+    func aProgramThatErasesItsScreenNeverShowsItEmptyInTheMotion(_ erasing: Erasing) async throws {
+        let (alternate, act, repaintsAfter) = (erasing.alternate, erasing.act, erasing.repaintsAfter)
         let program = Eraser()
-        let rig = try await Self.rig { _, _ in program.answer() }
+        let scripted = Mutex<[ScriptedTerminalIO]>([])
+        let rig = try await Self.rig { cols, rows in
+            let erase = program.answer()
+            guard !erase.isEmpty, let delay = repaintsAfter else { return erase }
+            // The repaint, `delay` ms after the erase: the whole screen from the cursor home, as Claude Code's transcript.
+            let picture = Data((0..<rows).map { "\u{1B}[\($0 + 1);1H" + String(repeating: "z", count: max(1, cols - 1)) }.joined().utf8)
+            Task.detached {
+                try? await Task.sleep(for: .milliseconds(delay))
+                for io in scripted.withLock({ $0 }) { io.send(.output(Data("\u{1B}[H".utf8) + picture)) }
+            }
+            return erase
+        }
         defer { rig.close() }
-        let p2 = rig.sessions[1].surfaceView
+        let session = rig.sessions[act.terminal]
+        let terminal = session.surfaceView
+        // Only the judged terminal's program repaints (its IO).
+        scripted.withLock { $0 = [rig.ios[act.terminal]] }
         let lines = Array(repeating: String(repeating: "y", count: 40), count: 80).joined(separator: "\r\n")
         for (io, session) in zip(rig.ios, rig.sessions) {
             let grid = try #require(session.surfaceView.fittedGrid, "SETUP: a terminal fits no grid")
             io.send(.output(alternate ? TerminalResizeProgramHoldTests.ring(cols: grid.columns, rows: grid.rows) : Data(("\r\n" + lines).utf8)))
         }
-        let screenShown = await Frames.commits(rig, seconds: 2) { _ in p2.lane?.showsAlternateScreen == alternate }
-        try #require(screenShown, "SETUP: p2's program is not on the \(alternate ? "alternate" : "primary") screen")
+        let screenShown = await Frames.commits(rig, seconds: 2) { _ in terminal.lane?.showsAlternateScreen == alternate }
+        try #require(screenShown, "SETUP: the program is not on the \(alternate ? "alternate" : "primary") screen")
         await Frames.settle(rig)
+        if act == .split {
+            _ = try await Self.run(rig, to: Self.closed, terminal: 0)
+            await Frames.settle(rig)
+            try await Task.sleep(for: TerminalOutputPause.limit)
+        }
+        let inkBefore = try #require(Self.ink(terminal.presentedFrame), "SETUP: the terminal shows no frame")
+        try #require(inkBefore > 0.005, "SETUP: the terminal's picture has no text (\(inkBefore))")
         program.arm()
-        let inkBefore = try #require(Self.ink(p2.presentedFrame), "SETUP: p2 shows no frame")
-        try #require(inkBefore > 0.005, "SETUP: p2's picture has no text (\(inkBefore))")
 
-        let motion = try await Self.run(rig, to: Self.zoomed("p2"))
-        // Its erase came while the pane moved: its PTY got the zoomed grid then, with the fix or without it.
-        try #require(motion.gridsSent > 0, "SETUP: p2's PTY got no grid while the pane moved")
-        try #require(motion.ink.count >= 8,
-                     "SETUP: only \(motion.ink.count) of the zoom's steps came within the hold's bound of \(TerminalFramePresenter.commitMotionHoldTicks) refreshes (\(motion.late) after it): this host steps the motion too slowly to judge")
-        let blank = motion.ink.enumerated().filter { $0.element < inkBefore * 0.25 }
+        let screens = act == .zoom ? Self.zoomed("p2") : act == .close ? Self.closed : Self.unzoomed
+        let motion = try await Self.run(rig, to: screens, terminal: act.terminal)
+        // Its erase came while the pane moved: its PTY got the new grid then.
+        try #require(motion.gridsSent > 0, "SETUP: the PTY got no grid while the pane moved")
+        try #require(motion.ink.count >= 4,
+                     "SETUP: only \(motion.ink.count) of the motion's steps came within the bound of \(TerminalFramePresenter.commitMotionHoldTicks) refreshes (\(motion.late) after it): this host steps the motion too slowly to judge")
+        // Judged while the pause was on: this host's stepped motion can outlast the pause's limit.
+        let judged = motion.ink.prefix(motion.inkAtExpiry ?? motion.ink.count)
+        try #require(alternate || judged.count >= 4, "SETUP: the pause ended at its limit after \(judged.count) steps (\(motion.wall) for \(motion.steps)): this host steps the motion too slowly to judge")
+        let blank = (alternate ? motion.ink[...] : judged).enumerated().filter { $0.element < inkBefore * 0.25 }
         #expect(blank.isEmpty,
-                "p2 showed an empty terminal in \(blank.count) of the zoom's \(motion.ink.count) frames (text \(blank.prefix(6).map { "frame \($0.offset + 1): \($0.element)" }), \(inkBefore) before the zoom)")
-        #expect(motion.sizeOnly.isEmpty,
-                "the zoom showed p2's erased screen (a frame of its new size only) in its motion \(motion.sizeOnly.count) times: \(motion.sizeOnly.prefix(6))")
+                "the terminal showed empty in \(blank.count) of the \(act)'s \(motion.ink.count) frames (text \(blank.prefix(6).map { "frame \($0.offset + 1): \($0.element)" }), \(inkBefore) before)")
+        if alternate {
+            #expect(motion.sizeOnly.isEmpty, "the \(act) showed the erased screen (a frame of its new size only) \(motion.sizeOnly.count) times: \(motion.sizeOnly.prefix(6))")
+        } else {
+            #expect(motion.notAtItsSize.isEmpty, "the \(act) showed its terminal at another size than its pane's in \(motion.notAtItsSize.count) of \(motion.steps) frames: \(motion.notAtItsSize.prefix(6))")
+        }
+        if repaintsAfter != nil {
+            let repainted = await Frames.commits(rig, seconds: 3) { _ in (Self.ink(terminal.presentedFrame) ?? 0) > inkBefore * 0.25 && Self.tail(session).contains("zzzz") }
+            #expect(repainted, "the program's repaint never showed after the \(act): its output was dropped or is still paused")
+        }
+        #expect(!session.outputPause.isPaused)
+    }
+
+    /// A program that prints without end (`yes`, a build's log, an agent's stream) through a zoom: its terminal changes
+    /// with its pane, takes no output while its pause is on, is paused at most ``TerminalOutputPause/limit`` at once, and
+    /// then shows every line it was sent, in order: nothing dropped, nothing out of place.
+    @Test func aStreamingTerminalLosesNothingAndIsQuietOnlyForTheMotion() async throws {
+        let rig = try await Self.rig()
+        defer { rig.close() }
+        let session = rig.sessions[1]
+        let io = rig.ios[1]
+        let sent = Mutex(0)
+        let stream = Task.detached {
+            while !Task.isCancelled {
+                let line = sent.withLock { count -> Int in count += 1; return count }
+                io.send(.output(Data("\r\nline \(line) of the stream".utf8)))
+                try? await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        defer { stream.cancel() }
+        let streams = await Frames.commits(rig, seconds: 3) { _ in Self.tail(session).hasPrefix("line ") }
+        try #require(streams, "SETUP: the stream never showed")
+        let motion = try await Self.run(rig, to: Self.zoomed("p2"))
+        stream.cancel()
+        _ = await stream.value
+        let last = sent.withLock { $0 }
+        #expect(motion.notAtItsSize.isEmpty, "the zoom showed the streaming terminal at another size than its pane's in \(motion.notAtItsSize.count) of \(motion.steps) frames: \(motion.notAtItsSize.prefix(6))")
+        #expect(Set(motion.pausedTails).count <= 1, "output showed while the terminal's pause was on: \(Array(Set(motion.pausedTails)).prefix(4))")
+        let stats = session.outputPause.stats
+        #expect(stats.pauses == 1, "the zoom paused the streaming terminal \(stats.pauses) times")
+        #expect(stats.longest <= TerminalOutputPause.limit + .milliseconds(250), "the stream was quiet for \(stats.longest)")
+        let caughtUp = await Frames.commits(rig, seconds: 5) { _ in Self.tail(session) == "line \(last) of the stream" }
+        #expect(caughtUp, "the terminal's last line is \"\(Self.tail(session))\", not line \(last): output was dropped or is still paused")
+        // Every line on screen is the one after the line above it.
+        let numbers = (session.surfaceView.viewportText() ?? "").split(whereSeparator: \.isNewline).compactMap { line -> Int? in
+            let words = line.split(separator: " ")
+            return words.count == 5 && words[0] == "line" ? Int(words[1]) : nil
+        }
+        try #require(numbers.count >= 4, "SETUP: the viewport shows \(numbers.count) lines of the stream")
+        #expect(zip(numbers, numbers.dropFirst()).allSatisfy { $1 == $0 + 1 }, "the stream's lines are out of order or have gaps: \(numbers.suffix(12))")
+    }
+
+    /// A motion that never ends (its `finish()` never runs: a stalled main thread, a lost end) cannot hold a terminal's
+    /// output: the pause ends at its limit by its own timer, and a close of the session ends it at once.
+    @Test func aMotionThatNeverEndsCannotHoldTheOutput() async throws {
+        let rig = try await Self.rig()
+        defer { rig.close() }
+        let session = rig.sessions[1]
+        let host = try #require(session.surfaceView.superview as? TerminalHostView, "SETUP: p2's surface has no host")
+        // The begin of a motion with no end, for a terminal that shows a new size in it.
+        rig.model.apply(screens: Self.zoomed("p2"))
+        rig.root.syncWithModel()
+        _ = await Frames.stepFrame(rig)
+        try #require(session.outputPause.stats.pauses == 1, "SETUP: the zoom did not pause p2's output")
+        host.paneCommitMotionDidBegin() // a ride with no end
+        rig.ios[1].send(.output(Data("\r\nafter the bound".utf8)))
+        let began = ContinuousClock.now
+        let shown = await Frames.commits(rig, seconds: 3) { _ in Self.tail(session) == "after the bound" }
+        #expect(shown, "output sent in a motion that never ends never showed")
+        #expect(began.duration(to: .now) < .seconds(2))
+        #expect(!session.outputPause.isPaused)
+        host.paneCommitMotionDidEnd()
     }
 }

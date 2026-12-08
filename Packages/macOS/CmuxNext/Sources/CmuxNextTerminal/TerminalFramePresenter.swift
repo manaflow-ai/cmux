@@ -37,9 +37,11 @@ import QuartzCore
 /// not redraw never stops the resize. Only a program-drawn screen holds (Ghostty's alternate screen,
 /// ``TerminalSurfaceView/programHoldTicks``); a primary-screen terminal shows Ghostty's reflow at the new size in the first
 /// frame. Each request has its own bound: a missed one never turns the hold off for later sizes. A split's, close's,
-/// zoom's or unzoom's move sends its grid with the size asked too, and holds the size's frame to the program's whole
-/// picture or the motion's end (``ridesCommitMotion(_:)``): a program that erases its screen at the new grid and
-/// repaints it later showed the terminal empty in the move. Ghostty wakes the main run loop when such a frame completes, so the pass that
+/// zoom's or unzoom's move sends its grid with the size asked too. A full-screen program's terminal then holds the
+/// size's frame to the program's whole picture or the motion's end (``ridesCommitMotion(_:)``); a primary-screen
+/// terminal shows its reflow at the new size in the move's first commit and takes no output until the move's end
+/// (``TerminalOutputPause``): a program that erases its screen at the new grid and repaints it later showed the
+/// terminal empty in the move. Ghostty wakes the main run loop when such a frame completes, so the pass that
 /// presents it runs at once, not at the next refresh. The divider and the pane chrome never wait: their layout never asks
 /// the presenter. Chromium does the same for a renderer's new size: the compositor keeps the old surface until the
 /// renderer submits a frame for the new size, then shows it with its bounds.
