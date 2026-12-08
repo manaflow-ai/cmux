@@ -588,6 +588,9 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
 impl Started {
     async fn serve(self, spec: SpawnSpec) -> Result<()> {
         let Started { record, listener, harness, holder, _live } = self;
+        // Keep the child's stdin open for this host's lifetime. EOF ends the relay
+        // after a host crash as well as on orderly shutdown.
+        let _broker_relay = crate::codex_app_server::broker_cache::start_session_relay(&spec);
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
         type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;

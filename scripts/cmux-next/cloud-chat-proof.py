@@ -688,17 +688,10 @@ def kill_run_machines() -> str:
     v2_code, v2_ids = v2_run_machines(args.tag)
     record("cloud chats (this run's Cloud v2 machines)", v2_code, "", "", count=len(v2_ids))
     v2_killed = [v2_delete(machine) for machine in v2_ids]
-    list_code, list_out, list_err, machines = listed()
-    rows = [row for row in machines.get("machines") or []
-            if isinstance(row, dict) and row.get("title") == args.tag and row.get("machine_id")]
-    record("cloud list-machines (this run's machines)", list_code, "", failure_text(list_err, list_out),
-           count=len(rows), loaded=machines.get("loaded"))
+    # Cloud v1's `cloud list-machines` is off since #75040: no v1 machine can exist, so only the v2 ones are killed.
     if v2_code != 0 or not all(v2_killed):
         return "failed"
-    if not rows:
-        return "killed" if v2_ids else "none"
-    killed = [kill_machine(row["machine_id"], inspect_status=False, cleanup=True) for row in rows]
-    return "killed" if all(killed) else "failed"
+    return "killed" if v2_ids else "none"
 
 
 # Cloud v2's command line (#75040): `cmux-cloud-v2-bridge cloud` beside this app's `cmux`, signed in as the app is.
@@ -1003,14 +996,15 @@ def main_thread_sample(pid: int, seconds: int = 2, keep: int = 60) -> dict:
     return {"exit": done.returncode, "line_count": len(graph), "lines": graph[:keep]}
 
 
-def wait_for(name: str, words: tuple[str, ...], ready, timeout: int = 240, on_fail=None) -> dict:
+def wait_for(name: str, words: tuple[str, ...], ready, timeout: int = 240, on_fail=None, run=None) -> dict:
     """Bounded wait for app launch or authentication; record only safe status fields."""
     started = time.monotonic()
     deadline = started + timeout
     probes = unanswered = 0
     while True:
         probes += 1
-        code, out, err = cmux(*words, timeout=min(30, max(1, int(deadline - time.monotonic()))))
+        probe_timeout = min(30, max(1, int(deadline - time.monotonic())))
+        code, out, err = run(probe_timeout) if run else cmux(*words, timeout=probe_timeout)
         unanswered += code == 124
         value = parsed(out) if code == 0 else {}
         satisfied = code == 0 and ready(value)
@@ -1171,9 +1165,11 @@ if SHIPPED_APP:
     # to production by construction (its bundle id, checked by the workflow), so its origin is the expected one.
     # Its `account` ({signed_in, user_id, team_id}: CloudHandlers.listAccount, the app's own sign-in) names the
     # user and team the login cache below is scoped to, as `auth.status` does on a dev build.
-    listing = wait_for("selected backend active and signed in", ("cloud", "list-machines", "--json"),
-                       lambda value: value.get("loaded") is True)
-    actual = listing.get("account") if isinstance(listing.get("account"), dict) else {}
+    # Cloud v1's `cloud list-machines` is off since #75040 ("This version of cmux can't run this Cloud action"), so the
+    # sign-in is read from Cloud v2's own `cloud doctor` (no token in its answer): signed_in, user_id, team_id.
+    listing = wait_for("selected backend active and signed in", ("cloud", "doctor"),
+                       lambda value: value.get("signed_in") is True, run=lambda t: bridge("doctor", "--json", timeout=t))
+    actual = {"signed_in": listing.get("signed_in"), "user_id": listing.get("user_id"), "team_id": listing.get("team_id")}
     evidence["api_origin"] = args.expected_api_origin if args.cloud_backend == "prod" else None
 else:
     actual = wait_for("selected backend active and signed in", ("app", "call", "auth.status", "--json"),
@@ -1433,18 +1429,9 @@ if CACHE_CLAUDE_LOGIN:
 # took 5 s, while the claude halves, whose ready took minutes, answered in 2 s: a CLI call into an app still
 # settling. A timeout is asked once more with a longer bound, and a failure keeps the app's link log and state, so
 # the red names where the app waited instead of only "timed out".
-started = time.monotonic()
-code, out, err = cmux("vm", "token", "create", "--ttl", "30m", "--json", timeout=60)
-if code == 124:
-    record("vm token create (timed out; asked again)", code, "", err,
-           elapsed_ms=round((time.monotonic() - started) * 1000))
-    code, out, err = cmux("vm", "token", "create", "--ttl", "30m", "--json", timeout=180)
-# The token is intentionally not retained in the evidence or the job log.
-record("vm token create", code, out, err, elapsed_ms=round((time.monotonic() - started) * 1000),
-       **({"app_link_log": app_link_log(LINK_LOG_SINCE), "app_link_state": app_link_state(args.tag)} if code != 0 else {}))
-if code != 0:
-    finish("fail: vm token create")
-VM_TOKEN_CREATED = True
+# Cloud v2 (#75040) takes the account's own token through the bridge, so no VM agent key is made: `cmux vm token create`
+# is a Cloud v1 call and answered no_team ("Choose a cmux team in the cmux app first") in the nightly. VM_TOKEN_CREATED
+# stays False, so finish() revokes nothing.
 
 # 3. The Cloud chat: start, send, wait for the turn, read the reply. The machine is named after the
 # run, so a start still pending (exit 75: creation goes on in the app) is asked again with the same
@@ -1478,6 +1465,19 @@ if args.model_stub:
                                  "--no-github-login", "--json", timeout=900)
     holder = parsed(out_text) if code == 0 else {}
     machine = holder.get("machine_id") or v2_machine_by_title(args.tag)
+    # A start without --wait answers as soon as the chat exists; a new machine is named on the chat a moment later
+    # (ops.ts chatStart: machine_id is the createThread answer's, null until the backend places it). Run 48127109428
+    # (prod) failed here 6.5 s in with thread_id set and no machine_id, so the proof asks the chat until it names one.
+    thread_for_machine = holder.get("thread_id") if isinstance(holder.get("thread_id"), str) else None
+    if not machine and thread_for_machine:
+        def machine_of_chat():
+            s_code, s_out, _s_err = bridge("status", thread_for_machine, "--json", timeout=60)
+            state = parsed(s_out) if s_code == 0 else {}
+            if isinstance(state.get("machine_id"), str) and state["machine_id"]:
+                return state["machine_id"]
+            return "failed" if state.get("status") == "error" or state.get("state") == "failed" else None
+        found = poll(600, 5, machine_of_chat)
+        machine = found if found and found != "failed" else v2_machine_by_title(args.tag)
     record("cloud start-chat (machine for the model stub)", 0 if machine else (code or 1), "",
            "" if machine else failure_text(err, out_text), machine_id=clean(machine or "") or None,
            thread_id=clean(holder.get("thread_id") or "") or None,
