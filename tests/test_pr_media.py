@@ -1581,7 +1581,7 @@ class PrivacyTests(unittest.TestCase):
 class HelpTests(unittest.TestCase):
     def test_the_script_runs_and_documents_itself(self):
         done = subprocess.run([sys.executable, str(ROOT / "scripts/pr-media.py"), "--help"],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("--pr", done.stdout)
         self.assertIn("pr-media", done.stdout)
