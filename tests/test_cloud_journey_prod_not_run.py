@@ -59,6 +59,20 @@ class NotRunTests(unittest.TestCase):
         self.assertIn("CMUX_TUI: ${{ steps.tui.outputs.path }}", journey)
         self.assertNotIn("steps.build-cmux-tui.outputs.path", journey)
 
+    def test_each_build_frees_target_disk_and_disables_incremental_state(self):
+        builds = [b for b in re.split(r"\n      - ", self.job) if "cargo build -p cmux-tui" in b]
+        self.assertEqual(len(builds), 1, "the production matrix has one cmux-tui build")
+        build = builds[0]
+        self.assertIn('CARGO_INCREMENTAL: "0"', build)
+        self.assertIn("name: Free cmux-tui target disk before build", self.job)
+        self.assertIn("CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target", self.job)
+
+        preclaim = WORKFLOW.read_text().split("\n  preclaim:\n", 1)[1]
+        preclaim_build = next(b for b in re.split(r"\n      - ", preclaim) if "cargo build -p cmux-tui" in b)
+        self.assertIn('CARGO_INCREMENTAL: "0"', preclaim_build)
+        self.assertIn("name: Free cmux-tui target disk before build", preclaim)
+        self.assertIn("CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target", preclaim)
+
     def test_a_failed_build_frees_its_output_before_the_fallback(self):
         # Runs 48087048573, 48091245515, 48096232040: the debug build stopped on a full work disk, and the published
         # build's download, setup-bun and the red-journey report then failed ENOSPC too.
