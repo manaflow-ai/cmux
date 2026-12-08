@@ -146,7 +146,7 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
                      "perfect": [{"name": p.get("name"), "pass": p.get("pass"), "detail": str(p.get("detail"))[:300]}
                                  for p in report.get("perfect") or []],
                      "sizes": report.get("sizes"), "host_state": report.get("run_here"), "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]],
-                     "scroll": scroll_block(report)})
+                     "scroll": scroll_block(report), "scroll_input": scroll_input(report)})
         # A metric of a row that ran is a number whatever the verdict said about another row; a run with no arms
         # (skipped, crashed) has none.
         for metric, value in flatten(report).items():
@@ -191,23 +191,34 @@ SCROLL_BLOCK = ("idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fli
                 "ramp2_still", "ramp2_wheel_fling", "launch_flick")
 SCROLL_SHOWN = ("frames", "expected_frames", "dropped_pct", "main_ms_per_frame", "main_p95_ms", "frame_p95_ms", "worst_ms", "stalls",
                 "stall_ms", "turns_still_running", "error", "not_applicable", "warning", "slices", "sampled_slice", "unsampled_dropped_pct",
-                "stall_owners", "hover_card", "card_warning", "sampler_cost")
+                "stall_owners", "hover_card", "card_warning", "sampler_cost", "input", "input_warning", "event_errors", "spare_pool")
+# The lane's flags (a state of the row, never a quantity) and the numbers it tells beside the gated ones: neither gets
+# a threshold, neither is judged by one.
+SCROLL_FLAGS = ("hover_card", "sample_failed", "input_app", "input_unknown")
+SCROLL_TOLD = ("spare_stalls", "spare_ms", "spare_during_scroll_stalls", "spare_during_scroll_ms", "spare_before_scroll_ms_into_it")
+# How a page names the path a side's scroll took into the app (the lane's `input.path`).
+SCROLL_PATHS = {"app": "app path", "short": "short path", "unknown": "path not proved"}
 
 
 def scroll_block(report: dict) -> dict:
     """What a page shows of one run's scroll-frames lane (pure): {arm: {scenario: {...}}} with each scenario's frames,
-    who owned its stalls (`stall_owners`), a long still's slices and the main thread's sample. {} when the lane did
-    not run."""
+    who owned its stalls (`stall_owners`), a long still's slices, the main thread's sample and `path`: the path its
+    scroll took into the app ("app", "short", "unknown"; absent from a lane that did not read it). {} when the lane
+    did not run."""
     out: dict = {}
     for arm, body in (report.get("arms") or {}).items():
         lane = ((body if isinstance(body, dict) else {}).get("competitors") or {}).get("scroll_frames") or {}
         scenarios = dict(lane.get("scenarios") or {}) if isinstance(lane, dict) else {}
-        scenarios.update((lane.get("after_relaunch") or {}).get("scenarios") or {} if isinstance(lane, dict) else {})
+        again = (lane.get("after_relaunch") or {}) if isinstance(lane, dict) else {}
+        scenarios.update(again.get("scenarios") or {})
         rows = {}
         for name, row in scenarios.items():
             if not isinstance(row, dict):
                 continue
             kept = {key: row[key] for key in SCROLL_SHOWN if row.get(key) is not None}
+            took = ((again if name in (again.get("scenarios") or {}) else lane).get("input") or {}).get("path")
+            if took:  # a scenario whose own events were not all counted is not proved, whatever the side's path
+                kept["path"] = "unknown" if took == "app" and (row.get("input") or {}).get("all_dispatched") is not True else took
             sample = row.get("main_thread_sample")
             if isinstance(sample, dict):
                 kept["main_thread_sample"] = {key: sample.get(key) for key in ("thread", "chosen_by", "samples", "ms_per_sample", "sampled_ms",
@@ -222,6 +233,18 @@ def scroll_block(report: dict) -> dict:
     return out
 
 
+def scroll_input(report: dict) -> dict:
+    """How one run's lane proved the path its scroll took into the app (pure): {arm: the lane's `input`}. {} when the
+    lane did not run or did not read it."""
+    out: dict = {}
+    for arm, body in (report.get("arms") or {}).items():
+        lane = ((body if isinstance(body, dict) else {}).get("competitors") or {}).get("scroll_frames") or {}
+        if isinstance(lane, dict) and isinstance(lane.get("input"), dict):
+            out[arm] = {key: lane["input"].get(key) for key in ("path", "why", "events", "scrolls_dispatched", "interacting_after", "proved_by")
+                        if lane["input"].get(key) is not None}
+    return out
+
+
 def scroll_rules(path: str | None = None) -> dict:
     """The scroll gate's thresholds: {"<scenario>.<metric>": {"pct", "abs"}} from large_session_scroll_noise.json
     (large_session_scroll_noise.py wrote it from control runs: one build measured again and again). {} when unread."""
@@ -231,6 +254,17 @@ def scroll_rules(path: str | None = None) -> dict:
         return rules if isinstance(rules, dict) else {}
     except (OSError, ValueError, AttributeError):
         return {}
+
+
+def scroll_rules_path(path: str | None = None) -> str | None:
+    """The path the thresholds' control runs scrolled by ("app", "short"), as large_session_scroll_noise.py wrote it
+    beside them. None when the file is unread or says none."""
+    try:
+        with open(path or SCROLL_NOISE_FILE) as handle:
+            took = json.load(handle).get("path")
+        return took if took in ("app", "short") else None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def scroll_noise(sides: list, factor: float = 1.5) -> dict:
@@ -243,8 +277,8 @@ def scroll_noise(sides: list, factor: float = 1.5) -> dict:
     for side in sides:
         for metric, values in side.items():
             values = [v for v in values if number(v) is not None]
-            if ".scroll_frames." not in metric or metric.endswith((".hover_card", ".sample_failed")) or len(values) < 3:
-                continue  # flags (a scenario that carried a card is not judged; a sample that failed fails its side), never thresholds
+            if ".scroll_frames." not in metric or metric.rsplit(".", 1)[-1] in SCROLL_FLAGS + SCROLL_TOLD or len(values) < 3:
+                continue  # flags (a card carried, a sample that failed, the path the scroll took) and told numbers: never thresholds
             mid, wide = statistics.median(values), max(values) - min(values)
             entry = seen.setdefault(metric, {"pct": 0.0, "abs": 0.0, "runs": 0, "medians": []})
             entry["abs"] = max(entry["abs"], wide)
@@ -257,11 +291,17 @@ def scroll_noise(sides: list, factor: float = 1.5) -> dict:
             for metric, entry in sorted(seen.items())}
 
 
-def scroll_gate(metrics: dict, rules: dict) -> dict:
+def scroll_gate(metrics: dict, rules: dict, rules_path: str | None = None) -> dict:
     """The scroll-frames verdict of a base-against-head run (pure). A metric with a threshold is worse when head's
     median is over base's by more than the threshold's share of base and by more than its absolute floor, with head's
     whole range past base's. A required scenario base measured and head did not is `not_measured` (never a pass); a run
-    whose lane did not run on either side is `ran: False` and judges nothing."""
+    whose lane did not run on either side is `ran: False` and judges nothing. `paths`: the path each side's scroll took
+    into the app, per scenario both sides measured ("app", "short", "unknown", "mixed" when a side's runs differ, None
+    from a lane that did not read it); a scenario whose sides are not on one proved path is in `paths_differ`, is not
+    judged, and a gated one never passes. `rules_path`: the path the thresholds' control runs took (None: they said
+    none); a scenario both sides measured on another is in `thresholds_off_path` and is not judged by them (how far a
+    scroll's frames move from run to run on one path says nothing of the other, and thresholds that say no path
+    judge only a run that says none)."""
     names = sorted(m for m in metrics if ".scroll_frames." in m)
     ran = bool(names)
     judged, bad, missing = [], [], []
@@ -271,7 +311,7 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
         arm, _, scenario, key = metric.split(".", 3)
         if base.get("n") and not head.get("n") and scenario in SCROLL_REQUIRED and key == "dropped_pct":
             missing.append(metric)
-        if not rule or scenario not in SCROLL_GATED or key in ("hover_card", "sample_failed") or not base.get("n") or not head.get("n"):
+        if not rule or scenario not in SCROLL_GATED or key in SCROLL_FLAGS + SCROLL_TOLD or not base.get("n") or not head.get("n"):
             continue
         judged.append(metric)
         delta = head["median"] - base["median"]
@@ -287,16 +327,49 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
     # A side whose main-thread sample did not add up to its window (the lane's `sample_sum`) fails: never a pass.
     sample_failed = sorted(f"{metric.rsplit('.', 1)[0]} ({side})" for metric in names if metric.endswith(".sample_failed")
                            for side in ("base", "head") if ((metrics[metric].get(side) or {}).get("max") or 0) > 0)
+    # The path each side's scroll took into the app. Base and head are compared only on one proved path: a scroll
+    # handed straight to the view (the short path) skips the app's local event monitors, so work the app holds back
+    # while a person scrolls runs during it, and its frames are not those of a scroll that entered by `sendEvent`.
+    def path_of(scenario_key: str, side: str):
+        unknown = (metrics.get(scenario_key + ".input_unknown") or {}).get(side) or {}
+        app = (metrics.get(scenario_key + ".input_app") or {}).get(side) or {}
+        if (unknown.get("max") or 0) > 0:
+            return "mixed" if app.get("n") else "unknown"
+        if not app.get("n"):
+            return None
+        return "mixed" if app["min"] != app["max"] else "app" if app["max"] else "short"
+
+    paths, differ = {}, []
+    for scenario_key in sorted({metric.rsplit(".", 1)[0] for metric in names}):
+        dropped = metrics.get(scenario_key + ".dropped_pct") or {}
+        if not (dropped.get("base") or {}).get("n") or not (dropped.get("head") or {}).get("n"):
+            continue  # one side did not measure it: nothing is compared, and a required one is `not_measured` above
+        took = paths[scenario_key] = {side: path_of(scenario_key, side) for side in ("base", "head")}
+        if not (took["base"] == took["head"] and took["base"] in ("app", "short", None)):
+            differ.append(f"{scenario_key} (base {SCROLL_PATHS.get(took['base'], took['base'] or 'path not read')}, "
+                          f"head {SCROLL_PATHS.get(took['head'], took['head'] or 'path not read')})")
+    judged = [m for m in judged if not any(d.startswith(m.rsplit(".", 1)[0] + " ") for d in differ)]
+    off_path = sorted(key for key, took in paths.items() if took["base"] == took["head"] and took["base"] != rules_path
+                      and took["base"] in ("app", "short", None))
+    judged = [m for m in judged if m.rsplit(".", 1)[0] not in off_path]
+    sides = {side: sorted({str(took[side]) for took in paths.values()}) for side in ("base", "head")}
     bad = [b for b in bad if b["metric"] in judged]
     headline = {}
     for metric in names:
         arm, _, scenario, key = metric.split(".", 3)
-        if key in ("dropped_pct", "main_ms_per_frame", "worst_ms", "stall_ms"):  # the whole block, gated or told
+        if key in ("dropped_pct", "main_ms_per_frame", "worst_ms", "stall_ms", "spare_during_scroll_stalls", "spare_during_scroll_ms",
+                   "spare_before_scroll_ms_into_it"):  # the whole block, gated or told
             headline[metric] = {s: (metrics[metric].get(s) or {}).get("median") for s in ("base", "head")}
-            headline[metric]["gated"] = scenario in SCROLL_GATED and metric in rules
+            apart = any(d.startswith(metric.rsplit(".", 1)[0] + " ") for d in differ)
+            headline[metric]["gated"] = scenario in SCROLL_GATED and metric in rules and key not in SCROLL_TOLD and not apart
+            if apart:
+                headline[metric]["not_compared"] = True
     return {"ran": ran, "judged": len(judged), "thresholds": len(rules), "worse": sorted(bad, key=lambda r: -(r["delta_pct"] or 0)),
             "not_measured": missing, "headline": headline, "gated_scenarios": list(SCROLL_GATED), "carried_card": carried,
-            "carried_card_gated": [c for c in carried if c.split(" ")[0].split(".")[2] in SCROLL_GATED], "sample_failed": sample_failed}
+            "carried_card_gated": [c for c in carried if c.split(" ")[0].split(".")[2] in SCROLL_GATED], "sample_failed": sample_failed,
+            "paths": sides, "paths_differ": differ, "paths_differ_gated": [d for d in differ if d.split(" ")[0].split(".")[2] in SCROLL_GATED],
+            "thresholds_path": rules_path, "thresholds_off_path": off_path,
+            "thresholds_off_path_gated": [key for key in off_path if key.split(".")[2] in SCROLL_GATED]}
 
 
 HIGHER_IS_BETTER = ("steps_per_s", "turns_per_s")
@@ -313,7 +386,8 @@ def worse(metric: str, base: dict, head: dict) -> bool:
     return bool(apart and delta > STABLE_ABS and delta > abs(base["median"]) * CHANGE_PCT / 100)
 
 
-def verify(summary: dict, stable: list | None, target: str | None, pr: str | None, scroll: dict | None = None) -> dict:
+def verify(summary: dict, stable: list | None, target: str | None, pr: str | None, scroll: dict | None = None,
+           scroll_path: str | None = None) -> dict:
     """One pull request's verdict from a base-against-head run (pure). It passes only when the app launched and
     stayed up on both sides, the head's state was correct and no agent died, no metric known to hold still is worse on
     head, and its target metric (when the author named one) moved by more than the noise. `stable`: the metric names
@@ -352,17 +426,27 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
     if bad:
         reasons.append(f"{len(bad)} metrics worse than base beyond the noise, the largest {bad[0]}")
     # Sidebar scroll frames (large_session_lane_scroll_frames.py), against thresholds taken from control runs.
-    frames = out["scroll_frames"] = scroll_gate(metrics, scroll_rules() if scroll is None else scroll)
+    frames = out["scroll_frames"] = scroll_gate(metrics, scroll_rules() if scroll is None else scroll,
+                                                scroll_rules_path() if scroll is None else scroll_path)
     if frames["worse"]:
         first = frames["worse"][0]
         reasons.append(f"{len(frames['worse'])} sidebar scroll-frame metrics worse than base beyond the control noise, the largest "
                        f"{first['metric']} ({first['base']:g} then {first['head']:g}, allowed {first['allowed_over_base']:g} over base)")
     if frames["not_measured"]:
         reasons.append(f"sidebar scroll frames: not measured on head ({', '.join(frames['not_measured'][:3])}); not measured never passes")
+    if frames["paths_differ"]:
+        reasons.append(f"sidebar scroll frames: base and head did not scroll by one proved path into the app ({'; '.join(frames['paths_differ'][:3])}"
+                       f"{', and ' + str(len(frames['paths_differ']) - 3) + ' more' if len(frames['paths_differ']) > 3 else ''}): a scroll handed "
+                       "straight to the view skips the app's local event monitors, so the sides are not compared; not compared never passes")
+    if frames["thresholds_off_path_gated"]:
+        reasons.append(f"sidebar scroll frames: the thresholds are from control runs on {SCROLL_PATHS.get(frames['thresholds_path'], 'no path they name')} "
+                       f"and this run's scroll took {' and '.join(SCROLL_PATHS.get(p, 'no path it read') for p in frames['paths']['head'])} "
+                       f"({', '.join(frames['thresholds_off_path_gated'][:3])}): how far a scroll's frames move from run to run on one path says "
+                       "nothing of the other; not judged never passes")
     if frames["carried_card_gated"]:
         reasons.append(f"sidebar scroll frames: a hover card was laid out inside a gated scenario ({', '.join(frames['carried_card_gated'][:3])}): "
                        "the row holds a cost a person does not pay and is not judged; not judged never passes")
-    elif frames["ran"] and not frames["judged"]:
+    elif frames["ran"] and not frames["judged"] and not frames["paths_differ_gated"] and not frames["thresholds_off_path_gated"]:
         reasons.append("sidebar scroll frames ran and no threshold judged them (large_session_scroll_noise.json unread or empty)")
     if frames["sample_failed"]:
         reasons.append(f"sidebar scroll frames: the main thread's sample did not add up to its window ({', '.join(frames['sample_failed'][:3])}): "
@@ -456,7 +540,19 @@ def scroll_section(runs: list) -> str:
              "display refreshes the main thread did not serve. The gate judges " + ", ".join(SCROLL_GATED) + "; the others are told. "
              "A scenario after the first load window (between_ramps, ramp2) is a second ramp on an app that has been through the first. "
              "A row marked as carrying a hover card had a card shown or laid out inside it, a cost a person's wheel does not pay "
-             "(a real wheel event dismisses the card): it is told and never judged.</p>"]
+             "(a real wheel event dismisses the card): it is told and never judged. Every cell says the path its scroll took into the app: "
+             "<b>app path</b>, the event sent through the application as a person's is, past the app's local event monitors (they hold "
+             "background work back while a person scrolls, push the New Tab spare pool's warm back, dismiss a hover card); <b>short path</b>, "
+             "an app from before that, whose debug scroll went straight to the view and skipped those monitors, so held-back work ran during "
+             "it; <b>path not proved</b> when the lane could not tell. A cell with no path is from a lane that did not read it. Sides on "
+             "different paths are not compared.</p>"]
+    proofs = [[f"{r['side']} {r['n']}", fmt(arm), fmt(SCROLL_PATHS.get(told.get("path"), told.get("path"))),
+               fmt(f"{told.get('scrolls_dispatched')} of {told.get('events')}" if told.get("events") is not None else "-"),
+               fmt(told.get("interacting_after")), fmt(told.get("why")), fmt(told.get("proved_by"))]
+              for r in runs for arm, told in (r.get("scroll_input") or {}).items()]
+    if proofs:
+        parts.append("<p>How each run's path was proved, outside every measured window:</p>"
+                     + table(["run", "arm", "path", "events the app's input dispatch counted", "interactivity policy held after them", "why", "proved by"], proofs))
 
     def cell(row):
         if not row:
@@ -469,7 +565,9 @@ def scroll_section(runs: list) -> str:
                 f"stalls {fmt(row.get('stalls'))} ({fmt(row.get('stall_ms'))} ms)"
                 + (f"; before the sampled slice {fmt(row['unsampled_dropped_pct'])}%" if row.get("unsampled_dropped_pct") is not None else "")
                 + ("" if row.get("turns_still_running") is not False else "; the chats' turns had ended") + "</small>"
-                + ("<br><b class='fail'>carried a hover card</b>" if row.get("card_warning") else ""))
+                + ("<br><b class='fail'>carried a hover card</b>" if row.get("card_warning") else "")
+                + (f"<br><small>{fmt(SCROLL_PATHS.get(row['path'], row['path']))}</small>" if row.get("path") else "")
+                + (f"<br><b class='fail'>{fmt(row['input_warning'])}</b>" if row.get("input_warning") else ""))
 
     for arm in arms:
         seen = [name for r in runs for name in (r.get("scroll") or {}).get(arm, {})]
@@ -487,6 +585,20 @@ def scroll_section(runs: list) -> str:
                 inner.append("<p>Who held the main thread in each scenario's stalls: the app's function it was in, how many stalls, their "
                              "ms and the CPU the main thread used in them (far under the ms: a wait), and the function that started the work.</p>"
                              + table(["scenario", "owner", "stalls", "ms", "cpu ms", "started by"], owners))
+            pools = [[fmt(name), fmt(p.get("stalls")), fmt(p.get("ms")), fmt(p.get("scroll_s")),
+                      fmt(f"{p['before_the_scroll']['stalls']} ({p['before_the_scroll']['ms_into_the_scroll']:g} ms into the scroll)"),
+                      fmt(f"{p['during_the_scroll']['stalls']} ({p['during_the_scroll']['ms']:g} ms)"), fmt(p["during_the_scroll"].get("soonest_after_an_event_ms")),
+                      fmt(p["during_the_scroll"].get("with_the_scroll_on_the_stack")), fmt(p["after_the_scroll"]["stalls"]),
+                      fmt(", ".join(f"{tag} {told['stalls']} ({told['ms']:g} ms)" for tag, told in (p.get("by_tag") or {}).items())),
+                      fmt(", ".join(f"{k} {v:g} ms" for k, v in (p.get("started_by") or {}).items()))]
+                     for name in names for p in [(block.get(name) or {}).get("spare_pool") or {}] if p.get("stalls") and p.get("scroll_s") is not None]
+            if pools:
+                inner.append("<p>The New Tab spare pool's stalls placed against each scenario's scroll, by the stall journal's clock: begun before "
+                             "the first scroll event (and how much of them the scroll then waited behind), during the scroll (and how soon after an "
+                             "event the soonest began: on the app path every scroll pushes the pool's warm back), or after the last. The lane sends "
+                             "its first event when the app has just answered a call, so it cannot begin a scroll in the middle of a block as a hand "
+                             "can.</p>" + table(["scenario", "pool stalls", "ms", "scroll s", "begun before the scroll", "begun during it", "soonest ms after an event",
+                                                 "inside a scroll event's handling", "begun after it", "journal tag", "started by"], pools))
             for name in names:
                 row = block.get(name) or {}
                 if row.get("slices"):
@@ -550,10 +662,18 @@ def page(summary: dict) -> str:
         if frames.get("ran"):
             rows.append(["sidebar scroll frames worse beyond the control noise",
                          f"{len(frames['worse'])} of {frames['judged']} judged; not measured on head: {len(frames['not_measured'])}"])
+            took = frames.get("paths") or {}
+            named = lambda side: ", ".join(SCROLL_PATHS.get(p, "not read by this lane" if p == "None" else p) for p in took.get(side) or []) or "-"  # noqa: E731
+            rows.append(["the path each side's scroll took into the app (base; head)", fmt(f"{named('base')}; {named('head')}")
+                         + f"; the thresholds' control runs: {fmt(SCROLL_PATHS.get(frames.get('thresholds_path'), 'no path named'))}"
+                         + (f"<br><b class='fail'>not compared: {fmt('; '.join(frames['paths_differ'][:4]))}</b>" if frames.get("paths_differ") else "")
+                         + (f"<br><b class='fail'>not judged by thresholds from another path: {fmt(', '.join(frames['thresholds_off_path'][:4]))}</b>"
+                            if frames.get("thresholds_off_path") else "")])
             order = lambda metric: (SCROLL_BLOCK.index(metric.split(".")[2]) if metric.split(".")[2] in SCROLL_BLOCK else 99, metric)  # noqa: E731
             for metric in sorted(frames.get("headline", {}), key=order):
                 pair = frames["headline"][metric]
-                rows.append([fmt(metric) + (" (base, head)" if pair.get("gated") else " (base, head; told, not gated)"),
+                rows.append([fmt(metric) + (" (base, head)" if pair.get("gated") else " (base, head; NOT a comparison: the sides scrolled by different paths)"
+                                            if pair.get("not_compared") else " (base, head; told, not gated)"),
                              f"{fmt(pair['base'])}, {fmt(pair['head'])}"])
         else:
             rows.append(["sidebar scroll frames", "the scroll_frames lane did not run in this check"])
@@ -612,7 +732,10 @@ def page(summary: dict) -> str:
         parts.append("<h2>Noise</h2><p>Not judged: a side needs three or more runs.</p>")
     if two:
         changed = summary["changed"]
-        parts.append(f"<h2>Base against head</h2><p>{len(changed)} metrics changed by more than {CHANGE_PCT:g}% with no overlap of the two sides' ranges.</p>"
+        apart = scroll_gate(metrics, {})["paths_differ"]
+        parts.append(f"<h2>Base against head</h2><p>{len(changed)} metrics changed by more than {CHANGE_PCT:g}% with no overlap of the two sides' ranges."
+                     + (f" <b class='fail'>The scroll_frames rows of {len(apart)} scenarios are not a comparison:</b> their sides scrolled by different "
+                        f"paths into the app ({fmt('; '.join(apart[:3]))}{', ...' if len(apart) > 3 else ''})." if apart else "") + "</p>"
                      + table(["metric", "kind", "base", "head", "change"],
                              [[fmt(m), metrics[m]["kind"], side_cell(metrics[m].get("base")), side_cell(metrics[m].get("head")),
                                f"{fmt(metrics[m].get('delta'))} ({fmt(metrics[m].get('delta_pct'))}%)"] for m in changed]))

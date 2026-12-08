@@ -24,6 +24,25 @@ move nothing (0 clip moves for 1,184 events in the first smoke run), and AppKit'
 gesture runs off the main thread, out of this probe's sight. Every scenario fails as an error when its events did
 not move the clip view (`clip_moves`).
 
+Which path the scroll takes into the app (`input`). An app from before its debug scroll verbs were sent through
+`NSApp.sendEvent` (2026-12-08) hands the event straight to the view as said above, past `sendEvent` and every local
+event monitor of the app: the interactivity policy that holds background work back while a person scrolls, the New Tab
+spare pool's warm that every scroll pushes back, the hover cards' dismissal. That is the SHORT path: frames of a scroll
+the app did not treat as a person's, with held-back work free to run during it. An app with the change sends the event
+where a person's scroll enters: the APP path. The lane proves which, per side, outside every measured window:
+`debug.input_dispatch` (an app without it is on the short path) read before and straight after the precheck's thirty
+events must show `dispatched.scrolls` risen by the events sent and `interacting` true, and every scenario's own events
+are counted the same way before and after its window (`input`, `input_warning`). A side whose path could not be proved
+is `unknown`. Sides on different paths are never compared (large_session_summary.scroll_gate): not judged, never a pass.
+
+The New Tab spare pool against the scroll (`spare_pool`, every scenario). The load opens and closes a tab every 2 s and
+the pool fits and warms spares for the next one. Its stalls (the journal's `NewTabSparePool.*` tag, or one of the
+pool's functions on the stack) are placed against the scenario's events by the journal's own clock: begun before the
+first event (and how many ms of it the scroll then waited behind), during the scroll (and how soon after an event:
+on the app path every scroll pushes the pool's warm back, so a warm that begins a few ms after an event was not held),
+or after the last. The lane's first event is sent when the app has just answered a call, so it cannot begin a scroll
+in the middle of a block as a hand can: what it sees is the pool's work that begins while events arrive.
+
 Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   idle_wheel_fling,              quick aggressive scrolling as a person's hand does it on a long list: 24 flings back
   stress_wheel_fling (HEADLINE)  to back, each speeding up to 400 pt per event (24,000 pt/s) and coasting down (each
@@ -39,7 +58,7 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
                                  only the layout's pointer, the hover cards kept POINT as the pointer for the rest of
                                  the run (the Mac's own pointer never moves), and a card that opened at a rest was
                                  laid out again on every later scroll tick, which a person's wheel never pays (a real
-                                 wheel event dismisses the card; the lane's is handed straight to the view). Found by
+                                 wheel event dismisses the card; the short path's is handed straight to the view). Found by
                                  the scroll-after probe, run 20261208T055428Z-54457: 20.2 % dropped with the card
                                  against 4.0 % without, for the same flick. Every row now says whether a card showed
                                  or was laid out inside it (`hover_card`), and one that did is flagged (`card_warning`)
@@ -108,6 +127,11 @@ SAMPLE_SUM_PCT = 5.0        # the read thread's idle + busy must be the sample's
 # 2026-12-08: 8,213 samples in 13.03 s; 3,522 in 6.01 s; 3,506 in 6.05 s). A larger process's longer cycle is, by this
 # estimate, the time the app is stopped for each sample.
 SAMPLE_SMALL_CYCLE_MS = (1.59, 1.73)
+# The New Tab spare pool's work in a stall: the journal's tag (`NewTabSparePool.fit`, `.warm`, `.refill`, ...) or one of the
+# pool's functions on the stack. A scroll that enters by the app's own event path pushes the pool's warm back
+# (AgentPaneSpareWarm.watchInput, a local event monitor); the short path's scroll did not.
+SPARE_TAG, SPARE_WORDS = "NewTabSparePool", ("NewTabSparePool", "AgentPaneSpare", "NewTabSpareFrames")
+SPARE_EACH = 16             # the pool's stalls of a scenario kept one by one, in the order they began
 # The app's own images: a frame of one of these is the app's code (named by the run's dSYMs, or `Image +0xoffset`).
 APP_IMAGES = ("CmuxNextApp", "libcmux_app_ffi.dylib", "cmux")
 # The app's frame scheduler and actor hops: every frame-driven piece of work enters through them, so they say nothing
@@ -558,6 +582,86 @@ def sample_read(read: dict, asked_s: float, window_s: float | None, name=None) -
     return out
 
 
+class Sent(list):
+    """A scenario's event times (ms per call, as the plain list it was) that also keeps when each call came back on
+    the journal's clock (`back_ns`) and how many events were asked for (`events`: one burst call asks for many)."""
+
+    def __init__(self):
+        super().__init__()
+        self.back_ns, self.events = [], 0
+
+    def append(self, ms) -> None:
+        super().append(ms)
+        self.back_ns.append(uptime_ns())
+        self.events += 1
+
+    def more(self, count: int) -> None:
+        self.events += count
+
+    def sent_ns(self) -> list:
+        """When each call was sent: when it came back less the time it took."""
+        return [int(back - ms * 1e6) for back, ms in zip(self.back_ns, self)]
+
+
+def dispatch_state(said) -> dict:
+    """`debug.input_dispatch`'s reply as the lane keeps it (pure). `verb`: True when the app answered with its counts,
+    False when it has no such method (an app from before its debug scroll took the app's own event path), None when
+    the read failed in any other way."""
+    if not isinstance(said, dict):
+        return {"verb": None, "error": f"no reply ({type(said).__name__})"}
+    error = said.get("error")
+    if error:
+        text = (str(error.get("message") or json.dumps(error)) if isinstance(error, dict) else str(error))[:160]
+        return {"verb": False if "method_not_found" in json.dumps(error) else None, "error": text}
+    counts = said.get("dispatched")
+    if not isinstance(counts, dict) or number(counts.get("scrolls")) is None:
+        return {"verb": None, "error": f"debug.input_dispatch gave no count of dispatched scrolls: {json.dumps(said)[:120]}"}
+    return {"verb": True, "scrolls": int(counts["scrolls"]), "scrolls_layout_took": int(number(counts.get("scrolls_layout_took")) or 0),
+            "interacting": said.get("interacting") is True}
+
+
+def dispatch(arm) -> dict:
+    """What `debug.input_dispatch` says now (`dispatch_state`). Told, never raised; read outside every measured window."""
+    try:
+        return dispatch_state(arm.call("debug.input_dispatch", timeout=60))
+    except Exception as failure:  # noqa: BLE001  a read beside a scenario must not lose it
+        return {"verb": None, "error": f"{type(failure).__name__}: {failure}"[:160]}
+
+
+def input_proof(before: dict, after: dict, events: int) -> dict:
+    """Which path a run of `events` scroll events took into the app (pure), from `debug.input_dispatch` read before the
+    first and straight after the last. `path`: "short" for an app without the verb (its debug scroll is handed to the
+    view under the point, past `NSApp.sendEvent` and every local event monitor); "app" when every event reached the
+    input dispatch context and the interactivity policy, which only a local event monitor sets, said a person was
+    scrolling straight after them (where a person's scroll enters); "unknown" for anything else, with why."""
+    if before.get("verb") is False or after.get("verb") is False:
+        return {"path": "short", "verb": False,
+                "why": "this app has no debug.input_dispatch: it is from before its debug scroll took the app's own event path, so each "
+                       "event went straight to the view under the point, past NSApp.sendEvent and every local event monitor"}
+    if not before.get("verb") or not after.get("verb"):
+        return {"path": "unknown", "verb": None, "why": f"debug.input_dispatch could not be read: {before.get('error') or after.get('error')}"}
+    rose = after["scrolls"] - before["scrolls"]
+    out = {"verb": True, "events": events, "scrolls_dispatched": rose, "interacting_after": after.get("interacting")}
+    if rose != events:
+        return dict(out, path="unknown", why=f"{events} scroll events were sent and {rose} reached the app's input dispatch")
+    if not after.get("interacting"):
+        return dict(out, path="unknown", why="every event reached the input dispatch context, and the interactivity policy, which a local "
+                                             "event monitor sets, did not say a person was scrolling straight after them")
+    return dict(out, path="app", why="every event reached the app's input dispatch and its local event monitors (the interactivity policy "
+                                     "said a person was scrolling): the scroll entered where a person's does")
+
+
+def input_count(before: dict, after: dict, events: int) -> dict | None:
+    """Whether one scenario's scroll events reached the app's input dispatch (pure): the count read before and after
+    its window against the events asked for. None for an app without the verb (the short path: nothing counts them)."""
+    if before.get("verb") is False or after.get("verb") is False:
+        return None
+    if not before.get("verb") or not after.get("verb"):
+        return {"events": events, "scrolls_dispatched": None, "all_dispatched": None, "error": str(before.get("error") or after.get("error"))[:160]}
+    rose = after["scrolls"] - before["scrolls"]
+    return {"events": events, "scrolls_dispatched": rose, "all_dispatched": rose == events}
+
+
 def gesture(arm, events: int, dy: float, times: list, delivered: set) -> None:
     """`events` wheel events (no phase) of `dy` points, one per call, EVENT_HZ a second."""
     for index in range(events):
@@ -571,12 +675,16 @@ def gesture(arm, events: int, dy: float, times: list, delivered: set) -> None:
             time.sleep(rest)  # the event rate of the gesture, not a wait for the app
 
 
-def to_top(arm) -> None:
+def to_top(arm, prove: bool = False) -> dict | None:
     """The list back at its top: wheel events with no phase, which the scroll view clamps (a gesture this long past
-    the top would leave it stretched). Outside every measured window."""
+    the top would leave it stretched). Outside every measured window. `prove`: the path these three events took into
+    the app (`input_proof`), read around them."""
+    before = dispatch(arm) if prove else None
     for _ in range(3):
         arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": 100000}, timeout=60)
+    proof = input_proof(before, dispatch(arm), 3) if prove else None
     time.sleep(1.0)
+    return proof
 
 
 def to_top_checked(arm, tries: int = 5) -> dict:
@@ -699,7 +807,10 @@ def unpaced(name: str) -> bool:
 def measured(arm, name: str, body, points: float | None = None, slice_s: float | None = None) -> dict:
     """`body(times, delivered)` under the frame probe, the sidebar's counters and the stall journal. `slice_s`: the
     window is also told per slice of that length (`slices`). `hover_card`: whether a hover card showed before or
-    after the window (read outside it) or its window was laid out inside it; a row that carried one is flagged."""
+    after the window (read outside it) or its window was laid out inside it; a row that carried one is flagged.
+    `input`: the scroll events the app's input dispatch counted over the window against those asked for (read first
+    and last, outside it); an app without the count is on the short path and has none."""
+    sent_before = dispatch(arm)
     card_before = cards(arm)
     if card_before.get("showing") or card_before.get("pending_target"):
         try:  # as a person's first wheel event dismisses it; the row still says a card was there before its window
@@ -712,7 +823,7 @@ def measured(arm, name: str, body, points: float | None = None, slice_s: float |
     window = arm.hang_window()
     arm.call("debug.frames", {"action": "start"})
     began_ns = uptime_ns()
-    times, delivered = [], set()
+    times, delivered = Sent(), set()
     began = time.monotonic()
     error = None
     try:
@@ -728,8 +839,22 @@ def measured(arm, name: str, body, points: float | None = None, slice_s: float |
     row["hover_card"] = card = card_told(card_before, cards(arm), card_passes(stats))
     if card["carried"]:
         passes = (card["window_passes"] or {}).get("passes")
-        row["card_warning"] = (f"a hover card showed or was laid out in this scenario (its window: {passes} layout passes): the lane's wheel "
-                               "event does not dismiss a card as a person's does, so this row holds a cost a person does not pay")
+        row["card_warning"] = (f"a hover card showed or was laid out in this scenario (its window: {passes} layout passes): "
+                               + ("this app sends the lane's wheel events by its own event path, where one dismisses a card as a person's "
+                                  "does, so the card came back or was laid out in spite of that; the row is told and not judged"
+                                  if sent_before.get("verb") else
+                                  "the lane's wheel event does not dismiss a card as a person's does, so this row holds a cost a person does not pay"))
+    counted_in = input_count(sent_before, dispatch(arm), times.events)
+    if counted_in is not None:
+        row["input"] = counted_in
+        if counted_in["all_dispatched"] is not True:
+            row["input_warning"] = (f"{counted_in['events']} scroll events were asked for and {counted_in['scrolls_dispatched']} reached the app's "
+                                    f"input dispatch{': ' + counted_in['error'] if counted_in.get('error') else ''}")
+    refused = sorted(said for said in delivered if " " in said or "{" in said)  # a view's class has no space: this is what the app said instead
+    if refused:
+        row["event_errors"] = refused[:4]
+    if times.back_ns:  # for `spare_pool` (own_stalls takes them out again)
+        row["event_sent_ns"], row["event_last_back_ns"] = times.sent_ns(), times.back_ns[-1]
     row["host"] = host_state()  # after the window: the Mac's load and memory as the scenario ended
     frames = row.get("frames") or 0
     counts = {key: number(counters.get(key)) for key in COUNTERS if number(counters.get(key)) is not None}
@@ -761,7 +886,8 @@ def measured(arm, name: str, body, points: float | None = None, slice_s: float |
     # tracker and moved nothing: smoke run 20261208T015415Z-80285, 0 moves for 1,184 events). Fewer than one move per
     # four events is told as a warning: a short list stops at its ends, a long one should not.
     if not error and not unpaced(name) and moves == 0:
-        error = f"the list's clip view never moved for {len(times)} scroll events: the events did not scroll it, nothing was measured"
+        error = (f"the list's clip view never moved for {len(times)} scroll events: the events did not scroll it, nothing was measured"
+                 + (f" (the app said: {'; '.join(refused[:2])})" if refused else ""))
     elif not unpaced(name) and times and moves < len(times) * MIN_MOVES_PER_EVENT:
         row["warning"] = f"the list's clip view moved {moves:g} times for {len(times)} scroll events (a list too short to travel stops at its ends)"
     if error:
@@ -771,6 +897,7 @@ def measured(arm, name: str, body, points: float | None = None, slice_s: float |
             f"main p95 {row.get('main_p95_ms')} ms, stalls {row.get('stalls')} ({row.get('stall_ms')} ms), "
             f"rows made/walked per frame {row.get('rows_made_per_frame')}/{row.get('rows_walked_per_frame')}"
             + (f" CARD {json.dumps(card)[:240]}" if card["carried"] else "")
+            + (f" INPUT {row['input_warning']}" if row.get("input_warning") else "")
             + (f" ERROR {error}" if error else ""))
     return row
 
@@ -920,6 +1047,7 @@ def burst(times, delivered, arm, seconds=10.0):
         began = time.perf_counter()
         reply = arm.call("debug.sidebar_wheel", {"x": POINT[0], "y": POINT[1], "dy": dy, "count": count}, timeout=60)
         times.append(round((time.perf_counter() - began) * 1000, 2))
+        getattr(times, "more", lambda extra: None)(count - 1)  # `count` events in this one call
         delivered.add(str(reply.get("hit") or reply.get("error") or "window"))
     steps = [(-400, 12)] * 6 + [(400, 12)] * 6 + [(-4000, 40), (4000, 40)] + [(-40, 3)] * 8 + [(40, 3)] * 8
     began = time.monotonic()
@@ -975,17 +1103,89 @@ def filmed(arm, name: str, run_scenario) -> dict:
     return movie
 
 
+def spare_pool(stalls: list, sent_ns: list | None = None, last_back_ns: int | None = None, tabs: list | None = None) -> dict:
+    """The New Tab spare pool's stalls of one window, placed against its scroll (pure). A stall is the pool's when the
+    journal tags it `NewTabSparePool.*` or a function of the pool is on its stack (SPARE_WORDS; `stalls` are
+    `full_stalls` rows with whole stacks, named). `sent_ns`: when each scroll event was sent and `last_back_ns` when
+    the last one's call came back, on the journal's clock; `tabs`: the load's tab opens and closes ([kind, ns]).
+    A stall began `before_the_scroll` (before its first event; `ms_into_the_scroll`: how much of it was left when the
+    first event was sent, which that event waited behind), `during_the_scroll` (`ms_after_an_event`: how long after the
+    latest event sent before it; `with_the_scroll_on_the_stack`: the pool's work ran inside a scroll event's own
+    handling) or `after_the_scroll` (after its last event's call came back). A window with no event has no scroll to
+    place against (`scroll_s` None) and only the totals. `each`: the first SPARE_EACH, in the order they began."""
+    import bisect
+    sent = sorted(at for at in sent_ns or [] if at)
+    first, last = (sent[0], max(last_back_ns or 0, sent[-1])) if sent else (None, None)
+    opened = sorted((at, str(kind)) for kind, at in tabs or [] if at)
+    out: dict = {"stalls": 0, "ms": 0.0, "scroll_s": round((last - first) / 1e9, 2) if sent else None,
+                 "before_the_scroll": {"stalls": 0, "ms": 0.0, "ms_into_the_scroll": 0.0},
+                 "during_the_scroll": {"stalls": 0, "ms": 0.0, "soonest_after_an_event_ms": None, "with_the_scroll_on_the_stack": 0},
+                 "after_the_scroll": {"stalls": 0, "ms": 0.0}, "not_placed": 0, "by_tag": {}, "started_by": {}, "each": []}
+    for stall in sorted(stalls, key=lambda s: s.get("start_uptime_ns") or 0):
+        tag = str(stall.get("owner") or "none")
+        frames = list(reversed(stall.get("frames") or []))
+        if not (tag.startswith(SPARE_TAG) or any(word in name for name in app_path(frames) for word in SPARE_WORDS)):
+            continue
+        ms, start = stall.get("ms") or 0, stall.get("start_uptime_ns")
+        where, started = owner_of(frames)
+        one = {"ms": ms, "tag": tag, "where": where, "started_by": started}
+        out["stalls"] += 1
+        out["ms"] = round(out["ms"] + ms, 1)
+        by = out["by_tag"].setdefault(tag, {"stalls": 0, "ms": 0.0})
+        by["stalls"], by["ms"] = by["stalls"] + 1, round(by["ms"] + ms, 1)
+        out["started_by"][started] = round(out["started_by"].get(started, 0) + ms, 1)
+        if sent and not start:
+            one["began"] = "not placed: the journal gave this stall no start"
+            out["not_placed"] += 1
+        elif sent:
+            one["at_s"] = round((start - first) / 1e9, 3)  # from the scroll's first event
+            if start < first:
+                part, one["began"] = out["before_the_scroll"], "before the scroll"
+                one["ms_into_the_scroll"] = into = round(max(0.0, min(start + ms * 1e6, last) - first) / 1e6, 1)
+                part["ms_into_the_scroll"] = round(part["ms_into_the_scroll"] + into, 1)
+            elif start <= last:
+                part, one["began"] = out["during_the_scroll"], "during the scroll"
+                one["ms_after_an_event"] = gap = round((start - sent[bisect.bisect_right(sent, start) - 1]) / 1e6, 1)
+                soonest = part["soonest_after_an_event_ms"]
+                part["soonest_after_an_event_ms"] = gap if soonest is None else min(soonest, gap)
+                part["with_the_scroll_on_the_stack"] += 1 if stall.get("in_scroll") else 0
+            else:
+                part, one["began"] = out["after_the_scroll"], "after the scroll"
+            part["stalls"], part["ms"] = part["stalls"] + 1, round(part["ms"] + ms, 1)
+        if opened and start:
+            index = bisect.bisect_right(opened, (start, "~")) - 1
+            if index >= 0:  # the load's latest tab open or close before it: what the pool is most likely answering
+                one["after_the_loads_tab"] = {"what": opened[index][1], "ms": round((start - opened[index][0]) / 1e6, 1)}
+        if len(out["each"]) < SPARE_EACH:
+            out["each"].append(one)
+    out["started_by"] = dict(sorted(out["started_by"].items(), key=lambda item: -item[1])[:4])
+    return out
+
+
 def own_stalls(arm, out: dict) -> None:
     """The lane's stalls, owned: names the app's frames of every stack in `out` (the run's dSYMs), gives each scenario
-    its `stall_owners` table from all of its stalls, then keeps the KEPT_STALLS longest with STACK_FRAMES frames."""
+    its `stall_owners` table and the spare pool's stalls placed against its scroll (`spare_pool`) from all of its
+    stalls, then keeps the KEPT_STALLS longest with STACK_FRAMES frames."""
     out["symbols"] = name_frames(arm, out)
-    for row in (out.get("scenarios") or {}).values():
+    tabs = [tab for key in ("load", "load_ramp2") for tab in ((out.get(key) or {}).get("tab_ns") or [])]
+    for name, row in (out.get("scenarios") or {}).items():
         if not isinstance(row, dict) or not isinstance(row.get("stall_stacks"), list):
             continue
         try:
             row["stall_owners"] = stall_owners(row["stall_stacks"])
         except Exception as failure:  # noqa: BLE001  the table is told beside the numbers, never instead of them
             row["stall_owners_error"] = f"{type(failure).__name__}: {failure}"[:200]
+        try:
+            pool = row["spare_pool"] = spare_pool(row["stall_stacks"], row.pop("event_sent_ns", None), row.pop("event_last_back_ns", None), tabs)
+            if pool["stalls"]:
+                arm.say(f"scroll_frames {name} spare pool: {pool['stalls']} stalls {pool['ms']} ms"
+                        + (f"; began before the scroll {pool['before_the_scroll']['stalls']} ({pool['before_the_scroll']['ms_into_the_scroll']} ms "
+                           f"into it), during it {pool['during_the_scroll']['stalls']} ({pool['during_the_scroll']['ms']} ms, soonest "
+                           f"{pool['during_the_scroll']['soonest_after_an_event_ms']} ms after an event), after it {pool['after_the_scroll']['stalls']}"
+                           if pool["scroll_s"] is not None else "; no scroll event in this window")
+                        + f"; by tag {json.dumps(pool['by_tag'])[:200]}")
+        except Exception as failure:  # noqa: BLE001
+            row["spare_pool_error"] = f"{type(failure).__name__}: {failure}"[:200]
         row["stall_stacks"] = [dict(stall, frames=stall["frames"][:STACK_FRAMES]) for stall in row["stall_stacks"][:KEPT_STALLS]]
 
 
@@ -998,7 +1198,7 @@ class Load:
     terminal tab opens and closes in the bench workspace."""
 
     def __init__(self, arm, seconds):
-        self.arm, self.stop, self.done = arm, threading.Event(), {"ticks": 0, "tabs_opened": 0, "tabs_closed": 0, "errors": []}
+        self.arm, self.stop, self.done = arm, threading.Event(), {"ticks": 0, "tabs_opened": 0, "tabs_closed": 0, "errors": [], "tab_ns": []}
         self.driver, self.log = arm.start_turns(seconds, "scroll_frames")
         self.worker = threading.Thread(target=self.background, daemon=True)
         self.worker.start()
@@ -1009,25 +1209,30 @@ class Load:
             reply = arm.call("debug.scale_fixture", {"tick": arm.opts.tick_lanes})
             done["ticks"] += 0 if reply.get("error") else 1
             turn += 1
+            at = uptime_ns()  # when the tab's action was sent, on the journal's clock (`spare_pool` places stalls after it)
             if turn % 8 == 0:  # about every 2 s: a tab made, the next round it is closed
                 opened = arm.act("newSurface")
                 if opened.get("error"):
                     done["errors"] = (done["errors"] + [str(opened["error"])[:160]])[:4]
                 else:
                     done["tabs_opened"] += 1
+                    done["tab_ns"].append(["tab opened", at])
             elif turn % 8 == 4 and done["tabs_opened"] > done["tabs_closed"]:
                 closed = arm.act("closeTab")
                 if not closed.get("error"):
                     done["tabs_closed"] += 1
+                    done["tab_ns"].append(["tab closed", at])
             self.stop.wait(0.25)
 
     def end(self) -> dict:
         self.stop.set()
         self.worker.join(20)
         while self.done["tabs_opened"] > self.done["tabs_closed"]:  # the bench workspace as it was
+            at = uptime_ns()
             if self.arm.act("closeTab").get("error"):
                 break
             self.done["tabs_closed"] += 1
+            self.done["tab_ns"].append(["tab closed", at])
         turns = self.arm.end_turns(self.driver, self.log, wait=5) if self.driver else None
         return dict(self.done, turns={k: (turns or {}).get(k) for k in ("turns", "failed", "cut", "exit")},
                     mock_chats=self.arm.report["agents"].get("chats"))
@@ -1036,7 +1241,7 @@ class Load:
 def run(arm) -> dict:
     out: dict = {"how_counted": "debug.frames display-link ticks on the main thread; dropped = refreshes that passed "
                                 "with no tick; long = an interval of 2+ refresh periods; one debug.mouse scroll event "
-                                "per call at 60 Hz with no phase (a wheel event), delivered to the view under the point",
+                                "per call at 60 Hz with no phase (a wheel event); `input` says by which path it entered the app",
                  "gestures": {"flick": {"events_each_way": FLICK[0], "points_per_event": FLICK[1], "rounds": FLICK_ROUNDS},
                               "slow": {"events_each_way": SLOW[0], "points_per_event": SLOW[1]}, "event_hz": EVENT_HZ,
                               "fling": {"gestures": len(fling_plan()), "events": sum(len(g) for g in fling_plan()),
@@ -1064,7 +1269,9 @@ def run(arm) -> dict:
             arm.call("debug.frames", {"action": "start"})
         arm.call("debug.sidebar_perf", {"reset": True})
         reached: set = set()
+        sent_before = dispatch(arm)
         gesture(arm, 30, -FLICK[1], [], reached)
+        proof = input_proof(sent_before, dispatch(arm), 30)  # straight after the last event: the policy's hold decays in under a second
         time.sleep(0.5)
         if how == "frame_probe":
             arm.call("debug.frames", {"action": "stop"}, timeout=120)
@@ -1073,7 +1280,7 @@ def run(arm) -> dict:
         to_top(arm)
         tries.append({"how": how, "at_s": round(time.monotonic() - began, 1), "clip_moves": number(counted.get("scroll_realizes")),
                       "clip_moves_up": up_moves, "rows_changed": bool(before and moved and before != moved),
-                      "delivered_to": sorted(reached), "at_rest": at_rest, "after_events": scrolled})
+                      "delivered_to": sorted(reached), "at_rest": at_rest, "after_events": scrolled, "input": proof})
         if tries[-1]["clip_moves"] or time.monotonic() - began > SETTLE_S:
             break
         if how == "again":
@@ -1086,6 +1293,12 @@ def run(arm) -> dict:
                         + f" first row y {t['at_rest'].get('first_row_window_y')} -> {t['after_events'].get('first_row_window_y')}"
                         f" selected y {t['at_rest'].get('selected_window_y')} rows {t['at_rest'].get('rows')}/{t['at_rest'].get('with_view')}"
                         for t in tries[:4]))
+    # Which path the lane's scroll takes into this app, proved by the precheck's last thirty events (outside every
+    # measured window). Sides on different paths are never compared (large_session_summary.scroll_gate).
+    out["input"] = dict(tries[-1]["input"], proved_by=f"the precheck's thirty events (try {len(tries)}, {tries[-1]['how']}), outside every measured window")
+    arm.say(f"scroll_frames INPUT PATH {out['input']['path']}: {out['input']['why']}"
+            + (f" ({out['input'].get('scrolls_dispatched')} of {out['input'].get('events')} events dispatched, interacting after them: "
+               f"{out['input'].get('interacting_after')})" if out["input"].get("verb") else ""))
 
     spec = str(getattr(arm.opts, "scroll_host_load", "") or "")
     if spec:
@@ -1221,18 +1434,29 @@ def run(arm) -> dict:
     to_top(arm)
     arm.ensure_targets("the end of scroll_frames")
     own_stalls(arm, out)
+    miscounted = [name for name, row in rows.items() if isinstance(row, dict) and row.get("input_warning")]
+    if miscounted:
+        out["input_warnings"] = miscounted
+        arm.say(f"scroll_frames INPUT MISMATCH in {len(miscounted)} scenarios ({', '.join(miscounted[:6])}): their events did not all reach the "
+                "app's input dispatch; such a scenario's path is unknown and it is not compared")
     with open(os.path.join(arm.out, "scroll-frames.json"), "w") as handle:
         json.dump(out, handle)
+    for key in ("load", "load_ramp2"):  # the tabs' times stay in the lane's own file
+        (out.get(key) or {}).pop("tab_ns", None)
     # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
     for name, row in rows.items():
         if name not in ("stress_wheel_fling", "stress_wheel_fling_pointer", "idle_wheel_fling", FILMED):
             row.pop("per_frame", None)
-    out["summary"] = summary(rows)
+    out["summary"] = summary(rows, out["input"].get("path"))
     return out
 
 
-def summary(rows: dict) -> dict:
+def summary(rows: dict, path: str | None = None) -> dict:
     """The gated numbers of each scenario, flat (pure). None of a scenario with an error or one that does not apply.
+    `path`: the path the side's scroll took into the app (`input_proof`); with it every scenario says `input_app` 1
+    (the app's own event path, and its own events all reached the input dispatch), 0 (the short path), or
+    `input_unknown` 1 (not proved, or its events were not all counted). The spare pool's stalls are told beside them
+    (`spare_*`: all of the window's, those begun during the scroll, and the ms of those begun before it that ran into it).
     `hover_card`: 1 when the scenario carried a hover card, 0 when it did not, absent when the app did not say.
     `sample_failed`: 1 when the scenario's main-thread sample did not add up to its window, 0 when it was read and
     did, absent when the scenario has no sample or the sampler gave none."""
@@ -1250,6 +1474,18 @@ def summary(rows: dict) -> dict:
         sample = row.get("main_thread_sample")
         if isinstance(sample, dict) and (sample.get("failed") or not sample.get("error")):
             out[name]["sample_failed"] = 1 if sample.get("failed") else 0
+        if path == "short":
+            out[name]["input_app"] = 0
+        elif path == "app" and (row.get("input") or {}).get("all_dispatched") is True:
+            out[name]["input_app"] = 1
+        elif path:
+            out[name]["input_unknown"] = 1
+        pool = row.get("spare_pool")
+        if isinstance(pool, dict):
+            out[name].update({"spare_stalls": pool.get("stalls"), "spare_ms": pool.get("ms")})
+            if pool.get("scroll_s") is not None:
+                out[name].update({"spare_during_scroll_stalls": pool["during_the_scroll"]["stalls"], "spare_during_scroll_ms": pool["during_the_scroll"]["ms"],
+                                  "spare_before_scroll_ms_into_it": pool["before_the_scroll"]["ms_into_the_scroll"]})
     return out
 
 
@@ -1259,10 +1495,10 @@ def after_relaunch(arm, began) -> dict:
     row = measured(arm, "launch_flick", lambda times, delivered: flick(times, delivered, arm, rounds=1))
     row["seconds_after_launch_began"] = round(time.monotonic() - began, 1)
     row.pop("per_frame", None)
-    to_top(arm)
-    out = {"scenarios": {"launch_flick": row}}
+    proof = to_top(arm, prove=True)  # after the window: the relaunched app's path, by the three events that take the list back
+    out = {"scenarios": {"launch_flick": row}, "input": dict(proof, proved_by="the three events that take the list back to its top, after the window")}
     own_stalls(arm, out)
-    out["summary"] = summary(out["scenarios"])
+    out["summary"] = summary(out["scenarios"], proof.get("path"))
     return out
 
 

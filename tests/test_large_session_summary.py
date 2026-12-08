@@ -225,6 +225,29 @@ class ScrollFrames(unittest.TestCase):
             self.assertEqual((sources[0]["runs"], sources[0]["commit"]), (4, "aaaa"))
             with self.assertRaises(SystemExit):
                 noise.controls([f"{a}:base+{c}:head"])
+            self.assertIsNone(sources[0]["path"])  # these reports are from a lane that did not read its path
+            # One file of thresholds is one path: the controls say theirs, and one that mixes or did not prove it is refused.
+            def run_on(name, took, values=(10.0, 11.0, 12.0)):
+                for n, value in enumerate(values, 1):
+                    folder = os.path.join(root, name, f"head-{n}")
+                    os.makedirs(folder)
+                    body = dict(scroll_report(value), run_here={"commit": "cccc"})
+                    body["arms"]["large"]["competitors"]["scroll_frames"]["input"] = {"path": took[n - 1] if isinstance(took, list) else took}
+                    with open(os.path.join(folder, "report.json"), "w") as handle:
+                        json.dump(body, handle)
+            run_on("app1", "app")
+            run_on("app2", "app")
+            run_on("short1", "short")
+            run_on("lost", ["app", "unknown", "app"])
+            app1, app2, short1, lost = (os.path.join(root, name) for name in ("app1", "app2", "short1", "lost"))
+            self.assertEqual([source["path"] for source in noise.controls([f"{app1}:head", f"{app2}:head"])[1]], ["app", "app"])
+            for refused in ([f"{app1}:head", f"{short1}:head"], [f"{lost}:head"], [f"{app1}:head+{short1}:head"]):
+                with self.assertRaises(SystemExit):
+                    noise.controls(refused)
+            out = os.path.join(root, "noise.json")
+            self.assertEqual(noise.main(["--out", out, f"{app1}:head", f"{app2}:head"]), 0)
+            self.assertEqual((summary.scroll_rules_path(out), bool(summary.scroll_rules(out))), ("app", True))
+            self.assertIsNone(summary.scroll_rules_path(os.path.join(root, "none.json")))
 
     def test_a_head_inside_the_control_noise_is_not_worse(self):
         gate = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [12.5]))["metrics"], self.RULES)
@@ -306,6 +329,91 @@ class ScrollFrames(unittest.TestCase):
         # A flag, never a threshold; a run whose samples all added up names no side.
         self.assertEqual(summary.scroll_noise([{"large.scroll_frames.stress_still_late.sample_failed": [0, 0, 1]}]), {})
         self.assertEqual(summary.scroll_gate(summary.summarize(scroll_runs([10.0], [10.2]))["metrics"], self.RULES)["sample_failed"], [])
+
+    def paths(self, base_flags, head_flags, base=(10.0,), head=(10.2,)):
+        """Runs whose every scenario carries the lane's path flags: one dict per side, or one per run of the side."""
+        made = scroll_runs(list(base), list(head))
+        for run in made:
+            flags = base_flags if run["side"] == "base" else head_flags
+            flags = flags[run["n"] - 1] if isinstance(flags, list) else flags
+            for row in run["report"]["arms"]["large"]["competitors"]["scroll_frames"]["summary"].values():
+                row.update(flags)
+        return made
+
+    def checked(self, runs, thresholds_from=None):
+        made = summary.summarize(runs)
+        made["launch"] = {"launch_ok": True, "crash_reports": []}
+        return made, summary.verify(made, None, None, "1", scroll=self.RULES, scroll_path=thresholds_from)
+
+    def test_sides_on_one_proved_path_are_compared(self):
+        for flags, word in (({"input_app": 0}, "short"), ({"input_app": 1}, "app")):
+            _, check = self.checked(self.paths(flags, flags), word)
+            frames = check["scroll_frames"]
+            self.assertEqual((frames["paths"], frames["paths_differ"], frames["judged"]), ({"base": [word], "head": [word]}, [], 3))
+            self.assertEqual((frames["thresholds_path"], frames["thresholds_off_path"]), (word, []))
+            self.assertEqual(check["verdict"], "pass")
+            _, worse = self.checked(self.paths(flags, flags, head=(30.0,)), word)
+            self.assertEqual(len(worse["scroll_frames"]["worse"]), 2)  # a head past the noise is still called worse on either path
+
+    def test_thresholds_from_one_path_do_not_judge_a_run_on_the_other(self):
+        # Control runs on the short path say how far a short-path scroll's frames move by themselves, and nothing of the app path's.
+        for thresholds_from, word in (("short", "short path"), (None, "no path they name")):
+            _, check = self.checked(self.paths({"input_app": 1}, {"input_app": 1}, head=(30.0,)), thresholds_from)
+            frames = check["scroll_frames"]
+            self.assertEqual(frames["thresholds_off_path"], ["large.scroll_frames.idle_wheel_fling", "large.scroll_frames.stress_wheel_fling"])
+            self.assertEqual((frames["paths_differ"], frames["judged"], frames["worse"]), ([], 0, []))
+            self.assertEqual(check["verdict"], "fail")
+            self.assertEqual([reason for reason in check["reasons"] if "scroll" in reason],
+                             [reason for reason in check["reasons"] if f"the thresholds are from control runs on {word} and this run's scroll took app path" in reason])
+        made, check = self.checked(self.paths({"input_app": 1}, {"input_app": 1}), "short")
+        self.assertIn("app path; app path; the thresholds' control runs: short path<br><b class='fail'>not judged by thresholds from another path: "
+                      "large.scroll_frames.idle_wheel_fling, large.scroll_frames.stress_wheel_fling</b>", summary.page(dict(made, verify=check)))
+        # Thresholds that name a path do not judge a run from a lane that read none.
+        old = self.checked(scroll_runs([10.0], [10.2]), "app")[1]
+        self.assertEqual((old["scroll_frames"]["judged"], old["verdict"]), (0, "fail"))
+        self.assertTrue(any("this run's scroll took no path it read" in reason for reason in old["reasons"]))
+        # A lane from before the path was read says nothing of it, on both sides: compared as it always was.
+        frames = self.checked(scroll_runs([10.0], [10.2]))[1]["scroll_frames"]
+        self.assertEqual((frames["paths"], frames["paths_differ"], frames["judged"]), ({"base": ["None"], "head": ["None"]}, [], 3))
+
+    def test_sides_on_different_paths_are_not_compared_and_never_pass(self):
+        made, check = self.checked(self.paths({"input_app": 0}, {"input_app": 1}, head=(30.0,)), "app")
+        frames = check["scroll_frames"]
+        self.assertEqual(frames["paths"], {"base": ["short"], "head": ["app"]})
+        self.assertEqual(frames["paths_differ"], ["large.scroll_frames.idle_wheel_fling (base short path, head app path)",
+                                                  "large.scroll_frames.stress_wheel_fling (base short path, head app path)"])
+        self.assertEqual(frames["paths_differ_gated"], frames["paths_differ"])
+        self.assertEqual((frames["judged"], frames["worse"]), (0, []))  # three times the dropped frames on head, and nothing is called worse
+        self.assertEqual(check["verdict"], "fail")
+        self.assertEqual([reason for reason in check["reasons"] if "scroll" in reason],
+                         [reason for reason in check["reasons"] if "did not scroll by one proved path" in reason])  # one reason, and it is this one
+        text = summary.page(dict(made, verify=check))
+        self.assertIn("<td>the path each side's scroll took into the app (base; head)</td><td>short path; app path; the thresholds' control runs: app path<br>", text)
+        self.assertIn("not compared: large.scroll_frames.idle_wheel_fling (base short path, head app path)", text)
+        self.assertIn("large.scroll_frames.stress_wheel_fling.dropped_pct (base, head; NOT a comparison: the sides scrolled by different paths)", text)
+        self.assertIn("The scroll_frames rows of 2 scenarios are not a comparison:", text)  # beside the table that lists them as changed
+        self.assertEqual(frames["headline"]["large.scroll_frames.stress_wheel_fling.dropped_pct"], {"base": 10.0, "head": 30.0, "gated": False, "not_compared": True})
+        # A path the lane could not prove is no path: a head as good as base does not pass on it.
+        for head, word in (({"input_unknown": 1}, "path not proved"), ({}, "path not read")):
+            check = self.checked(self.paths({"input_app": 1}, head), "app")[1]
+            self.assertEqual(check["verdict"], "fail", word)
+            self.assertIn(f"(base app path, head {word})", check["scroll_frames"]["paths_differ"][0])
+        # Runs of one side on different paths: "mixed", not compared either.
+        mixed = self.checked(self.paths({"input_app": 1}, [{"input_app": 1}, {"input_unknown": 1}, {"input_app": 1}], base=(10.0, 10.1, 10.2),
+                                        head=(10.0, 10.1, 10.2)), "app")[1]
+        self.assertEqual((mixed["scroll_frames"]["paths"]["head"], mixed["verdict"]), (["mixed"], "fail"))
+
+    def test_the_path_flags_and_the_spare_pool_s_numbers_are_told_and_get_no_threshold(self):
+        self.assertEqual(summary.scroll_noise([{"large.scroll_frames.stress_flick.input_app": [1, 1, 1], "large.scroll_frames.stress_flick.input_unknown": [1, 1, 1],
+                                                "large.scroll_frames.stress_flick.spare_during_scroll_ms": [10.0, 300.0, 50.0],
+                                                "large.scroll_frames.stress_flick.spare_stalls": [1, 9, 4]}]), {})
+        runs = self.paths({"input_app": 1, "spare_during_scroll_ms": 0.0, "spare_during_scroll_stalls": 0},
+                          {"input_app": 1, "spare_during_scroll_ms": 900.0, "spare_during_scroll_stalls": 9})
+        rules = dict(self.RULES, **{"large.scroll_frames.stress_wheel_fling.spare_during_scroll_ms": {"pct": 10.0, "abs": 1.0}})
+        gate = summary.scroll_gate(summary.summarize(runs)["metrics"], rules, "app")
+        self.assertEqual((gate["worse"], gate["judged"]), ([], 3))  # told beside the gated numbers: even a threshold written for it judges nothing
+        self.assertEqual(gate["headline"]["large.scroll_frames.stress_wheel_fling.spare_during_scroll_ms"], {"base": 0.0, "head": 900.0, "gated": False})
+        self.assertEqual(gate["headline"]["large.scroll_frames.stress_wheel_fling.spare_during_scroll_stalls"]["head"], 9)
 
     def test_a_check_without_the_lane_judges_no_scroll_frames(self):
         made = summary.summarize([{"side": "base", "n": 1, "report": report()}, {"side": "head", "n": 1, "report": report()}])
@@ -692,8 +800,11 @@ Total number in stack (recursive counted multiple, when >=5):
         self.assertTrue(out["failed"])
         self.assertNotIn("by_first_app_frame", out)
 
-    def test_the_whole_lane_runs_its_block_in_order_and_appends_after_what_is_compared(self):
-        lane, test = self.lane, self
+    def dry(self, path="short"):
+        """The whole lane against an app that only answers (no Mac, no app): (out, arm, the lane's own file). `path`:
+        "short" answers as an app from before its debug scroll took the app's own event path (no `debug.input_dispatch`),
+        "app" as one after it (every scroll event counted by the input dispatch, the interactivity policy holding)."""
+        lane = self.lane
 
         class Driver:
             def poll(self):
@@ -707,8 +818,10 @@ Total number in stack (recursive counted multiple, when >=5):
                 self.report = {"agents": {"chats": 3}}
                 self.created, self.bench_ws, self.far_ws = ["bench", "far", "a", "b"], "bench", "far"
                 self.bench = type("Bench", (), {"process": type("P", (), {"pid": 1})()})()
-                self.moves = self.collapsed = 0
+                self.moves = self.collapsed = self.dispatched = 0
                 self.card = False  # a hover card shows: opened by the pointer over a row, as the app's stays without a real wheel
+                self.lose = None   # a scenario's events the input dispatch does not count: (index of the frame window, how many)
+                self.windows = 0
 
             def say(self, text):
                 self.said.append(text)
@@ -753,7 +866,16 @@ Total number in stack (recursive counted multiple, when >=5):
                     if params.get("action") == "leave":
                         return {}
                     self.moves += 0 if self.collapsed else 1
+                    self.dispatched += 1
                     return {"delivered_to": "WorkspaceRowView", "delivered": 1}
+                if method == "debug.sidebar_wheel":
+                    self.dispatched += int(params.get("count") or 1)
+                    return {}
+                if method == "debug.input_dispatch":
+                    if path == "short":
+                        return {"error": {"code": "method_not_found", "message": "Unknown method debug.input_dispatch", "data": {"method": method}}}
+                    return {"in_dispatch": False, "scroll_under_way": False, "input_under_way": False, "interacting": True, "person_intents": 0,
+                            "dispatched": {"scrolls": self.dispatched, "scrolls_layout_took": 0, "key_downs": 0, "clicks": 0, "others": 3}}
                 if method == "debug.hover_cards":
                     if params.get("dismiss"):
                         self.card = False
@@ -763,12 +885,16 @@ Total number in stack (recursive counted multiple, when >=5):
                     if params.get("reset"):
                         self.moves = 0
                     return {"scroll_realizes": self.moves, "row_configures": self.moves}
+                if method == "debug.frames" and params.get("action") == "start":
+                    self.windows += 1
+                    if self.lose and self.lose[0] == self.windows:
+                        self.dispatched -= self.lose[1]  # as if that many of this window's events never reached the dispatch
                 if method == "debug.frames":
                     passes = {"ShellWindow 3": {"passes": 60, "frames": 60}, "HoverCardPanel 9": {"passes": 40 if self.card else 0, "frames": 40 if self.card else 0}}
                     return ({"refresh_ms": 16.667, "intervals_ms": [16.667] * 50 + [33.333] * 10, "main_ms": [2.0] * 60, "window_passes": passes}
                             if params.get("action") == "stop" else {})
                 if method == "debug.hangs":
-                    return {"records": [{"sequence": 1, "duration_ms": 80.0, "cpu_ms": 70.0, "start_uptime_ns": 5,
+                    return {"records": [{"sequence": 1, "duration_ms": 80.0, "cpu_ms": 70.0, "start_uptime_ns": 5, "task_owner": "NewTabSparePool.fit",
                                          "frames": ["CEFTab.setContentVisible(_:) (in CmuxNextApp) (CEFTab.swift:887)"] + ["AppKit x + 1"] * 70}]}
                 if method == "debug.sidebar_rows":
                     rows = 2 if self.collapsed else 40
@@ -785,11 +911,17 @@ Total number in stack (recursive counted multiple, when >=5):
         try:
             with tempfile.TemporaryDirectory() as folder:
                 arm = Arm(folder)
+                arm.lose = getattr(self, "lose", None)
                 out = lane.run(arm)
                 with open(os.path.join(folder, "scroll-frames.json")) as handle:
                     written = json.load(handle)
         finally:
             lane.time.sleep, lane.sample_start, lane.host_state = real
+        return out, arm, written
+
+    def test_the_whole_lane_runs_its_block_in_order_and_appends_after_what_is_compared(self):
+        lane, test = self.lane, self
+        out, arm, written = self.dry("short")
         names = list(out["scenarios"])
         # What is compared between builds, in the order every run so far had it; the appended ones after it.
         test.assertEqual(names[:9], ["idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fling", "stress_wheel_fling_pointer",
@@ -844,6 +976,202 @@ Total number in stack (recursive counted multiple, when >=5):
         for word in ("Sidebar scroll frames", "stress_wheel_fling_late", "ramp2_still", "CEFTab.setContentVisible", "not applicable at this seed",
                      "per slice", "no sampler in a test", "carried a hover card", "The sampled slice is not comparable"):
             test.assertIn(word, text)
+        # This app has no `debug.input_dispatch`: the short path, said by the lane, in every summary row and in every cell.
+        test.assertEqual((out["input"]["path"], out["input"]["verb"]), ("short", False))
+        test.assertIn("the precheck's thirty events", out["input"]["proved_by"])
+        test.assertTrue(any(line.startswith("scroll_frames INPUT PATH short") for line in arm.said))
+        for name in names:
+            test.assertNotIn("input", out["scenarios"][name], name)  # nothing counts a short-path scroll's events
+            if out["summary"].get(name):  # (the filmed scenario has no summary row, one that does not apply an empty one)
+                test.assertEqual((out["summary"][name]["input_app"], "input_unknown" in out["summary"][name]), (0, False), name)
+        test.assertEqual(made["runs"][0]["scroll_input"]["large"]["path"], "short")
+        test.assertEqual({row.get("path") for row in made["runs"][0]["scroll"]["large"].values()}, {"short"})
+        for word in ("short path", "How each run's path was proved", "this app has no debug.input_dispatch"):
+            test.assertIn(word, text)
+        test.assertNotIn("app path</small>", text)
+
+    def test_on_the_app_s_own_event_path_every_scenario_s_events_are_counted_outside_its_window(self):
+        lane, test = self.lane, self
+        out, arm, written = self.dry("app")
+        test.assertEqual((out["input"]["path"], out["input"]["events"], out["input"]["scrolls_dispatched"], out["input"]["interacting_after"]),
+                         ("app", 30, 30, True))
+        test.assertTrue(any(line.startswith("scroll_frames INPUT PATH app") for line in arm.said))
+        test.assertNotIn("input_warnings", out)
+        for name, row in out["scenarios"].items():
+            test.assertNotIn("error", row, name)
+            test.assertIs(row["input"]["all_dispatched"], True, name)
+            test.assertNotIn("input_warning", row, name)
+            if out["summary"].get(name):
+                test.assertEqual((out["summary"][name]["input_app"], "input_unknown" in out["summary"][name]), (1, False), name)
+        fling, burst, still = (out["scenarios"][name]["input"] for name in ("stress_wheel_fling", "stress_burst", "stress_still"))
+        test.assertEqual(fling["events"], sum(len(gesture) for gesture in lane.fling_plan()))
+        test.assertGreater(burst["events"], out["scenarios"]["stress_burst"]["events"])  # a burst call asks for many events: each is counted
+        test.assertEqual(still, {"events": 0, "scrolls_dispatched": 0, "all_dispatched": True})
+        # The count is read outside every frame window: no read between a probe's start and its stop.
+        inside = False
+        for method, action in arm.calls:
+            inside = True if (method, action) == ("debug.frames", "start") else False if (method, action) == ("debug.frames", "stop") else inside
+            test.assertFalse(inside and method == "debug.input_dispatch")
+        test.assertGreater(arm.calls.count(("debug.input_dispatch", None)), 2 * len(out["scenarios"]))
+        # A card carried on this path came back in spite of the wheel's dismissal: the row says so, in other words than the short path's.
+        pointer = out["scenarios"]["stress_wheel_fling_pointer"]
+        test.assertIn("this app sends the lane's wheel events by its own event path", pointer["card_warning"])
+        test.assertNotIn("a person does not pay", pointer["card_warning"])
+        # The spare pool's stalls sit in every row, placed against its scroll; the events' times do not stay in the report.
+        pool = out["scenarios"]["stress_wheel_fling"]["spare_pool"]
+        test.assertEqual((pool["stalls"], pool["ms"], pool["by_tag"]), (1, 80.0, {"NewTabSparePool.fit": {"stalls": 1, "ms": 80.0}}))
+        test.assertEqual(pool["before_the_scroll"], {"stalls": 1, "ms": 80.0, "ms_into_the_scroll": 0.0})  # the stand-in's stall began at the clock's start
+        test.assertIsNone(out["scenarios"]["stress_still"]["spare_pool"]["scroll_s"])  # no event: no scroll to place against
+        test.assertEqual(out["summary"]["stress_wheel_fling"]["spare_during_scroll_stalls"], 0)
+        test.assertNotIn("spare_during_scroll_stalls", out["summary"]["stress_still"])
+        test.assertEqual(out["summary"]["stress_still"]["spare_stalls"], 1)
+        for row in out["scenarios"].values():
+            test.assertNotIn("event_sent_ns", row)
+        test.assertEqual(len(written["load"]["tab_ns"]), out["load"]["tabs_opened"] + out["load"]["tabs_closed"])
+        test.assertNotIn("tab_ns", out["load"])
+        test.assertTrue(any(" spare pool: 1 stalls 80.0 ms" in line for line in arm.said))
+        body = report()
+        body["arms"]["large"]["competitors"] = {"scroll_frames": out}
+        made = summary.summarize([{"side": "head", "n": 1, "report": body}])
+        text = summary.page(dict(made, launch={}))
+        for word in ("app path</small>", "30 of 30", "The New Tab spare pool's stalls placed against", "NewTabSparePool.fit 1 (80 ms)"):
+            test.assertIn(word, text)
+        test.assertNotIn("short path</small>", text)
+
+    def test_a_scenario_whose_events_did_not_all_reach_the_dispatch_is_not_on_a_proved_path(self):
+        self.lose = (4, 5)  # the fourth frame window is the stressed fling's: five of its events are not counted
+        try:
+            out, arm, _ = self.dry("app")
+        finally:
+            del self.lose
+        row = out["scenarios"]["stress_wheel_fling"]
+        events = sum(len(gesture) for gesture in self.lane.fling_plan())
+        self.assertEqual(row["input"], {"events": events, "scrolls_dispatched": events - 5, "all_dispatched": False})
+        self.assertIn(f"{events} scroll events were asked for and {events - 5} reached", row["input_warning"])
+        self.assertEqual(out["input_warnings"], ["stress_wheel_fling"])
+        self.assertTrue(any("INPUT MISMATCH in 1 scenarios (stress_wheel_fling)" in line for line in arm.said))
+        self.assertEqual((out["summary"]["stress_wheel_fling"].get("input_app"), out["summary"]["stress_wheel_fling"]["input_unknown"]), (None, 1))
+        self.assertEqual(out["summary"]["idle_wheel_fling"]["input_app"], 1)  # the others stay proved
+        body = report()
+        body["arms"]["large"]["competitors"] = {"scroll_frames": out}
+        made = summary.summarize([{"side": "head", "n": 1, "report": body}])
+        self.assertEqual(made["runs"][0]["scroll"]["large"]["stress_wheel_fling"]["path"], "unknown")
+        self.assertIn("path not proved", summary.page(dict(made, launch={})))
+
+    def test_the_path_is_proved_by_the_dispatch_s_count_and_the_monitors_hold(self):
+        lane = self.lane
+        gone = lane.dispatch_state({"error": {"code": "method_not_found", "message": "Unknown method debug.input_dispatch", "data": {"method": "debug.input_dispatch"}}})
+        self.assertEqual((gone["verb"], gone["error"]), (False, "Unknown method debug.input_dispatch"))
+        self.assertIsNone(lane.dispatch_state({"error": "debug.input_dispatch: timed out"})["verb"])  # a read that failed is not an app without the verb
+        self.assertIsNone(lane.dispatch_state({"result": None})["verb"])
+        self.assertIsNone(lane.dispatch_state(None)["verb"])
+
+        def told(scrolls, interacting=False):
+            return lane.dispatch_state({"in_dispatch": False, "scroll_under_way": False, "input_under_way": False, "interacting": interacting, "person_intents": 0,
+                                        "dispatched": {"scrolls": scrolls, "scrolls_layout_took": 2, "key_downs": 0, "clicks": 0, "others": 4}})
+
+        self.assertEqual(told(7, True), {"verb": True, "scrolls": 7, "scrolls_layout_took": 2, "interacting": True})
+        self.assertEqual((lane.input_proof(gone, gone, 30)["path"], lane.input_proof(told(1), gone, 30)["path"]), ("short", "short"))
+        proof = lane.input_proof(told(10), told(40, True), 30)
+        self.assertEqual((proof["path"], proof["scrolls_dispatched"], proof["events"], proof["interacting_after"]), ("app", 30, 30, True))
+        # Counted by the context and not seen by a local monitor: what the old verb would give an app that has the count. Not proved.
+        held_back = lane.input_proof(told(10), told(40, False), 30)
+        self.assertEqual(held_back["path"], "unknown")
+        self.assertIn("did not say a person was scrolling", held_back["why"])
+        fewer = lane.input_proof(told(10), told(38, True), 30)
+        self.assertEqual(fewer["path"], "unknown")
+        self.assertIn("30 scroll events were sent and 28 reached", fewer["why"])
+        self.assertEqual(lane.input_proof(told(10), lane.dispatch_state({"error": "timed out"}), 30)["path"], "unknown")
+        # One scenario's own events.
+        self.assertIsNone(lane.input_count(gone, gone, 100))
+        self.assertEqual(lane.input_count(told(0), told(100), 100), {"events": 100, "scrolls_dispatched": 100, "all_dispatched": True})
+        self.assertIs(lane.input_count(told(0), told(99), 100)["all_dispatched"], False)
+        self.assertIsNone(lane.input_count(told(0), lane.dispatch_state({}), 100)["all_dispatched"])
+
+    def test_every_scenario_says_which_path_its_scroll_took(self):
+        lane = self.lane
+        counted = lambda ok: {"frames": 10, "dropped_pct": 1.0, "input": {"events": 5, "scrolls_dispatched": 5 if ok else 4, "all_dispatched": ok}}  # noqa: E731
+        rows = {"a": counted(True), "b": counted(False), "c": {"frames": None, "error": "not measured"}}
+        flags = lambda path: {name: {key: value for key, value in row.items() if key.startswith("input_")} for name, row in lane.summary(rows, path).items()}  # noqa: E731
+        self.assertEqual(flags("app"), {"a": {"input_app": 1}, "b": {"input_unknown": 1}, "c": {}})
+        self.assertEqual(flags("short"), {"a": {"input_app": 0}, "b": {"input_app": 0}, "c": {}})
+        self.assertEqual(flags("unknown"), {"a": {"input_unknown": 1}, "b": {"input_unknown": 1}, "c": {}})
+        self.assertEqual(flags(None), {"a": {}, "b": {}, "c": {}})  # a caller that did not prove a path says nothing of one
+
+    def test_a_scenario_s_calls_keep_when_each_came_back_and_how_many_events_they_asked_for(self):
+        sent = self.lane.Sent()
+        sent.append(2.0)
+        sent.append(4.0)
+        sent.more(11)  # a burst call that asked for twelve
+        self.assertEqual((list(sent), len(sent), sent.events, len(sent.back_ns)), ([2.0, 4.0], 2, 13, 2))
+        self.assertEqual([back - at for back, at in zip(sent.back_ns, sent.sent_ns())], [2_000_000, 4_000_000])
+
+    def test_the_spare_pool_s_stalls_are_placed_against_the_scroll(self):
+        lane, ms = self.lane, 1_000_000
+        app = lambda name: f"{name} (in CmuxNextApp) (File.swift:1)"  # noqa: E731
+        loop = "AppKit -[NSApplication run] + 1"
+        sent = [(1000 + 16 * index) * ms for index in range(60)]  # the first event at 1,000 ms, the last at 1,944; its call back at 1,950
+        stalls = [
+            {"ms": 100.0, "owner": "NewTabSparePool.fit", "start_uptime_ns": 970 * ms, "frames": [app("PageOffscreenParking.fit()"), app("LinkTarget.tick()"), loop]},
+            {"ms": 60.0, "owner": "none", "start_uptime_ns": 1503 * ms, "in_scroll": True,
+             "frames": [app("CEFTab.setContentVisible(_:)"), app("NewTabSparePool.paneLayoutDidChange()"), loop]},
+            {"ms": 409.0, "owner": "NewTabSparePool.warm", "start_uptime_ns": 1960 * ms, "frames": [app("NewTabSparePool.warmNow()"), loop]},
+            {"ms": 75.0, "owner": "none", "start_uptime_ns": 1200 * ms, "frames": [app("SidebarListView.layout()"), loop]},  # nobody of the pool: not its stall
+            {"ms": 55.0, "owner": "NewTabSparePool.fit", "start_uptime_ns": None, "frames": [app("PageOffscreenParking.fit()"), loop]},
+        ]
+        tabs = [["tab opened", 1400 * ms], ["tab closed", 900 * ms]]
+        pool = lane.spare_pool(stalls, sent, 1950 * ms, tabs)
+        self.assertEqual((pool["stalls"], pool["ms"], pool["scroll_s"], pool["not_placed"]), (4, 624.0, 0.95, 1))
+        self.assertEqual(pool["before_the_scroll"], {"stalls": 1, "ms": 100.0, "ms_into_the_scroll": 70.0})  # 30 ms before the first event: 70 of its 100 ms left
+        self.assertEqual(pool["during_the_scroll"], {"stalls": 1, "ms": 60.0, "soonest_after_an_event_ms": 7.0, "with_the_scroll_on_the_stack": 1})
+        self.assertEqual(pool["after_the_scroll"], {"stalls": 1, "ms": 409.0})
+        self.assertEqual(pool["by_tag"], {"NewTabSparePool.fit": {"stalls": 2, "ms": 155.0}, "none": {"stalls": 1, "ms": 60.0},
+                                          "NewTabSparePool.warm": {"stalls": 1, "ms": 409.0}})
+        self.assertEqual(list(pool["started_by"])[0], "NewTabSparePool.warmNow")
+        each = {one["began"]: one for one in pool["each"]}
+        self.assertEqual(set(each), {"before the scroll", "during the scroll", "after the scroll", "not placed: the journal gave this stall no start"})
+        self.assertEqual((each["before the scroll"]["at_s"], each["before the scroll"]["after_the_loads_tab"]), (-0.03, {"what": "tab closed", "ms": 70.0}))
+        self.assertEqual((each["during the scroll"]["ms_after_an_event"], each["during the scroll"]["after_the_loads_tab"], each["during the scroll"]["where"]),
+                         (7.0, {"what": "tab opened", "ms": 103.0}, "CEFTab.setContentVisible"))
+        # A window with no event (a still): the pool's stalls, and no scroll to place them against.
+        still = lane.spare_pool(stalls)
+        self.assertEqual((still["stalls"], still["scroll_s"], still["before_the_scroll"]["stalls"], still["during_the_scroll"]["stalls"],
+                          still["after_the_scroll"]["stalls"], still["not_placed"]), (4, None, 0, 0, 0, 0))
+        self.assertTrue(all("began" not in one for one in still["each"]))
+        self.assertEqual(lane.spare_pool([])["stalls"], 0)
+        flat = lane.summary({"stress_wheel_fling": {"frames": 10, "dropped_pct": 1.0, "spare_pool": pool}, "stress_still": {"frames": 10, "dropped_pct": 1.0, "spare_pool": still}})
+        self.assertEqual({key: value for key, value in flat["stress_wheel_fling"].items() if key.startswith("spare_")},
+                         {"spare_stalls": 4, "spare_ms": 624.0, "spare_during_scroll_stalls": 1, "spare_during_scroll_ms": 60.0, "spare_before_scroll_ms_into_it": 70.0})
+        self.assertEqual({key: value for key, value in flat["stress_still"].items() if key.startswith("spare_")}, {"spare_stalls": 4, "spare_ms": 624.0})
+
+    def test_the_relaunched_app_s_path_is_proved_by_the_events_that_take_the_list_back(self):
+        lane = self.lane
+
+        class Arm:
+            def __init__(self, verb):
+                self.verb, self.dispatched, self.calls = verb, 0, []
+
+            def call(self, method, params=None, timeout=120):
+                self.calls.append(method)
+                if method == "debug.mouse":
+                    self.dispatched += 1
+                    return {"delivered_to": "WorkspaceRowView"}
+                if method == "debug.input_dispatch":
+                    return ({"dispatched": {"scrolls": self.dispatched}, "interacting": True} if self.verb
+                            else {"error": {"code": "method_not_found", "message": "Unknown method debug.input_dispatch"}})
+                return {}
+
+        real = lane.time.sleep
+        lane.time.sleep = lambda seconds: None
+        try:
+            app, old, plain = Arm(True), Arm(False), Arm(True)
+            proof = lane.to_top(app, prove=True)
+            self.assertEqual((proof["path"], proof["events"], proof["scrolls_dispatched"]), ("app", 3, 3))
+            self.assertEqual(lane.to_top(old, prove=True)["path"], "short")
+            self.assertIsNone(lane.to_top(plain))  # every other return to the top reads nothing
+            self.assertEqual(plain.calls, ["debug.mouse"] * 3)
+        finally:
+            lane.time.sleep = real
 
 
 if __name__ == "__main__":
