@@ -8,7 +8,8 @@ public import CmuxNextDesign
 /// outside a right-click). Only web addresses are shared (never cmux:// pages
 /// or file URLs).
 @MainActor
-public enum BrowserPageShareMenu {
+public struct BrowserPageShareMenu {
+    public init() {}
     /// True for shareable web addresses (`http` / `https`).
     public static func isShareable(_ url: URL?) -> Bool {
         guard let scheme = url?.scheme?.lowercased() else { return false }
