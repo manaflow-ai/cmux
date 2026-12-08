@@ -402,7 +402,6 @@ export const ROW_LEVELS: {
     "palette.scopes.settings.prefix": "hidden",
     "palette.scopes.scopes.prefix": "hidden",
     "appearance.machineColors": "hidden",
-    "cloud.newWorkspaceFolder": "more",
     "mobile.terminalSizing": "more",
     "phone.cloudReplica": "more",
     "phone.cloudDesktop": "more",

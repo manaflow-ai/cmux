@@ -1617,16 +1617,7 @@
           ]
         }
       ],
-      "cut": [
-        "cloud.newWorkspacesInCloud",
-        "cloud.autoCloud",
-        "cloud.defaultImage",
-        "cloud.agentsStartWithoutAsking",
-        "cloud.turnCheckpoints",
-        "cloud.addFolderLive",
-        "cloud.agentMemory.follow",
-        "cloud.newWorkspaceFolder"
-      ]
+      "cut": []
     },
     "models": {
       "sections": [],
