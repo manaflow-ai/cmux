@@ -15,7 +15,16 @@ extension CEFRuntime {
         let all = extensionStores.withRowIcons(BrowserContextMenuItem.decodeList(itemsJSON), profile: tab.profileID)
         let target = BrowserContextMenuTarget.chromium(paramsJSON)
         let location = CGPoint(x: x, y: y)
-        let done: (Int?) -> Void = { [weak self] id in self?.shim?.contextMenuDone(token, Int32(id ?? -1), 0) }
+        let done: (Int?) -> Void = { [weak self, weak tab] id in
+            guard let self else { return }
+            switch BrowserViewSource.contextMenuAction(for: id, target: target, pageURL: tab?.state.url, canOpenInHost: tab?.delegate != nil) {
+            case .openViewSource(let source):
+                self.shim?.contextMenuDone(token, -1, 0)
+                tab?.emit(.openURL(source, .foregroundTab))
+            case .forwardToChromium(let commandID):
+                self.shim?.contextMenuDone(token, Int32(commandID ?? -1), 0)
+            }
+        }
         guard tab.delegate != nil else {
             let request = BrowserContextMenuRequest(items: all, target: target, location: location, completion: done)
             return tab.host.contextMenus.present(request, in: tab.contentView)
