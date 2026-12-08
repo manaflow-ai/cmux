@@ -144,7 +144,7 @@
   height: var(--ds-control-primary);
   padding: 0;
   border: 1px solid var(--polish-edge);
-  border-radius: var(--ds-radius-lg);
+  border-radius: var(--ds-radius-control); /* concentric-allow: standalone icon button, not a button container */
   background: var(--polish-content);
   color: var(--polish-muted);
   cursor: default;
