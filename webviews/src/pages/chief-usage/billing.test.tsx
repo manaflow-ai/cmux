@@ -52,11 +52,22 @@ class ScriptedClient implements PageClient {
   }
 }
 
+/** A retry clock the test runs by hand: no real waits. */
+const manualClock = () => {
+  const due: (() => void)[] = [];
+  const schedule = (run: () => void) => {
+    due.push(run);
+    return 0 as unknown as ReturnType<typeof setTimeout>;
+  };
+  return { schedule, due, runAll: () => due.splice(0).forEach((run) => run()) };
+};
+
 const withMissing = (summary: BillingSummary, missing: string[]): BillingSummary => ({ ...summary, missing });
 
 test("a signed-out reply drops the last account's plan and does not retry", async () => {
+  const clock = manualClock();
   const client = new ScriptedClient();
-  const store = new BillingStore(client);
+  const store = new BillingStore(client, undefined, clock.schedule);
   void store.load();
   client.pending[0]!.resolve(mockBilling.midUsage);
   await settle();
@@ -67,13 +78,14 @@ test("a signed-out reply drops the last account's plan and does not retry", asyn
   await settle();
   expect(store.getSnapshot().summary).toBeUndefined();
   expect(store.getSnapshot().failed).toEqual({ signedOut: true });
-  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  expect(clock.due.length).toBe(0);
   expect(client.pending.length).toBe(2);
 });
 
 test("any other failure keeps the plan, marks it failed and reads again by itself", async () => {
+  const clock = manualClock();
   const client = new ScriptedClient();
-  const store = new BillingStore(client);
+  const store = new BillingStore(client, undefined, clock.schedule);
   void store.load();
   client.pending[0]!.resolve(mockBilling.midUsage);
   await settle();
@@ -82,7 +94,8 @@ test("any other failure keeps the plan, marks it failed and reads again by itsel
   await settle();
   expect(store.getSnapshot().summary?.plan_id).toBe(mockBilling.midUsage.plan_id);
   expect(store.getSnapshot().failed).toEqual({ signedOut: false });
-  await new Promise((resolve) => setTimeout(resolve, 1_100));
+  expect(clock.due.length).toBe(1);
+  clock.runAll();
   expect(client.pending.length).toBe(3);
   client.pending[2]!.resolve(mockBilling.midUsage);
   await settle();

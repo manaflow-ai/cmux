@@ -56,6 +56,9 @@ export class BillingStore {
   constructor(
     private readonly client: PageClient | null,
     private readonly now: () => number = () => Date.now(),
+    /** When the retry after a failure runs (tests pass their own clock). */
+    private readonly schedule: (run: () => void, ms: number) => ReturnType<typeof setTimeout> = (run, ms) =>
+      setTimeout(run, ms),
   ) {}
 
   subscribe = (listener: () => void) => {
@@ -107,7 +110,7 @@ export class BillingStore {
   /** The next read after a failure: 1 s, 2 s, 4 s … up to a minute, each jittered by half. */
   private retryLater() {
     const delay = Math.min(60_000, 1_000 * 2 ** this.attempt++) * (0.5 + Math.random() * 0.5);
-    this.retry = setTimeout(() => {
+    this.retry = this.schedule(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") void this.load();
     }, delay);
   }
