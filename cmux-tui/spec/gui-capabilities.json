@@ -119,6 +119,12 @@
       "window's record (a selected tab, a workspace it lists), not the whole record, and the record's",
       "lists have no size limit. Without it the app puts whole records (at most 1 MiB, written whole each time)."
     ]},
+    {"case": "windowRecordPagedParts", "wire": "window-record-patch-v2", "tier": "optional", "doc": [
+      "A window record's patch and page read take `focused_panes` and `workspace_machines`, which no",
+      "app puts in a whole record. With it the app keeps each window's lists in its record alone and saves",
+      "its windows without them (`windows-head`), so a change writes what changed whatever the window",
+      "lists. Without it every save writes the saved windows whole (at most 1 MiB)."
+    ]},
     {"case": "terminalEnv", "wire": "terminal-env-v1", "tier": "optional", "doc": [
       "Per-terminal `env` on `new-tab`, `split`, `create-terminal`; `cwd` on `split`."
     ]},

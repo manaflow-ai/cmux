@@ -69,8 +69,41 @@ pub(crate) enum PartKind {
 
 /// The lists of a record that are kept as parts, by record field. Any
 /// other field of a record is a field of its head.
-pub(crate) const PARTS: [(&str, PartKind); 2] =
-    [("workspace_keys", PartKind::Ordered), ("selected_tabs", PartKind::Map)];
+pub(crate) const PARTS: [(&str, PartKind); 4] = [
+    ("workspace_keys", PartKind::Ordered),
+    ("selected_tabs", PartKind::Map),
+    ("focused_panes", PartKind::Map),
+    ("workspace_machines", PartKind::Map),
+];
+
+/// Parts a reader asks for by name (`window_record.list {part}`) and a
+/// patch writes (`window-record-patch-v2`): what the app that owns the
+/// window needs to open it again, the pane last focused in each workspace
+/// and the machine of each workspace that is not on this Mac. A record in
+/// parts read whole never carries them, so it is what it was before them
+/// and reaches its size limit no sooner. No app puts them whole; a
+/// placeholder record (the one-time copy of the app's saved windows) states
+/// them as fields, and they become rows with its other lists when a patch
+/// adopts it ([`split_record`]).
+pub(crate) const PAGED_PARTS: [&str; 2] = ["focused_panes", "workspace_machines"];
+
+/// Whether the whole record carries `part`.
+pub(crate) fn in_whole_record(part: &str) -> bool {
+    !PAGED_PARTS.contains(&part)
+}
+
+/// The parts the whole record carries, as the SQL list the whole reads name
+/// ([`whole_part_counts`], [`lists`]): they read no row of a paged part. A
+/// test holds it equal to [`PARTS`] without [`PAGED_PARTS`].
+macro_rules! whole_parts_sql {
+    () => {
+        "('workspace_keys', 'selected_tabs')"
+    };
+}
+/// The list as a value, for the test that holds it equal to the parts: the
+/// statements take the macro, so no other code names this.
+#[cfg(test)]
+pub(crate) const WHOLE_PARTS_SQL: &str = whole_parts_sql!();
 
 pub(crate) fn part_kind(part: &str) -> Option<PartKind> {
     PARTS.iter().find(|(name, _)| *name == part).map(|(_, kind)| *kind)
@@ -140,8 +173,10 @@ pub(crate) fn move_parts(
 }
 
 /// Write the lists of a whole `record` as parts, in place of the parts the
-/// record had. A whole record is at most [`MAX_RECORD_BYTES`], so this
-/// writes a bounded number of rows.
+/// record had: each part the record states as a field, the ones a reader
+/// pages by name too, so the patch that follows changes entries the record
+/// held and loses none. A whole record is at most [`MAX_RECORD_BYTES`], so
+/// this writes a bounded number of rows.
 pub(crate) fn split_record(
     transaction: &Transaction<'_>,
     install_id: &str,
@@ -175,17 +210,22 @@ pub(crate) fn split_record(
     Ok(())
 }
 
-fn part_counts(
+/// The entries and the bytes of each part the whole record carries
+/// (`whole_parts_sql!`): the parts a reader pages by name are not read here.
+fn whole_part_counts(
     connection: &Connection,
     install_id: &str,
     window_id: &str,
 ) -> anyhow::Result<BTreeMap<String, (u64, usize)>> {
-    let mut statement = connection.prepare_cached(
+    let mut statement = connection.prepare_cached(concat!(
         "SELECT part, COUNT(*),
                 SUM(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))
                     + CASE WHEN value = '' THEN 3 ELSE 6 END)
-         FROM window_record_parts WHERE install_id = ?1 AND window_id = ?2 GROUP BY part",
-    )?;
+         FROM window_record_parts
+         WHERE install_id = ?1 AND window_id = ?2 AND part IN ",
+        whole_parts_sql!(),
+        " GROUP BY part"
+    ))?;
     let rows = statement
         .query_map(params![install_id, window_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
@@ -198,23 +238,27 @@ fn part_counts(
     Ok(counts)
 }
 
-/// The entries of each part of a record, as the record's fields.
+/// The entries of each part the whole record carries, as the record's
+/// fields. The parts a reader pages by name are not read: a whole read of a
+/// window costs what its two lists hold, whatever the app keeps beside them.
 fn lists(
     connection: &Connection,
     install_id: &str,
     window_id: &str,
 ) -> anyhow::Result<Map<String, Value>> {
-    let mut statement = connection.prepare_cached(
+    let mut statement = connection.prepare_cached(concat!(
         "SELECT part, key, value FROM window_record_parts
-         WHERE install_id = ?1 AND window_id = ?2 ORDER BY part, rank, key",
-    )?;
+         WHERE install_id = ?1 AND window_id = ?2 AND part IN ",
+        whole_parts_sql!(),
+        " ORDER BY part, rank, key"
+    ))?;
     let rows = statement
         .query_map(params![install_id, window_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut fields = Map::new();
-    for (part, key, value) in rows {
+    for (part, key, value) in rows.into_iter().filter(|(part, _, _)| in_whole_record(part)) {
         match part_kind(&part) {
             Some(PartKind::Ordered) => {
                 if let Some(keys) = fields.entry(part).or_insert_with(|| json!([])).as_array_mut() {
@@ -246,7 +290,7 @@ pub(crate) fn readable_record(
     head: &Value,
 ) -> anyhow::Result<Value> {
     let head = head_of(head).as_object().cloned().unwrap_or_default();
-    let counts = part_counts(connection, install_id, window_id)?;
+    let counts = whole_part_counts(connection, install_id, window_id)?;
     let head_bytes = serde_json::to_string(&head)?.len();
     // The rows' sizes say whether the whole record can fit, before it is read.
     let list_bytes = counts.values().fold(0_usize, |sum, (_, bytes)| sum.saturating_add(*bytes));

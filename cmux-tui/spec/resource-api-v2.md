@@ -409,6 +409,20 @@ the list `part` as its `record` (an array of keys for `workspace_keys`, an
 object for `selected_tabs`) and `parts_next`, the key to pass as `after`, or null
 at the end. A record put whole is still at most 1 MiB, and is written whole.
 
+With `window-record-patch-v2` a record has two more lists, `focused_panes`
+(workspace key to the pane last focused in it) and `workspace_machines`
+(workspace key to its machine, for a workspace that is not on this Mac). A
+patch writes them as it writes `selected_tabs` (`{set, remove}`), and a
+reader pages them by name. A record in parts read whole never carries them,
+and no app puts them whole: a record read whole, and one put whole, is what
+it was without them. A placeholder record (the one-time copy of the app's
+saved windows) states them as fields; a page read of it answers them from
+there, and the patch that adopts it moves them to parts with its other
+lists, so the entries the patch does not name stay. `unset` names fields of
+the head: a list's name there changes no entry. The app that owns a window
+keeps them there to open the window again, so its saved windows (the
+`windows` frontend projection) need not hold any list.
+
 The sidebar section layout is one document per user (`sidebar-layout-v1`):
 ordered sections in the regions `top`, `middle` and `bottom`, each holding
 items (references to apps, built-ins, workspaces, tabs and so on), the

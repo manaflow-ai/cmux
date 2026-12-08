@@ -181,6 +181,8 @@ mod tests;
 pub(crate) mod values;
 #[cfg(test)]
 mod window_record_limit_tests;
+#[cfg(test)]
+mod window_record_paged_parts_tests;
 pub(crate) mod window_record_parts;
 #[cfg(test)]
 mod window_record_parts_format_tests;

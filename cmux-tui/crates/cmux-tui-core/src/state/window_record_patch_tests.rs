@@ -26,28 +26,28 @@ use crate::state::prelude::ResourceError;
 
 /// The limit of a whole record before it was 1 MiB.
 const OLD_LIMIT_BYTES: usize = 64 * 1024;
-const INSTALL: &str = "install_a";
-const WINDOW: &str = "win_1";
+pub(super) const INSTALL: &str = "install_a";
+pub(super) const WINDOW: &str = "win_1";
 /// Entries of one write that fills a list.
 const CHUNK: usize = 500;
 /// Changes measured at each size.
-const CHANGES: usize = 8;
+pub(super) const CHANGES: usize = 8;
 /// Workspaces put at one place of the list, to use up its gap more than once.
 const SAME_PLACE: usize = 80;
 /// Write-ahead log bytes a change may cost more at one size than at
 /// another: 12 pages (the rows' b-trees are one level deeper in a larger
 /// list, and a page of them splits now and then).
-const WAL_SLACK_BYTES: u64 = 12 * 4096;
+pub(super) const WAL_SLACK_BYTES: u64 = 12 * 4096;
 
-fn key(index: usize) -> String {
+pub(super) fn key(index: usize) -> String {
     format!("00000000-0000-4000-8000-{index:012x}")
 }
 
-fn id(prefix: &str, index: usize) -> String {
+pub(super) fn id(prefix: &str, index: usize) -> String {
     format!("{prefix}_{index:032x}")
 }
 
-fn patch(mux: &Arc<Mux>, window: &str, name: &str, patch: Value) -> Value {
+pub(super) fn patch(mux: &Arc<Mux>, window: &str, name: &str, patch: Value) -> Value {
     send(
         mux,
         "window_record.put",
@@ -57,13 +57,13 @@ fn patch(mux: &Arc<Mux>, window: &str, name: &str, patch: Value) -> Value {
     .unwrap_or_else(|error| panic!("patch {name} failed: {error:?}"))
 }
 
-fn wal_bytes(mux: &Mux) -> u64 {
+pub(super) fn wal_bytes(mux: &Mux) -> u64 {
     mux.write_path_stats().registry_wal_frame_bytes
 }
 
 /// The subjects of the newest journal record, and the rows the subject
 /// index holds for it.
-fn last_subjects(mux: &Mux) -> (BTreeSet<String>, usize) {
+pub(super) fn last_subjects(mux: &Mux) -> (BTreeSet<String>, usize) {
     mux.read_registry_state(|connection| {
         let (sequence, subjects): (i64, String) = connection.query_row(
             "SELECT sequence, subjects_json FROM session_journal ORDER BY sequence DESC LIMIT 1",
@@ -85,7 +85,7 @@ fn last_subjects(mux: &Mux) -> (BTreeSet<String>, usize) {
 }
 
 /// Every key of a part, read a page at a time.
-fn paged(mux: &Arc<Mux>, window: &str, part: &str) -> Vec<String> {
+pub(super) fn paged(mux: &Arc<Mux>, window: &str, part: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut after = None::<String>;
     loop {
@@ -110,7 +110,7 @@ fn paged(mux: &Arc<Mux>, window: &str, part: &str) -> Vec<String> {
     }
 }
 
-fn listed(mux: &Arc<Mux>, window: &str) -> Value {
+pub(super) fn listed(mux: &Arc<Mux>, window: &str) -> Value {
     let wanted = format!("{INSTALL}/{window}");
     read(mux, "window_record.list", json!({}))
         .as_array()
@@ -323,7 +323,7 @@ fn a_change_of_a_window_costs_the_same_at_96_1500_and_15000_workspaces() {
 }
 
 /// A whole record of `workspaces` workspaces, as an app without patches puts it.
-fn whole_record(workspaces: usize) -> Value {
+pub(super) fn whole_record(workspaces: usize) -> Value {
     let tabs = (0..workspaces)
         .filter(|index| index % 10 == 0)
         .map(|index| (id("pane", index), json!(id("tab", index))))
@@ -339,7 +339,11 @@ fn whole_record(workspaces: usize) -> Value {
     })
 }
 
-fn put_whole(mux: &Arc<Mux>, name: &str, record: &Value) -> Result<Value, ResourceError> {
+pub(super) fn put_whole(
+    mux: &Arc<Mux>,
+    name: &str,
+    record: &Value,
+) -> Result<Value, ResourceError> {
     send(
         mux,
         "window_record.put",
@@ -444,7 +448,9 @@ fn a_patch_over_its_limits_is_refused_with_what_to_do() {
         ("unknown", json!({"tabs": {}})),
         ("map-insert", json!({"selected_tabs": {"insert": []}})),
         ("before-number", json!({"workspace_keys": {"insert": [{"key": "a", "before": 7}]}})),
-        ("other-list", json!({"focused_panes": {"set": {"a": "b"}}})),
+        // A map the record does not keep as a part (`focused_panes` and `workspace_machines` are parts
+        // since `window-record-patch-v2`: window_record_paged_parts_tests.rs).
+        ("other-list", json!({"collapsed_groups": {"set": {"a": "b"}}})),
         ("no-before", json!({"workspace_keys": {"insert": [{"key": "a", "before": "missing"}]}})),
     ] {
         let result = send(
