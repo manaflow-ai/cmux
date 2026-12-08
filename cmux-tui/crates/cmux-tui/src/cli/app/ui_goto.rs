@@ -94,7 +94,8 @@ Fixtures, --size, --appearance, the readback and --shot need a DEV or tagged bui
 /// `args` follow `ui`.
 pub(crate) fn parse(args: &[String]) -> Result<Command, UsageError> {
     let Some((verb, rest)) = args.split_first() else { return Ok(Command::Help) };
-    let rest: Vec<&str> = rest.iter().map(String::as_str).filter(|word| *word != "--json").collect();
+    let rest: Vec<&str> =
+        rest.iter().map(String::as_str).filter(|word| *word != "--json").collect();
     match verb.as_str() {
         "help" | "--help" | "-h" => Ok(Command::Help),
         "routes" | "list" if rest.is_empty() => Ok(Command::Routes),
@@ -125,7 +126,9 @@ fn parse_goto(args: &[&str]) -> Result<Goto, UsageError> {
             if let Some(value) = inline {
                 return Ok(value.to_owned());
             }
-            let value = args.get(index).ok_or_else(|| UsageError::new(format!("cmux ui goto: {flag} needs a value")))?;
+            let value = args
+                .get(index)
+                .ok_or_else(|| UsageError::new(format!("cmux ui goto: {flag} needs a value")))?;
             index += 1;
             Ok((*value).to_owned())
         };
@@ -135,7 +138,9 @@ fn parse_goto(args: &[&str]) -> Result<Goto, UsageError> {
             "--appearance" => {
                 let mode = value()?;
                 if !matches!(mode.as_str(), "light" | "dark" | "system") {
-                    return Err(UsageError::new("cmux ui goto: --appearance is light, dark or system"));
+                    return Err(UsageError::new(
+                        "cmux ui goto: --appearance is light, dark or system",
+                    ));
                 }
                 goto.appearance = Some(mode);
             }
@@ -143,10 +148,16 @@ fn parse_goto(args: &[&str]) -> Result<Goto, UsageError> {
             "--dry-run" => goto.dry_run = true,
             "--no-verify" => goto.no_verify = true,
             _ if word.starts_with('-') => {
-                return Err(UsageError::new(format!("cmux ui goto: unknown option {word}\n{USAGE}")));
+                return Err(UsageError::new(format!(
+                    "cmux ui goto: unknown option {word}\n{USAGE}"
+                )));
             }
             _ if goto.route.is_empty() => goto.route = word.to_owned(),
-            _ => return Err(UsageError::new(format!("cmux ui goto: one route, got {word} too\n{USAGE}"))),
+            _ => {
+                return Err(UsageError::new(format!(
+                    "cmux ui goto: one route, got {word} too\n{USAGE}"
+                )));
+            }
         }
     }
     if goto.route.is_empty() {
@@ -157,7 +168,8 @@ fn parse_goto(args: &[&str]) -> Result<Goto, UsageError> {
 
 /// `1440x900` (also `1440,900`).
 pub(crate) fn parse_size(text: &str) -> Result<(u32, u32), UsageError> {
-    let bad = || UsageError::new(format!("cmux ui goto: --size is WIDTHxHEIGHT in points, got {text}"));
+    let bad =
+        || UsageError::new(format!("cmux ui goto: --size is WIDTHxHEIGHT in points, got {text}"));
     let (width, height) = text.split_once(['x', 'X', ',']).ok_or_else(bad)?;
     let width: u32 = width.trim().parse().map_err(|_| bad())?;
     let height: u32 = height.trim().parse().map_err(|_| bad())?;
@@ -169,7 +181,8 @@ pub(crate) fn parse_size(text: &str) -> Result<(u32, u32), UsageError> {
 
 /// The parsed route table.
 pub(crate) fn table() -> Value {
-    serde_json::from_str(ROUTES_JSON).expect("ui_goto/routes.json is valid JSON (tests::table_is_well_formed)")
+    serde_json::from_str(ROUTES_JSON)
+        .expect("ui_goto/routes.json is valid JSON (tests::table_is_well_formed)")
 }
 
 /// One step of a plan, in order.
@@ -185,15 +198,19 @@ impl Step {
     fn is_debug(&self) -> bool {
         match self {
             Step::Rpc { method, .. } => method.starts_with("debug."),
-            Step::Cmux { words, .. } => words.first().is_some_and(|word| word == "app")
-                && words.get(1).is_some_and(|word| word == "call"),
+            Step::Cmux { words, .. } => {
+                words.first().is_some_and(|word| word == "app")
+                    && words.get(1).is_some_and(|word| word == "call")
+            }
         }
     }
 
     fn json(&self) -> Value {
         match self {
             Step::Cmux { words, wait } => json!({ "cmux": words, "wait": wait }),
-            Step::Rpc { method, params, wait } => json!({ "rpc": { "method": method, "params": params }, "wait": wait }),
+            Step::Rpc { method, params, wait } => {
+                json!({ "rpc": { "method": method, "params": params }, "wait": wait })
+            }
         }
     }
 }
@@ -218,12 +235,15 @@ pub(crate) struct Plan {
 /// The route and variant `id` names (`agent-chat/worked-turn`, or `agent-chat` with `--state`).
 pub(crate) fn plan(table: &Value, goto: &Goto) -> Result<Plan, UsageError> {
     let routes = table.get("routes").and_then(Value::as_array).cloned().unwrap_or_default();
-    let find = |id: &str| routes.iter().find(|route| route.get("id").and_then(Value::as_str) == Some(id)).cloned();
+    let find = |id: &str| {
+        routes.iter().find(|route| route.get("id").and_then(Value::as_str) == Some(id)).cloned()
+    };
     // A whole id first (a scene whose own name has a slash), then SCENE/VARIANT at the last slash.
     let (route, variant) = match find(&goto.route) {
         Some(route) => (route, goto.variant.clone()),
         None => {
-            let (scene, variant) = goto.route.rsplit_once('/').ok_or_else(|| unknown(&goto.route, &routes))?;
+            let (scene, variant) =
+                goto.route.rsplit_once('/').ok_or_else(|| unknown(&goto.route, &routes))?;
             if goto.variant.as_deref().is_some_and(|given| given != variant) {
                 return Err(UsageError::new(format!(
                     "cmux ui goto: {} names variant {variant} and --state another",
@@ -234,16 +254,22 @@ pub(crate) fn plan(table: &Value, goto: &Goto) -> Result<Plan, UsageError> {
         }
     };
     let id = route.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let variant = variant.or_else(|| route.get("default_variant").and_then(Value::as_str).map(str::to_owned));
+    let variant =
+        variant.or_else(|| route.get("default_variant").and_then(Value::as_str).map(str::to_owned));
     let mut steps = Vec::new();
-    let size = goto.size.or_else(|| size_of(&route)).or_else(|| size_of(table)).unwrap_or((1440, 900));
+    let size =
+        goto.size.or_else(|| size_of(&route)).or_else(|| size_of(table)).unwrap_or((1440, 900));
     steps.push(Step::Rpc {
         method: "debug.window_frame".into(),
         params: json!({ "frame": [80, 80, size.0, size.1] }),
         wait: 0.3,
     });
     if let Some(mode) = &goto.appearance {
-        steps.push(Step::Rpc { method: "debug.appearance".into(), params: json!({ "mode": mode }), wait: 0.5 });
+        steps.push(Step::Rpc {
+            method: "debug.appearance".into(),
+            params: json!({ "mode": mode }),
+            wait: 0.5,
+        });
     }
     steps.extend(read_steps(route.get("steps"), None)?);
     let mut screen = route.get("screen").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -273,18 +299,37 @@ pub(crate) fn plan(table: &Value, goto: &Goto) -> Result<Plan, UsageError> {
         .and_then(Value::as_str)
         .unwrap_or("debug.window_snapshot")
         .to_owned();
-    let shot_params = shot.as_ref().and_then(|shot| shot.get("params")).cloned().unwrap_or_else(|| json!({ "path": "{path}" }));
+    let shot_params = shot
+        .as_ref()
+        .and_then(|shot| shot.get("params"))
+        .cloned()
+        .unwrap_or_else(|| json!({ "path": "{path}" }));
     let gallery = route
         .get("gallery")
         .and_then(Value::as_array)
         .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default();
-    Ok(Plan { id, route: goto.route.clone(), variant, size, steps, screen, settle, shot_method, shot_params, gallery })
+    Ok(Plan {
+        id,
+        route: goto.route.clone(),
+        variant,
+        size,
+        steps,
+        screen,
+        settle,
+        shot_method,
+        shot_params,
+        gallery,
+    })
 }
 
 fn unknown(id: &str, routes: &[Value]) -> UsageError {
-    let names: Vec<&str> = routes.iter().filter_map(|route| route.get("id").and_then(Value::as_str)).collect();
-    UsageError::new(format!("cmux ui goto: no route {id}; routes: {} (cmux ui routes)", names.join(", ")))
+    let names: Vec<&str> =
+        routes.iter().filter_map(|route| route.get("id").and_then(Value::as_str)).collect();
+    UsageError::new(format!(
+        "cmux ui goto: no route {id}; routes: {} (cmux ui routes)",
+        names.join(", ")
+    ))
 }
 
 fn size_of(value: &Value) -> Option<(u32, u32)> {
@@ -298,27 +343,40 @@ fn size_of(value: &Value) -> Option<(u32, u32)> {
 fn variant_body(route: &Value, name: &str) -> Option<(Value, Option<u32>)> {
     let variants = route.get("variants")?.as_object()?;
     if let Some(body) = variants.get(name) {
-        let count = body.get("repeat").and_then(|repeat| repeat.get("default")).and_then(Value::as_u64);
+        let count =
+            body.get("repeat").and_then(|repeat| repeat.get("default")).and_then(Value::as_u64);
         return Some((body.clone(), count.and_then(|count| u32::try_from(count).ok())));
     }
     variants.iter().find_map(|(key, body)| {
         let (prefix, suffix) = key.split_once("{n}")?;
         let digits = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
         let count: u32 = digits.parse().ok()?;
-        let max = body.get("repeat").and_then(|repeat| repeat.get("max")).and_then(Value::as_u64).unwrap_or(u64::from(MAX_REPEAT));
+        let max = body
+            .get("repeat")
+            .and_then(|repeat| repeat.get("max"))
+            .and_then(Value::as_u64)
+            .unwrap_or(u64::from(MAX_REPEAT));
         (u64::from(count) <= max.min(u64::from(MAX_REPEAT))).then(|| (body.clone(), Some(count)))
     })
 }
 
 pub(crate) fn variant_names(route: &Value) -> Vec<String> {
-    route.get("variants").and_then(Value::as_object).map(|variants| variants.keys().cloned().collect()).unwrap_or_default()
+    route
+        .get("variants")
+        .and_then(Value::as_object)
+        .map(|variants| variants.keys().cloned().collect())
+        .unwrap_or_default()
 }
 
 /// A route's or variant's `steps`. A step with `"each": true` runs once per `{i}` in 1..=count.
 fn read_steps(steps: Option<&Value>, count: Option<u32>) -> Result<Vec<Step>, UsageError> {
     let mut out = Vec::new();
     for step in steps.and_then(Value::as_array).into_iter().flatten() {
-        let times = if step.get("each").and_then(Value::as_bool) == Some(true) { count.unwrap_or(1) } else { 1 };
+        let times = if step.get("each").and_then(Value::as_bool) == Some(true) {
+            count.unwrap_or(1)
+        } else {
+            1
+        };
         for index in 1..=times.max(1) {
             out.push(read_step(step, index)?);
         }
@@ -335,8 +393,10 @@ fn read_step(step: &Value, index: u32) -> Result<Step, UsageError> {
     }
     if let Some(rpc) = step.get("rpc") {
         let method = rpc.get("method").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let params = serde_json::from_str(&fill(&rpc.get("params").cloned().unwrap_or_else(|| json!({})).to_string()))
-            .unwrap_or_else(|_| json!({}));
+        let params = serde_json::from_str(&fill(
+            &rpc.get("params").cloned().unwrap_or_else(|| json!({})).to_string(),
+        ))
+        .unwrap_or_else(|_| json!({}));
         return Ok(Step::Rpc { method, params, wait });
     }
     Err(UsageError::new(format!("cmux ui: a route step needs `cmux` or `rpc`: {step}")))
@@ -352,7 +412,8 @@ pub(crate) struct Where {
 
 impl Where {
     pub(crate) fn from_state(state: &Value) -> Self {
-        let text = |key: &str| state.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let text =
+            |key: &str| state.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
         Self { top_page: text("topPage"), selected_page: text("selectedPage") }
     }
 
@@ -399,7 +460,9 @@ pub(crate) fn run(global: &GlobalArgs, command: &Command) -> i32 {
             println!("{USAGE}");
             0
         }
-        Command::Routes => super::super::wire::print_local_success(&routes_report(&table()), global.output),
+        Command::Routes => {
+            super::super::wire::print_local_success(&routes_report(&table()), global.output)
+        }
         Command::Where => match Session::open(global) {
             Ok(mut session) => match session.where_now() {
                 Ok(at) => super::super::wire::print_local_success(&at.json(), global.output),
@@ -457,7 +520,12 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
         let begun = Instant::now();
         if let Err(error) = session.step(step) {
             let details = json!({ "route": plan.id, "variant": plan.variant, "step": step.json(), "ran": ran });
-            return fail("ui.step_failed", &format!("cmux ui goto {}: {error}", plan.route), details, output);
+            return fail(
+                "ui.step_failed",
+                &format!("cmux ui goto {}: {error}", plan.route),
+                details,
+                output,
+            );
         }
         ran.push(json!({ "step": step.json(), "ms": begun.elapsed().as_millis() as u64 }));
         pause(match step {
@@ -474,7 +542,12 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
                     "route": plan.id, "variant": plan.variant, "expected": plan.screen,
                     "where": at.as_ref().map(Where::json), "ran": ran,
                 });
-                return fail("ui.wrong_screen", &format!("cmux ui goto {}: {error}", plan.route), details, output);
+                return fail(
+                    "ui.wrong_screen",
+                    &format!("cmux ui goto {}: {error}", plan.route),
+                    details,
+                    output,
+                );
             }
         }
     };
@@ -494,11 +567,19 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
             Ok(shot) => {
                 result["shot"] = shot;
                 let sidecar = sidecar_path(path);
-                let _ = std::fs::write(&sidecar, format!("{}\n", serde_json::to_string_pretty(&result).unwrap_or_default()));
+                let _ = std::fs::write(
+                    &sidecar,
+                    format!("{}\n", serde_json::to_string_pretty(&result).unwrap_or_default()),
+                );
                 result["sidecar"] = json!(sidecar.display().to_string());
             }
             Err(error) => {
-                return fail("ui.shot_failed", &format!("cmux ui goto {}: {error}", plan.route), result, output);
+                return fail(
+                    "ui.shot_failed",
+                    &format!("cmux ui goto {}: {error}", plan.route),
+                    result,
+                    output,
+                );
             }
         }
     }
@@ -547,13 +628,22 @@ impl<'a> Session<'a> {
     fn open(global: &'a GlobalArgs) -> Result<Self, i32> {
         let mut stream = match super::connect_command(global) {
             Ok(stream) => stream,
-            Err(error) => return Err(super::super::wire::print_local_error(&error, global.output, 3)),
+            Err(error) => {
+                return Err(super::super::wire::print_local_error(&error, global.output, 3));
+            }
         };
-        let debug = match super::exchange(&mut stream, "system.identify", json!({}), super::READ_TIMEOUT) {
-            Ok(Ok(identity)) => is_debug_bundle(identity.get("bundle_id").and_then(Value::as_str).unwrap_or_default()),
-            Ok(Err(error)) => return Err(super::super::wire::print_local_error(&error, global.output, 1)),
-            Err(error) => return Err(super::failure("app.transport", &error, global.output, 3)),
-        };
+        let debug =
+            match super::exchange(&mut stream, "system.identify", json!({}), super::READ_TIMEOUT) {
+                Ok(Ok(identity)) => is_debug_bundle(
+                    identity.get("bundle_id").and_then(Value::as_str).unwrap_or_default(),
+                ),
+                Ok(Err(error)) => {
+                    return Err(super::super::wire::print_local_error(&error, global.output, 1));
+                }
+                Err(error) => {
+                    return Err(super::failure("app.transport", &error, global.output, 3));
+                }
+            };
         Ok(Self { global, stream, debug })
     }
 
@@ -584,29 +674,43 @@ impl<'a> Session<'a> {
 
     fn step(&mut self, step: &Step) -> Result<(), String> {
         match step {
-            Step::Rpc { method, params, .. } => self.request(method, params.clone(), STEP_TIMEOUT).map(|_| ()),
+            Step::Rpc { method, params, .. } => {
+                self.request(method, params.clone(), STEP_TIMEOUT).map(|_| ())
+            }
             Step::Cmux { words, .. } => self.cmux(words),
         }
     }
 
     /// `cmux WORDS` as this binary, with the caller's socket and session flags.
     fn cmux(&self, words: &[String]) -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|error| format!("cmux {}: {error}", words.join(" ")))?;
+        let exe = std::env::current_exe()
+            .map_err(|error| format!("cmux {}: {error}", words.join(" ")))?;
         let mut process = Process::new(exe);
         process.args(global_flags(self.global)).arg("--json").args(words);
-        let output = process.output().map_err(|error| format!("cmux {}: {error}", words.join(" ")))?;
+        let output =
+            process.output().map_err(|error| format!("cmux {}: {error}", words.join(" ")))?;
         if output.status.success() {
             return Ok(());
         }
-        let said = String::from_utf8_lossy(if output.stderr.is_empty() { &output.stdout } else { &output.stderr });
-        Err(format!("cmux {} exited {}: {}", words.join(" "), output.status.code().unwrap_or(-1), said.trim()))
+        let said = String::from_utf8_lossy(if output.stderr.is_empty() {
+            &output.stdout
+        } else {
+            &output.stderr
+        });
+        Err(format!(
+            "cmux {} exited {}: {}",
+            words.join(" "),
+            output.status.code().unwrap_or(-1),
+            said.trim()
+        ))
     }
 
     fn where_now(&mut self) -> Result<Where, String> {
         if !self.debug {
             return Err("the readback (debug.update_surfaces) needs a DEV or tagged build".into());
         }
-        self.request("debug.update_surfaces", json!({ "action": "state" }), STEP_TIMEOUT).map(|state| Where::from_state(&state))
+        self.request("debug.update_surfaces", json!({ "action": "state" }), STEP_TIMEOUT)
+            .map(|state| Where::from_state(&state))
     }
 
     /// Reads where the app is until `screen` holds or [`ARRIVE_DEADLINE`] passes.
@@ -621,11 +725,21 @@ impl<'a> Session<'a> {
                 Err(_) => {}
             }
             if Instant::now() >= deadline {
-                let shown = last.as_ref().map(|at| format!("top page {:?}, selected page {:?}", at.top_page, at.selected_page));
-                let expected = if screen.is_empty() { "anything but Chief Home".to_owned() } else { Value::Object(screen.clone()).to_string() };
+                let shown = last.as_ref().map(|at| {
+                    format!("top page {:?}, selected page {:?}", at.top_page, at.selected_page)
+                });
+                let expected = if screen.is_empty() {
+                    "anything but Chief Home".to_owned()
+                } else {
+                    Value::Object(screen.clone()).to_string()
+                };
                 return Err((
                     last,
-                    format!("the app shows {} after {} s, not {expected}", shown.unwrap_or_default(), ARRIVE_DEADLINE.as_secs()),
+                    format!(
+                        "the app shows {} after {} s, not {expected}",
+                        shown.unwrap_or_default(),
+                        ARRIVE_DEADLINE.as_secs()
+                    ),
                 ));
             }
             std::thread::sleep(ARRIVE_POLL);
@@ -642,17 +756,21 @@ impl<'a> Session<'a> {
             std::env::current_dir().map_err(|error| error.to_string())?.join(path)
         };
         if let Some(parent) = absolute.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
         }
         let quoted = serde_json::to_string(&absolute.display().to_string()).unwrap_or_default();
-        let params: Value = serde_json::from_str(&plan.shot_params.to_string().replace("\"{path}\"", &quoted))
-            .unwrap_or_else(|_| json!({ "path": absolute.display().to_string() }));
+        let params: Value =
+            serde_json::from_str(&plan.shot_params.to_string().replace("\"{path}\"", &quoted))
+                .unwrap_or_else(|_| json!({ "path": absolute.display().to_string() }));
         let shot = self.request(&plan.shot_method, params, SHOT_TIMEOUT)?;
         let written = std::fs::metadata(&absolute).map(|meta| meta.len()).unwrap_or(0);
         if written == 0 {
             return Err(format!("{} wrote no image at {}", plan.shot_method, absolute.display()));
         }
-        Ok(json!({ "path": absolute.display().to_string(), "bytes": written, "method": plan.shot_method, "report": shot }))
+        Ok(
+            json!({ "path": absolute.display().to_string(), "bytes": written, "method": plan.shot_method, "report": shot }),
+        )
     }
 }
 

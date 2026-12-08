@@ -3,14 +3,25 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use super::{Command, Goto, Step, Where, parse, parse_size, plan, routes_report, screen_holds, sidecar_path, table};
+use super::{
+    Command, Goto, Step, Where, parse, parse_size, plan, routes_report, screen_holds, sidecar_path,
+    table,
+};
 
 fn args(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
 fn goto(route: &str) -> Goto {
-    Goto { route: route.into(), variant: None, size: None, appearance: None, shot: None, dry_run: false, no_verify: false }
+    Goto {
+        route: route.into(),
+        variant: None,
+        size: None,
+        appearance: None,
+        shot: None,
+        dry_run: false,
+        no_verify: false,
+    }
 }
 
 fn screen(value: Value) -> Map<String, Value> {
@@ -24,7 +35,15 @@ fn at(top: &str, selected: &str) -> Where {
 #[test]
 fn parses_goto_with_every_option() {
     let parsed = parse(&args(&[
-        "goto", "agent-chat", "--state", "worked-turn", "--size", "1280x800", "--appearance=dark", "--shot", "/tmp/a.png",
+        "goto",
+        "agent-chat",
+        "--state",
+        "worked-turn",
+        "--size",
+        "1280x800",
+        "--appearance=dark",
+        "--shot",
+        "/tmp/a.png",
         "--json",
     ]))
     .unwrap();
@@ -70,22 +89,40 @@ fn table_is_well_formed() {
         let id = route["id"].as_str().unwrap();
         assert!(ids.insert(id.to_owned()), "duplicate route {id}");
         assert!(!id.contains(char::is_whitespace), "{id}");
-        assert!(route["title"].as_str().is_some_and(|title| !title.is_empty()), "{id} has no title");
-        assert!(route["paths"].as_array().is_some_and(|paths| !paths.is_empty()), "{id} names no paths");
+        assert!(
+            route["title"].as_str().is_some_and(|title| !title.is_empty()),
+            "{id} has no title"
+        );
+        assert!(
+            route["paths"].as_array().is_some_and(|paths| !paths.is_empty()),
+            "{id} names no paths"
+        );
         let variants = super::variant_names(route);
         if let Some(default) = route["default_variant"].as_str() {
-            assert!(variants.iter().any(|name| name == default), "{id}: default {default} is not a variant");
+            assert!(
+                variants.iter().any(|name| name == default),
+                "{id}: default {default} is not a variant"
+            );
         }
         // Every variant plans, with at least one step that moves the app off its launch screen.
         let names = if variants.is_empty() { vec![String::new()] } else { variants };
         for name in names {
-            let wanted = if name.is_empty() { id.to_owned() } else { format!("{id}/{}", name.replace("{n}", "3")) };
-            let plan = plan(&table, &goto(&wanted)).unwrap_or_else(|error| panic!("{wanted}: {}", error.0));
+            let wanted = if name.is_empty() {
+                id.to_owned()
+            } else {
+                format!("{id}/{}", name.replace("{n}", "3"))
+            };
+            let plan = plan(&table, &goto(&wanted))
+                .unwrap_or_else(|error| panic!("{wanted}: {}", error.0));
             assert!(plan.steps.len() >= 2, "{wanted} has no step past the window size");
             for step in &plan.steps {
                 match step {
-                    Step::Cmux { words, .. } => assert!(!words.is_empty(), "{wanted}: empty cmux step"),
-                    Step::Rpc { method, .. } => assert!(!method.is_empty(), "{wanted}: rpc with no method"),
+                    Step::Cmux { words, .. } => {
+                        assert!(!words.is_empty(), "{wanted}: empty cmux step")
+                    }
+                    Step::Rpc { method, .. } => {
+                        assert!(!method.is_empty(), "{wanted}: rpc with no method")
+                    }
                 }
             }
             reachable += 1;
@@ -115,10 +152,16 @@ fn plans_size_appearance_and_variant_steps_in_order() {
     assert_eq!(plan.variant.as_deref(), Some("worked-turn"));
     assert_eq!(
         plan.steps[0],
-        Step::Rpc { method: "debug.window_frame".into(), params: json!({ "frame": [80, 80, 1280, 800] }), wait: 0.3 }
+        Step::Rpc {
+            method: "debug.window_frame".into(),
+            params: json!({ "frame": [80, 80, 1280, 800] }),
+            wait: 0.3
+        }
     );
     assert!(matches!(&plan.steps[1], Step::Rpc { method, .. } if method == "debug.appearance"));
-    assert!(matches!(&plan.steps[3], Step::Cmux { words, .. } if words[..2] == ["agent", "new-chat"]));
+    assert!(
+        matches!(&plan.steps[3], Step::Cmux { words, .. } if words[..2] == ["agent", "new-chat"])
+    );
     assert!(
         matches!(plan.steps.last(), Some(Step::Rpc { params, .. }) if params["fixture"] == "worked-turn"),
         "{:?}",
@@ -181,7 +224,10 @@ fn palette_shoots_its_own_panel() {
     let plan = plan(&table(), &goto("palette")).unwrap();
     assert_eq!(plan.shot_method, "debug.palette.capture");
     assert_eq!(plan.shot_params, json!({ "path": "{path}" }));
-    assert_eq!(super::plan(&table(), &goto("terminal")).unwrap().shot_method, "debug.window_snapshot");
+    assert_eq!(
+        super::plan(&table(), &goto("terminal")).unwrap().shot_method,
+        "debug.window_snapshot"
+    );
 }
 
 #[test]
@@ -203,7 +249,11 @@ fn route_paths_exist_in_the_checkout() {
     let table = table();
     for route in table["routes"].as_array().unwrap() {
         let id = route["id"].as_str().unwrap();
-        let paths: Vec<&str> = route["paths"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        assert!(paths.iter().any(|path| root.join(path).exists()), "{id}: none of {paths:?} exists");
+        let paths: Vec<&str> =
+            route["paths"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(
+            paths.iter().any(|path| root.join(path).exists()),
+            "{id}: none of {paths:?} exists"
+        );
     }
 }
