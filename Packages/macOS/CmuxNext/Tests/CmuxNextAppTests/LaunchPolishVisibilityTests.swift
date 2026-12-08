@@ -5,6 +5,7 @@ import CmuxNextPages
 @testable import CmuxNextSidebar
 import CmuxNextSettings
 import CmuxNextTestSupport
+@testable import CmuxNextUpdatedCard
 @testable import CmuxNextUpdater
 import Foundation
 import Testing
@@ -94,16 +95,16 @@ struct LaunchPolishVisibilityTests {
         #expect(opens().plain == 0)
     }
 
-    /// The update toast (the Updated surface island) asks for the same span.
-    @Test func updatedToastSeeWhatsNewOpensTheUpdatesSpan() async throws {
-        // AppServices reads NSApp (its key window source); without the app object it is nil.
+    /// The native Updated notes popover's What's New link opens the update's span.
+    @Test func updatedToastSeeWhatsNewOpensTheUpdatesSpan() throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let opens = Self.recordOpens(services.updater)
-        let provider = UpdateSurfaceProvider(kind: .updated, services: services)
-        _ = try await provider.call("cmux.changelog.surface.openChangelog", params: [:],
-                                    context: PageCallContext(page: "cmux.changelog.surface", userGesture: true))
-        #expect(opens().spans == [["0.9.0", "1.0.0"]], "See What's New on the update toast did not open the update's span")
+        let island = try #require(UpdateSurfaceIslands(services: services).island(.updatedNotes) as? UpdatedNotesIsland)
+        defer { island.close() }
+        let notesView = try #require(island.view as? UpdatedNotesView)
+        notesView.onOpen?(nil)
+        #expect(opens().spans == [["0.9.0", "1.0.0"]], "See What's New on the update popover did not open the update's span")
         #expect(opens().plain == 0)
         #expect(services.updater.whatsNew.lastUpdate == Self.lastUpdate, "opening keeps the record; only the card's x clears it")
     }

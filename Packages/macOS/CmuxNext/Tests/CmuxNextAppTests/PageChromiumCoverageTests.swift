@@ -23,7 +23,7 @@ import Testing
         (.agent, PageEngineOptions(chromiumAgentChat: AgentPaneTunables.chromium.value)), (.history, .standard), (.terminalHistory, .standard), (.cloud, .standard), (.apps, .standard), (.settings, PageFactory.settingsEngineOptions),
         (.keybindings, .standard), (.diff, DiffPageService.engineOptions), (.markdown, FilePageService.engineOptions),
         (.editor, FilePageService.engineOptions), (.iconPicker, IconPickerService.engineOptions),
-        (.groupEditor, GroupEditorService.engineOptions), (.passwords, .standard),
+        (.passwords, .standard),
         (.chiefInspector, .standard), (.debugSettings, .standard), (.homeChannels, PageFactory.homeChannelsEngineOptions),
         (.changelog, .standard), (.files, .standard), (.stats, .standard),
         (.chiefUsage, .standard), (.agentActivity, .standard), (.github, .standard), (.bookmarks, .standard), (.taskManager, .standard),
@@ -34,7 +34,6 @@ import Testing
     private static let stillOnWebKit: [String: PageWebKitReason] = [
         PageDescriptor.iconPicker.id: .transparentOverlay,
         PageDescriptor.serverCards.id: .transparentOverlay,
-        PageDescriptor.groupEditor.id: .transparentOverlay,
         // Settings opens from the page host pool's parked WebKit document, so it paints with its tab.
         PageDescriptor.settings.id: .pooledInstantOpen,
         // The onboarding window is not key when it comes up; Chromium's page window drops that first click.

@@ -70,7 +70,6 @@ enum FirstPartyPageSchemes {
         .feed,
         .files,
         .github, .glassParity,
-        .groupEditor,
         .history,
         .homeChannels,
         .iconPicker,

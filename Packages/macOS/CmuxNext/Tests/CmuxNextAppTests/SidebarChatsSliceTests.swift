@@ -1,5 +1,4 @@
 import AppKit
-@testable import CmuxNextPages
 import CmuxNextSettings
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
@@ -8,100 +7,53 @@ import CmuxVisibleRowsTesting
 import Foundation
 import Testing
 
-/// Leo 2026-11-18 (ask-1105ee4cc6): "we draw the visible area, right? Like, that's what we're supposed to do." A chat
-/// history block's page is as tall as the block and the list scrolls it, so every row is in the page's own viewport.
-/// The host streams the part on screen (`cmux.page.visibleSlice`) for the page to draw only those rows: at most once a
-/// display frame, nothing when neither the block nor its whole px changed, height 0 off screen, the latest to a page that
-/// subscribes again, and the same work per scroll at 100 and 10,000 chats.
+/// The native chat history block virtualizes its rows against `visibleRect` plus overscan: only
+/// rows in view are realized, scrolling one row configures O(1) rows regardless of list size (100
+/// vs 10,000), and scrolling past the block recycles every row view.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct SidebarChatsSliceTests {
-    @Test func oneSliceAFrameNoneUnchangedZeroOffScreenAndTheLatestOnResubscribe() async throws {
-        #expect(PageDescriptor.sidebarChats.admits(PageVisibleSlices.stream))
-        let block = try await SidebarChatsBlock(chats: 100)
+    @Test func onlyVisibleRowsAreRealizedAndOffscreenRecyclesAll() async throws {
+        let block = try await SidebarChatsBlock(chats: 200)
         defer { block.close() }
-        #expect(block.host.provider.routes.contains { $0.prefix == PageVisibleSlices.stream })
-        var events: [CmuxNextSettings.JSONValue] = []
-        let context = PageCallContext(page: PageDescriptor.sidebarChats.id)
-        let surface: CmuxNextSettings.JSONValue = .object(["surface": .string(block.host.surface)])
-        let first = try await block.host.provider.slices.subscribe(PageVisibleSlices.stream, filter: surface, context: context) {
-            events.append($0)
-        }
-        block.host.sendSlice()
-        events.removeAll()
+        #expect(block.host.rowViewsAlive > 0)
+        #expect(block.host.rowViewsAlive < 50, "realized \(block.host.rowViewsAlive) rows for 200 chats")
+
         _ = block.host.listWork.take()
-
-        // Three scroll events in one frame (30 pt each, whole px): nothing until the frame, then one slice, the last one.
-        for _ in 0..<3 { block.scroll(by: 30) }
-        #expect(events.isEmpty)
-        block.host.sendSlice()
-        #expect(events.count == 1)
-        #expect(events.last?["top"]?.doubleValue == 90)
-        #expect(events.last?["surface"]?.stringValue == "sidebar-chats:earlier")
-        #expect(events.last?["height"]?.doubleValue == Double(block.clip.bounds.height))
-        #expect(events.last?["revision"]?.intValue == block.host.provider.revision)
-        #expect(block.host.listWork.take().rowsConfigured == 1)
-
-        // Unchanged, or moved by under half a px: nothing.
-        block.host.sendSlice()
-        block.scroll(by: 0.3)
-        block.host.sendSlice()
-        #expect(events.count == 1)
-        #expect(block.host.listWork.take().rowsConfigured == 0)
-
-        // A block push: the same px at the new revision (the page drops a slice older than its block).
         block.rename(2)
-        block.host.sendSlice()
-        #expect(events.count == 2)
-        #expect(events.last?["revision"]?.intValue == block.host.provider.revision)
+        #expect(block.host.listWork.take().rowsConfigured == 1, "renaming one chat reconfigured only that row")
 
-        // Scrolled past the block: height 0.
-        block.scroll(to: block.host.frame.maxY + 50)
-        block.host.sendSlice()
-        #expect(events.count == 3)
-        #expect(events.last?["height"]?.doubleValue == 0)
-
-        // A page that subscribes again (a reload) gets the latest at once.
-        first.cancel()
-        var again: [CmuxNextSettings.JSONValue] = []
-        let second = try await block.host.provider.slices.subscribe(PageVisibleSlices.stream, filter: surface, context: context) {
-            again.append($0)
-        }
-        defer { second.cancel() }
-        #expect(again.count == 1)
-        #expect(again.first?["height"]?.doubleValue == 0)
-        #expect(again.first == events.last)
+        block.scroll(to: block.host.frame.maxY + 500)
+        #expect(block.host.rowViewsAlive == 0, "scrolled past the block kept \(block.host.rowViewsAlive) rows alive")
     }
 
     @Test func perScrollWorkIsTheSameAt100And10000Chats() async throws {
         var readings: [Int: ListWorkMeter.Reading] = [:]
+        var alive: [Int: Int] = [:]
         for n in VisibleRowsContract.sizes {
             let block = try await SidebarChatsBlock(chats: n)
             defer { block.close() }
-            block.host.sendSlice()
             _ = block.host.listWork.take()
             block.scroll(by: block.pitch)
-            block.host.sendSlice()
             readings[n] = block.host.listWork.take()
-            print("sidebar-chats-slice n=\(n) scroll=\(readings[n].map(\.description) ?? "-")")
+            alive[n] = block.host.rowViewsAlive
+            print("sidebar-chats-native n=\(n) scroll=\(readings[n].map(\.description) ?? "-") alive=\(alive[n] ?? 0)")
         }
-        #expect(readings[100] == ListWorkMeter.Reading(rowsConfigured: 1))
         #expect(readings[100] == readings[10_000])
+        #expect(alive[100] == alive[10_000])
     }
 
-    /// In `VisibleRowsBaseline`: the page draws every chat it is sent until it windows against the slice.
     @Test func visibleRows() async throws {
         try await VisibleRowsContract.check(SidebarChatsRows.self)
     }
 }
 
-/// An Earlier block of `chats` chats in a 240 x 400 scrolling list, 200 pt under the list's top, with no page (the
-/// page is web: the host's slice is what it would draw).
+/// An Earlier block of `chats` chats in a 240 x 400 scrolling list, 200 pt under the list's top.
 @MainActor final class SidebarChatsBlock {
     private final class Document: NSView {
         override var isFlipped: Bool { true }
     }
 
-    let host = SidebarChatHistoryHost(part: .earlier, makePage: { _ in nil })
+    let host = SidebarChatHistoryHost(part: .earlier)
     let window: NSWindow
     let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 400))
     var clip: NSClipView { scrollView.contentView }
@@ -133,22 +85,19 @@ struct SidebarChatsSliceTests {
         return SidebarChatHistoryState.make(newest: chats, chat: { byID[$0] }, live: [], pinned: [], limit: chats.count, folded: false)
     }
 
-    /// Rows of the block the list shows now.
     var viewportRows: Int {
-        let shown = PageVisibleSliceTracker.visiblePart(of: host).visible
+        let shown = host.visibleRect
         return shown.isEmpty ? 0 : Int((shown.height / pitch).rounded(.up))
     }
 
     func scroll(by dy: CGFloat) { scroll(to: clip.bounds.minY + dy) }
 
-    /// Scrolls the list to `y`, as the list's scroll path tells the block (`SidebarChatHistoryViews.followScroll`).
     func scroll(to y: CGFloat) {
         clip.scroll(to: NSPoint(x: 0, y: y))
         scrollView.reflectScrolledClipView(clip)
-        host.needsSlice()
+        host.realizeVisibleRows()
     }
 
-    /// One chat's title changes; the block is pushed again.
     func rename(_ index: Int) {
         let chat = chats[index]
         chats[index] = SidebarHistoryChat(id: chat.id, title: chat.title + " renamed", updatedAt: chat.updatedAt)
@@ -158,13 +107,11 @@ struct SidebarChatsSliceTests {
     func close() { window.close() }
 }
 
-/// The chat history block for the visible-rows contract. Rows alive are the rows the page draws: today every chat it
-/// is sent (the page does not window yet).
 @MainActor final class SidebarChatsList: VisibleRowsList {
     let host: SidebarChatHistoryHost
     init(_ host: SidebarChatHistoryHost) { self.host = host }
     var listWork: ListWorkMeter { host.listWork }
-    var rowViewsAlive: Int { host.provider.block?.rows.count ?? 0 }
+    var rowViewsAlive: Int { host.rowViewsAlive }
 }
 
 @MainActor final class SidebarChatsRows: VisibleRowsFixture {
@@ -175,19 +122,16 @@ struct SidebarChatsSliceTests {
     init(rows: Int) async throws {
         block = try await SidebarChatsBlock(chats: rows)
         list = SidebarChatsList(block.host)
-        block.host.sendSlice()
     }
 
     var viewportRows: Int { block.viewportRows }
 
     func changeOneItem() async throws {
         block.rename(2)
-        block.host.sendSlice()
     }
 
     func scrollOneRow() async throws -> Bool {
         block.scroll(by: block.pitch)
-        block.host.sendSlice()
         return true
     }
 

@@ -1,21 +1,20 @@
 import AppKit
 import CmuxNextDesign
-import CmuxNextPages
 import CmuxVisibleRows
 import Foundation
 
 /// The session tree's chat history blocks in the list (`SidebarChatHistoryState`): Pinned above the
 /// workspaces, Earlier under them, each at the place the layout leaves for it
-/// (`SidebarLayout.pinnedChatsY`, `earlierChatsY`). They scroll with the rows and move with them. Each block
-/// is the React page webviews/src/pages/sidebar-chats in a ``SidebarChatHistoryHost``.
+/// (`SidebarLayout.pinnedChatsY`, `earlierChatsY`). They scroll with the rows and move with them.
+/// Drawn natively in AppKit (`SidebarChatHistoryHost`) with visible-row virtualization.
 @MainActor
 final class SidebarChatHistoryViews {
     let pinned: SidebarChatHistoryHost
     let earlier: SidebarChatHistoryHost
 
-    init(makePage: @escaping SidebarChatHistoryHost.MakePage = SidebarChatHistoryHost.makePage) {
-        pinned = SidebarChatHistoryHost(part: .pinned, makePage: makePage)
-        earlier = SidebarChatHistoryHost(part: .earlier, makePage: makePage)
+    init() {
+        pinned = SidebarChatHistoryHost(part: .pinned)
+        earlier = SidebarChatHistoryHost(part: .earlier)
     }
 
     var all: [SidebarChatHistoryHost] { [pinned, earlier] }
@@ -62,149 +61,211 @@ final class SidebarChatHistoryViews {
         Motion.withoutAnimation { for view in all where !view.isHidden { view.frame.origin.y += dy } }
     }
 
-    /// The list scrolled (`SidebarListView.realizeVisibleRows`): each shown block tells its page what is on screen.
+    /// The list scrolled (`SidebarListView.realizeVisibleRows`): each shown block updates its visible rows.
     func followScroll() {
-        for view in all where !view.isHidden { view.needsSlice() }
+        for view in all where !view.isHidden { view.realizeVisibleRows() }
     }
 }
 
-/// One chat history block in the list: the transparent page (``PageDescriptor/sidebarChats``) the block draws in,
-/// and the native glue around it. It pushes the block (``SidebarChatHistoryBlock``) when the state, the grid or an
-/// age changes, and runs the page's checked calls through ``SidebarChatHistory``, the same paths the AppKit rows
-/// ran: a click opens (resumes) the chat, Earlier's header folds it, Show More lists the next page, and a right click
-/// shows the registry's Pin or Unpin Chat menu. The page is made the first time the block shows (the session tree on),
-/// never takes the keys, passes scrolls to the list, and shows once it reported drawing a block.
-///
-/// The page is as tall as the block, and the list scrolls it, so all of it is in the page's own viewport. The host
-/// streams the part on screen (`cmux.page.visibleSlice`, ``PageVisibleSlices``, surface ``surface``) for the page to
-/// draw only those rows: on a scroll, a move or resize, a block push, a `ready`, at most once a display frame.
+/// One native chat history block in the list (Pinned or Earlier): a section header, virtualized
+/// chat rows (only rows intersecting the visible rect plus overscan are realized), and an optional
+/// Show More / Loading tail row. Zero web views.
 final class SidebarChatHistoryHost: NSView {
     enum Part: String { case pinned, earlier }
-    typealias MakePage = @MainActor (SidebarChatHistoryProvider) -> PageWebView?
 
     let part: Part
-    let provider = SidebarChatHistoryProvider()
     /// Where the block's clicks go (tests swap in their own).
     var history: SidebarChatHistory = .shared
-    private let makePage: MakePage
-    private(set) var page: PageWebView?
-    /// The page's last `ready`: the revision it drew and its height in CSS px (one px is one point here).
-    private(set) var drawn: (revision: Int, height: Double)?
-    /// Shows a menu at a page point (tests record it instead).
-    var presentMenu: @MainActor (NSMenu, CGPoint, PageWebView) async -> Void = { menu, point, page in
-        await page.presentMenu(menu, atPagePoint: point)
-    }
-    /// The block's work for the visible-rows contract: one `configured` per slice sent. Making a slice reads no row.
+    private(set) var block: SidebarChatHistoryBlock?
+    private(set) var revision = 0
+    /// The block's work for the visible-rows contract: one `configured` per realized row configured.
     let listWork = ListWorkMeter()
-    /// The block's surface on the page's visible-slice stream.
-    var surface: String { "sidebar-chats:\(part.rawValue)" }
-    /// Measures the block's part on screen against its block revision, in the page's CSS px.
-    private lazy var slice: PageVisibleSliceTracker = {
-        let tracker = PageVisibleSliceTracker(surface: surface, slices: provider.slices, view: self,
-                                              revision: { [weak self] in self?.provider.revision ?? 0 },
-                                              zoom: { [weak self] in self?.page?.pageZoom ?? 1 })
-        tracker.onSend = { [weak self] _ in self?.listWork.configured() }
-        return tracker
-    }()
 
-    init(part: Part, makePage: @escaping MakePage = SidebarChatHistoryHost.makePage) {
+    let headerView = SidebarChatHistoryHeaderView()
+    let tailView = SidebarChatHistoryTailView()
+    private(set) var realizedRows: [Int: SidebarChatHistoryRowView] = [:]
+    private var recycledRows: [SidebarChatHistoryRowView] = []
+    private var lastVisibleRange: Range<Int>?
+
+    /// Row views currently realized and shown in the visible window (visible-rows contract).
+    var rowViewsAlive: Int { realizedRows.count }
+
+    init(part: Part) {
         self.part = part
-        self.makePage = makePage
         super.init(frame: .zero)
         wantsLayer = true
         isHidden = true
-        // The page's document names the block and its rows for VoiceOver.
         setAccessibilityElement(false)
-        provider.onCall = { [weak self] call in await self?.handle(call) }
+        headerView.onFold = { [weak self] in self?.fold() }
+        tailView.onMore = { [weak self] in self?.showMore() }
+        tailView.isHidden = true
+        addSubview(headerView)
+        addSubview(tailView)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var isFlipped: Bool { true }
+    nonisolated override var isFlipped: Bool { true }
 
-    /// A press that reaches the host itself (outside the page) starts no press or marquee in the list under it.
+    /// A press that reaches the host itself starts no press or marquee in the list under it.
     override func mouseDown(with event: NSEvent) {}
 
-    // A move or resize, or showing and hiding, changes the part on screen.
     override func setFrameOrigin(_ newOrigin: NSPoint) {
         super.setFrameOrigin(newOrigin)
-        needsSlice()
+        realizeVisibleRows()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let widthChanged = newSize.width != frame.width
         super.setFrameSize(newSize)
-        needsSlice()
+        if widthChanged { layoutHeaderAndTail() }
+        realizeVisibleRows()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        needsSlice()
+        realizeVisibleRows()
     }
 
     override func viewDidHide() {
         super.viewDidHide()
-        needsSlice()
+        recycleAllRows()
     }
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        needsSlice()
-    }
-
-    /// The part of the block on screen now: from the top of the list's visible rect in the block, for its height;
-    /// height 0 when none of the block shows.
-    var currentSlice: PageVisibleSlices.Slice? { slice.current }
-
-    /// Sends the slice on the next display frame (the latest wins).
-    func needsSlice() { slice.needsSlice() }
-
-    /// Sends the slice now when it moved by a whole px or the block changed (the display frame's work).
-    func sendSlice() { slice.sendNow() }
-
-    /// The page in WebKit (it sits inside the list's scroll view, transparent over the sidebar's backdrop), with the
-    /// first click, kept loaded across web updates (the block is always in sight).
-    static let engineOptions = PageEngineOptions(requiresWebKit: .transparentOverlay, acceptsFirstMouse: true, keepsLoadedWeb: true)
-
-    static func makePage(_ provider: SidebarChatHistoryProvider) -> PageWebView? {
-        let page = PageWebView(descriptor: .sidebarChats, routes: provider.routes, options: engineOptions)
-        page?.refusesKeyFocus = true
-        page?.followsUIScale = false
-        page?.passesScrollWheel = true
-        return page
+        realizeVisibleRows()
     }
 
     /// Shows `state`'s block at `metrics` for a block `width` points wide.
-    func show(_ state: SidebarChatHistoryState, metrics: SidebarLayoutMetrics, width: CGFloat) {
-        let block = performWithTheme { SidebarChatHistoryBlock(part: part, state: state, metrics: metrics, width: width, now: Date()) }
-        if provider.push(block) { needsSlice() }
-        guard page == nil, let made = makePage(provider) else { return }
-        page = made
-        // Nothing shows until the page drew a block (no empty or unstyled first frame in the gap).
-        made.alphaValue = 0
-        made.frame = bounds
-        made.autoresizingMask = [.width, .height]
-        addSubview(made)
+    func show(_ state: SidebarChatHistoryState, metrics: SidebarLayoutMetrics, width _: CGFloat) {
+        let next = performWithTheme { SidebarChatHistoryBlock(part: part, state: state, metrics: metrics, now: Date()) }
+        guard next != block else { return }
+        block = next
+        revision += 1
+        let title = part == .pinned ? Strings.pinned : Strings.chatHistoryEarlier
+        headerView.configure(title: title, foldable: part == .earlier, folded: next.folded)
+        if let tail = next.tail {
+            tailView.configure(tail)
+            tailView.isHidden = false
+        } else {
+            tailView.isHidden = true
+        }
+        layoutHeaderAndTail()
+        realizeVisibleRows(forceReconcile: true)
     }
 
-    func handle(_ call: SidebarChatHistoryProvider.Call) async {
-        switch call {
-        case let .open(chat):
-            history.open(chat)
-        case .fold:
-            history.toggleEarlier()
-        case .more:
-            // The Loading row asks for no page.
-            guard provider.block?.tail == .more else { return }
-            history.showMore()
-        case let .menu(chat, point):
-            guard let page, let menu = contextMenu(for: chat) else { return }
-            await presentMenu(menu, point, page)
-        case let .ready(revision, height):
-            drawn = (revision, height)
-            page?.alphaValue = 1
-            needsSlice()
+    private func layoutHeaderAndTail() {
+        guard let block else { return }
+        let w = bounds.width
+        headerView.frame = NSRect(x: 0, y: 0, width: w, height: block.headerHeight)
+        if block.tail != nil {
+            let tailY = block.headerHeight + CGFloat(block.rows.count) * block.stride
+            tailView.frame = NSRect(x: 0, y: tailY, width: w, height: block.rowHeight)
         }
+    }
+
+    /// Computes the index range of rows intersecting the visible rect (with overscan) when inside a
+    /// scroll view, or all rows when unattached in unit tests.
+    private func visibleRowRange(for block: SidebarChatHistoryBlock) -> Range<Int> {
+        guard !block.folded, !block.rows.isEmpty, block.stride > 0 else { return 0..<0 }
+        guard enclosingScrollView != nil else { return 0..<block.rows.count }
+        guard !isHiddenOrHasHiddenAncestor else { return 0..<0 }
+        let visible = visibleRect
+        guard !visible.isEmpty else { return 0..<0 }
+        let overscan = SidebarStyle.overscan
+        let minY = visible.minY - overscan - block.headerHeight
+        let maxY = visible.maxY + overscan - block.headerHeight
+        let start = max(0, Int(floor(minY / block.stride)))
+        let end = min(block.rows.count, max(start, Int(ceil(maxY / block.stride))))
+        return start..<end
+    }
+
+    /// Realizes only rows in the visible window and recycles rows that scrolled out.
+    func realizeVisibleRows(forceReconcile: Bool = false) {
+        guard let block else {
+            recycleAllRows()
+            return
+        }
+        let range = visibleRowRange(for: block)
+        let w = bounds.width
+        if !forceReconcile, range == lastVisibleRange {
+            for (index, view) in realizedRows {
+                let target = rowFrame(index: index, block: block, width: w)
+                if view.frame != target { view.frame = target }
+            }
+            return
+        }
+        lastVisibleRange = range
+
+        for index in Array(realizedRows.keys) where !range.contains(index) {
+            if let view = realizedRows.removeValue(forKey: index) {
+                view.resetForReuse()
+                view.isHidden = true
+                recycledRows.append(view)
+            }
+        }
+
+        let quiet = part == .earlier
+        for index in range {
+            let item = block.rows[index]
+            let frame = rowFrame(index: index, block: block, width: w)
+            if let existing = realizedRows[index] {
+                if existing.frame != frame { existing.frame = frame }
+                if existing.row != item {
+                    existing.configure(item, quiet: quiet)
+                    listWork.configured()
+                } else if forceReconcile {
+                    existing.refreshAppearance()
+                }
+            } else {
+                let view = dequeueRow()
+                view.frame = frame
+                view.configure(item, quiet: quiet)
+                view.isHidden = false
+                realizedRows[index] = view
+                listWork.configured()
+            }
+        }
+    }
+
+    private func rowFrame(index: Int, block: SidebarChatHistoryBlock, width: CGFloat) -> NSRect {
+        NSRect(x: 0, y: block.headerHeight + CGFloat(index) * block.stride, width: width, height: block.rowHeight)
+    }
+
+    private func dequeueRow() -> SidebarChatHistoryRowView {
+        if let reused = recycledRows.popLast() { return reused }
+        let row = SidebarChatHistoryRowView()
+        row.onOpen = { [weak self] chat in self?.open(chat) }
+        row.onMenu = { [weak self] chat in self?.contextMenu(for: chat) }
+        addSubview(row)
+        return row
+    }
+
+    private func recycleAllRows() {
+        lastVisibleRange = nil
+        for (_, view) in realizedRows {
+            view.resetForReuse()
+            view.isHidden = true
+            recycledRows.append(view)
+        }
+        realizedRows.removeAll()
+    }
+
+    func open(_ chat: String) {
+        guard block?.rows.contains(where: { $0.id == chat }) == true else { return }
+        history.open(chat)
+    }
+
+    func fold() {
+        guard part == .earlier else { return }
+        history.toggleEarlier()
+    }
+
+    func showMore() {
+        guard part == .earlier, block?.tail == .more else { return }
+        history.showMore()
     }
 
     /// `chat`'s right-click menu: the registry's Pin or Unpin Chat row, named for what it does to this chat; nil

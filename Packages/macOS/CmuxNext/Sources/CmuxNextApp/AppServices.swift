@@ -424,8 +424,8 @@ final class AppServices {
     private(set) lazy var pageHostPool = PageHostPool(memoryPressure: memoryPressure, options: PageFactory.settingsEngineOptions)
     /// The one icon picker (R94): Set Icon of workspaces, screens, spaces, browser profiles.
     private(set) lazy var iconPicker = IconPickerService(services: self)
-    /// The sidebar's workspace group editor: one warm page in a glass panel (GroupEditorService).
-    private(set) lazy var groupEditor = GroupEditorService(overlayProcess: overlayProcess)
+    /// The sidebar's native workspace group editor (GroupEditorService).
+    private(set) lazy var groupEditor = GroupEditorService()
     /// cmux.json command `actions`, registered as `cmuxConfig.<name>`.
     private(set) lazy var configActions = ConfigActionsController(registry: registry, run: runCommandAction)  // first read in init (no IUO)
     /// The focused project's own actions file, registered as `cmuxProject.<name>`.

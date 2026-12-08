@@ -21,16 +21,10 @@ struct WebviewOverlayCallSiteTests {
     private static let allowed: [String: String] = [
         "CmuxNextApp/IconPicker/IconPickerService.swift":
             "PORT OWED: the icon picker panel (SF Symbols and emoji grid with search) beside a sidebar row",
-        "CmuxNextApp/Pages/UpdateSurfaceIsland.swift":
-            "PORT OWED: the sidebar's update islands draw the changelog page's release notes renderer",
         "CmuxNextOnboarding/Page/SetupCardPage.swift":
             "PORT OWED: Home's Set Up cmux card",
         "CmuxNextServer/ServerPage/ServerPanelPopover.swift":
             "PORT OWED: the server panel popover (server cards)",
-        "CmuxNextSidebar/Views/GroupEditor/GroupEditorService.swift":
-            "PORT OWED: the sidebar group editor popover",
-        "CmuxNextSidebar/Views/SidebarChatHistoryHost.swift":
-            "PORT OWED: the sidebar's chat history blocks",
         "CmuxNextPages/BrowserChromeWebHost.swift":
             "STAYS: the host itself; its only pages are Page Info's own windows, not overlays on native surfaces",
         "CmuxNextBrowser/PageInfo/UI/PageInfoWindows.swift":
