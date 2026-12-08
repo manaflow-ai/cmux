@@ -1685,8 +1685,8 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
 #     (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
 #     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build;
 #   - a slot the cap has held for a day (parked: nobody can take it) gives up the rest first: its app and test DerivedData
-#     (dd, test-dd) and its checkouts (test-src, src). cmux10s-mac-mini, 2026-12-08: slots 4-6, held since 12-04 to
-#     12-07, kept 26 GiB of checkouts and DerivedData that no trim phase took. A cold take checks it out again.
+#     (dd, test-dd) and its checkouts (test-src, src), which no other phase takes, so slots held for days kept them
+#     (2026-12-08). A cold take checks it out again.
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim
   python3 -I -c '

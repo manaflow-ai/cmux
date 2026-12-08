@@ -734,7 +734,7 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertNotIn("recent", out.replace(str(recent), ""))  # under 2 h old: not even looked at
 
     def test_trim_empties_a_slot_the_cap_has_held_a_day(self) -> None:
-        # cmux10s-mac-mini, 2026-12-08: slots the cap held for days kept 26 GiB of checkouts and DerivedData.
+        # 2026-12-08: slots the cap held for days kept their checkouts and DerivedData.
         free = self.tmp / "free"
         free.write_text("50\n")
         day = int(time.time()) - 25 * 3600
