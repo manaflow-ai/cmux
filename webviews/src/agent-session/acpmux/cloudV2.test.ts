@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { resolveCloudEnvironmentForStart } from "./cloudOptions/envQuick";
+import { CLOUD_V2_OPTION } from "./cloudV2Moves";
 import {
   cloudV2Machine,
   cloudV2PendingChip,
@@ -91,6 +93,58 @@ test("on: a Cloud send opens a chat on the bridge harness with the picks, then s
     ],
   ]);
   expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
+});
+
+test("on: a Cloud v2 start with no explicit environment auto-attaches the matching project environment synchronously", async () => {
+  const environments = [
+    {
+      id: "env_default",
+      scope: "personal" as const,
+      name: "Default",
+      is_default: true,
+      setup_script: null,
+      env_vars: [],
+      secrets: [],
+      network: { mode: "full" as const, package_managers: true, domains: [] },
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      updated_by: "u1",
+    },
+    {
+      id: "env_hq",
+      scope: "personal" as const,
+      name: "cmuxterm-hq",
+      is_default: false,
+      setup_script: null,
+      env_vars: [{ name: "APP_MODE", value: "preview" }],
+      secrets: [],
+      network: { mode: "full" as const, package_managers: true, domains: [] },
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+      updated_by: "u1",
+    },
+  ];
+  const v2 = port({
+    resolveEnvironment: (cwd, repo) => resolveCloudEnvironmentForStart(environments, cwd, repo),
+  });
+  const start = cloudV2Start(v2.value);
+  await start({ task: "check env", cwd: "/Users/cmux/manaflow/cmuxterm-hq", harness: "claude" }, "k1");
+  expect(v2.opened[0]![2].options[CLOUD_V2_OPTION.environment]).toBe("env_hq");
+
+  // Unmatched folder with an empty Default sends no unnecessary cloud_environment override.
+  await start({ task: "plain", cwd: "/Users/cmux/manaflow/other-repo", harness: "claude" }, "k2");
+  expect(v2.opened[1]![2].options[CLOUD_V2_OPTION.environment]).toBeUndefined();
+
+  // Explicit environment always wins over folder auto-match.
+  await start(
+    { task: "explicit", cwd: "/Users/cmux/manaflow/cmuxterm-hq", environment: "env_explicit", harness: "claude" },
+    "k3",
+  );
+  expect(v2.opened[2]![2].options[CLOUD_V2_OPTION.environment]).toBe("env_explicit");
+
+  // Configured Default (vars/secrets/script/limited network) IS sent when no project-specific env matches.
+  const withDefaultVars = [{ ...environments[0]!, env_vars: [{ name: "GLOBAL_FLAG", value: "1" }] }, environments[1]!];
+  expect(resolveCloudEnvironmentForStart(withDefaultVars, "/Users/cmux/manaflow/other-repo")).toBe("env_default");
 });
 
 test("on: a start with no folder, or a repository with no folder on this Mac, opens in no folder", async () => {
