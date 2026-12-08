@@ -293,11 +293,27 @@ export function fieldGrowth(external: () => boolean): Plugin {
           tileObserver.observe(tile);
         }
       };
+      // A landed box drops its held scroll as it takes the height its text fits: that scroll is told in the
+      // next frame's scroll steps, after the finish (told before this frame's rAF). The field stays settling
+      // until the frame after, so its last scroll is the motion's too. Cleared at once, every Shift-Return's
+      // landing read as the reader's scroll (the key was aimed inside the field) and marked the field
+      // scrolling (Leo, 2026-12-08: "the scroll thumb flickers intermittently").
+      const unsettle = (field: HTMLElement) => {
+        if (typeof requestAnimationFrame !== "function") {
+          field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          return;
+        }
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (!moving.has(field)) field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          }),
+        );
+      };
       const land = (field: HTMLElement) => {
         const motion = moving.get(field);
         if (!motion) return;
         moving.delete(field);
-        field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+        unsettle(field);
         motion.observer?.disconnect();
         motion.unwatch();
         motion.release();
@@ -309,7 +325,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const done = () => {
           if (moving.get(field) !== motion || motion.animation !== animation) return;
           moving.delete(field);
-          field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          unsettle(field);
           motion.observer?.disconnect();
           motion.unwatch();
           motion.release();
