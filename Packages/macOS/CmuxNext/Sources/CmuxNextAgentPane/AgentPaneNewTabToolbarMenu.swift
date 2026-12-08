@@ -49,6 +49,15 @@ final class AgentPaneNewTabToolbarPresenter {
         openGlass = nil
     }
 
+    /// Closes an already-open menu for `button` (toggle click); returns `true` when `button` itself was closed.
+    func closeIfOpen(_ button: AgentPaneNewTabToolbarButton) -> Bool {
+        guard let open = openGlass, open.menu.isShown else { return false }
+        let same = open.button == button
+        open.menu.close()
+        openGlass = nil
+        return same
+    }
+
     @discardableResult
     func present(
         _ button: AgentPaneNewTabToolbarButton,
@@ -56,7 +65,8 @@ final class AgentPaneNewTabToolbarPresenter {
         anchor: NSView
     ) -> Bool {
         guard anchor.window != nil else { return false }
-        if toggleIfOpen(button) { return true }
+        let isNativeControl = anchor is any GlassMenuAnchorControl
+        if toggleIfOpen(button, isNativeControl: isNativeControl) { return true }
         switch button {
         case .profile:
             return showGlass(context.profileMenu(anchor.themeScope.fullStrength), for: button, anchor: anchor)
@@ -67,13 +77,9 @@ final class AgentPaneNewTabToolbarPresenter {
         }
     }
 
-    private func toggleIfOpen(_ button: AgentPaneNewTabToolbarButton) -> Bool {
-        if let open = openGlass, open.menu.isShown {
-            let same = open.button == button
-            open.menu.close()
-            openGlass = nil
-            if same { return true }
-        }
+    private func toggleIfOpen(_ button: AgentPaneNewTabToolbarButton, isNativeControl: Bool) -> Bool {
+        if closeIfOpen(button) { return true }
+        guard !isNativeControl else { return false }
         // A web button's click fires on mouseup right after GlassMenu's mousedown dismiss; do not immediately reopen.
         if let closed = lastClosed, closed.button == button,
            ProcessInfo.processInfo.systemUptime - closed.at < 0.25 {
@@ -84,11 +90,20 @@ final class AgentPaneNewTabToolbarPresenter {
     }
 
     private func showGlass(_ menu: NSMenu, for button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
+        guard let window = anchor.window else { return false }
         let glass = GlassMenu(menu: menu)
-        glass.onClose = { [weak self, weak glass] in
-            guard let self, self.openGlass?.menu === glass else { return }
-            self.openGlass = nil
-            self.lastClosed = (button, ProcessInfo.processInfo.systemUptime)
+        let isNativeControl = anchor is any GlassMenuAnchorControl
+        weak var focused = window.firstResponder
+        glass.onClose = { [weak self, weak window, weak glass] in
+            if let self, self.openGlass?.menu === glass {
+                self.openGlass = nil
+                if !isNativeControl {
+                    self.lastClosed = (button, ProcessInfo.processInfo.systemUptime)
+                }
+            }
+            guard let window, let focused, window.firstResponder !== focused else { return }
+            if let view = focused as? NSView, view.window !== window { return }
+            FocusRoute(.person, "the New Tab More menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
         }
         guard glass.show(from: anchor, trailing: true) else { return false }
         openGlass = (button, glass)

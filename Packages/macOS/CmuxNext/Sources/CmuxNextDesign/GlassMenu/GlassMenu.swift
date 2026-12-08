@@ -36,6 +36,8 @@ public final class GlassMenu {
     /// The control the menu opened from: a click on it is the control's (it closes the menu
     /// itself, a toggle), not a click outside that closes and then reopens it.
     private weak var anchorView: NSView?
+    /// A press-tracking anchor control (`ChromeIconButton`, etc.) bound while this root menu shows.
+    private weak var anchorControl: (any GlassMenuAnchorControl)?
     private var closed = false
     /// The menu holds itself while it is open (its owner may keep no reference); closing lets go.
     private var holdsSelf: GlassMenu?
@@ -82,7 +84,19 @@ public final class GlassMenu {
         guard let window = anchor.window else { return false }
         anchorView = anchor
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        return show(at: rect, in: window, preferred: preferred, trailing: trailing, scope: anchor.themeScope.fullStrength)
+        guard show(at: rect, in: window, preferred: preferred, trailing: trailing, scope: anchor.themeScope.fullStrength) else {
+            return false
+        }
+        attachAnchorControl(anchor as? any GlassMenuAnchorControl)
+        return true
+    }
+
+    private func attachAnchorControl(_ control: (any GlassMenuAnchorControl)?) {
+        guard let control else { return }
+        anchorControl = control
+        control.isMenuOpen = true
+        // Opened by a press still held: its drag and release highlight rows, open submenus, and pick, as on an NSMenu.
+        if control.holdsPress { control.pressTracker = { [weak self] in self?.trackPress($0) } }
     }
 
     /// Opens the menu at `anchor` (screen) over `window`, in `scope` (the window's when nil);
@@ -341,6 +355,11 @@ public final class GlassMenu {
         list.postAccessibility(list, GlassMenuListView.menuClosed, nil)
         host.hide()
         holdsSelf = nil
+        if let control = anchorControl {
+            control.pressTracker = nil
+            control.isMenuOpen = false
+            anchorControl = nil
+        }
         guard parentMenu == nil else { return }
         let done = onClose
         onClose = nil
