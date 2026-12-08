@@ -267,3 +267,35 @@ test("switching the active team refetches Included models for the newly selected
     rendered.provider.log.filter((call) => call.op === "cmux.settings.cloud.inference.get").length,
   ).toBeGreaterThanOrEqual(2);
 });
+
+test("free plan 5-prompt ZDR trial shows remaining prompts, exhausted state, and Pay for ZDR button", async () => {
+  const trialActive: InferenceTiers = {
+    ...status({ free: true, retained_multiplier: null }),
+    included: { plan: "free", zdr_trial: { limit: 5, used: 2, remaining: 3 } },
+    zdr_trial: { limit: 5, used: 2, remaining: 3 },
+  };
+  const activePage = await render(trialActive);
+  const activeEl = section(activePage)!;
+  expect(activeEl.querySelector("[data-included-zdr-note]")?.textContent).toContain("3 of 5 free ZDR prompts left.");
+  expect(activeEl.querySelector('[data-included-action="pay-zdr"]')?.textContent).toBe("Pay for ZDR");
+  activePage.unmount();
+
+  const trialEnded: InferenceTiers = {
+    ...status({ free: true, retained_multiplier: null }),
+    included: { plan: "free", zdr_trial: { limit: 5, used: 5, remaining: 0 } },
+    zdr_trial: { limit: 5, used: 5, remaining: 0 },
+  };
+  const endedPage = await render(trialEnded);
+  const endedEl = section(endedPage)!;
+  expect(endedEl.querySelector("[data-included-zdr-note]")?.textContent).toContain("All 5 free ZDR prompts used.");
+  expect(endedEl.querySelector('[data-included-action="pay-zdr"]')?.textContent).toBe("Pay for ZDR");
+  endedPage.unmount();
+
+  // Paid plan with retention.free = true does not show free ZDR trial note or Pay for ZDR button.
+  const paid: InferenceTiers = {
+    ...status({ free: true, retained_multiplier: null }),
+    included: { plan: "next_pro" },
+  };
+  const paidPage = await render(paid);
+  expect(section(paidPage)!.querySelector('[data-included-action="pay-zdr"]')).toBeNull();
+});

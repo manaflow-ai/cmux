@@ -88,7 +88,7 @@ function fakePort(press = true) {
 async function render(
   view: ReturnType<typeof consentView>,
   port: ConsentPort,
-  on: { closed: number; agreed: InferenceTiers[] },
+  on: { closed: number; agreed: InferenceTiers[]; paid?: number },
 ) {
   if (!view.show) throw new Error("nothing to show");
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
@@ -119,6 +119,7 @@ async function render(
         port={port}
         onClose={() => on.closed++}
         onAgreed={(t) => on.agreed.push(t!)}
+        {...(on.paid !== undefined ? { onPayForZdr: () => on.paid!++ } : {})}
       />,
     );
   });
@@ -251,4 +252,62 @@ test("the sheet stands in the middle of the window, both ways", async () => {
   const own = rule.slice(0, rule.indexOf("}"));
   for (const line of ["inset: 0;", "margin: auto;", "height: fit-content;"]) expect(own).toContain(line);
   expect(own).not.toMatch(/transform|translate/);
+});
+
+test("after 5-prompt ZDR trial ends, the sheet presents both Use Free · Non-ZDR and Pay for ZDR", async () => {
+  const exhausted: InferenceTiers = {
+    ...tiers({ free: true, retained_multiplier: null }),
+    included: { plan: "free", zdr_trial: { limit: 5, used: 5, remaining: 0 } },
+    zdr_trial: { limit: 5, used: 5, remaining: 0 },
+  };
+  const view = consentView(exhausted);
+  expect(view).toMatchObject({
+    show: true,
+    free: true,
+    zdrTrial: { limit: 5, used: 5, remaining: 0 },
+    zdrTrialExhausted: true,
+    canAgree: true,
+  });
+  const on = { closed: 0, agreed: [] as InferenceTiers[], paid: 0 };
+  const { port, sent } = fakePort();
+  const { doc, button } = await render(view, port, on);
+  const text = doc.body.textContent ?? "";
+  expect(text).toContain("Free ZDR trial ended");
+  expect(text).toContain("All 5 free ZDR prompts used.");
+  expect(button("inference-consent-agree").textContent).toBe("Use Free · Non-ZDR");
+  expect(button("inference-consent-pay-zdr").textContent).toBe("Pay for ZDR");
+  expect(button("inference-consent-not-now").textContent).toContain("Not now");
+
+  // Pay for ZDR opens billing without recording shared-data consent.
+  await act(async () => button("inference-consent-pay-zdr").click());
+  expect(on.paid).toBe(1);
+  expect(sent).toEqual([]);
+
+  // Use Free · Non-ZDR records consent with the press's ticket.
+  await act(async () => button("inference-consent-agree").click());
+  await settleReact();
+  expect(sent).toEqual([
+    { configId: CLOUD_INFERENCE_OPTION, value: "agree", ticket: `ticket:${CLOUD_INFERENCE_OPTION}:agree` },
+  ]);
+  expect(on.agreed).toHaveLength(1);
+});
+
+test("disabled solid buttons in the consent sheet are visually dimmed and non-interactive", async () => {
+  const blocked: InferenceTiers = {
+    ...tiers({ free: true, team_required: true, team_enabled: false, can_manage_team: false }),
+    included: { plan: "free", zdr_trial: { limit: 5, used: 5, remaining: 0 } },
+    zdr_trial: { limit: 5, used: 5, remaining: 0 },
+  };
+  const view = consentView(blocked);
+  const on = { closed: 0, agreed: [] as InferenceTiers[], paid: 0 };
+  const { port } = fakePort();
+  const { button } = await render(view, port, on);
+  // Team member cannot opt into shared-data, but can still pay for ZDR.
+  expect(button("inference-consent-agree").disabled).toBe(true);
+  expect(button("inference-consent-pay-zdr").disabled).toBe(false);
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("./inferenceConsent.css", import.meta.url), "utf8");
+  expect(css).toContain("opacity: 0.42;");
+  expect(css).toContain("cursor: not-allowed;");
+  expect(css).toContain('.acpmux-inference-consent .ui-btn[data-variant="solid"]:is([data-disabled], :disabled)');
 });

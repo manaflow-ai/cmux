@@ -16,6 +16,8 @@ const base: Props = {
     promptsZdr: 80,
     team: "none",
     canAgree: true,
+    zdrTrial: null,
+    zdrTrialExhausted: false,
   },
   port,
   onClose: () => undefined,

@@ -13,14 +13,22 @@ import { useQuery } from "@tanstack/react-query";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { INCLUDED_MARK } from "../../../agent-session/acpmux/cloudV2Inference";
-import { consentView, type ConsentPort, type InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
+import {
+  consentView,
+  type ConsentPort,
+  type InferenceTiers,
+  isFreeInferencePlan,
+  zdrTrialOf,
+} from "../../../agent-session/acpmux/inferenceConsent";
 import { InferenceConsentDialog } from "../../../agent-session/acpmux/InferenceConsentDialog";
+import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
 import { Switch } from "../../../ui/Switch";
-import { useStore } from "../context";
+import { useStore, useSettingsRouter } from "../context";
 import type { CloudInferenceChange } from "../ops";
 import { keepCloudIncluded } from "../../../agent-session/acpmux/cloudIncludedKept";
 import { settingsKeys } from "../queries";
+import { sectionHref } from "../router";
 import { locale } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { ModelProviderMark } from "./ModelProviderMark";
@@ -29,6 +37,7 @@ const INCLUDED_MODELS_KEY = [...settingsKeys.all, "cloudInference"] as const;
 
 export function IncludedModelsSection() {
   const store = useStore();
+  const router = useSettingsRouter();
   const query = useQuery(
     {
       queryKey: INCLUDED_MODELS_KEY,
@@ -76,6 +85,9 @@ export function IncludedModelsSection() {
       return { inference: reply.value };
     },
   };
+  const openBilling = () => {
+    if (router?.history) router.history.push(sectionHref("accounts"));
+  };
   return (
     <IncludedModelsView
       tiers={tiers}
@@ -83,6 +95,7 @@ export function IncludedModelsSection() {
       failed={failed}
       onZdr={(on) => (on ? void change("revoke") : setAsking(true))}
       onTeam={(on) => void change(on ? "team:on" : "team:off")}
+      onPayForZdr={openBilling}
     >
       {asking &&
         (() => {
@@ -95,6 +108,10 @@ export function IncludedModelsSection() {
               port={port}
               onClose={() => setAsking(false)}
               onAgreed={() => setAsking(false)}
+              onPayForZdr={() => {
+                setAsking(false);
+                openBilling();
+              }}
             />
           );
         })()}
@@ -108,6 +125,7 @@ export function IncludedModelsView({
   failed = false,
   onZdr,
   onTeam,
+  onPayForZdr,
   children,
 }: {
   tiers: InferenceTiers;
@@ -117,6 +135,8 @@ export function IncludedModelsView({
   onZdr(on: boolean): void;
   /** A team admin's switch. */
   onTeam(on: boolean): void;
+  /** Opens Settings > Accounts (Billing) to pay for ZDR. */
+  onPayForZdr?(): void;
   children?: React.ReactNode;
 }) {
   const t = useT();
@@ -149,6 +169,8 @@ export function IncludedModelsView({
   // A member of a team that has the mode off cannot turn it on; an admin turns the team's on in the sheet.
   const memberBlocked = teamOff && !r.can_manage_team;
   const provider = r?.providers.join(", ") ?? "";
+  const freePlan = isFreeInferencePlan(tiers);
+  const trial = freePlan ? zdrTrialOf(tiers) : undefined;
   return (
     <section className="group" data-card="cloudIncluded" data-included-tier={tier} aria-busy={busy}>
       <GroupHeader
@@ -179,20 +201,35 @@ export function IncludedModelsView({
                     ? t("cloudIncluded.settings.teamOff")
                     : r.active
                       ? t("cloudIncluded.settings.zdrOff", { provider })
-                      : r.free
-                        ? t("cloudIncluded.settings.zdrOnFree", { provider })
-                        : times
-                          ? t("cloudIncluded.settings.zdrOnMore", { times })
-                          : t("cloudIncluded.settings.zdrOn")}
+                      : trial && trial.remaining > 0
+                        ? t("cloudIncluded.settings.zdrTrialNote", {
+                            remaining: trial.remaining,
+                            limit: trial.limit,
+                            provider,
+                          })
+                        : trial && trial.remaining <= 0
+                          ? t("cloudIncluded.settings.zdrTrialEndedNote", { limit: trial.limit, provider })
+                          : r.free
+                            ? t("cloudIncluded.settings.zdrOnFree", { provider })
+                            : times
+                              ? t("cloudIncluded.settings.zdrOnMore", { times })
+                              : t("cloudIncluded.settings.zdrOn")}
                 </p>
               </div>
-              <Switch
-                checked={!r.active}
-                disabled={busy || memberBlocked}
-                aria-labelledby={sharedId}
-                data-included-action="zdr"
-                onCheckedChange={(on) => onZdr(on)}
-              />
+              <div className="flex items-center gap-2">
+                {trial && !r.active && onPayForZdr && (
+                  <Button type="button" variant="subtle" size="sm" data-included-action="pay-zdr" onClick={onPayForZdr}>
+                    {t("inferenceConsent.payForZdr")}
+                  </Button>
+                )}
+                <Switch
+                  checked={!r.active}
+                  disabled={busy || memberBlocked}
+                  aria-labelledby={sharedId}
+                  data-included-action="zdr"
+                  onCheckedChange={(on) => onZdr(on)}
+                />
+              </div>
             </div>
           </div>
         )}

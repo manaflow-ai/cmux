@@ -8,7 +8,16 @@
 // (`_meta["cmux.cloud"].machines.inference`). `hear` takes either.
 import { useSyncExternalStore } from "react";
 import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from "./cloudIncludedKept";
-import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
+import {
+  activeZdrTrial,
+  CLOUD_INFERENCE_OPTION,
+  consentView,
+  isFreeInferencePlan,
+  zdrTrialOf,
+  type ConsentPort,
+  type InferenceTiers,
+  type ZdrTrial,
+} from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
 
@@ -148,6 +157,37 @@ export function includedPick(
 /// The row's second line: the plan covers it, and which data tier it runs in.
 export const includedNoteKey = (tier: "zdr" | "retained"): StringKey =>
   tier === "retained" ? "cloudIncluded.noteShared" : "cloudIncluded.noteZdr";
+
+/// The row's short label and tooltip for an included model:
+/// - Free plan on ZDR (5-prompt ZDR trial or prepaid ZDR credits): "ZDR"
+/// - Non-ZDR (trial exhausted or opted into shared-data mode, free or paid): "Free · Non-ZDR" (or multiplier when set)
+/// - Paid plan in ZDR mode: "Plan · ZDR"
+export function includedNoteFor(
+  tiers: InferenceTiers | undefined,
+  tier: "zdr" | "retained",
+  more: number | undefined,
+  t: (key: StringKey, vars?: Record<string, string | number>) => string,
+): IncludedNote {
+  if (more) {
+    return {
+      text: t("cloudIncluded.noteSharedMore", { times: more }),
+      title: t("cloudIncluded.noteSharedMoreLong", { times: more }),
+    };
+  }
+  if (tier === "zdr" && isFreeInferencePlan(tiers)) {
+    const trial = activeZdrTrial(tiers);
+    return {
+      text: t("cloudIncluded.noteZdrOnly"),
+      title: trial
+        ? t("cloudIncluded.noteZdrTrialLong", { remaining: trial.remaining, limit: trial.limit })
+        : t("cloudIncluded.noteZdrCreditsLong"),
+    };
+  }
+  return {
+    text: t(includedNoteKey(tier)),
+    title: t(tier === "retained" ? "cloudIncluded.noteSharedLong" : "cloudIncluded.noteZdrLong"),
+  };
+}
 
 /// Whether picking `offer` must ask first: a shared-data model the person has not agreed to (or whose team has it off).
 export function includedNeedsConsent(tiers: InferenceTiers | undefined, offer: IncludedOffer | undefined): boolean {
@@ -318,9 +358,14 @@ export function withLocalCmuxEntry<
   };
   return entries.flatMap((entry) => {
     if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
-    // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
-    // backend offers models to this person: signed out, or where nothing is offered, a pick could only be refused.
-    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) return [];
+    const existing = entry.models ?? [];
+    // The built-in `cmux` harness (acpmux `add_cmux_models`):
+    // - When `offers === undefined` (backend hasn't answered yet / unavailable), keep its static declared models
+    //   so local ("On This Mac") tabs show all 4 Particle models immediately on click #1 (omit only if empty).
+    // - When `offers` is explicitly empty (`[]`, backend answered `off` or `none`), omit it to keep deployments
+    //   without included models clean.
+    // - When `offers.length > 0`, list all backend offers in order with friendly names, efforts, and tier notes.
+    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length && !(offers === undefined && existing.length > 0)) return [];
     const base = {
       ...entry,
       name: INCLUDED_NAME,
@@ -328,7 +373,25 @@ export function withLocalCmuxEntry<
       ...(account ? { accountName: account } : {}),
     };
     if (!offers) return [base];
-    const existing = entry.models ?? [];
+    if (entry.id === BUILT_IN_CMUX_ID) {
+      // Built-in `cmux` lists every backend-offered model in backend order (all Particle models), preserving any
+      // extra fields from matching catalog rows by id so none are dropped when the static catalog lists fewer.
+      const existingById = new Map(existing.map((row) => [row.id, row]));
+      const models = offers.map((offer) => {
+        const enriched = offerRow(offer);
+        const row = existingById.get(offer.model);
+        if (!row) return enriched;
+        return {
+          ...row,
+          name: enriched.name,
+          shortName: enriched.shortName,
+          ...(enriched.included ? { included: enriched.included } : {}),
+          ...(enriched.includedTitle ? { includedTitle: enriched.includedTitle } : {}),
+          ...(offer.efforts?.length ? { efforts: offer.efforts, defaultEffort: offer.defaultEffort } : {}),
+        };
+      });
+      return [{ ...base, models }];
+    }
     if (existing.length === 0) {
       if (offers.length === 0) return [];
       return [{ ...base, models: offers.map(offerRow) }];
@@ -382,6 +445,8 @@ export type InferenceBridge = {
 
 export type ConsentAsk = {
   tiers: InferenceTiers;
+  /// True when opened from a refusal carrying `zdr_trial_exhausted: true` (free 5-prompt ZDR trial hit).
+  zdrTrialExhausted?: boolean;
   /// The agreement is recorded.
   onAgreed?(tiers: InferenceTiers | undefined): void;
   /// "Not now", Escape or a press outside.
@@ -401,6 +466,7 @@ export class CloudInferenceStore {
     return () => void this.listeners.delete(listener);
   };
   readonly get = () => this.tiers;
+  readonly zdrTrial = (): ZdrTrial | undefined => zdrTrialOf(this.tiers);
   readonly consent = () => this.asked;
 
   private changed() {
@@ -648,6 +714,9 @@ export function useCloudInferenceKnown(store: CloudInferenceStore = cloudInferen
 }
 export function useCloudInference(store: CloudInferenceStore = cloudInference): InferenceTiers | undefined {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+export function useCloudInferenceZdrTrial(store: CloudInferenceStore = cloudInference): ZdrTrial | undefined {
+  return useSyncExternalStore(store.subscribe, store.zdrTrial, store.zdrTrial);
 }
 export function useInferenceConsentAsk(store: CloudInferenceStore = cloudInference): ConsentAsk | undefined {
   return useSyncExternalStore(store.subscribe, store.consent, store.consent);

@@ -223,3 +223,26 @@ test("an agreement the bridge refuses opens the page's sheet saying it failed", 
   expect(page.sheet("inference-consent-agree")).not.toBeNull();
   expect(dom!.window.document.querySelector('[role="alert"]')).not.toBeNull();
 });
+
+test("when the 5-prompt ZDR trial is exhausted, the page draws its two-choice sheet so Pay for ZDR is available", async () => {
+  const app = fakeApp({ answer: "agree", ticket: "app-ticket" });
+  const exhausted: InferenceTiers = {
+    ...tiers({ free: true, retained_multiplier: null }),
+    included: { plan: "free", zdr_trial: { limit: 5, used: 5, remaining: 0 } },
+    zdr_trial: { limit: 5, used: 5, remaining: 0 },
+  };
+  let paid = 0;
+  const page = await draw(exhausted, app.native);
+  await act(async () =>
+    root!.render(<InferenceConsentHost store={page.store} native={app.native} onPayForZdr={() => paid++} />),
+  );
+  await page.open();
+  // Does not fall back to the 2-button native dialog: both choices are shown in the page's sheet.
+  expect(app.asks).toEqual([]);
+  expect(page.sheet("inference-consent-agree")?.textContent).toBe("Use Free · Non-ZDR");
+  expect(page.sheet("inference-consent-pay-zdr")?.textContent).toBe("Pay for ZDR");
+  await act(async () => page.sheet("inference-consent-pay-zdr")!.click());
+  await page.settle();
+  expect(paid).toBe(1);
+  expect(page.store.consent()).toBeUndefined();
+});

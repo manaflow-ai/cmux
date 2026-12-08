@@ -7,6 +7,7 @@ import {
   cloudInferenceOf,
   includedFirst,
   includedNeedsConsent,
+  includedNoteFor,
   includedNoteKey,
   includedEntryId,
   includedEntryOf,
@@ -20,6 +21,7 @@ import {
   includedAsk,
   includedIsDefault,
 } from "./cloudV2Inference";
+import { translate } from "./i18n";
 import type { InferenceTiers } from "./inferenceConsent";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import {
@@ -385,6 +387,22 @@ test("a later turn that waits for consent says so on its line", () => {
     cloudV2: { refusal: { code: "cloud_inference_consent_needed", message: "Agree first." } },
   };
   expect(cloudV2TurnRefusal("s1", summary, 2, false)).toMatchObject({ consent: true, setUp: false });
+  expect(cloudV2TurnRefusal("s1", summary, 2, false)?.zdrTrialExhausted).toBeUndefined();
+  const exhausted = {
+    harness: CLOUD_V2_HARNESS,
+    cloudV2: {
+      refusal: {
+        code: "cloud_inference_consent_needed",
+        message: "Trial ended.",
+        details: { reason: "consent", zdr_trial_used: 5, zdr_trial_limit: 5, zdr_trial_exhausted: true },
+      },
+    },
+  };
+  expect(cloudV2TurnRefusal("s1", exhausted, 2, false)).toMatchObject({
+    consent: true,
+    zdrTrialExhausted: true,
+    setUp: false,
+  });
   expect(
     cloudV2TurnRefusal("s1", { ...summary, cloudV2: { refusal: { code: "cloud_setup_required" } } }, 2, false)?.consent,
   ).toBeUndefined();
@@ -673,7 +691,7 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
     { id: "my-proxy", name: "My Proxy", endpoint: true },
     { id: "cmux", name: "Other" },
   ]);
-  const offers = [
+  const allFourOffers = [
     {
       id: "included:particle-ai/particle-1",
       agent: "claude",
@@ -685,20 +703,85 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
       efforts: ["none", "low", "medium", "high"],
       defaultEffort: "medium",
     },
+    {
+      id: "included:deepseek-ai/deepseek-v41-flash-1017",
+      agent: "claude",
+      model: "deepseek-ai/deepseek-v41-flash-1017",
+      name: "DeepSeek V4.1 Flash",
+      provider: "Particle",
+      tier: "zdr" as const,
+      preselect: false,
+    },
+    {
+      id: "included:moonshotai/kimi-k3.1-pro",
+      agent: "claude",
+      model: "moonshotai/kimi-k3.1-pro",
+      name: "Kimi K3.1 Pro",
+      provider: "Particle",
+      tier: "zdr" as const,
+      preselect: false,
+    },
+    {
+      id: "included:particle-ai/glm-5.3-flash",
+      agent: "claude",
+      model: "particle-ai/glm-5.3-flash",
+      name: "GLM 5.3 Flash (Particle)",
+      provider: "Particle",
+      tier: "zdr" as const,
+      preselect: false,
+    },
   ];
+  const offers = [allFourOffers[0]!];
   // Empty built-in cmux-models with no offers is omitted (inert on deployments without included models).
   expect(
     withLocalCmuxEntry([{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }], "Included", []),
   ).toEqual([]);
-  // The built-in one (id `cmux`, acpmux add_cmux_models) declares Particle-1 and shows only while the backend offers
-  // models to this person: signed out or with nothing offered, a pick could only be refused.
-  const builtIn = [{ id: "cmux", name: "cmux", endpoint: true as const, models: [{ id: "particle-ai/particle-1" }] }];
-  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account")).toEqual([]);
-  expect(withLocalCmuxEntry(builtIn, "Free with your cmux account", [])).toEqual([]);
+  // The built-in `cmux` harness (acpmux add_cmux_models):
+  // 1. Before the backend answers (`offers === undefined`), keep its static declared Particle models so the local
+  //    picker shows all 4 immediately on click #1 without waiting for a Cloud v2 bridge round-trip.
+  const builtInDeclared = [
+    {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true as const,
+      models: [
+        { id: "particle-ai/particle-1", name: "Particle-1 (Lil Cmux)" },
+        { id: "deepseek-ai/deepseek-v41-flash-1017", name: "DeepSeek V4.1 Flash" },
+        { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" },
+        { id: "particle-ai/glm-5.3-flash", name: "GLM 5.3 Flash" },
+      ],
+    },
+  ];
+  expect<unknown>(withLocalCmuxEntry(builtInDeclared, "Free with your cmux account")).toEqual([
+    {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true,
+      mark: "provider:cmux",
+      accountName: "Free with your cmux account",
+      models: builtInDeclared[0]!.models,
+    },
+  ]);
+  // An empty built-in `cmux` with no static models and no offers stays hidden.
+  expect(withLocalCmuxEntry([{ id: "cmux", name: "cmux", endpoint: true as const, models: [] }], "Included")).toEqual(
+    [],
+  );
+  // 2. When the backend explicitly says off/none (`offers === []`), omit built-in `cmux`.
+  expect(withLocalCmuxEntry(builtInDeclared, "Free with your cmux account", [])).toEqual([]);
+  // 3. When the backend returns offers, built-in `cmux` lists ALL backend offers in backend order (all 4 Particle
+  //    models) even if `entry.models` only declared Particle-1, preserving any extra fields from matching rows.
+  const builtInSingle = [
+    {
+      id: "cmux",
+      name: "cmux",
+      endpoint: true as const,
+      models: [{ id: "particle-ai/particle-1", release: "particle-1" } as { id: string; release?: string }],
+    },
+  ];
   expect<unknown>(
-    withLocalCmuxEntry(builtIn, "Free with your cmux account", [{ ...offers[0]!, tier: "retained" as const }], () => ({
-      text: "Free · Non-ZDR",
-      title: "Free while signed in · shared-data mode",
+    withLocalCmuxEntry(builtInSingle, "Free with your cmux account", allFourOffers, () => ({
+      text: "ZDR",
+      title: "Zero data retention — 5 of 5 free prompts left",
     })),
   ).toEqual([
     {
@@ -710,12 +793,34 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
       models: [
         {
           id: "particle-ai/particle-1",
+          release: "particle-1",
           name: "Particle-1 (Lil Cmux)",
           shortName: "Particle-1 (Lil Cmux)",
-          included: "Free · Non-ZDR",
-          includedTitle: "Free while signed in · shared-data mode",
+          included: "ZDR",
+          includedTitle: "Zero data retention — 5 of 5 free prompts left",
           efforts: ["none", "low", "medium", "high"],
           defaultEffort: "medium",
+        },
+        {
+          id: "deepseek-ai/deepseek-v41-flash-1017",
+          name: "DeepSeek V4.1 Flash",
+          shortName: "DeepSeek V4.1 Flash",
+          included: "ZDR",
+          includedTitle: "Zero data retention — 5 of 5 free prompts left",
+        },
+        {
+          id: "moonshotai/kimi-k3.1-pro",
+          name: "Kimi K3.1 Pro",
+          shortName: "Kimi K3.1 Pro",
+          included: "ZDR",
+          includedTitle: "Zero data retention — 5 of 5 free prompts left",
+        },
+        {
+          id: "particle-ai/glm-5.3-flash",
+          name: "GLM 5.3 Flash",
+          shortName: "GLM 5.3 Flash",
+          included: "ZDR",
+          includedTitle: "Zero data retention — 5 of 5 free prompts left",
         },
       ],
     },
@@ -725,7 +830,7 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
     [{ id: "cmux-models", name: "cmux Models", endpoint: true, models: [] }],
     "Included",
     offers,
-    () => ({ text: "Included · ZDR", title: "Included with your plan · zero data retention" }),
+    () => ({ text: "Plan · ZDR", title: "Included with your plan · zero data retention" }),
   );
   expect<unknown>(filled).toEqual([
     {
@@ -739,7 +844,7 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
           id: "particle-ai/particle-1",
           name: "Particle-1 (Lil Cmux)",
           shortName: "Particle-1 (Lil Cmux)",
-          included: "Included · ZDR",
+          included: "Plan · ZDR",
           includedTitle: "Included with your plan · zero data retention",
           efforts: ["none", "low", "medium", "high"],
           defaultEffort: "medium",
@@ -747,4 +852,61 @@ test("this Mac: the cmux models endpoint reads as the cmux entry and keeps its i
       ],
     },
   ]);
+});
+
+test("model picker labels: ZDR on free plan ZDR, Free · Non-ZDR after trial/opt-in, Plan · ZDR on paid plans", () => {
+  const freeTrial: InferenceTiers = {
+    state: "included",
+    tier: "zdr",
+    included: { plan: "free", zdr_trial: { limit: 5, used: 2, remaining: 3 } },
+    zdr_trial: { limit: 5, used: 2, remaining: 3 },
+    retention: retention({ free: true, retained_multiplier: null }),
+  };
+  expect(includedNoteFor(freeTrial, "zdr", undefined, translate)).toEqual({
+    text: "ZDR",
+    title: "Zero data retention — 3 of 5 free prompts left",
+  });
+
+  // Free plan on prepaid ZDR credits after trial ended.
+  const freeCredits: InferenceTiers = {
+    state: "included",
+    tier: "zdr",
+    included: { plan: "free", zdr_trial: { limit: 5, used: 5, remaining: 0 } },
+    zdr_trial: { limit: 5, used: 5, remaining: 0 },
+    retention: retention({ free: true, retained_multiplier: null }),
+  };
+  expect(includedNoteFor(freeCredits, "zdr", undefined, translate)).toEqual({
+    text: "ZDR",
+    title: "Zero data retention · paid with credits",
+  });
+
+  // Free plan after 5 prompts hit (transitions to Non-ZDR) or opted into shared-data.
+  expect(includedNoteFor(freeCredits, "retained", undefined, translate)).toEqual({
+    text: "Free · Non-ZDR",
+    title: "Free while signed in · shared-data mode",
+  });
+
+  // Paid plan (`next_plus` / `next_pro` / `next_max`) in ZDR mode, even with `retention.free = true`.
+  for (const plan of ["next_plus", "next_pro", "next_max"]) {
+    const paid: InferenceTiers = {
+      state: "included",
+      tier: "zdr",
+      included: { plan },
+      retention: retention({ free: true, retained_multiplier: null }),
+    };
+    expect(includedNoteFor(paid, "zdr", undefined, translate)).toEqual({
+      text: "Plan · ZDR",
+      title: "Included with your plan · zero data retention",
+    });
+    // Paid plan opted into shared-data mode.
+    expect(includedNoteFor(paid, "retained", undefined, translate)).toEqual({
+      text: "Free · Non-ZDR",
+      title: "Free while signed in · shared-data mode",
+    });
+  }
+
+  // CloudInferenceStore exposes zdrTrial from status, included, or retention.
+  const store = new CloudInferenceStore();
+  store.hear(answer(freeTrial));
+  expect(store.zdrTrial()).toEqual({ limit: 5, used: 2, remaining: 3 });
 });

@@ -5412,14 +5412,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => cloudInference.connect(undefined);
   }, []);
   const cloudIncluded = useCloudInference();
-  const cloudIncludedOffer = cloudPicked && cloudV2On(snapshot.catalog) ? includedOffer(cloudIncluded) : undefined;
-  const cloudV2Picked = cloudPicked && cloudV2On(snapshot.catalog);
+  const cloudV2Ready = cloudV2On(snapshot.catalog);
+  const cloudIncludedOffer = cloudPicked && cloudV2Ready ? includedOffer(cloudIncluded) : undefined;
+  const cloudV2Picked = cloudPicked && cloudV2Ready;
   useEffect(() => {
-    if (!cloudV2Picked) return;
-    // Cloud was just picked (a press): the status is asked while that press still stands. With none (a page that
-    // opened on Cloud) the ask is refused and the picker's own open asks again.
+    if (!cloudV2Ready) return;
+    // Ask for included models once Cloud v2 is in the catalog (so both Cloud and This Mac's built-in `cmux`
+    // entry receive all offered Particle models) and again when switching onto Cloud. Deduplicated in-flight
+    // and capped on repeated failures (CloudInferenceStore.refresh).
     void cloudInference.refresh();
-  }, [cloudV2Picked]);
+  }, [cloudV2Ready, cloudV2Picked]);
   /// The included model is the new Cloud chat's model for everyone it is offered to, until they pick one for
   /// Cloud themselves (`includedIsDefault`): held as the page's Cloud pick, never remembered (it is the backend's
   /// default, not theirs). Before paint, so the chip never draws another agent first once the offer is known.
@@ -5466,12 +5468,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (includedNeedsConsent(cloudInference.get(), includedOffer(cloudInference.get())))
       void cloudInference.askConsent();
   }, [includedPicked, includedOfferId]);
-  // A press in the chips row while Cloud's included models are not known yet: asked on that press (the host lets
-  // the ask through only on one).
-  // The same press asks again when the answer held is a guess or not fresh, in a new Cloud chat and a started one:
-  // a mode changed in Settings or another window then shows at the next look at the picker (2026-12-06: a chat
-  // kept saying zero data retention, and an old model name, after shared-data mode had been turned on).
-  const cloudV2Asks = cloudV2Picked || isCloudV2Chat(snapshot.summary);
+  // A press in the chips row refreshes included models when stale or still a guess, on both Cloud tabs and
+  // This Mac tabs whenever Cloud v2 is in the catalog: This Mac's built-in `cmux` harness reads the same
+  // backend offer list, and a tier change in Settings or another window shows on the next look at the picker.
+  const cloudV2Asks = cloudV2Ready || isCloudV2Chat(snapshot.summary);
   useEffect(() => {
     if (!cloudV2Asks) return;
     const pressed = (event: MouseEvent) => {
@@ -9542,6 +9542,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// kept prompt goes to a new Cloud chat (the refused chat's machine is gone); "Not now", or a mode this account is
   /// not offered, leaves the plain Set up Cloud card. Asked once per card; the card's Review button asks again.
   const consentCardKey = cloudV2ConsentCard(cloudStart) ? cloudStart.key : undefined;
+  const consentCardExhausted = cloudV2ConsentCard(cloudStart) && cloudStart.zdrTrialExhausted === true;
   const consentAskedFor = useRef<string | undefined>(undefined);
   const consentAnswered = useEffectEvent((agreed: boolean) => {
     const start = readCloudStart();
@@ -9560,6 +9561,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (!consentCardKey) return;
     cloudInference.setStartHandlers({
+      ...(consentCardExhausted ? { zdrTrialExhausted: true } : {}),
       onAgreed: () => consentAnswered(true),
       onClosed: () => consentAnswered(false),
       onUnavailable: () => consentAnswered(false),
@@ -9569,7 +9571,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       void cloudInference.reviewForStart();
     }
     return () => cloudInference.setStartHandlers(undefined);
-  }, [consentCardKey]);
+  }, [consentCardKey, consentCardExhausted]);
   /// A start refused because a chat is already starting in this tab (`unavailable_now`): its prompt and
   /// folder go to a new Cloud chat, as the held send's refusal offers; the card closes, the composer keeps the prompt.
   const openNewCloudChatForStart = () => {

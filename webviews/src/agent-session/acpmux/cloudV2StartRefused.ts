@@ -79,7 +79,14 @@ export function cloudV2RefusalCarded(
 /// (the chat stays), a line above the composer instead. `setUp`: the refusal is one Set up Cloud answers.
 /// `limit`: the refusal is a plan limit (cloudLimit.ts): the line draws the same ways past it as the start card.
 /// `consent`: the turn waits for the shared-data agreement: the line's Review opens the consent sheet.
-export type CloudV2TurnRefusal = { key: string; message: string; setUp: boolean; consent?: true; limit?: CloudLimit };
+export type CloudV2TurnRefusal = {
+  key: string;
+  message: string;
+  setUp: boolean;
+  consent?: true;
+  zdrTrialExhausted?: true;
+  limit?: CloudLimit;
+};
 
 export function cloudV2TurnRefusal(
   sessionId: string | undefined,
@@ -90,11 +97,14 @@ export function cloudV2TurnRefusal(
   const refusal = isCloudV2Chat(summary) ? summary?.cloudV2?.refusal : undefined;
   if (!sessionId || !refusal || prompts < 2 || working) return undefined;
   const limit = cloudLimit(refusal.code, refusal.details);
+  const zdrTrialExhausted =
+    refusal.code === "cloud_inference_consent_needed" && refusal.details?.zdr_trial_exhausted === true;
   return {
     key: `${sessionId}:${prompts}:${refusal.code}`,
     message: refusal.message ?? refusal.code,
     setUp: refusal.code === "cloud_setup_required",
     ...(refusal.code === "cloud_inference_consent_needed" ? { consent: true as const } : {}),
+    ...(zdrTrialExhausted ? { zdrTrialExhausted: true as const } : {}),
     ...(limit ? { limit } : {}),
   };
 }
