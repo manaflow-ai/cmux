@@ -72,8 +72,7 @@ class OwnedLinuxSpill(unittest.TestCase):
                       "cmux-need-quiet-m", "cmux-linux", "cmux-linux-4vcpu", "blacksmith-4vcpu-ubuntu-2404"):
             self.assertFalse(spill.one_job(label), label)
         after = spill.rewrite_runs_on(FORK + "'cmux-need-gate' }}")
-        self.assertEqual(after, FORK + "github.run_attempt == 1 && !startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-') && "
-                                       "'cmux-need-gate' || "
+        self.assertEqual(after, FORK + "github.run_attempt == 1 && 'cmux-need-gate' || "
                                        "'nscloud-ubuntu-24.04-amd64-4x16' }}")
         self.assertTrue(spill.spills_on_rerun(after, "cmux-need-gate"))
         self.assertEqual(spill.unrung(after), FORK + "'cmux-need-gate' }}")
