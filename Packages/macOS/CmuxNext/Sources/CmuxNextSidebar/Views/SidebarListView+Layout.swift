@@ -108,7 +108,7 @@ extension SidebarListViewComponents {
     }
     func options(includeGap: Bool) -> SidebarLayoutOptions {
         var o = model.listOptions()
-        o.showsSoleMachineHeader = true
+        o.showsSoleMachineHeader = true; if let override = chatHistory.override { o.chatHistory = override }
         o.pullRequests = SidebarSessionTree.shared.pullRequests
         if let tree = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows) {
             o.sessionTree = tree
@@ -117,7 +117,7 @@ extension SidebarListViewComponents {
             // stay `sidebar.sessionTree`'s.
             if DesignSettings.shared.sidebarSections.sessionTree {
                 o.keycaps = model.workspaceKeycaps(DesignSettings.shared.sidebarSections.navigation)
-                o.chatHistory = SidebarChatHistory.shared.state
+                o.chatHistory = chatHistory.override ?? SidebarChatHistory.shared.state
             }
         }
         o.excludedWorkspaces.formUnion(leaving)
@@ -413,7 +413,7 @@ extension SidebarListViewComponents {
         let gapFrame = layout.gapHeight > 0 ? layout.gapY.map { NSRect(x: inset, y: $0, width: indentWidth, height: layout.gapHeight) } : nil
         decorations.frame = bounds
         decorations.setGap(gapFrame, animated: animate || adopting)
-        let history = chatHistory.place(layout, state: SidebarChatHistory.shared.state, metrics: metrics,
+        let history = chatHistory.place(layout, state: chatHistory.resolvedState, metrics: metrics,
                                         in: self, animated: animate || adopting)
         let lines = groupLineViews.update(groupLines(layout), from: animate || adopting ? groupLines(layout, current: true) : [], in: self, above: decorations,
                                           animated: animate || adopting)

@@ -163,6 +163,7 @@
     "CmuxNextSidebar/Views/SidebarStuckVeilView.swift": "window-chrome",
     "CmuxNextSidebar/Views/SidebarUpdateCardView.swift": "sidebar-card",
     "CmuxNextSidebar/Views/SidebarUpdatedCardHost.swift": "web-host",
+    "CmuxNextSidebar/Views/StatesPlayground/SidebarCardPreviewFactory.swift": "debug",
     "CmuxNextSidebar/Views/StatesPlayground/SidebarStatesPlaygroundRenderer.swift": "debug",
     "CmuxNextTabs/DebugNativeRowToolsFixtureView.swift": "debug",
     "CmuxNextTabs/Drag/LinkDragGhost.swift": "native-overlay",

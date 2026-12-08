@@ -11,6 +11,9 @@ import Foundation
 final class SidebarChatHistoryViews {
     let pinned: SidebarChatHistoryHost
     let earlier: SidebarChatHistoryHost
+    /// Optional per-list override (`.some(nil)` hides shared history in non-history playground sidebars;
+    /// `.some(state)` renders sample Pinned & Earlier rows without mutating `SidebarChatHistory.shared`).
+    var override: SidebarChatHistoryState??
 
     init() {
         pinned = SidebarChatHistoryHost(part: .pinned)
@@ -18,6 +21,33 @@ final class SidebarChatHistoryViews {
     }
 
     var all: [SidebarChatHistoryHost] { [pinned, earlier] }
+
+    /// The active state for this list: the explicit override when set, otherwise `SidebarChatHistory.shared.state`.
+    var resolvedState: SidebarChatHistoryState? {
+        if let override { return override }
+        return SidebarChatHistory.shared.state
+    }
+
+    /// Wires local Earlier fold / Show More handlers when `override` is active.
+    func bindOverride(_ state: SidebarChatHistoryState?, reload: @escaping @MainActor () -> Void) {
+        override = .some(state)
+        for host in all {
+            host.onToggleEarlier = { [weak self] in
+                if case .some(var current?) = self?.override {
+                    current.earlierFolded.toggle()
+                    self?.override = .some(current)
+                    reload()
+                }
+            }
+            host.onShowMore = { [weak self] in
+                if case .some(var current?) = self?.override {
+                    current.loading.toggle()
+                    self?.override = .some(current)
+                    reload()
+                }
+            }
+        }
+    }
 
     /// Shows `state` at `layout`'s places in `list`. When `animated`, returns each shown block with its frame for the
     /// caller to move on the rows' render-server spring in the rows' own transaction (`RowMotion.animate`), an
