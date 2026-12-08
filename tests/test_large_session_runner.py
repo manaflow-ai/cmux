@@ -169,6 +169,8 @@ start_bench() {
   echo start >> "$RUN/starts"
   # WRITES: a file somebody's builder writes a second into the first try (and never again).
   if [[ -n "${WRITES:-}" && "$(wc -l < "$RUN/starts" | tr -d ' ')" == 1 ]]; then ( sleep 1; echo more >> "$WRITES" ) & fi
+  # LOADS: a label launchd loads again a second into the first try (and keeps).
+  if [[ -n "${LOADS:-}" && "$(wc -l < "$RUN/starts" | tr -d ' ')" == 1 ]]; then ( sleep 1; echo "$LOADS" >> "$TMP/loaded" ) & fi
   ( sleep "$BENCH_SECONDS"; echo '{"verdict": "pass"}' > "$2/report.json" ) > "$2/bench.log" 2>&1 &
   bench_pid=$!
 }
@@ -184,11 +186,13 @@ look_for_load() {
   n=$(( $(cat "$RUN/looks" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$RUN/looks"
   cat "$TMP/look-$try-$n" 2>/dev/null || cat "$TMP/look-$try" 2>/dev/null || true
 }
-# What the watched accounts and trees used since the look before: the line `ACCOUNTS TREES` of $TMP/watched-<try>.
+# What the watched accounts and trees used since the look before: the line `ACCOUNTS TREES` of
+# $TMP/watched-<try>-<look> when that file is there, else of $TMP/watched-<try>.
 watched_step() {
-  local try
+  local try n
   try="$(wc -l < "$RUN/starts" 2>/dev/null | tr -d ' ')"
-  cat "$TMP/watched-${try:-0}" 2>/dev/null || echo "0 0"
+  n="$(cat "$RUN/looks" 2>/dev/null || echo 0)"
+  cat "$TMP/watched-${try:-0}-$n" 2>/dev/null || cat "$TMP/watched-${try:-0}" 2>/dev/null || echo "0 0"
 }
 # The simulators that are up: the lines of $TMP/sims-<try>-<look> when that file is there, else of $TMP/sims-base.
 sims_now() {
@@ -197,9 +201,12 @@ sims_now() {
   n="$(cat "$RUN/looks" 2>/dev/null || echo 0)"
   cat "$TMP/sims-${try:-0}-$n" 2>/dev/null || cat "$TMP/sims-base" 2>/dev/null || true
 }
-side_env=(${SIDE_ENV:-}) pair="${PAIR:-commits}"
+# The labels launchd holds: the lines of $TMP/loaded.
+label_loaded() { grep -qx -- "$1" "$TMP/loaded" 2>/dev/null; }
+side_env=(${SIDE_ENV:-}) pair="${PAIR:-commits}" not_run=""
 measure_side head 1 "$TMP/apps/cmux DEV t1.app" abc123abc123
 echo "code=$code"
+if [[ -n "$not_run" ]]; then echo "not_run=$not_run"; fi
 '''
 
 
@@ -210,7 +217,7 @@ class Side(unittest.TestCase):
         tmp = tempfile.mkdtemp(prefix="ls-runner-")
         self.addCleanup(lambda: subprocess.run(["rm", "-rf", tmp], check=False))
         for name, lines in looks.items():
-            with open(os.path.join(tmp, name if name.startswith(("watched-", "sims-")) else f"look-{name}"), "w") as handle:
+            with open(os.path.join(tmp, name if name.startswith(("watched-", "sims-", "loaded")) else f"look-{name}"), "w") as handle:
                 handle.write("\n".join(lines) + "\n")
         settings = {"TMP": tmp, "BENCH_SECONDS": seconds, "LARGE_SESSION_ROOT": os.path.join(tmp, "root"), "LARGE_SESSION_LOOK_SECONDS": 1,
                     "LARGE_SESSION_MEASURE_LOCK": os.path.join(tmp, "measure.lock"), "LARGE_SESSION_STOP_WAIT": 10}
@@ -301,19 +308,21 @@ class Side(unittest.TestCase):
 
     def test_watched_accounts_at_work_void_the_side_and_it_runs_again(self):
         # Try 1: 1.5 CPU-seconds in each look of a second, far over 5 a minute; try 2: at rest.
-        out, run, read = self.side({"watched-1": ["150 0"], "watched-2": ["2 0"]}, seconds=4, LARGE_SESSION_WATCH_UIDS="5101 5102",
-                                   LARGE_SESSION_WATCH_AFTER=1)
+        out, run, read = self.side({"watched-1": ["150 0"], "watched-2": ["2 0"]}, seconds=6, LARGE_SESSION_WATCH_UIDS="5101 5102",
+                                   LARGE_SESSION_WATCH_AFTER=1, LARGE_SESSION_WATCH_SPAN=1)
         self.assertIn("VOID: head run 1, try 1", out)
-        self.assertIn("CPU-seconds a minute by the watched accounts and trees (the limit is 5)", out)
+        self.assertIn("CPU-seconds a minute by the watched accounts and trees over", out)
+        self.assertIn("(the limit is 5)", out)
         record = read("head-1", "report.json")["run_here"]
         self.assertEqual((record["try"], record["contaminated"], record["watched"]["over"]), (2, False, False))
         self.assertEqual(record["watched"]["accounts"], ["5101", "5102"])
         self.assertTrue(record["voided_tries"][0]["watched"]["over"])
-        self.assertGreater(record["voided_tries"][0]["watched"]["account_cpu_s_per_min"], 5)
+        self.assertGreater(record["voided_tries"][0]["watched"]["judged"]["account_cpu_s_per_min"], 5)
+        self.assertGreaterEqual(record["voided_tries"][0]["watched"]["judged"]["seconds"], 1)
 
     def test_watched_trees_at_work_on_every_try_leave_the_side_marked(self):
-        out, run, read = self.side({"watched-1": ["0 90"], "watched-2": ["0 90"], "watched-3": ["0 90"]}, seconds=4, LARGE_SESSION_WATCH_TREES="Runner.Worker",
-                                   LARGE_SESSION_WATCH_AFTER=1)
+        out, run, read = self.side({"watched-1": ["0 90"], "watched-2": ["0 90"], "watched-3": ["0 90"]}, seconds=6, LARGE_SESSION_WATCH_TREES="Runner.Worker",
+                                   LARGE_SESSION_WATCH_AFTER=1, LARGE_SESSION_WATCH_SPAN=1)
         record = read("head-1", "report.json")["run_here"]
         self.assertEqual((record["try"], record["contaminated"], record["watched"]["over"]), (3, True, True))
         self.assertIn("the watched accounts and process trees were at work", record["contaminated_why"])
@@ -331,6 +340,19 @@ class Side(unittest.TestCase):
         record = read("head-1", "report.json")["run_here"]
         self.assertEqual((record["try"], record["watched"]["over"], record["contaminated"]), (1, False, False))
         self.assertGreater(record["watched"]["account_cpu_s"], 1)
+        self.assertEqual(record["watched"]["judged"]["seconds"], 0)
+
+    def test_what_they_use_while_the_app_launches_is_written_down_and_not_judged(self):
+        # 4 CPU-seconds in each of the first two looks (the other sessions answer the app's launch), then at rest:
+        # judged from 3 s in, over what came after.
+        looks = {"watched-1-1": ["400 0"], "watched-1-2": ["400 0"], "watched-1": ["2 0"]}
+        out, run, read = self.side(looks, seconds=8, LARGE_SESSION_WATCH_UIDS="5101", LARGE_SESSION_WATCH_AFTER=3, LARGE_SESSION_WATCH_SPAN=2)
+        record = read("head-1", "report.json")["run_here"]
+        self.assertNotIn("VOID", out)
+        self.assertEqual((record["try"], record["watched"]["over"], record["contaminated"]), (1, False, False))
+        self.assertGreater(record["watched"]["account_cpu_s"], 8)           # the whole side: written down
+        self.assertLess(record["watched"]["judged"]["account_cpu_s"], 0.5)  # the judged stretch: at rest
+        self.assertGreaterEqual(record["watched"]["judged"]["seconds"], 2)
 
     def test_a_simulator_that_boots_beside_a_side_voids_it_at_once(self):
         # One simulator is up from the start (it stays); in the second look of try 1 another one has booted.
@@ -369,16 +391,16 @@ class Side(unittest.TestCase):
         self.assertIsInstance(record["disk"]["free_gib_before"], int)
 
     def test_what_was_seen_is_named_with_its_seconds_and_cores(self):
-        both = ["build 500 80.0% xcodebuild [~/ios-live]", "build 501 99.0% swift-frontend [~/ios-live]", "build 502 150.0% swift-frontend [~/ios-live]",
+        both = ["build 500 80.0% xcodebuild [~/warm-builds]", "build 501 99.0% swift-frontend [~/warm-builds]", "build 502 150.0% swift-frontend [~/warm-builds]",
                 "load 700 53.0% top"]
         out, run, read = self.side({"1": both}, seconds=3, LARGE_SESSION_VOID="off")
         record = read("head-1", "report.json")["run_here"]
         looks = record["looks"]
-        self.assertEqual(record["build_during"]["swift-frontend [~/ios-live]"], {"looks": looks, "seconds": looks, "max_cpu_pct": 150.0, "max_cores": 2.49})
-        self.assertEqual(record["build_during"]["xcodebuild [~/ios-live]"]["max_cores"], 0.8)
+        self.assertEqual(record["build_during"]["swift-frontend [~/warm-builds]"], {"looks": looks, "seconds": looks, "max_cpu_pct": 150.0, "max_cores": 2.49})
+        self.assertEqual(record["build_during"]["xcodebuild [~/warm-builds]"]["max_cores"], 0.8)
         self.assertEqual(record["load_during"]["top"], {"looks": looks, "seconds": looks, "max_cpu_pct": 53.0, "max_cores": 0.53})
-        self.assertEqual(record["builds_during"], ["swift-frontend [~/ios-live]", "xcodebuild [~/ios-live]"])
-        self.assertIn("swift-frontend [~/ios-live]", record["contaminated_why"])
+        self.assertEqual(record["builds_during"], ["swift-frontend [~/warm-builds]", "xcodebuild [~/warm-builds]"])
+        self.assertIn("swift-frontend [~/warm-builds]", record["contaminated_why"])
 
     def test_a_sides_switches_and_its_app_are_in_its_record(self):
         out, run, read = self.side({}, SIDE_ENV="CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=1 CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN=0", PAIR="switch")
@@ -388,6 +410,32 @@ class Side(unittest.TestCase):
         self.assertTrue(record["app"].endswith("/apps/cmux DEV t1.app"))
         plain = self.side({})[2]("head-1", "side.json")
         self.assertEqual((plain["env"], plain["pair"]), ({}, "commits"))
+
+    def test_the_agents_a_mac_keeps_paused_are_in_the_record_of_a_side_that_ran(self):
+        out, run, read = self.side({}, LARGE_SESSION_PAUSED_LABELS="com.example.reclaim com.example.vitals")
+        record = read("head-1", "report.json")["run_here"]
+        self.assertEqual(record["paused"], {"labels": ["com.example.reclaim", "com.example.vitals"], "unloaded_at_start": True, "loaded_during": []})
+        self.assertNotIn("not_run=", out)
+        self.assertEqual(self.side({})[2]("head-1", "side.json")["paused"]["labels"], [])  # a Mac that pauses nothing
+
+    def test_a_paused_agent_that_is_loaded_again_ends_the_run_before_the_side_starts(self):
+        out, run, read = self.side({"loaded": ["com.example.vitals"]}, LARGE_SESSION_PAUSED_LABELS="com.example.reclaim com.example.vitals")
+        self.assertIn("NOT RUN: head run 1 (try 1)", out)
+        self.assertIn("launchd has them loaded again: com.example.vitals.", out)
+        self.assertIn("not_run=head run 1 (try 1)", out)
+        self.assertFalse(os.path.exists(os.path.join(run, "starts")))    # the suite was never started
+        self.assertFalse(os.path.exists(os.path.join(run, "head-1")))
+        self.assertIn("com.example.vitals", text_of(run, "not-run.txt"))
+
+    def test_one_that_is_loaded_while_a_side_is_timed_stops_it_and_the_next_try_is_not_run(self):
+        out, run, read = self.side({}, seconds=6, LARGE_SESSION_PAUSED_LABELS="com.example.reclaim", LOADS="com.example.reclaim")
+        self.assertIn("VOID: head run 1, try 1", out)
+        self.assertIn("an agent this Mac keeps paused while it measures was loaded again (com.example.reclaim)", out)
+        self.assertIn("NOT RUN: head run 1 (try 2)", out)
+        stopped = read("void", "head-1.try1", "side.json")
+        self.assertEqual([r["label"] for r in stopped["paused"]["loaded_during"]], ["com.example.reclaim"])
+        self.assertIn("was loaded again while it was timed: com.example.reclaim", stopped["contaminated_why"])
+        self.assertFalse(os.path.exists(os.path.join(run, "head-1", "report.json")))
 
     def test_a_stopped_suites_leftover_is_ended_by_its_pid(self):
         out, run, read = self.side({"1": ["build 500 80.0% xcodebuild"]}, seconds=30)
@@ -466,6 +514,103 @@ class Watched(unittest.TestCase):
         self.assertTrue(busy.startswith("busy: watched - "), busy)  # 0.4 CPU-seconds in about a second: far over 5 a minute
         self.assertIn("the limit is 5", busy)
         self.assertEqual(calm, "quiet")
+
+
+class Census(unittest.TestCase):
+    """What every launchd job of the Mac used beside a side: a `ps` and a `launchctl` of our own first on PATH."""
+
+    def census(self, tables, words, session, system, busy):
+        me = os.getuid()
+        with tempfile.TemporaryDirectory() as tmp:
+            fake, out = os.path.join(tmp, "bin"), os.path.join(tmp, "out")
+            os.makedirs(fake)
+            os.makedirs(out)
+            for n, table in enumerate(tables, 1):
+                with open(os.path.join(tmp, f"table-{n}"), "w") as handle:
+                    handle.write("".join(f"{pid:>5} {parent:>5} {me if uid is None else uid:>5} {used:>12} {exe}\n" for pid, parent, uid, used, exe in table))
+            with open(os.path.join(tmp, "words"), "w") as handle:
+                handle.write("".join(f"{pid:>5} {line}\n" for pid, line in words))
+            with open(os.path.join(tmp, "session"), "w") as handle:
+                handle.write("PID\tStatus\tLabel\n" + "".join(f"{pid}\t0\t{label}\n" for pid, label in session) + "-\t0\tcom.example.asleep\n")
+            with open(os.path.join(tmp, "system"), "w") as handle:
+                handle.write("system = {\n\tservices = {\n" + "".join(f"\t\t{pid:>8}      - \t{label}\n" for pid, label in system) + "\t}\n}\n")
+            with open(os.path.join(out, "load-during.txt"), "w") as handle:
+                handle.write("".join(f"{look} {pid} 55.0% name\n" for look, pid in busy))
+            # ps: the table of the sample (the last one stays), or every process's words; launchctl: the two lists.
+            with open(os.path.join(fake, "ps"), "w") as handle:
+                handle.write(f'#!/bin/bash\ncase "$*" in *command=*) cat "{tmp}/words"; exit 0 ;; esac\n'
+                             f'n=$(( $(cat "{tmp}/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "{tmp}/n"\n'
+                             f'[[ -f "{tmp}/table-$n" ]] || n={len(tables)}\ncat "{tmp}/table-$n"\n')
+            with open(os.path.join(fake, "launchctl"), "w") as handle:
+                handle.write(f'#!/bin/bash\nif [[ "$1" == list ]]; then cat "{tmp}/session"; else cat "{tmp}/system"; fi\n')
+            for name in ("ps", "launchctl"):
+                os.chmod(os.path.join(fake, name), 0o755)
+            body = ('census_start "$OUT" 0 "/Apps/cmux DEV t1.app" t1\n' 'until [[ "$(cat "$T/n" 2>/dev/null || echo 0)" -ge 3 ]]; do sleep 0.2; done\n'
+                    'census_stop "$OUT"\ncat "$OUT/census.json"\n')
+            done = shell(body, {"T": tmp, "OUT": out, "PATH": fake + os.pathsep + os.environ["PATH"], "LARGE_SESSION_CENSUS_SECONDS": 1})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    #        pid, parent, uid (None: this account), time, executable
+    FIRST = [(100, 1, None, "0:05.00", "/usr/bin/python3"), (101, 100, None, "0:01.00", "/usr/bin/du"), (200, 1, 0, "1:00.00", "/usr/libexec/airportd"),
+             (300, 1, None, "0:00.50", "/Apps/cmux DEV t1.app/Contents/MacOS/cmux"), (400, 1, None, "0:02.00", "/opt/bin/cmux-holder"),
+             (401, 400, 0, "0:03.00", "/usr/bin/top"), (500, 1, 5101, "0:10.00", "/usr/libexec/agent")]
+    SECOND = [(100, 1, None, "0:06.00", "/usr/bin/python3"), (101, 100, None, "0:01.50", "/usr/bin/du"),   # +1.0 and +0.5: one run of the timer
+              (110, 1, None, "0:00.80", "/usr/bin/python3"),                                               # its next run, new: all of it
+              (200, 1, 0, "1:02.00", "/usr/libexec/airportd"),                                             # +2.0, a job of the system
+              (300, 1, None, "0:01.50", "/Apps/cmux DEV t1.app/Contents/MacOS/cmux"), (400, 1, None, "0:02.00", "/opt/bin/cmux-holder"),
+              (401, 400, 0, "0:04.00", "/usr/bin/top"),                                                    # the app +1.0, its terminal +1.0
+              (500, 1, 5101, "0:10.10", "/usr/libexec/agent")]                                             # +0.1: under the floor
+
+    def test_cpu_time_is_summed_per_job_and_per_run_and_the_benchmarks_own_is_set_apart(self):
+        got = self.census([self.FIRST, self.SECOND], words=[(300, "/Apps/cmux DEV t1.app/Contents/MacOS/cmux"), (400, "/opt/bin/cmux-holder --owner abc:t1@def")],
+                          session=[(100, "com.example.timer"), (110, "com.example.timer")], system=[(200, "com.apple.airportd")], busy=[(2, 101), (3, 101), (3, 200)])
+        self.assertEqual(got["jobs"]["com.example.timer"], {"account": str(os.getuid()), "runs": 2, "cpu_s": 2.3, "cpu_s_per_run": 1.15,
+                                                            "most_cpu_s_in_a_run": 1.5, "busy_looks": 2})
+        self.assertEqual(got["jobs"]["system/com.apple.airportd"], {"account": "0", "runs": 1, "cpu_s": 2.0, "cpu_s_per_run": 2.0,
+                                                                    "most_cpu_s_in_a_run": 2.0, "busy_looks": 1})
+        self.assertEqual(list(got["jobs"]), ["com.example.timer", "system/com.apple.airportd"])  # the costliest first; the benchmark's own is no job
+        self.assertEqual((got["benchmark_cpu_s"], got["small_ones_cpu_s"], got["others_cpu_s"]), (2.0, 0.1, 4.4))
+        self.assertGreaterEqual(got["samples"], 3)
+        self.assertEqual(got["every_s"], 1.0)
+
+    def test_a_process_no_job_owns_is_named_by_what_it_is_and_whose(self):
+        tables = [[(500, 1, 5101, "0:10.00", "/usr/libexec/agent")], [(500, 1, 5101, "0:11.00", "/usr/libexec/agent")]]
+        got = self.census(tables, words=[], session=[], system=[], busy=[])
+        self.assertEqual(got["jobs"], {"(agent) of account 5101": {"account": "5101", "runs": 1, "cpu_s": 1.0, "cpu_s_per_run": 1.0,
+                                                                  "most_cpu_s_in_a_run": 1.0, "busy_looks": 0}})
+
+    def test_no_census_unless_the_mac_asks_for_one(self):
+        done = shell('census_start /nonexistent 0 "" ""; echo "pid=[$census_pid]"; census_stop /nonexistent; echo end', {})
+        self.assertEqual(done.stdout.split(), ["pid=[]", "end"])
+
+
+class Bundles(unittest.TestCase):
+    """A commit that is on no branch of the repository comes as a git bundle and is named by its full id."""
+
+    def test_a_bundled_commit_resolves_and_one_nobody_brought_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work, origin, root = os.path.join(tmp, "work"), os.path.join(tmp, "origin.git"), os.path.join(tmp, "root")
+            git = lambda where, *args: subprocess.run(["git", "-C", where, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],  # noqa: E731
+                                                      check=True, capture_output=True, text=True).stdout.strip()
+            os.makedirs(work)
+            git(work, "init", "-q", "-b", "main")
+            git(work, "commit", "-q", "--allow-empty", "--no-verify", "-m", "one")
+            one = git(work, "rev-parse", "HEAD")
+            subprocess.run(["git", "clone", "-q", "--bare", work, origin], check=True, capture_output=True)
+            os.makedirs(os.path.join(root, "bundles"))
+            subprocess.run(["git", "clone", "-q", origin, os.path.join(root, "src")], check=True, capture_output=True)
+            git(work, "checkout", "-q", "-b", "lane")
+            git(work, "commit", "-q", "--allow-empty", "--no-verify", "-m", "two")
+            two = git(work, "rev-parse", "HEAD")
+            git(work, "bundle", "create", "-q", os.path.join(root, "bundles", "lane.bundle"), "main..lane")
+            with open(os.path.join(root, "bundles", "broken.bundle"), "w") as handle:
+                handle.write("no bundle\n")
+            body = (f'resolve {two} || echo "rc=$?"\nresolve main || echo "rc=$?"\nresolve {"0" * 39}1 || echo "missing=$?"\n'
+                    'git -C "$LARGE_SESSION_ROOT/src" rev-parse refs/bundles/lane/heads/lane\nls -a "$LARGE_SESSION_ROOT/bundles" | grep read\n')
+            done = shell(body, {"LARGE_SESSION_ROOT": root})
+            self.assertEqual(done.stdout.split("\n")[:-1], [two, one, "missing=1", two, ".read-lane"], done.stderr)
+            self.assertIn("broken.bundle could not be read", done.stderr)
 
 
 class Pair(unittest.TestCase):
