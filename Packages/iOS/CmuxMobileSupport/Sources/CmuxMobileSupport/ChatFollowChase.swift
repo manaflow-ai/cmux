@@ -166,7 +166,7 @@ public enum ChatFollowMotion: String, Sendable {
 /// Measures the transcript's own motion (`ChatFollowMotion`) frame by frame (DEBUG trace, UI tests).
 ///
 /// The rows' position is read where the reader sees them move: the content's y at the composer's top
-/// edge (`ChatBottomPin.contentY`) when a composer shows, so the keyboard carrying the content with
+/// edge (`CGFloat.chatBottomPinContentY`) when a composer shows, so the keyboard carrying the content with
 /// the composer is not counted as the follow's own motion.
 ///
 /// - A jump snapped when one frame moved it more than `jumpSnap` and more than `jumpShare` of the

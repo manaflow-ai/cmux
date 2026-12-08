@@ -92,7 +92,7 @@ struct PaneSendTargets {
         switch target.kind {
         case .terminal:
             guard let surface = target.surface, let daemon = target.daemon else { return false }
-            let line = PaneSendText.terminalLine(text)
+            let line = text.paneSendTerminalLine
             return await daemon.failure("send") { try await $0.send(surface, text: line, paste: true) } == nil
         case .chief:
             guard let chief = services.home.defaultChiefConversation, !chief.isEmpty else { return false }
