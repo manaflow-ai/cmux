@@ -198,11 +198,11 @@ final class PaneOverlayView: NSView {
 
     /// The rect the focus ring and glow trace, in this view's coordinates
     /// (for tests and `debug.layers`).
-    var ringFrame: CGRect { ring.frame }
+    var ringFrame: CGRect { border.frame }
     /// The focus ring's corner radius (for tests).
-    var ringCornerRadius: CGFloat { ring.cornerRadius }
+    var ringCornerRadius: CGFloat { border.cornerRadius }
     /// The focus ring's rounded corners (for tests).
-    var ringCorners: CACornerMask { ring.maskedCorners }
+    var ringCorners: CACornerMask { border.maskedCorners }
     /// The unread ring's rect and corner radius (for tests).
     var attentionFrame: CGRect { attention.frame }
     var attentionCornerRadius: CGFloat { attention.cornerRadius }
