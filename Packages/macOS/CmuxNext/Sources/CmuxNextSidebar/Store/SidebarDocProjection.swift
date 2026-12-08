@@ -236,6 +236,47 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     public func docSection(machine session: String?) -> String? {
         session.flatMap { machineSections[$0] }
     }
+
+    /// Patches existing groups' `name`, `color`, and `icon` in place so a rename, recolor, or icon edit shows on the
+    /// input's turn and holds across intervening passes before the off-main reprojection lands.
+    mutating func applyGroupUpdates(_ updates: [String: (name: String, color: String?, icon: String?)]) -> Bool {
+        guard !updates.isEmpty else { return false }
+        var changed = false
+        func patch(_ group: inout Group) {
+            guard let update = updates[group.id] else { return }
+            if group.name != update.name { group.name = update.name; changed = true }
+            if group.color != update.color { group.color = update.color; changed = true }
+            if group.icon != update.icon { group.icon = update.icon; changed = true }
+        }
+        for (session, var nodes) in machines {
+            var sessionChanged = false
+            for i in nodes.indices {
+                if case .group(var group) = nodes[i] {
+                    let before = group
+                    patch(&group)
+                    if group != before {
+                        nodes[i] = .group(group)
+                        sessionChanged = true
+                    }
+                }
+            }
+            if sessionChanged { machines[session] = nodes }
+        }
+        for i in bandGroups.indices {
+            patch(&bandGroups[i])
+        }
+        for s in layout.sections.indices {
+            for i in layout.sections[s].items.indices {
+                let id = layout.sections[s].items[i].id.rawValue
+                if layout.sections[s].items[i].ref.kind == Self.groupKind,
+                   let update = updates[id], layout.sections[s].items[i].label != update.name {
+                    layout.sections[s].items[i].label = update.name
+                    changed = true
+                }
+            }
+        }
+        return changed
+    }
 }
 
 extension SidebarDocStore {

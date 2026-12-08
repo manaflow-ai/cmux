@@ -80,7 +80,8 @@ jobs:
       - name: Validate no build fetches a Zig package from a third-party host
         run: |
           set -euo pipefail
-          git submodule update --init --depth 1 ghostty ghostty-next
+          bash scripts/ci/init-submodule.sh ghostty
+          bash scripts/ci/init-submodule.sh ghostty-next
           args=()
           if git diff --name-only HEAD^1 HEAD -- scripts/ci/zig-packages.lock scripts/ci/zig_package_mirror.py ghostty ghostty-next | grep -q .; then
             args+=(--online)
@@ -126,7 +127,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
           if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null; then
-            git submodule update --init --depth 1 ghostty-next
+            bash scripts/ci/init-submodule.sh ghostty-next
           fi
 
       - name: Validate macOS runner guards
@@ -159,6 +160,25 @@ jobs:
       - name: No new hard-coded team host in cmux-tui or OptChat product code
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_check_team_hosts.py
+
+      # Post-quantum migration: a new classical-only signature or key exchange (Ed25519, P-256, X25519, ES256/EdDSA
+      # JWTs, Noise/HPKE over X25519) needs the hybrid ML-DSA-87 / ML-KEM-1024 form or an allowlist entry with a
+      # reason and a deadline (scripts/ci/classical-crypto-allowlist.json; pq-crypto-watch.yml fails past a deadline).
+      - name: No new classical-only signature or key exchange
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_classical_crypto.py
+
+      - name: Post-quantum library floors and guard tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_check_pq_libraries.py
+
+      - name: Hybrid Ed25519 + ML-DSA-87 web-ota-pointer tests
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_web_ota_pointer_hybrid.py
+
+      - name: Every envelope job gets OpenSSL with ML-DSA-87 first
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ensure_openssl_pq.py
 
       # No LLM is called in CI/CD (Lawrence, 2026-12-03): no claude -p, codex exec, LLM action, model key or model
       # host in a workflow, composite action or CI script. A test that needs an agent talks to the model stub.
@@ -607,6 +627,10 @@ jobs:
       - name: Validate commands on owned Mac runners
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_mac_jobs_no_sudo.py
+
+      - name: Validate commands on owned Linux secret runners
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_linux_secret_jobs_no_sudo.py
 
       - name: Validate the Linux batch workflow
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1886,6 +1910,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_tree_checkout_retry.py
 
+      - name: Validate registered ci build result reuse
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_build_result.py
+
       - name: Validate registered cmux next media defer keeps clips
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_next_media_defer_keeps_clips.py
@@ -2105,6 +2133,10 @@ jobs:
       - name: Validate registered migrate journey verdict
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_migrate_journey_verdict.py
+
+      - name: Validate nightly prebuild handoff
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_prebuild.py
 
       - name: Validate registered nightly release product key
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2449,6 +2481,7 @@ jobs:
           python3 tests/test_ci_tui_routes_avoid_nightly_label.py
           python3 tests/test_ci_tui_rerun_leg_rereads_pool.py
           python3 tests/test_cmux_tui_fallback_lost_leg.py
+          python3 tests/test_cmux_tui_linux_cross_clears.py
 
       - name: Validate the cmux_next_ daemon-tests gate and its marker
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3222,6 +3255,7 @@ jobs:
         run: |
           bash ./tests/test_nightly_universal_build.sh
           python3 tests/test_nightly_trusted_routing.py
+          python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
           python3 tests/test_ensure_setup_node.py
 
@@ -3274,6 +3308,10 @@ jobs:
       - name: Validate the nightly-next feed rollback
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_feed_rollback.py
+
+      - name: Validate nightly-next language pack publication
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_publish_language_packs.py
 
       - name: Validate the nightly-next fresh-home launch smoke harness
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}

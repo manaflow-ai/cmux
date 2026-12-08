@@ -19509,6 +19509,7 @@ type MoveTabToSplitRequest struct {
 	Edge      string                 `json:"edge"`
 	KeepFocus *bool                  `json:"keep_focus,omitempty"`
 	Pane      ID                     `json:"pane"`
+	PaneID    Presence[string]       `json:"-"`
 	Ratio     Presence[float32]      `json:"-"`
 	Respawn   Presence[SplitRespawn] `json:"-"`
 	// Atomic split sizing policy applied in the same layout commit (even or halve).
@@ -19526,6 +19527,18 @@ func (value MoveTabToSplitRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.PaneID.IsAbsent() {
+		delete(object, "pane_id")
+	} else if value.PaneID.IsNull() {
+		object["pane_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PaneID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitRequest.PaneID: %w", err)
+		}
+		object["pane_id"] = encodedField
 	}
 	if value.Ratio.IsAbsent() {
 		delete(object, "ratio")
@@ -19586,6 +19599,7 @@ func (value *MoveTabToSplitRequest) UnmarshalJSON(data []byte) error {
 		Edge        *string                     `json:"edge"`
 		KeepFocus   optionalNonNullJSON[bool]   `json:"keep_focus"`
 		Pane        *ID                         `json:"pane"`
+		PaneID      Presence[string]            `json:"pane_id"`
 		Ratio       Presence[float32]           `json:"ratio"`
 		Respawn     Presence[SplitRespawn]      `json:"respawn"`
 		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
@@ -19611,6 +19625,7 @@ func (value *MoveTabToSplitRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode MoveTabToSplitRequest: required field pane is missing or null")
 	}
 	decoded.Pane = *fields.Pane
+	decoded.PaneID = fields.PaneID
 	decoded.Ratio = fields.Ratio
 	decoded.Respawn = fields.Respawn
 	decoded.Sizing = fields.Sizing
@@ -19627,6 +19642,7 @@ type MoveTabToSplitResult = JSONValue
 
 type MoveTabToSplitOptions struct {
 	KeepFocus *bool                  `json:"keep_focus,omitempty"`
+	PaneID    Presence[string]       `json:"-"`
 	Ratio     Presence[float32]      `json:"-"`
 	Respawn   Presence[SplitRespawn] `json:"-"`
 	// Atomic split sizing policy applied in the same layout commit (even or halve).
@@ -19643,6 +19659,18 @@ func (value MoveTabToSplitOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.PaneID.IsAbsent() {
+		delete(object, "pane_id")
+	} else if value.PaneID.IsNull() {
+		object["pane_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PaneID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitOptions.PaneID: %w", err)
+		}
+		object["pane_id"] = encodedField
 	}
 	if value.Ratio.IsAbsent() {
 		delete(object, "ratio")
@@ -19701,6 +19729,7 @@ func (value *MoveTabToSplitOptions) UnmarshalJSON(data []byte) error {
 	}
 	var fields struct {
 		KeepFocus   optionalNonNullJSON[bool]   `json:"keep_focus"`
+		PaneID      Presence[string]            `json:"pane_id"`
 		Ratio       Presence[float32]           `json:"ratio"`
 		Respawn     Presence[SplitRespawn]      `json:"respawn"`
 		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
@@ -19717,6 +19746,7 @@ func (value *MoveTabToSplitOptions) UnmarshalJSON(data []byte) error {
 	if fields.KeepFocus.set {
 		decoded.KeepFocus = &fields.KeepFocus.value
 	}
+	decoded.PaneID = fields.PaneID
 	decoded.Ratio = fields.Ratio
 	decoded.Respawn = fields.Respawn
 	decoded.Sizing = fields.Sizing

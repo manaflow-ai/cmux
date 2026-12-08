@@ -184,6 +184,7 @@
     "tab-park-v1",
     "tab-restart-kept-layout-v1",
     "tab-restart-v1",
+    "tab-split-client-pane-v1",
     "tab-split-keep-focus-v1",
     "tab-split-respawn-v1",
     "tab-workspace-name-v1",

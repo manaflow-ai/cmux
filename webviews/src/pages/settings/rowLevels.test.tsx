@@ -123,7 +123,7 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(page.container.querySelector("[data-accent-swatches]")).not.toBeNull();
   expect(page.container.querySelector('[data-accent-option="art"]')).toBeNull();
   expect(page.container.querySelector("[data-transparency-picker]")).not.toBeNull();
-  expect(page.container.querySelector("[data-theme-file-open]")?.textContent).toBe("Open theme file");
+  expect(page.container.querySelector("[data-theme-file-open]")?.textContent).toBe("Open Ghostty config");
   const bgGroup = page.container.querySelector('[data-group="appearance.wallpaper"]')!;
   expect(bgGroup.querySelector('[data-card="backgroundShelf"]')).not.toBeNull();
   expect(bgGroup.querySelectorAll(".bg-shelf-grid .bg-shelf-tile").length).toBeGreaterThanOrEqual(4);
