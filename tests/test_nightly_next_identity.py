@@ -293,7 +293,7 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
         "verify-final-dmg-nightly",
     ):
         block = job_block(job_name)
-        assert "needs.decide.outputs.track == 'rc' && (vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro')" in block, (
+        assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
             f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
         )
     # verify-signed-ssh-daemon-contract skips classic --verify-cli when bundling the Rust CLI (including on RC).
