@@ -2568,15 +2568,12 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertIn(pmb.DEFER_STEP, names)
         step = steps[names.index(pmb.DEFER_STEP)]
         self.assertIn(pmb.DEFER_MARK, step["run"])
-        self.assertTrue(step["continue-on-error"])
-        self.assertIn("always()", step["if"])
         judge = next(st for st in steps if st.get("id") == "judge")
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
-        self.assertIn('status" -eq 75', judge["run"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:
         posts = []
-        deferred = {"id": 77, "name": "judge", "conclusion": "success",
+        deferred = {"id": 77, "name": "judge", "conclusion": "failure",
                     "steps": [{"name": "Judge the run", "conclusion": "failure"},
                               {"name": pmb.DEFER_STEP, "conclusion": "failure"}]}
         jobs = {9: [deferred]}
@@ -2591,25 +2588,13 @@ class JudgeDeferTest(unittest.TestCase):
                 return {"jobs": jobs.get(int(path.split("/runs/")[1].split("/")[0]), [])}
             return None
 
-        batch = {**run(9, "b" * 40, ago(40)), "conclusion": "success", "run_attempt": 1}
+        batch = {**run(9, "b" * 40, ago(40)), "conclusion": "failure", "run_attempt": 1}
         args = Namespace(repo="o/r", branch="feat-cmux-next", window_minutes="120", dry_run=False)
         with mock.patch.object(pmb, "gh_api", api), mock.patch.object(pmb, "list_runs", lambda repo, branch: [batch]), \
                 mock.patch("sys.stdout"):
             self.assertEqual(pmb.cmd_tick(args), 0)
         self.assertIn("repos/o/r/actions/jobs/77/rerun", posts)
         self.assertFalse([p for p in posts if pmb.WORKFLOW in p])
-
-    def test_a_green_deferred_judge_is_not_counted_as_judged(self) -> None:
-        deferred = {"name": "judge", "conclusion": "success",
-                    "steps": [{"name": pmb.DEFER_STEP, "conclusion": "failure"}]}
-        self.assertIsNotNone(pmb.deferred_judge([deferred]))
-
-    def test_the_tick_does_not_read_probe_jobs_for_deferred_judges(self) -> None:
-        probe = {**run(9, "b" * 40, ago(40), title=f"probe web web-tests at {'b' * 40}"), "conclusion": "success"}
-        args = Namespace(repo="o/r", dry_run=True)
-        got = pmb.rerun_deferred_judges(args, [probe], datetime.now(timezone.utc),
-                                        lambda rid: self.fail("probe jobs must not be read"))
-        self.assertEqual(got, [probe])
 
     def test_a_judge_that_failed_for_another_reason_is_not_rerun(self) -> None:
         jobs = [{"id": 5, "name": "judge", "conclusion": "failure",

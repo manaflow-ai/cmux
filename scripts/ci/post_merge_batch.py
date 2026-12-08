@@ -944,13 +944,9 @@ def hourly_kick(args: argparse.Namespace, tip: str, now: datetime, api=None) -> 
 
 
 def deferred_judge(jobs: list[dict]) -> dict | None:
-    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None.
-
-    The workflow keeps a deferred job green so the batch is not recorded as a flaky red. The failed
-    deferral step is the durable signal the next tick uses to rerun the judge.
-    """
+    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None."""
     for j in jobs:
-        if j.get("name") == "judge" and any(
+        if j.get("name") == "judge" and j.get("conclusion") == "failure" and any(
                 st.get("name") == DEFER_STEP and st.get("conclusion") == "failure" for st in j.get("steps") or []):
             return j
     return None
@@ -963,7 +959,7 @@ def rerun_deferred_judges(args: argparse.Namespace, runs: list[dict], now: datet
     out = []
     for r in runs:
         age_h = (now - parse_time(r.get("created_at") or "")).total_seconds() / 3600 if r.get("created_at") else 99
-        if (not is_batch(r) or r.get("status") != "completed" or r.get("id") == self_run_id
+        if (r.get("status") != "completed" or r.get("conclusion") != "failure" or r.get("id") == self_run_id
                 or age_h > DEFER_LOOKBACK_HOURS or int(r.get("run_attempt") or 1) >= DEFER_MAX_ATTEMPTS):
             out.append(r)
             continue
@@ -1005,8 +1001,7 @@ def tick(args: argparse.Namespace) -> int:
     hourly_kick(args, tip, datetime.now(timezone.utc))
     runs = list_runs(args.repo, args.branch)
     def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success"
-                   and deferred_judge([j]) is None for j in run_jobs(args.repo, run_id))
+        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in run_jobs(args.repo, run_id))
 
     self_run_id = int(getattr(args, "self_run_id", 0) or 0)
 
@@ -1229,8 +1224,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         return run_jobs(args.repo, run_id)
 
     def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success"
-                   and deferred_judge([j]) is None for j in jobs_for(run_id))
+        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs_for(run_id))
 
     runs: list[dict] = []
     try:
