@@ -58,7 +58,8 @@ struct ChiefTrailTests {
             #expect(services.registry.perform("home.show", invocation: ActionInvocation(origin: .user)))
             try await Task.sleep(for: .milliseconds(500))
             #expect(trail.trail.entries.count == count, "a repeated Chief click added a step: \(Self.steps(services))")
-            #expect(trail.trail.entries.filter { $0.location.workspace == home.id }.count == 1, "\(Self.steps(services))")
+            // The Chief is the step right after A. Home shown before A is an earlier visit of its own and stays in the trail.
+            #expect(trail.trail.entries.suffix(2).map(\.location.workspace) == [a.id, home.id], "\(Self.steps(services))")
 
             // Back: A. Forward: the Chief.
             #expect(trail.canNavigate(.back, in: window))
