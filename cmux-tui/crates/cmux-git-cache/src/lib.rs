@@ -53,6 +53,7 @@ pub mod pkt;
 pub mod room;
 pub mod route;
 pub mod server;
+pub mod share;
 pub mod switch;
 
 pub use server::{Config, State, app, router};

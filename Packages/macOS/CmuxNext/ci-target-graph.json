@@ -355,8 +355,6 @@
         "CmuxNextChromiumWarmup",
         "CmuxNextCloud",
         "CmuxNextCloudCredentials",
-        "CmuxNextCloudPlace",
-        "CmuxNextCloudStart",
         "CmuxNextCloudUI",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -529,7 +527,6 @@
         "CmuxNextChiefPetWiring",
         "CmuxNextChromiumRuntime",
         "CmuxNextCloudCredentials",
-        "CmuxNextCloudPlace",
         "CmuxNextCloudUI",
         "CmuxNextCompat",
         "CmuxNextComputerUse",
@@ -1014,36 +1011,12 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials",
       "targets": [
-        "CCmuxAppFFI",
         "CmuxNextCloud",
-        "CmuxNextCompat",
-        "CmuxNextDaemon",
-        "CmuxNextWakeups"
+        "CmuxNextDaemon"
       ],
       "packages": [
         "CMUXAuthCore"
       ]
-    },
-    "CmuxNextCloudPlace": {
-      "kind": "regular",
-      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace",
-      "targets": [
-        "CmuxNextActions",
-        "CmuxNextCloud",
-        "CmuxNextCompat",
-        "CmuxNextDaemon",
-        "CmuxNextWakeups"
-      ],
-      "packages": []
-    },
-    "CmuxNextCloudStart": {
-      "kind": "regular",
-      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCloudStart",
-      "targets": [
-        "CmuxNextCloud",
-        "CmuxNextDaemon"
-      ],
-      "packages": []
     },
     "CmuxNextCloudTests": {
       "kind": "test",
@@ -1070,7 +1043,6 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextCloud",
-        "CmuxNextCloudStart",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextDesign",

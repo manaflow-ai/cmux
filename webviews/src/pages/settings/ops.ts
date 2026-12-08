@@ -3236,6 +3236,7 @@ export function errorCode(error: WireError): ErrorCode {
 /** Only catalog actions Settings may run via `cmux.app.action.run`; the page bridge and mock refuse all others. */
 export const settingsPageActions = [
   "palette.openCmuxSettingsFile",
+  "palette.openGhosttySettings",
   "openSettings",
   "browserProfile.new",
   "server.addServer",
