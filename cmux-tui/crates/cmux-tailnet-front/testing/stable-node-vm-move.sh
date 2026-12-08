@@ -425,9 +425,20 @@ hs_identity() {
   hs nodes list -o json 2>/dev/null | jq -c '[.[]? | select(.given_name == "cmux" and (.online // false))][0]
     | select(. != null) | {hostname: .given_name, dns_name: (.given_name + ".test.cmux."), ips: .ip_addresses}'
 }
+# The embedded node names itself after the host (gethostname, no override); in a container that was
+# `cmux`, as a process it is this runner's name (run 48037557020: given_name cherry-...). Give it the
+# stable name in headscale once it registers; a rename keeps the node, so the restart check still holds.
+name_front() {
+  local id
+  id=$(hs nodes list -o json 2>/dev/null | jq -r --arg h "$(hostname)" \
+    '[.[]? | select(.name == $h and .given_name != "cmux")][0].id // empty' || true)
+  [[ -n $id ]] && hs nodes rename -i "$id" cmux >/dev/null 2>&1 && log "front node $id renamed to cmux"
+  return 0
+}
 identity() {
   for _ in $(seq 1 480); do
     local line
+    name_front
     line=$(hs_identity || true)
     [[ -n $line ]] && { echo "$line"; return 0; }
     sleep 0.25
