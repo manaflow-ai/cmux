@@ -35,7 +35,7 @@ pub(crate) fn session_relay(
     session_id: &str,
     cwd: &Path,
 ) -> Option<String> {
-    if !remote_origin || !vm_boundary || !broker_cache_enabled() {
+    if !remote_origin || !vm_boundary || !cfg!(target_os = "macos") {
         return None;
     }
     let home = dirs::home_dir()?.canonicalize().ok()?;
@@ -76,6 +76,10 @@ fn session_relay_root(home: &Path, session_id: &str) -> Option<String> {
         if !metadata.is_dir() || metadata.uid() != owner || metadata.mode() & 0o022 != 0 {
             return None;
         }
+    }
+    let grant = session.join("gh-broker-relay.json").symlink_metadata().ok()?;
+    if !grant.is_file() || grant.uid() != owner || grant.mode() & 0o022 != 0 || grant.nlink() != 1 {
+        return None;
     }
     if cache.canonicalize().ok()? != cache {
         return None;
@@ -251,12 +255,20 @@ mod tests {
         let cache = home.path().join(".acpmux/sessions").join(id).join("gh-broker-cache");
         assert_eq!(session_relay_root(home.path(), id), None);
         std::fs::create_dir_all(&cache).unwrap();
+        assert_eq!(session_relay_root(home.path(), id), None);
+        let grant = cache.with_file_name("gh-broker-relay.json");
+        std::fs::write(&grant, r#"{"repos":["owner/repo"]}"#).unwrap();
         assert_eq!(
             session_relay_root(home.path(), id).as_deref(),
             cache.canonicalize().unwrap().to_str()
         );
         assert_eq!(session_relay_root(home.path(), sibling), None);
         assert_eq!(session_relay_root(home.path(), "../other"), None);
+        std::fs::remove_file(&grant).unwrap();
+        std::os::unix::fs::symlink(cache.join("untrusted-grant"), &grant).unwrap();
+        assert_eq!(session_relay_root(home.path(), id), None);
+        std::fs::remove_file(&grant).unwrap();
+        std::fs::write(&grant, r#"{"repos":["owner/repo"]}"#).unwrap();
         std::fs::remove_dir(&cache).unwrap();
         std::os::unix::fs::symlink(home.path(), &cache).unwrap();
         assert_eq!(session_relay_root(home.path(), id), None);
