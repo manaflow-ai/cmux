@@ -116,8 +116,11 @@ jobs:
           custom-pr-sign-comment: 'I have read the CLA Document v2.2 and I hereby sign the CLA'
           lock-pullrequest-aftermerge: 'false'
           # Numeric GitHub IDs of maintainers who never sign, as opener or as
-          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit.
-          allowlist-ids: '54008264,38676809,67667005'
+          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit, and
+          # 358218193, cmux-agents-lander[bot], whose merge-main-into-head
+          # commits the land queue makes before it lands a PR (cmux#77193 on
+          # 2026-12-08 went red on CLA for that commit alone).
+          allowlist-ids: '54008264,38676809,67667005,358218193'
           # pr-catch-up.yml's merge commits, vouched for by a status that
           # only a token with statuses write in this repository can post.
           # 41898282 is github-actions[bot], the Actions token that posts it.
