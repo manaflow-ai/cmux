@@ -174,7 +174,7 @@ jobs:
           # the resolver ranks unpaused, then least-loaded (load1 per core) workers first: the default pin,
           # a fleet host, sat paused on its own steps at load 26 on 10 cores (2026-12-01), so iphone-sim
           # run 46402737591 waited out QUEUE_TIMEOUT, and the runs it did measure read encode p50 8.11 ms over the
-          # 8 ms budget (46369404573; cmuxs-Mac-mini 8.13 to 8.26 ms in 46319256889) where the unloaded a fleet host
+          # 8 ms budget (46369404573; a fleet Mac 8.13 to 8.26 ms in 46319256889) where the unloaded a fleet host
           # and a fleet host read 6.7 to 7.3 ms (46351114530, 46402733816).
           if [ -n "$WORKER" ]; then
             named="$WORKER"

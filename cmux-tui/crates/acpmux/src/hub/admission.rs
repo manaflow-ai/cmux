@@ -13,7 +13,7 @@
 //!   the cap and the host the placement engine would pick instead
 //!   (`placement.rs`, as `new --host auto` and lane-place weigh hosts). A cap
 //!   only warns: no launch is refused for load or a cap (Leo's rulebook; at
-//!   a fleet host's 12 the stall reconciler's PONG to claude-sr2 was refused,
+//!   a fleet host's 12 the stall reconciler's PONG to a coordinator was refused,
 //!   2026-10-26). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
 //!   that peer instead (`admission_redirect.rs`), and here, warned, when it cannot.
 //!   Opt-in ([`saturated_hold_on`], off by default): past the cap with the host

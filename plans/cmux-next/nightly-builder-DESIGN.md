@@ -143,7 +143,7 @@ feat-cmux-next push's `cmux_next_ daemon tests (macOS)` waited on
 gives a gate job no priority among them. Without a daemon-tests marker no tree
 can be promoted.
 
-- A second runner on a fleet host, `cmux22-next-gate`, with only the label
+- A second runner on a fleet host, `next-gate`, with only the label
   `glaeda-runner-cmux22-next-gate`. Its job-started hook runs
   `nightly_builder.py admit --role next-gate`, which admits only
   `cmux-tui-artifacts.yml` job `cmux-next-daemon-tests` for a push to
