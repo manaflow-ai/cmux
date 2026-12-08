@@ -1,8 +1,7 @@
-// Settings > Environments (#47676, #76199): the page lists deduplicated local project folders alongside
-// configured Cloud environments, `+ Add project…` menu/row, and `No folder` (the account's Default),
-// drilling into a Capy-style project subpage with single-container cards (no Name/GitHub repo inputs, no
-// containers inside containers) for environment variables (root `/` + nested `.env` tabs), setup script,
-// network access toggles, and network secrets.
+// Settings > Environments (#47676, #76199): the page always renders the search bar first (including while
+// loading), pins `No folder · Default` and `+ Add project…` (picker menu) at the top, and populates the
+// list only with already configured environments linked with their local project/repo icons and metadata,
+// drilling into a clean subpage with single-container cards and bottom `+ Add secret` action.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { ProtocolError } from "../../protocol/errors";
@@ -28,19 +27,21 @@ async function open(setup?: (provider: MockSettingsProvider) => void, path = "/s
   return page;
 }
 
-test("Settings > Environments lists compact project rows, Add project…, and No folder, and drills into a clean subpage", async () => {
+test("Settings > Environments pins No folder and Add project… at top, lists only configured environments, and drills into a clean subpage", async () => {
   const page = await open();
   expect(page.container.querySelector('[data-section="projects"]')).not.toBeNull();
   expect(page.container.querySelector("h1")?.textContent).toBe("Environments");
   expect(card(page.container).querySelector('[data-environments-view="list"]')).not.toBeNull();
+  expect(card(page.container).querySelector('[data-environments="search"]')).not.toBeNull();
   expect(methods(page.provider)).toEqual(["cloud.environment.list"]);
 
-  // Local project folders, configured environments, Add project…, and No folder all appear in one compact list.
-  const folderRows = [...card(page.container).querySelectorAll<HTMLButtonElement>("[data-project-folder-row]")];
-  expect(folderRows.length).toBeGreaterThan(0);
-  expect(card(page.container).querySelector('[data-environments="add-project-row"]')).not.toBeNull();
-  const noFolder = card(page.container).querySelector<HTMLButtonElement>("[data-environment-no-folder]")!;
-  expect(noFolder).not.toBeNull();
+  // Unconfigured local folders do NOT flood the default list; No folder and Add project… sit at the top.
+  expect(card(page.container).querySelectorAll("[data-project-folder-row]")).toHaveLength(0);
+  const rows = [...card(page.container).querySelectorAll<HTMLElement>(".project-setup-list-row")];
+  expect(rows[0]?.hasAttribute("data-environment-no-folder")).toBe(true);
+  expect(rows[1]?.dataset.menu).toBe("environments-add-row");
+  expect(rows[2]?.dataset.environmentRow).toBe(mockTeamEnvironment.id);
+  const noFolder = rows[0] as HTMLButtonElement;
   expect(noFolder.dataset.environmentRow).toBe(mockDefaultEnvironment.id);
   expect(noFolder.textContent).toContain("No folder");
 
@@ -83,9 +84,9 @@ test("deep-linking to a project and section opens directly in its subpage and sc
   try {
     const page = await open(undefined, `/settings/projects?focus=${mockTeamEnvironment.id}-network`);
     expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
-    expect(card(page.container).querySelector<HTMLElement>("[data-environment-active]")?.dataset.environmentActive).toBe(
-      mockTeamEnvironment.id,
-    );
+    expect(
+      card(page.container).querySelector<HTMLElement>("[data-environment-active]")?.dataset.environmentActive,
+    ).toBe(mockTeamEnvironment.id);
     expect(heroTitle(page.container)).toBe(mockTeamEnvironment.name);
     expect(scrolled).toContain("network");
 
@@ -119,19 +120,88 @@ test("deep-linking to a project and section opens directly in its subpage and sc
   }
 });
 
-test("clicking an unconfigured local project folder creates its environment and opens its subpage", async () => {
-  const page = await open();
-  const folder = card(page.container).querySelector<HTMLButtonElement>("[data-project-folder-row]")!;
-  const projectName = folder.querySelector(".project-setup-list-name")!.textContent!;
-  await click(folder);
+test("Add project… picker lists unconfigured local projects, preserves GitHub/project icons, and links repo on create", async () => {
+  const avatarDataUrl =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const page = await open((provider) => {
+    provider.worktreeProjects = [
+      {
+        path: "/Users/you/src/cmux",
+        name: "cmux",
+        repository: { setup: "bun install" },
+        files: [],
+        repo: { root: "/Users/you/src/cmux", top: "/Users/you/src/cmux", name: "cmux", github: "manaflow-ai/cmux" },
+      },
+      {
+        path: "/Users/you/src/cmux-wt",
+        name: "cmux-wt",
+        repository: { setup: "bun install" },
+        files: [],
+        repo: { root: "/Users/you/src/cmux", top: "/Users/you/src/cmux-wt", name: "cmux", github: "manaflow-ai/cmux" },
+      },
+      {
+        path: "/Users/you/src/website",
+        name: "website",
+        repository: { setup: "npm ci" },
+        files: [],
+      },
+    ];
+    provider.worktreeIcons.set("/Users/you/src/cmux", { src: avatarDataUrl });
+    provider.worktreeIcons.set("/Users/you/src/website", { glyph: "vite" });
+  });
+
+  // Search surfaces matching unconfigured projects (deduped by git repo) with preserved icons.
+  const search = card(page.container).querySelector<HTMLInputElement>('[data-environments="search"]')!;
+  await changeValue(search, "cmux");
+  await settle();
+  const matchingFolders = [...card(page.container).querySelectorAll<HTMLButtonElement>("[data-project-folder-row]")];
+  expect(matchingFolders).toHaveLength(1);
+  expect(matchingFolders[0]!.querySelector<HTMLImageElement>("img")?.getAttribute("src")).toBe(avatarDataUrl);
+
+  // Clicking the folder creates the environment AND links its GitHub repo automatically.
+  await click(matchingFolders[0]!);
   await settle();
   await settle();
   expect(page.provider.cloudEnvironments.calls).toContainEqual({
     method: "cloud.environment.create",
-    params: { environment: { name: projectName, setup_script: null } },
+    params: { environment: { name: "cmux", setup_script: null } },
+  });
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: { id: "env_000000000000000000000003", patch: { repo: "manaflow-ai/cmux" } },
   });
   expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
-  expect(heroTitle(page.container)).toBe(projectName);
+  expect(heroTitle(page.container)).toBe("cmux");
+  expect(
+    card(page.container).querySelector<HTMLImageElement>(".project-setup-hero-icon img")?.getAttribute("src"),
+  ).toBe(avatarDataUrl);
+  page.unmount();
+});
+
+test("search bar renders immediately during loading to prevent layout shift", async () => {
+  let resolveList: (value: unknown) => void = () => {};
+  const page = await renderPage({
+    path: "/settings/projects",
+    setup: (provider) => {
+      const origRun = provider.cloudEnvironments.run.bind(provider.cloudEnvironments);
+      provider.cloudEnvironments.run = (call) => {
+        if (call.method === "cloud.environment.list") {
+          return new Promise((resolve) => {
+            resolveList = resolve;
+          });
+        }
+        return origRun(call);
+      };
+    },
+  });
+  await settle();
+  expect(card(page.container).querySelector('[data-environments="search"]')).not.toBeNull();
+  expect(card(page.container).textContent).toContain("Loading environments…");
+  await act(async () => {
+    resolveList([mockDefaultEnvironment]);
+  });
+  await settle();
+  expect(card(page.container).querySelector('[data-environments="search"]')).not.toBeNull();
   page.unmount();
 });
 

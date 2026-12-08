@@ -3350,7 +3350,8 @@ button.menu-disclosure {
   overflow: hidden;
 }
 
-.project-setup-list-row {
+.project-setup-list-row,
+.ui-button.project-setup-list-row {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -3361,18 +3362,22 @@ button.menu-disclosure {
   padding: var(--ds-space-2) var(--ds-space-3);
   border: 0;
   border-bottom: 1px solid var(--border);
+  border-radius: 0;
   background: transparent;
+  box-shadow: none;
   color: inherit;
   font: inherit;
   text-align: start;
   cursor: default;
 }
 
-.project-setup-list-row:last-child {
+.project-setup-list-row:last-child,
+.ui-button.project-setup-list-row:last-child {
   border-bottom: 0;
 }
 
-.project-setup-list-row:hover:not(:disabled) {
+.project-setup-list-row:hover:not(:disabled),
+.ui-button.project-setup-list-row:hover:not(:disabled) {
   background: var(--input-bg);
 }
 
@@ -3384,10 +3389,74 @@ button.menu-disclosure {
   color: var(--text);
 }
 
+.project-setup-icon-badge,
+.project-setup-badge {
+  --agent-text: var(--text);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--muted-text);
+  line-height: 1;
+}
+
+.project-setup-icon-badge--list,
+.project-setup-badge--list {
+  width: var(--ds-space-4);
+  height: var(--ds-space-4);
+}
+
+.project-setup-icon-badge--menu,
+.project-setup-badge--menu {
+  width: 14px;
+  height: 14px;
+}
+
+.project-setup-icon-badge--hero,
+.project-setup-badge--hero {
+  width: 20px;
+  height: 20px;
+}
+
+.project-setup-icon-badge[data-project-glyph],
+.project-setup-badge[data-project-glyph] {
+  color: color-mix(in srgb, var(--project-setup-glyph) 72%, var(--text));
+}
+
+.project-setup-icon-badge--list > img {
+  display: block;
+  width: var(--ds-space-4);
+  height: var(--ds-space-4);
+  border-radius: var(--ds-radius-xs, 4px);
+  object-fit: contain;
+}
+
+.project-setup-icon-badge--menu > img {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--ds-radius-xs, 4px);
+  object-fit: contain;
+}
+
+.project-setup-icon-badge--hero > img {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--ds-radius-sm);
+  object-fit: contain;
+}
+
+.project-setup-icon-badge > svg,
+.project-setup-badge > svg {
+  display: block;
+}
+
 .project-setup-list-icon {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   color: var(--muted-text);
 }
 
@@ -3430,8 +3499,8 @@ button.menu-disclosure {
 
 .project-setup-list-chevron {
   flex: none;
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   color: var(--muted-text);
   opacity: 0.65;
 }
@@ -3478,8 +3547,8 @@ button.menu-disclosure {
 }
 
 .project-setup-hero-icon svg {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }
 
 .project-setup-hero-text {
@@ -3679,8 +3748,8 @@ button.menu-disclosure {
 }
 
 .project-setup-dir-icon {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   opacity: 0.72;
 }
 
@@ -3694,8 +3763,8 @@ button.menu-disclosure {
 }
 
 .project-setup-dir-close svg {
-  width: 11px;
-  height: 11px;
+  width: 12px;
+  height: 12px;
 }
 
 .project-setup-dir-close:hover {
@@ -3862,14 +3931,49 @@ button.menu-disclosure {
   text-decoration: underline;
 }
 
-/* Secret delivery sub-row (Sent to hosts + collapsible custom header) inside the flat hairline table. */
+/* Bottom `+ Add secret` footer button inside the Network secrets card. */
+.project-setup-kv-footer-add {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+  min-height: var(--ds-control-primary);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 0;
+  background: transparent;
+  color: var(--muted-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-detail);
+  font-weight: var(--weight-medium, 500);
+  text-align: start;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
+}
+
+.project-setup-kv-rows + .project-setup-kv-footer-add {
+  border-top: 1px solid var(--border);
+}
+
+.project-setup-kv-footer-add:hover {
+  background: var(--input-bg);
+  color: var(--text);
+}
+
+.project-setup-kv-footer-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* Secret delivery sub-row (Sent to hosts + collapsible custom header) grouped clearly under its secret. */
 .project-setup-secret-route {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--ds-space-2);
   padding: 6px var(--ds-space-3) var(--ds-space-2);
-  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-  background: color-mix(in srgb, var(--input-bg) 25%, transparent);
+  background: color-mix(in srgb, var(--input-bg) 32%, transparent);
 }
 
 .project-setup-secret-hosts {
@@ -3923,8 +4027,8 @@ button.menu-disclosure {
 }
 
 .project-setup-secret-chevron {
-  width: 11px;
-  height: 11px;
+  width: 12px;
+  height: 12px;
   transition: transform var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 
@@ -3942,8 +4046,34 @@ button.menu-disclosure {
 .project-setup-secret-header-fields {
   display: grid;
   grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
-  border-top: 1px solid var(--border);
-  margin-inline: calc(var(--ds-space-3) * -1);
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--input-bg) 55%, transparent);
+}
+
+.project-setup-secret-header-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+  min-width: 0;
+}
+
+.project-setup-secret-subinput {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-width: 0;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: var(--text-caption);
+}
+
+.project-setup-secret-subinput:focus {
+  outline: none;
 }
 
 .project-setup-secret-error {

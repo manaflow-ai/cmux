@@ -5495,6 +5495,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [cloudV2Picked]);
+  const directProjectsRef = useRef<Project[]>(NO_PROJECTS);
   /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
   /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
   const [startCloud] = useState(() =>
@@ -5504,7 +5505,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
-      resolveEnvironment: (cwd, repo) => cachedCloudEnvironmentForStart(cwd, repo),
+      resolveEnvironment: (cwd, repo) => {
+        const knownRepo = cwd ? directProjectsRef.current.find((project) => project.cwd === cwd)?.repo : undefined;
+        return cachedCloudEnvironmentForStart(cwd, repo ?? knownRepo?.github ?? knownRepo?.name);
+      },
       open: async (harness, folder, picks, prompt) => {
         // This start takes the draft's standby: the next draft asks for its own.
         cloudV2Prewarm.sent();
@@ -10861,6 +10865,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [sharesProjectList, newTabGeneration],
   );
   const directProjects = projectsAnswered ? loadedProjects.projects! : (keptProjects ?? NO_PROJECTS);
+  directProjectsRef.current = directProjects;
   // A chat on another machine: the folders its host listed for it.
   const machineFolders = projectsAnswered && loadedProjects.machine ? directProjects : undefined;
   const onNewTab = Boolean(newTab);

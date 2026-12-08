@@ -323,13 +323,14 @@ export type MockExtensionApp = {
   stored: Record<string, unknown>;
 };
 
-/** A project of the mock session host: its repository's recipe files and the saved override. */
+/** A project of the mock session host: its repository's recipe files, optional git repo metadata, and saved override. */
 export type MockWorktreeProject = {
   path: string;
   name: string;
   repository: WorktreeRecipe;
   saved?: WorktreeRecipe;
   files: string[];
+  repo?: { root: string; top: string; name: string; branch?: string; github?: string };
 };
 
 /** One change in the mock's durable settings history (cmux-config `HistoryEntry`). */
@@ -939,16 +940,31 @@ export class MockSettingsProvider {
       },
       "cmux.settings.extensions.set": (params) =>
         this.setExtensionSettings(params as { app: string; values: Record<string, unknown> }),
-      // Settings > Agents > Worktree Setup: the session host's ops through the page relay.
-      "cmux.settings.worktree.list": () => ({
-        projects: this.worktreeProjects.map((project) => ({
-          path: project.path,
-          name: project.name,
-          state: "present",
-          overlay: project.saved ? { worktree: project.saved } : {},
-        })),
-        sources: [],
-      }),
+      // Settings > Agents > Worktree Setup & Environments: the session host's ops through the page relay.
+      "cmux.settings.worktree.list": () => {
+        const repos: Record<string, { root: string; top: string; name: string; branch?: string; github?: string }> = {};
+        for (const project of this.worktreeProjects) {
+          if (project.repo) repos[project.path] = project.repo;
+        }
+        return {
+          projects: this.worktreeProjects.map((project) => ({
+            path: project.path,
+            name: project.name,
+            state: "present",
+            overlay: project.saved ? { worktree: project.saved } : {},
+          })),
+          ...(Object.keys(repos).length > 0 ? { repos } : {}),
+          sources: [],
+        };
+      },
+      "cmux.settings.worktree.icon": (params) => {
+        const { path, repo } = (params ?? {}) as { path?: string; repo?: string };
+        if (path && this.worktreeIcons.has(path)) return this.worktreeIcons.get(path)!;
+        if (repo && this.worktreeIcons.has(repo)) return this.worktreeIcons.get(repo)!;
+        const owner = repo?.split("/")[0]?.toLowerCase();
+        if (owner && this.worktreeIcons.has(`owner:${owner}`)) return this.worktreeIcons.get(`owner:${owner}`)!;
+        return {};
+      },
       "cmux.settings.worktree.save": (params) => {
         const { path, worktree } = params as { path: string; worktree: WorktreeRecipe | null };
         this.worktreeProjects = this.worktreeProjects.map((project) => {
@@ -1798,6 +1814,8 @@ export class MockSettingsProvider {
 
   /** While set, `cmux.settings.worktree.read` answers only once it resolves (a slow host). */
   worktreeReadHold: Promise<void> | null = null;
+  /** Optional icons keyed by folder path, `owner/repo`, or `owner:<login>` for `cmux.settings.worktree.icon`. */
+  worktreeIcons = new Map<string, { src?: string; glyph?: string }>();
   /** Settings > Agents > Worktree Setup: the session host's projects and each one's recipe files. */
   worktreeProjects: MockWorktreeProject[] = [
     {

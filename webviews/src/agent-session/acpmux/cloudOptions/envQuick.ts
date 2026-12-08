@@ -15,6 +15,7 @@ import {
 } from "../../../pages/cloud/environmentModel";
 import { KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../../pages/shared/dotenv";
 import { AUTO_ENVIRONMENT, autoEnvironment } from "../cloudEnvironmentChoice";
+import { guessProjectRepo } from "../projectRepos";
 
 /// The platform's rule for a variable's name (environmentModel.ts `validateEnvironment`).
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -117,7 +118,8 @@ export function matchingFolderEnvironment(
     const byRepo = environments.filter((environment) => environment.repo?.trim().toLowerCase() === repoLower);
     if (byRepo.length > 0) return byRepo.find((environment) => environment.scope === "personal") ?? byRepo[0];
   }
-  const candidates = [folderDisplayName(cwd), repo, repo?.split("/").at(-1)]
+  const guessedRepoName = cwd ? guessProjectRepo(cwd)?.name : undefined;
+  const candidates = [folderDisplayName(cwd), guessedRepoName, repo, repo?.split("/").at(-1)]
     .map((item) => item?.trim().toLowerCase())
     .filter((item): item is string => !!item);
   for (const target of candidates) {

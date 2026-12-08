@@ -3034,11 +3034,12 @@ export type SettingsOps = {
   /** Native, person's click: a local key's value is deleted (record stays, revoked); a provider
    * key is deleted at the provider. */
   "cmux.settings.keys.revoke": [{ id: string }, unknown];
-  /** Native: Settings > Agents > Worktree Setup: session host's `project.list`, `git.worktree.setup`
-   * and (on click) `project.update` field `worktree`, on the app's own connection; a page can't reach them. */
+  /** Native: Settings > Agents > Worktree Setup & Settings > Environments: session host's `project.list`,
+   * `git.worktree.setup`, (on click) `project.update` field `worktree`, and project/GitHub icon lookup. */
   "cmux.settings.worktree.list": [{ limit?: number }, unknown];
   "cmux.settings.worktree.read": [{ path: string }, unknown];
   "cmux.settings.worktree.save": [Mutation<{ path: string; worktree: WorktreeRecipe | null }>, unknown];
+  "cmux.settings.worktree.icon": [{ path?: string; repo?: string }, { src?: string; glyph?: string }];
   /** Native: Settings > Extensions: daemon `apps.settings.list` and (on click or key)
    * `apps.settings.set {app, values}`. A `null` value resets the setting; the daemon refuses
    * values the manifest disallows (`cmux.apps.settings.invalid`). */

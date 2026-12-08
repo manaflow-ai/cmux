@@ -4,6 +4,7 @@
 // This class drives the fetches and owns only UI state: the owner link and per-row refusals,
 // which components read via useSettingsState (context.ts).
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
+import { PROJECT_GLYPHS, type ProjectGlyphName, type ProjectIcon } from "../../agent-session/acpmux/projectIcon";
 import { MutationObserver, type QueryClient } from "@tanstack/react-query";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import { userMessage } from "../shared/userMessage";
@@ -146,19 +147,48 @@ import {
   type CloudEnvironmentMethod,
 } from "./ops";
 
-/** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
-export type WorktreeProject = { path: string; name: string; saved?: WorktreeRecipe };
+/** Git repository metadata for a local project folder (matching the composer folder picker's `repos`). */
+export type WorktreeProjectRepo = { root: string; top?: string; name: string; branch?: string; github?: string };
 
-/** `project.list`'s projects still on disk. */
+/** One Settings > Agents > Worktree Setup / Environments project: folder, name, saved recipe, optional git repo. */
+export type WorktreeProject = { path: string; name: string; saved?: WorktreeRecipe; repo?: WorktreeProjectRepo };
+
+function readWorktreeProjectRepo(raw: unknown): WorktreeProjectRepo | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const record = raw as { root?: unknown; top?: unknown; name?: unknown; branch?: unknown; github?: unknown };
+  if (typeof record.root !== "string" || !record.root || typeof record.name !== "string" || !record.name) {
+    return undefined;
+  }
+  return {
+    root: record.root,
+    top: typeof record.top === "string" && record.top ? record.top : record.root,
+    name: record.name,
+    ...(typeof record.branch === "string" && record.branch ? { branch: record.branch } : {}),
+    ...(typeof record.github === "string" && record.github ? { github: record.github } : {}),
+  };
+}
+
+/** `project.list`'s projects still on disk, paired with any git repository info the host attached. */
 export function readWorktreeProjects(value: unknown): WorktreeProject[] {
-  const list = (value as { projects?: unknown } | null)?.projects;
+  const payload = value as { projects?: unknown; repos?: unknown } | null;
+  const list = payload?.projects;
+  const repos =
+    payload?.repos && typeof payload.repos === "object" ? (payload.repos as Record<string, unknown>) : undefined;
   if (!Array.isArray(list)) return [];
   return list.flatMap((item): WorktreeProject[] => {
     const project = item as { path?: unknown; name?: unknown; state?: unknown; overlay?: { worktree?: unknown } };
     if (typeof project.path !== "string" || !project.path || project.state === "missing") return [];
     const name = typeof project.name === "string" && project.name ? project.name : project.path;
     const saved = project.overlay?.worktree;
-    return [{ path: project.path, name, ...(saved && typeof saved === "object" ? { saved: readRecipe(saved) } : {}) }];
+    const repo = repos ? readWorktreeProjectRepo(repos[project.path]) : undefined;
+    return [
+      {
+        path: project.path,
+        name,
+        ...(saved && typeof saved === "object" ? { saved: readRecipe(saved) } : {}),
+        ...(repo ? { repo } : {}),
+      },
+    ];
   });
 }
 
@@ -1203,6 +1233,18 @@ export class SettingsStore {
         unavailable: isUnsupported(reply.error),
       };
     return { projects: readWorktreeProjects(reply.value), error: null, unavailable: false };
+  }
+
+  /** Project favicon / GitHub owner avatar / framework glyph for a folder or GitHub `owner/repo`. */
+  async projectIcon(params: { path?: string; repo?: string }): Promise<ProjectIcon> {
+    if (!params.path && !params.repo) return {};
+    const reply = await this.request("cmux.settings.worktree.icon", params);
+    if (!reply.ok || !reply.value || typeof reply.value !== "object") return {};
+    const { src, glyph } = reply.value as { src?: unknown; glyph?: unknown };
+    return {
+      ...(typeof src === "string" && src.startsWith("data:image/") ? { src } : {}),
+      ...(PROJECT_GLYPHS.includes(glyph as ProjectGlyphName) ? { glyph: glyph as ProjectGlyphName } : {}),
+    };
   }
 
   /** The recipe a new worktree of the project at `path` gets, and what each source says. */
