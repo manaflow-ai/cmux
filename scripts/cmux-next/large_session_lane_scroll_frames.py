@@ -22,6 +22,11 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   idle_flick, idle_slow          no agent turn running: 180 pt per event (10,800 pt/s) and 10 pt per event (600 pt/s)
   stress_flick, stress_slow      the same two gestures while the mock chats take turns (`stress-mock run`), lane chats
                                  tick (`debug.scale_fixture`), and a terminal tab opens and closes in the bench workspace
+  stress_fling (the headline),   quick aggressive scrolling as a person's hand does it on a long list: flings back to
+  idle_fling                     back, each a gesture that speeds up to 400 pt per event (24,000 pt/s) and coasts down
+                                 (each event 0.92 of the one before: the shape of momentum; the verb sends it inside
+                                 the gesture, AppKit's separate momentum-phase events are not sent), four down then
+                                 four up, every third one cut short and reversed at full speed, two rounds
   stress_burst                   the suite's sidebar burst steps (flings, jumps, short scrolls; `debug.sidebar_wheel`,
                                  many events per call, sent back to back) under the same load, with frames
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
@@ -39,6 +44,7 @@ EVENT_HZ = 60.0             # a trackpad's event rate
 FLICK = (240, 180.0)        # events each way, points per event: 43,200 pt in 4 s (1,500 rows of about 30 pt)
 SLOW = (300, 10.0)          # 3,000 pt in 5 s
 FLICK_ROUNDS = 2
+FLING_PEAK, FLING_DECAY, FLING_ROUNDS = 400.0, 0.92, 2  # points per event at full speed; the coast; down-and-up rounds
 STACK_FRAMES = 48           # frames kept of each stall's stack (innermost first); the journal holds the whole stack
 KEPT_STALLS = 24            # stalls kept with their stacks per scenario, longest first
 COUNTERS = ("rows_made", "rows_walked", "row_configures", "scroll_realizes", "row_maps", "row_patches", "row_invalidations",
@@ -192,6 +198,41 @@ def flick(times, delivered, arm, rounds=FLICK_ROUNDS):
         gesture(arm, FLICK[0], FLICK[1], times, delivered)
 
 
+def fling_plan() -> list:
+    """The aggressive scroll, as a fixed list of gestures (each a list of points per event; pure). A fling speeds up
+    over six events to FLING_PEAK and coasts down by FLING_DECAY per event; `cut` flings stop at full speed after
+    twelve events and the next gesture goes the other way at once (a direction reversal mid-fling)."""
+    def one(sign, cut=False):
+        rise = [FLING_PEAK * (i + 1) / 6 for i in range(6)]
+        hold = [FLING_PEAK] * 6
+        if cut:
+            return [sign * v for v in rise + hold]
+        tail, v = [], FLING_PEAK
+        while v > 4:
+            v *= FLING_DECAY
+            tail.append(v)
+        return [sign * round(v, 1) for v in rise + hold + tail]
+    plan = []
+    for _ in range(FLING_ROUNDS):
+        for sign in (-1, 1):  # down the list, then back up
+            plan += [one(sign), one(sign), one(sign, cut=True), one(-sign, cut=True), one(sign), one(sign)]
+    return plan
+
+
+def fling(times, delivered, arm):
+    for deltas in fling_plan():
+        for index, dy in enumerate(deltas):
+            phase = "began" if index == 0 else "ended" if index == len(deltas) - 1 else "changed"
+            began = time.perf_counter()
+            reply = arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": dy, "phase": phase}, timeout=60)
+            took = time.perf_counter() - began
+            times.append(round(took * 1000, 2))
+            delivered.add(str(reply.get("delivered_to") or reply.get("error") or "window"))
+            rest = 1 / EVENT_HZ - took
+            if rest > 0:
+                time.sleep(rest)  # the event rate of the gesture, not a wait for the app
+
+
 def slow(times, delivered, arm):
     gesture(arm, SLOW[0], -SLOW[1], times, delivered)
     gesture(arm, SLOW[0], SLOW[1], times, delivered)
@@ -256,7 +297,9 @@ def run(arm) -> dict:
                                 "with no tick; long = an interval of 2+ refresh periods; one debug.mouse scroll event "
                                 "per call at 60 Hz with trackpad phases, delivered to the view under the point",
                  "gestures": {"flick": {"events_each_way": FLICK[0], "points_per_event": FLICK[1], "rounds": FLICK_ROUNDS},
-                              "slow": {"events_each_way": SLOW[0], "points_per_event": SLOW[1]}, "event_hz": EVENT_HZ},
+                              "slow": {"events_each_way": SLOW[0], "points_per_event": SLOW[1]}, "event_hz": EVENT_HZ,
+                              "fling": {"gestures": len(fling_plan()), "events": sum(len(g) for g in fling_plan()),
+                                        "peak_points_per_event": FLING_PEAK, "decay": FLING_DECAY, "rounds": FLING_ROUNDS}},
                  "scenarios": {}}
     rows = out["scenarios"]
     arm.ensure_targets("scroll_frames")
@@ -276,12 +319,14 @@ def run(arm) -> dict:
         to_top(arm)
         rows[name] = measured(arm, name, lambda times, delivered: body(times, delivered, arm))
 
+    scenario("idle_fling", fling)
     scenario("idle_flick", flick)
     scenario("idle_slow", slow)
     if arm.report["agents"].get("chats"):
-        load = Load(arm, 150)
+        load = Load(arm, 200)
         try:
             time.sleep(4)  # the first turns have started
+            scenario("stress_fling", fling)
             scenario("stress_flick", flick)
             scenario("stress_slow", slow)
             scenario("stress_burst", burst)
@@ -316,7 +361,7 @@ def run(arm) -> dict:
         json.dump(out, handle)
     # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
     for name, row in rows.items():
-        if name not in ("stress_flick", "idle_flick"):
+        if name not in ("stress_fling", "idle_fling"):
             row.pop("per_frame", None)
     out["summary"] = summary(rows)
     return out

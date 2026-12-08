@@ -178,7 +178,7 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
 SCROLL_NOISE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "large_session_scroll_noise.json")
 # The scenarios a verify must have measured on head once base measured them (the lane ran): a person's scroll, idle
 # and under load. The others (collapsed, pinned, burst, after the relaunch) are judged when present.
-SCROLL_REQUIRED = ("idle_flick", "stress_flick")
+SCROLL_REQUIRED = ("idle_fling", "stress_fling")
 
 
 def scroll_rules(path: str | None = None) -> dict:
@@ -241,7 +241,7 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
     headline = {}
     for metric in names:
         arm, _, scenario, key = metric.split(".", 3)
-        if key in ("dropped_pct", "long_frames_pct", "worst_ms", "main_p95_ms") and scenario in ("idle_flick", "stress_flick", "stress_slow"):
+        if key in ("dropped_pct", "long_frames_pct", "worst_ms", "main_p95_ms") and scenario in ("idle_fling", "stress_fling", "stress_flick"):
             headline[metric] = {s: (metrics[metric].get(s) or {}).get("median") for s in ("base", "head")}
     return {"ran": ran, "judged": len(judged), "thresholds": len(rules), "worse": sorted(bad, key=lambda r: -(r["delta_pct"] or 0)),
             "not_measured": missing, "headline": headline}
