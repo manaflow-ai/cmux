@@ -332,10 +332,10 @@ public final class BrowserChromeView: NSView {
 
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // Subtle 1 px hairline under the omnibar on real web pages across all shipped window styles; 0 on New Tab and compact mode.
+            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands; 0 on New Tab, Flat, and compact mode.
             density.bind(separator.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in
                 guard let self, !hosted.rowField.isNewTabRow, !hosted.rowField.inRow, !isToolbarHidden,
-                      OmnibarPlacement.current == .separate, CornerFlush.current.isOn else { return 0 }
+                      OmnibarPlacement.current == .separate, CornerFlush.isShellActive else { return 0 }
                 return Metrics.lineWidth(1 / max(scale(), 1))
             },
 
