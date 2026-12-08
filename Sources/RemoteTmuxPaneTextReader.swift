@@ -4,8 +4,9 @@ import Foundation
 /// Reads one pane's full tmux history as plain text over the control stream.
 ///
 /// The text comes in bounded chunks (see ``RemoteTmuxPaneHistoryPlan``), sized for
-/// plain text rather than the seed's escape sequences. Each chunk is its own command and the next
-/// one is sent only after the previous reply arrives. Keystrokes, resizes and
+/// plain text rather than the seed's escape sequences. The screen and the history's size
+/// are asked for together; then each chunk is its own command and the next one is sent
+/// only after the previous reply arrives. Keystrokes, resizes and
 /// other panes' commands queue between chunks instead of behind one large reply,
 /// and at most one chunk per reader is ever in flight on the stream.
 ///
@@ -41,7 +42,11 @@ struct RemoteTmuxPaneTextReader {
         budget: RemoteTmuxFindWindowTextBudget,
         taken: inout Int
     ) async -> RemoteTmuxPaneText? {
+        // The screen does not depend on the shape, so both go out before either reply
+        // comes back: a pane without history costs one round trip.
+        async let screenReply = query("capture-pane -p -J -t %\(paneId)")
         let shapeReply = await query(RemoteTmuxControlConnection.paneHistoryShapeQueryCommand(paneId: paneId))
+        let screen = await screenReply
         guard let line = shapeReply.lines?.first,
               let shape = RemoteTmuxPaneHistoryShape(reply: line) else { return nil }
         // A full-screen app's alternate screen has no history; tmux's own
@@ -54,7 +59,6 @@ struct RemoteTmuxPaneTextReader {
             bytesPerCell: RemoteTmuxPaneHistoryPlan.plainTextBytesPerCell
         )
         guard !Task.isCancelled else { return nil }
-        let screen = await query("capture-pane -p -J -t %\(paneId)")
         guard let screenRows = screen.lines.map(Self.droppingTrailingBlankRows),
               budget.take(Self.byteCount(of: screenRows)) else { return nil }
         taken += Self.byteCount(of: screenRows)

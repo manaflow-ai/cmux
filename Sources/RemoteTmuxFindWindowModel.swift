@@ -5,10 +5,14 @@ import Observation
 /// The find-window panel's state: the query, the pane texts read so far, and the results.
 ///
 /// Opening the panel takes a snapshot of every mirrored pane and starts reading
-/// their full tmux histories, one host at a time per host and one pane at a time
-/// per host (see ``RemoteTmuxPaneTextReader``). Window names and titles match as
-/// soon as the panel opens; content matches fill in as each pane's text arrives.
-/// Matching runs off the main actor and a new keystroke cancels the previous run.
+/// their full tmux histories (see ``RemoteTmuxPaneTextReader``). Each host is asked
+/// once for every pane's ``RemoteTmuxPaneActivity``. A pane whose activity matches
+/// text an earlier opening kept (``RemoteTmuxFindWindowTextCache``) is searched from
+/// that text without a read. The rest are read up to ``maximumReadsPerHost`` at a
+/// time, the focused workspace's first and then the most recently active, so text a
+/// pane just printed is found first. Window names and titles match as soon as the
+/// panel opens; content matches fill in as each pane's text arrives. Matching runs
+/// off the main actor and a new keystroke cancels the previous run.
 @MainActor
 @Observable
 final class RemoteTmuxFindWindowModel {
@@ -21,7 +25,22 @@ final class RemoteTmuxFindWindowModel {
         var readText: @MainActor (RemoteTmuxFindWindowCandidate, RemoteTmuxFindWindowTextBudget) async -> RemoteTmuxPaneText?
         /// Goes to a result's tab and pane.
         var jump: @MainActor (RemoteTmuxFindWindowResult) -> Void
+        /// Every pane's activity on one host, by pane id, from one command; nil when the
+        /// host could not be asked. Without it panes are read in tab order and none is kept.
+        var paneActivity: @MainActor (_ hostKey: String) async -> [Int: RemoteTmuxPaneActivity]? = { _ in nil }
+        /// Text kept from earlier openings, shared by every opening.
+        var textCache: RemoteTmuxFindWindowTextCache?
     }
+
+    /// Panes read at once on one host. Each read sends its next command only after the
+    /// previous reply, so this is also the most commands find-window has queued on a
+    /// host's control stream ahead of a keystroke.
+    nonisolated static let maximumReadsPerHost = 16
+    /// How long after a host's activity snapshot a read must start for its text to be
+    /// kept. `window_activity` counts whole seconds, so output in the snapshot's own second
+    /// but after a read could leave the activity unchanged; a read that starts a second
+    /// later sees everything up to then, and anything after it moves the activity on.
+    nonisolated static let cacheableReadDelay: Duration = .seconds(1)
 
     /// Pane text kept across all panes; panes past it are not read.
     nonisolated static let maximumTextBytes = 64 * 1_024 * 1_024
@@ -60,6 +79,8 @@ final class RemoteTmuxFindWindowModel {
     @ObservationIgnored private var candidateIndexByID: [RemoteTmuxFindWindowCandidate.ID: Int] = [:]
     @ObservationIgnored private var texts: [RemoteTmuxFindWindowCandidate.ID: RemoteTmuxPaneText] = [:]
     @ObservationIgnored private let textBudgetBytes: Int
+    @ObservationIgnored private let maximumReadsPerHost: Int
+    @ObservationIgnored private let cacheableReadDelay: Duration
     @ObservationIgnored private var textBudget: RemoteTmuxFindWindowTextBudget
     @ObservationIgnored private var search: RemoteTmuxFindWindowSearch?
     @ObservationIgnored private var nameResults: [RemoteTmuxFindWindowResult] = []
@@ -78,9 +99,16 @@ final class RemoteTmuxFindWindowModel {
     @ObservationIgnored private var paneSearchTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var readTasks: [Task<Void, Never>] = []
 
-    init(environment: Environment, maximumTextBytes: Int = RemoteTmuxFindWindowModel.maximumTextBytes) {
+    init(
+        environment: Environment,
+        maximumTextBytes: Int = RemoteTmuxFindWindowModel.maximumTextBytes,
+        maximumReadsPerHost: Int = RemoteTmuxFindWindowModel.maximumReadsPerHost,
+        cacheableReadDelay: Duration = RemoteTmuxFindWindowModel.cacheableReadDelay
+    ) {
         self.environment = environment
         self.textBudgetBytes = maximumTextBytes
+        self.maximumReadsPerHost = max(1, maximumReadsPerHost)
+        self.cacheableReadDelay = cacheableReadDelay
         self.textBudget = RemoteTmuxFindWindowTextBudget(bytes: maximumTextBytes)
     }
 
@@ -93,7 +121,11 @@ final class RemoteTmuxFindWindowModel {
             candidates.enumerated().map { ($1.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        paneCount = candidates.count
+        // A window linked into several mirrored sessions lists its panes once per session;
+        // texts and hits are kept by pane, so each pane is read once.
+        var seen = Set<RemoteTmuxFindWindowCandidate.ID>()
+        let distinct = candidates.filter { seen.insert($0.id).inserted }
+        paneCount = distinct.count
         showsHostLabels = Set(candidates.map(\.id.hostKey)).count > 1
         settledPaneCount = 0
         unreadPaneCount = 0
@@ -103,19 +135,70 @@ final class RemoteTmuxFindWindowModel {
         runSearch()
         var hostOrder: [String] = []
         var panesByHost: [String: [RemoteTmuxFindWindowCandidate]] = [:]
-        for candidate in candidates {
+        for candidate in distinct {
             if panesByHost[candidate.id.hostKey] == nil { hostOrder.append(candidate.id.hostKey) }
             panesByHost[candidate.id.hostKey, default: []].append(candidate)
         }
-        // One reader per host: a host's sessions share one control stream, and
-        // reading its panes one after another keeps one capture in flight on it.
-        readTasks = hostOrder.compactMap { panesByHost[$0] }.map { panes in
+        environment.textCache?.keepOnly(Set(candidates.map(\.id)))
+        readTasks = hostOrder.compactMap { host in panesByHost[host].map { (host, $0) } }.map { host, panes in
             Task { @MainActor [weak self] in
-                for pane in panes {
-                    guard let self, !Task.isCancelled else { return }
-                    await self.read(pane)
+                await self?.readHost(host, panes: panes)
+            }
+        }
+    }
+
+    /// Reads one host's panes: kept text first, then up to ``maximumReadsPerHost`` reads at once.
+    private func readHost(_ hostKey: String, panes: [RemoteTmuxFindWindowCandidate]) async {
+        let activity = await environment.paneActivity(hostKey)
+        guard !Task.isCancelled else { return }
+        let snapshotAt = ContinuousClock.now
+        let queue = PaneQueue()
+        for pane in Self.readOrder(panes, activity: activity) {
+            if let paneActivity = activity?[pane.paneId],
+               let text = environment.textCache?.text(for: pane.id, activity: paneActivity) {
+                settle(pane, text: textBudget.take(RemoteTmuxFindWindowTextCache.byteCount(of: text)) ? text : nil)
+            } else {
+                queue.panes.append(pane)
+            }
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<min(maximumReadsPerHost, queue.panes.count) {
+                group.addTask { @MainActor [weak self] in
+                    while let pane = queue.next() {
+                        guard let self, !Task.isCancelled else { return }
+                        await self.read(pane, activity: activity?[pane.paneId], snapshotAt: snapshotAt)
+                    }
                 }
             }
+        }
+    }
+
+    /// The focused workspace's panes first, then the most recently active, then tab order.
+    static func readOrder(
+        _ panes: [RemoteTmuxFindWindowCandidate],
+        activity: [Int: RemoteTmuxPaneActivity]?
+    ) -> [RemoteTmuxFindWindowCandidate] {
+        panes.enumerated().sorted { lhs, rhs in
+            if lhs.element.isInFocusedWorkspace != rhs.element.isInFocusedWorkspace {
+                return lhs.element.isInFocusedWorkspace
+            }
+            let left = activity?[lhs.element.paneId]?.windowActivity ?? .min
+            let right = activity?[rhs.element.paneId]?.windowActivity ?? .min
+            if left != right { return left > right }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    /// The panes one host still has to read, handed out one at a time to its readers.
+    @MainActor
+    private final class PaneQueue {
+        var panes: [RemoteTmuxFindWindowCandidate] = []
+        private var nextIndex = 0
+
+        func next() -> RemoteTmuxFindWindowCandidate? {
+            guard nextIndex < panes.count else { return nil }
+            defer { nextIndex += 1 }
+            return panes[nextIndex]
         }
     }
 
@@ -153,14 +236,26 @@ final class RemoteTmuxFindWindowModel {
         return true
     }
 
-    private func read(_ candidate: RemoteTmuxFindWindowCandidate) async {
+    private func read(
+        _ candidate: RemoteTmuxFindWindowCandidate,
+        activity: RemoteTmuxPaneActivity?,
+        snapshotAt: ContinuousClock.Instant
+    ) async {
         guard textBudget.remaining > 0 else {
-            unreadPaneCount += 1
-            settledPaneCount += 1
+            settle(candidate, text: nil)
             return
         }
+        let startedAt = ContinuousClock.now
         let text = await environment.readText(candidate, textBudget)
         guard !Task.isCancelled else { return }
+        if let text, let activity, startedAt - snapshotAt >= cacheableReadDelay {
+            environment.textCache?.store(text, for: candidate.id, activity: activity)
+        }
+        settle(candidate, text: text)
+    }
+
+    /// Counts a pane as done and searches its text; nil when it could not be read or kept.
+    private func settle(_ candidate: RemoteTmuxFindWindowCandidate, text: RemoteTmuxPaneText?) {
         settledPaneCount += 1
         guard let text else {
             unreadPaneCount += 1

@@ -63,7 +63,11 @@ extension AppDelegate {
             jump: { [weak self] result in
                 didJump()
                 self?.jumpToRemoteTmuxFindWindowResult(result, jumper: jumper)
-            }
+            },
+            paneActivity: { [weak self] hostKey in
+                await self?.remoteTmuxController.findWindowPaneActivity(hostKey: hostKey)
+            },
+            textCache: .shared
         ))
     }
 

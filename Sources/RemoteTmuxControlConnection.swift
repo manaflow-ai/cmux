@@ -190,11 +190,9 @@ final class RemoteTmuxControlConnection {
     var sessionDigestSubscribed = false
     var newWindowCompletions: [UUID: (Int?) -> Void] = [:]
     var newPaneCompletions: [UUID: (Int?) -> Void] = [:]
-    /// Completions for ``sendTracked(_:completion:)`` blocks by `.tracked` token, and for full-history
-    /// seeds by seed id, each fired exactly once; callers build protocol-anchored state machines on that.
-    /// A tracked block resolves on its `%end` or `%error`. A full-history seed resolves when the seed
-    /// paints or is abandoned (``resolveFullHistorySeed(_:painted:)``), not on its own `%end`. A stream
-    /// reset fails both kinds (``failPendingTrackedSends()``).
+    /// Completions fired exactly once each: ``sendTracked(_:completion:)`` blocks by `.tracked` token on
+    /// `%end` or `%error`, full-history seeds by seed id when the seed paints or is abandoned
+    /// (``resolveFullHistorySeed(_:painted:)``). A stream reset fails both (``failPendingTrackedSends()``).
     var trackedSendCompletions: [UUID: (Bool) -> Void] = [:]
     var fullHistorySeeds = RemoteTmuxFullHistorySeedState()
 

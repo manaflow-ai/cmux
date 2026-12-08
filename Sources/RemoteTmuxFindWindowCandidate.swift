@@ -31,6 +31,9 @@ struct RemoteTmuxFindWindowCandidate: Identifiable, Equatable, Sendable {
     let surfaceId: UUID?
     /// Tab order across every searched pane, for stable result order.
     let order: Int
+    /// Whether the pane is in the workspace that was focused when find-window opened,
+    /// whose panes are read first.
+    let isInFocusedWorkspace: Bool
 
     /// The tmux pane id, read from ``id`` so the two can't disagree.
     var paneId: Int { id.paneId }
@@ -47,7 +50,8 @@ struct RemoteTmuxFindWindowCandidate: Identifiable, Equatable, Sendable {
         intentionalPaneTitle: String?,
         workspaceId: UUID,
         surfaceId: UUID?,
-        order: Int
+        order: Int,
+        isInFocusedWorkspace: Bool = false
     ) {
         self.id = id
         self.hostLabel = hostLabel
@@ -67,5 +71,6 @@ struct RemoteTmuxFindWindowCandidate: Identifiable, Equatable, Sendable {
         self.workspaceId = workspaceId
         self.surfaceId = surfaceId
         self.order = order
+        self.isInFocusedWorkspace = isInFocusedWorkspace
     }
 }

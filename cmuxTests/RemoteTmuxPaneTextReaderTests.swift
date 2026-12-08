@@ -12,7 +12,7 @@ import Testing
 /// chunks that each wait for the previous reply.
 @MainActor
 @Suite struct RemoteTmuxPaneTextReaderTests {
-    @Test func theScreenIsReadFirstThenHistoryNewestFirstOneReplyAtATime() async throws {
+    @Test func historyIsReadNewestFirstOneChunkAtATime() async throws {
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["2500 200 0"]),
             "capture-pane -p -J -S -4000 -E -2001": .lines(["old-1", "old-2"]),
@@ -23,15 +23,19 @@ import Testing
 
         let text = try #require(await reader.read(paneId: 7, budget: Self.unbounded))
 
-        #expect(far.commands == [
+        // The history size and the screen go out together; see
+        // theScreenAndTheHistorySizeAreAskedForTogether.
+        #expect(Set(far.commands.prefix(2)) == [
             "display-message -p -t %7 -F \"#{history_size} #{pane_width} #{alternate_on}\"",
             "capture-pane -p -J -t %7",
+        ])
+        #expect(Array(far.commands.dropFirst(2)) == [
             "capture-pane -p -J -S -2000 -E -1 -t %7",
             "capture-pane -p -J -S -4000 -E -2001 -t %7",
             // How much history tmux holds once the oldest chunk is read.
             "display-message -p -t %7 -F \"#{history_size} #{pane_width} #{alternate_on}\"",
         ])
-        #expect(far.mostInFlight == 1)
+        #expect(far.mostInFlight <= 2)
         // Blank rows under the prompt are dropped so the bottom line is real text.
         #expect(text.lines == ["old-1", "old-2", "recent", "$ grep needle"])
         #expect(text.screenLineCount == 1)
@@ -165,12 +169,15 @@ import Testing
             "display-message": .lines(["0 80 1"]),
             "capture-pane -p -J -t": .lines(["vim buffer"]),
         ])
+        // The panel closes while the screen capture is in flight.
+        let reading = ReadHandle()
         let reader = RemoteTmuxPaneTextReader(query: { command in
-            if command.hasPrefix("capture-pane") { withUnsafeCurrentTask { $0?.cancel() } }
+            if command.hasPrefix("capture-pane") { reading.task?.cancel() }
             return await script.query(command)
         })
 
         let read = Task { await reader.read(paneId: 3, budget: budget) }
+        reading.task = read
 
         #expect(await read.value == nil)
         #expect(budget.remaining == 100)
@@ -293,6 +300,12 @@ extension RemoteTmuxPaneTextReaderTests {
             await Task.yield()
         }
     }
+}
+
+/// The read under test, so a scripted reply can cancel it the way closing the panel does.
+@MainActor
+final class ReadHandle {
+    var task: Task<RemoteTmuxPaneText?, Never>?
 }
 
 /// Holds every command until the test answers it, to show which are in flight together.

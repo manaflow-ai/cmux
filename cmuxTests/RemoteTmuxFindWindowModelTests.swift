@@ -16,18 +16,21 @@ import Testing
         let first = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "editor", order: 0)
         let second = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "server", order: 1)
         let reads = ReadGate()
-        let model = RemoteTmuxFindWindowModel(environment: .init(
-            candidates: { [first, second] },
-            readText: { candidate, _ in await reads.wait(for: candidate.id) },
-            jump: { _ in }
-        ))
+        let model = RemoteTmuxFindWindowModel(
+            environment: .init(
+                candidates: { [first, second] },
+                readText: { candidate, _ in await reads.wait(for: candidate.id) },
+                jump: { _ in }
+            ),
+            maximumReadsPerHost: 1
+        )
 
         model.open()
         model.query = "timeout"
         #expect(model.results.isEmpty)
         #expect(model.isReadingHistory)
 
-        // Both panes are on one host, so they are read in tab order.
+        // One read at a time on the host, in tab order.
         try await waitUntil { reads.waiting == [first.id] }
         reads.release(first.id, lines: ["timeout in editor"])
         try await waitUntil { model.results.count == 1 }
@@ -176,37 +179,65 @@ import Testing
     @Test func returnJumpsToTheSelectedResultAndStopsReading() async throws {
         let first = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "build", order: 0)
         let second = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "builder", order: 1)
+        let third = RemoteTmuxFindWindowSearchTests.pane(window: 3, name: "logs", order: 2)
         var jumped: [RemoteTmuxFindWindowResult] = []
         let reads = ReadGate()
         var readsReturned = 0
-        let model = RemoteTmuxFindWindowModel(environment: .init(
-            candidates: { [first, second] },
-            readText: { candidate, _ in
-                let text = await reads.wait(for: candidate.id)
-                readsReturned += 1
-                return text
-            },
-            jump: { jumped.append($0) }
-        ))
+        let model = RemoteTmuxFindWindowModel(
+            environment: .init(
+                candidates: { [first, second, third] },
+                readText: { candidate, _ in
+                    let text = await reads.wait(for: candidate.id)
+                    readsReturned += 1
+                    return text
+                },
+                jump: { jumped.append($0) }
+            ),
+            maximumReadsPerHost: 2
+        )
 
         model.open()
         model.query = "build"
-        try await waitUntil { model.results.count == 2 && reads.waiting == [first.id] }
+        try await waitUntil { model.results.count == 2 && reads.waiting.count == 2 }
         model.moveSelection(by: 1)
         model.moveSelection(by: 5)
 
         #expect(model.activateSelection())
         #expect(jumped.map(\.candidate.windowName) == ["builder"])
 
-        // The read in flight at the jump comes back with a match. The model drops it, and
-        // reads no further panes.
+        // The reads in flight at the jump come back with matches. The model drops them,
+        // and the pane still queued is never read.
         let listed = model.results
         reads.release(first.id, lines: ["build failed"])
+        reads.release(second.id, lines: ["build passed"])
         // The model handles the returned text in the same main-actor turn that counts it.
-        try await waitUntil { readsReturned == 1 }
+        try await waitUntil { readsReturned == 2 }
+        for _ in 0..<20 { await Task.yield() }
         #expect(model.settledPaneCount == 0)
         #expect(reads.waiting.isEmpty)
         #expect(model.results == listed)
+    }
+
+    @Test func aPaneListedTwiceIsReadOnce() async throws {
+        // A window linked into two mirrored sessions lists its panes once per session.
+        let pane = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "shared", paneId: 42, order: 0)
+        let again = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "shared", paneId: 42, order: 1_000_000)
+        var reads = 0
+        let model = RemoteTmuxFindWindowModel(environment: .init(
+            candidates: { [pane, again] },
+            readText: { _, _ in
+                reads += 1
+                return RemoteTmuxPaneText(lines: ["needle"], paneWidth: 80, isTruncated: false)
+            },
+            jump: { _ in }
+        ))
+
+        model.open()
+        model.query = "needle"
+        try await waitUntil { !model.isReadingHistory && model.results.count == 1 }
+        #expect(reads == 1)
+        #expect(model.paneCount == 1)
+        model.close()
     }
 
     @Test func anInvalidRegexIsReportedAndClearsTheResults() async throws {
