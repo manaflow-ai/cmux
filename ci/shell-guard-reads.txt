@@ -347,6 +347,8 @@ scripts/cmux-next/check-cmux-scheme-compile.sh
 scripts/cmux-next/check-daemon-capabilities.sh
 scripts/cmux-next/check-no-bench-hooks.sh
 scripts/cmux-next/check-release-compile.sh
+scripts/cmux-next/check-version-surfaces.py
+scripts/cmux-next/check-version-surfaces.sh
 scripts/cmux-next/check_app_ffi_ops.py
 scripts/cmux-next/clear-stale-scheme-build-state.sh
 scripts/cmux-next/cmux-next.dogfood.conf
@@ -485,6 +487,7 @@ scripts/measure/swap-nightly.sh
 scripts/measure/tests/build-tree-removal.test.py
 scripts/mobile-bench/cut.py
 scripts/mobile-dev-launch.sh
+scripts/new-cmux-worktree.sh
 scripts/pages/bundle.mjs
 scripts/pages/gen-strings.mjs
 scripts/pages/pack-pages.mjs
