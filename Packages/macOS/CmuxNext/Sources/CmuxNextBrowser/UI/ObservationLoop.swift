@@ -5,7 +5,7 @@ import Observation
 
 /// Re-runs `render` whenever any observable property it read changes.
 /// Changes made in one main-actor turn coalesce into one render.
-final class ObservationLoop {
+public final class ObservationLoop {
     private let render: () -> Void
     private var isActive = true
     private let site: ObservationSite
@@ -20,13 +20,13 @@ final class ObservationLoop {
     /// render read, the old tab's state and the app's settings, until one of them changed.
     private var registration: CancellableTracking.Held?
 
-    init(_ render: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
+    public init(_ render: @escaping () -> Void, fileID: StaticString = #fileID, line: UInt = #line) {
         self.render = render
         site = ObservationSite(fileID: fileID, line: line)
         arm()
     }
 
-    func cancel() {
+    public func cancel() {
         isActive = false
         registration = nil // its end cancels it
     }

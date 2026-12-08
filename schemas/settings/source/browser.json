@@ -2103,6 +2103,90 @@
           ]
         }
       ]
+    },
+    {
+      "name": "security",
+      "section": "browser",
+      "group": {
+        "key": "settings.group.security",
+        "text": "Security"
+      },
+      "rows": [
+        {
+          "key": "browser.safeBrowsing",
+          "note": "Real-time Safe Browsing hash-prefix URL/download protection and ClickFix clipboard command warnings (CMUX-2524).",
+          "title": {
+            "key": "settings.browser.safeBrowsing",
+            "text": "Safe Browsing"
+          },
+          "help": {
+            "key": "settings.browser.safeBrowsing.help",
+            "text": "Warns before dangerous sites, unsafe downloads, and disguised clipboard commands."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "safe browsing",
+            "phishing",
+            "malware",
+            "security",
+            "clickfix",
+            "downloads"
+          ]
+        },
+        {
+          "key": "browser.httpsFirst",
+          "note": "HTTPS-First ('Always use secure connections', CMUX-2526): upgrades plain HTTP navigations to HTTPS and warns before falling back to insecure HTTP.",
+          "title": {
+            "key": "settings.browser.httpsFirst",
+            "text": "Always Use Secure Connections"
+          },
+          "help": {
+            "key": "settings.browser.httpsFirst.help",
+            "text": "Upgrades sites to HTTPS and warns before loading unencrypted HTTP pages."
+          },
+          "kind": "choice",
+          "swift_enum": {
+            "name": "BrowserHTTPSFirstSetting"
+          },
+          "choices": [
+            {
+              "value": "balanced",
+              "title": {
+                "key": "settings.choice.httpsFirst.balanced",
+                "text": "Public Sites (Recommended)"
+              },
+              "note": "Upgrades public sites to HTTPS and warns before insecure HTTP; exempts localhost and local network addresses."
+            },
+            {
+              "value": "strict",
+              "title": {
+                "key": "settings.choice.httpsFirst.strict",
+                "text": "All Sites"
+              },
+              "note": "Upgrades all HTTP sites to HTTPS and warns before any unencrypted connection, including local hosts."
+            },
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.choice.httpsFirst.off",
+                "text": "Off"
+              },
+              "note": "Loads plain HTTP links without upgrading or showing an HTTPS-First warning."
+            }
+          ],
+          "default": "balanced",
+          "keywords": [
+            "https",
+            "https-first",
+            "http",
+            "tls",
+            "ssl",
+            "secure connections",
+            "security"
+          ]
+        }
+      ]
     }
   ]
 }

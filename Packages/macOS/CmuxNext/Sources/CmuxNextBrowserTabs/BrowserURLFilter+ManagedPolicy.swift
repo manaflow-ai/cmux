@@ -1,9 +1,9 @@
-import CmuxNextBrowser
-import CmuxNextSettings
+public import CmuxNextBrowser
+public import CmuxNextSettings
 
 extension BrowserURLFilter {
     /// Pure: the managed policy's `URLBlocklist` and `URLAllowlist` (forced values only).
-    init(managedPolicy policy: [String: JSONValue]) {
+    public init(managedPolicy policy: [String: JSONValue]) {
         func strings(_ key: String) -> [String] {
             guard case .array(let items) = policy[key] else { return [] }
             return items.compactMap(\.stringValue)

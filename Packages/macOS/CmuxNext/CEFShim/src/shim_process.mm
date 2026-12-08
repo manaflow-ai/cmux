@@ -175,6 +175,7 @@ class ContextHandler : public CefRequestContextHandler {
     ApplyContextProxy(context, cache_path_);
     ApplyDefaultSearch(context);
     DisableDownloadBubble(context);
+    ApplyHttpsFirst(context);
     initialized_contexts().insert(cache_path_);
     WatchBookmarks(cache_path_);
   }
@@ -236,8 +237,18 @@ void ReleaseRequestContext(const std::string& key) {
   ForgetContextProxy(key);
 }
 
+static bool g_cef_initialized = false;
+
+void MarkCefInitialized() {
+  g_cef_initialized = true;
+}
+
 void ForEachRequestContext(const std::function<void(CefRefPtr<CefRequestContext>)>& body) {
-  for (auto& [key, context] : request_contexts()) body(context);
+  if (!g_cef_initialized) return;
+  if (CefRefPtr<CefRequestContext> global = CefRequestContext::GetGlobalContext()) body(global);
+  for (auto& [key, context] : request_contexts()) {
+    if (initialized_contexts().count(key)) body(context);
+  }
 }
 
 CefRefPtr<CefRequestContext> ExistingRequestContext(const std::string& cache_path) {
@@ -373,6 +384,10 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(browser_in_tree_content_view, "cmux_browser_in_tree_content_view");
   CMUX_BIND(browser_in_tree_widget_drawing, "cmux_browser_in_tree_widget_drawing");
   CMUX_BIND(browser_in_tree_draw_now, "cmux_browser_in_tree_draw_now");
+  CMUX_BIND(download_get_danger_type, "cmux_download_get_danger_type");
+  CMUX_BIND(download_get_insecure_status, "cmux_download_get_insecure_status");
+  CMUX_BIND(download_validate_dangerous, "cmux_download_validate_dangerous");
+  CMUX_BIND(download_validate_insecure, "cmux_download_validate_insecure");
   CMUX_BIND(set_unexportable_key_access_group, "cmux_set_unexportable_key_access_group");
   CMUX_BIND(dbsc_is_supported, "cmux_dbsc_is_supported");
   CMUX_BIND(set_partitioned_cookie, "cmux_set_partitioned_cookie");
@@ -572,6 +587,7 @@ int cmux_shim_initialize(const char* framework_dir, const char* main_bundle_path
   if (!CefInitialize(args, settings, MakeApp(std::move(switches)), nullptr)) {
     return 0;
   }
+  g_cef_initialized = true;
   StopChromiumWindowRestorationData();
   return 1;
 }
@@ -611,6 +627,7 @@ int cmux_shim_window_count(void) {
 }
 
 void cmux_shim_shutdown(void) {
+  g_cef_initialized = false;
   if (fork_api().set_observer) {
     fork_api().set_observer(nullptr, nullptr);
   }
@@ -631,6 +648,7 @@ void cmux_shim_shutdown(void) {
   request_contexts().clear();
   // Download callbacks hold Chromium objects: release them first.
   ForgetDownloads();
+  ForgetSafeBrowsingHolds();
   ForgetPermissionPrompts();
   ForgetLocation();
   ForgetCaptures();
