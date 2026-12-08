@@ -70,6 +70,11 @@ impl Hub {
             cwd: meta.cwd.clone(),
             codex_bridge,
             codex_prompt_suggestions: codex_bridge && self.codex_suggests(session),
+            codex_broker_cache: if codex_bridge {
+                crate::codex_app_server::broker_cache::local_root(meta.remote_origin)
+            } else {
+                None
+            },
             translator,
             socket: crate::agent_host::socket_path(&hosts, &session.id),
             hosts_dir: hosts,

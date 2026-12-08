@@ -95,6 +95,7 @@ enum ResourceControl {
         case .tab(let id): ["kind": "tab", "id": .string(id)]
         case .workspace(let id): ["kind": "workspace", "id": .string(id)]
         case .everything: ["kind": "everything"]
+        case .pages(let ids): ["kind": "pages", "ids": .array(ids.map { .string($0) })]
         }
         return [
             "target": targetJSON,

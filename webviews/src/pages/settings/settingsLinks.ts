@@ -15,6 +15,7 @@
 //                                                `connections/github`, `github`, `accounts/github`
 import { categories, categoryById, defaultCategory, homes, isCard, isCategory, type CategoryCard } from "./categories";
 import { legacyPart } from "./legacyLinks";
+import { phase1CustomRowSection } from "./phase1Overhaul";
 import { schema } from "./schema";
 
 /** A named connection: the category that draws it, the focus its card reads, the element it lands on. */
@@ -102,6 +103,8 @@ type FocusHit = { section: string; focus: string | null; card: CategoryCard | nu
 function resolveFocus(focus: string, category: string | null, pathSection: string | undefined): FocusHit | null {
   const home = homes.get(focus);
   if (home) return { section: home.category, focus, card: null, target: rowTarget(focus), required: false };
+  const customSection = phase1CustomRowSection(focus);
+  if (customSection) return { section: customSection, focus, card: null, target: rowTarget(focus), required: false };
   if (focus.startsWith("card.")) {
     const card = focus.slice("card.".length);
     const where = cardHome(card, category);

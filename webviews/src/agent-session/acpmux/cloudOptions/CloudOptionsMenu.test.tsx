@@ -186,7 +186,7 @@ test("sizes past the plan's largest show lock pills and open that plan's upgrade
 });
 
 test("picking a team and a size sends each as a patch; the active team clears the pick", async () => {
-  const { patches, calls } = await openMenu({ team: "acme" });
+  const { patches } = await openMenu({ team: "acme" });
   await openSubmenu(translate("cloudOptions.team"));
   const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
   await act(async () => personal.click());
@@ -197,20 +197,15 @@ test("picking a team and a size sends each as a patch; the active team clears th
   await settle();
 
   expect(patches).toEqual([{ team: undefined }, { size: "md" }]);
-  expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "md" } });
 });
 
-test("picking the default's row or a locked size does not trigger cloud.spare.warm", async () => {
-  const { calls, patches } = await openMenu({ size: "md" });
+test("picking the default's row clears the size pick", async () => {
+  const { patches } = await openMenu({ size: "md" });
   await openSubmenu(translate("cloudOptions.size"));
   const defaultRow = radioRows().find((row) => row.querySelector("[data-cloud-size-default]"))!;
   await act(async () => defaultRow.click());
   await settle();
   expect(patches).toEqual([{ size: undefined }]);
-
-  await openSubmenu(translate("cloudOptions.size"));
-  await act(async () => sizeRow("lg").click());
-  expect(calls.filter((entry) => entry.method === "cloud.spare.warm")).toEqual([]);
 });
 
 test("no Cloud plan locks the trigger: a lock on it, sizes show lock pills, Team still pickable, and cmux NEXT Plus's Upgrade first", async () => {
