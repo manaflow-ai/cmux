@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextBrowserImport
 import CoreGraphics
 @testable import CmuxNextOnboarding
@@ -100,6 +101,47 @@ struct ImmersiveSystemSettingsHandoffTests {
         #expect(HandoffPlacementMath.screenIndex(of: CGRect(x: 300, y: 100, width: 723, height: 640), in: screens) == 0)
         #expect(HandoffPlacementMath.screenIndex(of: CGRect(x: 2000, y: -500, width: 723, height: 640), in: screens) == 1)
         #expect(HandoffPlacementMath.screenIndex(of: CGRect(x: -5000, y: 0, width: 10, height: 10), in: screens) == nil)
+    }
+
+    // MARK: Refocus never moves a window
+
+    /// Leo: "focusing away from that display then clicking back onto it makes it jump". Resign (the stack drops to
+    /// `.normal`) then become active again, with the stage on a second display: every window is back at its level,
+    /// in place, its frame unchanged; only a change of stage or display asks for a layout.
+    @Test func refocusAcrossTwoDisplaysRestoresLevelsWithoutMovingAWindow() {
+        // The stage on a display right of the built-in one, the cmux window on the built-in display.
+        let stageScreen = NSRect(x: 1512, y: -200, width: 3008, height: 1692)
+        func window(_ frame: NSRect, level: NSWindow.Level) -> NSWindow {
+            let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.setFrame(frame, display: false)
+            window.level = level
+            window.alphaValue = 0
+            window.orderFrontRegardless()
+            return window
+        }
+        let backdrop = window(stageScreen, level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1))
+        let overlay = window(stageScreen, level: NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 5))
+        let app = window(NSRect(x: 200, y: 100, width: 1100, height: 720), level: .normal)
+        defer { [backdrop, overlay, app].forEach { $0.orderOut(nil) } }
+        let frames = [backdrop.frame, overlay.frame, app.frame]
+
+        // Resign: the snapshot, then every window drops to `.normal` (focus went to the other display).
+        let snapshot = StageLevelSnapshot([backdrop, overlay, app], stage: .permissions, screenFrame: stageScreen,
+                                          ordered: [overlay, backdrop, app])
+        [backdrop, overlay].forEach { $0.level = .normal }
+        // Become active again: same stage, same display.
+        #expect(snapshot.isCurrent(stage: .permissions, screenFrame: stageScreen))
+        snapshot.restore()
+        #expect(backdrop.level.rawValue == NSWindow.Level.statusBar.rawValue + 1)
+        #expect(overlay.level.rawValue == NSWindow.Level.statusBar.rawValue + 5)
+        #expect(app.level == .normal)
+        #expect([backdrop.frame, overlay.frame, app.frame] == frames, "a refocus never moves a window")
+        #expect(snapshot.entries.map(\.window) == [app, backdrop, overlay], "back to front")
+
+        // A new stage or a new display is not a refocus: the caller lays the stage out instead.
+        #expect(!snapshot.isCurrent(stage: .importData, screenFrame: stageScreen))
+        #expect(!snapshot.isCurrent(stage: .permissions, screenFrame: NSRect(x: 0, y: 0, width: 1512, height: 982)))
     }
 
     // MARK: Every hand-off takes the route

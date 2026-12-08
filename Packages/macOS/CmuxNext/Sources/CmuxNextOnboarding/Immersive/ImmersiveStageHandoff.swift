@@ -21,6 +21,8 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private var task: Task<Void, Never>?
     private var keyObserver: (any NSObjectProtocol)?
     private var stage: ImmersiveStage?
+    /// The levels from before the stack stepped aside, put back on return without a layout.
+    private var snapshot: StageLevelSnapshot?
     /// How long another app, panel or alert may take to come in front before the stage comes back.
     static let leaveBoundMs = 4000
 
@@ -68,11 +70,14 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     /// Called by every layout: a stage change ends the hand-off (the person moved on).
     func stageChanged(to stage: ImmersiveStage) {
         defer { self.stage = stage }
-        guard let previous = self.stage, previous != stage, state.end() == .restore else { return }
+        guard let previous = self.stage, previous != stage else { return }
+        snapshot = nil
+        guard state.end() == .restore else { return }
         tearDown()
     }
 
     func stop() {
+        snapshot = nil
         _ = state.end()
         tearDown()
         stage = nil
@@ -96,6 +101,10 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     /// Every stage window to `.normal` in place: whatever activates next opens over the stage.
     private func yieldLevels(appWindowToo: Bool) {
         guard let controller else { return }
+        if snapshot == nil {
+            snapshot = StageLevelSnapshot(stageWindows + [controller.featuredAppWindow].compactMap(\.self), stage: controller.state.stage,
+                                          screenFrame: controller.lockedStageScreenFrame)
+        }
         controller.syncPresentationOptions(for: controller.state.stage)
         for window in stageWindows where window.level != .normal { window.level = .normal }
         if appWindowToo, let app = controller.featuredAppWindow, controller.state.stage != .splash {
@@ -119,10 +128,36 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
 
     private func apply(_ effect: OnboardingHandoffState.Effect) {
         guard effect == .restore else { return }
+        let reason = state.reason
         tearDown()
-        // Inactive: the next activation lays the stage out (`handleAppDidBecomeActive`, idle again).
-        guard let controller, controller.isPresented, NSApp.isActive else { return }
+        if reason?.showsAppWindow == true { snapshot = nil } // the cmux window came forward: the layout hides it again
+        // Inactive: the next activation puts the stage back (`refocused`).
+        guard let controller, controller.isPresented, NSApp.isActive, !refocused() else { return }
         controller.applyWindowLayout(stage: controller.state.stage, beat: controller.state.tourBeat)
+    }
+
+    /// cmux is active again (or a hand-off ended while it is): true when the stage is back as it was, its
+    /// levels restored in place, so the caller lays nothing out (a refocus never moves a window). False when
+    /// the stage or its display changed since it stepped aside, or the cmux window came forward: lay it out.
+    func refocused() -> Bool {
+        guard state.isIdle, let controller else { return true }
+        guard let saved = snapshot else {
+            controller.syncPresentationOptions(for: controller.state.stage)
+            return true
+        }
+        snapshot = nil
+        guard saved.isCurrent(stage: controller.state.stage, screenFrame: controller.resolveLockedStageScreen()?.frame) else { return false }
+        controller.syncPresentationOptions(for: controller.state.stage)
+        saved.restore()
+        return true
+    }
+
+    /// Screen parameters changed: true only when the stage's display itself changed (moved, resized, gone),
+    /// not for the Dock or menu bar showing on another display.
+    func stageScreenChanged() -> Bool {
+        guard let controller else { return false }
+        let before = controller.lockedStageScreenFrame
+        return before == nil || controller.resolveLockedStageScreen()?.frame != before
     }
 
     private func tearDown() {
@@ -176,6 +211,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         guard let controller, !reason.showsAppWindow else { return state.placed(.otherDisplay) }
         controller.lockedStageScreen = target
         controller.lockedStageScreenFrame = target.frame
+        snapshot = nil
         controller.applyWindowLayout(stage: controller.state.stage, beat: controller.state.tourBeat)
         state.placed(.followed)
     }

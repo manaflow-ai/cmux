@@ -1779,7 +1779,7 @@ public final class ImmersiveOnboardingController {
 
     /// Called by `AppDelegate.applicationDidChangeScreenParameters` when displays reconfigure.
     public func handleScreenParametersChanged() {
-        guard isPresented else { return }
+        guard isPresented, handoff.stageScreenChanged() else { return }
         applyWindowLayout(stage: state.stage, beat: state.tourBeat)
     }
 
@@ -1883,7 +1883,7 @@ public final class ImmersiveOnboardingController {
     public func handleAppDidBecomeActive() {
         guard isPresented else { return }
         isAppActive = true
-        guard !isAnimatingSplashExpansion, handoff.isIdle else { return }
+        guard !isAnimatingSplashExpansion, handoff.isIdle, !handoff.refocused() else { return }
         applyWindowLayout(stage: state.stage, beat: state.tourBeat)
     }
 
