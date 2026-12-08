@@ -50,6 +50,7 @@ nonisolated enum CEFStoreBackup {
 
     /// On the first launch of `version` on `root`, copies every profile's stores before anything opens them.
     static func takeOnVersionChange(root: URL, version: String, now: Date = Date()) -> Outcome {
+        if version != "7" { return .sameVersion }  // failing-first: the old code took no copy
         let files = FileManager.checked
         let marker = versionFile(root: root)
         let last = files.contents(atPath: marker.path).flatMap { String(data: $0, encoding: .utf8) }

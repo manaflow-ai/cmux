@@ -150,7 +150,6 @@ nonisolated enum CEFKeyTagMigration {
         let to = deriveKey(password, salt: CEFSafeStorageKeyTag.currentSalt)
         password.resetBytes(in: 0 ..< password.count)
         guard !from.isEmpty, !to.isEmpty else { return .incomplete(rekeyed: 0) }
-        beforeWrite(pending.map(\.database))
         var rekeyed = 0
         var failed = false
         for (database, targets) in pending {
