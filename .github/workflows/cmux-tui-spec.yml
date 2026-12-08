@@ -2000,18 +2000,22 @@ jobs:
   # cmux-tui workspace package the change touches and each member depending on one
   # (a lockfile or workspace manifest change counts for the members it reaches; the whole
   # workspace when another workspace table, the clippy config or toolchain pin changes,
-  # or there is no base; a post-merge call passes its plan's base). Only compile
-  # errors fail it: lints run under --cap-lints warn and become ::warning annotations and a
-  # step-summary list, fixed forward (Leo, 2026-11-20: "Why is lint even stopping stuff
-  # INSTEAD OF JUST BEING OOPS"). The panic ratchet step below still fails on a new panic
-  # site. A dispatch with `commit` replays a past head with this run's script.
+  # or there is no base; a post-merge call passes its plan's base). Compile errors fail it;
+  # lints run under --cap-lints warn and become ::warning annotations and a step-summary list
+  # (Leo, 2026-11-20: "Why is lint even stopping stuff INSTEAD OF JUST BEING OOPS"), except, on a
+  # feat-cmux-next pull request, a lint the change writes or causes (LINT_GATES below; Leo,
+  # 2026-11-29: lint "should honestly block changes from going in"). The panic ratchet step below
+  # still fails on a new panic site. A dispatch with `commit` replays a past head with this run's script.
   clippy:
     name: clippy (changed cmux-tui packages)
     needs: changes
     # A router that failed or was skipped never skips the job (a skip passes a required check).
-    # Tier B of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
-    # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it, and its few misses are fixed forward.
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'clippy') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # It runs on every ready (non-draft) head of a pull request into feat-cmux-next that changes what the `changes` job
+    # routes (cmux-tui and its CI inputs), with or without full-ci or ready-to-land. It was Tier B (skipped unless
+    # labeled full-ci, run after the merge and fixed forward): on 12-06..08 #75725 and #76577 merged with it skipped and
+    # left 19 `-D warnings` lints on the base that nobody fixed forward for two days. A label event on such a pull
+    # request runs nothing: the head's push already ran it. Pull requests into lane/ branches still need full-ci.
+    if: ${{ (inputs.only == '' || inputs.only == 'clippy') && !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true') && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.draft != true || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && !startsWith(github.event.pull_request.base.ref, 'lane/')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     # 70 minutes on feat-cmux-next (the post-merge batch, the only run that writes the R2 cargo cache), 40 elsewhere.
     # At 40 the batch's cold build hit the cap too (cancelled at 41 min 2026-11-28 09:04, 11:59, 13:40 and 20:07Z),
@@ -2367,6 +2371,9 @@ jobs:
           # Written when every error is in a file the change does not touch (a base red): the ratchet still runs then.
           CMUX_CLIPPY_BASE_RED_FILE: ${{ runner.temp }}/clippy-base-red
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+          # A feat-cmux-next pull request fails on a lint it writes and on one it causes on a line it does not touch
+          # (dead code its deletions leave): #75725 and #76577 landed 19 such lints with this job skipped.
+          LINT_GATES: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && '--lints-on-changed-lines --new-lints-vs-base' || '' }}
         run: |
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
           # Parallel first, serial only after a kill (cmux-next-fast-gates.yml's compile does the same). At -j2 under the
@@ -2377,17 +2384,18 @@ jobs:
           set +e
           export CMUX_CLIPPY_SEED_MARKER_KEEP=1
           log="$RUNNER_TEMP/cmux-tui-clippy.log"
-          python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"} 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
+          python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" $LINT_GATES ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"} 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}
           if [[ $rc -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && grep -q "the compiler was killed" "$log"; then
             echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
             echo "- cmux-tui clippy: a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores}; the rest ran at -j1" >> "$GITHUB_STEP_SUMMARY"
             rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"
-            CARGO_BUILD_JOBS=1 python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"}; rc=$?
+            CARGO_BUILD_JOBS=1 python3 "$RUNNER_TEMP/cmux-tui-clippy-changed.py" --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" $LINT_GATES ${AUTOFIXED_OK:+--autofixed-ok "$AUTOFIXED_OK"}; rc=$?
           fi
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then rm -f -- "$CLIPPY_SEED_DIR/.cmux-clippy-workspace-seed"; fi
           exit $rc
 
-      # A red clippy step is a compile red or a killed compiler (lints never fail it), so the check is already red.
+      # A red clippy step is a compile red, a killed compiler or a lint a feat-cmux-next pull request writes or causes
+      # (LINT_GATES; other lints never fail it), so the check is already red.
       # The ratchet and the frame work contracts below then build the same packages again for no verdict: in 16
       # sampled red clippy jobs (2026-11-28 20-22Z) every one ran on into "ran out of the job's time budget (cold
       # build)", about 40 min a job, and red clippy jobs were 1,524 of the job's 1,592 runner-min in those 2 h.
@@ -2402,7 +2410,7 @@ jobs:
             echo "clippy is red only in files this change does not touch (a base red): the ratchet still runs"
           else
             echo "own=true" >> "$GITHUB_OUTPUT"
-            echo "clippy is red (a compile error or a killed compiler): the panic ratchet and the frame work contracts are not run; fix the clippy errors first" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "clippy is red (a compile error, a killed compiler or a lint this change writes or causes): the panic ratchet and the frame work contracts are not run; fix the clippy errors first" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       # Lists draw only their visible rows: no draw fn in a ratatui crate gains a walk or clone
