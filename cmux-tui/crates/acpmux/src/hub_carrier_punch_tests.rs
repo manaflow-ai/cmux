@@ -616,6 +616,164 @@ async fn a_udp_answer_gives_the_public_ip_on_the_punch_port() {
     assert_eq!(found, Some(("34.118.2.9:40000".parse().unwrap(), reflexive::Learned::UdpIp)));
 }
 
+/// One side of a punch pair across real networks (the netns testbed, two hosts): run by hand,
+/// one process per side, with `PUNCH_PAIR="ROLE BASE RUNS T0 PEERS MODE"` (ROLE dial or
+/// answer, PEERS comma-separated IPs tried on BASE+run, T0 the unix second both start, MODE
+/// claim or legacy). Prints one JSON line per run: whether a Noise-initiator end and a
+/// responder end met on one connection. `legacy` is the pre-claim rule (every accepted
+/// connection is the responder's), so one harness reads before and after.
+#[tokio::test]
+#[ignore = "a measurement run by hand across two network namespaces or hosts"]
+async fn punch_pair_side() {
+    use tokio::io::AsyncReadExt;
+    let spec = std::env::var("PUNCH_PAIR").expect("PUNCH_PAIR");
+    let f: Vec<&str> = spec.split_whitespace().collect();
+    let [role, base, runs, t0, peers, mode] = f.as_slice() else { panic!("PUNCH_PAIR fields") };
+    let (dial, claim) = (*role == "dial", *mode == "claim");
+    let (base, runs, t0): (u16, u16, f64) =
+        (base.parse().unwrap(), runs.parse().unwrap(), t0.parse().unwrap());
+    for run in 0..runs {
+        let port = base + run;
+        let toward: Vec<SocketAddr> =
+            peers.split(',').map(|ip| SocketAddr::new(ip.parse().unwrap(), port)).collect();
+        let nonce = claim.then_some(0x1000 + u64::from(run));
+        // 10 s apart: a side takes up to ~7.3 s per punch (window, late handover, read), so 6 s let
+        // the two sides drift out of step from run to run.
+        let start = t0 + f64::from(run) * 10.0;
+        let listener = punch_listener(port).unwrap();
+        let punches = Arc::new(Punches::default());
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        let _guard = nonce
+            .map(|n| punches.claim_nonce(n, if dial { Claim::Dial(tx) } else { Claim::Answer }));
+        // The listener: claimed, a dial's connection goes to its punch and an answer's is the
+        // responder's; legacy, every accepted connection is the responder's. As the carrier's
+        // listener hands each to Incoming, it keeps accepting: every responder end goes to `ends`.
+        let (ends_tx, mut ends) =
+            tokio::sync::mpsc::unbounded_channel::<(TcpStream, &'static str)>();
+        {
+            let (punches, ends_tx) = (punches.clone(), ends_tx.clone());
+            // Open from now until the punch is over: the side may wait up to a run's spacing for
+            // its start, and a listener bounded from now (5 s, as before) was gone by then.
+            let epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64();
+            let until = tokio::time::Instant::now()
+                + Duration::from_secs_f64((start - epoch).max(0.0))
+                + PUNCH_WINDOW
+                + Duration::from_secs(4);
+            tokio::spawn(async move {
+                while let Ok(Ok((mut tcp, _))) =
+                    tokio::time::timeout_at(until, listener.accept()).await
+                {
+                    let Some(n) = nonce else {
+                        let _ = ends_tx.send((tcp, "accepted"));
+                        continue;
+                    };
+                    if preamble_accepted(&tcp).await != Some(n) {
+                        continue;
+                    }
+                    let Some(claimed) = punches.claimed(n) else { continue };
+                    if tcp.write_all(&claim_preamble(n)).await.is_err() {
+                        continue;
+                    }
+                    match claimed {
+                        Claimed::Dial(tx) => {
+                            let _ = tx.send((tcp, toward_any()));
+                        }
+                        Claimed::Answer => {
+                            let _ = ends_tx.send((tcp, "accepted"));
+                        }
+                    }
+                }
+            });
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        tokio::time::sleep(Duration::from_secs_f64((start - now).max(0.0))).await;
+        let opened = open_toward(port, &toward, PUNCH_WINDOW, nonce);
+        // Dial: the initiator's end is its own connect or, claimed, the far side's handed over,
+        // as `punch` picks it. Answer: as serve_offer and the listener do, every end it gets
+        // (its own connect and each accepted one) is a responder; the punch met when the
+        // initiator's end is one of them.
+        let (met, how) = if dial {
+            drop(ends_tx);
+            let (end, how) = tokio::select! {
+                o = opened => (o.map(|(t, _)| t), "connect"),
+                h = &mut rx, if claim => (h.ok().map(|(t, _)| t), "handed"),
+            };
+            let (end, how) = match end {
+                None if claim && how == "connect" => {
+                    let late = tokio::time::timeout(Duration::from_secs(1), &mut rx).await;
+                    (late.ok().and_then(|h| h.ok()).map(|(t, _)| t), "handed")
+                }
+                end => (end, how),
+            };
+            let met = match end {
+                Some(mut t) => {
+                    let _ = t.write_all(b"init").await;
+                    let mut b = [0u8; 4];
+                    matches!(
+                        tokio::time::timeout(Duration::from_secs(3), t.read_exact(&mut b)).await,
+                        Ok(Ok(_))
+                    ) && &b == b"resp"
+                }
+                None => false,
+            };
+            (met, how)
+        } else {
+            drop(opened);
+            let toward = toward.clone();
+            tokio::spawn(async move {
+                if let Some((t, _)) = open_toward(port, &toward, PUNCH_WINDOW, nonce).await {
+                    let _ = ends_tx.send((t, "connect"));
+                }
+            });
+            let mut responders = tokio::task::JoinSet::new();
+            let until = tokio::time::Instant::now() + PUNCH_WINDOW + Duration::from_secs(4);
+            let respond = |mut t: TcpStream, how: &'static str| async move {
+                let mut b = [0u8; 4];
+                let ok =
+                    matches!(tokio::time::timeout_at(until, t.read_exact(&mut b)).await, Ok(Ok(_)))
+                        && &b == b"init";
+                if ok {
+                    let _ = t.write_all(b"resp").await;
+                }
+                ok.then_some(how)
+            };
+            let mut met = None;
+            loop {
+                tokio::select! {
+                    e = ends.recv() => match e {
+                        Some((t, how)) => { responders.spawn(respond(t, how)); }
+                        None => break,
+                    },
+                    Some(Ok(Some(how))) = responders.join_next() => { met = Some(how); break; }
+                    _ = tokio::time::sleep_until(until) => break,
+                }
+            }
+            while met.is_none() {
+                match responders.join_next().await {
+                    Some(Ok(Some(how))) => met = Some(how),
+                    Some(_) => {}
+                    None => break,
+                }
+            }
+            (met.is_some(), met.unwrap_or("none"))
+        };
+        println!(
+            "{{\"role\":\"{role}\",\"mode\":\"{mode}\",\"run\":{run},\"how\":\"{how}\",\"met\":{met}}}"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+fn toward_any() -> SocketAddr {
+    SocketAddr::from(([0, 0, 0, 0], 0))
+}
+
 #[test]
 fn pop_stun_is_off_unless_named_on() {
     for off in [None, Some(""), Some("0"), Some("off"), Some("nope")] {
