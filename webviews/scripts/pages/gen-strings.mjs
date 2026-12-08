@@ -514,6 +514,25 @@ export const PAGES = {
       },
     ],
   },
+  // The Cmd+Shift+P Cloud pricing sheet (cmux-page://cmux.cloud-pricing/) shares CloudPricingCards
+  // with the agent chat pane and reads the same pricing keys from acpmux/Localizable.xcstrings.d.
+  "cloud-pricing": {
+    out: "webviews/src/pages/cloud-pricing/generated/strings.json",
+    catalogs: [
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: (all) =>
+          all.filter(
+            (key) =>
+              key.startsWith("pricing.") ||
+              key.startsWith("cloudStart.pricing.") ||
+              key === "cloudStart.plans.title" ||
+              key === "cloudStart.plans.subscribeFailed" ||
+              key === "image.close",
+          ),
+      },
+    ],
+  },
   // The icon picker (cmux-page://cmux.icon-picker/) has no Swift page; its table lives next to it.
   "icon-picker": {
     out: "webviews/src/pages/icon-picker/generated/strings.json",
