@@ -65,7 +65,7 @@ jobs:
   compile:
     name: tip compile (cmux-tui workspace)
     if: ${{ github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (fromJSON(vars.RUNNER_POOLS).overflow_linux_l || vars.CI_OVERFLOW_LINUX_L) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The tip's compile over the seed (about 10 min; 26 min when the seed misses) and at most 6 bisect probes
     # (64 suspects), each incremental in the same target.
     timeout-minutes: 90
@@ -193,7 +193,7 @@ jobs:
     needs: compile
     if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && (needs.compile.outputs.verdict == 'green' || (needs.compile.outputs.verdict == 'red' && needs.compile.outputs.culprit != '')) }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: write

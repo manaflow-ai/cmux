@@ -303,7 +303,7 @@ jobs:
     needs: linux
     if: ${{ always() && github.repository_owner == 'manaflow-ai' }}
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The markers' download takes seconds, its pushes up to 120 s each.
     timeout-minutes: 10
     permissions:
