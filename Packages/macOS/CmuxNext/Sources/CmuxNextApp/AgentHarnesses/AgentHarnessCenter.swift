@@ -1,6 +1,7 @@
 import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextAgentUpdates
+import CmuxNextHomeModel
 import CmuxNextSettings
 import Foundation
 import Observation
@@ -172,19 +173,46 @@ final class AgentHarnessCenter {
     }
 
     /// The daemon's harnesses a Chief's own turns can run on, for the Chief Settings picker: the
-    /// Chief harness (family `chief`, the person's chat with a Chief) and terminal-only harnesses
-    /// never run a Chief turn (the brain refuses both, `harness_gate`), so they are not offered.
+    /// Chief harness (family `chief`, the person's chat with a Chief), terminal-only harnesses and
+    /// ones acpmux marks unavailable never run a Chief turn (the brain refuses them, `harness_gate`),
+    /// so they are not offered. Nor is a second name for one launch: acpmux keeps `codex-acp` and
+    /// `codex-app-server` as aliases of the `codex` bridge (same kind, argv and env), and the picker
+    /// listed Codex three times.
     func chiefEngines() async throws -> [String] {
         Self.chiefEngines(in: try await call(.list)["harnesses"]?.objectValue ?? [:])
     }
 
-    /// ``chiefEngines()`` over one `_acpmux/harnesses` `harnesses` object, sorted by id.
+    /// ``chiefEngines()`` over one `_acpmux/harnesses` `harnesses` object, sorted by id. Of profiles
+    /// that launch the same thing, the official engine's id is kept, else the shortest id.
     nonisolated static func chiefEngines(in harnesses: [String: JSONValue]) -> [String] {
-        harnesses.compactMap { id, profile in
-            let family = profile["family"]?.stringValue
-            let kind = profile["kind"]?.stringValue
-            return family == "chief" || kind == "terminal" ? nil : id
-        }.sorted()
+        let runnable = harnesses.filter { _, profile in
+            let unavailable = profile["unavailable"].map { $0 != .null && $0 != .bool(false) } ?? false
+            return profile["family"]?.stringValue != "chief" && profile["kind"]?.stringValue != "terminal" && !unavailable
+        }
+        // What a profile launches and starts on; nil (never an alias) when the daemon did not send
+        // its argv. Its models and defaults count: a profile of its own (`particle`: opencode with
+        // its own model) shares argv with another but is not one.
+        func launch(_ profile: JSONValue) -> JSONValue? {
+            guard let argv = profile["argv"], argv.arrayValue?.isEmpty == false else { return nil }
+            return .array(["kind", "env", "model", "effort", "models", "defaults", "policy"]
+                .map { profile[$0] ?? .null } + [argv])
+        }
+        let official = Set(ChiefBackend.official.map(\.id))
+        // The canonical name first: an official engine, then the shortest id, then by id.
+        let ordered = runnable.keys.sorted { a, b in
+            let rank = { (id: String) in (official.contains(id) ? 0 : 1, id.count) }
+            return rank(a) != rank(b) ? rank(a) < rank(b) : a < b
+        }
+        var launches: [JSONValue] = []
+        var kept: [String] = []
+        for id in ordered {
+            if let target = runnable[id].flatMap(launch) {
+                if launches.contains(target) { continue }
+                launches.append(target)
+            }
+            kept.append(id)
+        }
+        return kept.sorted()
     }
 
     /// `_acpmux/harness/health` (cx-ny85): the daemon's last check of every harness.

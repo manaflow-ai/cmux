@@ -58,6 +58,33 @@ fn the_picker_never_offers_the_coderouter_route() {
 }
 
 #[test]
+fn two_harnesses_of_one_name_read_apart_in_the_picker() {
+    // acpmux lists `antigravity` (agy) and `gemini` (the Gemini CLI); both read as "Antigravity",
+    // and the picker showed two same-titled items (PR 77080's Chief card).
+    let request = json!({ "listed": ["antigravity", "codex", "gemini", "opencode"] });
+    let items = op("harnessItems", request);
+    let items = items.as_array().expect("items");
+    let title = |id: &str| -> String {
+        items
+            .iter()
+            .find(|item| item["value"] == id)
+            .and_then(|item| item["title"].as_str())
+            .unwrap_or_else(|| panic!("{id} offered"))
+            .to_owned()
+    };
+    assert_eq!(title("antigravity"), "Antigravity");
+    assert_eq!(title("gemini"), "Antigravity (gemini)");
+    assert_eq!(title("opencode"), "OpenCode");
+    // An official engine listed again is offered once.
+    assert_eq!(items.iter().filter(|item| item["value"] == "codex").count(), 1);
+    let mut titles: Vec<&str> = items.iter().filter_map(|item| item["title"].as_str()).collect();
+    let count = titles.len();
+    titles.sort_unstable();
+    titles.dedup();
+    assert_eq!(titles.len(), count, "no two items share a title");
+}
+
+#[test]
 fn model_ids_read_as_names() {
     for (id, name) in [
         ("claude-opus-5-5", "Claude Opus 5.5"),
