@@ -34,24 +34,10 @@ fn signed_in_cmux_models_are_built_in_on_the_platform_the_app_runs_against() {
     assert_eq!(cmux.model.as_deref(), Some("particle-ai/particle-1"));
     assert_eq!(
         cmux.models,
-        vec![
-            DeclaredModel::Full {
-                id: "particle-ai/particle-1".into(),
-                name: Some("Particle-1 (Lil Cmux)".into()),
-            },
-            DeclaredModel::Full {
-                id: "deepseek-ai/deepseek-v41-flash-1017".into(),
-                name: Some("DeepSeek V4.1 Flash".into()),
-            },
-            DeclaredModel::Full {
-                id: "moonshotai/kimi-k3.1-pro".into(),
-                name: Some("Kimi K3.1 Pro".into()),
-            },
-            DeclaredModel::Full {
-                id: "particle-ai/glm-5.3-flash".into(),
-                name: Some("GLM 5.3 Flash".into()),
-            },
-        ]
+        vec![DeclaredModel::Full {
+            id: "particle-ai/particle-1".into(),
+            name: Some("Particle-1".into()),
+        }]
     );
     // No key and no token anywhere in the profile.
     assert!(!cmux.env.contains_key(byo_endpoint::ANTHROPIC_KEY_ENV));

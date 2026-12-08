@@ -39,15 +39,11 @@ pub const CMUX_MODELS_PROFILE: &str = "cmux";
 /// (cmux-platform `SignedInFree.ts`; cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
 pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
 
-/// The live Particle models declared on the built-in cmux models harness, default first, with
-/// friendly display names so every Particle model renders cleanly locally even before the backend
-/// offer list arrives.
-pub const CMUX_MODELS_DEFAULT_MODELS: &[(&str, &str)] = &[
-    (CMUX_MODELS_DEFAULT_MODEL, "Particle-1 (Lil Cmux)"),
-    ("deepseek-ai/deepseek-v41-flash-1017", "DeepSeek V4.1 Flash"),
-    ("moonshotai/kimi-k3.1-pro", "Kimi K3.1 Pro"),
-    ("particle-ai/glm-5.3-flash", "GLM 5.3 Flash"),
-];
+/// The default Particle model declared on the built-in cmux models harness so it renders cleanly
+/// locally before the backend offer list arrives (paid plans add the other Particle models from
+/// `/v1/inference/included`).
+pub const CMUX_MODELS_DEFAULT_MODELS: &[(&str, &str)] =
+    &[(CMUX_MODELS_DEFAULT_MODEL, "Particle-1")];
 
 /// The cmux platform origin for the built-in `cmux` models harness:
 /// 1. `CMUX_PLATFORM_ORIGIN` / `CMUX_PLATFORM_URL` (`platform_origin_from`), else
