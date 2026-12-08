@@ -11,8 +11,7 @@ import Testing
     /// The browser toolbar's glyphs: navigation, the Extensions puzzle and the pinnable buttons.
     /// Each one's ink must match the back arrow's 14.4 keyline. The rounded bookmark star fits to
     /// 13.0 (instead of 14.4) because rounding off the 5 sharp tips shortens its outer bounds
-    /// without shrinking its body; 13.0 keeps the same optical mass and stroke weight as the
-    /// prior star across all five densities (`OmnibarTrailingGlyphsTests`).
+    /// without shrinking its body. The omnibar sizes the rounded star by its ink height.
     private static let toolbarGlyphs: [IconName] = [
         .browserToolbarBack, .browserToolbarForward, .browserToolbarReload,
         .browserToolbarExtensions, .browserToolbarExtensionsCrashed,
@@ -41,8 +40,8 @@ import Testing
         }
         for name in Self.starGlyphs {
             let box = try #require(Self.ink(name), "\(name.rawValue) has no Line fill")
-            #expect(abs(max(box.width, box.height) - 13.0) < 0.1,
-                    "\(name.rawValue)'s ink long side is \(max(box.width, box.height)), want 13.0")
+            #expect(abs(box.width - 13.0) < 0.1 && abs(box.height - 12.33) < 0.1,
+                    "\(name.rawValue)'s ink is \(box.size), want 13.0 by 12.33")
             #expect(abs(box.midX - 12) < 0.1 && abs(box.midY - 12) < 0.1,
                     "\(name.rawValue)'s ink is centered at \(box.midX), \(box.midY), not the grid's 12, 12")
         }

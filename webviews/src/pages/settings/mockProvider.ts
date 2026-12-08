@@ -258,7 +258,10 @@ const cmuxButton = (id: string, title: string, destructive = false) => ({
 export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", AccountsCmux> = {
   signedIn: {
     title: "cmux Account",
+    name: "Sam Okafor",
     detail: "sam@example.com",
+    avatar: null,
+    initials: "SO",
     status: "Signed in",
     statusKind: "success",
     busy: false,
@@ -268,7 +271,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signedOut: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signed out",
     statusKind: "quiet",
     busy: false,
@@ -279,7 +285,10 @@ export const mockCmuxAccount: Record<"signedIn" | "signedOut" | "signingIn", Acc
   },
   signingIn: {
     title: "cmux Account",
+    name: null,
     detail: null,
+    avatar: null,
+    initials: null,
     status: "Signing in…",
     statusKind: "neutral",
     busy: true,
@@ -2720,8 +2729,8 @@ export class MockSettingsProvider {
       { name: "orange", swatch: "#B07A45", fill: "#E0C3A3" },
     ],
     theme: {
-      levels: ["room", "workspace", "terminal"],
-      current: { room: null, workspace: "Dracula", terminal: null },
+      levels: ["room", "workspace"],
+      current: { room: null, workspace: "Dracula" },
       config: { ...mockThemeColors.find((theme) => theme.name === "Apple System Colors")!, name: "" },
     },
     terminal: { ghostty_config: "~/.config/ghostty/config", shell_integration: "zsh" },

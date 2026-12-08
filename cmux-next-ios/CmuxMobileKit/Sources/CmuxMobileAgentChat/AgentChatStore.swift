@@ -586,12 +586,29 @@ public final class AgentChatStore {
     /// applies them first, so the order of events never changes.
     @ObservationIgnored private var pendingChunks: [AgentSessionEvent] = []
     @ObservationIgnored private var chunkFlush: Task<Void, Never>?
+    /// The views that show this chat to a person reading it now: on screen, the app active and the
+    /// view at its newest row (``AgentChatTranscript``). A store can show in more than one view.
+    @ObservationIgnored private var readers: Set<AnyHashable> = []
+    /// Someone reads this chat now. While it holds, what arrives counts as seen and the source tells
+    /// its Mac (``AgentSessionSource/markSeen()``), so the Mac draws no "new since" line for what
+    /// was read on this phone.
+    public var reading: Bool { !readers.isEmpty }
+
+    /// `reader` (a view showing this chat) starts or stops reading it.
+    public func setReading(_ on: Bool, by reader: AnyHashable) {
+        let was = reading
+        if on { readers.insert(reader) } else { readers.remove(reader) }
+        if reading, !was { source.markSeen() }
+        if !reading, was { source.stoppedReading() }
+    }
     /// Waits for the next display frame. nil applies every event at once (tests, macOS).
     @ObservationIgnored var nextFrame: (@MainActor () async -> Void)? = AgentChatStore.defaultNextFrame
     /// Coalesced applies (tests: one per frame, not one per chunk).
     @ObservationIgnored private(set) var chunkFlushes = 0
 
     func receive(_ event: AgentSessionEvent) {
+        // Read as it arrives: the person is at the newest row (the source sends each seq once).
+        defer { if reading { source.markSeen() } }
         guard let nextFrame, Self.isTextChunk(event) else {
             flushChunks()
             apply(event)
@@ -2488,5 +2505,30 @@ extension AgentChatStore {
     /// "Starting Claude…"; the Mac's default agent, not named yet, is "Starting chat…".
     public static func startingText(_ summary: AgentSessionSummary) -> String {
         summary.harness.isEmpty ? "Starting chat…" : "Starting \(summary.agentName)…"
+    }
+}
+
+/// One view's part in ``AgentChatStore/reading``: the store it reads (stopped when the view shows
+/// another store or goes away), and the rule for when a person reads a chat.
+@MainActor
+final class ChatReader {
+    private weak var store: AgentChatStore?
+
+    /// A person reads the chat: its view is on screen and is the page they look at (not a
+    /// neighbour page, the tab grid or a terminal's hidden chat face), nothing it presents covers
+    /// it (a sheet, a file preview), the app is active and the view is at its newest row.
+    nonisolated static func reads(onScreen: Bool, active: Bool, following: Bool, faceHidden: Bool, pageAway: Bool,
+                                  covered: Bool = false) -> Bool {
+        onScreen && active && following && !faceHidden && !pageAway && !covered
+    }
+
+    func show(_ store: AgentChatStore, reading: Bool) {
+        if let old = self.store, old !== store { old.setReading(false, by: ObjectIdentifier(self)) }
+        self.store = store
+        store.setReading(reading, by: ObjectIdentifier(self))
+    }
+
+    isolated deinit {
+        store?.setReading(false, by: ObjectIdentifier(self))
     }
 }
