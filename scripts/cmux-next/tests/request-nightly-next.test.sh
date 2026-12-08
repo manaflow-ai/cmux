@@ -100,6 +100,9 @@ if [[ "\$url" == https://gh-events.cmux.com/compile-checks/v1/* ]]; then
   printf 200; exit 0
 fi
 path="\${url#https://files.cmux.com/cmux-tui/}"; path="\${path%%\?*}"
+if [[ -n "\$CDN_PROBE_LOG" && "\$path" != "\$url" ]]; then
+  printf '%s\n' "\$path" >> "\$CDN_PROBE_LOG"
+fi
 # A -w read of a path listed in $cdn/TRUNC transfers, reports its status, then
 # fails (curl exit 18, a truncated transfer).
 if [[ "\$path" != "\$url" && -n "\$fmt" ]] && grep -qxF "\$path" "$cdn/TRUNC" 2>/dev/null; then
@@ -1085,7 +1088,7 @@ RUN_ID=123 request --tree-ready "$pending"
 # The tip's own push run, queued with its first job waiting for a runner past
 # CMUX_TREE_RUN_STARVED_MIN (30 min), is no run: it builds no tree, so the tip
 # is not requested as building and the rescue dispatch goes (2026-11-19: 40+
-# feat-cmux-next preflights queued on cmux-gcp-lane-build-x64 since 04:21Z).
+# feat-cmux-next preflights queued on cmux-need-l since 04:21Z).
 ago() { python3 -c 'import sys, datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(minutes=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 echo 1 > "$TMP/gh-runs"
 printf '[{"head_sha":"%s","status":"queued"}]\n' "$pending" > "$TMP/gh-active-runs"
@@ -1179,6 +1182,29 @@ RUN_ID=140 request --tree-ready "$older"
 [[ "$status" == 0 ]] && ! dispatched "$older" \
   || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "not promoting ${older:0:12}: the nightly cannot resolve" < <(printf '%s\n' "$out") || fail "the skip must say why:" "$out"
+# The fallback requests this exact commit. A missing golden verdict must
+# leave the older tree unprobed while still letting the tip backfill its own.
+mkdir -p "$src/.github/workflows"
+echo "name: nightly golden compile" > "$src/.github/workflows/nightly-golden-compile.yml"
+git_q -C "$src" add -A; git_q -C "$src" commit -m "require golden compile for fallback"
+golden_fallback=$(git -C "$src" rev-parse HEAD)
+branch "$golden_fallback"
+echo 0 > "$TMP/gh-runs"
+CDN_PROBE_LOG="$TMP/fallback-probes" NIGHTLY_NEXT_TREE_FALLBACK_MINUTES=0 RUN_ID=142 request --tree-ready "$golden_fallback"
+[[ "$status" == 0 ]] && ! dispatched "$golden_fallback" && backfilled \
+  || fail "a tip without golden compile must still backfill its own missing tree:" "$out" "$(cat "$TMP/gh.log")"
+! grep -Fxq "tree/$olderkey/$bin.sha256" "$TMP/fallback-probes" \
+  || fail "an ineligible fallback candidate must make zero requests for the older tree:" "$out"
+echo "success Release compile passed" > "$TMP/gh-golden-$golden_fallback"
+: > "$TMP/fallback-probes"
+CDN_PROBE_LOG="$TMP/fallback-probes" NIGHTLY_NEXT_TREE_FALLBACK_MINUTES=0 RUN_ID=143 request --tree-ready "$golden_fallback"
+[[ "$status" == 0 ]] && dispatched "$golden_fallback" \
+  || fail "a green fallback candidate must still promote using the older tree:" "$out" "$(cat "$TMP/gh.log")"
+grep -Fxq "tree/$olderkey/$bin.sha256" "$TMP/fallback-probes" \
+  || fail "the eligible fallback candidate must probe the older tree:" "$out"
+rm -f "$TMP/gh-runs"
+git_q -C "$src" checkout -q --detach "$older"
+branch "$older"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" < <(printf '%s\n' "$helper") && grep -qx "key=$olderkey" < <(printf '%s\n' "$helper") && grep -qx "commit=$olderbase" < <(printf '%s\n' "$helper") \

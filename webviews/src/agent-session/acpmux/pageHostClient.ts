@@ -4,6 +4,7 @@
 // `postNative`) loads none of them.
 import { createPageClient, isPageError, RECEIVE_NAME, type PageClient } from "../../pages/shared/pageClient";
 import { installNativeMenu } from "../../ui/nativeMenu";
+import { installDragReorderHaptics } from "../../ui/dragReorderHaptics";
 import { NativeError } from "./nativeError";
 
 const RENAMED: Record<string, string> = {
@@ -32,6 +33,7 @@ export function resetPageHostClientForTests(): void {
   if (!client) return;
   client = null;
   installNativeMenu(null);
+  installDragReorderHaptics(null);
   delete (globalThis as Record<string, unknown>)[RECEIVE_NAME];
 }
 

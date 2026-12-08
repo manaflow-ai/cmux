@@ -70,8 +70,10 @@ class Wiring(unittest.TestCase):
 class Reach(unittest.TestCase):
     def test_reach_covers_the_culprits_paths_and_not_unrelated_ones(self):
         paths = reach_mod.reach(ROOT)
-        culprits = ["cmux-tui/crates/cmux-cloud-handlers/src/wake_hint.rs",       # #65536 Hint
-                    "cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
+        # #65536's culprit (cmux-cloud-handlers/src/wake_hint.rs, Hint) left the list when #73277 put the iPhone app
+        # back to 2026-11-22: cmux-mobile-link-ffi no longer depends on cmux-cloud-handlers, so the iPhone Rust compile
+        # does not reach it.
+        culprits = ["cmux-tui/crates/cmux-braid-path/src/race.rs",                 # #59215 RacePolicy
                     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml",   # #56625, #60612
                     "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs",  # #54075
                     "cmux-tui/Cargo.toml", "cmux-tui/rust-toolchain.toml",

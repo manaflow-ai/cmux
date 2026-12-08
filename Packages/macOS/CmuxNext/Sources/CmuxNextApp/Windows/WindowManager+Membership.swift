@@ -61,6 +61,7 @@ extension WindowManager {
         // The last incognito window left (closed, or its last workspace
         // closed): its browser data goes.
         endIncognitoSessionIfUnused()
+        endOrphanInstances()
         recordIncognitoWorkspaces()
         recordSaver.scheduleSave()
     }
@@ -81,13 +82,13 @@ extension WindowManager {
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
                 state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
             }
-            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
+            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
             // A window waiting for the workspace it just created in a new
             // or empty room keeps that room (asked only when the room shows nothing).
             if visible.isEmpty, !claims.pending.values.contains(window.id),
                let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) {
                 state.enterProfile(fallback)
-                visible = WindowProfiles.shown(members(), profile: fallback, machines: machines)
+                visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry)
             }
             // A room change shows the workspace last shown in that room. A top page over a workspace that left stays up (a chat Bring Back took).
             var wanted = preferred[window.id] ?? [], gone = state.workspaceID.map { !visible.contains($0) } ?? false
@@ -312,13 +313,7 @@ extension WindowManager {
         // (New Window opens a new one) used to list them unseen while the window they left closed: in no sidebar.
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
-        // Switcher hidden (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
-        if incognitoSpaces[windowID] == nil, let state = states[windowID], keepsView(state) {
-            pin(ids, to: state.profileID, selectIn: select ? windowID : nil)
-        } else if select, !keepingSpace, incognitoSpaces[windowID] == nil, let state = states[windowID],
-           let room = ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first {
-            state.enterProfile(room)
-        }
+        enterSpace(of: ids, in: windowID, select: select, keepingSpace: keepingSpace) // `WindowManager+SharedSpaces`
         transition(select: select ? [windowID: ids] : [:], gesture: true) { $0.move(ids, to: windowID) }
         return true
     }
