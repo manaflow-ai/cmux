@@ -329,7 +329,9 @@ jobs:
   portable-tests:
     name: app FFI unit tests (Linux)
     if: github.ref == 'refs/heads/feat-cmux-next' && github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt <= 2 && 'cmux-need-xl' || 'cmux-linux' }}
+    # The first attempt can use overflow so these tests don't wait for a release-control runner.
+    # Reruns keep their owned runners even when overflow is enabled.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX) || github.run_attempt <= 2 && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
       contents: read
