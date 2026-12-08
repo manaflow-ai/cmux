@@ -3,7 +3,8 @@ import Foundation
 /// The one-shot offline document used by HTML/SVG artifact cards. It lives on the agent page's
 /// origin so both supported parents can name the same exact endpoint, while the response sandbox
 /// gives the rendered document an opaque origin even when the iframe's HTML is rewritten.
-public nonisolated enum PageArtifactFrame {
+public nonisolated struct PageArtifactFrame {
+    public nonisolated init() {}
     static let endpoint = "cmux-page://cmux.agent/__artifact"
     static let pageID = "cmux.agent"
     public static let parentIDs: Set<String> = [pageID, "cmux.artifacts"]
