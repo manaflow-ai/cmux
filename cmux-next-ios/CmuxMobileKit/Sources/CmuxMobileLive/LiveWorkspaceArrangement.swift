@@ -165,7 +165,7 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         let client = try daemonClient(workspace.macID)
         if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
             guard let index = arrangement.personalIndex(moving: workspace, by: offset, among: visible, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
             }
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])
         } else {
@@ -192,12 +192,12 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
             // section as the Mac's sidebar does.
             guard let arrangement = sync.arrangement, let registry = sync.tree?.registryID,
                   let move = Self.pinMove(workspace, next: anchor, after: after, in: arrangement, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
             }
             try await resource(client, move.operation, move.params, key: "cmux-next-ios-pin-move")
         } else if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
             guard let index = arrangement.personalIndex(placing: workspace, next: anchor, after: after, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
             }
             // The next step of a sort reads the order this move made (the list below reads it again).
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])

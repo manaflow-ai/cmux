@@ -43,6 +43,8 @@ pub(super) fn no_build(target: &str, commit: &str) -> String {
     } else {
         "--in-place tries it in place of this app instead".to_owned()
     };
+    // retry-prompt-ok: `reload-build` names the build that publishes the missing app;
+    // trying again alone cannot pass.
     format!(
         "{target} ({commit}) has no published Release app to run beside your cmux (reload-build with release and publish); {opt_out}"
     )
