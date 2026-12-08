@@ -701,10 +701,9 @@ jobs:
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty
 
+      # An owned runner has no sudo and has these baked in; apt-ensure.sh installs only what is missing.
       - name: Install Linux build dependencies
-        run: |
-          sudo apt-get -o DPkg::Lock::Timeout=120 update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y clang cmake libclang-dev pkg-config
+        run: bash scripts/ci/apt-ensure.sh clang cmake libclang-dev pkg-config
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
