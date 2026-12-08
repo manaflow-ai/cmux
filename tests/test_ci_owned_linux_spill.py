@@ -71,7 +71,7 @@ class Rung(unittest.TestCase):
     def test_a_tail_label_is_written_bare_so_it_still_leads_with_its_jit_label(self) -> None:
         before = FORK + "'cmux-gcp-secret-jit-x64' }}"
         after = spill.rewrite_runs_on(before)
-        self.assertEqual(after, FORK + "github.run_attempt == 1 && 'cmux-gcp-secret-jit-x64' || "
+        self.assertEqual(after, FORK + "github.run_attempt == 1 && !startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-') && 'cmux-gcp-secret-jit-x64' || "
                                        "'nscloud-ubuntu-24.04-amd64-4x16' }}")
         self.assertTrue(secret_jit.leads_with_jit(after))
         self.assertTrue(spill.spills_on_rerun(after, "cmux-gcp-secret-jit-x64"))
@@ -80,7 +80,7 @@ class Rung(unittest.TestCase):
     def test_an_inner_label_is_parenthesized(self) -> None:
         before = FORK + "github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || 'cmux-linux' }}"
         after = spill.rewrite_runs_on(before)
-        self.assertIn("&& (github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16') ||",
+        self.assertIn("&& (github.run_attempt == 1 && !startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-') && cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16') ||".replace("&& cmux", "&& 'cmux"),
                       after)
         self.assertTrue(spill.spills_on_rerun(after, "cmux-need-gate"))
 

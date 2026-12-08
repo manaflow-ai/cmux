@@ -47,14 +47,23 @@ def one_job(label: object) -> bool:
     return bool(ONE_JOB_LABEL.fullmatch(value)) and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
 
 
+# Queue-time routing (Leo, 2026-12-08: "but we've literally been at gcp 0 for like days now and we've had our
+# deticated servers + we have blacksmith and namepsace"): while the Linux overflow switch names a Namespace label
+# (vars.CI_OVERFLOW_LINUX, written by the cloud overflow switch when the owned Linux fleet stalls), attempt 1 takes the
+# Namespace label too, so no job is created on a label nobody serves. The variable only picks between the two literals
+# the expression names: no value of it reaches a reused machine.
+SWITCH = "!startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-')"
+
+
 def rung(label: str, spill: str = SPILL) -> str:
-    """The attempt-1-only form of `label`: the owned label first, the sponsor on any re-run."""
-    return f"github.run_attempt == 1 && '{label}' || '{spill}'"
+    """The owned label on attempt 1 while the overflow switch is off; the sponsor on any re-run, or at once while it
+    is on."""
+    return f"github.run_attempt == 1 && {SWITCH} && '{label}' || '{spill}'"
 
 
 def _guarded(label: str) -> re.Pattern[str]:
-    return re.compile(r"github\.run_attempt == 1 && '" + re.escape(label) + r"' \|\| '(" + NAMESPACE_LABEL.pattern
-                      + r")'")
+    return re.compile(r"github\.run_attempt == 1 && (?:" + re.escape(SWITCH) + r" && )?'" + re.escape(label)
+                      + r"' \|\| '(" + NAMESPACE_LABEL.pattern + r")'")
 
 
 def spills_on_rerun(runs_on: str, label: str) -> bool:
@@ -106,7 +115,8 @@ def rewrite_runs_on(runs_on: str, labels: Iterable[str] | None = None) -> str:
     return "".join(out)
 
 
-_RUNG = re.compile(r"\(?github\.run_attempt == 1 && ('(?:" + ONE_JOB_LABEL.pattern + r")') \|\| '"
+_RUNG = re.compile(r"\(?github\.run_attempt == 1 && (?:" + re.escape(SWITCH) + r" && )?('(?:" + ONE_JOB_LABEL.pattern
+                   + r")') \|\| '"
                    + NAMESPACE_LABEL.pattern + r"'\)?")
 
 

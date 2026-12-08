@@ -489,7 +489,7 @@ jobs:
     needs: [pick, canary]
     if: always() && github.event_name == 'schedule' && needs.canary.outputs.verdict != ''
     # A scheduled run's only: the pick's one-job VM (cmux-gcp-nightly-jit-x64).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && (github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16') || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && (github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16') || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'schedule' && (github.run_attempt == 1 && !startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-') && 'cmux-gcp-nightly-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16') || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && (github.run_attempt == 1 && !startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-') && 'cmux-gcp-nightly-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16') || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     env:
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
@@ -605,7 +605,7 @@ jobs:
     needs: [pick, canary]
     if: always() && github.event_name != 'pull_request' && needs.canary.outputs.verdict == 'fail'
     # A scheduled run's on the pick's one-job VM (cmux-gcp-nightly-jit-x64); a dispatch's keeps Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && !startsWith(vars.CI_OVERFLOW_LINUX, 'nscloud-') && 'cmux-gcp-nightly-jit-x64' || 'nscloud-ubuntu-24.04-amd64-4x16' }}
     timeout-minutes: 20
     permissions:
       contents: read # check out the GitHub API wait
