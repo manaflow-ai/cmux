@@ -1,4 +1,5 @@
 //! The one Rust static library of the cmux macOS app.
+//! split-measure: a Rust-only edit (measurement branch, not for merge).
 //!
 //! Every Rust static library carries its own copy of the Rust runtime and its
 //! own `rust_eh_personality`. The app also links C++ and the iroh library,

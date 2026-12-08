@@ -1,4 +1,5 @@
 //! acpmux: tmux for coding-agent harnesses.
+//! split-measure: a Rust-only edit (measurement branch, not for merge).
 //!
 //! A daemon keeps ACP agent processes alive as named sessions, records every
 //! wire message, and serves the standard ACP protocol plus a small
