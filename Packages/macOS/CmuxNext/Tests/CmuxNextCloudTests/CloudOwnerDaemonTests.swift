@@ -85,6 +85,8 @@ import Testing
 
         let requests = seen.all
         #expect(requests.map { $0["call"] as? String } == ["owner.github_app", "owner.github_repos", "owner.github_connect", "owner.github_list", "owner.github_complete"])
+        // Every owner call goes out as the owner with the person's access token (held by the hand-off test until #76577).
+        #expect(requests.allSatisfy { $0["auth"] as? String == "owner" && $0["credential"] as? String == "access" })
         #expect((requests[0]["args"] as? [String: Any])?["raw"] as? Bool == true)
         #expect((requests[1]["args"] as? [String: Any])?["query"] as? String == "web")
         #expect((requests[2]["args"] as? [String: Any])?["returnTo"] as? String == "cmux://integration/complete")
