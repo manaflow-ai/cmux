@@ -4500,8 +4500,10 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
             name = f"{BASE_LINUX} ({index}/2)"
             leg = failed_job(40 + index, 40, PUSHED_BASE_SHA, name, LINUX_STEP)
             leg["steps"] = [dict(leg["steps"][0], name="Set up job"), leg["steps"][-1]]
-            gh.logs[leg["id"]] = frame_legacy(leg, log(name, LINUX_STEP, "##[group]Run nested tool",
-                                                      "##[endgroup]", failure))
+            gh.logs[leg["id"]] = frame_legacy(leg, log(
+                name, LINUX_STEP, LINUX_STEP.removeprefix("Run "), "##[endgroup]", "##[group]Run nested tool",
+                "##[endgroup]", failure, "##[error]Process completed with exit code 1.",
+            ))
             jobs.append(leg)
         workflow = {"linux": {
             "name": "${{ matrix.name }}",
@@ -4516,7 +4518,9 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
 
         # Losing a real header while retaining the inner Run group must refuse the whole base comparison.
         job_id = jobs[-1]["id"]
-        gh.logs[job_id] = gh.logs[job_id].replace(f"##[group]{LINUX_STEP}", "##[group]Run wrong command")
+        header = f"##[group]{LINUX_STEP}"
+        self.assertIn(header, gh.logs[job_id])
+        gh.logs[job_id] = gh.logs[job_id].replace(header, "##[group]Run wrong command", 1)
         with self.assertRaises(excuse.BaseUnplaced):
             excuse.base_evidence(REPO, "feat-cmux-next", PIPELINE_LINUX, run, joined, gh, seen)
 
