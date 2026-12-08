@@ -2073,6 +2073,42 @@ class Excusing(unittest.TestCase):
         with self.assertRaises(excuse.Refused):
             self.judge()
 
+    def every_newest_sha_run_cancelled_setup(self, older_verdict):
+        # 2026-12-08: a per-ref base group cancelled nearly every base push run, so every run of the newest base sha
+        # ended cancelled: one replaced while pending (no job at all), one whose job started and was cancelled, and
+        # its rerun, cancelled too. When the same job on a recent base sha has a finished run, the newest one is the
+        # comparison, so a cancelled run never leaves a PR without one.
+        name = "Skill policy tests"
+        newest = "a" * 40
+        self.gh.jobs = {1: failed_job(1, 10, HEAD, name=name)}
+        self.gh.logs[1] = log(name, TEST_STEP, ISSUE)
+        runs = []
+        for rid, attempt in ((3002, 2), (3001, 1), (3000, 1)):
+            runs.append({"id": rid, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
+                         "conclusion": "cancelled", "run_attempt": attempt, "head_sha": newest,
+                         "path": ".github/workflows/skills-tests.yml"})
+        self.gh.jobs[301] = dict(failed_job(301, 3001, newest, name=name), conclusion="cancelled")
+        self.gh.jobs[302] = dict(failed_job(302, 3002, newest, name=name), conclusion="cancelled")
+        older = {"id": 20, "event": "push", "head_branch": "feat-cmux-next", "status": "completed",
+                 "conclusion": older_verdict, "head_sha": BASE_SHA, "path": ".github/workflows/skills-tests.yml"}
+        self.gh.jobs[2] = dict(failed_job(2, 20, BASE_SHA, name=name), conclusion=older_verdict)
+        if older_verdict == "success":
+            self.gh.jobs[2]["steps"][-1]["conclusion"] = "success"
+        else:
+            self.gh.logs[2] = log(name, TEST_STEP, ISSUE, OTHER)
+        self.gh.base_runs = runs + [older]
+        return name
+
+    def test_every_run_of_the_newest_base_sha_cancelled_compares_with_an_older_finished_run(self):
+        name = self.every_newest_sha_run_cancelled_setup("failure")
+        self.assertIn(f"excused '{name}': feat-cmux-next run 20", "\n".join(self.judge()))
+
+    def test_every_run_of_the_newest_base_sha_cancelled_still_compares_with_an_older_green(self):
+        # The comparison is made, not skipped: an older finished green makes the red the PR's own.
+        self.every_newest_sha_run_cancelled_setup("success")
+        with self.assertRaisesRegex(excuse.Refused, "not red on feat-cmux-next run 20"):
+            self.judge()
+
     def test_suites_that_never_run_the_job_are_skipped_unread_in_the_window(self):
         # 45 DEV daily runs ahead of the base tier run in the window: none is read, so the job-list budget
         # still reaches the base tier run and the dispatch fallback is not needed.
