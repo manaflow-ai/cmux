@@ -23,8 +23,8 @@ final class ComposerTallRimUITests: XCTestCase {
     }
 
     /// How far a taller field's fill and rim may drift from the one-line field's (luma, 0-255).
-    /// The regular glass's own size adaptivity moves them by up to 8 and 11; the bug moved them
-    /// by 21 and 28.
+    /// The regular glass's own size adaptivity moves them by up to 9 and 14 (iOS 26.5, 17 Pro Max and
+    /// 16e); the bug moved them by 21 and 23 to 39.
     static let fillDrift: Double = 13
     static let rimDrift: Double = 17
     static let circleDrift: Double = 14
@@ -195,8 +195,11 @@ final class ComposerTallRimUITests: XCTestCase {
         for reading in readings where reading.height > one.height + 10 {
             XCTAssertLessThanOrEqual(abs(reading.fill - one.fill), Self.fillDrift,
                                      "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt): the field's fill \(Int(reading.fill)) against \(Int(one.fill)) at one line")
+            // Against the one-line field's brightest rim, the glass's rim level: its top edge reads a
+            // few levels dimmer than its sides at one line (41 against 47 on Chief's field), so each
+            // edge against its own one-line value would flag the regular glass's own size adaptivity.
+            let base = one.rims.values.max() ?? 0
             for (edge, rim) in reading.rims {
-                guard let base = one.rims[edge] else { continue }
                 XCTAssertLessThanOrEqual(rim - base, Self.rimDrift,
                                          "\(surface) \(look) \(reading.state) (\(Int(reading.height)) pt): the \(edge) rim \(Int(rim)) against \(Int(base)) at one line")
             }

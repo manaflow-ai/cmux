@@ -65,7 +65,16 @@ impl Surface {
             env,
         };
         let service = HolderService::for_root(&spawn.host_root)?;
-        let terminal = service.spawn(&request, &spawn.seed)?;
+        let terminal = service.spawn(&request, &spawn.seed).map_err(|error| {
+            if cmux_holder::spawn_found_no_free_pty(&error) {
+                anyhow::Error::new(crate::terminal_host_protocol::HostLaunchFailure::bounded(
+                    crate::terminal_host_protocol::HostLaunchFailureKind::PtyCapacityExhausted,
+                    error.to_string(),
+                ))
+            } else {
+                error.into()
+            }
+        })?;
         crate::debug_spans::mark("surface.holder_spawned");
         let launched = Self::run_on_holder(
             &terminal,
@@ -201,23 +210,32 @@ impl Surface {
 /// (`HolderSink::confirm_parsed`), so what it reads there matches the
 /// replay byte for byte.
 fn holder_prologue(pty: &PtySurface, max_bytes: usize, at_point: &mut dyn FnMut()) -> Vec<u8> {
-    let (replay, progress) = {
+    let (replay, progress, shell_state) = {
         let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         at_point();
-        // The reader updates the progress under the terminal lock too.
-        let progress = pty
-            .terminal_metadata
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .osc_progress()
-            .to_owned();
-        (term.vt_replay_bounded(max_bytes), progress)
+        // The reader updates the progress and the shell state under the terminal lock too.
+        let metadata =
+            pty.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let progress = metadata.osc_progress().to_owned();
+        let progress = if progress.is_empty() {
+            Vec::new()
+        } else {
+            format!("\x1b]9;{progress}\x1b\\").into_bytes()
+        };
+        // First, where only this prologue can put it: the prompt or command the shell is at.
+        // The replay carries no OSC 133 marks, and a daemon that adopts the shell after an
+        // update must see it at its prompt to park it when PTYs run low
+        // ([`crate::terminal_activity::ShellActivitySnapshot::osc`]).
+        let shell_state = metadata.activity.snapshot().osc().unwrap_or_default();
+        drop(metadata);
+        // The replay leaves room for them, so they never push the prologue past `max_bytes`.
+        let budget = max_bytes.saturating_sub(shell_state.len() + progress.len());
+        (term.vt_replay_bounded(budget), progress, shell_state)
     };
     let Ok(replay) = replay else { return Vec::new() };
-    let mut bytes = replay.bytes;
-    if !progress.is_empty() {
-        bytes.extend_from_slice(format!("\x1b]9;{progress}\x1b\\").as_bytes());
-    }
+    let mut bytes = shell_state;
+    bytes.extend_from_slice(&replay.bytes);
+    bytes.extend_from_slice(&progress);
     // Last, right before the live stream that completes it: an escape
     // sequence or UTF-8 character the holder's crash cut in two.
     bytes.extend_from_slice(&replay.pending_sequence);

@@ -209,7 +209,13 @@ elif UNPACK in command and command.startswith(POSIX):
     data = sys.stdin.buffer.read()
     assert data.split(b'\n', 1)[0].decode().startswith(home + '/')
     sys.exit(subprocess.run(['/bin/sh', '-c', script], input=data).returncode)
+elif command.startswith(POSIX):
+    # Run acpmux's actual validation, readback and cleanup scripts as the destination shell
+    # would. Preserve stdin/stdout and exit status; no canned success can hide a bad copy.
+    os.environ['HOME'] = home
+    os.execv('/bin/sh', ['/bin/sh', '-c', command])
 else:
+    print('fake ssh: unsupported command: ' + command, file=sys.stderr)
     sys.exit(1)
 "#,
         home = serde_json::to_string(&target_home.to_string_lossy()).unwrap(),
@@ -337,7 +343,8 @@ async fn session_move_to_an_added_ssh_machine_preserves_history_queue_and_draft(
     let draft = dst.call("_acpmux/draft_get", json!({"sessionId": id})).await;
     assert_eq!(draft["draft"], "unsent words");
     let info = dst.call("_acpmux/info", json!({"sessionId": id})).await;
-    assert_eq!(info["cwd"], destination.to_string_lossy().as_ref());
+    let physical_destination = destination.canonicalize().expect("moved destination exists");
+    assert_eq!(info["cwd"], physical_destination.to_string_lossy().as_ref());
     // The row the source keeps: a plain `{sessionId}` info follows the chat to its copy.
     let kept = src.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
     let left = &kept["rows"][0];
