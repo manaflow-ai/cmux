@@ -520,7 +520,11 @@ impl Pending {
 
     /// Whether a fired task's generation `fired_gen` is still the current one.
     pub(super) fn current(&self, fired_gen: u64) -> bool {
-        self.generation.load(std::sync::atomic::Ordering::SeqCst) == fired_gen
+        self.generation() == fired_gen
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Run a synchronous operation while fencing the mark against a concurrent Stop.
@@ -1999,7 +2003,7 @@ impl Hub {
     /// A prompt can finish after its session was replaced. Serialize its terminal records
     /// and held-queue release with replacement's Stop, just like a waiting timer's records.
     fn finish_auto_resume(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         cut: &CutTurn<'_>,
         attempt: usize,
@@ -2040,6 +2044,12 @@ impl Hub {
                 // A failure that is itself a transient error scheduled the next attempt.
                 _ => tracing::warn!(session = %session.id, attempt, "auto resume: {}", e.message),
             },
+        }
+        drop(_pending);
+        // A refused retry never reached turn completion. Its model still needs to go back
+        // if the retry already installed a provider-requested fallback.
+        if !accepted {
+            self.restore_capacity_for_generation(session, false, fired_gen);
         }
     }
 

@@ -237,6 +237,15 @@ impl Hub {
         session: &Arc<Session>,
         answered: bool,
     ) {
+        self.restore_capacity_for_generation(session, answered, session.auto_resume.generation());
+    }
+
+    pub(super) fn restore_capacity_for_generation(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        answered: bool,
+        generation: u64,
+    ) {
         if !session.read_meta(|m| m.capacity_fallback.as_ref().is_some_and(|f| answered || f.asked))
         {
             return;
@@ -255,7 +264,9 @@ impl Hub {
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             };
-            if hub.continuation_pending(&session) {
+            // A later continuation can install a new fallback before this detached restoration
+            // runs. Its generation owns that marker even if its retry is no longer pending.
+            if !session.auto_resume.current(generation) || hub.continuation_pending(&session) {
                 return;
             }
             // The next prompt can win the lock and restore the model itself. Keep the saved
