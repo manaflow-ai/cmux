@@ -142,6 +142,7 @@ final class ChatScrollBench: NSObject {
         var resizeWorst = 0.0
         var blankFrames = 0
         var blankWorst = 0.0
+        var blankAt = ""
         var heightJumps = 0
         var heightJumpTotal = 0.0, heightJumpWorst = 0.0
         var heightPaged = 0, heightStream = 0
@@ -1006,18 +1007,37 @@ final class ChatScrollBench: NSObject {
     /// The share of the transcript's visible band, where the content reaches, that no drawn row covers
     /// (the rows' own spacing aside: only a hole taller than ``rowGap`` counts).
     private func checkBlank(_ rows: [VisibleRow], offset: CGFloat, bandTop: CGFloat, bandBottom: CGFloat, height: CGFloat) {
-        let top = max(offset + bandTop, 0), bottom = min(offset + bandBottom, height)
+        var top = max(offset + bandTop, 0), bottom = min(offset + bandBottom, height)
+        // The content starts at the list's first row and ends at its last, as it does at 0 and at
+        // `height` on a list as long as its rows: with room kept for turns not held
+        // (`ChatListLength`), the room past the first or last row on screen is the same inset, not
+        // a band without rows. Room with neither on screen still counts.
+        if let layout = port.list?.layout, layout.room.before > 0 || layout.room.after > 0 {
+            if let first = layout.items.first?.id, rows.contains(where: { $0.id == first }) { top = max(top, layout.room.before) }
+            if let last = layout.items.last?.id, rows.contains(where: { $0.id == last }) { bottom = min(bottom, height - layout.room.after) }
+        }
         guard bottom - top > 40 else { return }
         var holes: CGFloat = 0
         var cursor = top
+        // Where the frame's largest hole is: above the first row drawn, between two, or under the last.
+        var largest: (pt: CGFloat, at: String) = (0, "")
+        var first = true
         for row in rows.filter(\.drawn).sorted(by: { $0.frame.minY < $1.frame.minY }) {
             let start = min(max(row.frame.minY, top), bottom)
-            if start - cursor > Self.rowGap { holes += start - cursor }
+            if start - cursor > Self.rowGap {
+                holes += start - cursor
+                if start - cursor > largest.pt { largest = (start - cursor, first ? "top" : "between") }
+            }
             cursor = max(cursor, min(row.frame.maxY, bottom))
+            first = false
         }
-        if bottom - cursor > Self.rowGap { holes += bottom - cursor }
+        if bottom - cursor > Self.rowGap {
+            holes += bottom - cursor
+            if bottom - cursor > largest.pt { largest = (bottom - cursor, first ? "all" : "bottom") }
+        }
         let blank = Double(holes / (bottom - top))
         if blank > 0.05 { stats.blankFrames += 1 }
+        if blank > stats.blankWorst { stats.blankAt = "\(largest.at) \(Int(largest.pt)) pt of \(Int(bottom - top))" }
         stats.blankWorst = max(stats.blankWorst, blank)
     }
 
@@ -1040,7 +1060,7 @@ final class ChatScrollBench: NSObject {
             "shift": ["frames": stats.shifts, "totalPt": num(stats.shiftTotal, 1), "worstPt": num(stats.shiftWorst, 1),
                       "checked": stats.anchorFrames, "lost": stats.anchorLost, "following": stats.followFrames] as [String: Any],
             "resize": ["frames": stats.resizes, "worstPt": num(stats.resizeWorst, 1)] as [String: Any],
-            "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst)] as [String: Any],
+            "blank": ["frames": stats.blankFrames, "worst": num(stats.blankWorst), "at": stats.blankAt] as [String: Any],
             "height": ["jumps": stats.heightJumps, "totalPt": num(stats.heightJumpTotal, 0), "worstPt": num(stats.heightJumpWorst, 0),
                        "paged": stats.heightPaged, "stream": stats.heightStream] as [String: Any],
             "slow": ["paged": stats.slowPaged, "working": stats.slowWorking, "held": stats.slowHeld, "asleep": stats.slowAsleep,
