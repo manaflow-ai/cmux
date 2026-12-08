@@ -119,7 +119,7 @@ nonisolated public struct WebUpdatePointer: Sendable, Equatable, Codable {
             guard opened?["ok"] as? Bool == true else { throw WebUpdateRefusal(rust: opened?["refusal"]) }
             // Enforce byte-for-byte agreement between Swift's JSONDecoder payload and Rust's
             // serde_json verified payload to prevent parser-differential attacks.
-            if let rustPayload = opened?["payload"] as? String, rustPayload != text { throw .unsigned }
+            guard let rustPayload = opened?["payload"] as? String, rustPayload == text else { throw .unsigned }
         } else if keys.namesPartner {
             throw .unsigned
         }

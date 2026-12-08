@@ -92,7 +92,17 @@ async fn it_mints_a_ticket_subscribes_on_welcome_and_prints_each_frame() {
         let mut ws = tokio_tungstenite::accept_hdr_async(socket, callback).await.unwrap();
         ws.send(Message::Text(r#"{"t":"welcome"}"#.into())).await.unwrap();
         let subscribe = ws.next().await.unwrap().unwrap();
-        ws.send(Message::Text(r#"{"t":"snapshot","stream":"cloud:team_1"}"#.into())).await.unwrap();
+        ws.send(Message::Ping(b"keepalive".as_slice().into())).await.unwrap();
+        let pong = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(pong, Message::Pong(b"keepalive".as_slice().into()));
+        ws.send(Message::Binary(br#"{"t":"snapshot","stream":"cloud:team_1"}"#.as_slice().into()))
+            .await
+            .unwrap();
+        ws.send(Message::Text("[]".into())).await.unwrap();
         ws.send(Message::Text("not json".into())).await.unwrap();
         ws.send(Message::Text(r#"{"t":"ephemeral","event":"cloud.spare.ready"}"#.into()))
             .await

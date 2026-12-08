@@ -31,17 +31,20 @@
 //! which is what OpenSSL 3.5+ `pkeyutl -sign -rawin` writes (scripts/cmux-next/web-ota-pointer.py).
 //! The NIST ACVP vectors in tests/fixtures hold the verifier to FIPS 204.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write as _;
+use std::collections::BTreeSet;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use aws_lc_rs::signature::{ML_DSA_87, UnparsedPublicKey};
 use base64::Engine as _;
+use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
 use crate::ct_eq;
+
+const MAX_RATCHET_BYTES: u64 = 64 * 1024;
 
 /// The `alg` of an ML-DSA-87 entry in an envelope's `signatures`.
 pub const ALG: &str = "ml-dsa-87";
@@ -74,10 +77,11 @@ impl Partner {
 
 /// The shipped partners: `(ed25519 id, ML-DSA-87 id, base64 raw ML-DSA-87 key, required)`.
 ///
-/// Empty until the ML-DSA-87 signing keys exist (cmuxterm-hq plans/cmux-next/crypto-inventory.md,
-/// "Keys"). To add one: put its private key in the signing secret beside the ed25519 one so CI
-/// signs with both, then add the row here with `required: true`; a release that ships before CI
-/// signs with it uses `false` and relies on the ratchet.
+/// Production key `e5d7bbcacc70703d` is paired with ML-DSA-87 partner `09a7c4b112228a78`
+/// (`required: false` until every signer emits both signatures; the one-way ratchet locks in
+/// ML-DSA-87 on the first hybrid envelope). To add another partner: put its private key in the
+/// signing secret beside the ed25519 one so CI signs with both, then add the row here with
+/// `required: true` (or `false` when shipping before CI signs with it).
 pub const PARTNERS: &[(&str, &str, &str, bool)] = &[(
     "e5d7bbcacc70703d",
     "09a7c4b112228a78",
@@ -221,35 +225,221 @@ pub fn partners_from_json(json: &str) -> Vec<Partner> {
     parse_partners_json(json).unwrap_or_default()
 }
 
-/// Reads an existing ratchet file without following symlinks.
+/// Reads an existing ratchet file without following symlinks, enforcing [`MAX_RATCHET_BYTES`]
+/// and strict typed JSON (rejecting duplicate keys).
 /// Returns `Ok(None)` when the file does not exist, `Ok(Some(ids))` when valid, or `Err(())`
 /// when the file exists but cannot be read or parsed (which puts the ratchet into fail-closed mode).
 fn read_ratchet_file(path: &Path) -> Result<Option<BTreeSet<String>>, ()> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_file() => {}
-        Ok(_) => return Err(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(()),
-    }
-    let text = std::fs::read_to_string(path).map_err(|_| ())?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
-    let obj = value.as_object().ok_or(())?;
-    if obj.get("schema").and_then(serde_json::Value::as_u64) != Some(1) {
-        return Err(());
-    }
-    let list = obj.get("armed").and_then(serde_json::Value::as_array).ok_or(())?;
-    let mut ids = BTreeSet::new();
-    for item in list {
-        let id = item.as_str().ok_or(())?;
-        if !is_key_id(id) {
+    for attempt in 0..3 {
+        let sym_meta = match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_file() => meta,
+            Ok(_) => return Err(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        if sym_meta.len() > MAX_RATCHET_BYTES {
             return Err(());
         }
-        ids.insert(id.to_owned());
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let fd_meta = file.metadata().map_err(|_| ())?;
+        if !fd_meta.file_type().is_file() || fd_meta.len() > MAX_RATCHET_BYTES {
+            return Err(());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            if fd_meta.dev() != sym_meta.dev() || fd_meta.ino() != sym_meta.ino() {
+                if attempt < 2 {
+                    continue;
+                }
+                return Err(());
+            }
+        }
+        let _ = attempt;
+        let mut bytes = Vec::new();
+        file.take(MAX_RATCHET_BYTES + 1).read_to_end(&mut bytes).map_err(|_| ())?;
+        if bytes.len() as u64 > MAX_RATCHET_BYTES {
+            return Err(());
+        }
+        #[derive(Deserialize)]
+        struct RatchetFile {
+            schema: u64,
+            armed: Vec<String>,
+        }
+        let parsed: RatchetFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
+        if parsed.schema != 1 {
+            return Err(());
+        }
+        let mut ids = BTreeSet::new();
+        for id in parsed.armed {
+            if !is_key_id(&id) {
+                return Err(());
+            }
+            ids.insert(id);
+        }
+        return Ok(Some(ids));
     }
-    Ok(Some(ids))
+    Err(())
 }
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn ensure_parent_dir(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create ratchet directory {}: {err}", parent.display()))?;
+    }
+    Ok(())
+}
+
+fn lock_ratchet(path: &Path) -> Result<std::fs::File, String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| format!("invalid ratchet path {}", path.display()))?;
+    ensure_parent_dir(path)?;
+    let lock_path = path.with_file_name(format!(".{name}.lock"));
+    let pre_meta = match std::fs::symlink_metadata(&lock_path) {
+        Ok(meta) if meta.file_type().is_file() => Some(meta),
+        Ok(_) => {
+            return Err(format!(
+                "ratchet lock {} is a symlink or not a regular file",
+                lock_path.display()
+            ));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(format!("cannot stat ratchet lock {}: {err}", lock_path.display()));
+        }
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let lock_file = options
+        .open(&lock_path)
+        .map_err(|err| format!("cannot open ratchet lock {}: {err}", lock_path.display()))?;
+    let fd_meta = lock_file
+        .metadata()
+        .map_err(|err| format!("cannot stat ratchet lock {}: {err}", lock_path.display()))?;
+    if !fd_meta.file_type().is_file() {
+        return Err(format!("ratchet lock {} is not a regular file", lock_path.display()));
+    }
+    #[cfg(unix)]
+    if let Some(pre) = pre_meta {
+        use std::os::unix::fs::MetadataExt as _;
+        if fd_meta.dev() != pre.dev() || fd_meta.ino() != pre.ino() {
+            return Err(format!("ratchet lock {} changed during open", lock_path.display()));
+        }
+    }
+    let _ = pre_meta;
+    lock_file
+        .lock()
+        .map_err(|err| format!("cannot lock ratchet {}: {err}", lock_path.display()))?;
+    Ok(lock_file)
+}
+
+#[cfg(unix)]
+fn sync_parent_dir(path: &Path) {
+    let dir = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    if let Ok(handle) = std::fs::File::open(dir) {
+        let _ = handle.sync_all();
+    }
+}
+
+#[cfg(not(unix))]
+fn sync_parent_dir(_path: &Path) {}
+
+fn persist_ratchet_set(path: &Path, ids: &mut BTreeSet<String>) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| format!("invalid ratchet path {}", path.display()))?;
+    // Fast-path before taking a write lock: fail closed without creating lock files beside a
+    // corrupt/symlinked/inaccessible ratchet, and avoid redundant lock+fsync when disk already
+    // contains every id.
+    match read_ratchet_file(path) {
+        Ok(Some(on_disk)) => {
+            if ids.is_subset(&on_disk) {
+                *ids = on_disk;
+                return Ok(());
+            }
+        }
+        Ok(None) => {
+            if ids.is_empty() {
+                return Ok(());
+            }
+        }
+        Err(()) => {
+            return Err(format!(
+                "the ML-DSA-87 ratchet {} is unreadable, corrupt, or not a regular file",
+                path.display()
+            ));
+        }
+    }
+    let _lock = lock_ratchet(path)?;
+    // Re-read under the lock (double-checked locking): merge concurrent armings and never
+    // overwrite a file that became corrupt on disk.
+    match read_ratchet_file(path) {
+        Ok(Some(on_disk)) => {
+            if ids.is_subset(&on_disk) {
+                *ids = on_disk;
+                return Ok(());
+            }
+            ids.extend(on_disk);
+        }
+        Ok(None) => {}
+        Err(()) => {
+            return Err(format!(
+                "the ML-DSA-87 ratchet {} is unreadable, corrupt, or not a regular file",
+                path.display()
+            ));
+        }
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let body = serde_json::json!({"schema": 1, "armed": ids}).to_string();
+    if body.len() as u64 > MAX_RATCHET_BYTES {
+        return Err(format!("ratchet {} exceeds {MAX_RATCHET_BYTES} bytes", path.display()));
+    }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{name}.tmp.{}.{seq}", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let written = (|| -> std::io::Result<()> {
+        let mut file = options.open(&tmp)?;
+        file.write_all(body.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if let Err(err) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot persist ML-DSA-87 ratchet {}: {err}", path.display()));
+    }
+    sync_parent_dir(path);
+    Ok(())
+}
 
 /// The one-way record of ed25519 keys whose files have carried a good partner signature.
 #[derive(Default)]
@@ -273,10 +463,25 @@ impl Ratchet {
         self.corrupt
     }
 
-    fn arm(&mut self, classical_id: &str) {
-        if self.armed.insert(classical_id.to_owned()) {
-            self.save();
+    fn arm(&mut self, classical_id: &str) -> Result<(), String> {
+        if let Some(path) = self.file.clone() {
+            if self.corrupt {
+                return Err(format!(
+                    "the ML-DSA-87 ratchet {} is unreadable or corrupt; refusing to overwrite",
+                    path.display()
+                ));
+            }
+            if self.armed.contains(classical_id) {
+                return Ok(());
+            }
+            let mut merged = self.armed.clone();
+            merged.insert(classical_id.to_owned());
+            persist_ratchet_set(&path, &mut merged)?;
+            self.armed = merged;
+            return Ok(());
         }
+        self.armed.insert(classical_id.to_owned());
+        Ok(())
     }
 
     fn sync_from_disk(&mut self) {
@@ -285,52 +490,6 @@ impl Ratchet {
             Ok(Some(on_disk)) => self.armed.extend(on_disk),
             Ok(None) => {}
             Err(()) => self.corrupt = true,
-        }
-    }
-
-    fn save(&mut self) {
-        if self.corrupt {
-            return;
-        }
-        let Some(path) = self.file.clone() else { return };
-        // Merge any concurrent armings from sibling processes before writing, and never overwrite
-        // a file that became corrupt on disk.
-        match read_ratchet_file(&path) {
-            Ok(Some(on_disk)) => self.armed.extend(on_disk),
-            Ok(None) => {}
-            Err(()) => {
-                self.corrupt = true;
-                return;
-            }
-        }
-        if self.armed.is_empty() {
-            return;
-        }
-        let body = serde_json::json!({"schema": 1, "armed": self.armed}).to_string();
-        if let Some(parent) = path.parent()
-            && std::fs::create_dir_all(parent).is_err()
-        {
-            return;
-        }
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("pq-ratchet");
-        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let tmp = path.with_file_name(format!(".{name}.tmp.{}.{seq}", std::process::id()));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let written = (|| -> std::io::Result<()> {
-            let mut file = options.open(&tmp)?;
-            file.write_all(body.as_bytes())?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&tmp, &path)
-        })();
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
         }
     }
 
@@ -347,9 +506,12 @@ impl Ratchet {
                 return;
             }
         }
-        self.file = Some(path);
+        self.file = Some(path.clone());
         if !self.armed.is_empty() {
-            self.save();
+            let mut merged = self.armed.clone();
+            if persist_ratchet_set(&path, &mut merged).is_ok() {
+                self.armed = merged;
+            }
         }
     }
 }
@@ -357,11 +519,6 @@ impl Ratchet {
 fn ratchet() -> &'static Mutex<Ratchet> {
     static RATCHET: OnceLock<Mutex<Ratchet>> = OnceLock::new();
     RATCHET.get_or_init(|| Mutex::new(Ratchet::default()))
-}
-
-fn path_ratchets() -> &'static Mutex<BTreeMap<PathBuf, Ratchet>> {
-    static PATH_RATCHETS: OnceLock<Mutex<BTreeMap<PathBuf, Ratchet>>> = OnceLock::new();
-    PATH_RATCHETS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
 /// Keeps the process-wide ratchet in `path` (a small JSON file): loads what an earlier run armed,
@@ -374,7 +531,8 @@ pub fn persist_ratchet_at(path: PathBuf) {
 
 /// Whether the process-wide ratchet is armed for the ed25519 key `classical_id`.
 pub fn ratchet_armed(classical_id: &str) -> bool {
-    let r = ratchet().lock().unwrap_or_else(PoisonError::into_inner);
+    let mut r = ratchet().lock().unwrap_or_else(PoisonError::into_inner);
+    r.sync_from_disk();
     r.armed(classical_id)
 }
 
@@ -406,7 +564,15 @@ pub(crate) fn prepare(
     let mut all_partners = shipped_partners()?;
     for partner in extra {
         validate_partner(partner)?;
-        all_partners.push(partner.clone());
+        if let Some(existing) = all_partners.iter_mut().find(|p| {
+            ct_eq(&p.classical_id, &partner.classical_id)
+                && ct_eq(&p.id, &partner.id)
+                && p.key == partner.key
+        }) {
+            existing.required |= partner.required;
+        } else {
+            all_partners.push(partner.clone());
+        }
     }
     let domain_partners: Vec<Partner> = all_partners
         .into_iter()
@@ -441,7 +607,7 @@ fn enforce_with(
         verified_classical.iter().copied().filter(|id| domain.pq_good_for.contains(*id)).collect();
     if !hybrid_verified.is_empty() {
         for id in hybrid_verified {
-            ratchet.arm(id);
+            ratchet.arm(id)?;
         }
         return Ok(());
     }
@@ -474,13 +640,38 @@ pub(crate) fn enforce(
 ) -> Result<(), String> {
     match ratchet_path {
         Some(path) => {
-            let mut map = path_ratchets().lock().unwrap_or_else(PoisonError::into_inner);
-            let entry = map.entry(path.to_path_buf()).or_insert_with(|| {
-                let mut r = Ratchet::default();
-                r.load(path.to_path_buf());
-                r
-            });
-            enforce_with(entry, trusted_ids, verified_classical, domain)
+            let hybrid_verified: Vec<&str> = verified_classical
+                .iter()
+                .copied()
+                .filter(|id| domain.pq_good_for.contains(*id))
+                .collect();
+            if !hybrid_verified.is_empty() {
+                let mut ids: BTreeSet<String> =
+                    hybrid_verified.into_iter().map(str::to_owned).collect();
+                persist_ratchet_set(path, &mut ids)?;
+                return Ok(());
+            }
+            if domain.any_required {
+                let first = verified_classical.first().copied().unwrap_or("");
+                return Err(format!(
+                    "key {first} needs an ML-DSA-87 partner signature too, and the file has none"
+                ));
+            }
+            match read_ratchet_file(path) {
+                Ok(Some(armed)) => {
+                    if let Some(armed_id) = trusted_ids.iter().copied().find(|id| armed.contains(*id)) {
+                        return Err(format!(
+                            "key {armed_id} in this keyring has signed with ML-DSA-87 before; a file without ML-DSA-87 is refused"
+                        ));
+                    }
+                    Ok(())
+                }
+                Ok(None) => Ok(()),
+                Err(()) => Err(
+                    "the ML-DSA-87 ratchet state is unreadable; a classical-only file is refused"
+                        .to_owned(),
+                ),
+            }
         }
         None => {
             let mut r = ratchet().lock().unwrap_or_else(PoisonError::into_inner);

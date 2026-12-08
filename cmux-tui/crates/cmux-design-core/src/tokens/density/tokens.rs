@@ -212,7 +212,7 @@ pub const CHROME_OMNIBAR_HEIGHT: f64 = 34.0;
 /// `DensityPreset.chromeToolbarGap`.
 pub const CHROME_TOOLBAR_GAP: f64 = 6.0;
 /// `DensityPreset.defaultStripPadding`.
-pub const DEFAULT_STRIP_PADDING: f64 = 5.0;
+pub const DEFAULT_STRIP_PADDING: f64 = 3.5;
 /// `DensityPreset.defaultOmnibarCapHeight`.
 pub const DEFAULT_OMNIBAR_CAP_HEIGHT: f64 = 11.0;
 /// `DensityPreset.defaultStarPlateSize`.

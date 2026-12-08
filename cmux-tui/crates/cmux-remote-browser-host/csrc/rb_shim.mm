@@ -8,6 +8,8 @@
 #import <Cocoa/Cocoa.h>
 
 #include <dlfcn.h>
+#include <limits.h>
+#include <stdlib.h>
 
 #include <cstring>
 #include <strings.h>
@@ -32,6 +34,7 @@
 #include "include/cef_request_context_handler.h"
 #include "include/cef_request_handler.h"
 #include "include/cef_resource_request_handler.h"
+#include "include/cef_sandbox_mac.h"
 #include "include/cef_task.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_window.h"
@@ -39,6 +42,12 @@
 #include "include/wrapper/cef_library_loader.h"
 
 #include "rb_shim.h"
+// Self-contained copy of the app's switch filter (kept byte-identical to
+// Packages/macOS/CmuxNext/CEFShim/src/command_line_{apply,switches}.h by
+// scripts/cmux-next/test-shim-switches-cpp.sh so sparse-checkout publish
+// builds and crate_tree hashes include every input): every sandbox-weakening
+// switch is dropped, cmux's and the process's own.
+#include "command_line_apply.h"
 
 @interface RbShimApplication : NSApplication <CefAppProtocol> {
  @private
@@ -107,6 +116,25 @@ struct Rp {
                                    const int*),
                           void*) = nullptr;
 } g_rp;
+
+// Resolves symlinks to a kernel-canonical path via POSIX realpath(3).
+// Unlike NSString's -stringByResolvingSymlinksInPath, realpath preserves the
+// /private prefix under /tmp and /var/tmp, which macOS Seatbelt subpath rules
+// require. Returns empty on nil/unresolvable input.
+std::string CanonicalPath(NSString* ns_path) {
+  if (!ns_path) {
+    return "";
+  }
+  const char* raw = [ns_path fileSystemRepresentation];
+  if (!raw || raw[0] == '\0') {
+    return "";
+  }
+  char resolved[PATH_MAX];
+  if (!realpath(raw, resolved)) {
+    return "";
+  }
+  return std::string(resolved);
+}
 
 bool BindRp(const std::string& framework_binary) {
   void* image = dlopen(framework_binary.c_str(), RTLD_NOLOAD | RTLD_LAZY);
@@ -707,9 +735,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (!process_type.empty()) {
       return;
     }
-    command_line->AppendSwitch("cmux-remote-presentation");
+    std::vector<std::string> switches = {"cmux-remote-presentation"};
     if (g_external_begin_frames) {
-      command_line->AppendSwitch("cmux-remote-begin-frames");
+      switches.push_back("cmux-remote-begin-frames");
     }
     // No login Keychain. Without this the network service waits for the
     // "Chromium Safe Storage" key before it reads cookies, so every http(s)
@@ -718,9 +746,16 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // app made it, so this background host, which can show no prompt, never
     // gets it. Its profile is fresh per launch and removed on exit, so there
     // is nothing at rest worth the Keychain.
-    command_line->AppendSwitch("use-mock-keychain");
-    command_line->AppendSwitch("no-first-run");
-    command_line->AppendSwitch("disable-field-trial-config");
+    switches.push_back("use-mock-keychain");
+    switches.push_back("no-first-run");
+    switches.push_back("disable-field-trial-config");
+    // Through the app's filter, as the app's own hosts do (shim_client.mm,
+    // browser_host_main.mm): a --no-sandbox or --single-process the host was
+    // started with is dropped here, before Chromium reads it.
+    for (const std::string& name : cmux_shim::ApplySwitches(command_line, switches)) {
+      NSLog(@"cmux remote browser host: Chromium switch refused (weakens the sandbox): %s",
+            name.c_str());
+    }
   }
   void OnContextInitialized() override {
     if (g_rp.set_needs_begin_frames_handler) {
@@ -756,14 +791,31 @@ int rb_shim_run(int argc,
       helper = true;
     }
   }
+  if (helper) {
+    // A Chromium subprocess when the helper apps hold copies of this binary
+    // (remote-browser-host-layout.sh; the small helper is
+    // rb_host_helper_main.mm). It enters Chromium's sandbox before the
+    // framework loads, as the app's helpers do (helper_main.mm): the
+    // renderer, GPU and utility processes run under their Seatbelt profiles.
+    CefScopedSandboxContext sandbox_context;
+    if (!sandbox_context.Initialize(argc, argv)) {
+      return 1;
+    }
+    CefScopedLibraryLoader helper_loader;
+    if (!helper_loader.LoadInHelper()) {
+      return 1;
+    }
+    CefMainArgs helper_args(argc, argv);
+    return CefExecuteProcess(helper_args, nullptr, nullptr);
+  }
   CefScopedLibraryLoader loader;
-  if (helper ? !loader.LoadInHelper() : !loader.LoadInMain()) {
+  if (!loader.LoadInMain()) {
     return 1;
   }
-  CefMainArgs main_args(argc, argv);
-  if (helper) {
-    return CefExecuteProcess(main_args, nullptr, nullptr);
-  }
+  // Do not forward the host process's raw argv into Chromium (matches
+  // shim_process.mm and browser_host_main.mm); OnBeforeCommandLineProcessing
+  // supplies every Chromium switch through cmux_shim::ApplySwitches.
+  CefMainArgs main_args(0, nullptr);
   if (!callbacks || !cache_dir) {
     return 2;
   }
@@ -774,15 +826,29 @@ int rb_shim_run(int argc,
     // A background app: no Dock icon, no menu bar (the server's console
     // belongs to whoever sits there).
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    NSString* framework = [[[NSBundle mainBundle] privateFrameworksPath]
-        stringByAppendingPathComponent:
-            @"Chromium Embedded Framework.framework/"
-            @"Chromium Embedded Framework"];
-    if (!BindRp(framework.UTF8String)) {
+    NSString* bundle_path = [[NSBundle mainBundle] bundlePath];
+    NSString* private_frameworks = [[NSBundle mainBundle] privateFrameworksPath];
+    if (!bundle_path || !private_frameworks) {
+      return 3;
+    }
+    const std::string main_bundle_real = CanonicalPath(bundle_path);
+    NSString* framework_bundle = [private_frameworks
+        stringByAppendingPathComponent:@"Chromium Embedded Framework.framework"];
+    const std::string framework_bundle_real = CanonicalPath(framework_bundle);
+    if (main_bundle_real.empty() || framework_bundle_real.empty()) {
+      return 3;
+    }
+    const std::string framework_binary =
+        framework_bundle_real + "/Chromium Embedded Framework";
+    if (!BindRp(framework_binary)) {
       return 3;  // Not a remote presentation framework (API < 19).
     }
     CefSettings settings;
-    settings.no_sandbox = true;
+    // Chromium's sandbox stays on, as in Chrome and the app's own hosts
+    // (shim_process.mm, browser_host_main.mm): each helper enters it before
+    // CEF loads. tests/test_cef_sandbox_guard.py fails a host that turns it
+    // off; tests/sandbox_cef.rs checks the running helpers.
+    settings.no_sandbox = false;
     CefString(&settings.root_cache_path) = cache_dir;
     CefString(&settings.cache_path) = std::string(cache_dir) + "/profile";
     settings.log_severity = LOGSEVERITY_WARNING;
@@ -790,9 +856,12 @@ int rb_shim_run(int argc,
     // path. A DEV cmux-next app embeds the host at
     // Contents/Helpers/cmux-remote-browser-host.app, so without this CEF looks
     // for the host's helper apps in the outer app and every child process
-    // fails to launch. Our own bundle holds the helpers and the framework.
-    CefString(&settings.main_bundle_path) =
-        std::string([[[NSBundle mainBundle] bundlePath] UTF8String]);
+    // fails to launch. Pass canonical paths for both the main bundle and the
+    // framework bundle so CEF's macOS Seatbelt FRAMEWORK_PATH rule (API 44)
+    // grants child processes read-only access when the framework is symlinked
+    // into the outer app (including under /private/tmp).
+    CefString(&settings.main_bundle_path) = main_bundle_real;
+    CefString(&settings.framework_dir_path) = framework_bundle_real;
     CefRefPtr<App> app(new App());
     if (!CefInitialize(main_args, settings, app, nullptr)) {
       return 4;

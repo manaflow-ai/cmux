@@ -1248,71 +1248,51 @@ impl LinkGroup for RelayLinkGroup {
                 self.allocated.store(true, Ordering::Release);
                 return Ok(self.inline_link_awaiting(control, lane, request.generation));
             }
-            match request_allocation(
-                &mut control,
-                &self.config,
-                &self.credentials,
-                allocation_wait(wait_until, self.config.control_timeout),
-                &lane,
-                request.generation,
-            )
-            .await
-            {
-                Ok(Allocation::Inline(_circuit)) => {
-                    self.allocated.store(true, Ordering::Release);
-                    return Ok(self.inline_link(control));
-                }
-                Ok(Allocation::Circuit(circuit, ticket)) => {
-                    *stored_control = Some(control);
-                    self.allocated.store(true, Ordering::Release);
-                    (circuit, ticket)
-                }
-                Err(AllocationError::Terminal(error)) => {
-                    *stored_control = Some(control);
-                    return Err(error);
-                }
-                Err(
-                    error @ (AllocationError::Reconnect(_) | AllocationError::Authentication(_)),
-                ) => {
-                    let control_error = error.into_provider_error();
-                    drop(control);
-                    if self.closed.load(Ordering::Acquire) {
-                        return Err(ProviderError::Transport(
-                            "relay connection group is closed".into(),
-                        ));
+            let mut reconnected = false;
+            loop {
+                match request_allocation(
+                    &mut control,
+                    &self.config,
+                    &self.credentials,
+                    allocation_wait(wait_until, self.config.control_timeout),
+                    &lane,
+                    request.generation,
+                )
+                .await
+                {
+                    Ok(Allocation::Inline(_circuit)) => {
+                        self.allocated.store(true, Ordering::Release);
+                        return Ok(self.inline_link(control));
                     }
-                    let mut replacement = connect_provider_control(
-                        &self.endpoint,
-                        &self.credentials,
-                        limit,
-                        &self.tls,
-                    )
-                    .await
-                    .map_err(|error| relay_reconnect_error(&control_error, error))?;
-                    match request_allocation(
-                        &mut replacement,
-                        &self.config,
-                        &self.credentials,
-                        allocation_wait(wait_until, self.config.control_timeout),
-                        &lane,
-                        request.generation,
-                    )
-                    .await
-                    {
-                        Ok(Allocation::Inline(_circuit)) => {
-                            self.allocated.store(true, Ordering::Release);
-                            return Ok(self.inline_link(replacement));
+                    Ok(Allocation::Circuit(circuit, ticket)) => {
+                        *stored_control = Some(control);
+                        self.allocated.store(true, Ordering::Release);
+                        break (circuit, ticket);
+                    }
+                    Err(AllocationError::Terminal(error)) => {
+                        *stored_control = Some(control);
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        let control_error = error.into_provider_error();
+                        if reconnected {
+                            return Err(control_error);
                         }
-                        Ok(Allocation::Circuit(circuit, ticket)) => {
-                            *stored_control = Some(replacement);
-                            self.allocated.store(true, Ordering::Release);
-                            (circuit, ticket)
+                        drop(control);
+                        if self.closed.load(Ordering::Acquire) {
+                            return Err(ProviderError::Transport(
+                                "relay connection group is closed".into(),
+                            ));
                         }
-                        Err(AllocationError::Terminal(error)) => {
-                            *stored_control = Some(replacement);
-                            return Err(error);
-                        }
-                        Err(error) => return Err(error.into_provider_error()),
+                        control = connect_provider_control(
+                            &self.endpoint,
+                            &self.credentials,
+                            limit,
+                            &self.tls,
+                        )
+                        .await
+                        .map_err(|error| relay_reconnect_error(&control_error, error))?;
+                        reconnected = true;
                     }
                 }
             }

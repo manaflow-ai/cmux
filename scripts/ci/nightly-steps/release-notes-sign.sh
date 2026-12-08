@@ -112,17 +112,40 @@ PY
   signed+=(notes/flags.json)
 fi
 key="$(mktemp)"
-trap 'rm -f "$key" notes/flags.envelope-payload.json' EXIT
+pq_key_tmp=""
+trap 'rm -f "$key" ${pq_key_tmp:+"$pq_key_tmp"} notes/flags.envelope-payload.json' EXIT
 (umask 077; printf '%s\n' "$CONTENT_SIGNING_ED25519_PEM" > "$key")
 python3 scripts/cmux-next/release-notes.py sign --key "$key" "${signed[@]}"
 for f in "${signed[@]}"; do
   python3 scripts/cmux-next/release-notes.py verify --public-key "$CONTENT_PUBLIC_KEY" "$f"
 done
 if [ -f notes/flags.envelope-payload.json ]; then
+  pq_pub="${CONTENT_PQ_PUBLIC_KEY:-}"
+  if [ -n "${CONTENT_SIGNING_PQ_PEM:-}" ] && [ -z "$pq_pub" ]; then
+    pq_key_tmp="$(mktemp)"
+    (umask 077; printf '%s\n' "$CONTENT_SIGNING_PQ_PEM" > "$pq_key_tmp")
+    pq_pub="$(python3 - "$pq_key_tmp" <<'PY'
+import base64, os, subprocess, sys
+openssl = os.environ.get("CMUX_OPENSSL") or "openssl"
+der = subprocess.run([openssl, "pkey", "-in", sys.argv[1], "-pubout", "-outform", "DER"],
+                     check=True, capture_output=True).stdout
+spki_prefix = bytes.fromhex("30820a32300b060960864801650304031303820a2100")
+if not der.startswith(spki_prefix) or len(der) != len(spki_prefix) + 2592:
+    raise SystemExit("CONTENT_SIGNING_PQ_PEM is not a valid ML-DSA-87 private key")
+print(base64.b64encode(der[len(spki_prefix):]).decode())
+PY
+)"
+    rm -f "$pq_key_tmp"
+  fi
+  pq_args=()
+  if [ -n "$pq_pub" ]; then
+    pq_args=(--pq-public-key "$pq_pub")
+  fi
   python3 scripts/cmux-next/release-notes.py sign-envelope \
-    --key "$key" --public-key "$CONTENT_PUBLIC_KEY" \
+    --key "$key" --public-key "$CONTENT_PUBLIC_KEY" "${pq_args[@]}" \
     --payload notes/flags.envelope-payload.json --out notes/flags.envelope.json
   python3 scripts/cmux-next/release-notes.py verify-envelope \
-    --public-key "$CONTENT_PUBLIC_KEY" --purpose cmux-feature-flags notes/flags.envelope.json
+    --public-key "$CONTENT_PUBLIC_KEY" "${pq_args[@]}" \
+    --purpose cmux-feature-flags notes/flags.envelope.json
   rm -f notes/flags.envelope-payload.json
 fi

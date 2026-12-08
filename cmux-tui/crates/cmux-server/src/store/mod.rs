@@ -190,30 +190,35 @@ pub fn verify_envelope(
             manifest::ENVELOPE_PURPOSE
         )));
     }
-    let key_id = matched_envelope_key_id(envelope, ctx.keys)
-        .unwrap_or_else(|| ctx.keys.first().map(|k| k.id.clone()).unwrap_or_default());
+    let key_id = matched_envelope_key_id(envelope, &payload, ctx.keys)
+        .ok_or(ManifestError::BadSignature)?;
     let verified = manifest::verify_payload_bytes(&payload, key_id, ctx)?;
     Ok((verified, payload))
 }
 
-fn matched_envelope_key_id(envelope: &[u8], keys: &[TrustedKey]) -> Option<String> {
+fn matched_envelope_key_id(envelope: &[u8], payload: &[u8], keys: &[TrustedKey]) -> Option<String> {
+    use base64::Engine as _;
     #[derive(serde::Deserialize)]
     struct EnvSig {
         key_id: String,
         #[serde(default)]
         alg: Option<String>,
+        sig: String,
     }
     #[derive(serde::Deserialize)]
     struct Env {
         signatures: Vec<EnvSig>,
     }
     let env: Env = serde_json::from_slice(envelope).ok()?;
+    let b64 = base64::engine::general_purpose::STANDARD;
     for sig in env.signatures {
         if sig.alg.is_some() {
             continue;
         }
+        let Ok(sig_bytes) = b64.decode(&sig.sig) else { continue };
         if let Some(found) = keys.iter().find(|k| {
             cmux_signed_envelope::ct_eq(&cmux_signed_envelope::key_id(&k.public_key), &sig.key_id)
+                && manifest::verify_ed25519_key(&k.public_key, payload, &sig_bytes)
         }) {
             return Some(found.id.clone());
         }
@@ -287,6 +292,21 @@ impl Store {
         }
     }
 
+    /// Refuses legacy detached-signature fallback if this channel's envelope upgrade ratchet is
+    /// armed or unreadable.
+    pub fn require_legacy_allowed(&self, channel: &str) -> Result<()> {
+        let scope = format!("server-manifest:{channel}");
+        let armed =
+            cmux_signed_envelope::upgrade_ratchet::is_armed(&self.manifest_ratchet_path(), &scope)
+                .map_err(Error::verification)?;
+        if armed {
+            return Err(Error::verification(format!(
+                "channel {channel} has already verified a signed envelope; refusing legacy detached signature downgrade"
+            )));
+        }
+        Ok(())
+    }
+
     /// Like [`Store::apply`], but a manifest that needs a newer `cmux` is
     /// an outcome: its verified `cmux` package is staged in the store and
     /// returned, so the caller can re-exec into it (decision SV-R2).
@@ -296,16 +316,7 @@ impl Store {
         fetcher: &dyn Fetch,
     ) -> Result<ApplyOutcome> {
         let _lock = StoreLock::acquire(&self.root)?;
-        let scope = format!("server-manifest:{}", req.channel);
-        let armed =
-            cmux_signed_envelope::upgrade_ratchet::is_armed(&self.manifest_ratchet_path(), &scope)
-                .map_err(Error::verification)?;
-        if armed {
-            return Err(Error::verification(format!(
-                "channel {} has already verified a signed envelope; refusing legacy detached signature downgrade",
-                req.channel
-            )));
-        }
+        self.require_legacy_allowed(req.channel)?;
         let last = self.last_applied()?;
         let ctx = VerifyContext {
             keys: req.keys,

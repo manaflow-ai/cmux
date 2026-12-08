@@ -344,4 +344,32 @@ mod hybrid_envelope {
         });
         assert!(read_pointer(&expired, "every-merge").is_err());
     }
+
+    #[test]
+    fn open_envelope_rejects_empty_ratchet_path_and_malformed_ed25519_key() {
+        let keys = Keys::new();
+        let empty_ratchet = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(true), "keys": keys.file(Some(false)), "ratchet": ""}),
+        )
+        .unwrap();
+        assert_eq!(empty_ratchet["refusal"]["kind"], json!("malformed"), "{empty_ratchet}");
+
+        let other = Keys::new();
+        let bad_ed = json!({"keys": [
+            {"id": keys.ed_id(), "ed25519": b64().encode(keys.ed.public_key().as_ref())},
+            {
+                "id": other.ed_id(),
+                "ed25519": "not-valid-key",
+                "ml_dsa_87": {"id": other.pq_id(), "key": b64().encode(other.pq.public_key().as_ref()), "required": true},
+            },
+        ]})
+        .to_string();
+        let refused = call(
+            "web_updates.open_envelope",
+            &json!({"envelope": keys.envelope(false), "keys": bad_ed}),
+        )
+        .unwrap();
+        assert_eq!(refused["refusal"]["kind"], json!("unsigned"), "{refused}");
+    }
 }

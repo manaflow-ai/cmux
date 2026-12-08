@@ -81,12 +81,34 @@ unpack() {
   }
   mkdir -p "$ws"
   cd "$ws"
+  # A workspace with no .git before this: a failed or killed unpack removes the one it made, so the
+  # actions/checkout that runs next starts clean.
+  local made_git=0
+  [[ -d .git ]] || made_git=1
   git init -q .
   local url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
   git remote get-url origin >/dev/null 2>&1 && git remote set-url origin "$url" || git remote add origin "$url"
   rm -f .git/index.lock .git/shallow.lock
-  # On failure, leave no sparse setting behind for the actions/checkout that runs next.
-  trap 'git config --unset core.sparseCheckout; git config --unset core.sparseCheckoutCone; true' ERR
+  # On failure, and when the step's timeout stops it (the runner sends SIGINT, then SIGTERM), leave
+  # nothing of the unpack behind for the actions/checkout that runs next: no sparse setting, no
+  # partial-clone or promisor setting, no lock. A killed unpack used to keep them (the ERR trap never
+  # ran), and that checkout then spent minutes in git clean and failed "unable to write new index
+  # file" (nightly 47451759537, App Store shelf, 2026-12-05; 47394444844 the day before).
+  unpack_undo() {
+    trap - ERR INT TERM
+    if ((made_git)); then
+      rm -rf .git
+    else
+      local key
+      for key in core.sparseCheckout core.sparseCheckoutCone extensions.partialClone \
+        remote.origin.promisor remote.origin.partialclonefilter; do
+        git config --unset "$key" 2>/dev/null || true
+      done
+      rm -f .git/index.lock .git/shallow.lock .git/info/sparse-checkout
+    fi
+  }
+  trap 'unpack_undo' ERR
+  trap 'say "stopped by a signal; undoing the unpack"; unpack_undo; exit 130' INT TERM
   # A promisor pack in a partial clone: the verify/ blobs the sparse checkout never reads may be
   # absent without git calling the index broken; reading one would fetch it from origin.
   git config core.repositoryformatversion 1
@@ -111,7 +133,7 @@ unpack() {
   git -c advice.detachedHead=false checkout -q --force --detach "$sha"
   git clean -ffdxq
   [[ "$(git rev-parse HEAD)" == "$sha" ]]
-  trap - ERR
+  trap - ERR INT TERM
   rm -rf "$src"
   say "checked out $sha from this run's pack in $((SECONDS - started)) s"
   echo "github.com git fetches this job: 0 (build source from this run's pack)"

@@ -145,7 +145,9 @@ pub(super) async fn fetch_channel(
                 }
                 Ok(false) => {}
             }
-            if !signed_err.contains("404") {
+            let is_not_found =
+                signed_err == "the server answered 404" || signed_err == "the server answered 410";
+            if !is_not_found {
                 return Err(format!(
                     "reading the signed {channel} channel ({signed_url}): {signed_err}"
                 ));
