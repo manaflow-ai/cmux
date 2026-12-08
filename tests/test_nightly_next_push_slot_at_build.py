@@ -344,10 +344,10 @@ CLEANUP = {"Delete signing keychain before runtime checks",
            "Delete signing keychain after the DMG signature", "Release the nightly-next publish lease",
            "Bound the kept Rust target directories (warm nightly-next builder)", "Stop the helper builds still running",
            "Cleanup keychain", "Wipe this job's credentials and temp files"}
-one_steps = ONE.get("steps") or []
+one_steps = SLOT_JOB.get("steps") or []
 leave_at = next((i for i, s in enumerate(one_steps) if s.get("id") == "one-leave"), None)
 if leave_at is None:
-    failures.append("nightly-next-one has no leave step (id one-leave) after the slot admits it")
+    failures.append(f"{SLOT_JOB_ID} has no leave step (id one-leave) after the slot admits it")
 else:
     leave_step = one_steps[leave_at]
     names = [s.get("name") for s in one_steps]
@@ -380,8 +380,10 @@ else:
             skipped = bare.endswith("&& !env.LEFT_SLOT") and ("||" not in bare or bare.startswith("("))
         if not skipped:
             failures.append(f"nightly-next-one's step {name!r} must skip when the run left the slot (!env.LEFT_SLOT)")
-    if "steps.one-leave.outputs.superseded" not in str((ONE.get("outputs") or {}).get("left", "")):
-        failures.append("nightly-next-one outputs left (the run left the slot and published nothing)")
+    if "steps.one-leave.outputs.superseded" not in str((SLOT_JOB.get("outputs") or {}).get("left", "")):
+        failures.append(f"{SLOT_JOB_ID} outputs left (the run left the slot and published nothing)")
+    if SLOT_JOB is not ONE and f"needs.{SLOT_JOB_ID}.outputs.left" not in str((ONE.get("outputs") or {}).get("left", "")):
+        failures.append(f"nightly-next-one forwards {SLOT_JOB_ID}'s left")
     for job_id in ("published-build", "attest-nightly-remote-daemon"):
         if "needs.nightly-next-one.outputs.left != 'true'" not in str(JOBS.get(job_id, {}).get("if", "")):
             failures.append(f"{job_id} must not run for a nightly-next-one that left the slot")
