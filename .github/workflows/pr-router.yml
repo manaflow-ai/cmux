@@ -393,6 +393,8 @@ jobs:
           STATE: ${{ steps.route.outputs.land_status }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           LAND_STATUS_RETRY_S: '20'
+          # Keep one transient retry; land-tier-status owns the reset wait and its two-round retry.
+          LAND_STATUS_ROUNDS: '2'
         run: &land-tier-post |
           if [ "$STATE" = success ]; then
             # GitHub refuses a status description over 140 characters ("Validation failed: Description is too long"),
