@@ -160,7 +160,7 @@ jobs:
           git push --force origin "$MARKER:refs/pr-media-privacy/scanned"
 
       - name: Fail when private names were found
-        if: ${{ steps.scan.outputs.status != '0' }}
+        if: ${{ steps.scan.outputs.blocking == 'true' }}
         run: |
-          echo "::error title=pr-media privacy::Private names were found on pr-media, or a file could not be read; see the annotations and the job summary."
+          echo "::error title=pr-media privacy::Private names remain on pr-media, or a file could not be read; see the annotations and the job summary."
           exit 1
