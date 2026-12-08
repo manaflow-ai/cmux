@@ -56,28 +56,41 @@ final class ChatListLength {
     /// The turns the Mac still has, as last counted (`turnsOnMac`).
     private(set) var onMac = 0
 
-    /// Takes the measure from the turns in the list: their rows' `height` over `turns`. Once.
-    func measure(height: CGFloat, turns: Int) {
-        guard !isMeasured, turns >= Self.turnsToMeasure, height > 0 else { return }
+    /// The column width the measure was taken at.
+    private var width: CGFloat = 0
+    /// The turns read when the whole chat was last estimated.
+    private var estimatedAt = 0
+
+    /// Takes the measure from the turns in the list: their rows' `height` over `turns`, at the
+    /// column's `width`. Once for a width.
+    func measure(height: CGFloat, turns: Int, width: CGFloat) {
+        guard !isMeasured || abs(width - self.width) > 0.5, turns >= Self.turnsToMeasure, height > 0, width > 0 else { return }
         turn = max(40, (height / CGFloat(turns)).rounded())
+        self.width = width
         isMeasured = true
     }
 
-    /// The width or the text size changed: the turn is measured again from the turns at the new one.
+    /// The text size changed: the turn is measured again from the turns at the new one.
     func forget() { isMeasured = false }
 
     /// The turns the Mac still has before the oldest read: the first estimate of the whole chat
     /// (`seen` turns read, and `share` times as many not read), less the turns read since. While
     /// the Mac has more than the estimate said, a page's worth.
+    ///
+    /// The newest turns of a chat need not have as many records as the rest, so the estimate is
+    /// taken again each time twice as many turns have been read, but never under a finger
+    /// (`held`): the list's length does not change under the indicator being dragged.
     @discardableResult
-    func turnsOnMac(seen: Int, share: Double?, more: Bool) -> Int {
+    func turnsOnMac(seen: Int, share: Double?, more: Bool, held: Bool) -> Int {
         guard more else {
             total = nil
             onMac = 0
+            estimatedAt = 0
             return 0
         }
-        if total == nil, let share, share.isFinite, share > 0, seen >= Self.turnsToMeasure {
+        if let share, share.isFinite, share > 0, seen >= Self.turnsToMeasure, total == nil || (!held && seen >= estimatedAt * 2) {
             total = seen + Int((Double(seen) * min(share, 10_000)).rounded())
+            estimatedAt = seen
         }
         onMac = total.map { max($0 - seen, Self.pageTurns) } ?? 0
         return onMac
@@ -95,8 +108,9 @@ extension ChatTranscriptList {
     /// after it those waiting, those on disk and the newest turns kept in memory past them.
     func keepRoom(turnsInList: Int, waitingAbove: Int, waitingBelow: Int) {
         guard let length, source.pagesHistory else { return }
-        length.measure(height: layout.rowsHeight, turns: turnsInList)
-        let onMac = length.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac)
+        length.measure(height: layout.rowsHeight, turns: turnsInList, width: layout.columnWidth)
+        let onMac = length.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac,
+                                      held: collectionView.isTracking || collectionView.isDragging)
         let pastWindow = store.newerOnDisk > 0 ? store.turns.count - store.shownTurns.count : 0
         layout.room = length.room(older: onMac + store.turnsOnDisk + waitingAbove,
                                   newer: waitingBelow + store.newerOnDisk + pastWindow)
@@ -120,22 +134,24 @@ extension ChatTranscriptList {
     /// (`AgentChatStore.seek`), among the turns on this phone's disk. A place among the turns
     /// still on the Mac, or nearer than a page, is reached by the pages read toward it
     /// (`readAheadIfNear`), the window kept around the reader on the way.
-    func seekIfOverRoom() {
+    @discardableResult
+    func seekIfOverRoom() -> Bool {
         guard let length, loaded, !reloading, !seekLands, source.pagesHistory, !surface.holdsTranscript, !store.isSeeking,
-              !store.isLoadingEarlier, !store.isLoadingNewer, steadyWaitingTurns == 0, steadyWaitingBelow == 0 else { return }
+              !store.isLoadingEarlier, !store.isLoadingNewer, steadyWaitingTurns == 0, steadyWaitingBelow == 0 else { return false }
         let view = collectionView.bounds
         let room = layout.room
-        guard view.height > 0, room.before > 0 || room.after > 0 else { return }
+        guard view.height > 0, room.before > 0 || room.after > 0 else { return false }
         let top = view.minY + collectionView.adjustedContentInset.top
         let rowsEnd = layout.contentHeight - room.after
         let page = CGFloat(Self.seekPageTurns) * length.turn
         if room.before > 0, view.maxY < room.before - page {
             // Turns before the screen's top, less those on the Mac: the place among the turns held.
             let place = Int(max(0, top) / length.turn) - length.onMac
-            guard place >= 0, place < store.turnsOnDisk - Self.seekPageTurns else { return }
+            guard place >= 0, place < store.turnsOnDisk - Self.seekPageTurns else { return false }
             if store.seek(toHeld: place) {
                 seekLands = true
                 ChatPerfSignal.count("chat.seeks")
+                return true
             }
         } else if room.after > 0, view.minY > rowsEnd + page {
             let into = Int((top - rowsEnd) / length.turn)
@@ -143,12 +159,15 @@ extension ChatTranscriptList {
                 if store.seek(toHeld: store.turnsOnDisk + store.shownTurns.count + into) {
                     seekLands = true
                     ChatPerfSignal.count("chat.seeks")
+                    return true
                 }
             } else {
                 // Past every turn on disk: the newest turns, which never left memory.
                 showNewest()
+                return true
             }
         }
+        return false
     }
 
     static var seekPageTurns: Int { ChatListLength.pageTurns }

@@ -834,6 +834,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: ChatTranscriptCollectionView, _: UITraitCollection) in
             self?.layout.forgetHeights()
+            self?.length?.forget()
             self?.environmentChanged()
         }
         MemoryPressure.shared.register(self) { [weak self] in self?.relieveMemoryPressure() }
@@ -908,7 +909,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         readAheadIfNear()
         steadyWarmNear()
         measureStreamIfNear()
-        seekIfOverRoom()
     }
 
     /// A row of the running answer that changed while the reader was far from it and has no height
@@ -938,6 +938,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// more page ahead, so a fling up meets rows, never an empty top. Not on the tab grid's
     /// card, which holds its transcript.
     private func readAheadIfNear() {
+        // Far over the room kept for turns on disk: the page there, not the pages on the way.
+        if seekIfOverRoom() { return }
         // A subagent's window reads its pages off disk the same way (`SubagentWindow`).
         if readsAhead, loaded, !surface.holdsTranscript, let earlier = source.earlier, earlier.canLoad() {
             let screensAbove = screensToRows(.up)
@@ -1156,7 +1158,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     private func environmentChanged() {
-        length?.forget()
         let width = layout.columnWidth - 40
         guard width > 0 else { return }
         let environment = ChatNativeEnvironment(width: width, category: collectionView.traitCollection.preferredContentSizeCategory,

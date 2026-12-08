@@ -778,6 +778,7 @@ final class ChatScrollBench: NSObject {
                                            "contentHeight": num(Double(height), 0),
                                            "roomBefore": num(Double(list.layout.room.before), 0), "roomAfter": num(Double(list.layout.room.after), 0),
                                            "turnPt": num(Double(list.length?.turn ?? 0), 0), "onMac": list.length?.onMac ?? 0,
+                                           "diskOlder": store.turnsOnDisk, "diskNewer": store.newerOnDisk, "inList": list.layout.items.count,
                                            "length": list.length != nil]
                 if let ms = stats.landMs { knob["landMs"] = num(ms, 0) }
                 let history = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_HISTORY"] ?? "") ?? 0
