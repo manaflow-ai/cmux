@@ -2673,7 +2673,6 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "ios-testflight.yml upload: runs-on[0]",
         "machine-vault-e2e.yml e2e: runs-on[0]",
         "release.yml build-sign-notarize: runs-on[0]",
-        "release.yml build-sign-notarize-blacksmith: runs-on[0]",
         "resume-nightly-notarization.yml resume: runs-on[0]",
         "resume-nightly-notarization.yml verify-stapled: runs-on[0]",
         "cmux-next-perf-budgets.yml blacksmith-mac: runs-on[0]",

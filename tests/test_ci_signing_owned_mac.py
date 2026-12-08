@@ -156,10 +156,24 @@ ATTEMPT_OUTPUT = "${{ github.run_attempt }}"
 FALLBACK_ON_FAILURE: dict[tuple[str, str], str] = {}
 # Nightly workflows have no Blacksmith twin at all (twin_failures).
 NIGHTLY_WORKFLOW = re.compile(r"nightly|notarization")
+# Nor has the stable release: signing, notarization and release secrets stay on trusted owned machines; a secret job
+# may overflow to Namespace, never Blacksmith, and there is no Namespace macOS label, so release.yml's
+# build-sign-notarize runs only on the signer label (ReleaseNeverBlacksmithTests). A refused claim fails it loudly.
+RELEASE_WORKFLOW = "release.yml"
+RELEASE_CLAIM_GATE = CLAIM_GATE.replace(
+    "whole mini; this run's Blacksmith job signs instead.",
+    "whole mini, so this job fails; release signing runs only on a trusted signing runner, never on Blacksmith.")
+
+
+def no_twin_workflow(workflow: str) -> bool:
+    """A workflow whose signing jobs never take Blacksmith, so have no Blacksmith twin."""
+    return bool(NIGHTLY_WORKFLOW.search(workflow)) or workflow == RELEASE_WORKFLOW
 
 
 def claim_gate_for(workflow: str) -> str:
     """The claim gate a signing job of `workflow` starts with, word for word."""
+    if workflow == RELEASE_WORKFLOW:
+        return RELEASE_CLAIM_GATE
     return NIGHTLY_CLAIM_GATE if NIGHTLY_WORKFLOW.search(workflow) else CLAIM_GATE
 NEEDS_OUTPUT = re.compile(r"needs\.([\w-]+)\.outputs\.([\w-]+)")
 STEP_OUTPUT = re.compile(r"steps\.([\w-]+)\.outputs\.")
@@ -313,10 +327,11 @@ def twin_failures(jobs: dict, name: str, owned_reads: list[str], workflow: str =
     whenever the twin ran, (needs.<twin>.result == 'skipped' && needs.<job>.outputs.X || needs.<twin>.outputs.X): the
     failed attempt's outputs never mix into the twin's."""
     twin_name = name + TWIN_SUFFIX
-    if NIGHTLY_WORKFLOW.search(workflow):
+    if no_twin_workflow(workflow):
         # Nightlies never use Blacksmith (Lawrence, 2026-10-30): no Blacksmith twin; a refused or failed owned
-        # attempt is retried by a later nightly run (or the owned-pool rescue's re-run), on owned Macs only.
-        return [f"{twin_name}: nightly workflows never take Blacksmith, so no Blacksmith twin"] if twin_name in jobs else []
+        # attempt is retried by a later nightly run (or the owned-pool rescue's re-run), on owned Macs only. The
+        # stable release neither: its secrets stay on trusted owned machines (RELEASE_WORKFLOW).
+        return [f"{twin_name}: {workflow} never takes Blacksmith, so no Blacksmith twin"] if twin_name in jobs else []
     failed = FALLBACK_ON_FAILURE.get((workflow, name), "").format(name=name)
     job, twin = jobs[name], jobs.get(twin_name)
     if str((job.get("outputs") or {}).get("claim", "")).strip() != f"${{{{ steps.{CLAIM_GATE_ID}.outputs.claim }}}}":
@@ -497,8 +512,6 @@ EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
         "signs the Team-signed tree on a literal Blacksmith label only (keychain rule 7); no route reaches an owned Mac",
     ("cmux-tui-team-signed.yml", "sign-helper"):
         "signs the Screen Sharing helper on sign's literal Blacksmith label only (cmux#47936); no route reaches an owned Mac",
-    ("release.yml", "build-sign-notarize-blacksmith"):
-        "build-sign-notarize's Blacksmith twin (rule 3): the same steps, so the same gate, on Blacksmith labels only",
     # The one entry that may keep an owned route: the keychain guard's rule 7b proves it (GATED_SECRET_JOBS).
     ("stable-next.yml", "sign"):
         "rule 7b (keychain guard GATED_SECRET_JOBS): it reads its signing secrets only when SIGN is developer-id, "
@@ -747,86 +760,86 @@ class SigningOwnedMacTests(unittest.TestCase):
                           {"env": {"APPLE_CERTIFICATE_BASE64": "${{ secrets.APPLE_CERTIFICATE_BASE64 }}"},
                            "run": "scripts/ci/signing-keychain.sh create"},
                           {"if": "always()", "run": "scripts/ci/signing-keychain.sh delete"}]}
-        self.assertEqual(check({"release.yml": {"jobs": paired(picker, "build-sign-notarize", good)}}), ([], 1))
+        self.assertEqual(check({"cmux-next-dev-daily.yml": {"jobs": paired(picker, "sign", good)}}), ([], 1))
         cases = {
             "not in SIGNING_JOBS": ("other.yml", "sign", good),
-            "without a step that runs": ("release.yml", "build-sign-notarize",
+            "without a step that runs": ("cmux-next-dev-daily.yml", "sign",
                                          {**good, "steps": [good["steps"][0], *good["steps"][2:]]}),
-            "names a secret before the claim": ("release.yml", "build-sign-notarize",
+            "names a secret before the claim": ("cmux-next-dev-daily.yml", "sign",
                                                 {**good, "steps": [good["steps"][0], good["steps"][2], good["steps"][1],
                                                                    good["steps"][3]]}),
-            "without an `if: always()` step": ("release.yml", "build-sign-notarize",
+            "without an `if: always()` step": ("cmux-next-dev-daily.yml", "sign",
                                                {**good, "steps": good["steps"][:3]}),
-            "must fail the job": ("release.yml", "build-sign-notarize",
+            "must fail the job": ("cmux-next-dev-daily.yml", "sign",
                                          {**good, "steps": [good["steps"][0], {"run": CLAIM, "continue-on-error": True},
                                                             *good["steps"][2:]]}),
-            "runs after a failed claim": ("release.yml", "build-sign-notarize",
+            "runs after a failed claim": ("cmux-next-dev-daily.yml", "sign",
                                           {**good, "steps": [*good["steps"][:2], {**good["steps"][2], "if": "always()"},
                                                              good["steps"][3]]}),
-            "the first step must be the claim gate": ("release.yml", "build-sign-notarize",
+            "the first step must be the claim gate": ("cmux-next-dev-daily.yml", "sign",
                                                       {**good, "steps": [{"uses": "actions/checkout@v6"},
                                                                          *good["steps"]]}),
-            "the first step must be the claim gate (Hold": ("release.yml", "build-sign-notarize",
+            "the first step must be the claim gate (Hold": ("cmux-next-dev-daily.yml", "sign",
                                       {**good, "steps": [{**good["steps"][0], "if": "success()"}, *good["steps"][1:]]}),
-            "a re-run could stay": ("release.yml", "build-sign-notarize",
+            "a re-run could stay": ("cmux-next-dev-daily.yml", "sign",
                                     {**good, "runs-on": "${{ needs.pick.outputs.owned || 'blacksmith-6vcpu-macos-26' }}"}),
         }
         for needle, (workflow, name, job) in cases.items():
             with self.subTest(needle):
                 failures, _ = check({workflow: {"jobs": paired(picker, name, job)}})
                 self.assertTrue(any(needle in failure for failure in failures), failures)
-        twin_name = "build-sign-notarize" + TWIN_SUFFIX
-        both = paired(picker, "build-sign-notarize", good)
-        reader = {"needs": ["build-sign-notarize", twin_name],
-                  "if": "!cancelled() && (needs.build-sign-notarize-blacksmith.outputs.claim || "
-                        "needs.build-sign-notarize.outputs.claim) != ''"}
-        self.assertEqual(check({"release.yml": {"jobs": {**both, "publish": reader}}}), ([], 1))
+        twin_name = "sign" + TWIN_SUFFIX
+        both = paired(picker, "sign", good)
+        reader = {"needs": ["sign", twin_name],
+                  "if": "!cancelled() && (needs.sign-blacksmith.outputs.claim || "
+                        "needs.sign.outputs.claim) != ''"}
+        self.assertEqual(check({"cmux-next-dev-daily.yml": {"jobs": {**both, "publish": reader}}}), ([], 1))
         twin_cases = {
             "no Blacksmith twin": {k: v for k, v in both.items() if k != twin_name},
-            "must carry claim": {**both, "build-sign-notarize": {**good, "outputs": {}}},
+            "must carry claim": {**both, "sign": {**good, "outputs": {}}},
             "must have the same steps": {**both, twin_name: {**both[twin_name], "steps": good["steps"][1:]}},
             "must take Blacksmith only": {**both, twin_name: {**both[twin_name], "runs-on": workflow_jobs.single_runs_on(good)}},
             "if must be exactly": {**both, twin_name: {**both[twin_name], "if": "always()"}},
             "needs must be": {**both, twin_name: {**both[twin_name], "needs": ["pick"]}},
-            "but not build-sign-notarize-blacksmith": {**both, "publish": workflow_jobs.copy_job(reader, {"needs": ["build-sign-notarize"]})},
+            "but not sign-blacksmith": {**both, "publish": workflow_jobs.copy_job(reader, {"needs": ["sign"]})},
             "without the twin first": {**both, "publish": workflow_jobs.copy_job(reader, {"if": "!cancelled() && "
-                                                           "needs.build-sign-notarize.outputs.claim != ''"})},
-            "has no status check": {**both, "publish": workflow_jobs.copy_job(reader, {"if": "(needs.build-sign-notarize-blacksmith.outputs."
-                                                        "claim || needs.build-sign-notarize.outputs.claim) != ''"})},
+                                                           "needs.sign.outputs.claim != ''"})},
+            "has no status check": {**both, "publish": workflow_jobs.copy_job(reader, {"if": "(needs.sign-blacksmith.outputs."
+                                                        "claim || needs.sign.outputs.claim) != ''"})},
         }
         for needle, jobs in twin_cases.items():
             with self.subTest(needle):
-                failures, _ = check({"release.yml": {"jobs": jobs}})
+                failures, _ = check({"cmux-next-dev-daily.yml": {"jobs": jobs}})
                 self.assertTrue(any(needle in failure for failure in failures), failures)
-        failures, _ = check({"release.yml": {"env": {"K": "${{ secrets.K }}"},
-                                             "jobs": paired(picker, "build-sign-notarize", good)}})
+        failures, _ = check({"cmux-next-dev-daily.yml": {"env": {"K": "${{ secrets.K }}"},
+                                             "jobs": paired(picker, "sign", good)}})
         self.assertTrue(any("workflow-level env names a secret" in failure for failure in failures), failures)
         brackets = {**good, "runs-on": "${{ github.run_attempt == 1 && needs['pick'].outputs['owned'] && "
                                        "fromJSON(needs[\"pick\"].outputs.owned) || 'blacksmith-6vcpu-macos-26' }}",
                     "steps": [good["steps"][0], {"env": {"K": "${{ secrets['APPLE_CERTIFICATE_BASE64'] }}"},
                                                  "run": "true"}, *good["steps"][1:]]}
-        failures, owned = check({"release.yml": {"jobs": paired(picker, "build-sign-notarize", brackets)}})
+        failures, owned = check({"cmux-next-dev-daily.yml": {"jobs": paired(picker, "sign", brackets)}})
         self.assertEqual(owned, 1, "bracket notation still reads as the owned pick")
         self.assertTrue(any("names a secret before the claim" in failure for failure in failures), failures)
         dynamic = {**good, "steps": [*good["steps"][:2], {"env": {"K": "${{ secrets[format('A{0}', 'X')] }}"},
                                                            "run": "true"}, *good["steps"][2:]]}
-        failures, _ = check({"release.yml": {"jobs": paired(picker, "build-sign-notarize", dynamic)}})
+        failures, _ = check({"cmux-next-dev-daily.yml": {"jobs": paired(picker, "sign", dynamic)}})
         self.assertTrue(any("cannot read" in failure for failure in failures), failures)
-        failures, _ = check({"release.yml": {"jobs": paired(picker, "build-sign-notarize", {
+        failures, _ = check({"cmux-next-dev-daily.yml": {"jobs": paired(picker, "sign", {
             **good, "runs-on": "${{ fromJSON(needs[format('pi{0}', 'ck')].outputs.owned) }}"})}})
         self.assertTrue(any("cannot read" in failure for failure in failures), failures)
         open_picker = {**picker, "steps": [{"id": "mint", "if": "vars.X == '1'", "with": {"k": "${{ secrets.K }}"}},
                                            *picker["steps"]]}
-        failures, _ = check({"release.yml": {"jobs": paired(open_picker, "build-sign-notarize", good)}})
+        failures, _ = check({"cmux-next-dev-daily.yml": {"jobs": paired(open_picker, "sign", good)}})
         self.assertTrue(any("names a secret on any ref" in failure for failure in failures), failures)
         pinned = {**picker, "steps": [{"id": "mint", "if": "vars.X == '1' && github.ref == 'refs/heads/main'",
                                        "with": {"k": "${{ secrets.K }}"}},
                                       {"id": "again", "if": "steps.mint.outcome == 'failure'",
                                        "with": {"k": "${{ secrets.K }}"}}, *picker["steps"]]}
-        self.assertEqual(check({"release.yml": {"jobs": paired(pinned, "build-sign-notarize", good)}}), ([], 1))
+        self.assertEqual(check({"cmux-next-dev-daily.yml": {"jobs": paired(pinned, "sign", good)}}), ([], 1))
         other = {"outputs": {"owned": "${{ steps.pick.outputs.owned }}"},
                  "steps": [{"id": "pick", "run": "python3 scripts/ci/nightly_build_runner.py verify"}]}
-        failures, _ = check({"release.yml": {"jobs": paired(other, "build-sign-notarize", good)}})
+        failures, _ = check({"cmux-next-dev-daily.yml": {"jobs": paired(other, "sign", good)}})
         self.assertTrue(any("signing job's runner comes from" in failure for failure in failures), failures)
 
     def test_an_owned_only_job_with_a_sparkle_key_holds_the_whole_mac(self) -> None:
@@ -1444,16 +1457,16 @@ class ClassificationTests(unittest.TestCase):
     def test_a_listed_job_added_to_the_whole_tree_stays_green(self) -> None:
         """The fixtures add one job to every workflow document; one that is on its list leaves the guard green."""
         documents = workflows()
-        twin = copy.deepcopy(documents["release.yml"]["jobs"]["build-sign-notarize-blacksmith"])
-        self.assertEqual(classification_failures(self._with(documents, "release.yml",
-                                                            "build-sign-notarize-blacksmith", twin))[0], [])
+        twin = copy.deepcopy(documents["cmux-next-dev-daily.yml"]["jobs"]["sign-blacksmith"])
+        self.assertEqual(classification_failures(self._with(documents, "cmux-next-dev-daily.yml",
+                                                            "sign-blacksmith", twin))[0], [])
 
     def test_an_exempt_twin_that_can_reach_an_owned_mac_is_named(self) -> None:
         documents = workflows()
-        twin = copy.deepcopy(documents["release.yml"]["jobs"]["build-sign-notarize-blacksmith"])
-        [twin["runs-on"]] = workflow_jobs.runs_on_cells(documents["release.yml"]["jobs"]["build-sign-notarize"])
-        found, _, _ = classification_failures(self._with(documents, "release.yml", "build-sign-notarize-blacksmith", twin))
-        self.assertTrue(any(why.startswith("release.yml build-sign-notarize-blacksmith: in EXCLUSIVE_EXEMPT")
+        twin = copy.deepcopy(documents["cmux-next-dev-daily.yml"]["jobs"]["sign-blacksmith"])
+        [twin["runs-on"]] = workflow_jobs.runs_on_cells(documents["cmux-next-dev-daily.yml"]["jobs"]["sign"])
+        found, _, _ = classification_failures(self._with(documents, "cmux-next-dev-daily.yml", "sign-blacksmith", twin))
+        self.assertTrue(any(why.startswith("cmux-next-dev-daily.yml sign-blacksmith: in EXCLUSIVE_EXEMPT")
                             and "can reach an owned Mac" in why for why in found), found)
 
     def test_every_exempt_entry_gives_a_reason(self) -> None:
@@ -2026,6 +2039,108 @@ class ClaimGateTests(unittest.TestCase):
                     passed = gate(**owned, **({} if sha is None else {"GLAEDA_HOOK_SHA256": sha}))
                     self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
                     self.assertEqual(output.read_text(), "claim=owned\n")
+
+# The labels a release.yml job that holds the release environment or a secret may name past the fork route: the trusted
+# signer and the owned Linux pool. Nothing else, so no vendor label and no variable a vendor label could come from.
+RELEASE_OWNED_LABELS = {signing_runner.SIGNER_LABEL, "cmux-linux"}
+# A fork pull request's own hosted runner: release.yml has no pull_request trigger, so the clause never selects.
+FORK_PR_ROUTE = re.compile(r"github\.event_name\s*==\s*'pull_request'\s*&&\s*github\.event\.pull_request\.head\.repo\.full_name"
+                           r"\s*!=\s*github\.repository\s*&&\s*'[^']*'\s*\|\|")
+RELEASE_VENDOR = re.compile(r"blacksmith|namespace-|\bvars\.|RUNNER_POOLS|'(?:macos|ubuntu|windows)-", re.IGNORECASE)
+
+
+def release_environment(job: dict) -> bool:
+    environment = job.get("environment")
+    name = environment.get("name") if isinstance(environment, dict) else environment
+    return str(name or "").strip() == "release"
+
+
+def release_route_failures(document: dict) -> list[str]:
+    """Why a release.yml job that touches the release environment or names a secret could resolve to a vendor runner.
+
+    Past the fork route its runs-on may name only RELEASE_OWNED_LABELS, and any needs output it reads must be
+    `signing_runner.py owned`'s pick limited to the signer label (signer_only: it never prints another label)."""
+    document = dotted(document)
+    jobs = document.get("jobs") or {}
+    failures = []
+    for name, job in jobs.items():
+        if not isinstance(job, dict):
+            continue
+        if name.endswith(TWIN_SUFFIX):
+            failures.append(f"{name}: release.yml has no Blacksmith twin; release secrets never reach Blacksmith")
+        if not (release_environment(job) or reads_any_secret(job)):
+            continue
+        runs_on = runs_on_text(job)
+        if runs_on is None:
+            failures.append(f"{name}: runs-on has a matrix value nothing resolves")
+            continue
+        route = FORK_PR_ROUTE.sub("", FORK_ROUTE.sub("", runs_on))
+        if RELEASE_VENDOR.search(route):
+            failures.append(f"{name}: runs-on can name a vendor runner ({RELEASE_VENDOR.search(route).group(0)!r}): {route}")
+        for label in LABEL_LITERAL.findall(route):
+            if label and not label.startswith('["') and label not in RELEASE_OWNED_LABELS:
+                failures.append(f"{name}: runs-on names {label!r}, not an owned trusted label ({sorted(RELEASE_OWNED_LABELS)})")
+        for needed, output in dict.fromkeys(NEEDS_OUTPUT.findall(route)):
+            picker = jobs.get(needed) or {}
+            value = str((picker.get("outputs") or {}).get(output, ""))
+            steps = {str(step.get("id")): step for step in picker.get("steps") or [] if isinstance(step, dict)}
+            for step_id in STEP_OUTPUT.findall(value) or ["(none)"]:
+                step = steps.get(step_id) or {}
+                run = str(step.get("run", "")).strip()
+                owned_labels = str((step.get("env") or {}).get("OWNED_LABELS", "")).strip()
+                if run != f"python3 {OWNED_PICKER} owned" or owned_labels != signing_runner.SIGNER_LABEL \
+                        or output != "owned":
+                    failures.append(f"{name}: runs-on reads needs.{needed}.outputs.{output}, which is not "
+                                    f"`{OWNED_PICKER} owned` with OWNED_LABELS={signing_runner.SIGNER_LABEL}")
+    return failures
+
+
+class ReleaseNeverBlacksmithTests(unittest.TestCase):
+    """No job of release.yml that touches the release environment (an rc/* dispatch dry run or a v* tag push) or names
+    a secret can resolve to a blacksmith-* label: signing, notarization and release secrets stay on trusted owned
+    machines, and a refused owned claim fails loudly instead of leaking them to a vendor."""
+
+    def document(self) -> dict:
+        return workflow_jobs.document(WORKFLOWS / RELEASE_WORKFLOW)
+
+    def test_release_secrets_never_reach_blacksmith(self) -> None:
+        document = self.document()
+        self.assertEqual(release_route_failures(document), [])
+        jobs = document["jobs"]
+        signing = [name for name, job in jobs.items() if isinstance(job, dict) and release_environment(job)]
+        self.assertIn("build-sign-notarize", signing)
+        self.assertIn(signing_runner.SIGNER_LABEL, str(jobs["build-sign-notarize"]["runs-on"]))
+        self.assertEqual(signing_runner.SIGNING_JOBS[RELEASE_WORKFLOW], ("build-sign-notarize",))
+
+    def test_the_old_blacksmith_routes_are_caught(self) -> None:
+        bad_runs_on = (
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && "
+            "needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || "
+            "github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || "
+            "needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}",
+            "${{ vars.MACOS_RUNNER_26 }}",
+            "blacksmith-6vcpu-macos-26",
+            "${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}",
+            "${{ needs.pick-sign-runner.outputs.owned && fromJSON(needs.pick-sign-runner.outputs.owned) || 'macos-26' }}",
+        )
+        for runs_on in bad_runs_on:
+            with self.subTest(runs_on=runs_on):
+                document = copy.deepcopy(self.document())
+                document["jobs"]["build-sign-notarize"]["runs-on"] = runs_on
+                self.assertNotEqual(release_route_failures(document), [])
+        # a picker that may print a Blacksmith label (the default mode, or another OWNED_LABELS) is caught too
+        for run, labels in ((f"python3 {OWNED_PICKER}", signing_runner.SIGNER_LABEL),
+                            (f"python3 {OWNED_PICKER} owned", "${{ vars.CI_SIDE_LANE_RUNNER }}")):
+            with self.subTest(run=run, labels=labels):
+                document = copy.deepcopy(self.document())
+                step = next(step for step in document["jobs"]["pick-sign-runner"]["steps"] if step.get("id") == "pick")
+                step["run"], step["env"]["OWNED_LABELS"] = run, labels
+                self.assertNotEqual(release_route_failures(document), [])
+        # and a Blacksmith twin
+        document = copy.deepcopy(self.document())
+        document["jobs"]["build-sign-notarize" + TWIN_SUFFIX] = {**document["jobs"]["build-sign-notarize"],
+                                                                 "runs-on": "blacksmith-6vcpu-macos-26"}
+        self.assertNotEqual(release_route_failures(document), [])
 
 
 if __name__ == "__main__":
