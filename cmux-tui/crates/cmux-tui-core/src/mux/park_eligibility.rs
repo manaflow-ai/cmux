@@ -13,8 +13,11 @@
 //! - no command runs (OSC 133 `C` without `D`);
 //! - its shell runs no process at all: no foreground job, no background job (`cmd &`), no
 //!   suspended one (vim after ^Z) ([`crate::platform::shell_has_children`]);
-//! - its shell sits at its prompt (OSC 133 `A`): a terminal without shell integration never
-//!   parks (vim and a prompt look alike).
+//! - its shell sits at its prompt: it reported one (OSC 133 `A`), or, with no mark known, the
+//!   terminal runs an interactive shell (no `-c`, no script) that holds the terminal's foreground
+//!   process group itself ([`crate::platform::shell_holds_foreground`]) and runs no process
+//!   ([`at_prompt_without_marks`]). A terminal whose program is not an interactive shell and
+//!   that sends no mark never parks (a REPL waiting for input and a prompt look alike).
 //!
 //! Three waivers, each only where a caller's rules allow it ([`ParkRules`]):
 //! - an idle Claude Code or Codex TUI whose session a respawn resumes (the agent roster: idle or
@@ -47,7 +50,8 @@ pub(crate) enum ParkRefusal {
     Children,
     /// Its shell's processes could not be read.
     ChildrenUnknown,
-    /// Its shell is not at a prompt it reported (OSC 133 `A`), or sends none.
+    /// Its shell is not at a prompt it reported (OSC 133 `A`), and it cannot be told from the
+    /// processes either ([`at_prompt_without_marks`]).
     NoPrompt,
 }
 
@@ -91,6 +95,14 @@ pub(crate) struct ParkFacts {
     pub(crate) used: bool,
     /// The program the terminal started is a shell (or login(1) that starts one).
     pub(crate) shell: bool,
+    /// The terminal runs an interactive shell: no `-c`, no script (its launch argv, else its
+    /// relaunch record for a terminal adopted after a restart); false when neither is known.
+    pub(crate) interactive_shell: bool,
+    /// The shell (the PTY child, or login(1)'s shell) holds the terminal's foreground process
+    /// group and is still a shell (not a program it `exec`ed): no job runs in the foreground.
+    /// `None`: not read (it is read only for a shell with no prompt mark and no children,
+    /// [`at_prompt_without_marks`]); a failed read is `false`.
+    pub(crate) holds_foreground: Option<bool>,
     /// An agent TUI is idle in it with a session a respawn resumes (the agent roster).
     pub(crate) resumable_agent: bool,
 }
@@ -143,10 +155,24 @@ pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRe
     }
     if facts.prompt_since_ms.is_none()
         && !(rules.unused_before_prompt && !facts.used && facts.shell)
+        && !at_prompt_without_marks(facts)
     {
         return Some(ParkRefusal::NoPrompt);
     }
     None
+}
+
+/// Whether a shell that reported no prompt (no OSC 133 `A` known) sits at its prompt by its
+/// processes: the terminal runs an interactive shell, the shell runs no process, and the shell
+/// itself holds the terminal's foreground process group, so it waits in its line editor.
+///
+/// A shell adopted from the holder after a daemon restart or an update has no prompt mark until
+/// it draws its next prompt: the handoff carried the screen, not the marks. On 2026-12-07 the
+/// Nightly daemon on Lawrence's Mac had 427 holder shells after five update restarts in one
+/// night, 6 with a prompt mark; 401 of them were idle zsh with no process, which the PTY reclaim
+/// refused as `no_prompt`, and the Mac sat at 492 of its 511 PTYs.
+pub(crate) fn at_prompt_without_marks(facts: &ParkFacts) -> bool {
+    facts.interactive_shell && facts.children == Some(false) && facts.holds_foreground == Some(true)
 }
 
 /// Whether a terminal's shell state (its environment, functions, history, directory stack) is

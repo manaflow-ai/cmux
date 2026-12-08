@@ -216,6 +216,10 @@ pub(crate) struct ShellActivity {
     last_output_ms: Option<u64>,
     /// When a client last wrote input through the resource API.
     last_input_ms: Option<u64>,
+    /// When this daemon began to read the terminal: its spawn, or its adoption from the holder.
+    /// A shell adopted at its prompt may print nothing after that, so this is what its quiet
+    /// time counts from (`pty_reclaim::prompt_since`). Never published.
+    watched_since_ms: Option<u64>,
     /// The last command the shell finished.
     last_command: Option<LastCommand>,
     published: (Option<u64>, bool, Option<u64>),
@@ -314,6 +318,22 @@ impl ShellActivity {
         self.last_output_ms
     }
 
+    /// Notes that this daemon began to read the terminal at `now_ms` (the first call holds).
+    pub(crate) fn note_watch_start(&mut self, now_ms: u64) {
+        self.watched_since_ms.get_or_insert(now_ms);
+    }
+
+    /// [`Self::note_watch_start`] at the wall clock's now.
+    pub(crate) fn note_watch_start_now(&mut self) {
+        self.note_watch_start(crate::workspace_registry::unix_epoch_ms().unwrap_or(0));
+    }
+
+    /// When the terminal last printed anything, else when this daemon began to read it: the
+    /// time it has been quiet since, as far as this daemon knows.
+    pub(crate) fn quiet_since(&self) -> Option<u64> {
+        self.last_output_ms.or(self.watched_since_ms)
+    }
+
     /// Notes input a client wrote at `now_ms`.
     pub(crate) fn note_input(&mut self, now_ms: u64) {
         self.last_input_ms = Some(now_ms);
@@ -350,6 +370,7 @@ impl ShellActivity {
         self.last_output_ms = previous.last_output_ms;
         self.published_output_ms = previous.published_output_ms;
         self.last_input_ms = previous.last_input_ms;
+        self.watched_since_ms = previous.watched_since_ms;
         // Nor the last command: a reconnect to the same host keeps it.
         if self.last_command.is_none() {
             self.last_command = previous.last_command;

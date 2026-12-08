@@ -125,3 +125,24 @@ fn read_run_last_command_survives_a_reconnect_to_the_same_host() {
 fn last_output_json_names_the_time_as_a_decimal_string() {
     assert_eq!(last_output_json(1_792_000_000_123), json!({"at_ms": "1792000000123"}));
 }
+
+#[test]
+fn the_quiet_time_counts_from_the_watch_start_until_the_first_output() {
+    let mut activity = ShellActivity::default();
+    assert_eq!(activity.quiet_since(), None);
+    activity.note_watch_start(5_000);
+    activity.note_watch_start(9_000);
+    assert_eq!(activity.quiet_since(), Some(5_000), "the first watch start holds");
+    assert_eq!(activity.last_output(), None, "a watch start is not output");
+    assert!(!activity.take_change(), "a watch start publishes nothing");
+    activity.note_output(6_000);
+    assert_eq!(activity.quiet_since(), Some(6_000));
+
+    // A reconnect to the same host keeps it.
+    let mut previous = ShellActivity::default();
+    previous.note_watch_start(3_000);
+    let mut restored = ShellActivity::default();
+    restored.restore(previous.snapshot());
+    restored.keep_output_of(&previous);
+    assert_eq!(restored.quiet_since(), Some(3_000));
+}

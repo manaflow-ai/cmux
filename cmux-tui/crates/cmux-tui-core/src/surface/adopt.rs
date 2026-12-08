@@ -186,7 +186,8 @@ impl Surface {
         let journal_generation = Arc::from(identity.incarnation.clone());
         let initial_kitty_limits = KittyGraphicsLimits::disabled();
         let title_changed = Arc::new(AtomicBool::new(false));
-        let terminal_metadata = crate::terminal_metadata::TerminalMetadata::default();
+        let mut terminal_metadata = crate::terminal_metadata::TerminalMetadata::default();
+        terminal_metadata.activity.note_watch_start_now();
         let records = terminal_metadata.program_status();
         let callbacks = hosted_terminal_callbacks(&PendingBells::default(), title_changed, records);
         let (cols, rows) = (opts.cols.max(1), opts.rows.max(1));

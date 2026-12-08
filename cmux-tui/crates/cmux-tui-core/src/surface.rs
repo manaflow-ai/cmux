@@ -784,6 +784,7 @@ impl Surface {
         if let Some(activity) = snapshot.shell_activity {
             terminal_metadata.activity.restore(activity);
         }
+        terminal_metadata.activity.note_watch_start_now();
         term.resize(
             snapshot.cols,
             snapshot.rows,
