@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import yaml
@@ -63,6 +64,30 @@ def triggers(workflow: dict) -> set[str]:
         return {on}
     return set(on or ())
 
+
+WorkflowJob = tuple[Path, str, dict]
+
+
+def workflow_job_routes(
+    path: Path, workflows: dict[Path, dict], callers: tuple[WorkflowJob, ...] = ()
+) -> Iterator[tuple[WorkflowJob, ...]]:
+    """Yield each runnable job with the chain of local reusable calls that reaches it."""
+    local_prefix = "./.github/workflows/"
+    for job_id, job in (workflows[path].get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        route = (*callers, (path, job_id, job))
+        if "uses" not in job:
+            yield route
+            continue
+        uses = job["uses"]
+        if not isinstance(uses, str) or not uses.startswith(local_prefix):
+            continue
+        target = path.parent / uses.removeprefix(local_prefix)
+        if target not in workflows or "workflow_call" not in triggers(workflows[target]):
+            continue
+        if all(target != caller_path for caller_path, _, _ in route):
+            yield from workflow_job_routes(target, workflows, route)
 
 
 def reachable(roots: set[Path], workflows: dict[Path, dict]) -> set[Path]:
@@ -126,23 +151,31 @@ def context_of(job_id: str, job: dict, path: Path, workflow: dict) -> str:
     return name
 
 
+def required_check_owners(
+    workflows: dict[Path, dict], contexts: tuple[str, ...], failures: list[str]
+) -> dict[str, set[Path]]:
+    """Associate a check with the workflow whose trigger starts its job route."""
+    owners: dict[str, set[Path]] = {}
+    for path in workflows:
+        for route in workflow_job_routes(path, workflows):
+            try:
+                context = " / ".join(
+                    str(context_of(job_id, job, job_path, workflows[job_path]))
+                    for job_path, job_id, job in route
+                )
+            except ValueError as error:
+                _, job_id, _ = route[-1]
+                failures.append(f"{path.name}:{job_id}: {error}")
+                continue
+            if context in contexts:
+                owners.setdefault(context, set()).add(path)
+    return owners
+
+
 def main() -> int:
     workflows = {p: load(p) for p in sorted(WORKFLOWS.glob("*.y*ml"))}
     failures: list[str] = []
-
-    # Which workflows own a required check, by what their jobs are called.
-    owners: dict[str, set[Path]] = {}
-    for path, workflow in workflows.items():
-        for job_id, job in (workflow.get("jobs") or {}).items():
-            if not isinstance(job, dict):
-                continue
-            try:
-                context = context_of(job_id, job, path, workflow)
-            except ValueError as error:
-                failures.append(f"{path.name}:{job_id}: {error}")
-                continue
-            if context in REQUIRED_CONTEXTS:
-                owners.setdefault(context, set()).add(path)
+    owners = required_check_owners(workflows, REQUIRED_CONTEXTS, failures)
 
     unmatched = [c for c in REQUIRED_CONTEXTS if c not in owners]
     if unmatched:

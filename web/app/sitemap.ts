@@ -145,7 +145,8 @@ export function sitemapEntries(): MetadataRoute.Sitemap {
     { path: "/community", lastModified: "2026-03-18", changeFrequency: "monthly" as const, priority: 0.5 },
     { path: "/wall-of-love", lastModified: "2026-03-18", changeFrequency: "monthly" as const, priority: 0.5 },
     { path: "/nightly", lastModified: "2026-03-18", changeFrequency: "weekly" as const, priority: 0.6 },
-    { path: "/next", lastModified: "2026-11-09", changeFrequency: "weekly" as const, priority: 0.6 },
+    // /next is the cmux NEXT copy of the site, kept out of search until it ships
+    // (app/lib/next-edition.ts).
     { path: "/assets", lastModified: "2026-06-03", changeFrequency: "monthly" as const, priority: 0.5 },
     { path: "/art", lastModified: "2026-10-12", changeFrequency: "monthly" as const, priority: 0.5 },
     // SEO landing/guide pages: localized, not in the main nav.

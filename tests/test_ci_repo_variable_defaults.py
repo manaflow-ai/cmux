@@ -120,9 +120,15 @@ def workflow_files() -> list[Path]:
     return sorted(WORKFLOWS.glob("*.y*ml"))
 
 
+# A literal runner label, or a literal label list: fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') names a Docker job's
+# labels with no variable in it (billing.yml, ci-web.yml, cloud-vm-guest-install.yml, web-validation.yml), the same
+# fallback that test_ci_linux_runs_on_no_variable.py's OVERFLOW_SWITCH accepts.
+LITERAL = r"(?:'[^']+'|fromJSON\('\[[^\]']*\]'\))"
+
+
 def follows_with_literal_default(text: str, end: int) -> bool:
     """True when `... || 'literal'` immediately follows the variable read."""
-    return re.match(r"\s*\|\|\s*'[^']+'", text[end:]) is not None
+    return re.match(r"\s*\|\|\s*" + LITERAL, text[end:]) is not None
 
 
 def is_comparison(text: str, end: int) -> bool:
@@ -140,7 +146,7 @@ def default_chain_reaches_literal(text: str, end: int) -> bool:
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(r"\s*\|\|\s*'[^']+'", rest) is not None
+            return re.match(r"\s*\|\|\s*" + LITERAL, rest) is not None
         rest = rest[chained.end():]
 
 
@@ -183,7 +189,7 @@ def check_runs_on(path: Path, errors: list[str]) -> None:
             continue
         # A last top-level `|| 'label'` is the fallback of the whole expression
         # (build-nightly-app: trusted tuple || 'blacksmith-12vcpu-macos-26').
-        if re.search(r"\|\|\s*'[^']+'\s*\}\}\s*(#.*)?$", line):
+        if re.search(r"\|\|\s*" + LITERAL + r"\s*\}\}\s*(#.*)?$", line):
             continue
         errors.append(
             f"{path.name}:{number}: runs-on reads "

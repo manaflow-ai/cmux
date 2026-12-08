@@ -174,13 +174,23 @@ FINISH_STEPS = ("Ask main's nightly-next tick at notarization", "Notarize app ti
 # How many loop runs may hold a slot at once (NIGHTLY_NEXT_SLOTS; the tick passes vars.NIGHTLY_NEXT_SLOTS). 1 is the
 # one-slot rule and the rollback; 2 is one build per signer Mac (design hq#17011).
 SLOTS = 1
-MAX_SLOTS = 2
+# Up to one per signer Mac in the runner census (nightly_next_signer_pick.py takes every host carrying the signer
+# label); 2026-12-06 three were online (cmux30, cmux32, ultra1) while the cap held two builds at once.
+MAX_SLOTS = 4
 # With 2 slots, the second start waits until the first has run SIGNER_STAGGER_MINUTES, half the measured build (run
 # 44907462015: 33.6 min from run start to nightly-next-one's end): two builds started together finish together, and a
 # landing just after them waits for both. Replaying the 809 feat-cmux-next landings of 2026-11-20 15:00Z to 2026-11-21
 # 15:00Z with that build: p95 merge-to-feed 66.2 min on one slot, 58.1 on two started at once, 50.1 on two half a
 # build apart.
 SIGNER_STAGGER_MINUTES = 16.0
+# The build those halves are of; with N slots the next start waits a build over N (16 min at 2, ~10.7 at 3), so N
+# builds finish evenly apart instead of the third waiting the two-slot stagger.
+SIGNER_BUILD_MINUTES = 2 * SIGNER_STAGGER_MINUTES
+
+
+def signer_stagger(slots: int) -> float:
+    """Minutes after the newest start before another may start beside a running build: one build over `slots`."""
+    return round(SIGNER_BUILD_MINUTES / max(2, slots), 1)
 
 
 def leaving_slot(jobs: list[dict]) -> bool:
@@ -460,10 +470,10 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
             # answer (and reason) as one slot gives.
             building = (f"nightly-next run {busy_run.get('html_url', busy_run.get('id'))} is building "
                         f"{(busy_run.get('head_sha') or head)[:12]}")
-        elif busy_count and not building and since_start is not None and since_start < SIGNER_STAGGER_MINUTES:
+        elif busy_count and not building and since_start is not None and since_start < signer_stagger(slots):
             return False, (f"{busy_count} of {slots} nightly-next slots busy, and the newest build started "
-                           f"{since_start:.0f} of {SIGNER_STAGGER_MINUTES:g} min ago; the next starts half a build "
-                           "after it, so the two finish apart")
+                           f"{since_start:.0f} of {signer_stagger(slots):g} min ago; the next starts 1/{slots} of a "
+                           "build after it, so the builds finish apart")
         elif busy_count and not building:
             due = cadence_wait(since_start, cadence_minutes)
             if due:
@@ -799,7 +809,7 @@ def main(argv: list[str]) -> int:
                         default=float(os.environ.get("NIGHTLY_NEXT_CADENCE_MINUTES") or CADENCE_MINUTES),
                         help="minimum minutes between build starts (default $NIGHTLY_NEXT_CADENCE_MINUTES, else 20; 0 is off)")
     parser.add_argument("--slots", default=os.environ.get("NIGHTLY_NEXT_SLOTS", ""),
-                        help="signer slots (1 or 2; default $NIGHTLY_NEXT_SLOTS, else 1)")
+                        help="signer slots (1 to 4; default $NIGHTLY_NEXT_SLOTS, else 1)")
     parser.add_argument("--now", default="", help="the clock the rule decides at, ISO 8601 (default the real one)")
     args = parser.parse_args(argv)
     slots = slots_from(args.slots)

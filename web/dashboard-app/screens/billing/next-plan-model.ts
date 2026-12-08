@@ -17,15 +17,44 @@ export type NextPlanCardAction =
 export type NextPlanCard = {
   readonly offer: NextPlanOffer;
   readonly current: boolean;
+  /**
+   * Monthly price shown on the card: the current new-sale offer for non-current
+   * cards, or the subscription's actual billed amount on the current subscribed
+   * card (null when subscribed with no readable USD Stripe price).
+   */
+  readonly priceUsdPerMonth: number | null;
   readonly action: NextPlanCardAction;
 };
 
+/**
+ * Resolves the monthly price to show on a cmux NEXT card so a grandfathered
+ * subscriber (e.g. $20/mo NEXT Plus) sees their actual subscription price
+ * instead of the new-sale offer, while non-current cards show the offer price.
+ */
+export function nextPlanCardPriceUsd(
+  offer: NextPlanOffer,
+  current: boolean,
+  next: NextCloudBillingJson,
+): number | null {
+  if (!current || next.source !== "subscription" || next.subscriptionPrice === undefined) {
+    return offer.priceUsdPerMonth;
+  }
+  if (next.subscriptionPrice === null) return null;
+  return next.subscriptionPrice.interval === "year"
+    ? next.subscriptionPrice.amountUsd / 12
+    : next.subscriptionPrice.amountUsd;
+}
+
 export function nextPlanCards(next: NextCloudBillingJson): readonly NextPlanCard[] {
-  return NEXT_PLAN_OFFERS.map((offer) => ({
-    offer,
-    current: offer.id === next.planId,
-    action: nextPlanCardAction(offer.id, next),
-  }));
+  return NEXT_PLAN_OFFERS.map((offer) => {
+    const current = offer.id === next.planId;
+    return {
+      offer,
+      current,
+      priceUsdPerMonth: nextPlanCardPriceUsd(offer, current, next),
+      action: nextPlanCardAction(offer.id, next),
+    };
+  });
 }
 
 function nextPlanCardAction(plan: NextPlanId, next: NextCloudBillingJson): NextPlanCardAction {

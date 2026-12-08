@@ -50,6 +50,10 @@ const eslintConfig = defineConfig([
     ".pagefind-site/**",
     "public/pagefind/**",
     "next-env.d.ts",
+    // cmux.com/next's chat demo: feat-cmux-next's agent pane, built (public/next/live/chat) from
+    // sources that compile only inside that checkout (scripts/next-live-chat/build.sh).
+    "public/next/live/chat/**",
+    "scripts/next-live-chat/**",
   ]),
 ]);
 

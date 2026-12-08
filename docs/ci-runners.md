@@ -1022,9 +1022,9 @@ nobody serves.
 
 | Pool | Members (first is preferred) |
 | --- | --- |
-| `linux` | Blacksmith 4 vCPU, Blacksmith 16 vCPU |
-| `linux_8` | Blacksmith 8, then 4, then 16 vCPU |
-| `linux_16` | Blacksmith 16, then 8, then 32 vCPU |
+| `linux` | Blacksmith 4 vCPU, Blacksmith 16 vCPU, then Namespace 4 and 16 vCPU |
+| `linux_8` | Blacksmith 8, then 4, then 16, then 32 vCPU, then Namespace 8, 4, 16 vCPU |
+| `linux_16` | Blacksmith 16, then 8, then 32 vCPU, then Namespace 16, 8 vCPU |
 | `linux_arm64` | Blacksmith 4 vCPU ARM64 |
 | `windows` | Blacksmith 4 vCPU Windows |
 | `macos_15` | Blacksmith macOS 15, then 6 vCPU macOS 26 |
@@ -1032,6 +1032,16 @@ nobody serves.
 | `macos_26_large` | Blacksmith macOS 26 (12, then 6 vCPU) |
 | `provenance` | GitHub-hosted `ubuntu-24.04`: npm and PyPI provenance and artifact attestations accept only GitHub's OIDC |
 | `macos_intel` | GitHub-hosted `macos-15-intel`: Blacksmith has no Intel Mac (the dispatch-only compatibility leg) |
+
+Namespace is the second sponsor (Leo, 2026-12-06: "we should use more of these
+linux things we're sponsored now AND by blacksmith so we need to use more of
+them if possible"). Its x64 Ubuntu labels (`nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>`,
+4 GB a vCPU like Blacksmith) follow each x64 Linux pool's Blacksmith members
+(`runner_pools.NAMESPACE_LINUX`). The overflow probe asks for every one of them
+(`cloud_overflow_switch.HEALTH_LABELS`), so a pool whose Blacksmith sizes all start
+nothing moves to the first Namespace size that does, and back once Blacksmith
+starts jobs again. They never decide Blacksmith overflow (`PROBE_LABELS`), and
+`ephemeral_only` pools do not list them yet.
 
 A Blacksmith macOS label that starts jobs but slowly is marked slow
 (`RUNNER_POOLS._slow`) once its oldest queued job has waited 20 min
@@ -1174,8 +1184,8 @@ control jobs: a nightly's Linux cross-builds still wait for Blacksmith Linux
   read. That is the lever pulled by hand on 2026-09-29. A variable a signing
   job's `runs-on` reads is read from the workflows of `main` and
   `feat-cmux-next` (`scripts/ci/signing_runner_variables.py`; today
-  `LINUX_RUNNER` and `MACOS_RUNNER_26`; every job with a secret on `main` takes a fixed label, so `MACOS_RUNNER_15` is not one), and the switch
-  never writes a label other than `blacksmith-*` or `ubuntu-*` to one: such a
+  `CI_OVERFLOW_LINUX` on `main`, with `LINUX_RUNNER` and `MACOS_RUNNER_26` from `feat-cmux-next`; every job with a secret on `main` takes a fixed label, so `MACOS_RUNNER_15` is not one), and the switch
+  never writes a label other than `blacksmith-*`, `nscloud-ubuntu-*` or `ubuntu-*` to one: such a
   variable has no owned failover, an override naming a reused machine for one
   is refused, and a stalled probe never re-applies an older record's owned value
   to one (on 2026-10-28 that turned `signing-runner-variables` red on every

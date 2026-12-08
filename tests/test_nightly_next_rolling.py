@@ -420,6 +420,21 @@ class SignerStaggerTests(unittest.TestCase):
         go, reason = self.decide([run(44, 20, head_sha=HEAD)], slots=1)
         self.assertFalse(go, reason)
 
+    def test_three_slots_start_a_third_of_a_build_apart(self):
+        go, reason = self.decide([run(46, 9, head_sha=HEAD)], slots=3)
+        self.assertFalse(go, reason)
+        self.assertIn("started 9 of 10.7 min ago", reason)
+        go, reason = self.decide([run(47, 12, head_sha=HEAD)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("1 of 3 nightly-next slots busy", reason)
+
+    def test_three_slots_two_building_promote_onto_the_third_mac(self):
+        go, reason = self.decide([run(48, 25, head_sha="c" * 40), run(49, 12, head_sha=HEAD)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots busy", reason)
+        go, reason = self.decide([run(48, 25, head_sha="c" * 40), run(49, 12, head_sha=HEAD)], slots=2)
+        self.assertFalse(go, reason)
+
 
 class EvenCadenceTests(unittest.TestCase):
     """Leo, 2026-11-25 (ask-f1544451a4): "at least evenly space them out a bit instead of nothing for 3 hours then
@@ -846,7 +861,7 @@ class SlotCapTests(unittest.TestCase):
 
     def test_slots_from_the_variable(self):
         for value, want in (("", 1), (None, 1), ("1", 1), ("2", 2), (" 2 ", 2), ("0", 1), ("-3", 1), ("two", 1),
-                            ("20", 2)):
+                            ("3", 3), ("4", 4), ("20", 4)):
             with self.subTest(value=value):
                 self.assertEqual(rolling.slots_from(value), want)
 

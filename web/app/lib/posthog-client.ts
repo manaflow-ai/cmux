@@ -26,7 +26,47 @@ function readEarlierRefusal(): boolean {
 /** This browser refused analytics in the earlier notice: PostHog stays off. */
 export const analyticsRefusedEarlier = readEarlierRefusal();
 
-if (typeof window !== "undefined" && !analyticsRefusedEarlier) {
+type PrivacySignalSource = {
+  readonly globalPrivacyControl?: unknown;
+  readonly doNotTrack?: unknown;
+  readonly msDoNotTrack?: unknown;
+} | null | undefined;
+
+/**
+ * The browser asks not to be tracked: Global Privacy Control, or Do Not Track
+ * in any of the places browsers have put it. The privacy policy promises that
+ * such a browser gets no website analytics.
+ */
+export function browserSendsPrivacySignal(
+  navigatorLike: PrivacySignalSource,
+  windowLike: PrivacySignalSource,
+): boolean {
+  if (navigatorLike?.globalPrivacyControl === true) return true;
+  return [navigatorLike?.doNotTrack, navigatorLike?.msDoNotTrack, windowLike?.doNotTrack]
+    .some((value) => value === "1" || value === "yes");
+}
+
+function readPrivacySignal(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const navigatorLike = typeof navigator === "undefined" ? undefined : navigator;
+    return browserSendsPrivacySignal(
+      navigatorLike as PrivacySignalSource,
+      window as unknown as PrivacySignalSource,
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Website analytics are off in this browser: an earlier refusal, or a Global
+ * Privacy Control or Do Not Track signal. PostHog is never initialized then
+ * (no request, no storage, no identity lookup).
+ */
+export const analyticsDisabled = analyticsRefusedEarlier || readPrivacySignal();
+
+if (typeof window !== "undefined" && !analyticsDisabled) {
   posthog.init(POSTHOG_PROJECT_KEY, {
     api_host: POSTHOG_API_HOST,
     ui_host: "https://us.posthog.com",
@@ -52,7 +92,7 @@ const analyticsGate = new Promise<void>((resolve) => {
 /**
  * Resolves once the route tracker buffers captures instead of the initial
  * `before_send` dropping them. Captures sent before this are discarded. It
- * never resolves in a browser that refused analytics earlier.
+ * never resolves in a browser where analytics are disabled.
  */
 export function whenAnalyticsCaptureBuffered(): Promise<void> {
   return analyticsGate;

@@ -37,8 +37,12 @@ jobs:
           persist-credentials: false
           # Fully qualified: a tag named feat-cmux-next must never be picked.
           ref: refs/heads/feat-cmux-next
+          # Every top-level scripts/ci module, not post_merge_batch.py alone: it imports siblings (github_refusal,
+          # job_deadline, piece_swap, test_reds), some only on a refused GitHub call. With the one file, from
+          # 2026-12-01 every tick a read was refused ended "ModuleNotFoundError: No module named 'github_refusal'"
+          # (runs 47089870772..47166496765). scripts/ci/sparse_sibling_import_lint.py guards the other lists.
           sparse-checkout: |
-            scripts/ci/post_merge_batch.py
+            /scripts/ci/*.py
             .github/post-merge-batch.json
           sparse-checkout-cone-mode: false
       # The job token shares the repository's per-hour Actions budget with every other workflow: on

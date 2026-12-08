@@ -106,6 +106,8 @@ const github = {
     },
     git: {
       getRef: async ({ ref }) => {
+        // G7: the golden compile reached the tip, and every commit below has a green status.
+        if (ref === 'golden/compile') return { data: { object: { sha: history[history.length - 1] } } };
         if (ref === 'heads/feat-cmux-next') return { data: { object: { sha: history[history.length - 1] } } };
         if (ref !== 'heads/nightly-next') throw new Error(`unexpected ref ${ref}`);
         return { data: { object: { sha: state.target } } };
@@ -115,6 +117,7 @@ const github = {
       getTree: async () => ({ data: { truncated: false, tree: [] } }),
     },
     repos: {
+      listCommitStatusesForRef: async () => ({ data: [{ context: 'nightly-golden/compile', state: 'success' }] }),
       compareCommitsWithBasehead: async ({ basehead }) => {
         const [base, head] = basehead.split('...');
         const a = position(base);

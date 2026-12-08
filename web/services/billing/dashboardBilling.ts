@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import { cloudDb } from "../../db/client";
 import { stripeSubscriptions } from "../../db/schema";
@@ -111,6 +111,13 @@ export type NextCloudBillingJson = {
   readonly source: "subscription" | "grant" | null;
   /** False while the plan's Price env var is unset: shown as Coming soon. */
   readonly checkoutAvailable: Readonly<Record<NextPlanId, boolean>>;
+  /**
+   * What the active NEXT Stripe subscription actually bills (for example a
+   * grandfathered $20 NEXT Plus subscription), null when subscribed with no
+   * readable USD Stripe price (for example App Store), and omitted when not
+   * subscribed.
+   */
+  readonly subscriptionPrice?: SubscriptionPrice | null;
 };
 
 /** Wire shape of `GET /api/dashboard/billing`. */
@@ -151,14 +158,21 @@ export async function loadDashboardBilling(
     stackSelectedTeamId: billingTeamFromUnknown(user.selectedTeam)?.id ?? null,
     requestedTeamId,
   });
-  const next = nextCloudBilling(user.clientReadOnlyMetadata);
+  const baseNext = nextCloudBilling(user.clientReadOnlyMetadata);
+  const nextPricePromise = baseNext.source === "subscription" && baseNext.planId !== null
+    ? activeNextSubscriptionPrice(user.id, baseNext.planId)
+    : Promise.resolve(undefined);
   if (selectedTeamId === user.id) {
-    return { selectedTeamId, personal: await loadPersonalBilling(user), team: null, teams, next };
+    const [personal, subscriptionPrice] = await Promise.all([loadPersonalBilling(user), nextPricePromise]);
+    const next = subscriptionPrice === undefined ? baseNext : { ...baseNext, subscriptionPrice };
+    return { selectedTeamId, personal, team: null, teams, next };
   }
+  const [teamView, subscriptionPrice] = await Promise.all([loadTeamBillingView(user, selectedTeamId), nextPricePromise]);
+  const next = subscriptionPrice === undefined ? baseNext : { ...baseNext, subscriptionPrice };
   return {
     selectedTeamId,
     personal: null,
-    team: teamBillingViewJson(await loadTeamBillingView(user, selectedTeamId)),
+    team: teamBillingViewJson(teamView),
     teams,
     next,
   };
@@ -256,6 +270,39 @@ export async function activePersonalSubscriptions(
         }
       : null,
   };
+}
+
+/**
+ * What the user's active Stripe subscription for `planId` actually charges,
+ * read from the stored Stripe payload so grandfathered prices render their
+ * own amount instead of the current new-sale offer.
+ */
+export async function activeNextSubscriptionPrice(
+  stackUserId: string,
+  planId: NextPlanId,
+): Promise<SubscriptionPrice | null> {
+  const rows = await cloudDb()
+    .select({
+      plan: stripeSubscriptions.plan,
+      raw: stripeSubscriptions.raw,
+    })
+    .from(stripeSubscriptions)
+    .where(
+      and(
+        eq(stripeSubscriptions.stackUserId, stackUserId),
+        isNull(stripeSubscriptions.stackTeamId),
+        eq(stripeSubscriptions.scope, "user"),
+        eq(stripeSubscriptions.plan, planId),
+        inArray(stripeSubscriptions.status, ACTIVE_STRIPE_PRO_STATUSES),
+      ),
+    )
+    .orderBy(
+      desc(stripeSubscriptions.currentPeriodEnd),
+      desc(stripeSubscriptions.updatedAt),
+    )
+    .limit(10);
+  const row = rows.find((candidate) => candidate.plan === planId);
+  return row ? subscriptionPriceFromRaw(row.raw) : null;
 }
 
 export function teamBillingViewJson(view: TeamBillingView): TeamBillingViewJson {
