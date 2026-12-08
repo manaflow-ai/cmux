@@ -53,6 +53,11 @@ extension SettingsWindowService {
                      ["name": .string(color.rawValue), "swatch": .string(SettingsListRow.hex(color.markColor)), "fill": .string(SettingsListRow.hex(color.chipFill))]
                  })]
             },
+            // Settings > Browser > Sites Moved to WebKit: the browser.siteEngines WebKit sites (Spotify,
+            // Netflix, ...) the router uses, listed read-only above the person's own sites.
+            section("browser_webkit_sites") { window in
+                ["browser_webkit_sites": (window.services.settings?.snapshot.browserSiteEngines ?? .fallback).webKitSitesJSON]
+            },
             section("theme") { window in
                 // The app scope and the Ghostty runtime are not observable; reading the store's
                 // generation makes this section re-send the Ghostty config preview, the terminal
