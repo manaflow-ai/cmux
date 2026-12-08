@@ -1445,9 +1445,14 @@ mkdir -p node_modules/.bin
             "docs/mdm/managed-preferences.md",
             "Packages/macOS/CmuxNext/ci-target-graph.json",
         )]
+        # The settings exports are rebuilt on any host since export-settings-linux.sh (python3), so they are
+        # cmux-generated-v1: still a three-way merge when clean, as below, and rebuilt by regenerate when not.
+        rebuilt = {"schemas/settings/settings-schema.json", "docs/mdm/com.manaflow.cmux.json",
+                   "docs/mdm/com.manaflow.cmux.plist", "docs/mdm/managed-preferences.md"}
         for path in exports:
-            self.assertEqual(self.git("check-attr", "merge", "--", str(path.relative_to(self.repo))).stdout.split()[-1],
-                             "cmux-export-v1", path)
+            relative = str(path.relative_to(self.repo))
+            self.assertEqual(self.git("check-attr", "merge", "--", relative).stdout.split()[-1],
+                             "cmux-generated-v1" if relative in rebuilt else "cmux-export-v1", path)
 
         def rows(*keys):
             for path in exports:
@@ -2207,6 +2212,11 @@ mkdir -p node_modules/.bin
         return hook_dir / "pre-push", log, self.commit_all("a commit to push")
 
     def push_hook(self, hook, head, url="https://example.invalid/x.git", **settings):
+        # The typecheck phase (#76355) reads its scope with push_range.py from the checks copy, which a fixture
+        # install never has (the fixture's scripts/cmux-next files are not committed), so it let the scope through
+        # and no pass was recorded: these pass-cache tests judged every retry again. They test the cache, not the
+        # typecheck: skip it, as a person can, unless a test asks for it.
+        settings.setdefault("CMUX_PREPUSH_TYPECHECK_SKIP_REASON", "a pass-cache test")
         env = dict(self.env, CMUX_PREPUSH_QUEUE_DIR=str(self.root), **settings)
         return subprocess.run([str(hook), "origin", url], cwd=self.repo, env=env, text=True,
                               input=f"refs/heads/topic {head} refs/heads/topic {'0' * 40}\n", capture_output=True,
