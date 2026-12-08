@@ -1345,10 +1345,6 @@ pub struct Hub {
     /// `agy` older than 1.5.0 has no `agy acp`, so its probe fails and records no fingerprint with a
     /// list. Updating it then probes again at once (`changed_acp_fingerprints`), not 15 min later.
     pub(super) probed_binaries: StdMutex<HashMap<String, crate::live_models::CacheKey>>,
-    /// The auth files' state as each ACP probe last started (`probe_one_at`), for a harness it left
-    /// with no list: signing in after a refused probe probes again at once (`changed_acp_fingerprints`).
-    pub(super) probed_auths:
-        StdMutex<HashMap<String, crate::harness_health::agent_files::AuthFingerprint>>,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1956,7 +1952,6 @@ impl Hub {
             acp_ages: StdMutex::new(live_ages::LiveAges::default()),
             acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
             probed_binaries: StdMutex::new(HashMap::new()),
-            probed_auths: StdMutex::new(HashMap::new()),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
             kept_list_probes: tokio::sync::watch::channel(true).0,

@@ -529,7 +529,8 @@ impl Hub {
         }
         // The same for its sign-in: a sign-in after a probe refused as signed out probes again.
         if let Some(a) = &auth {
-            self.probed_auths
+            self.model_lists
+                .probed_auths
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(name.to_owned(), a.clone());
@@ -724,8 +725,11 @@ impl Hub {
                 // claimed here, once per new sign-in state (a probe refused as signed out stays
                 // refused only until the person signs in).
                 if read_auth.is_some() && current_auth != read_auth {
-                    let mut probed =
-                        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut probed = self
+                        .model_lists
+                        .probed_auths
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
                     if probed.get(&harness) == read_auth.as_ref() {
                         match current_auth {
                             Some(current) => probed.insert(harness.clone(), current),
@@ -754,7 +758,12 @@ impl Hub {
         &self,
         name: &str,
     ) -> Option<crate::harness_health::agent_files::AuthFingerprint> {
-        self.probed_auths.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
+        self.model_lists
+            .probed_auths
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .cloned()
     }
 
     /// A harness health check found these harnesses signed in while their last model probe had

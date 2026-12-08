@@ -1059,7 +1059,7 @@ async fn a_sign_in_after_a_failed_probe_is_probed_again_once() {
         .lock()
         .unwrap()
         .insert("antigravity".into(), crate::live_models::CacheKey::of(&bin).unwrap());
-    hub.probed_auths.lock().unwrap().insert(
+    hub.model_lists.probed_auths.lock().unwrap().insert(
         "antigravity".into(),
         crate::harness_health::agent_files::auth_fingerprint("antigravity", &env).unwrap(),
     );
