@@ -24,6 +24,8 @@ import UIKit
 /// What it sets (all optional): `CMUX_MOBILE_CHAT_BENCH_SPEED` (a fling's points a second, 8000),
 /// `CMUX_MOBILE_CHAT_BENCH_EDGE_S` (the most seconds a fling to the chat's top or bottom takes, 45),
 /// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`idle,stream`; `longstream` is a reader beside one long fast answer;
+/// `giantstream` is one answer of giant blocks, followed and then read beside: each phase's `counts` say
+/// what showing more of it cost, `reloadMs` over `reloads`;
 /// `toptap` is a tap on the status bar, from the newest row, from the middle of the history and while a
 /// turn streams: its `jump` says whether the tap reached the list's first row (`landed`), how often the
 /// rows turned back on the way (`turns`), and when they last moved (`lastMoveMs`); with `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1` the tap is UIKit's
@@ -57,6 +59,7 @@ final class ChatScrollBench: NSObject {
         guard current == nil else { return }
         let bench = ChatScrollBench(port: port)
         current = bench
+        ChatFrameSampler.startIfRequested()
         bench.begin()
     }
 
@@ -82,6 +85,8 @@ final class ChatScrollBench: NSObject {
         case stream(on: Bool)
         /// The stress Mac streams one long answer after another (`StressCodexMac.Stream.long`).
         case streamLong
+        /// The stress Mac streams one answer of giant blocks (`StressCodexMac.Stream.giant`).
+        case streamGiant
         /// A finger beside a streaming answer: up at 2,400 pt/s for half a second, back down for
         /// 0.45 s, and again, a screen or two off the newest row (the `longstream` pass).
         case sway
@@ -165,6 +170,11 @@ final class ChatScrollBench: NSObject {
         var cpuOver8 = 0, cpuOver12 = 0, cpuOver16 = 0
         var worstCpuMs = 0.0
         var cpuFrames: [[String: Any]] = []
+        /// With `ChatFrameSampler` on: what the main thread ran in each frame over 33 ms (the first few).
+        var sampledFrames: [[String: Any]] = []
+        /// The samples of the frames above, by place in their list, named when the phase reports.
+        var sampledRaw: [ChatFrameSampler.Raw] = []
+        var cpuRaw: [Double: ChatFrameSampler.Raw] = [:]
         var memMaxMB = 0.0
         /// Frames over 33 ms: how many had a page come or go, and in how many the main thread worked
         /// for most of the frame (the rest waited: for the host's CPU, or on something else).
@@ -291,6 +301,7 @@ final class ChatScrollBench: NSObject {
 
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
+    private var frameWallStart: CFTimeInterval = 0
     private var awakeSince = 0.0
     private var frameAwake = 0.0
     private var lastFollowMove = 0.0
@@ -352,6 +363,25 @@ final class ChatScrollBench: NSObject {
                     Step(pass: name, name: "letItGrow", drive: .rest, seconds: 6, quiet: true),
                     Step(pass: name, name: "swayBesideSlowStream", drive: .sway, seconds: 4),
                     Step(pass: name, name: "swayBesideFastStream", drive: .sway, seconds: 14),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
+            if name == "giantstream" {
+                // One answer whose last block keeps growing (a 20 KB paragraph, a 1,200-line code
+                // block, a 240-row table, a 150-item list, a 60 KB paragraph), read at its end and
+                // then beside it. A phone's stalls (Aziz's iPhone 16 Plus, 2026-12-07) were each one
+                // stretch of such an answer shown: the phases' `reloadMs` over `reloads` is what one
+                // costs the main thread as the block grows.
+                steps += [
+                    Step(pass: name, name: "giantStreamOn", drive: .streamGiant, seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                ]
+                for part in ["paragraph", "code", "table", "list", "longParagraph"] {
+                    steps.append(Step(pass: name, name: "follow-\(part)", drive: .rest, seconds: 4))
+                }
+                steps += [
+                    Step(pass: name, name: "swayBesideGiant", drive: .sway, seconds: 8),
                     Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
                 ]
                 continue
@@ -472,6 +502,7 @@ final class ChatScrollBench: NSObject {
         if ms > 100 { stats.over100 += 1 }
         stats.worstFrameMs = max(stats.worstFrameMs, ms)
         let cpuMs = (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - frameCpuStart) * 1000
+        let tickAt = CACurrentMediaTime()
         if cpuMs > 8 { stats.cpuOver8 += 1 }
         if cpuMs > 12 { stats.cpuOver12 += 1 }
         if cpuMs > 16 { stats.cpuOver16 += 1 }
@@ -479,9 +510,14 @@ final class ChatScrollBench: NSObject {
         if cpuMs > 8, stats.cpuFrames.count < 5 || cpuMs > ((stats.cpuFrames.last?["cpuMs"] as? NSNumber)?.doubleValue ?? 0) {
             var frame: [String: Any] = ["cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
             for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
+            if cpuMs > 12, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) { stats.cpuRaw[(cpuMs * 10).rounded() / 10] = raw }
             stats.cpuFrames.append(frame)
             stats.cpuFrames.sort { (($0["cpuMs"] as? NSNumber)?.doubleValue ?? 0) > (($1["cpuMs"] as? NSNumber)?.doubleValue ?? 0) }
             if stats.cpuFrames.count > 5 { stats.cpuFrames.removeLast() }
+        }
+        if ms > 33.4, stats.sampledFrames.count < 8, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) {
+            stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0)])
+            stats.sampledRaw.append(raw)
         }
         // What the list did in the slowest frames (its own counters over the frame).
         if ms > 50 {
@@ -495,6 +531,7 @@ final class ChatScrollBench: NSObject {
             if stats.worstFrames.count > 5 { stats.worstFrames.removeLast() }
         }
         frameCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
+        frameWallStart = CACurrentMediaTime()
         frameAwake = 0
         if awakeSince > 0 { awakeSince = CACurrentMediaTime() }
         lastFrameCounts = frameCounts
@@ -611,6 +648,12 @@ final class ChatScrollBench: NSObject {
             checksAnchors = false
             if stepFrames == 0 {
                 NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "long": true])
+            }
+            if store.isRunning, elapsed > 1 { done = true }
+        case .streamGiant:
+            checksAnchors = false
+            if stepFrames == 0 {
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "giant": true])
             }
             if store.isRunning, elapsed > 1 { done = true }
         case .jump(let toTop):
@@ -977,7 +1020,20 @@ final class ChatScrollBench: NSObject {
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,
-                            "worstMs": num(stats.worstCpuMs, 1), "frames": stats.cpuFrames] as [String: Any]
+                            "worstMs": num(stats.worstCpuMs, 1), "frames": stats.cpuFrames.map { frame -> [String: Any] in
+                                var frame = frame
+                                if let cpu = (frame["cpuMs"] as? NSNumber)?.doubleValue, let raw = stats.cpuRaw[cpu] {
+                                    frame["stacks"] = ChatFrameSampler.summary(raw)
+                                }
+                                return frame
+                            }] as [String: Any]
+        if !stats.sampledFrames.isEmpty {
+            line["sampledFrames"] = zip(stats.sampledFrames, stats.sampledRaw).map { frame, raw -> [String: Any] in
+                var frame = frame
+                frame["stacks"] = ChatFrameSampler.summary(raw)
+                return frame
+            }
+        }
         results.append(line)
         emit(Self.line(line))
     }

@@ -48,7 +48,7 @@ jobs:
     if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
     # The literal fallback never schedules: the job's if: skips outside manaflow-ai and when the variable is unset.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
-    timeout-minutes: 45  # the client waits up to 600 s queued plus 1800 s running
+    timeout-minutes: 100  # the client waits up to 1800 s queued plus 3600 s running
     steps:
       - name: Resolve the commit
         id: ref
@@ -68,6 +68,7 @@ jobs:
       - name: Build on the build fleet
         env:
           SHA: ${{ steps.ref.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
@@ -77,7 +78,18 @@ jobs:
           fi
           out="$RUNNER_TEMP/out"
           status=0
-          "$client" ios-build --what sim-products --ref "$SHA" --out "$out" --timeout 1800 --queue-timeout 600 || status=$?
+          # Base-verdict is reserved for the controller's verified GitHub Actions submitter. This gateway's
+          # deployed client can expose the option while submitting a different identity, which the controller rejects
+          # before queueing. Use the supported PR rank instead, and keep the default for older clients.
+          class=""
+          if "$client" ios-build --help 2>/dev/null | grep -q -- '--priority'; then
+            class=pr
+          fi
+          echo "request class: ${class:-default}"
+          # The build runs on the Linux pool (cmux-next-linux), whose placement SLO is 30 min and whose run_p90_s for it
+          # is 3600 s (2026-12-07). A 600 s queue wait expired while the pool was busy (jobs 5e1bdce6, fcb2c76f; runs
+          # 47603074794, 47729239042) and the run went red with no answer, so it waits the SLO and runs the p90.
+          "$client" ios-build --what sim-products --ref "$SHA" --out "$out" --timeout 3600 --queue-timeout 1800 ${class:+--priority "$class"} || status=$?
           if [[ "$status" == 1 ]]; then echo "::error title=iOS simulator build::the app or its UI tests did not build at $SHA"; exit 1; fi
           if [[ "$status" != 0 ]]; then echo "::error title=build fleet::no answer from the build fleet (exit $status); re-run the job"; exit 1; fi
           ls -la "$out"
@@ -275,7 +287,7 @@ jobs:
     if: >-
       !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && needs.shots-fleet.outputs.rendered == 'true' &&
       needs.parity-key.outputs.key != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     continue-on-error: true
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
