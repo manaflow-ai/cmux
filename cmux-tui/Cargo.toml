@@ -100,6 +100,7 @@ members = [
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
     "crates/cmux-cloud-config",
+    "crates/cmux-voice",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
