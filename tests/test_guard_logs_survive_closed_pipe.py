@@ -49,6 +49,14 @@ SCAN_NOT_IN_CLASS = {
     ("scripts/ci/frame-pacing/golden.sh", 'echo "lingering after quit: $pid $comm" | tee'):
         "the echo writes into a pipeline to tee, so a closed stderr ends tee, not the shell, and the script has "
         "no set -e (cmux#41832 checked it)",
+    ("scripts/measure/cu-driver-eval/cueval-guest.sh", "printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1"):
+        "the printf is the probe's MCP input, piped into the driver it starts, not a message; the kill below is the "
+        "liveness poll of that background pipeline",
+    ("scripts/measure/machines-lifecycle-walk.sh", 'echo "killed \\$m \\$kids"'):
+        "a line of the control script the walk writes through a heredoc; its echo runs after its own kill",
+    ("scripts/measure/relaunch-shift-ab.sh", 'do echo "relaunch-shift-ab: $label: still running'):
+        "the heartbeat loop runs in a background subshell; the kill a few lines down is the parent's, of that "
+        "subshell, and a closed output ends only the heartbeat",
 }
 
 SHELL_SHEBANG = re.compile(r"^#!\s*(/usr/bin/env\s+)?(/bin/|/usr/bin/)?(ba|z|k|da)?sh\b")

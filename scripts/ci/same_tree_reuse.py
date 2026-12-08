@@ -257,13 +257,19 @@ def check(root: Path, config: dict) -> list[str]:
     wired = config.get("wired", {})
     deny = config.get("deny", {})
     for name, entry in wired.items():
-        if name not in workflows:
-            errors.append(f"wired: {name} is not a pull-request workflow")
+        # A wired workflow the pull-request router now dispatches (no pull_request trigger of its own, as
+        # cmux-next-ios-kit.yml since the router) keeps its same-tree steps: its wiring is still checked, and
+        # the blockers, which judge a pull-request run, are not.
+        path = root / ".github" / "workflows" / name
+        workflow = workflows.get(name) or (load_yaml(path) if path.is_file() else None)
+        if not isinstance(workflow, dict):
+            errors.append(f"wired: {name} is no workflow (remove it)")
             continue
         for job_id in entry.get("jobs", []):
-            for reason in blockers(workflows[name], job_id) if job_id in (workflows[name].get("jobs") or {}) else []:
-                errors.append(f"{name}: {job_id} is wired but {reason}")
-            errors += wiring_errors(name, workflows[name], entry.get("host", ""), job_id)
+            if name in workflows and job_id in (workflow.get("jobs") or {}):
+                for reason in blockers(workflow, job_id):
+                    errors.append(f"{name}: {job_id} is wired but {reason}")
+            errors += wiring_errors(name, workflow, entry.get("host", ""), job_id)
     for name, entries in deny.items():
         if name not in workflows:
             errors.append(f"deny: {name} is not a pull-request workflow (remove it)")

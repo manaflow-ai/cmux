@@ -264,19 +264,34 @@ class BuildTests(unittest.TestCase):
         self.assertLess(max(green, blue), 80, pixel)
 
 
-# gh: every read is a 404 (nothing published yet); every contents PUT is logged
-# with its body and succeeds. Nothing reaches GitHub.
+# gh: every read is a 404 (nothing published yet). scripts/pr-media.py uploads with git to PR_MEDIA_REMOTE_URL,
+# a local bare repository here, so nothing reaches GitHub, and its GraphQL fallback is never needed.
 FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, sys
-args = sys.argv[1:]
-if "PUT" in args:
-    with open(os.environ["FAKE_GH_LOG"], "a") as log:
-        log.write(json.dumps({"route": args[-3], "body": json.loads(sys.stdin.read())}) + "\n")
-    print("{}")
-else:
-    sys.stderr.write("gh: Not Found (HTTP 404)\n")
-    sys.exit(1)
+import sys
+sys.stderr.write("gh: Not Found (HTTP 404)\n")
+sys.exit(1)
 '''
+
+
+def media_origin(tmp: Path) -> tuple[Path, dict[str, str]]:
+    """A bare repository with a pr-media branch standing in for GitHub, and the environment that points
+    scripts/pr-media.py at it with its own cache clone and none of the host's git config or tokens (the user's
+    ~/.cache/cmux-pr-media is shared: two runs at once raced in ensure_clone, cmux#77695)."""
+    config = tmp / "gitconfig"
+    config.write_text("[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n[uploadpack]\n\tallowFilter = true\n"
+                      "\tallowAnySHA1InWant = true\n", encoding="utf-8")
+    env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    env.update(GIT_CONFIG_GLOBAL=str(config), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
+               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.com")
+    bare, seed = tmp / "origin.git", tmp / "seed"
+    for args in (["init", "-q", "--bare", str(bare)], ["init", "-q", "-b", "pr-media", str(seed)]):
+        subprocess.run(["git", *args], check=True, env=env, capture_output=True)
+    (seed / "README.md").write_text("media only\n", encoding="utf-8")
+    for args in (["add", "README.md"], ["commit", "-q", "-m", "seed"], ["push", "-q", str(bare), "pr-media"]):
+        subprocess.run(["git", "-C", str(seed), *args], check=True, env=env, capture_output=True)
+    env.update(PR_MEDIA_REMOTE_URL=f"file://{bare}", PR_MEDIA_CACHE_DIR=str(tmp / "media-cache"))
+    return bare, env
 
 
 class PublishTests(unittest.TestCase):
@@ -291,7 +306,7 @@ class PublishTests(unittest.TestCase):
             gh.parent.mkdir()
             gh.write_text(FAKE_GH, encoding="utf-8")
             gh.chmod(0o755)
-            log = tmp / "gh.jsonl"
+            bare, env = media_origin(tmp)
             notes = {"build": "100", "items": [{"title": "Tabs keep their order", "author": "Ada", "pr": 11}]}
             out = tmp / "out"
             # As inside .github/actions/pr-media-publish: a made-up terms list instead
@@ -299,7 +314,7 @@ class PublishTests(unittest.TestCase):
             ocr = tmp / "bin/ocr"
             ocr.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
             ocr.chmod(0o755)
-            env = dict(os.environ, PATH=f"{gh.parent}{os.pathsep}{os.environ.get('PATH', '')}", FAKE_GH_LOG=str(log),
+            env.update(PATH=f"{gh.parent}{os.pathsep}{os.environ.get('PATH', '')}",
                        GITHUB_ACTIONS="true", PR_MEDIA_PUBLISH_GATE="1", PR_MEDIA_PRIVACY_OCR=str(ocr),
                        PR_MEDIA_PRIVATE_TERMS='["glow-box"]')
             done = subprocess.run([sys.executable, str(SCRIPT), "--build", "100",
@@ -308,15 +323,16 @@ class PublishTests(unittest.TestCase):
                                    "--out", str(out), "--publish"],
                                   capture_output=True, text=True, timeout=240, env=env)
             self.assertEqual(done.returncode, 0, done.stderr)
-            puts = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-            uploaded = {put["route"]: put["body"] for put in puts}
             for name in ("index.html", "reel.json", "reel.mp4"):
-                body = uploaded[f"repos/manaflow-ai/cmux/contents/nightly-next/100/{name}"]
-                self.assertEqual(body["branch"], "pr-media")
-                self.assertEqual(base64.b64decode(body["content"]), (out / name).read_bytes())
+                landed = subprocess.run(["git", "-C", str(bare), "show", f"pr-media:nightly-next/100/{name}"],
+                                        capture_output=True, check=True, env=env).stdout
+                self.assertEqual(landed, (out / name).read_bytes())
                 self.assertIn(f"{RAW}nightly-next/100/{name}", done.stdout)
             # The page goes up last, so it never links a reel that failed to upload.
-            self.assertEqual([put["route"].rsplit("/", 1)[1] for put in puts], ["reel.mp4", "reel.json", "index.html"])
+            order = subprocess.run(["git", "-C", str(bare), "log", "--reverse", "--format=", "--name-only",
+                                    "pr-media", "--", "nightly-next/100"],
+                                   capture_output=True, text=True, check=True, env=env).stdout.split()
+            self.assertEqual([path.rsplit("/", 1)[1] for path in order], ["reel.mp4", "reel.json", "index.html"])
 
     def test_publish_is_refused_with_a_dry_run(self):
         done = reel("--build", "100", "--out", "/nonexistent", "--dry-run", "--publish")

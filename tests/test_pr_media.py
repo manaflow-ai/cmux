@@ -724,6 +724,15 @@ class ReadTests(unittest.TestCase):
         MODULE._BRANCHES.clear()
         self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/late.png"), origin.blob("12/late.png"))
 
+    def test_a_half_made_cache_clone_is_made_again(self):
+        # cmux#77695's CI: a cache folder with no HEAD (a killed run's, a sweep's) failed every later upload on the
+        # host with "Directory not empty" when the fresh clone was renamed onto it.
+        origin = Origin(self, existing=["12/shot.png"])
+        clone = origin.root / "cache" / "o_r.git"
+        (clone / "upload-objects").mkdir(parents=True)
+        self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/shot.png"), origin.blob("12/shot.png"))
+        self.assertEqual(git(clone, "rev-parse", "--is-bare-repository").strip(), "true")
+
     def test_a_path_that_climbs_out_is_refused(self):
         Origin(self)
         for path in ("../x.png", "a//b.png", "/abs.png", ""):

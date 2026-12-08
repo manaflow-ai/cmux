@@ -286,11 +286,25 @@ class NightlyNextOneJobTests(unittest.TestCase):
         "Verify final DMG artifact", "Finish verifying the final DMG", "Launch smoke from a fresh home",
     )
 
+    # The workflow half of cmux#76114 (the "Finish verifying the final DMG" join step) calls one-job.sh's
+    # final-dmg-verify-start/-join, which reach cmux only with this copy's pin, so it lands in cmux after the pin:
+    # until then cmux's nightly.yml has the one-step verify, and these checks hold it to that shape. Drop the
+    # fallback once cmux's nightly.yml has the join.
+    FINAL_DMG_JOIN = "Finish verifying the final DMG"
+
+    def bundle_runners(self, names: list[str]) -> tuple[str, ...]:
+        if self.FINAL_DMG_JOIN in names:
+            return self.BUNDLE_RUNNERS
+        return tuple(n for n in self.BUNDLE_RUNNERS if n != self.FINAL_DMG_JOIN)
+
     def test_the_final_dmg_is_verified_beside_its_upload_and_before_the_smoke(self) -> None:
         # One attach of the final DMG (final-dmg-mount.sh) serves the verify, the smoke, the soak and the size
         # budget; the verify runs while the DMG uploads and is joined before the smoke reads the same mount.
         steps = self.job.get("steps") or []
         names = [str(s.get("name") or "") for s in steps]
+        if self.FINAL_DMG_JOIN not in names:
+            self.skipTest("cmux's nightly.yml has no final DMG join yet (cmux#76114's workflow half lands after "
+                          "the pin that carries one-job.sh final-dmg-verify-start/-join)")
         start, hand, join, smoke, deltas = (names.index(n) for n in (
             "Verify final DMG artifact", "Hand the final DMG to the macOS matrix job",
             "Finish verifying the final DMG", "Launch smoke from a fresh home",
@@ -320,8 +334,21 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(warm_index, first)
         self.assertIs(steps[warm_index].get("continue-on-error"), True)
         self.assertIn("permission-contents: read", blobs[warm_index])
+        # The Nightly source adoption (nightly_next_signer_admission.py, from the workflow commit's tooling) takes the
+        # R2 publication keys before the build: its own stray-process check sits right before it, and nothing from
+        # the build checkout runs between them.
+        adopt = [i for i, step in enumerate(steps) if step.get("id") == "adopt-source"]
+        self.assertEqual(len(adopt), 1)
+        adopt_index = adopt[0]
+        self.assertLess(adopt_index, first)
+        fence = steps[adopt_index - 1]
+        self.assertEqual(fence.get("id"), "adopt-source-fence")
+        self.assertIn("refuse_stray_processes.py", fence.get("run", ""))
+        self.assertNotIn("secrets.", blobs[adopt_index - 1])
+        self.assertIn("steps.adopt-source-fence.outcome == 'success'", one_line(steps[adopt_index].get("if")))
+        self.assertIn('"$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py"', steps[adopt_index].get("run", ""))
         publication = [i for i, b in enumerate(blobs)
-                       if self.PUBLICATION_SECRET.search(b) and i != warm_index]
+                       if self.PUBLICATION_SECRET.search(b) and i not in (warm_index, adopt_index)]
         self.assertTrue(signing and publication)
         self.assertLess(first, min(signing), "the first check precedes the first signing secret")
         self.assertEqual(min(publication), second + 1, "the second check sits right before the publication secrets")
@@ -339,14 +366,14 @@ class NightlyNextOneJobTests(unittest.TestCase):
             self.assertIn("refuse_stray_processes.py", fence.get("run", ""))
             self.assertIn('"$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh"', steps[i].get("run", ""))
             self.assertNotIn("APPLE_CERTIFICATE", blobs[i])
-            self.assertFalse([n for n in names[second:i] if n in self.BUNDLE_RUNNERS])
+            self.assertFalse([n for n in names[second:i] if n in self.bundle_runners(names)])
         hand = steps[names.index("Hand the deltas job its inputs")]
         self.assertIs(hand.get("continue-on-error"), True)
         self.assertNotIn("secrets.", yaml.safe_dump(hand))
         self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", one_line(hand.get("if")))
         self.assertIn("!env.LEFT_SLOT", one_line(hand.get("if")))
 
-        runners = [names.index(n) for n in self.BUNDLE_RUNNERS]
+        runners = [names.index(n) for n in self.bundle_runners(names)]
         before = [i for i in signing if i < sparkle]
         after = [i for i in signing if i > sparkle and i not in pkg]
         # Past the Sparkle check only the Sparkle key: the one secret whose step follows the bundle's checks
