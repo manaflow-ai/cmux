@@ -19,9 +19,7 @@ extension Glass {
     /// popover density, so a web menu beside a native one was a lighter glass.
     /// The roles a web surface may ask for by name instead of its level's (`data-host-glass-role`,
     /// hostGlass.ts `HostGlassRole`): a dialog's neutral glass, as a native dialog card draws it
-    /// (CmuxDialogCardSurface, `.sheet`), a toast's, and a hover card's (`card`: the native hover card's
-    /// surface, ``makeHoverCardSurface(cornerRadius:interactive:)``, so a web hover card wears the theme
-    /// as the native ones do).
+    /// (CmuxDialogCardSurface, `.sheet`), a toast's, and a hover card's (`card`: ``HoverCardPanel``'s themed surface).
     public nonisolated static let hostGlassRoles: [String: SurfaceRole] = ["sheet": .sheet, "toast": .toast, "card": .card]
 
     public nonisolated static func hostTintLevel(_ level: GlassLevel) -> GlassLevel { level }
@@ -36,12 +34,9 @@ extension Glass {
     /// strip's, a drag ghost's) the theme's glass at the chrome level's tint, a named role its own.
     @MainActor
     public static func makeHostSurface(level: GlassLevel, role: SurfaceRole? = nil) -> OverlaySurfaceView {
-        if role == .card {
-            return makeHoverCardSurface(interactive: false)
-        }
         if let role {
-            let view = makeSurface(role, interactive: false)
-            view.tintLevel = hostTintLevel(level)
+            let view = role == .card ? makeOverlayPanel(interactive: false, tone: .neutralGlass(.transient)) : makeSurface(role, interactive: false)
+            if role == .card { HoverSurfaceLook.current.apply(to: view) } else { view.tintLevel = hostTintLevel(level) }
             return view
         }
         switch level {

@@ -73,19 +73,3 @@ public nonisolated enum HoverSurfaceLook: String, Sendable, CaseIterable, Tunabl
         surface.materialOverride = material
     }
 }
-
-extension Glass {
-    /// A hover card's surface: the transient glass under the shared hover look (``HoverSurfaceLook``,
-    /// the theme's solid popup surface by default). The native card (``HoverCardPanel``) and a web hover
-    /// card on host glass (`data-host-glass-role="card"`, ``makeHostSurface(level:role:)``) both draw it,
-    /// so a GitHub link's card in chat wears the theme as a native hover card does. Before, the web card
-    /// drew the popover level's neutral glass, untinted by the theme (Leo 2026-12-08: "the github link
-    /// preview has recently forgotten its theming").
-    @MainActor
-    public static func makeHoverCardSurface(cornerRadius: CGFloat = Metrics.panelCornerRadius,
-                                            interactive: Bool = true) -> OverlaySurfaceView {
-        let surface = makeOverlayPanel(cornerRadius: cornerRadius, interactive: interactive, tone: .neutralGlass(.transient))
-        HoverSurfaceLook.current.apply(to: surface)
-        return surface
-    }
-}
