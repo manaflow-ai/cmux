@@ -6,6 +6,7 @@ import CmuxNextDesign
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextHistory
+import CmuxNextHomeEngine
 import CmuxNextSettings
 import Foundation
 import Observation
@@ -33,6 +34,20 @@ extension LocationTrailService {
             pane: paneModel.id, content: content, title: title(of: tab, in: workspace),
             workspaceTitle: workspace?.displayName, machineName: daemon.machineID == MachineRegistry.localID ? nil : daemon.machineID,
             url: tab.url, cwd: tab.cwd, isIncognito: services.windows.isIncognito(workspace: workspaceID))
+    }
+
+    /// The Chief as a trail location while `controller` shows its docked Home: the Home's page tab, whatever in
+    /// the Home has the keys (its Messages view, its message box). Every way of opening the Chief (its sidebar
+    /// item, the Show Chief shortcut, `home.show`) settles here, and Back and Forward reveal the tab. Nil elsewhere.
+    func homeLocation(in controller: WindowController) -> HistoryLocation? {
+        guard let workspace = controller.content?.workspace, workspace.id == controller.state.workspaceID,
+              let placed = HomeDock.pageTab(in: workspace) else { return nil }
+        let daemon = services.daemon(for: placed.pane)
+        return HistoryLocation(
+            key: .init(machine: daemon.machineID, tab: placed.tab.id), window: controller.state.id, workspace: workspace.id,
+            pane: placed.pane.id, content: .other, title: title(of: placed.tab, in: workspace),
+            workspaceTitle: workspace.displayName, machineName: daemon.machineID == MachineRegistry.localID ? nil : daemon.machineID,
+            url: placed.tab.url, cwd: placed.tab.cwd, isIncognito: services.windows.isIncognito(workspace: workspace.id))
     }
 
     /// A trail entry's name for `tab`: the tab strip's (`TabTitleResolver`: a chat's, page's or user-set name), never

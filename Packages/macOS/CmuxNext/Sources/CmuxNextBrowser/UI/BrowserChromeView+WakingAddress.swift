@@ -19,6 +19,7 @@ extension BrowserChromeView {
         let shown = effectiveState(for: tab.state)
         updateMachineBadge(for: shown)
         updateAnnotatePage(for: shown, designMode: toolbarButtons.modes.designMode)
+        syncToolbarChromeTheme(animated: false)
     }
 
     /// The state the omnibar shows for `live`: the held waking address while `live` has none yet.
