@@ -1,0 +1,554 @@
+import Foundation
+
+/// The phone's side of `workspace-list-sync-v1` (cmux-tui `workspace_delta.rs`): the Mac's list
+/// held as rows by id, the Mac's sidebar order, and the cursor of the last change set applied.
+///
+/// Every reply of that protocol carries `sidebar_order` (every workspace's id, in the order the
+/// Mac's sidebar shows them) and its cursor (`epoch`, `seq`). A `since` reply carries the rows that
+/// changed past the cursor sent (`changed`; `stale`, those that did not fit, to read by id;
+/// `removed`), or `too_old`. An `ids` reply carries the rows asked for (`rows`; `rest`, those that
+/// did not fit; `closed`, those the Mac no longer has). No reply is the whole tree, and none is
+/// more than 64 KiB of rows.
+///
+/// What it guarantees the person (Aziz, 2026-12-07: "never a gap, a placeholder row, or incorrect
+/// data"): ``prefixSnapshot()`` is the Mac's rows from the top of its order up to the first one
+/// not held, each row whole, in the Mac's newest order. Nothing past that row, so no gap; no
+/// row stands for one not read. ``snapshot()`` is the whole list, only once every row of the
+/// newest order is held as the Mac has it now and a `since` after the last row read found nothing
+/// left to read.
+///
+/// A row the Mac changed past what a `since` reply could carry (`stale`) stays held, as the Mac
+/// showed it at its `seq`, until it is read again, after every row not held at all (2026-12-08
+/// bench at 20 changes a second: dropping it emptied a warm list's top for 20 s on a relay, and a
+/// row renamed three times during a cold read was read three times; held, it is read once, at the
+/// end). The top shown is never shorter for it, and the whole list waits for it.
+///
+/// The newest word wins: each row keeps the `seq` it was read at, and a reply read before it (a
+/// reply of a request sent earlier, with two or three out at once) does not replace it; the order
+/// and the tree's identity come from the reply with the highest `seq`.
+public struct WorkspaceListLoad: @unchecked Sendable {
+    // Unchecked: the rows are Foundation JSON values (immutable dictionaries and arrays), copied
+    // with the value, never mutated in place.
+
+    struct Cursor: Sendable, Equatable {
+        var epoch: String
+        var seq: Int
+    }
+
+    /// What one reply came to.
+    enum Outcome: Equatable {
+        /// Applied.
+        case applied
+        /// The cursor sent is older than the Mac's ring (or from another run of its daemon): no
+        /// held row can be trusted, so all are dropped and read again.
+        case tooOld
+        /// A whole tree: the Mac's daemon does not serve `workspace-list-sync-v1` (an older one,
+        /// or a view of the list it prunes), so the reply is the list.
+        case whole
+    }
+
+    struct Malformed: Error {}
+
+    /// The ids a request for rows names at most; the Mac's 64 KiB bound ends most replies first.
+    static let batchIDs = 256
+
+    /// The `since` chain's cursor: every change past it is still to be read. Nil until a `since`
+    /// reply (or a `too_old`) gave one.
+    private(set) var cursor: Cursor?
+    /// The Mac's sidebar order, from the newest reply.
+    private(set) var order: [Int] = []
+    private var orderSeq = -1
+    private var rows: [Int: (seq: Int, row: [String: Any])] = [:]
+    /// The tree's identity, revisions and groups, from the newest reply.
+    private var header: [String: Any] = [:]
+    private var epoch: String?
+    /// Ids a request is out for.
+    private(set) var asked: Set<Int> = []
+    /// Held rows the Mac changed past their `seq`, at the `seq` a `since` said so: read again before
+    /// the list is whole, after the rows not held at all.
+    private var stale: [Int: Int] = [:]
+    /// Ids the Mac said it no longer has, at the `seq` it said so: an order read before that does
+    /// not bring them back.
+    private var closed: [Int: Int] = [:]
+    /// A `since` was applied after the last row read and with every row of the order held: the
+    /// held list is the Mac's as of that reply.
+    private(set) var settled = false
+    /// A reply changed what is held since ``markClean()`` (a row, the order, a close, the groups, a
+    /// new run of the daemon): a read that leaves it clean found nothing new. A flag, not a count: a
+    /// new epoch starts the load over, and a count started over could match the one before.
+    private(set) var dirty = false
+    /// What the rows read so far cost on the wire, to size the next request (``batchLimit``).
+    private var rowBytes = 0
+    private var rowsRead = 0
+
+    /// Starts a read: nothing it finds is new yet.
+    mutating func markClean() { dirty = false }
+
+    /// The load to start the next read from when this one stopped midway (the link dropped): the
+    /// rows held and the cursor, nothing asked. Its next `since` brings what changed past the
+    /// cursor, so no row it holds is read again unless it changed.
+    var resumable: WorkspaceListLoad {
+        var load = self
+        load.asked = []
+        load.settled = false
+        return load
+    }
+
+    /// Ids one request names: about one reply's worth of rows (64 KiB at the rows' average size so
+    /// far), so a window of requests reads the top of the list first, not past it.
+    var batchLimit: Int {
+        guard rowsRead > 0 else { return 32 }
+        return min(max(65_536 / max(rowBytes / rowsRead, 1), 8), Self.batchIDs)
+    }
+
+    /// A rows reply of `bytes` carried `count` rows.
+    mutating func noteRows(_ count: Int, bytes: Int) {
+        guard count > 0 else { return }
+        rowsRead += count
+        rowBytes += bytes
+    }
+
+    init() {}
+
+    /// The rows held, by id (tests).
+    var heldIDs: Set<Int> { Set(rows.keys) }
+
+    /// How many rows of the order, from its top, are held.
+    var prefixCount: Int {
+        var count = 0
+        for id in order {
+            guard rows[id] != nil else { break }
+            count += 1
+        }
+        return count
+    }
+
+    /// Every row of the order is held as the Mac has it, and a `since` after the last row read found
+    /// nothing more.
+    var isComplete: Bool { settled && cursor != nil && !hasStaleInOrder && prefixCount == order.count }
+
+    /// A row of the order is held stale (a stale id out of the order never holds the read up).
+    private var hasStaleInOrder: Bool {
+        !stale.isEmpty && order.contains { stale[$0] != nil }
+    }
+
+    /// Held rows still to be read again (tests).
+    var staleIDs: Set<Int> { Set(stale.keys) }
+
+    // MARK: Requests
+
+    /// The `list-workspaces` params of a `since` from the held cursor (none held: an empty one,
+    /// which the Mac answers `too_old` with its order and its cursor).
+    var sinceParams: [String: Any] {
+        ["since": ["epoch": cursor?.epoch ?? "", "seq": cursor?.seq ?? 0, "whole": false] as [String: Any]]
+    }
+
+    /// The `list-workspaces` params of a read of `ids`.
+    func rowsParams(_ ids: [Int]) -> [String: Any] {
+        ["since": ["epoch": cursor?.epoch ?? epoch ?? "", "seq": cursor?.seq ?? 0, "whole": false, "ids": ids] as [String: Any]]
+    }
+
+    /// The next ids to read: the first rows of the order not held and not asked for, in the
+    /// order's order, so the rows nearest the top (the ones the person sees next) come first; once
+    /// every row is held or asked, the stale ones, in the same order. Marks them asked.
+    mutating func nextBatch(limit: Int? = nil) -> [Int] {
+        let limit = limit ?? batchLimit
+        var batch: [Int] = []
+        for id in order where rows[id] == nil && !asked.contains(id) {
+            batch.append(id)
+            if batch.count == limit { break }
+        }
+        if batch.isEmpty, !stale.isEmpty {
+            for id in order where stale[id] != nil && !asked.contains(id) {
+                batch.append(id)
+                if batch.count == limit { break }
+            }
+        }
+        asked.formUnion(batch)
+        return batch
+    }
+
+    /// A read of `ids` failed or went: they are not asked for any more.
+    mutating func release(_ ids: [Int]) {
+        asked.subtract(ids)
+    }
+
+    /// Rows are still to be read (not held and not asked for).
+    var hasUnasked: Bool {
+        order.contains { (rows[$0] == nil || stale[$0] != nil) && !asked.contains($0) }
+    }
+
+    // MARK: Replies
+
+    /// Applies one reply (`ids`: what its request asked for, nil for a `since`).
+    @discardableResult
+    mutating func apply(_ reply: Data, asked ids: [Int]? = nil) throws -> Outcome {
+        if let ids { release(ids) }
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { throw Malformed() }
+        if object["ok"] as? Bool == false {
+            let error = object["error"] as? [String: Any]
+            throw DaemonReplyError(message: error?["message"] as? String ?? object["error"] as? String ?? "list-workspaces failed",
+                                   code: error?["code"] as? String ?? object["error_code"] as? String)
+        }
+        let data = object["data"] as? [String: Any] ?? object
+        guard let order = Self.ints(data["sidebar_order"]), let epoch = data["epoch"] as? String,
+              let seq = (data["seq"] as? NSNumber)?.intValue else {
+            guard data["workspaces"] is [Any] else { throw Malformed() }
+            return .whole
+        }
+        if epoch != self.epoch {
+            // Another run of the Mac's daemon: its ids and seqs are not this one's.
+            self = WorkspaceListLoad()
+            self.epoch = epoch
+            dirty = true
+        }
+        // A rows reply's order only when it is newer: one at the same seq may be the order the Mac
+        // kept with an earlier read, older than a `since` at that seq (re-review of 60febcee: the
+        // top would flicker back once).
+        if seq > orderSeq || (ids == nil && seq == orderSeq) {
+            orderSeq = seq
+            let order = order.filter { id in closed[id].map { $0 < seq } ?? true }
+            if order != self.order { dirty = true }
+            self.order = order
+            // A stale row that left the order (closed, or hidden as incognito, which names it in
+            // no `removed`) is not read again: it goes, row and mark, and a read that brings it
+            // back reads it whole.
+            if !stale.isEmpty {
+                let kept = Set(order)
+                for id in stale.keys where !kept.contains(id) {
+                    stale[id] = nil
+                    rows[id] = nil
+                }
+            }
+            var header = data
+            for key in Self.replyOnlyKeys { header.removeValue(forKey: key) }
+            // A group renamed, collapsed or recoloured changes no row: the groups say so.
+            if !NSArray(array: self.header["groups"] as? [Any] ?? []).isEqual(to: header["groups"] as? [Any] ?? []) {
+                dirty = true
+            }
+            self.header = header
+        }
+        if data["too_old"] as? Bool == true {
+            // Nothing held can be trusted from here: every row is read again past this cursor.
+            rows = [:]
+            stale = [:]
+            dirty = true
+            cursor = Cursor(epoch: epoch, seq: seq)
+            settled = false
+            // The order's first rows come with it: the first screen after one round trip.
+            for case let row as [String: Any] in data["rows"] as? [Any] ?? [] { hold(row, at: seq) }
+            return .tooOld
+        }
+        if ids != nil {
+            // Read before the cursor's `since`: a change between its read and the cursor is in no
+            // `since` still to come, so the row is read again (replies come in the order the Mac
+            // answered them, but a task group may hand them over out of it).
+            guard cursor.map({ seq >= $0.seq }) ?? true else {
+                settled = false
+                return .applied
+            }
+            let read = data["rows"] as? [Any] ?? []
+            noteRows(read.count, bytes: reply.count)
+            for case let row as [String: Any] in read { hold(row, at: seq) }
+            for id in Self.ints(data["closed"]) ?? [] { close(id, at: seq) }
+            settled = false
+            return .applied
+        }
+        for case let row as [String: Any] in data["changed"] as? [Any] ?? [] { hold(row, at: seq) }
+        for id in Self.ints(data["removed"]) ?? [] { close(id, at: seq) }
+        // Changed past what the reply could carry: read again by id, unless read since. The row
+        // held stays drawn until then.
+        for id in Self.ints(data["stale"]) ?? [] where (rows[id]?.seq ?? Int.max) < seq {
+            stale[id] = max(stale[id] ?? seq, seq)
+        }
+        if cursor.map({ seq >= $0.seq }) ?? true { cursor = Cursor(epoch: epoch, seq: seq) }
+        settled = asked.isEmpty && !hasStaleInOrder && prefixCount == self.order.count
+        return .applied
+    }
+
+    private mutating func hold(_ row: [String: Any], at seq: Int) {
+        guard let id = (row["id"] as? NSNumber)?.intValue else { return }
+        if let held = rows[id], held.seq > seq { return }
+        if let gone = closed[id], gone >= seq { return }
+        rows[id] = (seq, row)
+        if let mark = stale[id], mark <= seq { stale[id] = nil }
+        dirty = true
+    }
+
+    private mutating func close(_ id: Int, at seq: Int) {
+        if let held = rows[id], held.seq > seq { return }
+        // The order stays the Mac's: the reply that says so carries an order without it, and a
+        // later one never brings it back.
+        if rows.removeValue(forKey: id) != nil { dirty = true }
+        stale[id] = nil
+        closed[id] = max(closed[id] ?? seq, seq)
+    }
+
+    // MARK: Kept across launches
+
+    /// The load as a JSON object to keep on disk (``HeldLists``) for `macID`: what a relaunch needs
+    /// to ask the Mac only for what changed past the cursor. Only the rows of the Mac's order (a
+    /// workspace that left it, closed or turned incognito, is not written), and no close marks (they
+    /// matter only against replies of this run), and no stale row (it is read again). Nil before a
+    /// cursor.
+    func encoded(macID: String) -> Data? {
+        guard let cursor, let epoch else { return nil }
+        let object: [String: Any] = [
+            "version": 2, "mac_id": macID, "epoch": epoch, "cursor_epoch": cursor.epoch, "cursor_seq": cursor.seq,
+            "order": order, "order_seq": orderSeq, "header": header, "settled": settled,
+            "rows": order.compactMap { id in
+                stale[id] == nil ? rows[id].map { ["seq": $0.seq, "row": $0.row] as [String: Any] } : nil
+            },
+        ]
+        return try? JSONSerialization.data(withJSONObject: object)
+    }
+
+    /// A load ``encoded(macID:)`` kept for `macID`; nil for anything else (another Mac's file,
+    /// another format).
+    init?(encoded data: Data, macID: String) {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              object["version"] as? Int == 2, object["mac_id"] as? String == macID, let epoch = object["epoch"] as? String,
+              let cursorEpoch = object["cursor_epoch"] as? String, let cursorSeq = object["cursor_seq"] as? Int,
+              let order = Self.ints(object["order"]), let orderSeq = object["order_seq"] as? Int,
+              let header = object["header"] as? [String: Any], let rows = object["rows"] as? [[String: Any]] else { return nil }
+        self.epoch = epoch
+        cursor = Cursor(epoch: cursorEpoch, seq: cursorSeq)
+        self.order = order
+        self.orderSeq = orderSeq
+        self.header = header
+        settled = object["settled"] as? Bool ?? false
+        for entry in rows {
+            guard let seq = entry["seq"] as? Int, let row = entry["row"] as? [String: Any],
+                  let id = (row["id"] as? NSNumber)?.intValue else { continue }
+            self.rows[id] = (seq, row)
+        }
+    }
+
+    /// Lets go of what a whole list no longer needs: the rows of workspaces out of the Mac's order
+    /// (closed, or hidden as incognito), and close marks at or before the cursor (no reply still
+    /// to come is older). A long session then holds the Mac's list, not every row it ever saw.
+    mutating func compact() {
+        guard isComplete, let cursor else { return }
+        let kept = Set(order)
+        rows = rows.filter { kept.contains($0.key) }
+        stale = stale.filter { kept.contains($0.key) }
+        closed = closed.filter { $0.value > cursor.seq }
+    }
+
+    /// The rows held, including any out of the order (tests).
+    var rowCount: Int { rows.count }
+
+    // MARK: Snapshots
+
+    /// The rows of the order's top that are held, as a `list-workspaces` reply's data (the
+    /// tree's identity and groups, `workspaces` in the Mac's order), without `tree_revision`: a
+    /// part of the tree is not a tree to hold.
+    func prefixSnapshot() throws -> Data {
+        var data = header
+        data.removeValue(forKey: "tree_revision")
+        data["workspaces"] = order.prefix(prefixCount).compactMap { rows[$0]?.row }
+        return try JSONSerialization.data(withJSONObject: data)
+    }
+
+    /// The whole list (``isComplete``), with the `tree_revision` of the newest reply, which the
+    /// next list sends back as `known`.
+    func snapshot() throws -> Data {
+        guard isComplete else { throw Malformed() }
+        var data = header
+        data["workspaces"] = order.compactMap { rows[$0]?.row }
+        return try JSONSerialization.data(withJSONObject: data)
+    }
+
+    /// The fields of a reply that describe the reply, not the tree.
+    static let replyOnlyKeys = [
+        "rows", "rest", "closed", "changed", "stale", "removed", "delta", "too_old", "sidebar_order", "epoch", "seq",
+        "workspaces", "lines_written_before_read", "order",
+    ]
+
+    private static func ints(_ value: Any?) -> [Int]? {
+        (value as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue }
+    }
+}
+
+extension WorkspaceSync {
+    /// The daemon's capability for `workspace-list-sync-v1`.
+    nonisolated static let syncCapability = "workspace-list-sync-v1"
+    /// How many requests a list read keeps out at once (`syncList`), sized by what the link
+    /// carries: from 2, one more each reply while the throughput rises and twice the
+    /// bandwidth-delay product (the shortest round trip seen times the throughput so far, in
+    /// replies of the average size) asks for more; never past ``cap`` (about 384 KiB of rows), so a
+    /// terminal's keystrokes, a chat's replies and the agents' reads on the same link never queue
+    /// behind more than that. The Mac answers a line's requests in order: a second and a third keep
+    /// the link busy across the round trip.
+    struct SyncWindow: Sendable {
+        static let start = 2
+        static let cap = 6
+        private(set) var limit = SyncWindow.start
+        private var shortest = Double.infinity
+        private var bytes = 0.0
+        private var replies = 0.0
+        private var lastRate = 0.0
+        private let started: ContinuousClock.Instant
+
+        init(started: ContinuousClock.Instant) {
+            self.started = started
+        }
+
+        /// A reply of `bytes` sent at `sent` came at `now`.
+        mutating func reply(bytes count: Int, sent: ContinuousClock.Instant, now: ContinuousClock.Instant) {
+            shortest = min(shortest, Self.seconds(now - sent))
+            bytes += Double(count)
+            replies += 1
+            let elapsed = Self.seconds(now - started)
+            guard elapsed > 0, replies > 0 else { return }
+            let rate = bytes / elapsed
+            let average = bytes / replies
+            let wanted = min(max(Int((2 * shortest * rate / average).rounded(.up)), Self.start), Self.cap)
+            if wanted > limit, rate > lastRate * 1.05 {
+                limit += 1
+            } else if wanted < limit {
+                limit = wanted
+            }
+            lastRate = rate
+        }
+
+        private static func seconds(_ duration: Duration) -> Double {
+            let parts = duration.components
+            return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        }
+    }
+    /// A `since` goes out after this many row replies while rows are still read, so the rows held
+    /// follow the Mac's changes during a long read, not only at its end.
+    nonisolated static let syncSinceEvery = 6
+    /// How often the held top of a list being read is shown again, at most.
+    nonisolated static let syncShowEvery = Duration.milliseconds(100)
+    /// A runaway bound on one list's replies.
+    nonisolated static let syncMaxReplies = 4096
+
+    /// What a sync read came to.
+    enum SyncedList: Sendable {
+        /// The whole list, and the load that holds it (the next read's seed).
+        case synced(Data, WorkspaceListLoad)
+        /// The Mac's daemon answered a whole tree: the list, as an older daemon answers.
+        case whole(Data)
+    }
+
+    /// Reads the Mac's list with `workspace-list-sync-v1` from `seed` (a load that held the list
+    /// at its cursor, for a `since`; an empty one for a read from nothing). `first` is the reply
+    /// to `seed`'s first `since` when the caller holds it (a setup that sent it).
+    ///
+    /// Rows are read in the Mac's order, nearest the top first (a row that moved into the held top
+    /// without its content is the first one asked), as many requests out at once as the link's
+    /// window (``SyncWindow``) says; `prefix` gets the
+    /// held top of the list each time it grows (``WorkspaceListLoad/prefixSnapshot()``). The read
+    /// ends with a `since` after the last row read that finds nothing left to read; its reply
+    /// gives the list's identity and `tree_revision`.
+    nonisolated static func syncList(
+        from seed: WorkspaceListLoad, first: Data? = nil,
+        prefix: (@Sendable (Data) async -> Void)? = nil,
+        progress: (@Sendable (WorkspaceListLoad) async -> Void)? = nil,
+        request: @escaping @Sendable (Data) async throws -> Data
+    ) async throws -> SyncedList {
+        var load = seed
+        load.markClean()
+        let started = ContinuousClock.now
+        let firstReply: Data
+        if let first {
+            firstReply = first
+        } else {
+            firstReply = try await request(JSONSerialization.data(withJSONObject: load.sinceParams))
+        }
+        if try load.apply(firstReply) == .whole { return .whole(firstReply) }
+        var shown = 0
+        var shownAt: ContinuousClock.Instant?
+        // The top grows at most every `syncShowEvery` (a fast link answers many replies a frame;
+        // each part is mapped and drawn whole), the first part at once.
+        func show() async {
+            guard let prefix, load.prefixCount > shown, load.prefixCount < load.order.count else { return }
+            if let shownAt, ContinuousClock.now - shownAt < syncShowEvery { return }
+            guard let part = try? load.prefixSnapshot() else { return }
+            shown = load.prefixCount
+            shownAt = .now
+            await prefix(part)
+        }
+        await show()
+        enum Asked: Sendable {
+            case rows([Int])
+            case since
+        }
+        var window = SyncWindow(started: started)
+        // A setup's reply was sent before `started`: its round trip is not this read's to measure.
+        if first == nil { window.reply(bytes: firstReply.count, sent: started, now: .now) }
+        do {
+        return try await withThrowingTaskGroup(of: (Asked, Data, ContinuousClock.Instant).self) { group in
+            var out = 0
+            var sinceOut = false
+            var rowsSinceSince = 0
+            var replies = 0
+            func send(_ asked: Asked, _ params: [String: Any]) throws {
+                let body = try JSONSerialization.data(withJSONObject: params)
+                out += 1
+                if case .since = asked { sinceOut = true }
+                let sent = ContinuousClock.now
+                group.addTask { (asked, try await request(body), sent) }
+            }
+            while !load.isComplete {
+                // Rows first, nearest the top first; a `since` when the rows are all held (the
+                // read's last word) or every few replies while they are read.
+                while out < window.limit {
+                    let batch = load.nextBatch()
+                    if !batch.isEmpty {
+                        try send(.rows(batch), load.rowsParams(batch))
+                        continue
+                    }
+                    if !sinceOut, load.asked.isEmpty { try send(.since, load.sinceParams) }
+                    break
+                }
+                if !sinceOut, rowsSinceSince >= syncSinceEvery {
+                    try send(.since, load.sinceParams)
+                    rowsSinceSince = 0
+                }
+                guard let (asked, reply, sent) = try await group.next() else {
+                    // Nothing out and nothing to ask: the order is held and settled, or empty.
+                    if load.isComplete { break }
+                    try send(.since, load.sinceParams)
+                    continue
+                }
+                out -= 1
+                replies += 1
+                window.reply(bytes: reply.count, sent: sent, now: .now)
+                guard replies <= syncMaxReplies else { throw WorkspaceListLoad.Malformed() }
+                switch asked {
+                case .rows(let ids):
+                    rowsSinceSince += 1
+                    if try load.apply(reply, asked: ids) == .whole { group.cancelAll(); return .whole(reply) }
+                case .since:
+                    sinceOut = false
+                    rowsSinceSince = 0
+                    if try load.apply(reply) == .whole { group.cancelAll(); return .whole(reply) }
+                }
+                await show()
+                // What is held so far, kept after every reply (holding is a copy under a lock; the
+                // disk write is debounced): a stall the coordinator ends by closing the channel
+                // resumes from it, whoever sees the end first.
+                await progress?(load.resumable)
+            }
+            group.cancelAll()
+            let list = try load.snapshot()
+            load.compact()
+            return .synced(list, load)
+        }
+        } catch {
+            // What was read stays read: the next line resumes from the cursor (B1 of the #77177
+            // review: a drop at row 1,200 of 1,500 read from nothing again, and on a flaky link the
+            // list never went live).
+            throw SyncInterrupted(load: load.resumable, underlying: error)
+        }
+    }
+
+    /// A sync read stopped midway; `load` is what it held, to resume from.
+    struct SyncInterrupted: Error {
+        let load: WorkspaceListLoad
+        let underlying: any Error
+    }
+}
