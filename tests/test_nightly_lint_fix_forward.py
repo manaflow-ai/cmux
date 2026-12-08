@@ -6,8 +6,9 @@ secret" and left the NEXT nightly 15 h stale: "aren't these a bit bad to halt th
 fixit/ignoring and fixing forward for things?"
 
 - Every webview check has a class in fast_gate_webviews_checks.CHECK_CLASSES; a blocking one names why.
-- With --advisory-out a lint-class red is a warning in a JSON report (exit 0); a blocking red still exits 1; without
-  the flag (ci-web, the fast gates) every red counts, as before.
+- With --advisory-out (the nightly) no lint-class check runs: they are PR-time, and the nightly only repeated them
+  (run 47727630581's UI review annotations). One named by --only is a warning in a JSON report (exit 0); a blocking
+  red still exits 1; without the flag (ci-web, the fast gates) every red counts, as before.
 - Any nightly.yml step that looks lint-class is report-only, or carries `# blocks-nightly: <reason>` right above it.
 """
 from __future__ import annotations
@@ -65,10 +66,28 @@ class AdvisoryOutTests(unittest.TestCase):
         self.out = out.getvalue()
         return code
 
-    def test_a_lint_red_exits_0_and_writes_the_report(self):
+    def test_the_nightly_runs_no_lint_class_check(self):
+        """Run 47727630581: the nightly's UI review lint flooded its annotations; the PR gates already run it."""
+        ran = []
+
+        def run_check(_webviews, check, fixit=False):
+            ran.append(check)
+            return (1, "src/a.tsx: hand-set role=menu\n") if check == "check:ui-review" else (0, "")
+
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(checks, "run_check", run_check), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            report = Path(temp) / "lint.json"
+            self.assertEqual(checks.main(["--no-install", "--repo", str(ROOT), ADVISORY, str(report)]), 0)
+            self.assertEqual(json.loads(report.read_text()), {"failed": []})
+        self.assertEqual(set(ran), {c for c, (kind, _) in checks.CHECK_CLASSES.items() if kind == "blocks"}
+                         - {"check:bundle-matrix"})
+        self.assertNotIn("::", out.getvalue())
+
+    def test_a_lint_red_named_by_only_exits_0_and_writes_the_report(self):
         with tempfile.TemporaryDirectory() as temp:
             report = Path(temp) / "lint.json"
-            code = self.run_main({"check:design-tokens": "src/a.tsx: raw color #fff"}, ADVISORY, str(report))
+            code = self.run_main({"check:design-tokens": "src/a.tsx: raw color #fff"}, ADVISORY, str(report),
+                                 "--only", "check:design-tokens")
             self.assertEqual(code, 0, self.out)
             data = json.loads(report.read_text())
             self.assertEqual([f["check"] for f in data["failed"]], ["check:design-tokens"])
@@ -82,8 +101,9 @@ class AdvisoryOutTests(unittest.TestCase):
             code = self.run_main({"typecheck": "x typescript(TS2448): used before declaration",
                                   "check:fixed-waits": "a.test.ts: 1 fixed wait"}, ADVISORY, str(report))
             self.assertEqual(code, 1, self.out)
-            self.assertEqual([f["check"] for f in json.loads(report.read_text())["failed"]], ["check:fixed-waits"])
+            self.assertEqual(json.loads(report.read_text()), {"failed": []})  # fixed-waits is lint: not run
             self.assertIn("::error title=webviews typecheck", self.out)
+            self.assertNotIn("check:fixed-waits", self.out)
 
     def test_a_clean_run_writes_an_empty_report(self):
         with tempfile.TemporaryDirectory() as temp:
