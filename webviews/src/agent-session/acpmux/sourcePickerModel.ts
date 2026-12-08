@@ -108,6 +108,7 @@ function neverStarted(session: { lane?: string; turnCount?: number; worked?: boo
 export function cloudSourceFolders(
   sessions: readonly {
     peer?: string;
+    where?: "cloud" | "device";
     cwd?: string;
     host?: string;
     lane?: string;
@@ -123,7 +124,7 @@ export function cloudSourceFolders(
   const groups = new Map<string, Map<string, CloudFolder>>();
   for (const session of sessions) {
     const peer = session.peer;
-    if (!peer || peerKinds[peer] !== "cloud") continue;
+    if (!peer || session.where === "device" || peerKinds[peer] !== "cloud") continue;
     const path = session.cwd?.replace(/\/+$/, "");
     if (!path?.startsWith("/") || isCloudChatFolder(path) || isCloudMirrorFolder(path) || isAgentHome(path)) continue;
     if (neverStarted(session)) continue;
