@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Pin, Plus, Search } from "./icons";
+import { ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Pin, Plus } from "./icons";
 import { SPACES, type State } from "./model";
 
 /** SF Symbols "sidebar.left", drawn to the capture's 15x12 box. */
@@ -36,6 +36,23 @@ function HouseGlyph() {
         strokeWidth="1.2"
         strokeLinejoin="round"
       />
+    </svg>
+  );
+}
+
+/** SF Symbols "magnifyingglass", drawn to the footer capture's 14x13 box. */
+function SearchGlyph({ left }: { left: number }) {
+  return (
+    <svg
+      className="sb-search"
+      style={{ left }}
+      width="14"
+      height="13"
+      viewBox="0 0 14 13"
+      fill="none"
+    >
+      <circle cx="5.7" cy="5.7" r="4.8" stroke="currentColor" strokeWidth="1.35" />
+      <path d="M9.3 9.3 12.6 12.2" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
     </svg>
   );
 }
@@ -129,8 +146,8 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
             style={{ left: 95 + 28 * p, background: space.color }}
           />
         ))}
-        <Plus className="space-plus" size={19} strokeWidth={1.65} />
-        <Search className="sb-search" style={{ left: width - 27 }} size={15} strokeWidth={1.8} />
+        <Plus className="space-plus" size={18} strokeWidth={1.65} />
+        <SearchGlyph left={width - 25} />
       </div>
     </aside>
   );

@@ -16,7 +16,11 @@ It starts nothing when any of these holds:
 - --slots or more loop runs are open;
 - the head already has --max-per-sha runs, failed ones included, so a head that is broken in code does not
   loop;
-- the newest loop run started less than --spacing-minutes ago.
+- the newest loop run started less than --spacing-minutes ago;
+- a run of the head started less than DEDUPE_MINUTES ago (Leo, 2026-12-08: "id rather we just deduplicate by like
+  15 minutes"). On 2026-12-08 run 48042129390 of 3fc62c3a was at its notarize step when this script started two
+  more of it (48046329979 at 11:05Z, 48047874038 at 11:15Z), and 29ebc387 got two the same way (09:54Z, 10:02Z).
+  After 15 minutes a parallel candidate of the same head is allowed again.
 
 It starts at most one run per tick. Any read failure starts nothing.
 """
@@ -34,6 +38,9 @@ LOOP_EVENTS = ("push", "workflow_dispatch")
 # "Finish a published nightly-next build" dispatch starts only after a publication. nightly-next-one alone is not
 # proof: it also succeeds when it leaves its slot.
 PUBLISH_JOBS = ("published-build",)
+# No second run of a head within this many minutes of the newest one (Leo, 2026-12-08: "id rather we just
+# deduplicate by like 15 minutes").
+DEDUPE_MINUTES = 15
 FINISH_TITLE = "Finish a published nightly-next build"
 
 
@@ -78,6 +85,10 @@ def decide(head: str, runs: Sequence[Mapping[str, Any]], jobs_of: Callable[[int]
     at_head = [run for run in loop if run.get("head_sha") == head]
     if len(at_head) >= max_per_sha:
         return False, f"nightly-next's head {head[:12]} already has {len(at_head)} runs (cap {max_per_sha})"
+    newest_at_head = max((parse_time(str(run["created_at"])) for run in at_head if run.get("created_at")), default=None)
+    if newest_at_head is not None and (now - newest_at_head).total_seconds() < DEDUPE_MINUTES * 60:
+        return False, (f"a run of {head[:12]} started {int((now - newest_at_head).total_seconds() / 60)} min ago "
+                       f"(dedupe {DEDUPE_MINUTES} min)")
     newest = max((parse_time(str(run["created_at"])) for run in loop if run.get("created_at")), default=None)
     if newest is not None and (now - newest).total_seconds() < spacing_minutes * 60:
         return False, f"the newest loop run started {int((now - newest).total_seconds())}s ago (spacing {spacing_minutes:g} min)"

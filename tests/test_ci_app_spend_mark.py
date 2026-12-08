@@ -208,6 +208,7 @@ class Workflows(unittest.TestCase):
         ("screen-stream-eval-dispatch.yml", "dispatch"),
         ("stable-next.yml", "tick"),
         ("triage-radar.yml", "refresh"),
+        ("stale-agent-prs.yml", "stale-agent-prs"),  # mints a cmux-ci read token only; no spend mark yet
     ]
     UNMARKED_CEILING = 50
 
