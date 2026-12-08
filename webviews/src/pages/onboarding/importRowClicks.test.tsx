@@ -37,11 +37,6 @@ async function mount() {
   await act(async () =>
     createRoot(root).render(<OnboardingPage store={store} strings={createStrings(table, ["en"])} />),
   );
-  // Express shows the summary first; the rows live behind Choose Browsers and Data….
-  const choose = [...root.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent?.trim() === createStrings(table, ["en"]).t("onboarding.import.express.choose"),
-  );
-  if (choose) await act(async () => choose.click());
   const profile = state.importer!.rows.find((row) => row.kind === "profile" && row.checked && !row.needsFullDiskAccess);
   const row = root.querySelector<HTMLElement>(`[data-row="${profile!.kind === "profile" ? profile!.id : ""}"]`)!;
   calls.length = 0;
@@ -60,6 +55,6 @@ test("the checkbox toggles once, and a click on the row's surface toggles once",
   const { calls, row } = await mount();
   await act(async () => row.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
   expect(calls.filter((call) => call.op === OPS.toggleProfile).length).toBe(1);
-  await act(async () => row.querySelector<HTMLElement>(".onb-import-name")!.click());
+  await act(async () => row.querySelector<HTMLElement>(".bi-row-title")!.click());
   expect(calls.filter((call) => call.op === OPS.toggleProfile).length).toBe(2);
 });
