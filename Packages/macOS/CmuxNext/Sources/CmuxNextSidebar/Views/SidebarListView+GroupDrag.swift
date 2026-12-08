@@ -90,27 +90,20 @@ extension SidebarListViewComponents {
         return SidebarGroupDrag(slots: slots, revision: model.sectionsRevision)
     }
 
-    /// A drop right after (or before) `block`: first in a section after its header, beside a top-level row's item.
+    /// A drop right after (or before) `block`: first in a section after its header, beside a top-level row's item,
+    /// before the first or after the last item of a band's block (`SidebarGroupDrag.side`).
     /// On the document, only where the acceptance table takes it; without one, only in the group's own section
     /// (the model's reorder moves a group among its section's nodes).
     private func groupDrop(beside block: SidebarGroupDragPlan.Block, after: Bool, geometry: SidebarDocDragGeometry?,
                            section: SectionID?) -> SidebarGroupDrag.Drop? {
         let head = block.head
-        let position: DropPosition
-        let key: String?
-        switch head.key {
-        case .section, .emptySection:
-            guard after else { return nil } // before a section's header is after the block above it
-            position = DropPosition(section: head.section, index: 0)
-            key = model.docDrag?.section(head.section)
-        case .group, .workspace, .item:
-            position = DropPosition(section: head.section, index: after ? block.nextIndex : head.siblingIndex)
-            key = model.docDrag?.item(head.key)
-        default:
-            return nil
-        }
+        // A block row's items in the block's own order: the row's slots, made for this row alone.
+        guard let side = SidebarGroupDrag.side(beside: block, after: after, doc: model.docDrag, blockItems: { row in
+            geometry?.entries(at: row).map(\.slot.key) ?? []
+        }) else { return nil }
+        let position = DropPosition(section: head.section, index: side.index)
         guard let geometry else { return head.section == section ? SidebarGroupDrag.Drop(position: position) : nil }
-        guard let key, let hit = geometry.beside(row: block.row, key: key, after: after), let target = hit.target else { return nil }
+        guard let key = side.key, let hit = geometry.beside(row: block.row, key: key, after: after), let target = hit.target else { return nil }
         // The document reducer may snap a whole-group drop to another section. Keep the list
         // reorder beside that accepted target so the two projections cannot land apart.
         var accepted = position

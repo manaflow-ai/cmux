@@ -107,6 +107,10 @@ struct SidebarBandOrderLayoutTests {
             #expect(abs(below.y - (above.maxY + layout.rowSpacing)) < 0.01, "\(above.key) -> \(below.key)")
         }
         #expect(layout.row(for: .block("sec_pinned|after:pg-a"))?.height == 60)
+        // A run is no node of its section: its row names the node it sits before, where a group dropped beside it goes.
+        #expect(layout.row(for: .block("sec_pinned|after:pg-a"))?.siblingIndex == 1)
+        #expect(layout.row(for: .block("sec_pinned|after:pg-b"))?.siblingIndex == 2)
+        #expect(layout.row(for: .block(Self.pinned))?.siblingIndex == 0)
         // The list's first row follows the band's last run by the row spacing, as it follows a band's one block.
         let last = try #require(rows.last)
         let first = try #require(layout.rows.first { $0.section != Self.band })

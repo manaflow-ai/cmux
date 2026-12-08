@@ -357,9 +357,11 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 if o.gapLeadsRuns { openGapIfNeeded(section: section.id, group: nil, index: index) }
                 for key in keys where placedRuns.insert(key).inserted {
                     let height = o.blockHeights[key] ?? 0
+                    // A run is no node of its section: its row names the node it sits before, where a group dropped
+                    // beside it goes (`SidebarGroupDrag.side`).
                     rows.append(SidebarRow(
                         key: .block(key), y: y, height: height, section: section.id,
-                        group: nil, siblingIndex: 0, parentIndex: nil, isLastInGroup: false,
+                        group: nil, siblingIndex: index, parentIndex: nil, isLastInGroup: false,
                         isCollapsed: false, childCount: 0, groupColor: nil
                     ))
                     y += height + m.rowSpacing
