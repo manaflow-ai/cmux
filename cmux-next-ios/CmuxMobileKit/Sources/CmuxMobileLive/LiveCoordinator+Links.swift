@@ -858,6 +858,17 @@ extension LiveCoordinator {
                 return
             }
             if await self.resumeWorkspaces(session, link) { return }
+            // Part of the list is on screen and its read's channel is already gone: the list did
+            // arrive in part, and the rest is the rebind's to read (its own tries and bounds say a
+            // failure), never "did not arrive" over those rows (the rig on bfdc3688: logged 12 s
+            // after the first rows, mid-resume).
+            if session.showsFirstRows, session.workspaces.daemon == nil {
+                if session.workspacesRebind == nil, let served = session.servedLink, served === link {
+                    log.info("workspaces: part of the list shown and its channel gone: reading the rest on a new one")
+                    self.workspacesChannelLost(session, lostOn: link)
+                }
+                return
+            }
             log.error("workspaces did not arrive in time")
             self.failWorkspaces(session, Self.workspacesLate, atOnce: true)
         }

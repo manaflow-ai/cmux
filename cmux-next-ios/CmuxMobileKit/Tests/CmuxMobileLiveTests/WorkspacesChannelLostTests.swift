@@ -1468,10 +1468,15 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         func rows() -> Int { rig.store.workspaces.filter { $0.macID == "m1" }.count }
         /// Never a part shown as the list: live with fewer rows than the Mac has, and nothing saying
         /// it is still coming.
+        /// Through the drop, the stall's resume and the channel swap: rows on screen that are not the
+        /// whole list always say so ("Updating…" at once: reading and partial), and the list is never
+        /// said not to have arrived (the rig on bfdc3688: 10 s with no toast right after the swap,
+        /// and "did not arrive" over the partial rows).
         func checkHonest(_ when: String) {
-            if rig.phase == .live, rows() < pages {
-                #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows shown as the list \(when)")
-            }
+            guard rows() > 0, rows() < pages else { return }
+            #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows with nothing said \(when)")
+            #expect(rig.store.macListPartial.contains("m1"), "\(rows()) of \(pages) rows not said to be a part \(when)")
+            #expect(!rig.offersRetry, "a partial list said not to have arrived \(when)")
         }
         // The setup's answers and a few pages: the first rows show.
         var lines = 0
