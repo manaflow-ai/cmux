@@ -12,7 +12,7 @@
     "sidebar.groupBy": "folder",
     "sidebar.density": "compact",
     "agentPane.display.transcriptView": "verbose",
-    "agentPane.display.minimap": "full",
+    "agentPane.display.minimap": "compact",
     "agentPane.display.sessionInfo.placement": "push",
     "appearance.chromeStyle": "panes",
     "appearance.density": "compact"
