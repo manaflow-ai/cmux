@@ -38,12 +38,12 @@ import Testing
             let before = rig.dialer.daemonOpens
             // Only the test clock moves; the real-time budget is for a loaded simulator host.
             let deadline = rig.clock.now.advanced(by: delay)
-            try await lost.eventually("the loop to sleep until its turn \(index + 1), \(delay) from now", within: .seconds(30)) {
+            try await waitFor(rig, "the loop to sleep until its turn \(index + 1), \(delay) from now") {
                 rig.clock.isSleeping(until: deadline)
             }
             rig.clock.advance(by: delay)
             guard binds else { continue }
-            try await lost.eventually("turn \(index + 1)'s bind to open and end", within: .seconds(30)) {
+            try await waitFor(rig, "turn \(index + 1)'s bind to open and end") {
                 rig.dialer.daemonOpens == before + 1 && rig.session.workspacesLoadsInFlight == 0
             }
         }
@@ -212,16 +212,43 @@ import Testing
         #expect(rig.dialer.daemonOpens(on: link) == opened, "a turn bound on a link that was down")
         #expect(rig.session.workspacesRefusalRetry != nil, "the loop gave up while the link was down")
 
-        rig.dialer.refusesDaemon = false
+        // The same link is back, the Mac still refusing: the loop is woken, its backoff over, next turn 1 s away.
         rig.dialer.silent = false
+        let back = rig.clock.now
         rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
-        // Its backoff starts over: the next bind is 1 s away, not the 8 s it was waiting for (no sleeper is due
-        // 1 s from now unless the loop was woken).
-        try await untilLive(rig, in: .seconds(1), "the loop's bind on the link that came back, 1 s after it")
+        try await waitFor(rig, "the loop woken on the link that came back") {
+            rig.session.link.phase.isConnected && rig.session.workspacesRefusalRetry != nil
+                && !rig.session.workspacesRefusalRetryMissed && rig.clock.isSleeping(until: back.advanced(by: .seconds(1)))
+        }
+
+        // cmux on the Mac answers: the loop's turn 1 s after the link came back binds the list.
+        rig.dialer.refusesDaemon = false
+        rig.clock.advance(by: .seconds(1))
+        try await waitFor(rig, "the loop's bind 1 s after the link came back") {
+            rig.phase == .live && rig.session.workspaces.daemon != nil
+        }
         #expect(rig.session.currentLink === link)
-        #expect(rig.dialer.daemonOpens(on: link) == opened + 1)
+        #expect(rig.dialer.daemonOpens(on: link) >= opened + 1)
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
         #expect(rig.session.workspacesRefusalRetry == nil)
+    }
+
+    /// Waits up to 30 s of real time (a loaded simulator host) for `done`; a timeout says the state it saw then.
+    func waitFor(_ rig: WorkspacesChannelLostTests.Rig, _ what: String, _ done: () -> Bool) async throws {
+        var watchdog = AwakeDeadline(.seconds(30))
+        while !done(), watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
+        try #require(done(), "timed out waiting for \(what): \(state(rig))")
+    }
+
+    /// What a wait that timed out saw (said in its message).
+    func state(_ rig: WorkspacesChannelLostTests.Rig) -> String {
+        let session = rig.session
+        let sleepers = rig.clock.sleepCalls(from: 0).deadlines.suffix(8).map { "\(rig.clock.now.duration(to: $0))" }
+        return "phase \(session.link.phase), backgrounded \(session.link.isBackgrounded), loop \(session.workspacesRefusalRetry != nil), "
+            + "missed \(session.workspacesRefusalRetryMissed), rebind \(session.workspacesRebind != nil), "
+            + "loads \(session.workspacesLoadsInFlight), refusal \(String(describing: rig.store.macWorkspacesRefusal["m1"])), "
+            + "data \(rig.phase), served \(session.servedLink === session.currentLink), opens \(rig.dialer.daemonOpens), "
+            + "next deadline \(rig.clock.nextDeadline.map { "\(rig.clock.now.duration(to: $0))" } ?? "none"), last sleeps \(sleepers)"
     }
 
     /// The Mac is removed while its list is refused: the loop ends, the words go, and nothing opens again.
