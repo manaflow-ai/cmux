@@ -17,8 +17,11 @@ set -euo pipefail
 # then shipped cmux-tui f02f04ed, from before `cmux carrier supervise-hub` (https://github.com/manaflow-ai/cmux/pull/66520), and no Cloud machine
 # connected. No older tree: prepare-require-cmux-tui-client.sh fails a bundle whose tree is not the app's.
 # Prints commit=, key=, source_commit=, tip_key=, behind= and
-# behind_hours= lines and writes them to the step summary.
-resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)"
+# behind_hours= lines. A verified selection from the preceding step already has its summary.
+resolved="${RESOLVED_TREE:-}"
+if [[ -z "$resolved" ]]; then
+  resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)"
+fi
 printf '%s\n' "$resolved"
 grep -Eq '^commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
 grep -Eq '^source_commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
