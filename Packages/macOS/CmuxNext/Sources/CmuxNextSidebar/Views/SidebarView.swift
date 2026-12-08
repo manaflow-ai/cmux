@@ -474,7 +474,8 @@ public final class SidebarView: NSView {
         // 2026-11-07: "the top of the sidebar with the subsequent elements below (workspaces and their notification
         // symbols, then the search icon)"); with its chooser segment the pair keeps the row's trailing inset.
         let plusX = showsChevron ? trailing - button - segment
-            : min(SidebarStyle.trailingColumnFrame(sidebarWidth: b.width, centerY: rowMidY, side: button).minX, trailing - button)
+            : titlebarTrailingReserve > 0 ? trailing - button // a right sidebar's band holds the trailing column
+            : SidebarStyle.trailingColumnFrame(sidebarWidth: b.width, centerY: rowMidY, side: button).minX
         newButton.frame = NSRect(x: plusX, y: buttonY, width: button, height: button)
         newWorkspaceOptionsButton.frame = NSRect(x: newButton.frame.maxX, y: buttonY, width: segment, height: button)
         joinSplitButtonCorners(showsChevron)
