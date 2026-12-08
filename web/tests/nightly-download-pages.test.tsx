@@ -46,6 +46,7 @@ const { default: NextNightlyPage, generateMetadata: nextMetadata } = await impor
   "../app/[locale]/(landing)/next/page"
 );
 const { sitemapEntries } = await import("../app/sitemap");
+const { withNextEditionName } = await import("../app/lib/next-edition");
 
 function render(page: () => React.ReactElement, locale: Locale): string {
   currentLocale = locale;
@@ -101,11 +102,11 @@ describe("nightly download pages", () => {
     }
   });
 
-  test("/next leads with the engines, then layout, rings and programmability, and ends with the FAQ", () => {
+  test("/next leads with everything in one app, then layout, rings and programmability, and ends with the FAQ", () => {
     const html = render(NextNightlyPage, "en");
     const landing = enMessages.next.landing;
     const order = [
-      landing.engines.title,
+      landing.oneApp.title,
       landing.layout.title,
       landing.rings.title,
       landing.programmable.title,
@@ -114,6 +115,12 @@ describe("nightly download pages", () => {
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The hero names the one-app pitch and its proof line before the first section.
+    for (const text of [landing.tagline, landing.proof]) {
+      const index = html.indexOf(text);
+      expect(index).toBeGreaterThan(-1);
+      expect(index).toBeLessThan(order[0]);
+    }
     for (const entry of Object.values(landing.faq)) {
       expect(html).toContain(entry.q.replace(/'/g, "&#x27;"));
     }
@@ -123,10 +130,31 @@ describe("nightly download pages", () => {
     expect(html).toContain('"@type":"FAQPage"');
   });
 
+  test("/next leads with the live cmux NEXT window, with the hero capture for no-JS visitors", () => {
+    const html = render(NextNightlyPage, "en");
+    const label = withNextEditionName(enMessages.next.landing.heroAlt);
+    // One labelled image for assistive tech; the animated window inside is hidden from it.
+    expect(html).toContain(`class="cmux-demo" data-ui="system" role="img" aria-label="${label}"`);
+    expect(html).toContain('class="stage" aria-hidden="true"');
+    // The first frame is the hero capture's window: its workspaces and the git tab.
+    for (const text of ["web app", "api server", "release notes", "Launch", "Product"]) {
+      expect(html).toContain(`>${text}<`);
+    }
+    // Without JavaScript the real capture shows instead.
+    expect(html).toMatch(/<noscript>[\s\S]*hero-dark\.webp[\s\S]*<\/noscript>/);
+  });
+
   test("/next only shows captures that ship with the site", () => {
     const html = render(NextNightlyPage, "en");
     const files = [...new Set(html.match(/\/next\/[\w-]+\.webp/g) ?? [])];
     expect(files.length).toBeGreaterThan(10);
+    // The browser capture: a real Chromium tab beside a terminal.
+    expect(files).toContain("/next/browser-dark.webp");
+    expect(files).toContain("/next/browser-light.webp");
+    // Real-use captures from the team's screenshots.
+    for (const shot of ["agents-side", "diff", "newtab"]) {
+      expect(files).toContain(`/next/${shot}-dark.webp`);
+    }
     for (const file of files) {
       expect(existsSync(new URL(`../public${file}`, import.meta.url))).toBe(true);
     }

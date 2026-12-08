@@ -5079,31 +5079,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "次期cmuxアプリのプレビュービルド",
-    "metaTitle": "cmux NEXT — GhosttyターミナルとChromiumタブを、思いどおりのレイアウトで",
-    "metaDescription": "cmux NEXTはMac向けの次期cmuxです。本物のGhosttyターミナルと、Chrome拡張機能が使えるChromiumブラウザタブを、スクロールするカラム、スクリーン、スペースに配置できます。通知リングと、すべてを操作できるCLIも備えています。",
+    "metaTitle": "cmux NEXT — ターミナル、ブラウザ、エージェントをひとつのMacアプリに",
+    "metaDescription": "cmux NEXTは、Ghosttyターミナル、Chrome拡張機能が使えるChromiumブラウザ、コーディングエージェントを、ひとつのネイティブMacアプリにまとめます。縦型タブ、横型タブ、スクロールするカラム、スクリーン、スペースでレイアウトできます。オープンソースで、RustとSwiftで書かれています。",
     "description": "cmux NEXT NIGHTLYは次期バージョンのcmuxのプレビュー版で、最新コミットから自動ビルドされます。cmux NIGHTLY（バンドルID com.cmuxterm.app.nightly）としてインストールされるため、cmux NIGHTLYを置き換え、cmuxと並行して動作します。Apple silicon搭載のMacが必要です。",
     "download": "Mac版 NEXT NIGHTLYをダウンロード",
     "warning": "NEXT NIGHTLYビルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。",
     "landing": {
-      "tagline": "本物のGhosttyターミナル。Chrome拡張機能が使える本物のChromiumタブ。ひとつのネイティブMacアプリで。",
-      "subtitle": "レイアウトは自由自在です。ワークスペースはサイドバーに縦に並び、各ペインにはタブが横に並びます。カラムは横に、行は下にスクロールし、スクリーンやスペースも使えます。エージェントが対応を求めるとペインが光ります。CLI、ソケットAPI、MCPサーバーで、あらゆる部分を操作できます。",
+      "tagline": "ターミナルも、ブラウザも、エージェントも。ひとつのアプリで。",
+      "subtitle": "Ghosttyターミナル、Chrome拡張機能が使えるChromiumブラウザ、エージェントのチャットを、縦型タブ、横型タブ、ペイン、スクリーンでレイアウトできます。",
+      "proof": "オープンソース · Rust + Swift · Electron不使用",
       "requirements": "Apple silicon · macOS 14以降 · cmuxと並行して動作",
       "heroAlt": "cmux NEXT: 横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ",
       "docsLink": "ドキュメントを読む",
-      "engines": {
-        "title": "本物のエンジン",
+      "oneApp": {
+        "title": "ひとつのアプリ",
         "items": {
           "ghostty": {
             "title": "Ghosttyターミナル",
             "body": "すべてのターミナルはGhosttyで、libghosttyがGPUで描画します。Ghosttyの設定、テーマ、フォント、キーバインドをそのまま使えます。"
           },
           "chromium": {
-            "title": "Chromiumブラウザタブ",
-            "body": "ブラウザタブでは、Chromeのベースとなっているエンジン、Chromiumが動きます。Chrome Web Storeから拡張機能をインストールでき、⌥⌘IでDevToolsを開けます。プロファイルでログイン状態を分けられます。"
+            "title": "Chromiumブラウザ",
+            "body": "ブラウザタブでは、Chromeのベースとなっているエンジン、Chromiumが動きます。DevTools（⌥⌘I）とプロファイルも使えます。タブやサイトごとにWebKitを選ぶこともできます。"
           },
-          "webkit": {
-            "title": "必要ならWebKitも",
-            "body": "タブやサイトごとにChromiumかWebKitを選べます。ChromeからCookieを取り込めば、ログインした状態でタブを開けます。"
+          "extensions": {
+            "title": "Chrome拡張機能",
+            "body": "Chrome Web Storeからインストールできます。パスワードマネージャー、広告ブロッカー、開発者ツールが動きます。ChromeからCookieを取り込めば、ログインした状態でタブを開けます。"
+          },
+          "sidebar": {
+            "title": "サイドバーとスペース",
+            "body": "ワークスペースは、ブラウザのタブのようにサイドバーに縦に並びます。スペースを使えば、「仕事」や「プライベート」のようにワークスペースのセットを分けられ、それぞれに色とテーマを設定できます。"
+          },
+          "layout": {
+            "title": "レイアウトは自由自在",
+            "body": "縦型タブ、各ペインの横型タブ、分割、スクリーン。カラムは、タイル型ウィンドウマネージャーのように横にスクロールします。"
+          },
+          "agents": {
+            "title": "本物のGUIで動くエージェントのチャット",
+            "body": "Claude Code、Codex、OpenCode、Pi は、ツール呼び出しと差分が見えるチャットタブとして動きます。そのほかのエージェントはターミナルで動きます。"
+          },
+          "phone": {
+            "title": "iPhoneアプリ（ベータ）",
+            "body": "エージェントの権限確認に、スマートフォンから応答できます。"
+          },
+          "open": {
+            "title": "オープンソース",
+            "body": "ソースコードはGitHubで公開しています。RustとSwiftで書かれたネイティブアプリで、ElectronもTauriも使っていません。"
           }
         }
       },
@@ -5149,14 +5170,28 @@
         }
       },
       "demosTitle": "使用例",
+      "demosPrevious": "前へ",
+      "demosNext": "次へ",
       "demos": {
         "columns": {
           "caption": "カラムは横にスクロールし、それぞれの幅を保ちます。",
           "alt": "横にスクロールするストリップに並んだ Ghostty ターミナルの列と、サイドバーの色分けされたワークスペースグループ"
         },
         "browser": {
-          "caption": "拡張機能が使えるChromiumタブを、ターミナルの隣に。",
-          "alt": "ターミナルの隣で拡張機能メニューを開いたChromiumブラウザタブ"
+          "caption": "ターミナルの横に並ぶChromiumタブ。ツールバーには拡張機能ボタンがあります。",
+          "alt": "Ghosttyターミナルのカラムと、Ghosttyのドキュメントを表示するChromiumブラウザのカラムが横に並んでいます。ブラウザのツールバーには拡張機能ボタンとプロファイルバッジがあります"
+        },
+        "agentsSide": {
+          "caption": "Claude CodeとCodexの横にチャットを表示。それぞれ専用のGhosttyターミナルで動作しています。",
+          "alt": "左側にエージェントチャット、右側に2つのターミナルペインでClaude CodeとCodexが動作しているcmuxウィンドウ"
+        },
+        "diff": {
+          "caption": "エージェントが作成中の差分の横にチャットを表示。",
+          "alt": "左側にエージェントチャット、右側に追加・削除された行を含むSwiftの差分が表示されたcmuxウィンドウ"
+        },
+        "newTab": {
+          "caption": "新しいタブ：質問、コマンド、URLを1つのボックスで入力。",
+          "alt": "Starry Nightの壁紙上に新しいタブを表示したcmuxウィンドウ。質問、コマンド、URLを入力するボックスと、その上にプロジェクトとマシンの選択欄があります"
         },
         "screens": {
           "caption": "ひとつのワークスペースに複数のスクリーン。スクリーンバーに表示されます。",
@@ -5227,10 +5262,6 @@
           "title": "Home",
           "body": "Chiefとすべてのエージェントのチャットをひとつのリストにまとめ、対応が必要なときは未読のドットで知らせます。"
         },
-        "agents": {
-          "title": "好きなコーディングエージェント",
-          "body": "Claude Code、Codex、Gemini CLI、OpenCode、Pi などが本物のチャットとして動き、編集内容と差分が見えます。"
-        },
         "floating": {
           "title": "フローティングChief",
           "body": "⌘Iで、今のワークスペースの上にChiefを表示します。⌥⇧Spaceなら、どのアプリからでも呼び出せます。"
@@ -5250,10 +5281,6 @@
         "sidebar": {
           "title": "自分だけのサイドバー",
           "body": "サイドバーのセクションをリストやグリッドで追加できます。小さなJavaScriptアプリとして作れます。"
-        },
-        "phone": {
-          "title": "iPhone（ベータ）",
-          "body": "エージェントの権限確認に、スマートフォンから応答できます。"
         }
       },
       "faqTitle": "よくある質問",

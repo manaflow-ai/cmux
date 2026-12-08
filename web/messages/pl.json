@@ -3549,31 +3549,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Wersje podglądowe nowej aplikacji cmux",
-    "metaTitle": "cmux NEXT — terminale Ghostty i karty Chromium ułożone po Twojemu",
-    "metaDescription": "cmux NEXT to następny cmux na Maca: prawdziwe terminale Ghostty i karty przeglądarki Chromium z rozszerzeniami Chrome, w przewijanych kolumnach, ekranach i przestrzeniach, z pierścieniami powiadomień i CLI do wszystkiego.",
+    "metaTitle": "cmux NEXT — terminale, przeglądarka i agenci w jednej aplikacji na Maca",
+    "metaDescription": "cmux NEXT łączy terminale Ghostty, przeglądarkę Chromium z Twoimi rozszerzeniami Chrome i Twoich agentów kodujących w jednej natywnej aplikacji na Maca. Układasz je za pomocą pionowych kart, poziomych kart, przewijanych kolumn, ekranów i przestrzeni. Open source, napisane w językach Rust i Swift.",
     "description": "cmux NEXT NIGHTLY to podgląd następnej wersji cmux, budowany automatycznie z najnowszego commita. Instaluje się jako cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), więc zastępuje cmux NIGHTLY i działa obok cmux. Wymaga Maca z czipem Apple.",
     "download": "Pobierz NEXT NIGHTLY na Maca",
     "warning": "Wersje NEXT NIGHTLY mogą zawierać błędy lub niedokończone funkcje. Jeśli coś przestanie działać, zgłoś to na <githubLink>GitHub</githubLink> lub na <discordLink>#nightly-bugs na Discordzie</discordLink> i wróć do wersji stabilnej.",
     "landing": {
-      "tagline": "Prawdziwe terminale Ghostty. Prawdziwe karty Chromium z Twoimi rozszerzeniami Chrome. Jedna natywna aplikacja na Maca.",
-      "subtitle": "Ułóż je po swojemu: przestrzenie robocze w pasku bocznym, karty w każdym panelu, kolumny przewijane w bok i wiersze przewijane w dół, ekrany i przestrzenie. Panele świecą, gdy agent Cię potrzebuje, a CLI, API gniazda i serwer MCP sterują każdą częścią aplikacji.",
+      "tagline": "Twoje terminale, Twoja przeglądarka i Twoi agenci. Jedna aplikacja.",
+      "subtitle": "Terminale Ghostty, przeglądarka Chromium z Twoimi rozszerzeniami Chrome i czaty agentów, ułożone w pionowe karty, poziome karty, panele i ekrany.",
+      "proof": "Open source · Rust + Swift · Bez Electrona",
       "requirements": "Apple silicon · macOS 14 lub nowszy · Działa obok cmux",
       "heroAlt": "cmux NEXT: Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym",
       "docsLink": "Przeczytaj dokumentację",
-      "engines": {
-        "title": "Prawdziwe silniki",
+      "oneApp": {
+        "title": "Jedna aplikacja",
         "items": {
           "ghostty": {
             "title": "Terminale Ghostty",
             "body": "Każdy terminal to Ghostty, renderowany na GPU przez libghostty. Twoja konfiguracja Ghostty, motywy, czcionki i skróty klawiszowe działają od razu."
           },
           "chromium": {
-            "title": "Karty przeglądarki Chromium",
-            "body": "Karty przeglądarki działają na Chromium, silniku, na którym zbudowano Chrome. Instaluj rozszerzenia z Chrome Web Store, otwieraj DevTools skrótem ⌥⌘I i rozdzielaj logowania za pomocą profili."
+            "title": "Przeglądarka Chromium",
+            "body": "Karty przeglądarki działają na Chromium, silniku, na którym zbudowano Chrome, z DevTools (⌥⌘I) i profilami. Każda karta lub strona może zamiast tego używać WebKit."
           },
-          "webkit": {
-            "title": "WebKit, gdy go potrzebujesz",
-            "body": "Wybierz Chromium lub WebKit dla każdej karty lub strony. Zaimportuj ciasteczka z Chrome, aby karty startowały zalogowane."
+          "extensions": {
+            "title": "Rozszerzenia Chrome",
+            "body": "Instaluj je z Chrome Web Store: menedżery haseł, blokery reklam i narzędzia deweloperskie działają. Zaimportuj ciasteczka z Chrome, aby karty startowały zalogowane."
+          },
+          "sidebar": {
+            "title": "Pasek boczny i przestrzenie",
+            "body": "Przestrzenie robocze układają się w pasku bocznym jak karty przeglądarki. Przestrzenie (Spaces) rozdzielają ich zestawy, na przykład Praca i Prywatne, każdy z własnym kolorem i motywem."
+          },
+          "layout": {
+            "title": "Układ po swojemu",
+            "body": "Pionowe karty, poziome karty w każdym panelu, podziały i ekrany. Kolumny przewijają się w bok, jak w kafelkowym menedżerze okien."
+          },
+          "agents": {
+            "title": "Czaty agentów z prawdziwym GUI",
+            "body": "Claude Code, Codex, OpenCode i Pi działają jako karty czatu, które pokazują wywołania narzędzi i diffy. Każdy inny agent działa w terminalu."
+          },
+          "phone": {
+            "title": "Aplikacja na iPhone'a (beta)",
+            "body": "Odpowiadaj na prośbę agenta o uprawnienia z telefonu."
+          },
+          "open": {
+            "title": "Open source",
+            "body": "Kod źródłowy znajdziesz w serwisie GitHub. Natywna aplikacja napisana w językach Rust i Swift: bez Electrona, bez Tauri."
           }
         }
       },
@@ -3619,14 +3640,28 @@
         }
       },
       "demosTitle": "Zobacz, jak to wygląda",
+      "demosPrevious": "Poprzedni",
+      "demosNext": "Następny",
       "demos": {
         "columns": {
           "caption": "Kolumny przewijają się w bok; każda zachowuje swoją szerokość.",
           "alt": "Kolumny terminala Ghostty w pasku przewijanym w bok oraz kolorowe grupy obszarów roboczych na pasku bocznym"
         },
         "browser": {
-          "caption": "Karta Chromium z rozszerzeniami, obok terminala.",
-          "alt": "Karta przeglądarki Chromium z otwartym menu rozszerzeń obok terminala"
+          "caption": "Karta Chromium obok terminala, z przyciskiem rozszerzeń na pasku narzędzi.",
+          "alt": "Kolumna z terminalem Ghostty obok kolumny z przeglądarką Chromium, w której otwarta jest dokumentacja Ghostty, z przyciskiem rozszerzeń i plakietką profilu na pasku narzędzi przeglądarki"
+        },
+        "agentsSide": {
+          "caption": "Czat obok Claude Code i Codex, każdy we własnym terminalu Ghostty.",
+          "alt": "Okno cmux z czatem agenta po lewej oraz Claude Code i Codex uruchomionymi w dwóch panelach terminala po prawej"
+        },
+        "diff": {
+          "caption": "Czat agenta obok tworzonego przez niego diffa.",
+          "alt": "Okno cmux z czatem agenta po lewej i diffem Swift z dodanymi i usuniętymi wierszami po prawej"
+        },
+        "newTab": {
+          "caption": "Nowa karta: jedno pole na pytanie, polecenie lub URL.",
+          "alt": "Okno cmux pokazujące Nową kartę na tle Starry Night, z jednym polem do wpisania pytania, polecenia lub URL-a oraz selektorami projektu i maszyny powyżej"
         },
         "screens": {
           "caption": "Kilka ekranów w jednej przestrzeni roboczej, na pasku ekranów.",
@@ -3697,10 +3732,6 @@
           "title": "Home",
           "body": "Jedna lista czatów dla Chiefa i wszystkich agentów, z kropkami nieprzeczytanych, gdy któryś Cię potrzebuje."
         },
-        "agents": {
-          "title": "Dowolny agent kodujący",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi i inni, jako prawdziwe czaty z widocznymi zmianami i diffami."
-        },
         "floating": {
           "title": "Pływający Chief",
           "body": "⌘I wyświetla Chiefa nad bieżącą przestrzenią roboczą. ⌥⇧Space przywołuje go z dowolnej aplikacji."
@@ -3720,10 +3751,6 @@
         "sidebar": {
           "title": "Własny pasek boczny",
           "body": "Dodawaj sekcje paska bocznego jako listy lub siatki, zbudowane jako małe aplikacje JavaScript."
-        },
-        "phone": {
-          "title": "iPhone (beta)",
-          "body": "Odpowiadaj na prośbę agenta o uprawnienia z telefonu."
         }
       },
       "faqTitle": "FAQ",

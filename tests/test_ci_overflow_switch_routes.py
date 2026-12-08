@@ -22,7 +22,11 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 PROBE = "ci-cloud-overflow-probe.yml"
 RUNS_ON = re.compile(r"^\s*(?:-\s*)?runs-on:\s*(?P<expr>.+?)\s*$")
 SWITCH = re.compile(r"vars\.CI_OVERFLOW_(?:LINUX|MAC)\b")
-SWITCH_AS_LABEL = re.compile(r"vars\.CI_OVERFLOW_(?:LINUX|MAC)\s*\|\|")
+# Or the switch gates the job's size class pool first (.github/runner-vocabulary.json): on, the pool's label; off,
+# the next arm, which reads the switch as the label.
+SWITCH_AS_LABEL = re.compile(
+    r"vars\.CI_OVERFLOW_(?:LINUX|MAC)\s*(?:\|\||&&\s*(?:fromJSON\(vars\.RUNNER_POOLS\)\.overflow_linux_[a-z0-9]+"
+    r"|\(\s*fromJSON\(vars\.RUNNER_POOLS\)\.overflow_linux_[a-z0-9]+\s*\|\|\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\))\s*\|\|)")
 
 # Runs-on expressions naming a Blacksmith label without the switch, after this change.
 # 232: localization-fill translate/open, customize-prompts-cold-model and auto-resume-nightly-notarization preflight

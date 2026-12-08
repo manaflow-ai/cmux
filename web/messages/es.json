@@ -3548,31 +3548,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Versiones preliminares de la próxima app de cmux",
-    "metaTitle": "cmux NEXT — Terminales Ghostty y pestañas Chromium, organizados a tu manera",
-    "metaDescription": "cmux NEXT es el próximo cmux para Mac: terminales Ghostty de verdad y pestañas de navegador Chromium con extensiones de Chrome, en columnas con desplazamiento, pantallas y espacios, con anillos de notificación y una CLI para todo.",
+    "metaTitle": "cmux NEXT — terminales, navegador y agentes en una sola app para Mac",
+    "metaDescription": "cmux NEXT reúne terminales Ghostty, un navegador Chromium con tus extensiones de Chrome y tus agentes de código en una sola app nativa para Mac, organizados con pestañas verticales, pestañas horizontales, columnas con desplazamiento, pantallas y Espacios. Código abierto, escrito en Rust y Swift.",
     "description": "cmux NEXT NIGHTLY es una vista previa de la próxima versión de cmux, compilada automáticamente desde su último commit. Se instala como cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), así que reemplaza a cmux NIGHTLY y funciona junto a cmux. Requiere un Mac con Apple silicon.",
     "download": "Descargar NEXT NIGHTLY para Mac",
     "warning": "Las versiones NEXT NIGHTLY pueden contener errores o funciones incompletas. Si algo falla, repórtalo en <githubLink>GitHub</githubLink> o en <discordLink>#nightly-bugs en Discord</discordLink>, y vuelve a la versión estable.",
     "landing": {
-      "tagline": "Terminales Ghostty de verdad. Pestañas Chromium de verdad, con tus extensiones de Chrome. Una sola app nativa para Mac.",
-      "subtitle": "Organízalos a tu manera: espacios de trabajo en la barra lateral, pestañas en cada panel, columnas que se desplazan hacia los lados y filas que se desplazan hacia abajo, pantallas y espacios. Los paneles se iluminan cuando un agente te necesita, y una CLI, una API de socket y un servidor MCP controlan cada parte.",
+      "tagline": "Tus terminales, tu navegador y tus agentes. Una sola app.",
+      "subtitle": "Terminales Ghostty, un navegador Chromium con tus extensiones de Chrome y chats de agentes, organizados con pestañas verticales, pestañas horizontales, paneles y pantallas.",
+      "proof": "Código abierto · Rust + Swift · Sin Electron",
       "requirements": "Apple silicon · macOS 14 o posterior · Funciona junto a cmux",
       "heroAlt": "cmux NEXT: Columnas de terminal de Ghostty en una franja con desplazamiento lateral, con grupos de espacios de trabajo de colores en la barra lateral",
       "docsLink": "Leer la documentación",
-      "engines": {
-        "title": "Motores de verdad",
+      "oneApp": {
+        "title": "Una sola app",
         "items": {
           "ghostty": {
             "title": "Terminales Ghostty",
             "body": "Cada terminal es Ghostty, renderizado por GPU con libghostty. Tu configuración, temas, fuentes y atajos de Ghostty se mantienen."
           },
           "chromium": {
-            "title": "Pestañas de navegador Chromium",
-            "body": "Las pestañas del navegador usan Chromium, el motor sobre el que está hecho Chrome. Instala extensiones desde la Chrome Web Store, abre DevTools con ⌥⌘I y separa tus sesiones con perfiles."
+            "title": "Navegador Chromium",
+            "body": "Las pestañas del navegador usan Chromium, el motor sobre el que está hecho Chrome, con DevTools (⌥⌘I) y perfiles. Cualquier pestaña o sitio puede usar WebKit en su lugar."
           },
-          "webkit": {
-            "title": "WebKit cuando lo quieras",
-            "body": "Elige Chromium o WebKit para cada pestaña o sitio. Importa las cookies de Chrome para que las pestañas empiecen con la sesión iniciada."
+          "extensions": {
+            "title": "Extensiones de Chrome",
+            "body": "Instálalas desde la Chrome Web Store: los gestores de contraseñas, los bloqueadores de anuncios y las herramientas para desarrolladores funcionan. Importa las cookies de Chrome para que las pestañas empiecen con la sesión iniciada."
+          },
+          "sidebar": {
+            "title": "Barra lateral y Espacios",
+            "body": "Los espacios de trabajo se apilan en la barra lateral como las pestañas de un navegador. Los Espacios mantienen separados conjuntos de ellos, como Trabajo y Personal, cada uno con su color y su tema."
+          },
+          "layout": {
+            "title": "Disposición a tu manera",
+            "body": "Pestañas verticales, pestañas horizontales en cada panel, divisiones y pantallas. Las columnas se desplazan hacia los lados, como en un gestor de ventanas en mosaico."
+          },
+          "agents": {
+            "title": "Chats de agentes con una interfaz gráfica de verdad",
+            "body": "Claude Code, Codex, OpenCode y Pi funcionan como pestañas de chat que muestran sus llamadas a herramientas y sus diffs. Cualquier otro agente funciona en un terminal."
+          },
+          "phone": {
+            "title": "App para iPhone (beta)",
+            "body": "Responde a la solicitud de permiso de un agente desde tu teléfono."
+          },
+          "open": {
+            "title": "Código abierto",
+            "body": "El código fuente está en GitHub. Una app nativa escrita en Rust y Swift: sin Electron, sin Tauri."
           }
         }
       },
@@ -3618,14 +3639,28 @@
         }
       },
       "demosTitle": "Míralo",
+      "demosPrevious": "Anterior",
+      "demosNext": "Siguiente",
       "demos": {
         "columns": {
           "caption": "Las columnas se desplazan hacia los lados; cada una mantiene su ancho.",
           "alt": "Columnas de terminal de Ghostty en una franja con desplazamiento lateral, con grupos de espacios de trabajo de colores en la barra lateral"
         },
         "browser": {
-          "caption": "Una pestaña Chromium con sus extensiones, junto al terminal.",
-          "alt": "Una pestaña de navegador Chromium con el menú de extensiones abierto junto a un terminal"
+          "caption": "Una pestaña Chromium junto a un terminal, con el botón de extensiones en su barra de herramientas.",
+          "alt": "Una columna de terminal Ghostty junto a una columna de navegador Chromium que muestra la documentación de Ghostty, con el botón de extensiones y la insignia de perfil en la barra de herramientas del navegador"
+        },
+        "agentsSide": {
+          "caption": "Un chat junto a Claude Code y Codex, cada uno en su propio terminal Ghostty.",
+          "alt": "Una ventana de cmux con un chat de agente a la izquierda y Claude Code y Codex ejecutándose en dos paneles de terminal a la derecha"
+        },
+        "diff": {
+          "caption": "El chat de un agente junto al diff que está creando.",
+          "alt": "Una ventana de cmux con un chat de agente a la izquierda y un diff de Swift con líneas añadidas y eliminadas a la derecha"
+        },
+        "newTab": {
+          "caption": "Nueva pestaña: un cuadro para una pregunta, un comando o una URL.",
+          "alt": "Una ventana de cmux que muestra Nueva pestaña sobre un fondo de Starry Night, con un cuadro para escribir una pregunta, un comando o una URL y selectores de proyecto y máquina encima"
         },
         "screens": {
           "caption": "Varias pantallas en un espacio de trabajo, en la barra de pantallas.",
@@ -3696,10 +3731,6 @@
           "title": "Home",
           "body": "Una sola lista de chats para Chief y todos los agentes, con puntos de no leído cuando uno te necesita."
         },
-        "agents": {
-          "title": "Cualquier agente de código",
-          "body": "Claude Code, Codex, Gemini CLI, OpenCode, Pi y más, como chats reales con sus ediciones y diffs a la vista."
-        },
         "floating": {
           "title": "Chief flotante",
           "body": "⌘I lleva a Chief sobre el espacio de trabajo en el que estás. ⌥⇧Space lo llama desde cualquier app."
@@ -3719,10 +3750,6 @@
         "sidebar": {
           "title": "Tu propia barra lateral",
           "body": "Añade secciones a la barra lateral como listas o cuadrículas, creadas como pequeñas apps de JavaScript."
-        },
-        "phone": {
-          "title": "iPhone (beta)",
-          "body": "Responde a la solicitud de permiso de un agente desde tu teléfono."
         }
       },
       "faqTitle": "Preguntas frecuentes",

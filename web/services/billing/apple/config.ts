@@ -71,7 +71,9 @@ export function applePlanIdsForBundle(bundleId: string): readonly ApplePlanId[] 
  * when a transaction is in another currency. App Store Connect sets the real
  * price; keep in sync with the doc table. The rule (RFD 0037a): the web price
  * / 0.7, rounded up to the next .99 App Store point, so NEXT Plus $20 is
- * $29.99 and classic Go $15 is $21.99.
+ * $29.99 and classic Go $15 is $21.99. NEXT Plus on the web is $10 since
+ * 2026-12 (plans.ts); this stays the App Store's own price until App Store
+ * Connect is moved to $14.99.
  */
 export const APPLE_USD_LIST_PRICE: Readonly<Record<ApplePlanId, number>> = {
   go: 21.99,

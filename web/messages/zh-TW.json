@@ -3548,31 +3548,52 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 應用程式的預覽版本",
-    "metaTitle": "cmux NEXT — Ghostty 終端機與 Chromium 分頁，照你的方式排列",
-    "metaDescription": "cmux NEXT 是下一代 cmux for Mac：真正的 Ghostty 終端機和支援 Chrome 擴充功能的 Chromium 瀏覽器分頁，以捲動欄、畫面和空間排列，並提供通知光圈，以及能操作一切的 CLI。",
+    "metaTitle": "cmux NEXT — 終端機、瀏覽器和代理，盡在一個 Mac App",
+    "metaDescription": "cmux NEXT 將 Ghostty 終端機、支援你的 Chrome 擴充功能的 Chromium 瀏覽器，以及你的程式設計代理，整合在一個原生 Mac App 中，並以縱向分頁、橫向分頁、捲動的欄、畫面和空間來排列。開源，以 Rust 和 Swift 編寫。",
     "description": "cmux NEXT NIGHTLY 是下一版 cmux 的預覽版，從最新提交自動建置。它以 cmux NIGHTLY（Bundle ID com.cmuxterm.app.nightly）的身分安裝，因此會取代 cmux NIGHTLY，並可與 cmux 並行執行。需要搭載 Apple 晶片的 Mac。",
     "download": "下載 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 版本可能包含錯誤或未完成的功能。如果遇到問題，請在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 回報，並切換回穩定版。",
     "landing": {
-      "tagline": "真正的 Ghostty 終端機。真正的 Chromium 分頁，支援你的 Chrome 擴充功能。一個原生 Mac App。",
-      "subtitle": "照你的方式排列：工作區沿側邊欄縱向排列，每個窗格都有橫向分頁，欄可以橫向捲動，列可以向下捲動，還有畫面和空間。有代理需要你時，窗格會亮起；CLI、Socket API 和 MCP 伺服器可以操控每個部分。",
+      "tagline": "你的終端機、你的瀏覽器、你的代理。一個 App。",
+      "subtitle": "Ghostty 終端機、支援你的 Chrome 擴充功能的 Chromium 瀏覽器，以及代理對話，以縱向分頁、橫向分頁、窗格和畫面來排列。",
+      "proof": "開源 · Rust + Swift · 不用 Electron",
       "requirements": "Apple silicon · macOS 14 或更新版本 · 可與 cmux 並行執行",
       "heroAlt": "cmux NEXT: 可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組",
       "docsLink": "閱讀文件",
-      "engines": {
-        "title": "真正的引擎",
+      "oneApp": {
+        "title": "一個 App",
         "items": {
           "ghostty": {
             "title": "Ghostty 終端機",
             "body": "每個終端機都是 Ghostty，由 libghostty 以 GPU 繪製。你的 Ghostty 設定、主題、字型和按鍵綁定都會沿用。"
           },
           "chromium": {
-            "title": "Chromium 瀏覽器分頁",
-            "body": "瀏覽器分頁執行 Chromium，也就是 Chrome 所用的引擎。從 Chrome Web Store 安裝擴充功能，用 ⌥⌘I 開啟 DevTools，並用設定檔區隔不同的登入狀態。"
+            "title": "Chromium 瀏覽器",
+            "body": "瀏覽器分頁執行 Chromium，也就是 Chrome 所用的引擎，並提供 DevTools（⌥⌘I）和設定檔。任何分頁或網站都可以改用 WebKit。"
           },
-          "webkit": {
-            "title": "需要時也能用 WebKit",
-            "body": "為每個分頁或網站選擇 Chromium 或 WebKit。從 Chrome 匯入 Cookie，分頁開啟時就已登入。"
+          "extensions": {
+            "title": "Chrome 擴充功能",
+            "body": "從 Chrome Web Store 安裝：密碼管理工具、廣告封鎖工具和開發者工具都能用。從 Chrome 匯入 Cookie，分頁開啟時就已登入。"
+          },
+          "sidebar": {
+            "title": "側邊欄與空間",
+            "body": "工作區像瀏覽器分頁一樣沿側邊欄向下排列。空間把工作區分成不同組合，例如工作和個人，各有自己的顏色和主題。"
+          },
+          "layout": {
+            "title": "照你的方式排列",
+            "body": "縱向分頁、每個窗格都有的橫向分頁、分割和畫面。欄可以橫向捲動，就像平鋪式視窗管理員一樣。"
+          },
+          "agents": {
+            "title": "有真正 GUI 的代理對話",
+            "body": "Claude Code、Codex、OpenCode 和 Pi 以對話分頁的形式執行，工具呼叫和差異都看得見。其他代理則在終端機中執行。"
+          },
+          "phone": {
+            "title": "iPhone App（測試版）",
+            "body": "在手機上回應代理的權限請求。"
+          },
+          "open": {
+            "title": "開源",
+            "body": "原始碼就在 GitHub 上。以 Rust 和 Swift 編寫的原生 App：不用 Electron，也不用 Tauri。"
           }
         }
       },
@@ -3618,14 +3639,28 @@
         }
       },
       "demosTitle": "看看效果",
+      "demosPrevious": "上一張",
+      "demosNext": "下一張",
       "demos": {
         "columns": {
           "caption": "欄可橫向捲動，每欄保持自己的寬度。",
           "alt": "可橫向捲動的 Ghostty 終端機欄位，側邊欄中以顏色區分工作區群組"
         },
         "browser": {
-          "caption": "帶有擴充功能的 Chromium 分頁，就在終端機旁邊。",
-          "alt": "終端機旁邊開啟擴充功能選單的 Chromium 瀏覽器分頁"
+          "caption": "Chromium 分頁與終端機並排，工具列上有擴充功能按鈕。",
+          "alt": "Ghostty 終端機欄與 Chromium 瀏覽器欄並排，瀏覽器欄顯示 Ghostty 文件，瀏覽器工具列上有擴充功能按鈕和設定檔徽章"
+        },
+        "agentsSide": {
+          "caption": "Claude Code 與 Codex 旁的聊天，兩者各自在自己的 Ghostty 終端機中執行。",
+          "alt": "cmux 視窗左側是代理程式聊天，右側兩個終端機窗格中執行著 Claude Code 與 Codex"
+        },
+        "diff": {
+          "caption": "代理程式聊天旁邊是它正在建立的差異。",
+          "alt": "cmux 視窗左側是代理程式聊天，右側是包含新增與刪除行的 Swift 差異"
+        },
+        "newTab": {
+          "caption": "新分頁：一個輸入框，用來輸入問題、指令或 URL。",
+          "alt": "cmux 視窗在 Starry Night 桌布上顯示新分頁：一個用來輸入問題、指令或 URL 的輸入框，上方有專案與機器選擇器"
         },
         "screens": {
           "caption": "一個工作區中的多個畫面，顯示在畫面列。",
@@ -3696,10 +3731,6 @@
           "title": "Home",
           "body": "Chief 和所有代理共用一個對話清單，有代理需要你時會顯示未讀圓點。"
         },
-        "agents": {
-          "title": "任何程式設計代理",
-          "body": "Claude Code、Codex、Gemini CLI、OpenCode、Pi 等以真實對話的形式執行，編輯內容和差異都看得見。"
-        },
         "floating": {
           "title": "懸浮的 Chief",
           "body": "⌘I 讓 Chief 出現在你目前的工作區上方。⌥⇧Space 可在任何 App 中叫出它。"
@@ -3719,10 +3750,6 @@
         "sidebar": {
           "title": "你自己的側邊欄",
           "body": "以清單或格狀的形式新增側邊欄區段，用小型 JavaScript App 建構。"
-        },
-        "phone": {
-          "title": "iPhone（測試版）",
-          "body": "在手機上回應代理的權限請求。"
         }
       },
       "faqTitle": "常見問題",
