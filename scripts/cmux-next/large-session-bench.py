@@ -583,6 +583,11 @@ class Arm:
     def say(self, text):
         print(f"large-session: {self.name}: {text}", flush=True)
 
+    def name_frames(self, value: dict) -> dict:
+        """Names the app's frames in `value` in place with this run's dSYMs (`--symbols`), as the whole report's are
+        at the end of the run (`symbolicate`): for a lane that reads its stacks by name before it returns."""
+        return symbolicate(value, self.opts.symbols)
+
     # ----- the app
 
     def call(self, method, params=None, timeout=120) -> dict:

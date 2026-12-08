@@ -355,6 +355,266 @@ class ScrollLane(unittest.TestCase):
         self.assertNotIn("dropped_pct", row)
         self.assertEqual(self.lane.summary({"idle_wheel_fling": row}), {"idle_wheel_fling": {}})
 
+    def test_the_gate_judges_the_gated_scenarios_and_tells_the_rest(self):
+        # The still moved by 17 points between two runs of one build: it is told and judges nothing, even with a threshold.
+        rules = dict(ScrollFrames.RULES, **{"large.scroll_frames.stress_still.dropped_pct": {"pct": 10.0, "abs": 1.0}})
+        runs = ([{"side": "base", "n": 1, "report": scroll_report(10.0, scenarios=("stress_wheel_fling", "stress_flick", "stress_still"))}]
+                + [{"side": "head", "n": 1, "report": scroll_report(10.0, scenarios=("stress_wheel_fling", "stress_flick", "stress_still"))}])
+        runs[1]["report"]["arms"]["large"]["competitors"]["scroll_frames"]["summary"]["stress_still"]["dropped_pct"] = 45.0
+        gate = summary.scroll_gate(summary.summarize(runs)["metrics"], rules)
+        self.assertEqual(gate["worse"], [])
+        self.assertEqual(gate["headline"]["large.scroll_frames.stress_still.dropped_pct"], {"base": 10.0, "head": 45.0, "gated": False})
+        self.assertTrue(gate["headline"]["large.scroll_frames.stress_wheel_fling.dropped_pct"]["gated"])
+        self.assertEqual(summary.SCROLL_REQUIRED, ("idle_wheel_fling", "stress_wheel_fling", "stress_flick"))
+        # A head that did not measure the flick base measured never passes.
+        runs[1]["report"]["arms"]["large"]["competitors"]["scroll_frames"]["summary"].pop("stress_flick")
+        self.assertEqual(summary.scroll_gate(summary.summarize(runs)["metrics"], rules)["not_measured"],
+                         ["large.scroll_frames.stress_flick.dropped_pct"])
+
+    def test_the_app_s_function_of_a_frame(self):
+        name = self.lane.app_function
+        self.assertEqual(name("CEFTab.setContentVisible(_:) (in CmuxNextApp) (CEFTab.swift:887)"), "CEFTab.setContentVisible")
+        self.assertEqual(name("partial apply for closure #1 in closure #1 in CEFRuntime.initialize(_:prep:environment:) (in CmuxNextApp) (/<compiler-generated>:0)"),
+                         "CEFRuntime.initialize")
+        self.assertEqual(name("render #1 (_:) in AgentPaneNewTabPrefetch.start(view:parking:covers:) (in CmuxNextApp) (AgentPaneNewTabPrefetch.swift:90)"),
+                         "AgentPaneNewTabPrefetch.start")
+        self.assertEqual(name("closure #1 in static DaemonNotificationFollowers.follow(_:arrived:) (in CmuxNextApp) (DaemonNotificationFollowers.swift:38)"),
+                         "DaemonNotificationFollowers.follow")
+        self.assertEqual(name("specialized static MainActor.assumeIsolated<A>(_:file:line:) (in CmuxNextApp) (/<compiler-generated>:0)"), "MainActor.assumeIsolated")
+        self.assertEqual(name("PageWebView.layout() (in CmuxNextApp) (PageWebView.swift:678)"), "PageWebView.layout")
+        # An @objc entry names nothing (atos named one after its neighbour: `@objc BrowserChromeView.goBack() + 116` under a layout pass).
+        self.assertIsNone(name("@objc BrowserChromeView.goBack() (in CmuxNextApp) + 116"))
+        # The runtime's own code in the app's image is nobody's function: the owner is the function around it.
+        for helper in ("destroy for SidebarWorkspace.Fields (in CmuxNextApp) (/<compiler-generated>:0)",
+                       "specialized Set._Variant.insert<A>(_:) (in CmuxNextApp) (/<compiler-generated>:0)",
+                       "specialized __RawDictionaryStorage.find<A>(_:) (in CmuxNextApp) (/<compiler-generated>:0)",
+                       "initializeWithCopy for SidebarRow (in CmuxNextApp) (/<compiler-generated>:0)",
+                       "_$LT$alloc..collections..btree..map..IntoIter$LT$K$C$V$C$A$GT$$u20$as$u20$core..ops..drop..Drop$GT$::drop (in libcmux_app_ffi.dylib) (map.rs:1)"):
+            self.assertIsNone(name(helper), helper)
+        self.assertEqual(name("CmuxNextApp +0x90c3d0"), "CmuxNextApp +0x90c3d0")  # no dSYM named it: still the app's
+        self.assertIsNone(name("partial apply for thunk for @escaping @callee_guaranteed () -> () (in CmuxNextApp) (/<compiler-generated>:0)"))
+        self.assertIsNone(name("AppKit -[NSView layoutSubtreeIfNeeded] + 96"))
+        self.assertIsNone(name("Chromium Embedded Framework +0x1a2b3c"))
+        self.assertIsNone(name("main (in cmux) + 40"))
+
+    STALLS = [
+        {"ms": 297.1, "cpu_ms": 13.6, "owner": "none", "frames": [
+            "libsystem_kernel.dylib mach_msg2_trap + 8", "Chromium Embedded Framework +0x52a1b0",
+            "partial apply for closure #1 in closure #1 in CEFRuntime.initialize(_:prep:environment:) (in CmuxNextApp) (/<compiler-generated>:0)",
+            "CEFStartSteps.pump(windowPending:_:) (in CmuxNextApp) (CEFStartSteps.swift:90)",
+            "CEFMessagePump.fire() (in CmuxNextApp) (CEFMessagePump.swift:186)",
+            "partial apply for closure #1 in CEFRunLoopPumpTimer.init() (in CmuxNextApp) (/<compiler-generated>:0)",
+            "CoreFoundation __CFRunLoopDoTimer + 1084", "AppKit -[NSApplication run] + 396", "main (in cmux) + 40"]},
+        {"ms": 132.2, "cpu_ms": 105.4, "owner": "NewTabSparePool.fit", "frames": [
+            "libswiftCore.dylib Swift.String.write(Swift.String) -> () + 0", "CEFTab.setContentVisible(_:) (in CmuxNextApp) (CEFTab.swift:887)",
+            "PageWebView.layout() (in CmuxNextApp) (PageWebView.swift:678)", "AppKit -[NSView layoutSubtreeIfNeeded] + 96",
+            "NewTabSparePool.fitParked() (in CmuxNextApp) (NewTabSparePool+TargetGeometry.swift:24)",
+            "partial apply for closure #3 in NewTabSparePool.paneLayoutDidChange(in:) (in CmuxNextApp) (/<compiler-generated>:0)",
+            "partial apply for thunk for @escaping @callee_guaranteed () -> () (in CmuxNextApp) (/<compiler-generated>:0)",
+            "partial apply for closure #1 in LayoutRootView.runStillWork() (in CmuxNextApp) (/<compiler-generated>:0)",
+            "MainFrameBudget.run<A>(_:owner:_:) (in CmuxNextApp) (MainFrameBudget.swift:296)", "FrameClient.fire(_:) (in CmuxNextApp) (FrameClient.swift:117)",
+            "FrameScheduler.frameDidFire(timestamp:refreshInterval:) (in CmuxNextApp) (FrameScheduler.swift:366)"]},
+        {"ms": 107.8, "cpu_ms": 73.2, "owner": "none", "frames": [
+            "AppKit -[NSView _setHidden:setNeedsDisplay:] + 436", "CEFTab.setContentVisible(_:) (in CmuxNextApp) (CEFTab.swift:904)",
+            "PageWebView.layout() (in CmuxNextApp) (PageWebView.swift:678)",
+            "render #1 (_:) in AgentPaneNewTabPrefetch.start(view:parking:) (in CmuxNextApp) (AgentPaneNewTabPrefetch.swift:90)"]},
+        {"ms": 60.0, "cpu_ms": 55.0, "owner": "none", "frames": ["AppKit -[NSView _layoutSubtreeWithOldSize:] + 100", "AppKit +0x104abec"]},
+    ]
+
+    def test_stall_owners_are_the_app_s_function_the_thread_was_in_with_what_started_it(self):
+        rows = self.lane.stall_owners(self.STALLS)
+        self.assertEqual([(r["owner"], r["stalls"], r["ms"]) for r in rows],
+                         [("CEFRuntime.initialize", 1, 297.1), ("CEFTab.setContentVisible", 2, 240.0),
+                          ("no app frame: AppKit -[NSView _layoutSubtreeWithOldSize:]", 1, 60.0)])
+        # Two lines of one function are one owner; the frame scheduler and thunks start nothing; `main` is no owner.
+        self.assertEqual(rows[1]["started_by"], {"NewTabSparePool.paneLayoutDidChange": 132.2, "AgentPaneNewTabPrefetch.start": 107.8})
+        self.assertEqual(rows[0]["started_by"], {"CEFRunLoopPumpTimer.init": 297.1})
+        self.assertEqual(rows[0]["cpu_ms"], 13.6)  # a wait: 13.6 ms of CPU in 297 ms
+        self.assertEqual(rows[1]["journal_owners"], {"NewTabSparePool.fit": 132.2, "none": 107.8})
+        self.assertEqual(self.lane.stall_owners([]), [])
+
+    def test_a_long_window_is_told_per_slice(self):
+        # 2 s at 60 Hz in 1 s slices: the first second clean, the second with every other refresh dropped.
+        frames = [[16.667, 2.0]] * 60 + [[33.333, 20.0]] * 30
+        stalls = [{"start_uptime_ns": 1_000_000_000 + 1_400_000_000, "ms": 80.0}, {"start_uptime_ns": 1_000_000_000 + 100_000_000, "ms": 55.0}]
+        rows = self.lane.slice_rows(frames, 16.667, stalls, 1_000_000_000, slice_s=1.0)
+        self.assertEqual([(r["slice"], r["frames"], r["dropped_slots"], r["dropped_pct"]) for r in rows], [(1, 60, 0, 0.0), (2, 30, 30, 50.0)])
+        self.assertEqual([(r["stalls"], r["stall_ms"]) for r in rows], [(1, 55.0), (1, 80.0)])
+        self.assertEqual(rows[1]["main_ms_per_frame"], 20.0)
+        # With no start on the journal's clock the stalls are not placed (None, never 0).
+        self.assertEqual([r["stalls"] for r in self.lane.slice_rows(frames, 16.667, stalls, None, slice_s=1.0)], [None, None])
+        self.assertEqual(self.lane.slice_rows([], 16.667, stalls, 5, slice_s=1.0), [])
+
+    SAMPLE = """Analysis of sampling cmux (pid 1) every 1 millisecond
+Call graph:
+    1000 Thread_1   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 1000 start  (in dyld) + 6652  [0x196240d7c]
+    +   1000 main  (in cmux) + 40  [0x1001f4740]
+    +     1000 -[NSApplication run]  (in AppKit) + 480  [0x19e91d0e0]
+    +       600 _DPSNextEvent  (in AppKit) + 684  [0x19e929a44]
+    +       ! 600 __CFRunLoopRun  (in CoreFoundation) + 1208  [0x1963a1f3c]
+    +       !   600 __CFRunLoopServiceMachPort  (in CoreFoundation) + 160  [0x1963a3704]
+    +       !     600 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1962cac34]
+    +       400 __CFRunLoopRun  (in CoreFoundation) + 1852  [0x1963a21c0]
+    +         250 __CFRunLoopDoTimers  (in CoreFoundation) + 280  [0x1963b6adc]
+    +         ! 250 ???  (in CmuxNextApp)  load address 0x104f2c000 + 0x90c3d0  [0x1058383d0]
+    +         !   200 ???  (in CmuxNextApp)  load address 0x104f2c000 + 0x90d000  [0x105839000]
+    +         !   : 150 ???  (in Chromium Embedded Framework)  load address 0x110000000 + 0x52a1b0  [0x11052a1b0]
+    +         !   : | 150 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1962cac34]
+    +         !   : 50 objc_msgSend  (in libobjc.A.dylib) + 32  [0x19618c020]
+    +         100 __CFRunLoopDoObservers  (in CoreFoundation) + 536  [0x1963a0b18]
+    +         ! 100 CA::Transaction::commit()  (in QuartzCore) + 1234  [0x19f000000]
+    +         50 __CFRunLoopDoSource0  (in CoreFoundation) + 172  [0x1963a0e2c]
+    +           50 FrameScheduler.frameDidFire(timestamp:refreshInterval:)  (in CmuxNextApp) + 88  [0x105000000]
+    +             50 SidebarView.observe()  (in CmuxNextApp) + 400  [0x105000400]
+    1000 Thread_2
+    + 1000 start_wqthread  (in libsystem_pthread.dylib) + 8  [0x19ac4b0f0]
+
+Total number in stack (recursive counted multiple, when >=5):
+
+Binary Images:
+       0x104f2c000 -        0x106a3bfff +CmuxNextApp (0) <AAAA> /x/CmuxNextApp
+"""
+
+    def test_the_main_thread_s_sample_is_read_by_the_app_s_function(self):
+        read = self.lane.sample_stacks(self.SAMPLE)
+        self.assertEqual(read["samples"], 1000)
+        self.assertEqual(sum(count for count, _ in read["stacks"]), 1000)  # every sample ends in exactly one frame
+        self.assertIn([150, ["dyld start", "main (in cmux)", "AppKit -[NSApplication run]", "CoreFoundation __CFRunLoopRun",
+                             "CoreFoundation __CFRunLoopDoTimers", "CmuxNextApp +0x90c3d0", "CmuxNextApp +0x90d000",
+                             "Chromium Embedded Framework +0x52a1b0", "libsystem_kernel.dylib mach_msg2_trap"]], read["stacks"])
+        # Named as the run's dSYMs would: 2 s of sampling for 1,000 samples is 2 ms a sample.
+        names = {"CmuxNextApp +0x90c3d0": "partial apply for closure #1 in CEFRunLoopPumpTimer.init() (in CmuxNextApp) (/<compiler-generated>:0)",
+                 "CmuxNextApp +0x90d000": "CEFMessagePump.fire() (in CmuxNextApp) (CEFMessagePump.swift:186)"}
+        stacks = [[count, [names.get(f, f) for f in frames]] for count, frames in read["stacks"]]
+        table = self.lane.sample_table(stacks, read["samples"], 2.0)
+        self.assertEqual((table["ms_per_sample"], table["idle_ms"], table["busy_ms"], table["app_ms"]), (2.0, 1200.0, 800.0, 600.0))
+        self.assertEqual([(r["frame"], r["ms"], r["waiting_ms"]) for r in table["by_first_app_frame"]],
+                         [("CEFRunLoopPumpTimer.init", 500.0, 300.0), ("SidebarView.observe", 100.0, 0.0)])  # past the frame scheduler
+        self.assertEqual([(r["frame"], r["ms"]) for r in table["by_deepest_app_frame"]],
+                         [("CEFMessagePump.fire", 400.0), ("CEFRunLoopPumpTimer.init", 100.0), ("SidebarView.observe", 100.0)])
+        self.assertEqual(table["no_app_frame"], [{"frame": "CoreFoundation __CFRunLoopDoObservers > QuartzCore CA::Transaction::commit()", "ms": 200.0}])
+        self.assertEqual(self.lane.sample_stacks("nothing here")["samples"], 0)
+
+    def test_the_whole_lane_runs_its_block_in_order_and_appends_after_what_is_compared(self):
+        lane, test = self.lane, self
+
+        class Driver:
+            def poll(self):
+                return None
+
+        class Arm:
+            """Answers as an app whose list scrolls: one clip move per wheel event, a frame per 16.7 ms, one stall."""
+            def __init__(self, folder):
+                self.out, self.calls, self.acts, self.said, self.loads, self.named = folder, [], [], [], [], 0
+                self.opts = type("Opts", (), {"scroll_host_load": "", "scroll_only": True, "tick_lanes": 4})()
+                self.report = {"agents": {"chats": 3}}
+                self.created, self.bench_ws, self.far_ws = ["bench", "far", "a", "b"], "bench", "far"
+                self.bench = type("Bench", (), {"process": type("P", (), {"pid": 1})()})()
+                self.moves = self.collapsed = 0
+
+            def say(self, text):
+                self.said.append(text)
+
+            def ensure_targets(self, why=""):
+                pass
+
+            def name_frames(self, value):
+                self.named += 1
+                return {"named": 0}
+
+            def hang_window(self):
+                return {"after": 0}
+
+            def hang_close(self, window):
+                return {"stalls": 1, "stall_ms": 80.0, "max_ms": 80.0, "over_100ms": 0, "owners_ms": {"none": 80.0}}
+
+            def start_turns(self, seconds, name, rate=None):
+                self.loads.append(seconds)
+                return Driver(), None
+
+            def end_turns(self, driver, log, wait=60):
+                return {"turns": 5, "failed": 0}
+
+            def act(self, action, target=None, focus=True, **args):
+                self.acts.append(action)
+                if action == "workspaceGroup.collapseAll":
+                    self.collapsed = 1
+                if action == "workspaceGroup.expandAll":
+                    self.collapsed = 0
+                return {}
+
+            def call(self, method, params=None, timeout=120):
+                params = params or {}
+                self.calls.append((method, params.get("action")))
+                if method == "debug.mouse":
+                    self.moves += 0 if self.collapsed else 1
+                    return {"delivered_to": "WorkspaceRowView", "delivered": 1}
+                if method == "debug.sidebar_perf":
+                    if params.get("reset"):
+                        self.moves = 0
+                    return {"scroll_realizes": self.moves, "row_configures": self.moves}
+                if method == "debug.frames":
+                    return {"refresh_ms": 16.667, "intervals_ms": [16.667] * 50 + [33.333] * 10, "main_ms": [2.0] * 60} if params.get("action") == "stop" else {}
+                if method == "debug.hangs":
+                    return {"records": [{"sequence": 1, "duration_ms": 80.0, "cpu_ms": 70.0, "start_uptime_ns": 5,
+                                         "frames": ["CEFTab.setContentVisible(_:) (in CmuxNextApp) (CEFTab.swift:887)"] + ["AppKit x + 1"] * 70}]}
+                if method == "debug.sidebar_rows":
+                    rows = 2 if self.collapsed else 40
+                    return {"windows": [{"rows": [{"key": f"workspace({i})", "frame": {"y": i * 30}, "window_frame": {"y": 200 + i * 30},
+                                                   "view_frame": {"y": 0}} for i in range(rows)], "sections": []}]}
+                if method == "debug.motion":
+                    return {"capturing": True, "written": True, "frames": 10}
+                return {}
+
+        real = (lane.time.sleep, lane.sample_start, lane.host_state)
+        lane.time.sleep = lambda seconds: None
+        lane.sample_start = lambda arm, seconds: {"path": os.path.join(arm.out, "none.txt"), "error": "no sampler in a test"}
+        lane.host_state = lambda: {"load1": 1.0}
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                arm = Arm(folder)
+                out = lane.run(arm)
+                with open(os.path.join(folder, "scroll-frames.json")) as handle:
+                    written = json.load(handle)
+        finally:
+            lane.time.sleep, lane.sample_start, lane.host_state = real
+        names = list(out["scenarios"])
+        # What is compared between builds, in the order every run so far had it; the appended ones after it.
+        test.assertEqual(names[:9], ["idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fling", "stress_wheel_fling_pointer",
+                                     "stress_flick", "stress_slow", "stress_burst", "stress_still"])
+        test.assertEqual(names[9:], ["stress_wheel_fling_late", "stress_still_late", lane.FILMED, "between_ramps_still", "ramp2_still",
+                                     "ramp2_wheel_fling", "collapsed_flick", "pinned_flick"])
+        test.assertEqual(len(arm.loads), 2)  # the first window and the second ramp
+        test.assertEqual(out["between_ramps"], [14.29] * 4)  # never under 5% dropped: four stills, each told, then the ramp
+        for name in names:
+            row = out["scenarios"][name]
+            test.assertNotIn("error", row, name)
+            test.assertEqual(row["stall_owners"][0]["owner"], "CEFTab.setContentVisible", name)
+            test.assertLessEqual(len(row["stall_stacks"][0]["frames"]), lane.STACK_FRAMES)
+        late = out["scenarios"]["stress_still_late"]
+        test.assertEqual(late["main_thread_sample"]["error"], "no sampler in a test")  # no sample never loses the still
+        test.assertEqual(late["sampled_slice"], 4)
+        test.assertNotIn("appended_error", out)
+        test.assertNotIn("ramp2_error", out)
+        test.assertEqual(arm.loads, [640, 150])
+        test.assertTrue(late["slices"])
+        test.assertIn("not applicable at this seed", out["scenarios"]["collapsed_flick"]["not_applicable"])
+        test.assertEqual(out["summary"]["collapsed_flick"], {})
+        test.assertNotIn(lane.FILMED, out["summary"])
+        test.assertEqual(out["summary"]["stress_still_late"]["dropped_pct"], 14.29)
+        test.assertEqual(written["scenarios"]["ramp2_wheel_fling"]["stall_owners"][0]["stalls"], 1)
+        test.assertGreaterEqual(arm.named, 1)
+        test.assertEqual(out["at_top_before_the_precheck"]["tries"], 1)
+        # The page shows the whole block, the owners and the slices of that run.
+        body = report()
+        body["arms"]["large"]["competitors"] = {"scroll_frames": out}
+        made = summary.summarize([{"side": "head", "n": 1, "report": body}])
+        text = summary.page(dict(made, launch={}))
+        for word in ("Sidebar scroll frames", "stress_wheel_fling_late", "ramp2_still", "CEFTab.setContentVisible", "not applicable at this seed",
+                     "per slice", "no sampler in a test"):
+            test.assertIn(word, text)
+
 
 if __name__ == "__main__":
     unittest.main()

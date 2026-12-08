@@ -145,7 +145,8 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
                      "reproduced": repro.get("reproduced"), "repro_large": repro.get("large"),
                      "perfect": [{"name": p.get("name"), "pass": p.get("pass"), "detail": str(p.get("detail"))[:300]}
                                  for p in report.get("perfect") or []],
-                     "sizes": report.get("sizes"), "host_state": report.get("run_here"), "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]]})
+                     "sizes": report.get("sizes"), "host_state": report.get("run_here"), "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]],
+                     "scroll": scroll_block(report)})
         # A metric of a row that ran is a number whatever the verdict said about another row; a run with no arms
         # (skipped, crashed) has none.
         for metric, value in flatten(report).items():
@@ -176,9 +177,48 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
 
 
 SCROLL_NOISE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "large_session_scroll_noise.json")
-# The scenarios a verify must have measured on head once base measured them (the lane ran): a person's scroll, idle
-# and under load. The others (collapsed, pinned, burst, after the relaunch) are judged when present.
-SCROLL_REQUIRED = ("idle_wheel_fling", "stress_wheel_fling")
+# The scenarios the gate judges: a person's scroll idle, and under load the wheel fling and the flick. Every other
+# scenario is told, whole, beside them and judges nothing: the still (load alone) moved between 20% and 43% dropped
+# over three runs of one build (run 20261208T052536Z-69141) and joins when its spread is smaller than what it has to
+# judge; the late, second-ramp, pointer, slow, burst, collapsed, pinned and launch scenarios are controls and context.
+SCROLL_GATED = ("idle_wheel_fling", "stress_wheel_fling", "stress_flick")
+# The scenarios a verify must have measured on head once base measured them (the lane ran).
+SCROLL_REQUIRED = SCROLL_GATED
+# The lane's scenarios in the order it runs them: a page shows this whole block per side, never one row of it.
+SCROLL_BLOCK = ("idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fling", "stress_wheel_fling_pointer", "stress_flick",
+                "stress_slow", "stress_burst", "stress_still", "stress_wheel_fling_late", "stress_still_late",
+                "stress_wheel_fling_filmed", "between_ramps_still", "ramp2_still", "ramp2_wheel_fling", "collapsed_flick",
+                "pinned_flick", "launch_flick")
+SCROLL_SHOWN = ("frames", "expected_frames", "dropped_pct", "main_ms_per_frame", "main_p95_ms", "frame_p95_ms", "worst_ms", "stalls",
+                "stall_ms", "turns_still_running", "error", "not_applicable", "warning", "slices", "sampled_slice", "unsampled_dropped_pct",
+                "stall_owners")
+
+
+def scroll_block(report: dict) -> dict:
+    """What a page shows of one run's scroll-frames lane (pure): {arm: {scenario: {...}}} with each scenario's frames,
+    who owned its stalls (`stall_owners`), a long still's slices and the main thread's sample. {} when the lane did
+    not run."""
+    out: dict = {}
+    for arm, body in (report.get("arms") or {}).items():
+        lane = ((body if isinstance(body, dict) else {}).get("competitors") or {}).get("scroll_frames") or {}
+        scenarios = dict(lane.get("scenarios") or {}) if isinstance(lane, dict) else {}
+        scenarios.update((lane.get("after_relaunch") or {}).get("scenarios") or {} if isinstance(lane, dict) else {})
+        rows = {}
+        for name, row in scenarios.items():
+            if not isinstance(row, dict):
+                continue
+            kept = {key: row[key] for key in SCROLL_SHOWN if row.get(key) is not None}
+            sample = row.get("main_thread_sample")
+            if isinstance(sample, dict):
+                kept["main_thread_sample"] = {key: sample.get(key) for key in ("samples", "ms_per_sample", "sampled_ms", "idle_ms", "busy_ms",
+                                                                              "app_ms", "error", "by_first_app_frame",
+                                                                              "by_deepest_app_frame", "no_app_frame") if sample.get(key) is not None}
+            if isinstance(row.get("movie"), dict):
+                kept["movie"] = row["movie"].get("path")
+            rows[name] = kept
+        if rows:
+            out[arm] = rows
+    return out
 
 
 def scroll_rules(path: str | None = None) -> dict:
@@ -230,7 +270,7 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
         arm, _, scenario, key = metric.split(".", 3)
         if base.get("n") and not head.get("n") and scenario in SCROLL_REQUIRED and key == "dropped_pct":
             missing.append(metric)
-        if not rule or not base.get("n") or not head.get("n"):
+        if not rule or scenario not in SCROLL_GATED or not base.get("n") or not head.get("n"):
             continue
         judged.append(metric)
         delta = head["median"] - base["median"]
@@ -241,10 +281,11 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
     headline = {}
     for metric in names:
         arm, _, scenario, key = metric.split(".", 3)
-        if key in ("dropped_pct", "long_frames_pct", "worst_ms", "main_p95_ms") and scenario in ("idle_wheel_fling", "stress_wheel_fling", "stress_wheel_fling_pointer"):
+        if key in ("dropped_pct", "main_ms_per_frame", "worst_ms", "stall_ms"):  # the whole block, gated or told
             headline[metric] = {s: (metrics[metric].get(s) or {}).get("median") for s in ("base", "head")}
+            headline[metric]["gated"] = scenario in SCROLL_GATED and metric in rules
     return {"ran": ran, "judged": len(judged), "thresholds": len(rules), "worse": sorted(bad, key=lambda r: -(r["delta_pct"] or 0)),
-            "not_measured": missing, "headline": headline}
+            "not_measured": missing, "headline": headline, "gated_scenarios": list(SCROLL_GATED)}
 
 
 HIGHER_IS_BETTER = ("steps_per_s", "turns_per_s")
@@ -388,6 +429,69 @@ def host_cell(state: dict | None) -> str:
             f"<br><small>{fmt(state.get('host'))}, {fmt(state.get('memory_gib'))} GiB, macOS {fmt(state.get('macos'))}, commit {fmt(str(state.get('commit'))[:12])}</small>")
 
 
+def scroll_section(runs: list) -> str:
+    """The scroll-frames lane on the page: the whole block per run (every scenario, in the lane's order), then per run
+    who owned each scenario's stalls, the late still per slice and the main thread's sample. "" when no run has it."""
+    arms = list(dict.fromkeys(arm for r in runs for arm in (r.get("scroll") or {})))
+    if not arms:
+        return ""
+    parts = ["<h2>Sidebar scroll frames</h2><p>Every scenario of the lane per run, in the order it ran. Dropped: the share of "
+             "display refreshes the main thread did not serve. The gate judges " + ", ".join(SCROLL_GATED) + "; the others are told. "
+             "A scenario after the first load window (between_ramps, ramp2) is a second ramp on an app that has been through the first.</p>"]
+
+    def cell(row):
+        if not row:
+            return "-"
+        if row.get("not_applicable"):
+            return f"<small>{fmt(row['not_applicable'])}</small>"
+        if row.get("error"):
+            return f"<b class='fail'>not measured</b><br><small>{fmt(str(row['error'])[:160])}</small>"
+        return (f"<b>{fmt(row.get('dropped_pct'))}%</b><br><small>main {fmt(row.get('main_ms_per_frame'))} ms a frame, worst {fmt(row.get('worst_ms'))} ms, "
+                f"stalls {fmt(row.get('stalls'))} ({fmt(row.get('stall_ms'))} ms)"
+                + (f"; before the sampled slice {fmt(row['unsampled_dropped_pct'])}%" if row.get("unsampled_dropped_pct") is not None else "")
+                + ("" if row.get("turns_still_running") is not False else "; the chats' turns had ended") + "</small>")
+
+    for arm in arms:
+        seen = [name for r in runs for name in (r.get("scroll") or {}).get(arm, {})]
+        names = [n for n in SCROLL_BLOCK if n in seen] + sorted(set(seen) - set(SCROLL_BLOCK))
+        parts.append(f"<h3>{fmt(arm)} arm</h3>" + table(["scenario"] + [f"{r['side']} {r['n']}" for r in runs],
+                                                       [[fmt(name) + ("" if name in SCROLL_GATED else " <small>(told)</small>")]
+                                                        + [cell(((r.get("scroll") or {}).get(arm) or {}).get(name)) for r in runs] for name in names]))
+        for r in runs:
+            block = (r.get("scroll") or {}).get(arm) or {}
+            owners = [[fmt(name), fmt(o.get("owner")), fmt(o.get("stalls")), fmt(o.get("ms")), fmt(o.get("cpu_ms")),
+                       fmt(", ".join(f"{k} {v:g} ms" for k, v in (o.get("started_by") or {}).items()))]
+                      for name in names for o in (block.get(name) or {}).get("stall_owners") or []]
+            inner = []
+            if owners:
+                inner.append("<p>Who held the main thread in each scenario's stalls: the app's function it was in, how many stalls, their "
+                             "ms and the CPU the main thread used in them (far under the ms: a wait), and the function that started the work.</p>"
+                             + table(["scenario", "owner", "stalls", "ms", "cpu ms", "started by"], owners))
+            for name in names:
+                row = block.get(name) or {}
+                if row.get("slices"):
+                    inner.append(f"<p>{fmt(name)} per slice" + (f" (slice {fmt(row.get('sampled_slice'))} is sampled)" if row.get("sampled_slice") else "") + ":</p>"
+                                 + table(["slice", "from s", "frames", "dropped %", "main ms a frame", "worst ms", "stalls", "stall ms"],
+                                         [[fmt(x.get(k)) for k in ("slice", "from_s", "frames", "dropped_pct", "main_ms_per_frame", "worst_ms", "stalls", "stall_ms")]
+                                          for x in row["slices"]]))
+                sample = row.get("main_thread_sample")
+                if sample:
+                    if sample.get("error"):
+                        inner.append(f"<p>{fmt(name)}: the main thread's sample was not read: {fmt(sample['error'])}</p>")
+                        continue
+                    inner.append(f"<p>{fmt(name)}: the main thread sampled for {fmt(sample.get('sampled_ms'))} ms ({fmt(sample.get('samples'))} samples): "
+                                 f"idle {fmt(sample.get('idle_ms'))} ms, busy {fmt(sample.get('busy_ms'))} ms, of it under a function of the app {fmt(sample.get('app_ms'))} ms.</p>")
+                    for title, key in (("by the app's function that started the work", "by_first_app_frame"),
+                                       ("by the app's function the thread was in", "by_deepest_app_frame")):
+                        inner.append(table([title, "ms", "of it waiting", "% of busy"],
+                                           [[fmt(x.get("frame")), fmt(x.get("ms")), fmt(x.get("waiting_ms")), fmt(x.get("pct_of_busy"))] for x in sample.get(key) or []]))
+                    inner.append(table(["no frame of the app (first frames under the run loop)", "ms"],
+                                       [[fmt(x.get("frame")), fmt(x.get("ms"))] for x in sample.get("no_app_frame") or []]))
+            if inner:
+                parts.append(f"<details><summary>{fmt(arm)}, {r['side']} {r['n']}: stall owners, slices, sample</summary>{''.join(inner)}</details>")
+    return "".join(parts)
+
+
 def page(summary: dict) -> str:
     meta, runs, metrics = summary.get("meta") or {}, summary["runs"], summary["metrics"]
     two = any(r["side"] == "base" for r in runs) and any(r["side"] == "head" for r in runs)
@@ -407,8 +511,11 @@ def page(summary: dict) -> str:
         if frames.get("ran"):
             rows.append(["sidebar scroll frames worse beyond the control noise",
                          f"{len(frames['worse'])} of {frames['judged']} judged; not measured on head: {len(frames['not_measured'])}"])
-            for metric, pair in sorted(frames.get("headline", {}).items()):
-                rows.append([fmt(metric) + " (base, head)", f"{fmt(pair['base'])}, {fmt(pair['head'])}"])
+            order = lambda metric: (SCROLL_BLOCK.index(metric.split(".")[2]) if metric.split(".")[2] in SCROLL_BLOCK else 99, metric)  # noqa: E731
+            for metric in sorted(frames.get("headline", {}), key=order):
+                pair = frames["headline"][metric]
+                rows.append([fmt(metric) + (" (base, head)" if pair.get("gated") else " (base, head; told, not gated)"),
+                             f"{fmt(pair['base'])}, {fmt(pair['head'])}"])
         else:
             rows.append(["sidebar scroll frames", "the scroll_frames lane did not run in this check"])
         if check.get("target"):
@@ -446,6 +553,7 @@ def page(summary: dict) -> str:
           host_cell(r.get("host_state")),
           "<br>".join(fmt(x) for x in r["reasons"]) + (f"<br>and {r['reasons_total'] - len(r['reasons'])} more" if r["reasons_total"] > len(r["reasons"]) else "")]
          for r in runs]))
+    parts.append(scroll_section(runs))
     names = list(dict.fromkeys(p["name"] for r in runs for p in r["perfect"]))
     if names:
         cell = lambda r, name: next((f"<b class='{word[p['pass']].split()[0].lower()}'>{word[p['pass']]}</b><br><small>{fmt(p['detail'])}</small>"  # noqa: E731

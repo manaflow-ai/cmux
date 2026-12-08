@@ -42,12 +42,25 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   stress_still                   the control: 15 s under the same load with no scroll event, the list untouched. What
                                  the load alone costs in frames (it runs last: the load grows over its window, so it
                                  is compared with the scenarios beside it, not with the first)
+  stress_wheel_fling_late,       appended 2026-12-08 after everything compared, in the same load window: the first
+  stress_still_late              fling's events again (is the first fling mild because it is first: the load grows over
+                                 its window), then a minute with no scroll event, told per 15 s slice. During its last
+                                 slice the app is sampled (`/usr/bin/sample`, 1 ms): the main thread's time by the
+                                 app's function that started the work and by the one it was in (`main_thread_sample`),
+                                 which names the short intervals the stall journal does not record
   stress_wheel_fling_filmed      scroll-only runs: the stressed wheel fling once more with the app's own window recorder
                                  on (`debug.motion` `record_*`), the movie beside the report; told, never gated
+  between_ramps_still,           a second ramp, after the first load has ended and the app is at rest again (15 s
+  ramp2_still,                   stills with no load until one drops under 5% of its refreshes, at most four): the
+  ramp2_wheel_fling              load started again and the order reversed, the still first (4 s in, where the first
+                                 window has the fling), then the fling. Not the first ramp: the app has been through
+                                 the first window's tabs and turns. Told, never gated
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
   pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
   after_relaunch.launch_flick    the flick as soon as the relaunched app lists the session (the relaunch phase)
-The stressed wheel fling is the headline: a person's session is never idle.
+The stressed wheel fling is the headline: a person's session is never idle. Every scenario also names who held the
+main thread in its stalls (`stall_owners`: owner, stalls, ms), from the stacks the journal kept, named with the run's
+dSYMs (`--symbols`): the owner is the app's function the main thread was in, with the function that started the work.
 
 A loaded host (`--scroll-host-load CPU,MEM_GIB`, off by default): every scenario above with the Mac itself busy, CPU
 one-core spinners and a process that holds memory at the `warn` pressure level (large_session_host_load.py). It asks
@@ -68,6 +81,27 @@ FLICK_ROUNDS = 2
 FLING_PEAK, FLING_DECAY, FLING_ROUNDS = 400.0, 0.92, 2  # points per event at full speed; the coast; down-and-up rounds
 STACK_FRAMES = 48           # frames kept of each stall's stack (innermost first); the journal holds the whole stack
 KEPT_STALLS = 24            # stalls kept with their stacks per scenario, longest first
+OWNERS_KEPT = 12            # rows of a scenario's stall-owner table
+SLICE_S = 15.0              # a long still is told per slice of this length
+STILL_LATE_S, SAMPLE_S = 60.0, 13  # the late still; the seconds of its last slice the app is sampled for
+SAMPLE_ROWS = 15            # rows of the sample's tables
+# The app's own images: a frame of one of these is the app's code (named by the run's dSYMs, or `Image +0xoffset`).
+APP_IMAGES = ("CmuxNextApp", "libcmux_app_ffi.dylib", "cmux")
+# The app's frame scheduler and actor hops: every frame-driven piece of work enters through them, so they say nothing
+# about whose work it is. The first function of the app past these is "what started the work".
+PLUMBING = ("FrameScheduler.", "FrameClient.", "FrameBatchQueue.", "MainFrameBudget.", "MainActor.assumeIsolated",
+            "LayoutRootView.runStillWork")
+# Code in the app's image that is nobody's function: value witnesses, outlined copies, the standard library's generics
+# specialized into the app, Rust's core and alloc. An owner is the app's function around them.
+HELPERS = ("destroy for ", "initializeWith", "assignWith", "outlined ", "value witness", "type metadata", "__swift", "swift_",
+           "dynamic_cast", "Set.", "Dictionary.", "Array.", "ContiguousArray.", "ArraySlice.", "_Native", "__Raw", "_ArrayBuffer",
+           "_ContiguousArrayBuffer", "Sequence.", "Collection.", "MutableCollection.", "RangeReplaceableCollection.",
+           "BidirectionalCollection.", "String.", "Substring.", "Hasher.", "Optional.", "Range.", "ClosedRange.", "Unsafe",
+           "ManagedBuffer", "KeyPath", "Task.", "TaskGroup.", "CheckedContinuation", "withUnsafe", "withExtendedLifetime",
+           "_$LT$", "core::", "alloc::", "std::", "hashbrown::", "<core::", "<alloc::", "<std::", "objc_", "DYLD-STUB$$")
+# Leaves of a sampled stack that are a wait, not work (the thread is parked in the kernel).
+WAITS = ("mach_msg2_trap", "mach_msg_overwrite", "__psynch_cvwait", "__psynch_mutexwait", "semaphore_wait_trap",
+         "semaphore_timedwait_trap", "__ulock_wait", "__ulock_wait2", "kevent_id", "kevent64", "__semwait_signal")
 COUNTERS = ("rows_made", "rows_walked", "row_configures", "scroll_realizes", "row_maps", "row_patches", "row_invalidations",
             "ffi_calls", "list_reloads", "section_sets", "rebuilds", "layout_rows", "row_cache_rows", "row_frames",
             "row_views_made", "row_contents_made", "stuck_header_updates", "viewport_rows", "layout_rows_sent",
@@ -132,9 +166,263 @@ def full_stalls(arm, after: int) -> list:
         frames = [str(f)[:200] for f in (record.get("frames") or [])]
         out.append({"sequence": int(number(record.get("sequence")) or 0), "ms": round(number(record.get("duration_ms")) or 0, 1),
                     "cpu_ms": round(number(record.get("cpu_ms")) or 0, 1), "owner": str(record.get("task_owner") or "none").split("/")[-1],
-                    "verdict": record.get("verdict"), "depth": len(frames), "frames": frames[:STACK_FRAMES],
+                    "verdict": record.get("verdict"), "depth": len(frames), "frames": frames,  # whole: cut to STACK_FRAMES once owned
+                    "start_uptime_ns": number(record.get("start_uptime_ns")),
                     "in_scroll": any(word in f for f in frames for word in ("scrollWheel", "NSScrollView", "NSClipView", "ScrollingBehavior"))})
     return sorted(out, key=lambda r: -r["ms"])
+
+
+def uptime_ns() -> int:
+    """`CLOCK_UPTIME_RAW` now: the clock the watchdog stamps a stall's start with."""
+    clock = getattr(time, "CLOCK_UPTIME_RAW", None)
+    return time.clock_gettime_ns(clock) if clock is not None else time.monotonic_ns()
+
+
+def app_function(frame: str) -> str | None:
+    """The app's function a frame is in, without its arguments, closures and line (pure): `Type.method`, or
+    `Image +0xoffset` for a frame of the app no dSYM named. None for a frame of the system, and for a thunk (it names
+    no function), an `@objc` entry (the method itself is the frame inside it, and atos names an unnamed one after
+    its neighbour) and the runtime's helpers (HELPERS). Frames are the journal's (`Image symbol + n`,
+    `Image +0xoffset`) or atos lines (`symbol (in Image) (File.swift:n)`)."""
+    import re
+    text = str(frame).strip()
+    named = re.match(r"(.*?)\s+\(in (%s)\)" % "|".join(re.escape(i) for i in APP_IMAGES), text)
+    if named:
+        name = named.group(1).strip()
+    else:
+        raw = re.match(r"(%s) (.+)$" % "|".join(re.escape(i) for i in APP_IMAGES), text)
+        if not raw:
+            return None
+        if raw.group(2).startswith("+0x"):
+            return text.split(" (")[0]
+        name = re.sub(r" \+ \d+$", "", raw.group(2)).strip()
+    if not name or name == "???" or name.startswith("@objc "):
+        return None
+    for _ in range(12):
+        before = name
+        name = re.sub(r"^(partial apply forwarder for |partial apply for |specialized |merged |static |"
+                      r"generic specialization <.*?> of |\(\d+\) (await|suspend) resume partial function for )", "", name)
+        if name.startswith("protocol witness for "):
+            name = name[len("protocol witness for "):].split(" in conformance ")[0]
+        if re.match(r"^(implicit closure|closure|[A-Za-z_][\w]*) #\d+ ", name) and " in " in name:
+            name = name.split(" in ", 1)[1]
+        if name == before:
+            break
+    if "thunk " in name or name.startswith("thunk") or name in ("main", "start") or name.startswith(HELPERS):
+        return None
+    name = re.sub(r"<[^<>]*>$", "", re.sub(r"\(.*$", "", name)).strip()
+    return name or None
+
+
+def app_path(frames_outermost_first: list) -> list:
+    """The app's functions of one stack, outermost first (pure): everything up to AppKit's event loop is left out
+    (`main` is the app's own and starts nothing), thunks are left out."""
+    frames = [str(f) for f in frames_outermost_first]
+    entry = max((i for i, f in enumerate(frames) if "NSApplication run]" in f or "NSApplicationMain" in f), default=-1)
+    return [name for name in (app_function(f) for f in frames[entry + 1:]) if name]
+
+
+def owner_of(frames_outermost_first: list) -> tuple:
+    """(where, started_by) of one stack (pure): the app's innermost function (where the main thread was) and the first
+    function of the app under the run loop that is not the frame scheduler's own (what started the work). A stack with
+    no frame of the app is owned by the system frame it was in."""
+    path = app_path(frames_outermost_first)
+    if not path:
+        leaf = next((str(f) for f in reversed(frames_outermost_first) if not str(f).startswith("libsystem_kernel")), "")
+        import re
+        leaf = re.sub(r"\s+\+ ?(0x[0-9a-f]+|\d+).*$", "", leaf).strip()
+        return f"no app frame: {leaf[:90] or 'no frames'}", "no app frame"
+    started = next((name for name in path if not name.startswith(PLUMBING)), path[0])
+    return path[-1], started
+
+
+def stall_owners(stalls: list) -> list:
+    """Who held the main thread in a window's stalls (pure): [{"owner", "stalls", "ms", "cpu_ms", "started_by",
+    "journal_owners"}], longest first. `stalls` are `full_stalls` rows (frames innermost first, named when the run had
+    dSYMs). `cpu_ms` far under `ms` is a wait, close to it is work."""
+    table: dict = {}
+    for stall in stalls:
+        where, started = owner_of(list(reversed(stall.get("frames") or [])))
+        entry = table.setdefault(where, {"owner": where, "stalls": 0, "ms": 0.0, "cpu_ms": 0.0, "started_by": {}, "journal_owners": {}})
+        entry["stalls"] += 1
+        entry["ms"] = round(entry["ms"] + (stall.get("ms") or 0), 1)
+        entry["cpu_ms"] = round(entry["cpu_ms"] + (stall.get("cpu_ms") or 0), 1)
+        entry["started_by"][started] = round(entry["started_by"].get(started, 0) + (stall.get("ms") or 0), 1)
+        tag = str(stall.get("owner") or "none")
+        entry["journal_owners"][tag] = round(entry["journal_owners"].get(tag, 0) + (stall.get("ms") or 0), 1)
+    rows = sorted(table.values(), key=lambda r: -r["ms"])
+    for row in rows:
+        row["started_by"] = dict(sorted(row["started_by"].items(), key=lambda item: -item[1])[:4])
+    return rows[:OWNERS_KEPT]
+
+
+def slice_rows(per_frame: list, refresh: float, stalls: list, began_ns: int | None, slice_s: float = SLICE_S) -> list:
+    """One window told per slice of `slice_s` (pure): the frames that began in each slice, their dropped refreshes,
+    and the stalls that began in it (by the journal's own clock, when the window's start was read on it)."""
+    out: list = []
+    clock = 0.0
+    for interval, busy in per_frame:
+        index = int(clock / (slice_s * 1000))
+        while len(out) <= index:
+            out.append({"slice": len(out) + 1, "from_s": round(len(out) * slice_s, 1), "frames": 0, "dropped_slots": 0, "worst_ms": 0.0,
+                        "main_ms": 0.0, "stalls": 0, "stall_ms": 0.0})
+        row = out[index]
+        slots = max(1, int(interval / refresh + 0.5)) if refresh > 0 else 1
+        row["frames"] += 1
+        row["dropped_slots"] += slots - 1
+        row["worst_ms"] = max(row["worst_ms"], interval)
+        row["main_ms"] += busy or 0
+        clock += interval
+    for stall in stalls:
+        start = stall.get("start_uptime_ns")
+        if not began_ns or not start or not out:
+            continue
+        row = out[min(len(out) - 1, max(0, int((start - began_ns) / 1e9 / slice_s)))]
+        row["stalls"] += 1
+        row["stall_ms"] = round(row["stall_ms"] + (stall.get("ms") or 0), 1)
+    for row in out:
+        expected = row["frames"] + row["dropped_slots"]
+        row["dropped_pct"] = round(row["dropped_slots"] * 100 / expected, 2) if expected else None
+        row["main_ms_per_frame"] = round(row.pop("main_ms") / row["frames"], 3) if row["frames"] else None
+        row["worst_ms"] = round(row["worst_ms"], 1)
+        if not began_ns:
+            row["stalls"] = row["stall_ms"] = None  # not placed: the window's start was not read on the journal's clock
+    return out
+
+
+def sample_stacks(text: str) -> dict:
+    """The main thread of a `/usr/bin/sample` report as stacks (pure): {"samples", "stacks": [[count, [frame, ...]]]},
+    frames outermost first, `count` the samples that ended in that frame. A frame is `Image symbol`, or
+    `Image +0xoffset` for one the tool could not name (a bench build is stripped; the run's dSYMs name it)."""
+    import re
+    graph = text.split("Call graph:", 1)[-1].split("\nTotal number in stack", 1)[0].splitlines()
+    line_of = re.compile(r"^([ +!:|]*?)(\d+) (\S.*)$")
+    rows = []
+    for line in graph:
+        found = line_of.match(line)
+        if found:
+            rows.append((len(found.group(1)), int(found.group(2)), found.group(3)))
+    threads = [i for i, (_, _, what) in enumerate(rows) if what.startswith("Thread_")]
+    if not threads:
+        return {"samples": 0, "stacks": [], "error": "no thread in the sample's call graph"}
+    first = next((i for i in threads if "main-thread" in rows[i][2]), threads[0])
+    last = next((i for i in threads if i > first), len(rows))
+
+    def label(what: str) -> str:
+        found = re.match(r"^(.*?)\s+\(in ([^)]+)\)(.*)$", what)
+        if not found:
+            return what[:160]
+        symbol, image, rest = found.group(1).strip(), found.group(2), found.group(3)
+        if symbol == "???":
+            offset = re.search(r"load address 0x[0-9a-f]+ \+ (0x[0-9a-f]+)", rest)
+            return f"{image} +{offset.group(1)}" if offset else f"{image} ???"
+        return f"{symbol} (in {image})" if image in APP_IMAGES else f"{image} {symbol}"[:200]
+
+    stacks, path = [], []  # path: [(indent, count, label, children's samples)]
+
+    def close(until: int) -> None:
+        while path and path[-1][0] >= until:
+            _, count, name, below = path.pop()
+            if count - below > 0:  # the samples that ended in this frame: its own, not its callees'
+                stacks.append([count - below, [entry[2] for entry in path] + [name]])
+
+    for indent, count, what in rows[first + 1:last]:
+        close(indent)
+        if path:
+            path[-1][3] += count
+        path.append([indent, count, label(what), 0])
+    close(-1)
+    return {"samples": rows[first][1], "stacks": stacks}
+
+
+def sample_table(stacks: list, samples: int, seconds: float, rows: int = SAMPLE_ROWS) -> dict:
+    """The main thread's sampled time by the app's function (pure). Each sample is `seconds / samples` of the main
+    thread's time (the tool takes fewer samples than one a millisecond on a large process). `idle_ms`: parked in the
+    run loop with no function of the app above it. `by_first_app_frame`: the function that started the work (past the
+    frame scheduler's own); `by_deepest_app_frame`: the function the thread was in; `no_app_frame`: work under the run
+    loop with no frame of the app, by its two outermost frames under the loop. `waiting_ms` of a row is the part
+    parked in the kernel under that function (a wait, not work)."""
+    each = seconds * 1000 / samples if samples else 0.0
+    idle = 0.0
+    first: dict = {}
+    deep: dict = {}
+    none: dict = {}
+    for count, frames in stacks:
+        ms = count * each
+        waiting = any(frames[-1].endswith(word) for word in WAITS) if frames else False
+        path = app_path(frames)
+        if not path:
+            if waiting:
+                idle += ms
+                continue
+            entry = max((i for i, f in enumerate(frames) if "__CFRunLoopRun" in f), default=-1)
+            key = " > ".join(f[:70] for f in frames[entry + 1:entry + 3]) or "no frames"
+            none[key] = none.get(key, 0.0) + ms
+            continue
+        for table, key in ((first, next((n for n in path if not n.startswith(PLUMBING)), path[0])), (deep, path[-1])):
+            row = table.setdefault(key, {"frame": key, "ms": 0.0, "waiting_ms": 0.0})
+            row["ms"] += ms
+            row["waiting_ms"] += ms if waiting else 0.0
+    busy = samples * each - idle
+    top = lambda table: [dict(frame=r["frame"], ms=round(r["ms"], 1), waiting_ms=round(r["waiting_ms"], 1),  # noqa: E731
+                              pct_of_busy=round(r["ms"] * 100 / busy, 1) if busy else None)
+                         for r in sorted(table.values(), key=lambda r: -r["ms"])[:rows]]
+    return {"samples": samples, "ms_per_sample": round(each, 3), "sampled_ms": round(samples * each, 1), "idle_ms": round(idle, 1),
+            "busy_ms": round(busy, 1), "app_ms": round(sum(r["ms"] for r in first.values()), 1),
+            "by_first_app_frame": top(first), "by_deepest_app_frame": top(deep),
+            "no_app_frame": [{"frame": k, "ms": round(v, 1)} for k, v in sorted(none.items(), key=lambda item: -item[1])[:8]]}
+
+
+def name_frames(arm, value: dict) -> dict:
+    """Names the app's frames in `value` in place with the run's dSYMs (`arm.name_frames`: the bench's own
+    `symbolicate`, `--symbols`). A bench with no such method, or a run with no dSYMs, leaves the offsets."""
+    try:
+        return arm.name_frames(value) if hasattr(arm, "name_frames") else {"note": "this bench names no frames"}
+    except Exception as failure:  # noqa: BLE001  unnamed frames must not lose the lane
+        return {"error": f"{type(failure).__name__}: {failure}"[:200]}
+
+
+def sample_start(arm, seconds: int) -> dict:
+    """Starts `/usr/bin/sample` on the app (its own PID, 1 ms) for `seconds`; the tool ends by itself."""
+    path = os.path.join(arm.out, "scroll-still-sample.txt")
+    try:
+        pid = arm.bench.process.pid
+        tool = subprocess.Popen(["/usr/bin/sample", str(pid), str(int(seconds)), "1", "-file", path],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        return {"path": path, "seconds": int(seconds), "tool": tool}
+    except Exception as failure:  # noqa: BLE001  no sample must not lose the scenario
+        return {"path": path, "error": f"{type(failure).__name__}: {failure}"[:200]}
+
+
+def sample_finish(arm, started: dict) -> dict:
+    """Waits for the sample's report (bounded), reads the main thread's stacks, names the app's frames and returns the
+    tables. Whatever fails is told as `error`; the report file stays beside the lane's own."""
+    out = {key: value for key, value in started.items() if key != "tool"}
+    tool = started.get("tool")
+    if not tool:
+        out.setdefault("error", "the sampler was not started")
+        return out
+    try:
+        try:
+            _, said = tool.communicate(timeout=180)
+        except subprocess.TimeoutExpired:
+            tool.kill()  # the PID this script started
+            _, said = tool.communicate()
+            out["error"] = "the sampler had not written its report 180 s after its window"
+        with open(out["path"], errors="replace") as handle:
+            read = sample_stacks(handle.read())
+        if read.get("error") or not read["samples"]:
+            out["error"] = read.get("error") or f"the sample holds no main-thread sample ({(said or '').strip()[-160:]})"
+            return out
+        held = {"frames": sorted({f for _, frames in read["stacks"] for f in frames})}
+        before = list(held["frames"])
+        out["symbols"] = name_frames(arm, held)
+        named = dict(zip(before, held["frames"]))
+        stacks = [[count, [named.get(f, f) for f in frames]] for count, frames in read["stacks"]]
+        out.update(sample_table(stacks, read["samples"], out["seconds"]))
+    except Exception as failure:  # noqa: BLE001
+        out["error"] = f"{type(failure).__name__}: {failure}"[:200]
+    return out
 
 
 def gesture(arm, events: int, dy: float, times: list, delivered: set) -> None:
@@ -156,6 +444,21 @@ def to_top(arm) -> None:
     for _ in range(3):
         arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": 100000}, timeout=60)
     time.sleep(1.0)
+
+
+def to_top_checked(arm, tries: int = 5) -> dict:
+    """`to_top`, then the list read: again while its first workspace row is above the view (bounded). Selecting the
+    bench workspace reveals its row with an animated scroll to the list's bottom end, which can pass a `to_top` sent
+    while it runs; thirty events down then move nothing (run 20261208T052536Z-69141 head-1: first row at y -47,699,
+    0 moves; at the top again, 60 moves). Used before the first measured window only: no scenario's place moves."""
+    probe: dict = {}
+    for count in range(1, tries + 1):
+        to_top(arm)
+        probe = list_probe(arm)
+        at = probe.get("first_row_window_y")
+        if at is None or at >= 0:
+            break
+    return {"tries": count, "first_row_window_y": probe.get("first_row_window_y"), "rows": probe.get("rows")}
 
 
 def top_rows(arm) -> list:
@@ -184,7 +487,7 @@ def host_state() -> dict:
 
 
 HOST_LOAD_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "large_session_host_load.py")
-HOST_LOAD_S, HOST_RAMP_S, HOST_RECOVER_S, HOST_RECOVERED_FREE_PCT = 1200, 60, 600, 70
+HOST_LOAD_S, HOST_RAMP_S, HOST_RECOVER_S, HOST_RECOVERED_FREE_PCT = 1800, 60, 600, 70
 
 
 def host_load_tool(arm, verb: str, *more) -> dict:
@@ -255,11 +558,18 @@ def list_probe(arm) -> dict:
             "paging": window.get("paging")}
 
 
-def measured(arm, name: str, body, points: float | None = None) -> dict:
-    """`body(times, delivered)` under the frame probe, the sidebar's counters and the stall journal."""
+def unpaced(name: str) -> bool:
+    """Scenarios whose events are not one-per-call wheel events (the burst, every still): no clip move is asked."""
+    return name == "stress_burst" or "still" in name
+
+
+def measured(arm, name: str, body, points: float | None = None, slice_s: float | None = None) -> dict:
+    """`body(times, delivered)` under the frame probe, the sidebar's counters and the stall journal. `slice_s`: the
+    window is also told per slice of that length (`slices`)."""
     arm.call("debug.sidebar_perf", {"reset": True})
     window = arm.hang_window()
     arm.call("debug.frames", {"action": "start"})
+    began_ns = uptime_ns()
     times, delivered = [], set()
     began = time.monotonic()
     error = None
@@ -282,8 +592,13 @@ def measured(arm, name: str, body, points: float | None = None) -> dict:
         "stalls": hangs.get("stalls"), "stall_ms": hangs.get("stall_ms"), "stall_max_ms": hangs.get("max_ms"),
         "stalls_over_100ms": hangs.get("over_100ms"), "max_gap_ms": hangs.get("max_gap_ms"), "stalls_lost": hangs.get("lost"),
         "stall_owners_ms": hangs.get("owners_ms"), "stalls_in_scroll": sum(1 for s in stalls if s["in_scroll"]),
-        "stall_stacks": stalls[:KEPT_STALLS],
+        "stall_stacks": stalls,  # every stall, whole: `own_stalls` names them, counts their owners and keeps KEPT_STALLS
     })
+    if slice_s:
+        try:
+            row["slices"] = slice_rows(row.get("per_frame") or [], number(row.get("refresh_ms")) or 0, stalls, began_ns, slice_s)
+        except Exception as failure:  # noqa: BLE001  the slices are told beside the window, never instead of it
+            row["slices_error"] = f"{type(failure).__name__}: {failure}"[:200]
     for key in ("rows_made", "rows_walked", "row_configures", "ffi_calls", "scroll_realizes"):
         row[f"{key}_per_frame"] = round(counts[key] / frames, 3) if frames and key in counts else None
     for key in ("list_reloads", "section_sets", "rebuilds"):
@@ -298,9 +613,9 @@ def measured(arm, name: str, body, points: float | None = None) -> dict:
     # scroll and the scenario is an error (a phased gesture handed to `scrollWheel(with:)` went to the sidebar's swipe
     # tracker and moved nothing: smoke run 20261208T015415Z-80285, 0 moves for 1,184 events). Fewer than one move per
     # four events is told as a warning: a short list stops at its ends, a long one should not.
-    if not error and name not in UNPACED and moves == 0:
+    if not error and not unpaced(name) and moves == 0:
         error = f"the list's clip view never moved for {len(times)} scroll events: the events did not scroll it, nothing was measured"
-    elif name not in UNPACED and times and moves < len(times) * MIN_MOVES_PER_EVENT:
+    elif not unpaced(name) and times and moves < len(times) * MIN_MOVES_PER_EVENT:
         row["warning"] = f"the list's clip view moved {moves:g} times for {len(times)} scroll events (a list too short to travel stops at its ends)"
     if error:
         row["error"] = error
@@ -445,8 +760,20 @@ def filmed(arm, name: str, run_scenario) -> dict:
     return movie
 
 
-# Scenarios whose events are not one-per-call wheel events: no clip move is asked of them.
-UNPACED = ("stress_burst", "stress_still")
+def own_stalls(arm, out: dict) -> None:
+    """The lane's stalls, owned: names the app's frames of every stack in `out` (the run's dSYMs), gives each scenario
+    its `stall_owners` table from all of its stalls, then keeps the KEPT_STALLS longest with STACK_FRAMES frames."""
+    out["symbols"] = name_frames(arm, out)
+    for row in (out.get("scenarios") or {}).values():
+        if not isinstance(row, dict) or not isinstance(row.get("stall_stacks"), list):
+            continue
+        try:
+            row["stall_owners"] = stall_owners(row["stall_stacks"])
+        except Exception as failure:  # noqa: BLE001  the table is told beside the numbers, never instead of them
+            row["stall_owners_error"] = f"{type(failure).__name__}: {failure}"[:200]
+        row["stall_stacks"] = [dict(stall, frames=stall["frames"][:STACK_FRAMES]) for stall in row["stall_stacks"][:KEPT_STALLS]]
+
+
 # The filmed scenario of a scroll-only run: the stressed wheel fling once more, with the window recorder on.
 FILMED = "stress_wheel_fling_filmed"
 
@@ -502,7 +829,7 @@ def run(arm) -> dict:
                  "scenarios": {}}
     rows = out["scenarios"]
     arm.ensure_targets("scroll_frames")
-    to_top(arm)
+    out["at_top_before_the_precheck"] = to_top_checked(arm)
     # Does the gesture move this list at all: thirty events down, the clip view's moves counted, where the list is read
     # before and after, and back to the top. Straight after the seed 4 of 6 apps did not move for these first thirty
     # events and scrolled in every scenario after them (run 20261208T024238Z-4692; base, 531a457 and tip alike), so a
@@ -549,24 +876,53 @@ def run(arm) -> dict:
     if spec:
         out["host_load"] = host_load_start(arm, spec)
     try:
-        def scenario(name, body, points=None):
+        def scenario(name, body, points=None, slice_s=None):
             to_top(arm)
             rows[name] = measured(arm, name, lambda times, delivered: body(times, delivered, arm),
-                                  points if points is not None else POINTS_SENT.get(getattr(body, "__name__", "")))
+                                  points if points is not None else POINTS_SENT.get(getattr(body, "__name__", "")), slice_s)
 
         scenario("idle_wheel_fling", wheel_fling)
         scenario("idle_flick", flick)
         scenario("idle_slow", slow)
         if arm.report["agents"].get("chats"):
-            # The chats take turns for the whole stressed block: longer on a loaded Mac (the same events take longer)
-            # and in a scroll-only run (two scenarios more: the control and the filmed one).
-            load = Load(arm, 420 if spec else 300 if getattr(arm.opts, "scroll_only", False) else 220)
+            # The chats take turns for the whole stressed block: its length here is a bound, longer on a loaded Mac
+            # (the same events take longer) and in a scroll-only run (the filmed scenario more). The driver is ended
+            # when the block is, so a bound longer than the block costs nothing.
+            load = Load(arm, 840 if spec else 640 if getattr(arm.opts, "scroll_only", False) else 460)
             try:
                 time.sleep(4)  # the first turns have started
                 for name, body in (("stress_wheel_fling", wheel_fling), ("stress_wheel_fling_pointer", wheel_fling_pointer),
                                    ("stress_flick", flick), ("stress_slow", slow), ("stress_burst", burst), ("stress_still", still)):
                     scenario(name, body)
                     rows[name]["turns_still_running"] = load.driver.poll() is None  # the chats were taking turns to its end
+                # Appended after everything compared (2026-12-08), so no compared scenario moved: the first fling's
+                # events again, late in the window, and a minute of the still, told per 15 s; the app is sampled in
+                # the minute's last slice only (the sampler stops the app for every sample: that slice says its cost).
+                # Whatever fails here is told (`appended_error`) and loses nothing measured before it.
+                try:
+                    scenario("stress_wheel_fling_late", wheel_fling)
+                    rows["stress_wheel_fling_late"]["turns_still_running"] = load.driver.poll() is None
+                    sampling: dict = {}
+
+                    def still_late(times, delivered, a):
+                        time.sleep(STILL_LATE_S - SLICE_S)  # three slices with nothing beside the app
+                        sampling.update(sample_start(a, SAMPLE_S))
+                        time.sleep(SLICE_S)                 # the fourth, sampled (the tool ends inside it)
+
+                    scenario("stress_still_late", still_late, slice_s=SLICE_S)
+                    late = rows["stress_still_late"]
+                    late["turns_still_running"] = load.driver.poll() is None
+                    late["sampled_slice"] = int(STILL_LATE_S / SLICE_S)
+                    clean = [r for r in late.get("slices") or [] if r["slice"] < late["sampled_slice"]]
+                    expected = sum(r["frames"] + r["dropped_slots"] for r in clean)
+                    late["unsampled_dropped_pct"] = round(sum(r["dropped_slots"] for r in clean) * 100 / expected, 2) if expected else None
+                    late["main_thread_sample"] = sample_finish(arm, sampling)  # before the film: the tool's own work is over
+                    arm.say(f"scroll_frames stress_still_late: dropped % per slice {[r.get('dropped_pct') for r in late.get('slices') or []]} "
+                            f"(the last sampled; the first three together {late['unsampled_dropped_pct']}%); main-thread sample: "
+                            f"{json.dumps({k: v for k, v in late['main_thread_sample'].items() if k in ('samples', 'idle_ms', 'busy_ms', 'app_ms', 'error')})}, "
+                            f"started by {[(r['frame'][:60], r['ms']) for r in (late['main_thread_sample'].get('by_first_app_frame') or [])[:5]]}")
+                except Exception as failure:  # noqa: BLE001
+                    out["appended_error"] = f"{type(failure).__name__}: {failure}"[:300]
                 if getattr(arm.opts, "scroll_only", False):
                     # A scroll-only run is an investigation: its last stressed scenario is the headline again, filmed.
                     movie = filmed(arm, FILMED, lambda: scenario(FILMED, wheel_fling))
@@ -575,6 +931,27 @@ def run(arm) -> dict:
                         rows[FILMED]["turns_still_running"] = load.driver.poll() is None
             finally:
                 out["load"] = load.end()
+            # A second ramp (2026-12-08), after the first has ended: is the first fling mild because it is first? The
+            # load is started again and the order reversed: the still where the first window has the fling (4 s in),
+            # then the fling. First the app at rest again: 15 s stills with no load until one drops under 5% of its
+            # refreshes (at most four), each told. Not the first ramp: the app has been through the first window.
+            try:
+                rest = out["between_ramps"] = []
+                for _ in range(4):
+                    scenario("between_ramps_still", still)
+                    rest.append(rows["between_ramps_still"].get("dropped_pct"))
+                    if number(rest[-1]) is not None and rest[-1] < 5:
+                        break
+                again = Load(arm, 150)
+                try:
+                    time.sleep(4)  # as the first window
+                    for name, body in (("ramp2_still", still), ("ramp2_wheel_fling", wheel_fling)):
+                        scenario(name, body)
+                        rows[name]["turns_still_running"] = again.driver.poll() is None
+                finally:
+                    out["load_ramp2"] = again.end()
+            except Exception as failure:  # noqa: BLE001  the second ramp is told beside the first, never instead of it
+                out["ramp2_error"] = f"{type(failure).__name__}: {failure}"[:300]
         else:
             out["stress_not_measured"] = "no mock chat in this arm (no mock agent was built): nothing streams"
         arm.ensure_targets("scroll_frames collapsed")
@@ -586,6 +963,13 @@ def run(arm) -> dict:
             collapsed = list_probe(arm)  # how long the list is with every group collapsed: one that fits cannot scroll
             scenario("collapsed_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
             rows["collapsed_flick"]["list"] = collapsed
+            fits = collapsed.get("rows") == collapsed.get("with_view") and (collapsed.get("all_rows") or 0) <= 40
+            if not rows["collapsed_flick"].get("clip_moves") and fits:
+                # Every row of the collapsed list is on screen: there is nothing to scroll, which is no error.
+                rows["collapsed_flick"].pop("error", None)
+                rows["collapsed_flick"]["not_applicable"] = (
+                    f"not applicable at this seed: with every group collapsed the list holds {collapsed.get('all_rows')} rows "
+                    f"({collapsed.get('rows')} workspace rows), all on screen, and cannot scroll")
             arm.act("workspaceGroup.expandAll", focus=True)
             time.sleep(1)
         pinned = []
@@ -605,6 +989,7 @@ def run(arm) -> dict:
             host_load_stop(arm, out["host_load"])
     to_top(arm)
     arm.ensure_targets("the end of scroll_frames")
+    own_stalls(arm, out)
     with open(os.path.join(arm.out, "scroll-frames.json"), "w") as handle:
         json.dump(out, handle)
     # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
@@ -616,8 +1001,9 @@ def run(arm) -> dict:
 
 
 def summary(rows: dict) -> dict:
-    """The gated numbers of each scenario, flat (pure)."""
-    return {name: {} if row.get("error") else {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
+    """The gated numbers of each scenario, flat (pure). None of a scenario with an error or one that does not apply."""
+    return {name: {} if row.get("error") or row.get("not_applicable") else
+            {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
             for name, row in rows.items() if isinstance(row, dict) and name != FILMED}
 
 
@@ -628,7 +1014,10 @@ def after_relaunch(arm, began) -> dict:
     row["seconds_after_launch_began"] = round(time.monotonic() - began, 1)
     row.pop("per_frame", None)
     to_top(arm)
-    return {"scenarios": {"launch_flick": row}, "summary": summary({"launch_flick": row})}
+    out = {"scenarios": {"launch_flick": row}}
+    own_stalls(arm, out)
+    out["summary"] = summary(out["scenarios"])
+    return out
 
 
 def median_of(values):
