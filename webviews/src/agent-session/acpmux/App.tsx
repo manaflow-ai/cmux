@@ -74,6 +74,7 @@ import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPort
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
 import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
 import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
+import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
 import { pageHostClient } from "./pageHost";
@@ -547,6 +548,7 @@ import { subagentChipFacts } from "./subagents/subagentForkChipsModel";
 import { sessionModels } from "./modelCatalog";
 import { subagentForkChipsLook } from "./subagents/subagentForkChips.experiment";
 import { useExperimentArm } from "../../experiments/useExperimentArm";
+import { useShellCardHeaderHeight } from "./header/shellCard";
 import { runsUnderTabRow, type UnderHeaderLines } from "./header/underHeader";
 import { AutoSessionBanner } from "./autoSession/AutoSessionBanner";
 import { autoUnderHeader } from "./autoSession/autoSession";
@@ -5480,6 +5482,21 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     document.addEventListener("click", pressed, true);
     return () => document.removeEventListener("click", pressed, true);
   }, [cloudV2Asks]);
+  useEffect(() => {
+    if (!cloudV2Picked) return;
+    void refreshCloudEnvironments(postNative, 10_000);
+    const onFocus = () => void refreshCloudEnvironments(postNative, 0);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refreshCloudEnvironments(postNative, 0);
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [cloudV2Picked]);
+  const directProjectsRef = useRef<Project[]>(NO_PROJECTS);
   /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
   /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
   const [startCloud] = useState(() =>
@@ -5489,6 +5506,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
+      resolveEnvironment: (cwd, repo) => {
+        const knownRepo = cwd ? directProjectsRef.current.find((project) => project.cwd === cwd)?.repo : undefined;
+        return cachedCloudEnvironmentForStart(cwd, repo ?? knownRepo?.github ?? knownRepo?.name);
+      },
       open: async (harness, folder, picks, prompt) => {
         // This start takes the draft's standby: the next draft asks for its own.
         cloudV2Prewarm.sent();
@@ -6128,6 +6149,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     handoffError: !reviewing && !!snapshot.handoff?.error,
   };
   const soloUnder = runsUnderTabRow(soloTab, underHeader);
+  const shellCardHeight = useShellCardHeaderHeight();
+  const shellCardUnder = runsUnderTabRow(!inTabRow && !quick && shellCardHeight > 0, underHeader);
   // Ctrl-B backgrounds a Claude Code chat's running command or subagent; the command's row says so
   // (conversation/runInBackground.ts).
   const canBackground = backgroundsWork(snapshot.summary);
@@ -10845,6 +10868,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [sharesProjectList, newTabGeneration],
   );
   const directProjects = projectsAnswered ? loadedProjects.projects! : (keptProjects ?? NO_PROJECTS);
+  directProjectsRef.current = directProjects;
   // A chat on another machine: the folders its host listed for it.
   const machineFolders = projectsAnswered && loadedProjects.machine ? directProjects : undefined;
   const onNewTab = Boolean(newTab);
@@ -11356,6 +11380,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 <VirtualTranscript
                                                                   key={chatPresentation}
                                                                   topInset={soloUnder ? tabRow.height : 0}
+                                                                  extraTopInset={shellCardUnder ? shellCardHeight : 0}
                                                                   rows={transcriptRows}
                                                                   streams={!childRows}
                                                                   earlier={
@@ -12876,6 +12901,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     premountsChatView,
     chatViewMount,
     soloUnder,
+    shellCardUnder,
     parkStyle,
     parked,
     chatName,
