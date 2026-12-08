@@ -98,7 +98,7 @@ public final class SidebarView: NSView {
     /// omnipresent... say the bottom left of the sidebar area"): a click runs ``onLiveToggle``, a right-click lists who
     /// is live (SidebarView+Live). `sidebar.showLiveToggle` hides it.
     let liveButton = SidebarIconButton(symbol: "dot.radiowaves.left.and.right", pointSize: { Metrics.iconSize }, label: Strings.live)
-    let liveMenuTarget = SidebarLiveMenuTarget()
+    let liveMenuTarget = SidebarLiveMenuTarget(); public let footerIcons = SidebarFooterIcons() // sidebar.footerIcons
     /// What the Live button shows and its menu lists; the App sets it from `presence.live` and the team.
     public var live = SidebarLiveState() { didSet { if live != oldValue { applyLive() } } }
     /// The Live button was pressed (or its menu's Turn Live On/Off): the App flips `presence.live`.
@@ -395,7 +395,7 @@ public final class SidebarView: NSView {
         liveButton.showsLabelToolTip = false
         liveButton.onPress = { [weak self] in self?.onLiveToggle?() }
         liveButton.menuProvider = { [weak self] in self?.liveMenu() }
-        addSubview(liveButton)
+        addSubview(liveButton); footerIcons.install(in: self)
         applyLive()
         profileBar.alphaValue = spacesAlpha(revealed: isChromeRevealed)
         cardSlot.install(in: self)

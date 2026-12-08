@@ -52,6 +52,8 @@ public nonisolated enum SidebarSectionsSetting {
         result.showSpaces = flag(root, showSpacesPath, fallback: showSpacesDefault, &diagnostics)
         result.showProfileControl = flag(root, showProfileControlPath, fallback: showProfileControlDefault, &diagnostics)
         result.showSearchButton = flag(root, showSearchButtonPath, fallback: showSearchButtonDefault, &diagnostics)
+        result.footerIcons = flag(root, footerIconsPath, fallback: footerIconsDefault, &diagnostics)
+        result.folderHeaderBadge = flag(root, folderHeaderBadgePath, fallback: folderHeaderBadgeDefault, &diagnostics)
         result.showLiveToggle = flag(root, showLiveTogglePath, fallback: showLiveToggleDefault, &diagnostics)
         result.presenceLive = flag(root, presenceLivePath, fallback: presenceLiveDefault, &diagnostics)
         result.showNewWorkspaceChooser = flag(root, showNewWorkspaceChooserPath, fallback: showNewWorkspaceChooserDefault, &diagnostics)

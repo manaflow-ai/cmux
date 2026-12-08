@@ -575,6 +575,60 @@
           }
         },
         {
+          "key": "sidebar.footerIcons",
+          "note": "Whether the sidebar footer draws Settings, Source Control and Usage buttons before Search (Swift SidebarFooterIcons, placed by SidebarFooterBand), each running its action (openSettings, openDiffViewer, chief.openUsage). Off, the default: the footer is unchanged. A look turns it on (customize-app-profiles, the t3-code profile's foot icon row).",
+          "title": {
+            "key": "settings.sidebar.footerIcons",
+            "text": "Footer Icons"
+          },
+          "help": {
+            "key": "settings.sidebar.footerIcons.help",
+            "text": "Settings, source control and usage buttons at the bottom of the sidebar."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "sidebar",
+            "footer",
+            "settings",
+            "source control",
+            "git",
+            "usage",
+            "icons"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
+          "key": "sidebar.folderHeader.badge",
+          "note": "Whether a Group by Folder header (Swift FolderHeaderRowView) starts with a colored badge of the folder's initials, its color the folder's stable palette color (GroupColor.unset). Off, the default: the header is its name alone. A look turns it on (customize-app-profiles, the t3-code profile's project headers).",
+          "title": {
+            "key": "settings.sidebar.folderHeader.badge",
+            "text": "Folder Badges"
+          },
+          "help": {
+            "key": "settings.sidebar.folderHeader.badge.help",
+            "text": "With Group by Folder, each folder header starts with a colored badge of its initials."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "sidebar",
+            "folder",
+            "project",
+            "badge",
+            "initials",
+            "color",
+            "group"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
           "key": "sidebar.showLiveToggle",
           "note": "Off by default (Lawrence 2026-11-25: \"get rid of it by default... keep things as minimal as possible\"; Leo 2026-11-25 didn't want it on by default either; Leo 2026-11-24 first asked for an icon \"somewhere omnipresent\"). Off hides the footer's Live button only; presence.live and the Live palette action stay.",
           "title": {
