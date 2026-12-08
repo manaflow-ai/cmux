@@ -6,7 +6,8 @@ import Foundation
 /// Returns real interactive sidebar views so every card state can be hovered, clicked, folded,
 /// and inspected across Light and Dark appearances without fake mocks.
 @MainActor
-public enum SidebarCardPreviewFactory {
+public struct SidebarCardPreviewFactory {
+    public init() {}
     /// A real staged "Restart to Update" card (`SidebarUpdateCardView`), sized to `width`.
     public static func updateCard(_ card: SidebarUpdateCard, width: CGFloat) -> NSView {
         let view = SidebarUpdateCardView(frame: NSRect(x: 0, y: 0, width: width, height: SidebarUpdateCardView.height(for: card)))
