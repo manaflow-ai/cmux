@@ -1,5 +1,5 @@
 public import CmuxNextSettings
-import Observation
+public import Observation
 
 /// Weak holder for a `PageWebView` wired into Settings' presentation closures before the view is claimed.
 @MainActor
