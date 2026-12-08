@@ -55,12 +55,7 @@ final class SettingsWindowService: InternalPageProvider {
         return ContextMenusSettingsPage(registry: services.registry, settings: settings)
     }
     /// Shared Billing summary provider so its in-memory stale-while-revalidate cache survives reopens.
-    private(set) lazy var billingUsage = SettingsBillingUsage(
-        cli: { [weak services] in await services?.bundledCLI.resolve() },
-        planName: { BillingStrings.planName($0) },
-        accountUsage: { [weak services] in guard let c = services?.cloud, c.isSignedIn else { return nil }; return await c.includedInference.accountUsage() },
-        cacheKey: { [weak services] in services?.cloud.auth.accountKey }
-    )
+    private(set) lazy var billingUsage = SettingsBillingUsage(cli: { [weak services] in await services?.bundledCLI.resolve() }, planName: { BillingStrings.planName($0) }, accountUsage: { [weak services] in guard let c = services?.cloud, c.isSignedIn else { return nil }; return await c.includedInference.accountUsage() }, cacheKey: { [weak services] in services?.cloud.auth.accountKey })
     var isWaiting: Bool { waiting != nil }
 
     /// Shows Settings on `section`, or on `setting` (a cmux.json key path, card or button

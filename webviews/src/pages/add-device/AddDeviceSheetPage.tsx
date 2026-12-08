@@ -787,7 +787,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           </Button>
           {hasCommand ? (
             <Button variant="solid" size="md" onClick={() => void triggerCopy("setup", "setup")}>
-              <Icon name={cmdCopied ? "status.check" : "action.copy"} size={13} />
+              <Icon name={cmdCopied ? "status.check" : "action.copy"} size={12} />
               <span>{cmdCopied ? "Copied" : "Copy Command"}</span>
             </Button>
           ) : (

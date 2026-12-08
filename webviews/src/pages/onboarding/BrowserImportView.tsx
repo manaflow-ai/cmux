@@ -500,7 +500,7 @@ export function BrowserImportView({
                               }}
                             />
                             <span className="bi-check-mark" aria-hidden="true">
-                              {checked && <CheckMark size={11} />}
+                              {checked && <CheckMark size={12} />}
                             </span>
                           </span>
                         )}
@@ -533,7 +533,7 @@ export function BrowserImportView({
                       onChange={() => handlers.onToggleKind(kind)}
                     />
                     <span className="bi-kind-box" data-checked={active} aria-hidden="true">
-                      {active && <CheckMark size={10} />}
+                      {active && <CheckMark size={12} />}
                     </span>
                     <span className="bi-kind-label">{labels.kindLabel(kind)}</span>
                   </label>

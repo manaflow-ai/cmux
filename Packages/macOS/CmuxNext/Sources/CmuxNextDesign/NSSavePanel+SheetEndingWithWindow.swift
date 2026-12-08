@@ -44,28 +44,6 @@ extension NSSavePanel: SheetEndingWithWindowPanel {
     func endShownSheet(in window: NSWindow) { window.endSheet(self, returnCode: .cancel) }
 }
 
-extension NSPanel {
-    /// Shows this panel as a sheet on `window` and ends it automatically when `window` closes.
-    public func beginCustomSheet(endingWith window: NSWindow, onEnd: @escaping @MainActor () -> Void = {}) {
-        SheetEndingWithWindow.begin(CustomSheetPanelAdapter(panel: self), on: window, completionHandler: { _ in onEnd() }, stuck: {})
-    }
-}
-
-@MainActor
-private final class CustomSheetPanelAdapter: SheetEndingWithWindowPanel {
-    private let panel: NSPanel
-
-    init(panel: NSPanel) { self.panel = panel }
-
-    func showSheet(over window: NSWindow, answer: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
-        window.beginSheet(panel) { response in answer(response) }
-    }
-
-    func cancelShownSheet() { panel.cancelOperation(nil) }
-
-    func endShownSheet(in window: NSWindow) { window.endSheet(panel, returnCode: .cancel) }
-}
-
 /// ``NSSavePanel/beginSheet(endingWith:completionHandler:stuck:)`` for any ``SheetEndingWithWindowPanel``.
 @MainActor
 enum SheetEndingWithWindow {

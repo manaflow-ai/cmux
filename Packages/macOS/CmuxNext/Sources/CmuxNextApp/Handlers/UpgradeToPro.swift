@@ -13,19 +13,13 @@ struct UpgradeToPro {
     static let pricingURL = StaticURL.pricing.url
 
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let pricingSheet = CloudPricingSheet(subscribe: { [weak services = context.services] plan in
-            guard let services else { return }
-            // task-owner: one upgrade start; ends when the page opened
-            Task { await services.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(plan), source: .palette) }
-        }, seeAll: { [weak services = context.services] in
-            if let upgrade = services?.paidPlanUpgrade() { upgrade.open(upgrade.pricing) }
-        })
+        let pricingSheet = CloudPricingSheet(
+            subscribe: { [weak s = context.services] p in guard let s else { return }; Task { await s.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(p), source: .palette) } }, // task-owner: one upgrade start; ends when the page opened
+            seeAll: { [weak s = context.services] in if let u = s?.paidPlanUpgrade() { u.open(u.pricing) } }
+        )
         registry.bind("palette.pro.upgrade", run: { invocation in
             let services = context.services
-            if invocation["plan"] == nil, invocation["source"] == nil, let window = services.windows.active?.window,
-               pricingSheet.present(in: window) {
-                return
-            }
+            if invocation["plan"] == nil, invocation["source"] == nil, let window = services.windows.active?.window, pricingSheet.present(in: window) { return }
             // The agent pane's Add Credits… names the model router's paywall; the source is for logs only.
             let source = invocation["source"]?.stringValue.flatMap(PaidPlanUpgrade.Source.init(rawValue:)) ?? .palette
             // task-owner: one upgrade start; ends when the page opened

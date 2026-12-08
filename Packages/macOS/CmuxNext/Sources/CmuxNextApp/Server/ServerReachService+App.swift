@@ -53,7 +53,12 @@ extension ServerMenuBarController {
             return CloudPairingSource.app(feed: services.feed, auth: services.cloud.auth, cli: services.bundledCLI,
                                    chiefPlaced: { [weak services] in services?.home.refreshChiefTab() })
         }, makeAddServer: { [person = PersonInputCheck(sources: services.personInput.sources)] in AddServerDialog(model: $0, isPersonEvent: person.isPerson) },
-        makeInvite: { [weak services] in services.map(PairInviteDialog.app) },
+        makeInvite: { [weak services] in
+            guard let services else { return nil }
+            let d = PairInviteDialog(model: PairInviteModel.app(services: services))
+            d.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
+            return d
+        },
         qr: { [qrCode = PairingQRCode()] in qrCode.pngDataURL(for: $0) })
     }
 }
@@ -81,14 +86,5 @@ extension PairInviteModel {
             // A single-use code: marked concealed and transient (nspasteboard.org) so clipboard managers do not keep it.
             copy: { SystemPasswordPasteboard().write($0, markers: [ConcealedPasteboard.concealedType, ConcealedPasteboard.transientType]) },
             qr: { qrCode.pngData(for: $0) })
-    }
-}
-
-extension PairInviteDialog {
-    /// Fallback native card sharing ``PairInviteModel/app(services:)``.
-    @MainActor static func app(services: AppServices) -> PairInviteDialog {
-        let dialog = PairInviteDialog(model: PairInviteModel.app(services: services))
-        dialog.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
-        return dialog
     }
 }

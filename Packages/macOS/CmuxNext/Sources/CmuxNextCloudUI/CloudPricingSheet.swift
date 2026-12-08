@@ -75,7 +75,7 @@ public final class CloudPricingSheet {
         self.panel = panel
         self.page = page
         parent = window
-        panel.beginCustomSheet(endingWith: window) { [weak self] in
+        window.beginSheet(panel) { [weak self] _ in
             self?.dismiss()
         }
         FocusRoute(.person, "present Cloud pricing sheet").makeKey(panel)
