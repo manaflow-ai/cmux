@@ -56,8 +56,8 @@ final class WindowManager {
     var behindWindows: Set<String> = []
     /// While ``fileOpenedMachine(of:into:)`` re-runs reconcile: a window that pass opens files nothing again.
     var fillingOpenedMachine = false
-    /// Restored windows but the front one, not shown yet (`present`); `keepsOrder` while one shows alone.
-    private var restacking: Set<String> = [], keepsOrder = false
+    /// Restored windows but the front one, not shown yet (`present`); `keepsOrder` while one shows alone or relaunches.
+    private var restacking: Set<String> = []; var keepsOrder = false
     /// Frames for windows that open once their claimed workspace arrives.
     var pendingFrames: [String: CGRect] = [:]
     /// Sidebar slots for new workspaces, applied once the daemon reports them (`applyPendingPlacements`).
