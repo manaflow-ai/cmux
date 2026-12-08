@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextCloud
 public import CmuxNextDesign
+import CmuxNextPages
 public import CmuxNextSettings
 public import Foundation
 public import Observation
@@ -349,6 +350,8 @@ public final class AgentPaneModel {
     /// agent folder; a refusal carries its localized text (an older background service, a save
     /// that failed).
     @ObservationIgnored public var onChooseFolder: (@MainActor () async -> AgentPaneFolderChoice)?
+    /// Modal re-entrancy guards, visibility hook, and generative UI confirmation callbacks.
+    @ObservationIgnored public let modalHost = AgentPaneModalHost()
     /// Choose Folder… for a chat whose folder is missing: the native folder sheet on this pane,
     /// then acpmux's `chat_open` with the pick (cx-nn3e.1).
     @ObservationIgnored public var onChooseChatFolder: (@MainActor (_ chat: String) async -> AgentPaneChatFolderResult)?
@@ -513,6 +516,9 @@ public final class AgentPaneModel {
     /// Asks the person the shared-data consent in the view's native dialog and answers the page's reply
     /// (``AgentPaneInferenceConsent/reply(agreed:)``); nil: the page draws its own sheet.
     @ObservationIgnored public var onInferenceConsent: (@MainActor (_ ask: AgentPaneInferenceConsent) async -> [String: Any])?
+    /// Asks the person about a Cloud plan limit in the view's native dialog and answers the page's reply
+    /// (``AgentPaneCloudLimitAsk/reply(_:)``); nil: the page draws its own sheet.
+    @ObservationIgnored public var onCloudLimitAsk: (@MainActor (_ ask: AgentPaneCloudLimitAsk) async -> [String: Any])?
     /// Asks the user to enable a folder harness profile (the view's native Enable harness sheet).
     @ObservationIgnored public var onConfirmHarness: (@MainActor (_ prompt: AgentPaneHarnessEnablePrompt, _ answer: @escaping @MainActor (Bool) -> Void) -> Void)?
 
@@ -677,6 +683,8 @@ public final class AgentPaneModel {
         // A chat on another machine runs its commands there, never on this Mac (cx-k21v).
         case .shellRun, .shellRead, .shellStop:
             return await respondToShell(request)
+        case .renderAction(let action):
+            return await respondToRenderAction(action)
         // Tab completes against this Mac's shell and files: never for a chat on another machine.
         case .shellComplete(let line, let cwd):
             if chatIsElsewhere { return Self.unsupported("shell") }
@@ -808,6 +816,11 @@ public final class AgentPaneModel {
         case .cloudInferenceConsent(let ask):
             guard let onInferenceConsent else { return Self.unsupported(AgentPaneInferenceConsent.method) }
             return await onInferenceConsent(ask)
+        // A Cloud plan limit in the app's own dialog: the view asks and answers (a paying button only on the
+        // person's own click). No view (a pane not on screen): the page draws its own sheet.
+        case .cloudLimitAsk(let ask):
+            guard let onCloudLimitAsk else { return Self.unsupported(AgentPaneCloudLimitAsk.method) }
+            return await onCloudLimitAsk(ask)
         case .sandboxState(let wait):
             return await sandboxRuns.state(wait: wait)
         case .cloudMachine(let request): return await request.reply(cloudMachines, gestures: transport.gestures)
@@ -889,6 +902,10 @@ public final class AgentPaneModel {
         case .quickDismiss, .quickSetOnTop, .quickSetCollapsed, .quickFloatingState, .quickContext, .quickOpenInWindow, .quickStartInBackground:
             return await quick?.respond(to: request, in: self) ?? Self.unsupported(String(describing: request))
         case .openPreview(let url):
+            guard !chatIsElsewhere, url.isAgentPanePreview else {
+                return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+            }
+            guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
             guard let onOpenPreview, onOpenPreview(url) else {
                 return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
             }

@@ -327,6 +327,7 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
+        case "cloud.limit.ask": self = AgentPaneCloudLimitAsk(params: params).map(Self.cloudLimitAsk) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }
@@ -451,6 +452,8 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
+        case AgentPaneRenderActionRequest.runCommandMethod, AgentPaneRenderActionRequest.openUrlMethod:
+            self = AgentPaneRenderActionRequest(method: method, params: params).map(AgentPaneRequest.renderAction) ?? .unsupported(method)
         case "browser.open":
             if let text = params?["url"] as? String, text.count <= Self.maximumOpenTabText,
                let url = URL(string: text), url.isAgentPanePreview {

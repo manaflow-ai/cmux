@@ -6,9 +6,8 @@ public import AppKit
 ///
 /// One per drag source. Feed it the live slot on every drag update with `update(_:)`; call
 /// `reset()` when the drag ends or is cancelled so the next drag starts quiet. The slot is any
-/// `Hashable` (an insertion index, a row id, an enum of "before X / into group Y"), so every
-/// reorderable list (sidebar workspaces, pinned rows, tabs, spaces, the model picker in the
-/// webview) shares this one rule.
+/// `Hashable` (an insertion index, a row id, an enum of "before X / into group Y"), shared by
+/// tab drags in the vertical left sidebar.
 ///
 /// System settings: the tap goes through `NSHapticFeedbackManager.defaultPerformer`, which plays
 /// nothing when the person turned off "Force Click and haptic feedback" in System Settings >
@@ -54,7 +53,7 @@ public struct DragReorderHaptics<Slot: Hashable> {
     }
 }
 
-/// The one place cmux plays a drag-reorder tap, so native lists and the webview bridge share it.
+/// The one place cmux plays a tab drag-reorder tap.
 extension NSHapticFeedbackManager.FeedbackPattern {
     /// Plays this tap now, through the system performer (which honours the trackpad setting),
     /// when `ui.haptics.dragReorder` (`DesignSettings.shared.dragReorderHaptics`) is on.
@@ -62,14 +61,5 @@ extension NSHapticFeedbackManager.FeedbackPattern {
         guard DesignSettings.shared.dragReorderHaptics else { return }
         // `.now` so the tap lands with the frame that shows the rows moving.
         NSHapticFeedbackManager.defaultPerformer.perform(self, performanceTime: .now)
-    }
-
-    /// The webview bridge's names for the taps (`haptic.dragReorder` messages); nil for an unknown name.
-    public init?(dragReorderBridgeName name: String) {
-        switch name {
-        case "alignment": self = .alignment
-        case "levelChange": self = .levelChange
-        default: return nil
-        }
     }
 }
