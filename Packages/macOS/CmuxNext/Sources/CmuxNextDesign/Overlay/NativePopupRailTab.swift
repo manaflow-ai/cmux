@@ -85,13 +85,13 @@ final class NativePopupRailTab: NSView {
         return nil
     }
 
-    /// The symbols row draws each mark in the theme's text colour (AgentMark `tint`); the named
-    /// placements keep the brand's own colours, as the web tabs do.
+    /// Every placement draws the brand's own colours (the symbols row too): a provider's mark is never
+    /// whited out to the theme's text colour.
     private func markImage() -> NSImage? {
         guard let mark = row.mark else { return nil }
         if placement == .symbols {
             guard let brand = AgentBrandCatalog.brand(for: mark)?.rawValue else { return nil }
-            return AgentBrandCatalog.templateImage(brand: brand, size: Self.markSize)
+            return AgentBrandCatalog.brandImage(brand: brand, size: Self.markSize)
         }
         guard let spec = AgentBrandCatalog.spec(forAgent: mark, pointSize: Double(Self.markSize)) else { return nil }
         let image = NSImage(size: NSSize(width: Self.markSize, height: Self.markSize), flipped: false) { rect in
