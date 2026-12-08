@@ -127,12 +127,26 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   expect(ms).toBeLessThan(5_000);
 });
 
-test("the composer's Environment variables link opens Projects & Setup; an old link follows the card there", () => {
-  // CloudOptionsMenu opens `<scheme>://settings/projects`; the app passes it through as `#/settings/projects`
-  // (DeepLink+AppLink.swift settingsPassThrough), with no route of its own.
-  expect(resolveSettingsLink("projects", undefined)).toMatchObject({ section: "projects", missing: null });
-  // The card's old home: `cloud/cloudEnvironments` now lands on the card on its own page.
-  const { section, focus } = splitSettingsPath("cloud/cloudEnvironments");
+test("Environments deep links open Settings > Environments on the chat's project subpage and section", () => {
+  const { section, focus } = splitSettingsPath("projects/env_01JABC-network");
+  expect(resolveSettingsLink(section, focus)).toMatchObject({
+    section: "projects",
+    focus: "env_01JABC-network",
+    missing: null,
+  });
+  expect(resolveSettingsLink("projects", "env_01JABC")).toMatchObject({
+    section: "projects",
+    focus: "env_01JABC",
+    missing: null,
+  });
+});
+
+test("the Environments category and card links resolve directly to projects", () => {
+  expect(resolveSettingsLink("projects", undefined)).toMatchObject({
+    section: "projects",
+    missing: null,
+  });
+  const { section, focus } = splitSettingsPath("projects/cloudEnvironments");
   expect(resolveSettingsLink(section, focus)).toMatchObject({
     section: "projects",
     card: "cloudEnvironments",

@@ -36,6 +36,7 @@ public final class DiffPageProvider: PageProvider {
 
     /// The tab's repository grant, nil while it shows the empty state.
     public internal(set) var ready: Task<DiffTabReady, any Error>?
+    public internal(set) var lost: DiffTabLost? // why it shows the empty state (DiffPageProvider+Empty.swift)
     /// A chat patch tab's newer patch on its way in (``show(_:from:reload:)``).
     var reshowing: Task<Void, Never>?
     private let sidecar: (any DiffSidecarRunning)?
@@ -90,8 +91,9 @@ public final class DiffPageProvider: PageProvider {
 
     public init(ready: Task<DiffTabReady, any Error>?, sidecar: (any DiffSidecarRunning)?, languages: DiffLanguageFeed?,
          host: (any DiffTabHosting)? = nil, stores: DiffPageStores? = nil, git: (any DiffGitRunning)? = nil,
-         machine: String? = nil, chatPatch: Bool = false) {
+         machine: String? = nil, chatPatch: Bool = false, lost: DiffTabLost? = nil) {
         self.chatPatch = chatPatch
+        self.lost = lost
         self.ready = ready
         self.machine = machine
         self.stores = stores
@@ -101,9 +103,6 @@ public final class DiffPageProvider: PageProvider {
         self.host = host
         remote = git?.isRemote == true
     }
-
-    /// The tab shows the empty state (no repository yet).
-    public var isPicking: Bool { ready == nil && !isClosed }
 
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard !isClosed else { throw PageError.closed }
@@ -163,7 +162,7 @@ public final class DiffPageProvider: PageProvider {
     }
 
     private func config() async throws -> JSONValue {
-        guard let ready else { return await withStores(["pick": true]) }
+        guard let ready else { return await pickConfig() }
         do {
             let tab = try await ready.value
             // A turn the tab got after its grant (the header's Changes) is offered as Last turn too.
@@ -174,15 +173,9 @@ public final class DiffPageProvider: PageProvider {
             return served
         } catch let failure as DiffTabFailure {
             return DiffPageConfig.failure(title: failure.title, message: failure.message)
+        } catch let gone as DiffTabLost {
+            return await pickConfig(lost: gone, from: ready)
         }
-    }
-
-    private static func withoutRemoteWhitespace(_ config: JSONValue) -> JSONValue {
-        guard case .object(var members) = config, case .object(var payload)? = members["payload"],
-              let capabilities = payload["sessionCapabilities"]?.arrayValue else { return config }
-        payload["sessionCapabilities"] = .array(capabilities.filter { $0.stringValue != "session.ignoreWhitespace" })
-        members["payload"] = .object(payload)
-        return .object(members)
     }
 
     /// Shows the repository `folder` is in, from `source` (`cmux.diff.open`, a
@@ -197,6 +190,7 @@ public final class DiffPageProvider: PageProvider {
         await retire()
         guard !isClosed else { throw PageError.closed }
         ready = host.prepare(repository, source: source)
+        lost = nil
         host.opened(repository, source: source)
         startPreopen()
         return try await config()

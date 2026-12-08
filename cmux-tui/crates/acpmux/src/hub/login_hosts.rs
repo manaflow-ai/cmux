@@ -126,6 +126,7 @@ impl Hub {
         );
         if ended {
             agent_host::remove_artifacts(dir, record);
+            self.hosts_changed(None);
             self.append(session, "mux", "host_ended", json!({"reason": "login_ended"}));
         } else {
             self.mark_unadoptable(session, json!({"reason": "login_ended"}));

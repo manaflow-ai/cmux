@@ -441,7 +441,7 @@ final class FocusEffectApplier: FocusEffectApplying {
         if context.terminal { next.insert(.terminalFocused) }
         if context.browser { next.insert(.browserFocused) }
         if context.agent { next.insert(.agentPaneFocused) }
-        if case .addressBar = controller.focus.state.resolved { next.insert(.omnibarFocused) }
+        if case .addressBar = controller.focus.state.resolved { next.insert(.omnibarFocused) } else if NewTabPage.editingOmnibar(in: controller.content) != nil { next.insert(.omnibarFocused) }
         // The same rule as `KeyRouter.keyContext`: the focused page's id (diff, markdown, code editor).
         switch services.keyRouter.focusedPage(in: controller)?.descriptor.id {
         case KeyRouter.diffPageID?: next.insert(.diffViewerFocused)

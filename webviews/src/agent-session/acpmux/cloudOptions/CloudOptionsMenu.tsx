@@ -1,22 +1,19 @@
 import { useContext, useEffect, useRef, useState } from "react";
+import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
-import { openCloudEnvironment } from "../cloudEnvironment";
-import { environmentForStart } from "../cloudEnvironmentChoice";
-import { cloudCatalogHost } from "../cloudV2Catalog";
+import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
-import { settingsLink } from "../links";
+import { openAppLink, settingsLink } from "../links";
 import { Icon } from "../icons/Icon";
 import { postNative } from "../native";
 import { OnNewTab } from "../newTabComposer";
-import { cloudOptionsFace, cloudSizeCompact, type CloudSnapshotRow } from "./cloudOptionsModel";
+import { cloudOptionsFace, cloudSizeCompact } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
-import { McpSection } from "./McpSection";
-import { setMcpSettingsOpener } from "./mcpSettingsOpener";
-import { SnapshotSection } from "./SnapshotSection";
+import { folderDisplayName, matchingFolderEnvironment, publishCloudEnvironments, quickEnvironment } from "./envQuick";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
@@ -44,37 +41,63 @@ function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; 
   );
 }
 
+type ProjectSetupPart = "variables" | "script" | "secrets" | "network";
+
+function projectFocusToken(environment: string | undefined, part: ProjectSetupPart): string {
+  return environment ? `${environment}-${part}` : part;
+}
+
+/** Encodes a selected folder or repo that does not yet have a saved Cloud environment as an ASCII focus token
+ *  (`project__<name>` or `repo__<owner>__<name>`) accepted by Swift `AgentPaneModel.settingsRoute`. */
+function unconfiguredProjectFocus(cwd: string | undefined, repo: string | undefined): string | undefined {
+  const cleanPart = (raw: string) =>
+    raw
+      .trim()
+      .replace(/[^A-Za-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+  if (repo?.includes("/")) {
+    const [owner, name] = repo.split("/");
+    const cleanOwner = cleanPart(owner ?? "");
+    const cleanName = cleanPart(name ?? "");
+    if (cleanOwner && cleanName) return `repo__${cleanOwner}__${cleanName}`.slice(0, 100);
+  }
+  const folder = folderDisplayName(cwd);
+  if (folder) {
+    const clean = cleanPart(folder);
+    if (clean) return `project__${clean}`.slice(0, 100);
+  }
+  return undefined;
+}
+
 /// The composer's Cloud options trigger, right beside the Cloud picker while a new chat runs on Cloud (or Auto,
-/// which may land there): a compact sliders icon that opens a cascading submenu for team, machine size, snapshot,
-/// environment variables, and MCP servers (`cloud.startChat`). Icon only, in every state: no team, size or
-/// snapshot is ever drawn beside it (Austin, cmux#75258: "make sure there are never text that go alongside this
-/// icon"). An overridden option ("Acme · M") is in its accessible name and hover tooltip only.
+/// which may land there): a compact sliders icon that opens team and machine-size overrides plus direct links to
+/// each Projects & Setup section (`cloud.startChat`). Icon only, in every state: no team, size or snapshot is ever
+/// drawn beside it (Austin, cmux#75258: "make sure there are never text that go alongside this icon"). An overridden
+/// option ("Acme · M") is in its accessible name and hover tooltip only.
 export function CloudOptionsMenu({
   value,
   onChange,
   disabled = false,
+  cwd,
+  repo,
   call = postNative,
-}: CloudOptionsPick & { disabled?: boolean; cwd?: string; call?: Call }) {
+}: CloudOptionsPick & { disabled?: boolean; cwd?: string; repo?: string; call?: Call }) {
   const t = useT();
   const newTab = useContext(OnNewTab);
   const [open, setOpen] = useState(false);
   const teams = useCloudTeams();
   const plan = useCloudPlan();
-  const [snapshots, setSnapshots] = useState<CloudSnapshotRow[]>([]);
   const label = t("cloudOptions.label");
-  const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
-  const pickedFace = cloudOptionsFace(value, teams, snapshotName);
+  const pickedFace = cloudOptionsFace(value, teams);
   const name = pickedFace ? `${label}: ${pickedFace}` : label;
   // No Cloud plan (`plan.state` `none`; `unknown` never locks): Cloud itself is locked, so the trigger shows a lock,
-  // snapshot/env/MCP submenus are read-only, the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable
-  // so someone with a paid team can switch to it directly.
+  // the menu leads with cmux NEXT Plus's Upgrade, and Team stays pickable so someone with a paid team can switch to
+  // it directly.
   const locked = cloudPlanHoldsSend(plan);
   const entryPlan = CLOUD_PLAN_IDS[0];
   const handleChange = (patch: Partial<CloudOptionsState>) => {
     onChange(patch);
-    if (isCloudSize(patch.size)) void call("cloud.spare.warm", { size: patch.size }).catch(() => undefined);
   };
-  const section = { value, onChange: handleChange, disabled: disabled || locked };
   const currentTeam =
     (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
     teams.find((team) => team.active)?.name;
@@ -82,27 +105,114 @@ export function CloudOptionsMenu({
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
+  const envScopeKey = `${value.environment ?? ""}|${cwd ?? ""}|${repo ?? ""}`;
+  const [envLookup, setEnvLookup] = useState<{
+    key: string;
+    matched: CloudEnvironment | null;
+    active: CloudEnvironment | null;
+  } | null>(null);
+  const [networkSaving, setNetworkSaving] = useState(false);
+  const envReadSeq = useRef(0);
+  const activeEnv = envLookup?.key === envScopeKey ? envLookup.active : null;
+  const matchedEnv = envLookup?.key === envScopeKey ? envLookup.matched : null;
+
+  useEffect(() => {
+    if (!open || locked) return;
+    const mine = ++envReadSeq.current;
+    const scopeKey = envScopeKey;
+    void call("cloud.environment.list", {})
+      .then((list) => {
+        if (mine !== envReadSeq.current) return;
+        const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
+        publishCloudEnvironments(environments);
+        const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
+        const active = quickEnvironment(environments, value.environment, cwd, repo) ?? null;
+        setEnvLookup({ key: scopeKey, matched, active });
+      })
+      .catch(() => {
+        if (mine === envReadSeq.current) setEnvLookup({ key: scopeKey, matched: null, active: null });
+      });
+  }, [call, cwd, envScopeKey, locked, open, repo, value.environment]);
+
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
   // fallback for a page with no app (the gallery, the mock).
-  const openSettings = (section: SettingsSection) => {
+  // `environment`: Settings > Environments opens directly on that project's subpage and exact section (`?focus=<token>`).
+  const openSettings = (section: SettingsSection, environment?: string) => {
     setOpen(false);
-    call("action.run", { id: "openSettings", section }).catch(() => {
-      const link = document.createElement("a");
-      link.href = settingsLink(SETTINGS_PATHS[section]);
-      link.click();
-    });
+    call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
+      openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
+    );
   };
-  const openSettingsRef = useRef(openSettings);
-  useEffect(() => {
-    openSettingsRef.current = openSettings;
-  });
 
-  // The MCP section's "Manage" row: Settings > Integrations > Connections.
-  useEffect(() => {
-    setMcpSettingsOpener(() => openSettingsRef.current("connections"));
-    return () => setMcpSettingsOpener(undefined);
-  }, []);
+  // Opens Settings > Environments directly on the chat's selected project/folder (or Default when No folder)
+  // and scrolls straight to the requested section.
+  // Always call `openSettings` synchronously inside the user's click gesture: awaiting `cloud.environment.list`
+  // before `action.run` (`openSettings`) drops/races the gesture on the first click while EnvironmentsSetup
+  // already resolves `project__<name>`, `repo__<owner>__<name>`, and bare section tokens against saved environments.
+  const openEnvironmentSetup = (part: ProjectSetupPart) => {
+    setOpen(false);
+    const target =
+      value.environment && value.environment !== AUTO_ENVIRONMENT
+        ? value.environment
+        : envLookup?.key === envScopeKey
+          ? (matchedEnv?.id ??
+            unconfiguredProjectFocus(cwd, repo) ??
+            activeEnv?.id ??
+            environmentForStart(value.environment))
+          : (unconfiguredProjectFocus(cwd, repo) ?? environmentForStart(value.environment));
+    openSettings("projects", projectFocusToken(target, part));
+  };
+
+  const toggleNetworkAccess = (fullAccess: boolean) => {
+    if (!activeEnv || disabled || networkSaving) return;
+    const previous = activeEnv;
+    const scopeKey = envScopeKey;
+    const nextNetwork = { ...previous.network, mode: fullAccess ? ("full" as const) : ("limited" as const) };
+    const optimistic = { ...previous, network: nextNetwork };
+    setEnvLookup((current) =>
+      current && current.key === scopeKey
+        ? {
+            ...current,
+            active: optimistic,
+            matched: current.matched?.id === previous.id ? optimistic : current.matched,
+          }
+        : current,
+    );
+    setNetworkSaving(true);
+    void call("cloud.environment.update", {
+      id: previous.id,
+      patch: { network: nextNetwork },
+    })
+      .then((updated) => {
+        if (updated && typeof updated === "object" && "id" in updated && "network" in updated) {
+          const next = updated as CloudEnvironment;
+          setEnvLookup((current) =>
+            current && current.key === scopeKey
+              ? {
+                  ...current,
+                  active: next,
+                  matched: current.matched?.id === next.id ? next : current.matched,
+                }
+              : current,
+          );
+        }
+      })
+      .catch(() => {
+        setEnvLookup((current) =>
+          current && current.key === scopeKey
+            ? {
+                ...current,
+                active: previous,
+                matched: current.matched?.id === previous.id ? previous : current.matched,
+              }
+            : current,
+        );
+      })
+      .finally(() => {
+        setNetworkSaving(false);
+      });
+  };
 
   const upgrade = (planId: CloudPlanId) => {
     setOpen(false);
@@ -185,42 +295,51 @@ export function CloudOptionsMenu({
             />
           </Submenu>
           <MenuSeparator />
-          <Submenu
-            className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu"
-            label={<SubmenuRowLabel icon="terminal" label={t("cloudOptions.snapshot")} value={snapshotName} />}
-          >
-            <SnapshotSection
-              {...section}
-              team={value.team}
-              // The app's host unless Cloud v2 answers the list (cloudV2Catalog.ts); a caller's own `call` stays.
-              load={(team) =>
-                (call === postNative ? cloudCatalogHost : call)("cloud.snapshot.list", team ? { team } : {})
-              }
-              onLoaded={setSnapshots}
-              onOpenSetup={() => {
-                setOpen(false);
-                const envId = environmentForStart(value.environment);
-                openCloudEnvironment({ ...(envId ? { environmentId: envId } : {}), section: "script" });
-              }}
-              onOpenSettings={() => openSettings("cloud")}
-            />
-          </Submenu>
           <MenuItem
-            className="acpmux-cloud-options-sub"
             data-value="cloudOptions.env"
-            disabled={section.disabled}
-            onSelect={() => openSettings("projects")}
+            className="acpmux-cloud-options-sub"
+            onSelect={() => openEnvironmentSetup("variables")}
           >
             <SubmenuRowLabel icon="credential.consent" label={t("cloudOptions.env.title")} />
           </MenuItem>
-          <Submenu
+          <MenuItem
+            data-value="cloudOptions.script"
             className="acpmux-cloud-options-sub"
-            popupClassName="acpmux-access-menu acpmux-cloud-options-submenu-panel"
-            label={<SubmenuRowLabel icon="extension" label={t("cloudOptions.mcp.title")} />}
+            onSelect={() => openEnvironmentSetup("script")}
           >
-            <McpSection {...section} bare />
-          </Submenu>
+            <SubmenuRowLabel icon="terminal" label={t("cloudOptions.script")} />
+          </MenuItem>
+          <MenuItem
+            data-value="cloudOptions.secrets"
+            className="acpmux-cloud-options-sub"
+            onSelect={() => openEnvironmentSetup("secrets")}
+          >
+            <SubmenuRowLabel icon="security.lock" label={t("cloudOptions.secrets")} />
+          </MenuItem>
+          <MenuItem
+            data-value="cloudOptions.network"
+            className="acpmux-cloud-options-sub acpmux-cloud-options-network-item"
+            closeOnClick={false}
+            disabled={disabled || locked || !activeEnv || networkSaving}
+            onSelect={() => {
+              const currentFull = activeEnv ? activeEnv.network.mode === "full" : true;
+              toggleNetworkAccess(!currentFull);
+            }}
+            trailing={
+              <span
+                className="ui-switch acpmux-cloud-options-network-switch"
+                data-size="sm"
+                data-checked={activeEnv ? (activeEnv.network.mode === "full" ? "" : undefined) : ""}
+                data-disabled={disabled || locked || !activeEnv || networkSaving ? "" : undefined}
+                data-cloud-options-network-toggle=""
+                aria-hidden="true"
+              >
+                <span className="ui-switch-thumb" />
+              </span>
+            }
+          >
+            <SubmenuRowLabel icon="network" label={t("cloudOptions.network")} />
+          </MenuItem>
         </MenuPopup>
       </Menu>
     </span>
