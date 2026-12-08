@@ -2515,7 +2515,8 @@ mod over_budget_tests {
     fn an_over_budget_machine_runs_at_most_two_compactor_sessions_and_widens_when_it_has_room() {
         let over = Arc::new(AtomicBool::new(true));
         let read = over.clone();
-        let slots = Slots::with_budget(16, 0, Box::new(move || read.load(Ordering::SeqCst)));
+        // Spare slots: on the base a freed slot would start a warm session here.
+        let slots = Slots::with_budget(16, 4, Box::new(move || read.load(Ordering::SeqCst)));
         let holding = Arc::new(AtomicUsize::new(0));
         let workers: Vec<_> = (0..6)
             .map(|_| {
@@ -2527,7 +2528,12 @@ mod over_budget_tests {
                 })
             })
             .collect();
-        std::thread::sleep(Duration::from_millis(500));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while holding.load(Ordering::SeqCst) < OVER_BUDGET_SESSIONS && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The cap is an upper bound: no later read may see more than two.
+        std::thread::sleep(Duration::from_millis(300));
         assert_eq!(holding.load(Ordering::SeqCst), OVER_BUDGET_SESSIONS);
         assert!(!slots.rewarm(4), "no warm session starts over budget");
 
