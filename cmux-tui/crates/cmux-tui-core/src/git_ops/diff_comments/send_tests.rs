@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::send::{prompt_id, reservation_path, reserve, send_with, sweep_reservations};
 use super::{File, Store, fingerprint};
-use crate::mux::agent_message_pump::Handover;
+use crate::mux::agent_message_pump::{Handover, PhoneWait};
 use crate::resource_router::{ParsedResourceRequest, parse_resource_request};
 use crate::{Mux, SurfaceOptions};
 
@@ -143,6 +143,34 @@ fn a_phones_review_is_handed_over_as_the_phone() {
         assert!(sent.is_err(), "{sent:?}");
         assert_eq!(named.into_inner(), Some(phone.map(str::to_owned)));
     }
+}
+
+/// T45: a phone's review acpmux holds back for now says why, in the phone's words, never naming
+/// acpmux: the phone is still being set up on this Mac, or its access changed on the way. Nothing
+/// went out, so the key is free for the next try.
+#[test]
+fn a_phones_held_back_review_says_why() {
+    let session = session("held");
+    let handed = RefCell::new(Vec::new());
+    for (wait, copy) in [
+        (
+            PhoneWait::Pending,
+            "nothing was sent: this Mac is still setting up this phone's access; try again in a \
+             moment",
+        ),
+        (
+            PhoneWait::AccessChanged,
+            "nothing was sent: this phone's access to this Mac changed while the review was on \
+             its way; send it again",
+        ),
+    ] {
+        let held = send(&session, &request("Review", KEY), Handover::PhoneWaits(wait), &handed);
+        let held = held.unwrap_err();
+        assert_eq!(held.details["reason"], "no_session", "{held:?}");
+        assert_eq!(held.details["extra"]["message"], copy, "{wait:?}: {held:?}");
+    }
+    let sent = send(&session, &request("Review", KEY), Handover::Delivered, &handed).unwrap();
+    assert_eq!(sent["value"]["cleared"], json!(["a", "b"]), "{sent}");
 }
 
 #[test]

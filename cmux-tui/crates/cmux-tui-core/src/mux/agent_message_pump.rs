@@ -81,8 +81,20 @@ pub(crate) enum Handover {
     PhoneRemoved,
     /// acpmux is down, runs no such session or moves it: nothing went out.
     Unreachable,
+    /// acpmux holds the paired phone's link back for now, why: nothing went out, and it goes
+    /// again later, as when acpmux is unreachable.
+    PhoneWaits(PhoneWait),
     /// The prompt went out and acpmux never accepted it: why.
     Unsettled(String),
+}
+
+/// Why acpmux holds a paired phone's link back for now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhoneWait {
+    /// The phone has no pairing record on this Mac yet (`device.pending`).
+    Pending,
+    /// The phone's Full access changed after its link opened (`device.full_access_changed`).
+    AccessChanged,
 }
 
 /// What one delivery's turn in a pass left.
@@ -259,7 +271,8 @@ impl Mux {
                 }
                 Err(_) => {
                     self.report_internal_diagnostic("agent message pump could not read a delivery");
-                    let went_out = !matches!(handover, Handover::Unreachable);
+                    let went_out =
+                        !matches!(handover, Handover::Unreachable | Handover::PhoneWaits(_));
                     self.remember_unnoted(id, recipient, went_out);
                     Pumped::Waits
                 }
@@ -278,7 +291,7 @@ impl Mux {
             Handover::Delivered => ("delivered", None),
             Handover::Failed(error) => ("failed", Some(clip(&error, ERROR_MAX))),
             Handover::PhoneRemoved => ("failed", Some(PHONE_REMOVED.to_owned())),
-            Handover::Unreachable => return Pumped::Unreachable,
+            Handover::Unreachable | Handover::PhoneWaits(_) => return Pumped::Unreachable,
             Handover::Unsettled(error) => {
                 let noted = self.note_agent_message_attempt(id, recipient, &error).is_ok();
                 if !noted {

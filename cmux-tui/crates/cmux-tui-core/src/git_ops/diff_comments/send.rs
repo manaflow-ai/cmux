@@ -36,7 +36,7 @@ use super::{
 use crate::Mux;
 use crate::git_ops::checkpoint::ledger;
 use crate::git_ops::checkpoint::store::{hex, private_directory, read_json, write_json};
-use crate::mux::agent_message_pump::{Handover, PHONE_REMOVED};
+use crate::mux::agent_message_pump::{Handover, PHONE_REMOVED, PhoneWait};
 use crate::resource::ResourceError;
 use crate::resource_router::ParsedResourceRequest;
 
@@ -126,6 +126,10 @@ pub(super) fn send_with(
                      session {acp_session}"
                 );
                 return Err(failed("no_session", message));
+            }
+            Handover::PhoneWaits(wait) => {
+                release(&reservation);
+                return Err(failed("no_session", format!("nothing was sent: {}", waits_for(wait))));
             }
             Handover::Failed(error) => {
                 release(&reservation);
@@ -268,6 +272,18 @@ fn note(fields: &serde_json::Map<String, Value>) -> Result<Option<&str>, Resourc
             Some("text"),
             format!("text must be a note of at most {MAX_PROMPT_BYTES} bytes"),
         )),
+    }
+}
+
+/// Why a paired phone's review waits, told to the phone (the same words as the phone's lane).
+fn waits_for(wait: PhoneWait) -> &'static str {
+    match wait {
+        PhoneWait::Pending => {
+            "this Mac is still setting up this phone's access; try again in a moment"
+        }
+        PhoneWait::AccessChanged => {
+            "this phone's access to this Mac changed while the review was on its way; send it again"
+        }
     }
 }
 

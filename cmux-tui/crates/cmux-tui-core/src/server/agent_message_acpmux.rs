@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::super::Refusal;
 use super::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal};
 use crate::agent_message_prompt::{provenance, render};
-use crate::mux::agent_message_pump::Handover;
+use crate::mux::agent_message_pump::{Handover, PhoneWait};
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn, clip};
 
 /// How long a hand-over waits for acpmux to name the session.
@@ -126,7 +126,8 @@ impl crate::mux::Mux {
             Err(error) => {
                 return match lane_refusal(&error) {
                     Some(Refusal::PhoneRemoved) => Handover::PhoneRemoved,
-                    Some(Refusal::PhoneLanePending) | None => Handover::Unreachable,
+                    Some(Refusal::PhoneLanePending) => Handover::PhoneWaits(PhoneWait::Pending),
+                    None => Handover::Unreachable,
                     Some(_) => Handover::Failed(error.to_string()),
                 };
             }
@@ -189,7 +190,7 @@ impl crate::mux::Mux {
             Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
                 if socket.phone().is_some() && data["reason"] == "device.full_access_changed" =>
             {
-                Handover::Unreachable
+                Handover::PhoneWaits(PhoneWait::AccessChanged)
             }
             Ok(Heard::Answered(Err(
                 LinkError::Rpc(message, _)
