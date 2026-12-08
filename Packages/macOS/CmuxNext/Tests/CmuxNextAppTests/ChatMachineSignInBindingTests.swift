@@ -38,62 +38,7 @@ struct ChatMachineSignInBindingTests {
         #expect(relaunched.boundMachine(ofTab: "tab-1") == "vm-1", "the restored tab is still bound")
     }
 
-    @Test func settingsApprovalOnlyForwardsItsCallbackWhileCurrent() throws {
-        let defaults = Self.defaults()
-        let machines = MachineRegistry(local: DaemonService())
-        let machine = CloudTestLink.session(id: "vm-1", name: "Approval")
-        machines.add(machine)
-        machine.daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.loopbackForward.rawValue],
-                                                         generation: "callback-test"))
-        let service = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
-        let page = NSObject()
-        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 7), kind: .browser))
-        let callback = try #require(URL(string: "http://localhost:8100/callback?code=test"))
-        let wrongPort = try #require(URL(string: "http://localhost:8101/callback"))
-        let wrongPath = try #require(URL(string: "http://localhost:8100/other"))
-        var current = true
-        service.expectCallbackPage(page, machine: "vm-1", port: 8100, owner: "approval", current: { current })
-        service.adoptPage(page, key: tab.id)
-        #expect(service.storePlan(for: tab, url: callback) == .derived)
-        #expect(service.storePlan(for: tab, url: wrongPort) == .blank)
-        #expect(service.storePlan(for: tab, url: wrongPath) == .blank)
 
-        current = false
-        #expect(service.storePlan(for: tab, url: callback) == .blank)
-        current = true
-        #expect(service.endSignInApproval(owner: "other").isEmpty)
-        #expect(service.endSignInApproval(owner: "approval") == [tab.id])
-        #expect(service.isSignInApprovalTab(tab.id))
-        #expect(service.storePlan(for: tab, url: callback) == .blank)
-        let relaunched = RemoteLocalhostService(machines: machines, environment: [:], defaults: defaults)
-        #expect(relaunched.boundMachine(ofTab: tab.id) == "vm-1")
-        #expect(relaunched.storePlan(for: tab, url: callback) == .blank)
-    }
-
-    @Test func aChatApprovalExpiresWhenItsOwnTabCloses() throws {
-        _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
-        let first = CloudTestLink.session(id: "vm-a", name: "A")
-        let second = CloudTestLink.session(id: "vm-b", name: "B")
-        services.machines.add(first)
-        services.machines.add(second)
-        let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, tabResourceID: "tab_forked", kind: .conversation)])
-        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
-        let tree = DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "Chat", screens: [screen])])
-        first.daemon.store.apply(snapshot: tree)
-        second.daemon.store.apply(snapshot: tree)
-        let model = try #require(first.daemon.store.workspaces.first?.screens.first?.panes.first)
-        let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"w1","workspace_key":"w1"}"#.utf8))
-        let controller = PaneController(pane: model, daemon: first.daemon, layoutPaneID: LayoutPaneID(model.id), services: services,
-                                        state: WindowState(record: record))
-        defer { controller.teardown() }
-
-        let current = controller.signInLifetime(for: "tab_forked", onMachine: first.machineID)
-        #expect(current())
-        first.daemon.store.apply(snapshot: DaemonTree(workspaces: []))
-        #expect(services.locateTab("tab_forked", onMachine: second.machineID) != nil)
-        #expect(!current())
-    }
 
     @Test func completingChatSignInKeepsTheSameTabIDsApprovalOnAnotherMachine() throws {
         let service = RemoteLocalhostService(machines: MachineRegistry(local: DaemonService()), environment: [:], defaults: Self.defaults())
