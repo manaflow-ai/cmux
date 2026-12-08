@@ -121,6 +121,25 @@ export function machineCard({
   return { ...base, usage: { kind: "readings", ...(loadRow ? { load: loadRow } : {}), memory } };
 }
 
+/// Whether `model` carries any machine detail beyond its name (size, state, usage readings/note, or an action
+/// such as Wake). Surfaces whose own row already names the machine (Session Info) omit the card when false.
+export function machineCardHasDetails(model: MachineCardModel | undefined, hasActions = false): boolean {
+  if (!model) return false;
+  if (hasActions) return true;
+  if (
+    model.specs &&
+    (model.specs.cpu !== undefined || model.specs.memoryGB !== undefined || model.specs.diskGB !== undefined)
+  ) {
+    return true;
+  }
+  if (model.status !== undefined) return true;
+  if (model.usage.kind === "unread") return true;
+  if (model.usage.kind === "readings" && (model.usage.load !== undefined || model.usage.memory !== undefined)) {
+    return true;
+  }
+  return false;
+}
+
 /// What a machine card puts in the environment picker's popover (EnvironmentPicker `card`): the card
 /// over the list, its rows (Wake machine) first in the list, and the heading over Continue on.
 export type PickerCard = {

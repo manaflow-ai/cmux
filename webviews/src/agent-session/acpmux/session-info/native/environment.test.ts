@@ -113,3 +113,110 @@ test("a move under way still shows its line with Cancel while the row offers no 
   const moving = rows({ cloud: cloud({ move: MOVES.moving }) }).find((row) => row.id === "place-move");
   expect(moving?.buttons?.map((button) => button.label)).toEqual([translate("place.move.cancel")]);
 });
+
+// https://github.com/manaflow-ai/cmux/issues/77326: the native machine card never repeats the machine name,
+// omits empty cards with no specs/status, and omits redundant trailing kind words across Cloud, SSH and Local.
+test("native Cloud machine card never repeats the machine name (with specs, without specs, or empty)", () => {
+  const withSpecs = rows({
+    summary: CLOUD_SUMMARY,
+    machineTitle: "machine-31",
+    machineCard: {
+      model: {
+        name: "machine-31",
+        specs: { cpu: 2, memoryGB: 4, diskGB: 20 },
+        status: "awake",
+        usage: { kind: "asleep" },
+      },
+    },
+  });
+  expect(withSpecs.find((row) => row.id === "machine")).toMatchObject({
+    title: "machine-31",
+    trailing: translate("composer.cloud"),
+  });
+  expect(withSpecs.find((row) => row.id === "machine-card")).toMatchObject({
+    title: [
+      translate("machineCard.specCpu", { n: "2" }),
+      translate("machineCard.specMemory", { n: "4" }),
+      translate("machineCard.specDisk", { n: "20" }),
+    ].join(" · "),
+    trailing: translate("machineCard.awake"),
+    tone: "done",
+  });
+  expect(withSpecs.find((row) => row.id === "machine-card")?.title).not.toContain("machine-31");
+
+  // No specs, paused: status is the card row's title (no duplicate machine name, no duplicate trailing status).
+  const noSpecsPaused = rows({
+    summary: CLOUD_SUMMARY,
+    machineTitle: "machine-31",
+    machineCard: {
+      model: { name: "machine-31", status: "paused", usage: { kind: "asleep" } },
+      wake: () => undefined,
+    },
+  });
+  const pausedCard = noSpecsPaused.find((row) => row.id === "machine-card");
+  expect(pausedCard?.title).toBe(translate("machineCard.asleep"));
+  expect(pausedCard?.trailing).toBeUndefined();
+  expect(noSpecsPaused.find((row) => row.id === "machine-card-wake")?.title).toBe(translate("machineCard.wake"));
+
+  // No specs, starting: status is the title with native spinner.
+  const noSpecsWaking = rows({
+    summary: CLOUD_SUMMARY,
+    machineTitle: "machine-31",
+    machineCard: { model: { name: "machine-31", status: "starting", usage: { kind: "asleep" } } },
+  });
+  expect(noSpecsWaking.find((row) => row.id === "machine-card")).toMatchObject({
+    title: translate("machineCard.waking"),
+    working: true,
+  });
+  expect(noSpecsWaking.find((row) => row.id === "machine-card")?.trailing).toBeUndefined();
+
+  // Neither specs nor status: omit the machine-card row entirely.
+  const emptyCard = rows({
+    summary: CLOUD_SUMMARY,
+    machineTitle: "machine-31",
+    machineCard: { model: { name: "machine-31", usage: { kind: "asleep" } } },
+  });
+  expect(emptyCard.some((row) => row.id === "machine-card")).toBe(false);
+});
+
+test("native machine row omits redundant trailing kind words across Cloud, SSH and Local and keeps cards Cloud-only", () => {
+  const cloudDup = rows({ summary: CLOUD_SUMMARY, machineTitle: translate("composer.cloud") }).find(
+    (row) => row.id === "machine",
+  );
+  expect(cloudDup?.title).toBe(translate("composer.cloud"));
+  expect(cloudDup?.trailing).toBeUndefined();
+
+  const sshRows = rows({
+    summary: { sessionId: "s", peer: "build-box", cwd: "/srv/atlas" },
+    peerKinds: { "build-box": "ssh" },
+    machineCard: {
+      model: { name: "build-box", specs: { cpu: 4 }, status: "awake", usage: { kind: "asleep" } },
+    },
+  });
+  expect(sshRows.find((row) => row.id === "machine")).toMatchObject({
+    title: "build-box",
+    trailing: translate("composer.envSSH"),
+  });
+  expect(sshRows.some((row) => row.id === "machine-card")).toBe(false);
+
+  const sshDup = rows({
+    summary: { sessionId: "s", peer: translate("composer.envSSH"), cwd: "/srv/atlas" },
+    peerKinds: { [translate("composer.envSSH")]: "ssh" },
+  }).find((row) => row.id === "machine");
+  expect(sshDup?.trailing).toBeUndefined();
+
+  const localRows = rows({
+    machineName: "Studio Mac",
+    machineCard: {
+      model: { name: "Studio Mac", specs: { cpu: 8 }, status: "awake", usage: { kind: "asleep" } },
+    },
+  });
+  expect(localRows.find((row) => row.id === "machine")).toMatchObject({
+    title: "Studio Mac",
+    trailing: translate("place.thisMac"),
+  });
+  expect(localRows.some((row) => row.id === "machine-card")).toBe(false);
+
+  const localDup = rows({ machineName: translate("place.thisMac") }).find((row) => row.id === "machine");
+  expect(localDup?.trailing).toBeUndefined();
+});
