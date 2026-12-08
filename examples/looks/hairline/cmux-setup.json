@@ -16,12 +16,6 @@
     // Hairline 8 px, Slate 6 px, Stone 10 px. Hairline Slate: "hairline-slate", and so on.
     "layout.paneBorder": "subtle",
 
-    // Focus is a ring, not a glow: two pixels in the standard contrast, around the focused pane too.
-    "focusRing.enabled": true,
-    "focusRing.style": "ring",
-    "focusRing.contrast": "standard",
-    "focusRing.width": 2,
-
     // The chat: a dense Inter at 14 px with a 1.55 line height, code at 0.9, a 760 px column.
     "agentPane.display.font.ui": "inter-tuned",
     "agentPane.display.font.preset": "system",

@@ -45,7 +45,7 @@ card insets).
 
 | File | What it does |
 | --- | --- |
-| `cmux-setup.json` | Picks the theme file; sets the chat and Markdown type, the column width, theme-coloured diffs, a compact grayscale sidebar with dots, an 8 px address field and a 2 px focus ring. |
+| `cmux-setup.json` | Picks the theme file; sets the chat and Markdown type, the column width, theme-coloured diffs, a compact grayscale sidebar with dots and an 8 px address field. |
 | `themes/instrument.json`, `themes/instrument-light.json` | The colour ladder, a terminal palette with neutral grays and the status hues, the chrome metrics (36 px title and tab bars, 256 px sidebar, 28 px rows, 13 px chrome text) and the 12 px pane corner. |
 | `agent-pane/theme.css` | The chat's muted and dim text, card fill and line, prompt fill and corner, all mixed from the theme's own colours. Menu tokens are included and take effect once menus read them. |
 

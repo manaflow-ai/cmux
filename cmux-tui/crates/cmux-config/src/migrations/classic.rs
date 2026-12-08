@@ -126,7 +126,6 @@ fn entries() -> Vec<(Rename, Option<&'static Mapped>)> {
     };
     vec![
         (rename(&["paneBorderColor"], &["layout", "paneBorderColor"]), None),
-        (rename(&["activePaneBorderColor"], &["focusRing", "color"]), None),
         (
             rename(&["notifications", "paneFlashColor"], &["notifications", "attention", "color"]),
             None,

@@ -60,7 +60,6 @@
   "diagnostics.focusLog": {"case": "keep", "why": "A diagnostic tool: records every keyboard focus change with its cause, to name the code behind a focus loss; off by default because it writes a file."},
   "drop.overlay.spring": {"case": "keep", "why": "A motion comparison for the drop overlay; the default is the shipped feel."},
   "drop.overlay.style": {"case": "keep", "why": "A look comparison of twelve drop overlay styles; the default outline is the chosen one."},
-  "focus.flashOnMove": {"case": "keep", "why": "Off until Leo judges the focus-ring flash live (code comment); the feature is not yet accepted."},
   "focus.inactiveTabStyle": {"case": "keep", "why": "A look comparison for unfocused pane tabs, also set from cmux.json; the default is the shipped look."},
   "focus.indicator": {"case": "keep", "why": "A look choice for what marks the focused pane, and it overrides cmux.json; the default is the chosen one."},
   "glass.lens": {"case": "keep", "why": "A look comparison for window glass; plain is the default and the Toggle Liquid Glass Lens action uses this choice."},

@@ -134,7 +134,6 @@ tunable drop.overlay.spring = .track
 tunable drop.overlay.style = .outline
 tunable floatingPane.cornerMode = .concentric
 tunable floatingPane.material = .none
-tunable focus.flashOnMove = false
 tunable focus.inactiveTabStyle = .fade
 tunable focus.indicator = .both
 tunable glass.hoverSurface = .hairline

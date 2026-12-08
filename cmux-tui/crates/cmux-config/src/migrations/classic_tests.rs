@@ -9,7 +9,6 @@ use super::*;
 fn classic() -> Value {
     json!({
       "paneBorderColor": "#112233",
-      "activePaneBorderColor": "#445566",
       "app": {
         "globalFontMagnification": 120,
         "newWorkspacePlacement": "end",
@@ -80,7 +79,6 @@ fn classic_settings_come_over_on_the_update() {
     let root = applied(&file, &rename_edits(&file));
     let expected = [
         ("layout.paneBorderColor", json!("#112233")),
-        ("focusRing.color", json!("#445566")),
         ("notifications.attention.color", json!("#778899")),
         ("notifications.attention.flash", json!(false)),
         ("notifications.attention.flashOnTyping", json!(false)),

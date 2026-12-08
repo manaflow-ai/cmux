@@ -5,10 +5,6 @@
   "settings": {
     "appearance.themeFile": "hairline",
     "layout.paneBorder": "subtle",
-    "focusRing.enabled": true,
-    "focusRing.style": "ring",
-    "focusRing.contrast": "standard",
-    "focusRing.width": 2,
     "agentPane.display.font.ui": "inter-tuned",
     "agentPane.display.font.preset": "system",
     "agentPane.display.font.size": 14,
