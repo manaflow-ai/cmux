@@ -983,9 +983,9 @@ final class AppServices {
 // Composition of the paid-plan path (plans/cmux-next/paid-plans-DESIGN.md §2); the logic is in CmuxNextAccounts/Billing.
 extension AppServices {
     /// The upgrade path every paywall takes: cmux.com Checkout as the signed-in account, returning to this build.
-    func paidPlanUpgrade() -> PaidPlanUpgrade {
+    func paidPlanUpgrade(open: @escaping @MainActor (URL) -> Void = { LinkRouter.shared.open($0) }) -> PaidPlanUpgrade {
         let client = cloud.isSignedIn ? accounts.billingClient : nil
-        return PaidPlanUpgrade(checkout: client.map(PaidPlanUpgrade.cmuxComCheckout), open: { LinkRouter.shared.open($0) },
+        return PaidPlanUpgrade(checkout: client.map(PaidPlanUpgrade.cmuxComCheckout), open: open,
                                scheme: cloud.configuration.callbackScheme, onboarding: PaidPlanOnboarding(defaults: .standard), pricing: StaticURL.pricing.url, web: cloud.configuration.authWebOrigin)
     }
 
