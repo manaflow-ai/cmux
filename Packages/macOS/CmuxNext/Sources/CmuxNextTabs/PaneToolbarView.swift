@@ -677,7 +677,10 @@ public final class PaneToolbarView: NSView {
     private func applyTint() {
         zoomButton.contentTintColor = performWithTheme { Palette.litGlyph }
         let fade = shrinkLeft
-        func ink(_ color: NSColor, _ index: Int) -> NSColor { fade?.index == index ? color.withAlphaComponent(color.alphaComponent * fade!.left) : color }
+        func ink(_ color: NSColor, _ index: Int) -> NSColor {
+            guard let fade, fade.index == index else { return color }
+            return color.withAlphaComponent(color.alphaComponent * fade.left)
+        }
         for (index, (button, item)) in zip(buttons, items).enumerated() {
             button.contentTintColor = performWithTheme { ink(item.lit ? Palette.litGlyph : Palette.textSecondary, index) }
         }
