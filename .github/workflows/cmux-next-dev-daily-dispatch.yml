@@ -128,12 +128,20 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           APP_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.app-token.outputs.token || '' }}
+          # If the App and GITHUB_TOKEN are spent, gh_budget_wait.cjs moves read
+          # requests to this CI pool token instead of waiting for the shared
+          # installation budget to reset. Writes still stay on GITHUB_TOKEN.
+          SPARE_READ_TOKEN: ${{ steps.pool-read.outputs.token }}
           # Minutes between DEV builds; 5 restores the old rate (the spacing below says why it is 30).
           DEV_BUILD_MIN_INTERVAL_MIN: ${{ vars.CI_DEV_BUILD_MIN_INTERVAL_MIN || '30' }}
           POOL_READ_TOKEN: ${{ steps.pool-read.outputs.token }}
         with:
           script: |
-            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
+            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({
+              github,
+              core,
+              spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined,
+            });
             const { owner, repo } = context.repo;
             // `api` (the App token when minted) for reads and the publisher
             // dispatch. The DEV build dispatch below stays on GITHUB_TOKEN
