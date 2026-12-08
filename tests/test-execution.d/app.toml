@@ -17,8 +17,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_app_ffi_pool_scope.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_app_ffi_pool_scope.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_app_ffi_release_linux_route.py"

@@ -2476,6 +2476,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_app_ffi_release_workflow.py
 
+      - name: Validate the app FFI release pool scope
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_app_ffi_pool_scope.py
+
       - name: Validate the cmux-mobile-ffi publish-and-pin pipeline
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mobile_ffi_pin.py
