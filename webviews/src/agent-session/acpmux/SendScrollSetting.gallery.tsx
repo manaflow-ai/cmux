@@ -14,7 +14,7 @@ function SettingRow({ checked }: { checked: boolean }) {
   const menu: ContextMenuItem[] = [
     {
       id: "scrollToBottomOnSend",
-      label: "Scroll to bottom when I send",
+      label: "Scroll to Bottom When I Send",
       checked,
       onSelect: () => setScrollToBottomOnSend(!checked),
     },
@@ -49,7 +49,7 @@ function ComposerHint({ checked }: { checked: boolean }) {
   const menu: ContextMenuItem[] = [
     {
       id: "scrollToBottomOnSend",
-      label: "Scroll to bottom when I send",
+      label: "Scroll to Bottom When I Send",
       checked,
       onSelect: () => setScrollToBottomOnSend(!checked),
     },
@@ -113,7 +113,7 @@ function SendScrollSettingFixture({ placement, initial }: Props) {
 
 export default componentEntry<Props>({
   id: "agent-pane.send-scroll-setting",
-  title: "Scroll to bottom when I send",
+  title: "Scroll to Bottom When I Send",
   area: "Agent pane",
   pane: true,
   height: 180,

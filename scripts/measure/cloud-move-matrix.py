@@ -39,6 +39,19 @@ from pathlib import Path
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
 FOREIGN_PREFIXES = ("ACPMUX_",)
 
+# The move refusal that hides which daemon had no acpmux (agent_transfer.rs Refusal::Unavailable), and what the rig
+# then reads on the machine: each daemon's HOME and acpmux variables (no HOME: no transfer host and no acpmux socket;
+# ACPMUX_SOCKET: no starter), acpmux's processes, homes and sockets, and what the machine's CLI says of its acpmux.
+UNAVAILABLE = "no acpmux or host to move chats with"
+VM_ACPMUX_PROBE = r"""echo "user=$(id -un) HOME=$HOME"
+for p in $(pgrep -u "$(id -u)" -x "cmux|cmux-tui" 2>/dev/null | head -5); do
+  echo "daemon $p: $(tr '\0' ' ' </proc/$p/cmdline 2>/dev/null | head -c 300)"
+  tr '\0' '\n' </proc/$p/environ 2>/dev/null | grep -E '^(HOME|ACPMUX_[A-Z_]*)=' | sed 's/^/  /'
+done
+pgrep -af acpmux 2>&1 | head -5
+ls -la "$HOME/.acpmux" "/tmp/acpmux-$(id -u)" 2>&1 | head -30
+cmux acp --json daemon status 2>&1 | head -c 1500"""
+
 
 def foreign(key: str) -> bool:
     return key in FOREIGN_KEYS or key.startswith(FOREIGN_PREFIXES)
@@ -255,7 +268,20 @@ class Scenario:
         name = label or ("move to cloud" if to != "here" else "bring back")
         self.step(name, ok == expect_ok, ms, app_steps_ms=steps, path=first.get("path"),
                   **({"why": why(ans, text)} if not ok else {}), **({"expected_refusal": True} if not expect_ok else {}))
+        if not ok and UNAVAILABLE in text:
+            self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
         return {"ok": ok, "machine": first.get("machine_id"), "ms": ms, "text": text}
+
+    def probe_acpmux(self, machine: str) -> None:
+        """After `agent_transfer.unavailable` (run 47726671988: every codex move refused in 1-1.5 s, no side named),
+        what each daemon's acpmux looks like, so the row says which side had none: the refusal drops the starter's
+        own error (cmux#31209), and the app's answer names no phases or side."""
+        code, _, text = self.cli(["acp", "--json", "daemon", "status"], 30, "probe-mac-acpmux")
+        probe = {"mac": {"exit": code, "status": text[-1500:]}}
+        if machine and machine != "here":
+            code, text = self.vm_sh(machine, VM_ACPMUX_PROBE, tag="probe-vm-acpmux")
+            probe["vm"] = {"machine": machine, "exit": code, "out": text[-3000:]}
+        self.row.setdefault("acpmux_probe", []).append(probe)
 
     def send(self, on: str, prompt: str = PROMPT, label: str = "") -> dict:
         t0 = time.monotonic()

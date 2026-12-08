@@ -66,6 +66,7 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
             // Read the size even while hidden, so the loop keeps following it.
             let size = OmnibarStyle.starIconSize
             if state != .hidden { applyImage(size: size) }
+            needsDisplay = true
         }
         density.start()
     }

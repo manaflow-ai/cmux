@@ -231,9 +231,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             (window as? ShellWindow)?.noteTrafficLights(lights)
             let local = convert(lights, from: nil)
             // One ink gap before the toggle's glyph and between glyphs (`TopRowSpacing.glyphGap`).
-            (lightsMaxX, lead) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk))
-            midY = WindowTitlebar.topRowLine(in: window).map { bounds.maxY - $0.centerY } ?? local.midY
+            (lightsMaxX, lead, midY) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk), local.midY)
         }
+        if let window, let line = WindowTitlebar.topRowLine(in: window) { midY = bounds.maxY - line.centerY } // full screen too (no lights)
         let presence = toolbarBandPresence
         let bandHeight = TopRowSpacing.buttonSide
         let fullBand = CGRect(x: lightsMaxX + lead, y: midY - bandHeight / 2,

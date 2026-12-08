@@ -89,8 +89,12 @@ enum OmnibarStyle {
     /// The plate's hover fill: Helium's over its dark bar, white at 12.8% (the bar's 68 to the plate's 92 of 255, measured
     /// from Lucas's screenshot 2026-11-18); over a light bar black at 6%, Chrome's light hover tone (not measured in Helium).
     static func starHoverFill(isDark: Bool) -> NSColor { isDark ? NSColor(white: 1, alpha: 0.128) : NSColor(white: 0, alpha: 0.06) } // colour-allow: Helium's measured star plate over its bar (Lucas 2026-11-18: "match it 1:1"); no theme token is this step
-    /// The Extensions puzzle's drawing side (`OmnibarMetrics.extensionsIconSize`): 16 pt of ink at Compact.
+    /// The Extensions puzzle's drawing side (`OmnibarMetrics.extensionsIconSize`).
     static var extensionsIconSize: CGFloat { metrics.extensionsIconSize }
+    /// Explicit More (⋮) box size from the 45%-ink icon table; nil falls back to `OverflowButton.paneGlyphSize`.
+    static var moreIconSize: CGFloat? { metrics.moreIconSize }
+    /// Explicit Annotate box size from the 45%-ink icon table; nil falls back to `AnnotatePageButton.side(star:)`.
+    static var annotateIconSize: CGFloat? { metrics.annotateIconSize }
     /// Between neighboring toolbar buttons (navigation, extensions, trailing
     /// buttons): Helium's `kToolbarIconDefaultMargin`, the base padding, which
     /// the toolbar's FlexLayout collapses to one gap.
@@ -110,7 +114,7 @@ enum OmnibarStyle {
         return (value * scale).rounded() / scale
     }
     /// The backing scale `view` draws at: its window's, else the main screen's (a view not in a window yet).
-    static func scale(of view: NSView?) -> CGFloat { view?.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    static func scale(of view: NSView?) -> CGFloat { view?.window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
     /// ``barHeight`` on the window's pixels.
     static func barHeight(scale: CGFloat) -> CGFloat { onPixels(barHeight, scale: scale) }
     /// ``buttonSize`` on the window's pixels: the toolbar buttons stay square.
@@ -145,7 +149,14 @@ enum OmnibarStyle {
     /// the bar less 2 pt on each side.
     static var chipSize: CGFloat {
         let inset = 2 * edgeInset
-        let side = min(token("omnibarIconViewSize") ?? barHeight - inset, barHeight - inset)
+        let maxSide = max(0, barHeight - inset)
+        if let chip = metrics.chipIconSize {
+            let icon = min(chip, maxSide)
+            let cap = max(Metrics.tabHeight - inset, icon)
+            let side = min(maxSide, cap)
+            return icon + (side - icon).rounded(.down)
+        }
+        let side = min(token("omnibarIconViewSize") ?? maxSide, maxSide)
         // The plate's margin around the icon is whole pixels at 2x: the icon then lands on the pixels a tab's icon
         // does (``tabColumn``).
         let icon = min(Metrics.tabIconSize, side)
@@ -166,7 +177,7 @@ enum OmnibarStyle {
     /// the icon on each side. Never nil now: Helium's column (the fallbacks below) is no longer drawn, and its
     /// removal is its own change.
     static var tabColumn: (icon: CGFloat, plate: CGFloat)? {
-        let icon = min(Metrics.tabIconSize, chipSize)
+        let icon = min(metrics.chipIconSize ?? Metrics.tabIconSize, chipSize)
         return (icon, (chipSize - icon) / 2)
     }
     /// How far the chip sits under the bar's center line: a tab snaps its icon's top to a pixel (`TabCell`), a half
@@ -223,8 +234,9 @@ enum OmnibarStyle {
     /// The chip's and each suggestion row's glyph side: the density's `omnibarIconSize` (Chrome's and Helium's
     /// `kLocationBarIconSize`, 16), else the icon row size for ``iconPointSize``.
     static var iconSide: CGFloat {
+        if let chip = metrics.chipIconSize { return min(chip, chipSize) }
         // Never past the chip it sits in: a custom density can shorten the bar under the exact size.
-        tabColumn?.icon ?? min(token("omnibarIconSize") ?? .iconRowSize(forLabelPointSize: iconPointSize), chipSize)
+        return tabColumn?.icon ?? min(token("omnibarIconSize") ?? .iconRowSize(forLabelPointSize: iconPointSize), chipSize)
     }
     /// The bar's text: 14 pt (`TypeScale.field`) at Standard, by density or `browser.omnibar.fontSize`.
     static var font: NSFont { Typography.system(size: metrics.fontSize, weight: TypeScale.regular) }
@@ -366,6 +378,16 @@ enum OmnibarStyle {
     /// The chip's glyph, the star in both states and the badges: Chrome's `kColorOmniboxResultsIcon` tone, the primary
     /// text at 83% (#C6C6C6 over Helium's dark bar, #464747 over its light one), where that reads on the bar.
     static var iconInk: NSColor { ink.iconColor(on: [chipHoverFill, Palette.pressedFill, starHoverFill(isDark: isDarkTheme)]) } // theme-scoped
+    /// Half-muted toolbar and omnibar ink on the New Tab page (`Palette.newTabMutedInk`).
+    static var newTabMutedInk: NSColor { Palette.newTabMutedInk } // theme-scoped
+    /// Quiet neutral profile disc plate on the New Tab page (`Palette.newTabProfilePlate`).
+    static var newTabProfilePlate: NSColor { Palette.newTabProfilePlate } // theme-scoped
+    /// Toolbar icon rest tint: half-muted on New Tab, crisp `iconInk` on real browser pages.
+    static func toolbarRestTint(isNewTab: Bool) -> NSColor { isNewTab ? newTabMutedInk : iconInk } // theme-scoped
+    /// Disabled toolbar button alpha: clear separation below the half-muted New Tab ink (Back/Forward 0.32, Reload 0.40).
+    static func toolbarDisabledAlpha(isNewTab: Bool, isReload: Bool) -> CGFloat {
+        isNewTab ? (isReload ? 0.40 : 0.32) : 0.35
+    }
     /// Whether the active theme scope is dark.
     static var isDarkTheme: Bool { Palette.addressBar.isDark } // theme-scoped
     /// The suggestion rows' glyphs, on the card: Chrome's results-icon tone, the theme's primary text at 83%.

@@ -80,6 +80,9 @@ export function includedOffer(tiers: InferenceTiers | undefined): IncludedOffer 
 /// since cmux includes them, whoever serves them (Austin 2026-12-06: "instead of particle's logo, let's use the cmux
 /// logo there"). A provider mark id, so no harness of the person's own answers it.
 export const INCLUDED_MARK = providerMarkId("cmux");
+/// That entry's name, as its tab's tooltip, its account corner and the Ask row say it: cmux, whoever serves the models
+/// (Austin 2026-12-06: "it should say cmux when i hover the model picker list"). A product name, never translated.
+export const INCLUDED_NAME = "cmux";
 
 export const includedEntryId = (provider: string): string =>
   provider
@@ -125,7 +128,7 @@ export function includedAsk(
   model: string | undefined,
 ): { agent: string; mark: string; model: string } | undefined {
   const offer = onCloud ? includedOfferFor(includedOffers(tiers), agent, model) : undefined;
-  return offer ? { agent: offer.provider, mark: INCLUDED_MARK, model: includedRowName(offer) } : undefined;
+  return offer ? { agent: INCLUDED_NAME, mark: INCLUDED_MARK, model: includedRowName(offer) } : undefined;
 }
 
 /// What a pick in the picker starts: an included entry is a view, so its pick is the agent that runs it with the
@@ -196,7 +199,7 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
       led.get(id) ??
       ({
         id,
-        name: offer.provider,
+        name: INCLUDED_NAME,
         mark: INCLUDED_MARK,
         ...(account ? { accountName: account } : {}),
         pickable: true,
@@ -236,13 +239,18 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
   const lead = offer
     ? own.map((entry) => ({
         ...entry,
-        name: offer.provider,
+        name: INCLUDED_NAME,
         mark: INCLUDED_MARK,
         models: entry.models.filter((row) =>
           offers.some((listed) => listed.agent === agent && `${listed.agent}/${listed.model}` === row.id),
         ),
       }))
-    : [...own];
+    : // A chat on the person's own login keeps its agent's own models: the included ones are another entry's (a
+      // thread started on a login is pinned to it, so it cannot move to them in place).
+      own.map((entry) => ({
+        ...entry,
+        models: entry.models.filter((row) => !offers.some((listed) => `${listed.agent}/${listed.model}` === row.id)),
+      }));
   if (!stands || !fresh.some((entry) => entry.id === stands)) return [...lead, ...fresh];
   return fresh.flatMap((entry) => (entry.id === stands ? lead : [entry]));
 }

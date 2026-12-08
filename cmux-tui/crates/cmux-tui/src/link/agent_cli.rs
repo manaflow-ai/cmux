@@ -331,7 +331,7 @@ impl Clock {
 pub(super) fn run(args: &[String]) -> i32 {
     // `preflight`: whether the machine would take the chat, asked before anything moves.
     if args.first().map(String::as_str) == Some("preflight") {
-        return preflight::run(&args[1..]);
+        return preflight::run(args.get(1..).unwrap_or_default());
     }
     let help = args.first().map(String::as_str) == Some("help")
         || args.iter().any(|arg| matches!(arg.as_str(), "-h" | "--help"));
@@ -1177,8 +1177,9 @@ fn login_gate(args: &Args, login: &Login) -> Result<(), Failed> {
 /// this cannot name keeps the login: the target decides, as before.
 fn login_serves(login: &Login, manifest: &Value) -> bool {
     use acpmux::agent_credentials::{AgentCredential, Family};
-    let harness =
-        manifest["asHarness"].as_str().or_else(|| manifest["session"]["harness"].as_str());
+    let harness = manifest.get("asHarness").and_then(Value::as_str).or_else(|| {
+        manifest.get("session").and_then(|session| session.get("harness")).and_then(Value::as_str)
+    });
     let Some(family) = harness.and_then(Family::of_harness) else { return true };
     AgentCredential::parse(&login.wire()).map_or(true, |credential| credential.family() == family)
 }
@@ -1413,7 +1414,7 @@ fn copy_file(
         let page = source
             .call("agent-transfer-read", params, CALL_TIMEOUT)
             .map_err(|e| Failed::call("source", &e))?;
-        let data = page["data"].as_str().unwrap_or_default();
+        let data = page.get("data").and_then(Value::as_str).unwrap_or_default();
         let len = BASE64.decode(data).map_or(0, |bytes| bytes.len() as u64);
         if len == 0 || offset + len > size {
             return Err(Failed::bad_answer(format!("the source served a bad page of {path}")));
@@ -1423,7 +1424,7 @@ fn copy_file(
         let written = target
             .call("agent-transfer-write", params, CALL_TIMEOUT)
             .map_err(|e| Failed::call("target", &e))?;
-        if written["next"].as_u64() != Some(offset + len) {
+        if written.get("next").and_then(Value::as_u64) != Some(offset + len) {
             return Err(Failed::bad_answer(format!("the machine took a page of {path} short")));
         }
         *pages += 1;
@@ -1478,7 +1479,8 @@ fn ask_landed_once(record: &Record) -> Asked {
             }
             Err(_) => return Asked::NoAnswer,
         };
-    match (answer["landed"].as_bool(), answer["forgotten"].as_bool()) {
+    let flag = |key: &str| answer.get(key).and_then(Value::as_bool);
+    match (flag("landed"), flag("forgotten")) {
         (Some(true), _) => Asked::Settled(true),
         // Only a forgotten move stays not landed.
         (Some(false), Some(true)) => Asked::Settled(false),
@@ -1641,7 +1643,7 @@ fn pin_begin(
         None => json!({"surface": args.surface}),
     };
     let answer = call_source(&args.from, "agent-transfer-source", params).ok()?;
-    let session = answer["session"].as_str().filter(|id| !id.is_empty())?;
+    let session = answer.get("session").and_then(Value::as_str).filter(|id| !id.is_empty())?;
     let record = Record {
         source_session_id: Some(session.to_owned()),
         source_tab: answer.get("tab").and_then(Value::as_str).map(str::to_owned),

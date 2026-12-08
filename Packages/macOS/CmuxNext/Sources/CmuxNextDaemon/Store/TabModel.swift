@@ -72,7 +72,7 @@ public final class TabModel: Identifiable {
     /// in the daemon, apart from ``notification``. Every client shows it; a client clears it
     /// when the person views the tab. This client's own write shows at once
     /// (``expectMarkedUnread(_:)``) and the record's echo confirms it.
-    public private(set) var markedUnread = false
+    public private(set) var markedUnread = false { didSet { refreshUnread() } }
     /// The mark as the daemon's tab record says it.
     @ObservationIgnored private var recordMarkedUnread = false
     /// A mark or clear this client sent that the record has not echoed yet.
@@ -103,7 +103,7 @@ public final class TabModel: Identifiable {
     /// `tab.update {attention}`, tab-attention-v1. It shows as the tab's unread dot and the
     /// workspace row's dot like ``markedUnread``, but viewing the tab keeps it: the agent's clear,
     /// a browser tab's navigation to another page, or the tab's close drops it in the daemon.
-    public private(set) var attention: TabAttention?
+    public private(set) var attention: TabAttention? { didSet { refreshUnread() } }
     @ObservationIgnored private var recordAttention: TabAttention?
     @ObservationIgnored private var pendingAttentionClear: TabAttention?
 
@@ -259,8 +259,8 @@ public final class TabModel: Identifiable {
     @ObservationIgnored weak var unreadPane: PaneModel?
 
     private func currentUnreadMark() -> UnreadTally.Mark {
-        guard hasUnread else { return .none }
-        return .unread(conversation: kind == .conversation ? conversation?.conversation : nil)
+        let chat = hasUnread && kind == .conversation ? conversation?.conversation : nil
+        return UnreadTally.Mark(unread: hasUnread, conversation: chat, flagged: markedUnread || attention != nil)
     }
 
     /// A field the unread count reads changed: recounts the pane when what the tab adds changed.

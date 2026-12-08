@@ -12,7 +12,7 @@
  *       --candidate (40 hex; the exact-SHA promote): G1 must prove exactly that commit (its own
  *       green staging deploy, soaked, no red one in its soak window) instead of the newest one.
  *   bun prod-promote.ts recheck --candidate SHA
- *       Right before the deploy: hold released, spacing, and production's changes are in SHA
+ *       Right before the deploy: hold released, and production's changes are in SHA
  *       (strict ancestry or patch-equivalent cherry-picks; a re-run never downgrades). Exit 0 = deploy; 3 = hold.
  *   bun prod-promote.ts do-tags --base REF [--config FILE] [--approvals FILE]
  *       G3 before merge (hq#44000, hosted#1677): the Durable Object migration tags the tree's wrangler.jsonc
@@ -119,8 +119,6 @@ export const holdLapsed = (hold: string | undefined, now: number, codeDeployedAt
 export const SOAK_MINUTES = 60
 /** The source fence's skip step (old and new names): a run that skipped there touched nothing and proves nothing. */
 const FENCE_SKIP_STEPS: ReadonlySet<string> = new Set(["Newer deployment inputs already queued; skip", "Staging already serves this commit or a newer one; skip"])
-/** At most one promotion per this many hours. */
-export const SPACING_HOURS = 6
 export const STALE_HOURS = 24
 export const STALE_COMMITS = 20
 /** G7: production vars whose change spends money, sends messages or opens a service-binding surface (PLATFORM_SURFACES: requests forwarded to cmux-platform); each new value needs an approval. */
@@ -759,7 +757,9 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     // After the off switch (or a rollback whose removed code is unknown) only an exact-SHA promote (--candidate)
     // moves production forward. After a rollback, a commit newer than the rolled-back one does (checked below).
     if (prod.heldBack && asked === undefined && !prod.rolledBackTag) return hold("rolled-back", `${prod.heldBack}; promote an exact fixed commit with --candidate (target=promote, candidate=<sha>)`)
-    if (prod.codeDeployedAt && now - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold("spacing", `production code changed less than ${SPACING_HOURS} h ago`)
+    // No time spacing between promotes (Leo: "No soaks: break it fast"). The same commit never promotes twice: G1
+    // holds a candidate production already has, recheck refuses one that is not strictly newer, and a rolled-back
+    // commit stays held (above and below).
     const prodSha = fullSha(prod.sourceTag)
     const runs = await cachedStagingRuns(opt("--runs-cache"))
     const cand = pickCandidate(candidateRuns(runs, want), now, want === undefined)
@@ -799,7 +799,6 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     const prod = await serving(PRODUCTION)
     if (!holdReleases(holdValue, cand) && !holdLapsed(holdValue, Date.now(), prod.codeDeployedAt)) return hold(`hold switch: ${holdText(holdValue)}`)
     if (!prod.sourceTag) return hold(`production version ${prod.version} has no source tag`)
-    if (prod.codeDeployedAt && Date.now() - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold(`production code changed less than ${SPACING_HOURS} h ago`)
     const prodSha = fullSha(prod.sourceTag)
     // Strict ancestor: equal or older candidates (a re-run, a stale job) never deploy.
     if (prodSha === cand || !isPromotableLineage(prodSha, cand)) return hold(`production ${prodSha.slice(0, 12)} is not a strict ancestor of ${cand.slice(0, 12)}`)

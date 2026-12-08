@@ -15,11 +15,11 @@ extension TerminalModel {
     ///   phone can reach for the Mac again (``reconnect``). A dismissal hides it until it changes.
     public var pageNotice: PageNotice? {
         if let notice = composerNotice {
-            return PageNotice(.page(notice, symbol: "exclamationmark.arrow.circlepath", id: "terminal.composer.notSent"),
+            return PageNotice(.page(notice, symbol: ToastSymbol.warning, id: "terminal.composer.notSent"),
                               dismiss: { [weak self] in self?.composerNotice = nil })
         }
         if let error = attachmentError {
-            return PageNotice(.page(error, symbol: "exclamationmark.circle", id: "terminal.composer.attachmentError"),
+            return PageNotice(.page(error, symbol: ToastSymbol.warning, id: "terminal.composer.attachmentError"),
                               dismiss: { [weak self] in self?.clearAttachmentError() })
         }
         guard let line = connectionLine else { return nil }
@@ -31,7 +31,7 @@ extension TerminalModel {
                                     action: (title: Self.restartShellTitle, id: "terminal.restartShell")),
                               action: { Task { await restart() } })
         }
-        let symbol = connectionState.isReaching ? nil : "exclamationmark.triangle"
+        let symbol = connectionState.isReaching ? nil : ToastSymbol.warning
         guard let retry = reconnect else {
             return PageNotice(.page(line, symbol: symbol, spinner: connectionState.isReaching, id: "terminal.connectionLine"))
         }
