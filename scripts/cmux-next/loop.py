@@ -119,7 +119,11 @@ def remote(host: str, op: list[str], stdin: str | None = None, check=True, strea
                f"mv {target}.tmp {target}; else cat >/dev/null; fi")
     with SCRIPT.open("rb") as fh:
         subprocess.run(["ssh", *SSH_OPTS, host, install], stdin=fh, check=True, capture_output=True)
-    cmd = f"PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH python3 {target} remote " + " ".join(map(shlex.quote, op))
+    # The slot-side knobs travel with the call: LOOP_CARGO_PROFILE, LOOP_PRIORITY, LOOP_CAS, LOOP_BACKGROUND.
+    knobs = " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(os.environ.items())
+                     if k in ("LOOP_CARGO_PROFILE", "LOOP_PRIORITY", "LOOP_CAS", "LOOP_BACKGROUND", "LOOP_CAS_ROOT"))
+    cmd = (f"PATH=$HOME/.local/bin:/opt/homebrew/bin:$PATH {knobs} python3 {target} remote "
+           + " ".join(map(shlex.quote, op)))
     if stream:
         return subprocess.run(["ssh", *SSH_OPTS, host, cmd], text=True, input=stdin, timeout=timeout,
                               stdout=subprocess.PIPE, check=check)
@@ -625,17 +629,18 @@ def live_build(p, state) -> str:
 def debug_build(p, state) -> str:
     """The slot's incremental Debug build (reload.sh --build-only) in its own seat's DerivedData; the app's path."""
     env = build_env(p, state)
+    # --keep-app: reload.sh keeps the tagged app there (a build-only run otherwise deletes it after validating).
+    keep = p["cache"] / "app" / f"cmux warm-{state['slot']}.app"
+    keep.parent.mkdir(parents=True, exist_ok=True)
     res = run(low_priority([str(p["checkout"] / "scripts/reload.sh"), "--tag", f"warm-{state['slot']}", "--build-only",
-                            "--derived-data", str(p["dd_debug"])], state),
+                            "--keep-app", str(keep), "--derived-data", str(p["dd_debug"])], state),
               cwd=p["checkout"], env=env, check=False, timeout=5400)
     text = (res.stdout or "") + (res.stderr or "")
     (p["cache"] / "build.out").write_text(text)
     lines = text.splitlines()
     app = next((lines[i + 1].strip() for i, l in enumerate(lines) if l.startswith("App path:") and i + 1 < len(lines)), "")
-    if not app:
-        built = p["dd_debug"] / "Build/Products/Debug"
-        found = sorted(built.glob("*.app"), key=lambda d: d.stat().st_mtime) if built.is_dir() else []
-        app = str(found[-1]) if found and "BUILD SUCCEEDED" in text else ""
+    if not app and keep.is_dir() and res.returncode == 0:
+        app = str(keep)
     if not app or not Path(app).is_dir():
         raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
     log_line = next((l for l in lines if l.startswith("==> log: ")), "")
