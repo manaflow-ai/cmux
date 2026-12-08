@@ -36,6 +36,12 @@ MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|cmux-need|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
+# The Swift matrix selects its owned fallback with the same plan as its container.
+SWIFT_CONTAINER_ROUTE = (
+    r"\(\(needs\.plan\.result != 'success' \|\| needs\.plan\.outputs\.groups == '\*' \|\| "
+    r'''contains\(needs\.plan\.outputs\.groups, format\('"\{0\}"', (?:matrix\.group|'[\w-]+')\)\)\) '''
+    r"&& 'cmux-has-docker' \|\| 'cmux-linux'\)"
+)
 OVERFLOW_SWITCH = re.compile(
     r"(?:\|\||\${{)\s*(?:vars\.CI_GATE_LINUX\s*\|\|\s*)?"
     # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
@@ -45,7 +51,8 @@ OVERFLOW_SWITCH = re.compile(
     # A secret-free job on the pr-control, gate JIT, or Docker-requiring pool label overflows the same way
     # (tests/test_ci_overflow_holds_no_secret.py); overflow VMs carry Docker while cmux-has-netem keeps the owned
     # fallback off container/lane-host runners without Docker.
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
+    + SWIFT_CONTAINER_ROUTE + r"|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
@@ -196,6 +203,7 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(

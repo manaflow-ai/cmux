@@ -18,6 +18,44 @@ from pr_test_lanes import Expression, load_yaml
 
 
 class SwiftLinuxPackagesCacheTests(unittest.TestCase):
+    def test_only_reached_groups_require_docker_when_overflow_is_unset(self):
+        job = load_yaml(WORKFLOW)["jobs"][JOB]
+
+        class RunnerExpression(Expression):
+            @staticmethod
+            def call(name, args):
+                if name == "format":
+                    return args[0].format(*args[1:])
+                if name == "contains":
+                    return args[1] in args[0]
+                return Expression.call(name, args)
+
+        cases = [
+            ("manaflow-ai", "manaflow-ai/cmux", "", "success", '["other"]', "cmux-linux"),
+            ("manaflow-ai", "manaflow-ai/cmux", "", "success", '["shared"]', "cmux-has-docker"),
+            ("manaflow-ai", "manaflow-ai/cmux", "", "success", "*", "cmux-has-docker"),
+            ("manaflow-ai", "manaflow-ai/cmux", "", "failure", "", "cmux-has-docker"),
+            ("manaflow-ai", "manaflow-ai/cmux", "overflow", "success", '["other"]', "overflow"),
+            ("manaflow-ai", "fork/cmux", "overflow", "success", '["shared"]', "ubuntu-24.04"),
+            ("fork", "fork/cmux", "overflow", "success", '["shared"]', "ubuntu-24.04"),
+        ]
+        for owner, head, overflow, result, groups, expected in cases:
+            with self.subTest(owner=owner, head=head, overflow=overflow, result=result, groups=groups):
+                context = {
+                    "github.repository_owner": owner,
+                    "github.repository": f"{owner}/cmux",
+                    "github.event_name": "pull_request",
+                    "github.event.pull_request.head.repo.full_name": head,
+                    "vars.CI_OVERFLOW_LINUX": overflow,
+                    "needs.plan.result": result,
+                    "needs.plan.outputs.groups": groups,
+                    "matrix.group": "shared",
+                }
+                self.assertEqual(RunnerExpression(job["runs-on"][3:-2], context).evaluate(), expected)
+                if expected in ("cmux-linux", "cmux-has-docker"):
+                    container = RunnerExpression(job["container"][3:-2], context).evaluate()
+                    self.assertEqual(bool(container), expected == "cmux-has-docker")
+
     def test_restore_and_save_use_one_rolling_key(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         key_lines = [line.strip() for line in text.splitlines() if line.strip().startswith("key: swift-linux-packages-")]
