@@ -380,16 +380,51 @@ class AddedRows(unittest.TestCase):
         self.assertEqual(more.new_window(before, before + [{"id": "w1", "space": "prof_1"}]), (1, {"id": "w1", "space": "prof_1"}))
         self.assertIsNone(more.new_window(before, before + [{"id": "w1", "space": "prof_1"}, {"id": "w2", "space": "prof_2"}]))
 
-    def test_a_build_without_read_runs_no_round_of_the_added_rows(self):
+    def test_a_build_without_read_attempts_none_of_the_added_rows_and_says_why(self):
         arm = SimArm(has_read=False)
         driver, rows = self.rows(arm)
-        rows.run("default")
-        self.assertEqual(arm.staged, [])
-        self.assertEqual(arm.acted, [])
-        self.assertEqual(set(driver.rows), set(more.NEW_ROWS))
-        for row in driver.rows.values():
-            self.assertEqual(row["rounds"], 0)
-            self.assertIn("has no `read`", row["error"])
+        why = rows.run("default")
+        self.assertIn("has no `read`", why)
+        self.assertIn("expect and one of run, key are required", why)  # the app's own words
+        self.assertEqual((driver.rows, arm.staged, arm.acted), ({}, [], []))  # no row, so no `error` and no failure line
+        self.assertIn("not run", arm.lines[-1])
+
+    def old_build(self):
+        """An arm whose app has the verb and its older rows, and no `read`."""
+        arm = FakeArm(rounds=1)
+        arm.created = [f"ws_{index}" for index in range(40)]
+        arm.stages_by_row["switch_workspace_warm_setup"] = dict(reply(), workspace="ws_neighbour")
+        arm.stages_by_row[None] = {"error": "expect and one of run, key are required"}  # the probe, and the `read` it lacks
+        return arm
+
+    def test_a_build_without_read_keeps_its_older_rows_and_notes_why_the_added_ones_are_missing(self):
+        notes: dict = {}
+        with mock.patch.object(stages.Driver, "chromium", lambda self: None):
+            rows = stages.measure(self.old_build(), 1, notes)
+        self.assertIn("has no `read`", notes["not_run"])
+        self.assertEqual(rows["new_tab"]["ran"], 1)
+        self.assertFalse(set(rows) & set(more.NEW_ROWS + more.SLOW_ROWS))
+        self.assertNotIn("error", rows)
+
+    def test_the_lane_says_once_a_phase_that_the_added_rows_were_not_run_and_counts_no_miss_for_them(self):
+        arm = self.old_build()
+        arm.start_turns = lambda _seconds, _name: (None, None)  # no mock chats: the quiet phase alone
+        with mock.patch.object(stages.Driver, "chromium", lambda self: None):
+            out = lane.run(arm)
+        report = out["new_rows"]
+        self.assertEqual(list(report["not_run"]), ["quiet"])
+        self.assertIn("has no `read`", report["not_run"]["quiet"])
+        self.assertEqual((report["rows"], report["misses"]), ([], []))
+        added = set(more.NEW_ROWS + more.SLOW_ROWS)
+        self.assertFalse(added & set(out["quiet"]))
+        self.assertFalse([line for line in out["misses"] if any(name in line.split() for name in added)])
+
+    def test_a_build_with_read_has_no_note(self):
+        arm = SimArm()
+        driver, rows = self.rows(arm)
+        self.assertEqual(rows.run("core"), "")
+        notes: dict = {}
+        self.assertEqual(lane.new_rows({"quiet": {}}, notes).get("not_run"), None)
 
     def test_core_runs_none_of_them(self):
         arm = SimArm()

@@ -247,6 +247,7 @@ class Driver:
     def __init__(self, arm, rounds: int):
         self.arm, self.rounds = arm, max(1, rounds)
         self.rows: dict = {}
+        self.left_out = ""  # why the added rows (action_stage_rows.py) were not attempted on this build, if they were not
 
     def stage(self, row: str, expect: str, run: str | None = None, key=None, content: str | None = None,
               target: str | None = None, focus: bool = True, in_window: int | None = None, key_target: str | None = None,
@@ -424,7 +425,7 @@ class Driver:
         which = getattr(arm.opts, "stage_rows", "default")
         if which != "core":
             import action_stage_rows
-            action_stage_rows.Rows(self).run(which)
+            self.left_out = action_stage_rows.Rows(self).run(which) or ""
         return self.rows
 
     def chromium(self):
@@ -556,8 +557,9 @@ def measure_launch(arm, began: float, seconds: float = 120.0) -> dict:
     return rows
 
 
-def measure(arm, rounds: int) -> dict:
-    """Every row on `arm` (a large-session Arm after its actions phase): {row: summary}, or {"error"}."""
+def measure(arm, rounds: int, notes: dict | None = None) -> dict:
+    """Every row on `arm` (a large-session Arm after its actions phase): {row: summary}, or {"error"}. `notes`, when
+    given, gets `not_run`: why the added rows were not attempted on this build (they are no rows then)."""
     if not getattr(arm, "bench_ws", None):
         return {"error": "no bench workspace"}
     probe = arm.call("debug.action_stages", {"expect": "tab"}, timeout=30)
@@ -570,4 +572,6 @@ def measure(arm, rounds: int) -> dict:
         driver.close_rows()
         rows = dict(driver.rows, error=f"{type(error).__name__}: {error}")
     driver.close_rows()
+    if notes is not None and driver.left_out:
+        notes["not_run"] = driver.left_out
     return rows

@@ -11,7 +11,8 @@ its `chrome_next_frame` verdict and its `misses` and reports them apart, under `
 
 Every row undoes what it did and checks what it starts from against the app's own state (`debug.action_stages
 {read: true}`): the window, the sidebar row or the group it acts on. A row whose setup failed runs no round and carries
-`error` with the app's own words; a row that could not put the session back carries `error` too.
+`error` with the app's own words; a row that could not put the session back carries `error` too. A build from before
+these rows has no `read`: there none of them is attempted and none is a row, and the lane says so in `new_rows.not_run`.
 
   sidebar      Cmd-B, an even number of rounds
   panes        a split made for the rows: focus left and right, Equalize Splits after a divider move; New Column and
@@ -110,15 +111,18 @@ class Rows:
     def __init__(self, driver):
         self.d, self.arm, self.rounds = driver, driver.arm, driver.rounds
 
-    def run(self, which: str = "default"):
+    def run(self, which: str = "default") -> str:
+        """Every wanted group, in order. The answer is why none of them ran, when the app can not say what a row starts
+        from (a build from before these rows, whose `debug.action_stages` has no `read`): nothing was attempted, so
+        there is no row and no `error`, as for a lane the build has no verb for. "" otherwise."""
         groups = wanted(which)
         if not groups:
-            return
+            return ""
         state = self.read()
         if state.get("read") is not True:
-            for group in groups:
-                self.skip(rows_of(group), f"this build's debug.action_stages has no `read`: {stages.said(state) or str(state)[:160]}")
-            return
+            why = f"this build's debug.action_stages has no `read`: {stages.said(state) or str(state)[:160]}"
+            self.arm.say(f"stages {', '.join(groups)} rows: not run: {why}")
+            return why
         for group in groups:
             began = time.monotonic()
             try:
@@ -134,6 +138,7 @@ class Rows:
             self.arm.say(f"stages {group} rows: {seconds} s")
             self.arm.act("goToWorkspace", workspace=self.arm.bench_ws)
             time.sleep(0.5)
+        return ""
 
     # ----- what every group uses
 

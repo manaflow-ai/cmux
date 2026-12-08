@@ -332,6 +332,12 @@ class LaneFailures(unittest.TestCase):
         self.assertEqual(self.lines({}), [])
         self.assertEqual(self.lines({"stages": {"error": "RuntimeError: x", "seconds": 1.0}}), [])  # nothing claims a measurement
 
+    def test_added_rows_a_build_could_not_attempt_are_no_failure(self):
+        why = "this build's debug.action_stages has no `read`: expect and one of run, key are required"
+        lanes = {"stages": {"quiet": {"split_right": stage_row()}, "streaming": {"split_right": stage_row()},
+                            "new_rows": {"rows": [], "misses": [], "group_seconds": {}, "seconds": {}, "not_run": {"quiet": why, "streaming": why}}}}
+        self.assertEqual(self.lines(lanes), [])
+
     def test_a_stage_row_that_did_not_run_names_its_arm_lane_phase_and_row(self):
         lanes = {"stages": {"quiet": {"split_right": stage_row(),
                                       "chromium_split_right": {"rounds": 0, "ran": 0, "error": "the focused pane shows terminal, not a Chromium page"}}}}
