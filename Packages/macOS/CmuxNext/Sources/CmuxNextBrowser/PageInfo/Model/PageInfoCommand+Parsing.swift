@@ -64,7 +64,7 @@ extension PageInfoCommand {
         switch self {
         case .show(.main), .show(.security), .showCertificate, .close, .reload: false
         case .show, .setPermission, .resetPermissions, .siteSettings, .manageSiteData, .deleteSiteData, .aboutThisPage,
-             .reenableCertificateWarnings: true
+             .reenableCertificateWarnings, .setDarkPage: true
         }
     }
 }

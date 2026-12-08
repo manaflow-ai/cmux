@@ -46,6 +46,10 @@ import CmuxNextDesign
             }
         }
         if model.needsReload { views.append(reloadNotice()) }
+        if model.showsDarkPage {
+            views.append(separator())
+            views.append(darkPageRow())
+        }
         views.append(separator())
 
         let cookies = PageInfoRowView(symbol: "cylinder.split.1x2", title: PageInfoStrings.cookiesHeader,
@@ -76,6 +80,24 @@ import CmuxNextDesign
         )
         row.onToggle = { on in send(.setPermission(state.kind, on ? state.kind.enabledSetting : .block)) }
         row.onActivate = { send(.show(.permission(state.kind))) }
+        return row
+    }
+
+    private func darkPageRow() -> NSView {
+        let subtitle: String = switch model.darkPageStatus {
+        case .on: PageInfoStrings.darkPageOn
+        case .own: PageInfoStrings.darkPageSiteOwn
+        case .off: PageInfoStrings.darkPageOff
+        }
+        let row = PageInfoRowView(
+            symbol: "moon",
+            title: PageInfoStrings.darkPage,
+            subtitle: subtitle,
+            accessory: .toggle(model.darkPageOn),
+            identifier: "pageInfo.darkPage"
+        )
+        row.onToggle = { on in send(.setDarkPage(on)) }
+        row.onActivate = { send(.setDarkPage(!model.darkPageOn)) }
         return row
     }
 

@@ -24,6 +24,12 @@ public final class PageInfoModel {
     public internal(set) var certificateWarningScope: BrowserCertificateWarningScope = .site
     /// A change needs a reload to apply (the reload infobar).
     public internal(set) var needsReload = false
+    /// Whether the Dark Page row is shown (eligible web page, not agent-driven).
+    public internal(set) var showsDarkPage = false
+    /// Whether Dark Page is turned on for the current host.
+    public internal(set) var darkPageOn = false
+    /// What Dark Pages currently reports for the host (`on`, `own`, or `off`).
+    public internal(set) var darkPageStatus: DarkPageStatus = .off
 
     public init() {}
 
