@@ -42,12 +42,12 @@ for side in base head; do
   for i in 1 2 3 4 5; do
     mkfifo "$scratch/in-$side-$i"
     "$scratch/$side/acpmux" __agent-host < "$scratch/in-$side-$i" >/dev/null 2>&1 & p=$!; pids+=($p)
-    exec {fd}>"$scratch/in-$side-$i"   # hold stdin open: the host waits for its spec
+    exec 9>"$scratch/in-$side-$i"   # hold stdin open on fd 9 (bash 3.2: no {fd}): the host waits for its spec
     sleep 2  # sleep-ok: let dyld and static init finish in the idle host (no event for it)
     out="$(footprint -p "$p")"
     dc+=("$(awk '$NF=="__DATA_CONST"{print $1, $2; exit}' <<<"$out" | kb)")
     fp+=("$(awk '/phys_footprint:/{print $2, $3; exit}' <<<"$out" | kb)")
-    exec {fd}>&-; kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true
+    exec 9>&-; kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true
   done
   echo "MEM $side data_const_dirty_kb=$(printf '%s\n' "${dc[@]}" | median) footprint_kb=$(printf '%s\n' "${fp[@]}" | median) n=5"
 done
