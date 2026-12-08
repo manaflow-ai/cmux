@@ -42,6 +42,7 @@ without ffmpeg, at its own frame rate; anything else is decoded by ffmpeg at
 
 import argparse
 import json
+import os
 from array import array
 import subprocess
 import sys
@@ -54,6 +55,23 @@ from pathlib import Path
 WIDTH = 384
 GRID = 2
 RATE = 60
+
+
+def ffmpeg_threads():
+    """The decoder's thread flags: the step's granted cores less one for this reader, never all of the host's.
+
+    Unbounded, ffmpeg runs one decode thread per host core plus a filter thread pool: the decode of a simulator
+    step's ui-video.mp4 took about 822% CPU beside a step granted 4 cores (2026-12-06), outside the simulator's own
+    cores budget. CMUX_CI_CPU_BUDGET is the grant the CI worker sets on a step; without it, the host's cores. The
+    filter chain (fps, scale, gray) is light and runs on one thread.
+    """
+    try:
+        cores = int(os.environ.get("CMUX_CI_CPU_BUDGET", ""))
+    except ValueError:
+        cores = 0
+    if cores < 1:
+        cores = os.cpu_count() or 2
+    return ["-threads", str(max(1, cores - 1))], ["-filter_threads", "1"]
 
 
 def probe(path):
@@ -148,8 +166,10 @@ def frames(path, crop, width, height, rate):
     if crop:
         filters.append("crop={2}:{3}:{0}:{1}".format(*crop))
     filters.append(f"scale={width}:{height}:flags=area,format=gray")
+    decode, filter_threads = ffmpeg_threads()
     proc = subprocess.Popen(
-        ["ffmpeg", "-v", "error", "-i", str(path), "-vf", ",".join(filters), "-f", "rawvideo", "-"],
+        ["ffmpeg", "-v", "error", *decode, "-i", str(path), *filter_threads, "-vf", ",".join(filters),
+         "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE)
     size = width * height
     while True:
@@ -451,7 +471,8 @@ def dump(path, crop, events, directory, fps):
         count = round(event["duration_ms"] * fps / 1000) + 3
         filters = ["crop={2}:{3}:{0}:{1}".format(*crop)] if crop else []
         filters += [f"fps={RATE}", f"select='between(n\\,{first}\\,{first + count - 1})'"]
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-vf", ",".join(filters),
+        decode, filter_threads = ffmpeg_threads()
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *decode, "-i", str(path), *filter_threads, "-vf", ",".join(filters),
                         "-vsync", "0", str(directory / f"{n:02d}-{event['kind']}-f%04d.png")], check=True)
 
 

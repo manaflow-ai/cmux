@@ -44,8 +44,15 @@ def test_only_cmux_tui_focused_passes_dev_profile() -> None:
     assert job["with"]["dev_profile"] == "${{ inputs.mode == 'focused' }}"
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    test_dev_profile_defaults_off()
-    test_dev_profile_only_sets_cargo_env_when_true()
-    test_only_cmux_tui_focused_passes_dev_profile()
-    print("ok")
+    import unittest
+
+    unittest.main()

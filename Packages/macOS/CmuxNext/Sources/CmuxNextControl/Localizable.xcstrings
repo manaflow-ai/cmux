@@ -1317,127 +1317,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No browser in workspace %@ or its sidebar group; open one (`cmux browser page new-tab URL`) or name one from `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "No browser in workspace %@; open your own there (`cmux browser right navigate URL`) or name one from `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يوجد متصفح في مساحة العمل %@ أو مجموعتها في الشريط الجانبي؛ افتح واحدًا (`cmux browser page new-tab URL`) أو سمِّ علامة تبويب من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "لا يوجد متصفح في مساحة العمل %@؛ افتح متصفحك الخاص هناك (`cmux browser right navigate URL`) أو سمِّ علامة تبويب من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nema preglednika u radnom prostoru %@ ni u njegovoj grupi na bočnoj traci; otvorite jedan (`cmux browser page new-tab URL`) ili navedite jednu karticu iz `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Nema preglednika u radnom prostoru %@; otvorite svoj tamo (`cmux browser right navigate URL`) ili navedite jednu karticu iz `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen browser i arbejdsområdet %@ eller dets gruppe i sidepanelet; åbn en (`cmux browser page new-tab URL`) eller angiv en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Ingen browser i arbejdsområdet %@; åbn din egen der (`cmux browser right navigate URL`) eller angiv en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kein Browser im Arbeitsbereich %@ oder seiner Gruppe in der Seitenleiste; öffne einen (`cmux browser page new-tab URL`) oder nenne einen Tab aus `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Kein Browser im Arbeitsbereich %@; öffne dort deinen eigenen (`cmux browser right navigate URL`) oder nenne einen Tab aus `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay navegador en el espacio de trabajo %@ ni en su grupo de la barra lateral; abre uno (`cmux browser page new-tab URL`) o nombra una pestaña de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "No hay navegador en el espacio de trabajo %@; abre el tuyo allí (`cmux browser right navigate URL`) o nombra una pestaña de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aucun navigateur dans l’espace de travail %@ ni dans son groupe de la barre latérale ; ouvrez-en un (`cmux browser page new-tab URL`) ou nommez un onglet de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Aucun navigateur dans l’espace de travail %@ ; ouvrez le vôtre là (`cmux browser right navigate URL`) ou nommez un onglet de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nessun browser nell’area di lavoro %@ o nel suo gruppo della barra laterale; aprine uno (`cmux browser page new-tab URL`) o indica una scheda di `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Nessun browser nell’area di lavoro %@; aprine uno tuo lì (`cmux browser right navigate URL`) o indica una scheda di `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ワークスペース %@ とそのサイドバーのグループにブラウザがありません。1 つ開く (`cmux browser page new-tab URL`) か、`cmux browser page tabs --all` のタブを 1 つ指定してください (`cmux browser tab_… <verb>`)"
+            "value": "ワークスペース %@ にブラウザがありません。そこに自分のブラウザを開く (`cmux browser right navigate URL`) か、`cmux browser page tabs --all` のタブを 1 つ指定してください (`cmux browser tab_… <verb>`)"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ឬក្រុមរបស់វានៅរបារចំហៀងទេ; បើកមួយ (`cmux browser page new-tab URL`) ឬដាក់ឈ្មោះផ្ទាំងមួយពី `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "គ្មានកម្មវិធីរុករកក្នុងកន្លែងធ្វើការ %@ ទេ; បើកកម្មវិធីរុករកផ្ទាល់ខ្លួនរបស់អ្នកនៅទីនោះ (`cmux browser right navigate URL`) ឬដាក់ឈ្មោះផ្ទាំងមួយពី `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "워크스페이스 %@ 또는 그 사이드바 그룹에 브라우저가 없습니다. 하나를 열거나 (`cmux browser page new-tab URL`) `cmux browser page tabs --all`의 탭 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
+            "value": "워크스페이스 %@에 브라우저가 없습니다. 그곳에 자신의 브라우저를 열거나 (`cmux browser right navigate URL`) `cmux browser page tabs --all`의 탭 하나를 지정하세요 (`cmux browser tab_… <verb>`)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ingen nettleser i arbeidsområdet %@ eller gruppen i sidefeltet; åpne en (`cmux browser page new-tab URL`) eller angi en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Ingen nettleser i arbeidsområdet %@; åpne din egen der (`cmux browser right navigate URL`) eller angi en fane fra `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Brak przeglądarki w obszarze roboczym %@ ani w jego grupie na pasku bocznym; otwórz jedną (`cmux browser page new-tab URL`) albo wskaż kartę z `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Brak przeglądarki w obszarze roboczym %@; otwórz tam własną (`cmux browser right navigate URL`) albo wskaż kartę z `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nenhum navegador no espaço de trabalho %@ ou no grupo dele na barra lateral; abra um (`cmux browser page new-tab URL`) ou indique uma aba de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Nenhum navegador no espaço de trabalho %@; abra o seu lá (`cmux browser right navigate URL`) ou indique uma aba de `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В рабочем пространстве %@ и его группе на боковой панели нет браузера; откройте новый (`cmux browser page new-tab URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "В рабочем пространстве %@ нет браузера; откройте там свой (`cmux browser right navigate URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ หรือกลุ่มของมันในแถบด้านข้าง เปิดหนึ่งแท็บ (`cmux browser page new-tab URL`) หรือระบุหนึ่งแท็บจาก `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "ไม่มีเบราว์เซอร์ในพื้นที่ทำงาน %@ เปิดเบราว์เซอร์ของคุณเองที่นั่น (`cmux browser right navigate URL`) หรือระบุหนึ่งแท็บจาก `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ çalışma alanında veya kenar çubuğu grubunda tarayıcı yok; bir tane açın (`cmux browser page new-tab URL`) ya da `cmux browser page tabs --all` listesinden bir sekme belirtin (`cmux browser tab_… <verb>`)"
+            "value": "%@ çalışma alanında tarayıcı yok; orada kendi tarayıcınızı açın (`cmux browser right navigate URL`) ya da `cmux browser page tabs --all` listesinden bir sekme belirtin (`cmux browser tab_… <verb>`)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У робочому просторі %@ і його групі на бічній панелі немає браузера; відкрийте новий (`cmux browser page new-tab URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "У робочому просторі %@ немає браузера; відкрийте там свій (`cmux browser right navigate URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Không có trình duyệt trong không gian làm việc %@ hoặc nhóm của nó trên thanh bên; mở một tab (`cmux browser page new-tab URL`) hoặc chỉ định một tab từ `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "Không có trình duyệt trong không gian làm việc %@; mở trình duyệt của riêng bạn ở đó (`cmux browser right navigate URL`) hoặc chỉ định một tab từ `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作区 %@ 及其侧边栏分组中没有浏览器；打开一个（`cmux browser page new-tab URL`），或从 `cmux browser page tabs --all` 中指定一个标签页（`cmux browser tab_… <verb>`）"
+            "value": "工作区 %@ 中没有浏览器；在那里打开你自己的浏览器（`cmux browser right navigate URL`），或从 `cmux browser page tabs --all` 中指定一个标签页（`cmux browser tab_… <verb>`）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作區 %@ 及其側邊欄群組中沒有瀏覽器；開啟一個（`cmux browser page new-tab URL`），或從 `cmux browser page tabs --all` 中指定一個分頁（`cmux browser tab_… <verb>`）"
+            "value": "工作區 %@ 中沒有瀏覽器；在那裡開啟你自己的瀏覽器（`cmux browser right navigate URL`），或從 `cmux browser page tabs --all` 中指定一個分頁（`cmux browser tab_… <verb>`）"
           }
         }
       }

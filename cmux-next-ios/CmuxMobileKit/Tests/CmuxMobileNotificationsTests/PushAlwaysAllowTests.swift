@@ -2,11 +2,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileNotifications
 
-/// Notifications offer what the Feed offers (`ACPPermissionRequest.phoneOptions`).
-/// With a single-use Allow: Allow once and Deny, never a lasting grant, which acpmux
-/// refuses from a phone (`remote.lasting_grant_refused`). Without one, the options
-/// stay as the agent sent them, so "Always allow" is offered and acpmux's refusal
-/// says why ("Allow for this chat on the Mac") instead of the prompt showing a lone Deny.
+/// Notifications offer what the Feed offers: every answer the agent sent, Always allow too
+/// (T45, Aziz: "Everything should be allowed by default."). The Mac decides; an older Mac that
+/// still refuses a lasting grant from a phone says so in its own words.
 @Suite struct PushAlwaysAllowTests {
     func permission(_ options: [(String, String)]) -> PushPayload? {
         PushPayload(userInfo: ["cmuxMobile": [
@@ -15,11 +13,12 @@ import Testing
         ] as [String: Any]])
     }
 
-    @Test func withASingleUseAllowNeverOffersAlwaysAllow() throws {
+    @Test func withASingleUseAllowAlwaysAllowIsOfferedToo() throws {
         let both = try #require(permission([("yes", "allow_once"), ("always", "allow_always"), ("no", "reject_once")]))
-        #expect(PushActions().plan(for: both).map(\.action) == [.allowOnce, .deny])
-        #expect(PushReply(payload: both, button: .allowAlways) == nil)
-        #expect(PushForm(payload: both).rows.map(\.id) == ["yes", "no"])
+        #expect(PushActions().plan(for: both).map(\.action) == [.allowOnce, .allowAlways, .deny])
+        #expect(try #require(PushReply(payload: both, button: .allowAlways)).action == .allow(optionID: "always"))
+        #expect(try #require(PushReply(payload: both, button: .allowOnce)).action == .allow(optionID: "yes"))
+        #expect(PushForm(payload: both).rows.map(\.id) == ["yes", "always", "no"])
     }
 
     @Test func alwaysOnlyPromptsMatchTheFeed() throws {
@@ -30,13 +29,14 @@ import Testing
         var form = PushForm(payload: alwaysOnly)
         #expect(form.rows.map(\.style) == [.allow, .deny])
         #expect(form.tap(form.rows[0]) == .allow(optionID: "always"))
-        // Same options as the Feed would show for this request.
-        #expect(alwaysOnly.phoneOptions.map(\.id) == ["always", "no"])
+        // Same options as the Feed shows for this request.
+        #expect(alwaysOnly.options.map(\.id) == ["always", "no"])
     }
 
-    @Test func withASingleUseAllowTheLastingRejectIsHiddenToo() throws {
+    @Test func theLastingRejectIsOfferedTooAndDenyPicksTheSingleUseOne() throws {
         let p = try #require(permission([("yes", "allow_once"), ("never", "reject_always"), ("no", "reject_once")]))
-        #expect(p.phoneOptions.map(\.id) == ["yes", "no"])
-        #expect(PushForm(payload: p).rows.map(\.id) == ["yes", "no"])
+        #expect(p.options.map(\.id) == ["yes", "never", "no"])
+        #expect(PushForm(payload: p).rows.map(\.id) == ["yes", "never", "no"])
+        #expect(try #require(PushReply(payload: p, button: .deny)).action == .deny(optionID: "no"))
     }
 }

@@ -28,7 +28,7 @@ the after image was viewed and include a one-sentence visual verdict.
 A capture of an older commit passes with a warning. Prints GitHub annotations and never blocks a
 land: a missing capture or missing review lines is a `::warning title=...` annotation and the
 check exits 0 (2 only on bad input). Leo, 2026-10-31, on UI PRs held for capture rounds: "I T
-HOGHT WE ALREADY FUCKING DID THESE WE DONT NEED FUCKIGN SCREENSHOTS JUST LET ME TRY THE SHIT OUT".
+hoght we already did these we dont need screenshots just let me try the stuff out".
 The landing tools count a red pr-capture-check as the PR's own red, so a failing exit here would
 block the land.
 """

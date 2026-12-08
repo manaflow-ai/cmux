@@ -130,7 +130,7 @@ fork="$(measure_merge_base "$root" "$commit" "$head" 2>"$out/fetch.err")" \
   || { echo "UPL cannot fetch $commit and $head with a shared history:"; cat "$out/fetch.err"; exit 3; }
 echo "UPL merge base of the nightly commit and the head: $fork"
 python3 "$hv" plan --source "sha:$head" --app "$app" --json >"$out/plan.json" 2>"$out/plan.err" || { cat "$out/plan.err"; exit 3; }
-read -r carried onto rust <<<"$(python3 -I - "$out/plan.json" "$head" <<'PY'
+read -r carried onto rust < <(printf '%s\n' "$(python3 -I - "$out/plan.json" "$head" <<'PY'
 import json, sys
 plan, head = json.load(open(sys.argv[1])), sys.argv[2]
 swap = {"Swift", "Swift, resources or manifests", "strings"}  # hot-verify.py SWAP_REASONS
@@ -139,7 +139,7 @@ carried = int(bool(plan.get("needs_build")) and set(build) <= swap)
 rust = int("rust" in (plan.get("layers") or []))
 print(carried, plan.get("daemon_from") or head, rust)
 PY
-)"
+)")
 echo "UPL-PLAN $(python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); print("layers=" + (",".join(p["layers"]) or "none"), "build=" + (";".join(p["build"]) or "none"))' "$out/plan.json") onto=$onto"
 [[ "$carried" == 1 ]] || { echo "UPL refused: a swap of the head's Swift does not carry this plan's build (plan.json)"; cat "$out/plan.json"; exit 3; }
 if [[ "$onto" == "$head" ]] && ! git -C "$root" merge-base --is-ancestor "$commit" "$head"; then

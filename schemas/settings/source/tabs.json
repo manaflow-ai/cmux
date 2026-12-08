@@ -596,6 +596,57 @@
           ]
         },
         {
+          "key": "browser.addressBarLayout",
+          "name": "browserAddressBarLayout",
+          "note": "Where the browser's address field sits: its own row under the tabs, or the tab row (OmnibarPlacement).",
+          "title": {
+            "key": "settings.browser.addressBarLayout",
+            "text": "Search Bar Layout"
+          },
+          "help": {
+            "key": "settings.browser.addressBarLayout.help",
+            "text": "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs."
+          },
+          "kind": "choice",
+          "swift_owner": {
+            "type": "ChromePlacementSetting",
+            "prefixed": true
+          },
+          "swift_enum": {
+            "name": "OmnibarPlacement",
+            "generated": false,
+            "module": "CmuxNextDesign"
+          },
+          "choices": [
+            {
+              "value": "separate",
+              "title": {
+                "key": "settings.choice.addressBarLayout.separate",
+                "text": "Separate"
+              }
+            },
+            {
+              "value": "compact",
+              "title": {
+                "key": "settings.choice.addressBarLayout.compact",
+                "text": "Compact"
+              }
+            }
+          ],
+          "default": "separate",
+          "keywords": [
+            "omnibar",
+            "address bar",
+            "url bar",
+            "browser",
+            "tab row",
+            "tabs",
+            "compact",
+            "separate",
+            "layout"
+          ]
+        },
+        {
           "key": "tabs.barOrder",
           "name": "tabBarOrder",
           "note": "R109: the tab bar above or below the address bar when both sit on one edge.",
@@ -845,7 +896,7 @@
         },
         {
           "key": "tabs.shellIconTheme",
-          "note": "The icon a shell tab (a terminal running its shell, no agent, no icon of its own) draws in its leading slot (Leo 2026-10-21: \"AND WHERE THE F*** ARE THE ICONS FOR THE F***ING MACHINES\"). default: the >_ kind glyph. machine: the icon of the machine the shell runs on, this Mac's included, so no tab sticks out: its icon in the home session registry (set-session-icon), else its device's SF Symbol, else a Cloud machine's cloud. Off by default: the leading slot stays the kind glyph until the person picks Machines.",
+          "note": "The icon a shell tab (a terminal running its shell, no agent, no icon of its own) draws in its leading slot (Leo 2026-10-21: \"AND WHERE ARE THE ICONS FOR THE MACHINES\"). default: the >_ kind glyph. machine: the icon of the machine the shell runs on, this Mac's included, so no tab sticks out: its icon in the home session registry (set-session-icon), else its device's SF Symbol, else a Cloud machine's cloud. Off by default: the leading slot stays the kind glyph until the person picks Machines.",
           "title": {
             "key": "settings.tabs.shellIconTheme",
             "text": "Shell Tab Icons"
@@ -1072,14 +1123,14 @@
         },
         {
           "key": "tabs.verticalTabs",
-          "note": "Tabs as a vertical list in every workspace; a workspace's own choice, from the tab list's menu, wins.",
+          "note": "Tabs as a vertical list in every workspace; the tab bar's menu turns it on or off.",
           "title": {
             "key": "settings.tabs.verticalTabs",
             "text": "Use Vertical Tabs for All Workspaces"
           },
           "help": {
             "key": "settings.tabs.verticalTabs.help",
-            "text": "Tabs in a list beside the panes. A tab bar's menu changes one workspace."
+            "text": "Tabs in a list beside the panes, in every workspace."
           },
           "kind": "toggle",
           "swift_owner": "VerticalTabsSetting",

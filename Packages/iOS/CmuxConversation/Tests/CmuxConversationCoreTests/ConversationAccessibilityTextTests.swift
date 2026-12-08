@@ -30,11 +30,11 @@ import Testing
         #expect(label == "Your message, Dinner?, You loved this, Bo laughed at this, 3:14 AM")
     }
 
-    @Test func photosAreNamedBeforeTheCaption() {
+    @Test func theCaptionIsNamedBeforeItsPhotos() {
         let one = ConversationAccessibilityText.messageLabel(message("", images: 1), isOutgoing: false, senderName: "Ana", reactorName: { _ in nil }, time: "1:00 PM")
         #expect(one == "Ana, Photo, 1:00 PM")
         let two = ConversationAccessibilityText.messageLabel(message("Look", images: 2), isOutgoing: false, senderName: "Ana", reactorName: { _ in nil }, time: "1:00 PM")
-        #expect(two == "Ana, 2 photos, Look, 1:00 PM")
+        #expect(two == "Ana, Look, 2 photos, 1:00 PM")
     }
 
     @Test func everyTapbackHasADistinctSpokenNameAndPhrase() {

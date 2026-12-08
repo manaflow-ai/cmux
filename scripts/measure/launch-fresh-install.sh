@@ -101,7 +101,7 @@ main() {
   console /bin/test -w /Applications || APPS="$(console /bin/sh -c 'mkdir -p "$HOME/Applications" && echo "$HOME/Applications"')"
   echo "LF applications $APPS"
   RUN_ID="lf$$-$(date +%s)"
-  local list; IFS=, read -r -a list <<<"$rows"
+  local list; IFS=, read -r -a list < <(printf '%s\n' "$rows")
   # The prompts on screen before the first row are not this job's: no sweep presses them.
   PROMPT_BASELINE="$(prompts ids 2>/dev/null)"
   # Rows q and m raise Gatekeeper's prompt on purpose: say so to the fleet's dialog alarm for this run, and take the

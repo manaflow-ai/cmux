@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use super::fork_runs::fork_children;
 use super::http::{base_url, vm_error};
 use super::owner::{
-    clone_token, github_app_state, github_repo_list, handoff_turn, harness_login_copy,
-    is_full_name, is_handoff_id, is_installation_token,
+    clone_token, github_app_state, github_repo_list, handoff_turn, is_full_name, is_handoff_id,
+    is_installation_token,
 };
 use super::*;
 
@@ -552,30 +552,8 @@ fn a_keyed_start_sends_the_key_bytes_as_the_body_only() {
     assert!(!seen[0].line.contains("person-key"));
 }
 
-#[test]
-fn a_keyed_start_with_a_short_key_or_another_machine_id_sends_nothing() {
-    let (origin, seen) = fake(|_| ok("{}"));
-    let short = request(
-        &origin,
-        Auth::Owner,
-        "owner.acpmux_keyed_start",
-        json!({ "machine": VM, "key_length": 10 }),
-    );
-    assert!(matches!(go_with(&short, b"abc".to_vec()), Err(Failure::Transport(_))));
-    for machine in ["vm_short", "../x", "vm_ABCDEFGHIJ0123456789"] {
-        let other = request(
-            &origin,
-            Auth::Owner,
-            "owner.acpmux_keyed_start",
-            json!({ "machine": machine, "key_length": 3 }),
-        );
-        assert_eq!(
-            go_with(&other, b"abc".to_vec()),
-            Err(Failure::Transport("not a Cloud machine id".into()))
-        );
-    }
-    assert!(seen.lock().unwrap().is_empty());
-}
+#[path = "keyed_start_tests.rs"]
+mod keyed_start_tests;
 
 #[test]
 fn an_owner_refusal_reads_its_code_and_message() {
@@ -747,25 +725,6 @@ fn a_handoff_opens_only_for_a_session_and_machine_id() {
     );
     assert_eq!(go(&bad_machine), Err(Failure::Transport("not a Cloud machine id".into())));
     assert!(seen.lock().unwrap().is_empty());
-}
-
-#[test]
-fn the_harness_login_copy_switch_decodes_plain_or_wrapped_and_caps_its_ttl() {
-    assert_eq!(
-        harness_login_copy(&json!({ "enabled": true, "ttlSeconds": 120 })).unwrap(),
-        json!({ "enabled": true, "ttlSeconds": 120 })
-    );
-    assert_eq!(
-        harness_login_copy(&json!({ "ok": true, "value": { "enabled": false, "ttlSeconds": 60 } }))
-            .unwrap(),
-        json!({ "enabled": false, "ttlSeconds": 60 })
-    );
-    // A ttl longer than five minutes is cut to five: the switch always takes effect within that.
-    assert_eq!(
-        harness_login_copy(&json!({ "enabled": true, "ttlSeconds": 86400 })).unwrap()["ttlSeconds"],
-        300
-    );
-    assert!(harness_login_copy(&json!({ "enabled": "yes" })).is_err());
 }
 
 #[test]
@@ -1819,10 +1778,6 @@ fn a_chat_grant_call_is_refused_before_any_request_on_stack_or_a_bad_id() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
-// MARK: Auto mode's store, as the owner (auto_sessions.rs)
-
-mod auto_sessions;
-
 // MARK: turn checkpoints ("back to before this turn")
 
 mod turn_checkpoints {
@@ -2290,8 +2245,8 @@ mod turn_checkpoints {
     }
 }
 
+mod account;
 mod fork_runs;
 mod machine_fork;
-
 mod slack;
 mod vm_agent_key;

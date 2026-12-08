@@ -94,7 +94,7 @@ struct WebSwapGateTests {
 }
 
 /// Leo, 2026-10-30, on the "Updated to 46c97e9" toast a web update swap showed: "why do i see this
-/// shit every so often?? i dont think i need to see this". A web update that swaps in shows
+/// stuff every so often?? i dont think i need to see this". A web update that swaps in shows
 /// nothing; the served version stays in Settings' Web UI card. This scans CmuxNextWebUpdates for a
 /// toast; comments are ignored.
 struct WebUpdateSwapIsQuietTests {

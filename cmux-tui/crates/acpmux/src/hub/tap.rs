@@ -178,9 +178,6 @@ impl Hub {
                 if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
                     tap_hub.model_answered(&tap_session);
                 }
-                if !tap_session.loading.load(Ordering::Relaxed) {
-                    crate::send_trace::first_update(&tap_session.id);
-                }
                 tap_hub.heard_now(&tap_session);
                 tap_session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
                 tap_hub.heard_after_silence(&tap_session);
@@ -188,22 +185,6 @@ impl Hub {
                 if !tap_session.loading.load(Ordering::SeqCst) && shows_work(msg) {
                     tap_hub.unstick_on_work(&tap_session);
                 }
-            } else if !muted
-                && matches!(dir, Direction::In)
-                && !tap_session.loading.load(Ordering::Relaxed)
-            {
-                // What the agent says before its model does, for a traced prompt's first_token
-                // span (`send_trace.rs` `Heard`): one atomic load when none is traced.
-                let said = match msg {
-                    Message::Notification { method, .. } if method == crate::agent::HOST_STDERR => {
-                        crate::send_trace::Said::Stderr
-                    }
-                    Message::Notification { method, .. } => {
-                        crate::send_trace::Said::Other(Some(method.as_str()))
-                    }
-                    _ => crate::send_trace::Said::Other(None),
-                };
-                crate::send_trace::agent_said(&tap_session.id, said);
             }
             if !muted
                 && matches!(dir, Direction::In)
@@ -518,6 +499,7 @@ impl Hub {
                 };
                 let mut tree = tap_session.subagents.lock().unwrap_or_else(|e| e.into_inner());
                 tree.set_own(own.as_deref());
+                tree.set_chat(&tap_session.id);
                 let before = tree.background_running();
                 let running_before = tree.running_count();
                 let recent_before = tree.recent_revision();
@@ -590,6 +572,8 @@ impl Hub {
             // A load's replay of the chat's history is kept nowhere, but for the modes and options
             // it reports and the end of a tool call the live log left open (`unread_records.rs`).
             if d == "in" && crate::unread_records::unread_replay(&kind) {
+                // A chat that shows its past from this replay holds it for the load's length.
+                super::load_history::keep(&tap_session, &kind, &value);
                 let closes = crate::unread_records::replayed_tool_end(&value).filter(|(id, _)| {
                     tap_session
                         .unclosed_tools
@@ -615,6 +599,11 @@ impl Hub {
                 value = kept;
             } else if live_update {
                 note_live_tool(&tap_session, value.pointer("/params/update"));
+                // An ACP agent's command past its foreground wait, logged first
+                // (`acp_background.rs`).
+                if let Some(params) = value.get("params") {
+                    tap_hub.acp_background(&tap_session, params);
+                }
             }
             // A state update that repeats what the log last kept is not logged again; the
             // session's meta took it already (`update_repeats.rs`).

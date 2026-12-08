@@ -185,7 +185,7 @@ test("a recovering pane asks again within 2 s; a refusal keeps retrying, at leas
   expect(waits(false)).toEqual([250, 500, 1000, 2000, 4000, 8000, 16_000, 30_000]);
 });
 
-// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 // faster/percievably load faster / whatever it takes". A chat on screen whose acpmux restarts asks
 // again within half a second for the first 10 s (a restart's usual length), so it is back within
 // 500 ms of acpmux answering instead of up to 2 s later. A hidden chat, or a recovery past 10 s,

@@ -47,16 +47,19 @@ password) or `oauth` (a "Sign in with ..." page).
 ## 4. Trigger the Touch ID sheet
 
 Never move focus yourself: no `select`, no window raise. Raise the passkey
-step with `cmux browser right passkey REF --agent "<your name>" --reason
-"aN: REASON"`, where REF is the snapshot ref of the "Sign in with a
-passkey", "Security key" or "Touch ID" button (no REF when the page already
-called WebAuthn and waits). It answers:
+step with `cmux browser right passkey --agent "<your name>" --reason
+"aN: REASON"`. With no REF the app finds the page's "Sign in with a
+passkey", "Security key" or "Touch ID" button itself, else the passkey
+autofill field, and leaves a page that already called WebAuthn to ask by
+itself. Pass REF (a snapshot ref) only when it would pick the wrong
+control. It answers:
 
-- `triggered`: the tab was shown in the key window, the app clicked REF
-  and macOS shows its Touch ID sheet now.
+- `triggered`: the tab was shown in the key window, the app clicked the
+  control and macOS shows its Touch ID sheet now.
 - `pending` with a request id: the tab is hidden, so the app posted a
   banner "<you> needs your passkey"; the user's click on it shows the page
-  and clicks REF once (expires after 5 minutes; a new raise replaces it).
+  and clicks the control once (expires after 5 minutes; a new raise
+  replaces it).
 
 WebAuthn runs only in a shown, focused page: in a hidden tab WebKit fails
 at once with "The document is not focused" (checked live 2026-10-20), which

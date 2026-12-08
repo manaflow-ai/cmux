@@ -3,6 +3,7 @@
 import { followBrowserTheme } from "../../guest/theme";
 import { setNativeHost } from "../native";
 import { installBrowserNavigation, type BrowserChatRoute } from "../../browser/routes";
+import { setBrowserSignInLink } from "../browserDevice";
 
 export function isBrowserPane(url: URL): boolean {
   return (
@@ -37,6 +38,8 @@ export function installBrowserHost(): void {
     history.replaceState(history.state, "", launch);
   }
   const endpoint = browserSocketURL(launch);
+  // The sign-in gate (BrowserSignIn.tsx) asks this daemon for the person's email code on the same link.
+  setBrowserSignInLink(token ? { endpoint: endpoint.href, token } : undefined);
   document.documentElement.dataset.cmuxBrowserPane = "";
   document.title = "cmux NEXT";
   followBrowserTheme();

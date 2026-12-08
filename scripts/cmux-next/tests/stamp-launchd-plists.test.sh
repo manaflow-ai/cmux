@@ -41,4 +41,19 @@ python3 -I "$ROOT/scripts/ci/release-signer/stamp-launchd-plists.py" "$APP" >/de
 [[ -f "$APP/Contents/Library/LaunchAgents/com.cmux.server.plist" ]] || { echo 'nightly server plist missing' >&2; exit 1; }
 [[ -f "$preread" ]] || { echo 'nightly pre-read plist missing' >&2; exit 1; }
 [[ "$(plist "$preread")" == *"com.cmuxterm.app.nightly.launch-preread"* ]] || { echo 'nightly pre-read label is wrong' >&2; exit 1; }
+
+# Starting cmux from a phone: a standby plist only with a bundled cmux-mobile-host, stable too.
+standby="$APP/Contents/Library/LaunchAgents/com.cmux.mobile-standby.plist"
+[[ ! -e "$standby" ]] || { echo 'standby plist without cmux-mobile-host' >&2; exit 1; }
+printf '%s\n' '#!/bin/sh' > "$APP/Contents/Resources/bin/cmux-mobile-host"
+chmod +x "$APP/Contents/Resources/bin/cmux-mobile-host"
+write_info com.cmuxterm.app
+python3 -I "$ROOT/scripts/ci/release-signer/stamp-launchd-plists.py" "$APP" >/dev/null
+[[ -f "$standby" ]] || { echo 'stable standby plist missing' >&2; exit 1; }
+[[ "$(plist "$standby")" == *"'Label': 'com.cmuxterm.app.mobile-standby'"* ]] || { echo 'standby label is wrong' >&2; exit 1; }
+[[ "$(plist "$standby")" == *"'ProgramArguments': ['Contents/Resources/bin/cmux-mobile-host', 'standby', '--bundle-id', 'com.cmuxterm.app']"* ]] \
+  || { echo 'standby arguments are wrong' >&2; exit 1; }
+rm "$APP/Contents/Resources/bin/cmux-mobile-host"
+python3 -I "$ROOT/scripts/ci/release-signer/stamp-launchd-plists.py" "$APP" >/dev/null
+[[ ! -e "$standby" ]] || { echo 'standby plist kept after cmux-mobile-host left' >&2; exit 1; }
 printf 'stamp-launchd-plists: ok\n'

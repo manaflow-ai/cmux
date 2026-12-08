@@ -1,5 +1,5 @@
 // What runs now as its mark and its number, no word (Leo, 2026-11-23: ""running" doesn't need text.
-// it can usually just be. you can put symbols for state. and state can fucking only be relevant when
+// it can usually just be. you can put symbols for state. and state can only be relevant when
 // you may need to investigate/take action."). The subagents' mark is the composer hat's (trayHeadKinds.ts
 // SUBAGENT_ICON); hover and VoiceOver still name the count ("3 running"). Waiting, failed and the
 // other states that ask something of the person keep their words beside it.

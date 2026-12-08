@@ -25,8 +25,11 @@ import Foundation
     /// The tab that preloads the default match (`BrowserOmniboxPreloading`, Chrome's omnibox
     /// preconnect and prerender); nil for a page that does not preload.
     private(set) weak var preloader: (any BrowserOmniboxPreloading)?
-    /// The last request sent: an unchanged one (a caret move, a hover) is not sent again.
+    /// The last request sent: an unchanged one (a caret move, a hover, or a
+    /// post-background-open interaction) is not sent again.
     private(set) var lastPreload: OmnibarPreloadRequest?
+    /// True while `lastPreload` has an active unended preload on `preloader`.
+    private var preloadActive = false
     /// What the tab answered for `lastPreload` (`debug.omnibar`'s `preload`).
     private(set) var lastPreloadAction: OmniboxPreloadAction?
     /// The last end sent: the opened URL and whether the predictor learned from it (`debug.omnibar`).
@@ -39,8 +42,9 @@ import Foundation
     /// The omnibar now belongs to `tab`'s page: the page it leaves forgets an edit in progress unlearned.
     func setPreloader(_ tab: (any BrowserOmniboxPreloading)?) {
         guard tab !== preloader else { return }
-        if lastPreload != nil { preloader?.omniboxPreloadEnded(opened: nil, learn: false) }
+        if preloadActive { preloader?.omniboxPreloadEnded(opened: nil, learn: false) }
         lastPreload = nil
+        preloadActive = false
         preloader = tab
         debugPageTiming = nil
     }
@@ -142,12 +146,16 @@ import Foundation
     /// query's last delivery reached the reducer.
     var pendingQuery: Task<Void, Never>? { queryTask }
 
+    /// Optional input-aware resolver override (lets `AddressBarView` skip synchronous Chromium extension
+    /// keyword lookups on inputs that cannot start a keyword session, such as focus or page URL updates).
+    var resolverForInput: ((OmnibarInput) -> OmniboxResolver)?
+
     @discardableResult
     private func step(_ input: OmnibarInput) -> Bool {
         probe?("step.begin")
         defer { probe?("step.end") }
         let popupWasOpen = state.isPopupOpen
-        let transition = OmnibarReducer.reduce(state, input, resolver: resolver())
+        let transition = OmnibarReducer.reduce(state, input, resolver: resolverForInput?(input) ?? resolver())
         #if DEBUG
         let next = transition.state
         note("\(Self.traceLabel(input)) -> \(next.phase) elided \(next.elided) \(next.fieldText.debugDescription) \(next.edit.selection)")
@@ -169,22 +177,27 @@ import Foundation
     private func preload(after input: OmnibarInput, effects: [OmnibarEffect], popupWasOpen: Bool) { // perf-hot: 2ms omnibar-key (every typed key)
         guard let preloader else { return }
         if let ending = OmnibarPreloadRequest.ending(effects, input: input, popupWasOpen: popupWasOpen) {
-            if lastPreload != nil || ending.opened != nil {
+            if preloadActive || ending.opened != nil {
                 preloader.omniboxPreloadEnded(opened: ending.opened, learn: ending.learn)
                 lastPreloadEnd = ending
             }
-            lastPreload = nil
+            preloadActive = false
+            if state.phase != .editing { lastPreload = nil }
             return
         }
-        if lastPreload != nil, state.phase != .editing {
-            // The edit ended with no end effect: Escape reverted the typed text (Chrome's OnRevert counts
-            // every match as missed), or the field left editing some other way (forgotten unlearned).
-            preloader.omniboxPreloadEnded(opened: nil, learn: input == .key(.escape))
+        if state.phase != .editing {
+            if preloadActive {
+                // The edit ended with no end effect: Escape reverted the typed text (Chromium's OnRevert counts
+                // every match as missed), or the field left editing some other way (forgotten unlearned).
+                preloader.omniboxPreloadEnded(opened: nil, learn: input == .key(.escape))
+                preloadActive = false
+            }
             lastPreload = nil
             return
         }
         guard let request = OmnibarPreloadRequest.current(state), request != lastPreload else { return }
         lastPreload = request
+        preloadActive = true
         lastPreloadAction = preloader.omniboxPreload(text: request.text, matches: request.matches)
     }
 
@@ -214,7 +227,7 @@ import Foundation
         case .cancelQuery:
             queryTask?.cancel()
             queryTask = nil
-        case .beep, .began, .ended, .deleteSuggestion, .typedNavigation, .typedHTTPSUpgrade, .hostTypoFixed, .copyAnswer, .keywordStarted, .keywordEnded:
+        case .beep, .began, .ended, .openedInBackground, .keywordOpenedInBackground, .deleteSuggestion, .typedNavigation, .typedHTTPSUpgrade, .hostTypoFixed, .copyAnswer, .keywordStarted, .keywordEnded:
             onEffect?(effect)
         }
     }

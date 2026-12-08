@@ -275,7 +275,7 @@ for (const [remoteStart, trust, reconnectStart, decline, promptTrust] of [
     }
     if (!remoteStart) {
       // A local start becomes its chat at once, with the prompt queued in it (Leo 2026-10-30: "I
-      // SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN CHATS"); Trust is asked in the chat.
+      // should be always able to satrt new chats"); Trust is asked in the chat.
       await until(() => !host.querySelector(".nt-field"), "the local start becomes its chat");
       await until(() => !!host.querySelector(".acpmux-trust-ask-primary"), "Trust in the chat");
       await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-trust-ask-primary")!.click());

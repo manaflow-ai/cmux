@@ -140,8 +140,6 @@ GENERATORS = (
      "scripts/cmux-next/gen-motion-scale.py"),
     ("Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Catalog.swift", "scripts/icons/build_pack.py"),
     ("Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Members.swift", "scripts/icons/build_pack.py"),
-    ("Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy+Fields.generated.swift",
-     "scripts/cmux-next/gen-phone-lane-fields.py"),
     ("Packages/Shared/CmuxAgentBrands/Sources/CmuxAgentBrands/AgentBrandCatalog+Generated.swift",
      "scripts/agent-icons/generate.py"),
 )

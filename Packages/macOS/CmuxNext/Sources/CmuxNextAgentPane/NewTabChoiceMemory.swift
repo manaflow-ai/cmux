@@ -54,6 +54,9 @@ public final class NewTabChoiceMemory {
     /// The permission mode last picked for a new chat, per bucket and agent (``AgentPaneLastPicks/newChatModes``).
     public var newChatModes: [String: [String: String]]? { picks?.newChatModes }
 
+    /// The GitHub repositories added as projects, newest first (``AgentPaneLastPicks/addedRepos``).
+    public var addedRepos: [AgentPaneLastPicks.AddedRepo]? { picks?.addedRepos }
+
     /// The folder or GitHub repository (`github:owner/name`) the person last started a Cloud chat in (`newTab.remember`
     /// `cloudStarted`): a page with Cloud picked starts there, apart from This Mac's ``startedProject`` (cmux#53226).
     public var cloudStartedProject: String? {
@@ -80,6 +83,13 @@ public final class NewTabChoiceMemory {
                 revision += 1
             }
         }
+        if let repo = pick.addedRepo {
+            var picks = picks ?? AgentPaneLastPicks()
+            if picks.record(repo), let data = picks.stored {
+                defaults.set(data, forKey: Self.picksKey)
+                revision += 1
+            }
+        }
         guard !pick.agent.isEmpty, pick.agent.count <= 128 else { return }
         defer { revision += 1 }
         var picks = picks ?? AgentPaneLastPicks()
@@ -88,6 +98,10 @@ public final class NewTabChoiceMemory {
             let model = pick.model ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.model : nil) ?? AgentPaneLastPicks.defaultModel
             let effort = pick.effort ?? (picks.cloud?.harness == pick.agent ? picks.cloud?.effort : nil)
             picks.cloud = .init(harness: pick.agent, model: model, effort: effort)
+        } else if pick.harnessOnly {
+            // A started chat's pick: its harness comes back on it; the New Tab's agent and picks stay.
+            let model = pick.model ?? picks.harnesses.last(where: { $0.harness == pick.agent })?.model ?? AgentPaneLastPicks.defaultModel
+            picks.recordHarness(.init(harness: pick.agent, model: model))
         } else {
             defaults.set(pick.agent, forKey: Self.agentKey)
             let model = pick.model ?? picks.lastModel(harness: pick.agent, folder: pick.folder) ?? AgentPaneLastPicks.defaultModel

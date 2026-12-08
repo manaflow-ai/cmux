@@ -108,7 +108,7 @@ unset APPLE_CERTIFICATE_PASSWORD APPLE_CERTIFICATE_BASE64
 [[ "$(grep -c -- '-----BEGIN .*PRIVATE KEY-----' < "$secrets/identity.pem" || true)" == 1 ]] ||
   { echo "error: the PKCS#12 must hold exactly one private key" >&2; exit 1; }
 subject="$(openssl x509 -noout -subject -nameopt multiline,utf8,-esc_msb < "$secrets/identity.pem")"
-cn="$(awk '/^ *commonName *=/ { sub(/^ *commonName *= */, ""); print; exit }' <<<"$subject")"
+cn="$(awk '/^ *commonName *=/ { sub(/^ *commonName *= */, ""); print; exit }' < <(printf '%s\n' "$subject"))"
 identity_args=(--config-file /dev/null --pem-file "$secrets/identity.pem" --for-notarization)
 if [[ "${CMUX_TIMESTAMP:-}" == none ]]; then
   identity_args[4]=--timestamp-url; identity_args+=(none)
@@ -309,7 +309,7 @@ done
 for rel in "${!clear[@]}"; do
   info="$(run_signer "$R" print-signature-info --config-file /dev/null "$APP_PATH/$rel" 2>"$work/log")" ||
     { tail -5 "$work/log" >&2; echo "error: print-signature-info failed for $rel" >&2; exit 1; }
-  if grep -q '^ *entitlements_plist:' <<<"$info"; then
+  if grep -q '^ *entitlements_plist:' < <(printf '%s\n' "$info"); then
     echo "==> clearing inherited entitlements of $rel"
     ent["$rel"]="$empty"
   fi

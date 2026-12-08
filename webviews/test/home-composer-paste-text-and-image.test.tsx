@@ -146,3 +146,45 @@ test("Chief's composer takes both the image and the text of a copy that holds bo
   expect(value).toContain("line two");
   await act(async () => root.unmount());
 });
+
+// https://github.com/manaflow-ai/cmux/issues/74005: a composer copy pasted before the host's file
+// items land is its text with its images as `data:` pictures in the HTML (composerCopy.ts
+// `immediateCopyHtml`). Chief's composer attached only pasted files and dropped those images.
+test("Chief's composer attaches the images of a copy's HTML and pastes its text", async () => {
+  const container = dom.window.document.getElementById("root")!;
+  const uploads: string[] = [];
+  const service = {
+    async upload(_conversation: string, file: File) {
+      uploads.push(file.type);
+      return { type: "attachment", hash: file.name, name: file.name, mimeType: file.type, byteCount: file.size };
+    },
+  };
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      <Composer
+        strings={strings}
+        placeholder="Message"
+        label="Message"
+        onSend={async () => true}
+        attachments={{ service: service as never, conversation: "c1" }}
+      />,
+    );
+  });
+  await settle();
+  const element = [...container.querySelectorAll<MarkdownFieldElement>("*")].find((node) => node.acpmuxMarkdownField)!;
+  const editable = container.querySelector<HTMLElement>('[contenteditable="true"]')!;
+  await act(async () => element.acpmuxMarkdownField!.focus());
+  // A picture past a spacer's size (attachments.ts MIN_HTML_IMAGE_BYTES).
+  const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, ...Array(400).fill(7)));
+  const html = `<span style="white-space: pre-wrap"><img src="data:image/png;base64,${png}" alt="shot.png">the menu bar</span>`;
+  const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", { value: clipboard([], html, "the menu bar") });
+  await act(async () => {
+    editable.dispatchEvent(event);
+  });
+  await settle();
+  expect(uploads).toEqual(["image/png"]);
+  expect(element.acpmuxMarkdownField!.value()).toContain("the menu bar");
+  await act(async () => root.unmount());
+});

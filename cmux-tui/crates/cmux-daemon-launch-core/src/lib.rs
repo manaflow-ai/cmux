@@ -17,6 +17,9 @@
 //!   session and tag names and the binary's resolution;
 //! - [`failure`]: a full disk, a stuck owner, and how one ensure's outcome
 //!   moves the restart gate ([`failure::note_outcome`]);
+//! - [`launch_gate`]: when a failed start may run again (one launch per
+//!   socket, backoff, an untrusted file only once it changes) and whether
+//!   the person is told (RFD 0112's row for a start that fails);
 //! - [`watch`]: the unresponsive-owner watch's state machine (the app runs
 //!   its timer and the replace task);
 //! - [`terminal_env`], [`login_env`], [`shell_integration`]: the allowlisted
@@ -42,6 +45,7 @@ pub mod ffi;
 pub mod fs;
 pub mod handoff;
 pub mod install_key;
+pub mod launch_gate;
 pub mod legacy;
 pub mod lines;
 pub mod login_env;

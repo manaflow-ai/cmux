@@ -111,7 +111,7 @@ fetch_local() {
         ((${#parents[@]})) && GIT_NO_LAZY_FETCH=1 git -C "$repo" rev-list --objects --no-walk --missing=print \
           --filter=blob:none ${parents[@]+"${parents[@]}"} 2>/dev/null; } | sed -n 's/^?//p' | sort -u)"
       [[ -n "$missing" ]] || break
-      fill_blobs "$repo" "$url" <<<"$missing" || return 1
+      fill_blobs "$repo" "$url" < <(printf '%s\n' "$missing") || return 1
     done
     # A thin pack deltas each changed file against the parent's version at that path, which pack-objects reads
     # (never lazily, under upload-pack): those parent-side blobs too, the head's own changes, in one fetch.

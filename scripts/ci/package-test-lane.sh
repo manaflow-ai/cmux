@@ -148,7 +148,7 @@ case "${1:-}" in
         echo "package-test-lane.sh: a suite filter has a newline (got '$suite_arg')" >&2; exit 2
       fi
       # Split on commas, keeping empty fields so "A,,B" and "A," are refused.
-      IFS=, read -r -a suite_parts <<< "$suite_arg,"
+      IFS=, read -r -a suite_parts < <(printf '%s\n' "$suite_arg,")
       for suite_filter in ${suite_parts[@]+"${suite_parts[@]}"}; do
         if ! [[ "$suite_filter" =~ ^[A-Za-z0-9_][A-Za-z0-9_./:-]*$ ]]; then
           echo "package-test-lane.sh: suite needs test filters such as SuiteA,SuiteB (got '$suite_arg')" >&2; exit 2
@@ -795,10 +795,10 @@ linux_suite_setup() {
     echo "::error title=Not a Linux package::package-test-lane.sh: $suite_package is not in $linux_list; its suites run on macOS" >&2
     exit 2
   fi
-  read -r dir targets envs <<< "$row"
+  read -r dir targets envs < <(printf '%s\n' "$row")
   for filter in "${suite_filters[@]}"; do
     ok=0
-    IFS=, read -r -a linux_targets <<< "$targets"
+    IFS=, read -r -a linux_targets < <(printf '%s\n' "$targets")
     for target in "${linux_targets[@]}"; do
       case "$filter" in "$target"|"$target".*|"$target"/*) ok=1 ;; esac
     done
@@ -808,7 +808,7 @@ linux_suite_setup() {
     fi
   done
   if [ "${envs:--}" != - ]; then
-    IFS=, read -r -a linux_envs <<< "$envs"
+    IFS=, read -r -a linux_envs < <(printf '%s\n' "$envs")
     for pair in "${linux_envs[@]}"; do
       [[ "$pair" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*$ ]] || { echo "package-test-lane.sh: bad ENV '$pair' in $linux_list" >&2; exit 2; }
       export "${pair?}"

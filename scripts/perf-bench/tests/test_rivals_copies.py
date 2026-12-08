@@ -55,6 +55,18 @@ class Copies(unittest.TestCase):
         if sys.platform == "darwin":
             self.assertEqual(calls[0][:3], ["cp", "-c", "-R"], "a full copy costs the bundle's size per round")
 
+    def test_a_copy_is_writable_before_its_launch(self):
+        """App Management refuses a chmod inside a launched copy, so the copy is made writable before it runs, and
+        only an unlink (still allowed) is left for its removal (fleet, 2026-12-06)."""
+        source = read_only_bundle(self.cache)
+        dest = os.path.join(self.cache, "copy", "Fake.app")
+        os.makedirs(os.path.dirname(dest))
+        rivals.copy_bundle(source, dest)
+        for root, dirs, files in os.walk(dest):
+            for item in [root] + [os.path.join(root, name) for name in dirs + files]:
+                self.assertTrue(os.stat(item).st_mode & stat.S_IWUSR, f"read-only after the copy: {item}")
+        self.assertFalse(os.stat(os.path.join(source, "Contents")).st_mode & stat.S_IWUSR, "the cache stays read-only")
+
     def test_each_run_copies_into_its_own_folder(self):
         self.assertEqual(rivals.run_copies(self.cache, 4242), os.path.join(self.cache, "rivals-copies", "4242"))
 

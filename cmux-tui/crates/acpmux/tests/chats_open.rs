@@ -59,7 +59,11 @@ fn config(harnesses: Value) -> Config {
 }
 
 fn homes(h: &Path) -> HarnessHomes {
-    HarnessHomes { claude: h.join(".claude"), codex: h.join(".codex") }
+    HarnessHomes {
+        claude: h.join(".claude"),
+        codex: h.join(".codex"),
+        antigravity: h.join("antigravity"),
+    }
 }
 
 fn codex_profile(env: &[(&str, &Path)]) -> Value {

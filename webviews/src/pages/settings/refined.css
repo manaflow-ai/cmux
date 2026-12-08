@@ -217,8 +217,6 @@
 }
 
 :root[data-settings-look="refined"] .settings .group { margin-bottom: var(--ds-control-row); }
-/* A search group without a match takes no space (layout.css), also against the margin above. */
-:root[data-settings-look="refined"] .settings .group.collapse:not([data-open]) { margin-bottom: 0; }
 :root[data-settings-look="refined"] .settings .group-title {
   margin: 0 0 var(--ds-space-3) var(--settings-header-inset);
   color: var(--polish-ink);
@@ -319,6 +317,14 @@
   border: 1px solid var(--polish-edge);
   border-radius: var(--ds-radius-xl);
   background: var(--polish-raised);
+}
+
+:root[data-settings-look="refined"] .settings .theme-overrides {
+  margin-bottom: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--settings-row-inset);
+  border-color: var(--polish-edge);
+  border-radius: var(--ds-radius-xl);
+  background: color-mix(in srgb, var(--polish-ink) 2.5%, transparent);
 }
 
 :root[data-settings-look="refined"] .settings .theme-caption { margin-top: var(--ds-space-3); font-size: var(--text-detail); letter-spacing: var(--text-detail--letter-spacing); }
