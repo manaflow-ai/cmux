@@ -878,6 +878,9 @@ impl Hub {
         crate::acp_key_auth::fill_key_from_gemini_dotenv(&mut p.env, &family, |k| {
             std::env::var(k).ok()
         });
+        // Gemini CLI's shell tool on pipes, not node-pty, which leaks a Mac's PTYs until no
+        // terminal opens (gemini_pty.rs).
+        crate::gemini_pty::keep_shell_off_ptys(&mut p.env, &family, |k| std::env::var(k).ok());
         if meta.remote_origin {
             // Validate every executable after expansion and launcher
             // substitution. The Codex bridge replaces argv0 with CODEX_PATH
