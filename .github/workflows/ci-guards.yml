@@ -3224,6 +3224,7 @@ jobs:
         run: |
           bash ./tests/test_nightly_universal_build.sh
           python3 tests/test_nightly_trusted_routing.py
+          python3 tests/test_nightly_next_signer_admission.py
           python3 tests/test_nightly_build_state.py
           python3 tests/test_ensure_setup_node.py
 
