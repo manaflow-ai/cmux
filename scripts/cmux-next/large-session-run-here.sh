@@ -7,6 +7,7 @@
 #                             [--base-from RUN[:SIDE]]
 #                             [-- BENCH ARGUMENTS...]
 #   large-session-run-here.sh --verify PR [--target METRIC] [--who NAME] [--runs N] [--arms A,B] [--head-app APP] ...
+#   large-session-run-here.sh --slot --who NAME [--limit SECONDS] [--wait] -- CMD [ARG...]
 #   large-session-run-here.sh --status | --attach | --stop
 #
 # BASE and HEAD are commits or branches of manaflow-ai/cmux (the same one twice: that commit alone, N times, for a
@@ -82,6 +83,12 @@
 # starts only when the lock is free and nobody who came earlier is still waiting (--status lists the line). A waiter
 # whose process is gone loses its place; one that somebody holds stopped (SIGSTOP) keeps its place and lets later
 # ones pass until it is continued. Without --wait a caller is told BUSY while a run holds the lock or others wait.
+#
+# --slot is for one command that is no base and head run and still must have the Mac to itself (a film of the app, a
+# cleanup): it stands in the same line, holds the Mac's lock and ~/measure.lock while CMD runs, in the caller's own
+# shell and with its standard input (`... --slot --who NAME --wait -- bash -s < script.sh`), and gives both back
+# when CMD ends, when the caller's connection goes away, or after --limit seconds (600), when CMD is ended by its
+# PID. What CMD started is CMD's to end. Its exit code is CMD's (124: the limit ended it).
 #
 # It refuses a Mac whose console user is not this account (the app would get no window), and the 1,500-workspace arm
 # or the huge arm on a Mac with under 32 GiB of memory (--allow-small-host overrides: it would measure swapping).
@@ -191,6 +198,11 @@ status() {
   if job_running; then
     say "RUNNING on $(hostname -s): $(holder)"
     [[ -f "$ROOT/lock/run" ]] && say "log: $(cat "$ROOT/lock/run")/run.log"
+    queue_status
+    return 0
+  fi
+  if lock_held; then
+    say "RUNNING on $(hostname -s): $(holder)"  # a slot (its caller's command), or a run this second being started
     queue_status
     return 0
   fi
@@ -312,6 +324,52 @@ take_lock() {
     if [[ "$now" != "$told" ]]; then say "$now"; told="$now"; fi
     sleep "$QUEUE_POLL"  # the other run's end is the only thing waited for
   done
+}
+
+# slot WAIT LIMIT WHO CMD...: one command that is no base and head run, in the same line as the runs. It waits its
+# turn like a run, holds the Mac's lock and ~/measure.lock while CMD runs (in the caller's own shell, with the
+# caller's standard input: a script can be fed to `bash -s`), and gives both back when CMD ends, when the caller
+# goes away, or after LIMIT seconds (CMD is then ended by its PID; what CMD started is CMD's to end). Exit: CMD's;
+# 124 when the limit ended it.
+slot() {
+  local waits="$1" limit="$2" who="$3" id began code=0
+  shift 3
+  mkdir -p "$ROOT/runs"
+  take_lock "$waits" "$who" "slot ($limit s at most): $*"
+  id="$(date -u +%Y%m%dT%H%M%SZ)-$$-slot"
+  RUN="$ROOT/runs/$id"
+  mkdir -p "$RUN"
+  printf '%s, since %s, slot %s (%s s at most): %s\n' "$who" "$(date -u +%Y-%m-%dT%H:%MZ)" "$id" "$limit" "$*" | tee "$RUN/owner" > "$ROOT/lock/owner"
+  printf '%s\n' "$RUN" > "$ROOT/lock/run"
+  slot_pid=""
+  # shellcheck disable=SC2317 # called by the trap
+  slot_end() {
+    if [[ -n "$slot_pid" ]]; then kill "$slot_pid" 2>/dev/null || true; fi
+    release_measure_lock
+    if [[ "$(cat "$ROOT/lock/pid" 2>/dev/null || true)" == "$$" ]]; then rm -rf "$ROOT/lock"; fi
+    drop_ticket
+  }
+  trap slot_end EXIT
+  trap 'echo "ended by a signal" > "$RUN/exit"; exit 143' TERM INT HUP
+  take_measure_lock
+  say "slot $id: the Mac is held for: $*"
+  "$@" <&0 &
+  slot_pid=$!
+  began=$SECONDS
+  while kill -0 "$slot_pid" 2>/dev/null; do
+    if (( SECONDS - began >= limit )); then
+      say "the slot's $limit s are over: its command (pid $slot_pid) is ended"
+      kill "$slot_pid" 2>/dev/null || true
+      code=124
+      break
+    fi
+    sleep 1  # bounded by the limit
+  done
+  if (( code == 0 )); then wait "$slot_pid" || code=$?; else wait "$slot_pid" 2>/dev/null || true; fi
+  slot_pid=""
+  echo "$code" > "$RUN/exit"
+  say "slot $id ended after $((SECONDS - began)) s (exit $code)"
+  exit "$code"
 }
 
 # follow RUN: prints the run's log as it grows until its `exit` file is there; this command's exit code is the run's.
@@ -1154,6 +1212,22 @@ case "${1:-}" in
     launchctl bootout "$DOMAIN/$LABEL" || true  # SIGTERM to the job: its trap ends the bench and the tagged app
     exit 0 ;;
 esac
+# --slot: one command that is no run, in the line of the runs (slot).
+if [[ "${1:-}" == "--slot" ]]; then
+  shift
+  slot_who="${SSH_CLIENT:-local}" slot_wait=0 slot_limit=600 slot_usage="usage: $(basename "$0") --slot --who NAME [--limit SECONDS] [--wait] -- CMD [ARG...]"
+  while (( $# )); do
+    case "$1" in
+      --who) slot_who="${2:-} (${SSH_CLIENT:-local})"; shift 2 || die "$slot_usage" 2 ;;
+      --limit) slot_limit="${2:-}"; shift 2 || die "$slot_usage" 2 ;;
+      --wait) slot_wait=1; shift ;;
+      --) shift; break ;;
+      *) die "$slot_usage" 2 ;;
+    esac
+  done
+  (( $# )) && [[ "$slot_limit" =~ ^[0-9]+$ ]] || die "$slot_usage" 2
+  slot "$slot_wait" "$slot_limit" "$slot_who" "$@"
+fi
 # --verify PR: one pull request against the tip it would merge into. BASE is feat-cmux-next, HEAD is GitHub's merge of the
 # pull request into it (refs/pull/PR/merge), both arms, one run, every lane; the summary gets the verdict page.
 if [[ "${1:-}" == "--verify" ]]; then

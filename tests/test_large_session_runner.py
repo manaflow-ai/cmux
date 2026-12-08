@@ -464,6 +464,80 @@ class Line(unittest.TestCase):
         self.assertEqual(self.ask(f"queue_ahead {two}"), [one])
 
 
+class Slot(unittest.TestCase):
+    """--slot: one command that is no run, in the line of the runs, under both locks."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="ls-slot-")
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.tmp], check=False))
+        fake = os.path.join(self.tmp, "bin")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "launchctl"), "w") as handle:
+            handle.write("#!/bin/bash\nexit 1\n")  # no job of the runner's is running on this Mac, whatever runs there
+        os.chmod(os.path.join(fake, "launchctl"), 0o755)
+        self.root = os.path.join(self.tmp, "root")
+        self.measure = os.path.join(self.tmp, "measure.lock")
+        self.env = dict(os.environ, PATH=fake + os.pathsep + os.environ["PATH"], LARGE_SESSION_ROOT=self.root,
+                        LARGE_SESSION_MEASURE_LOCK=self.measure, LARGE_SESSION_QUEUE_POLL="1", T=self.tmp)
+        self.env.pop("LARGE_SESSION_LIB", None)
+
+    def slot(self, *arguments, stdin: str = "", wait: bool = True):
+        child = subprocess.Popen(["bash", SCRIPT, "--slot", *arguments], env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True)
+        if not wait:
+            child.stdin.write(stdin)
+            child.stdin.close()
+            return child
+        out, _ = child.communicate(stdin, timeout=60)
+        return child.returncode, out
+
+    def test_the_command_runs_under_both_locks_with_the_callers_input_and_gives_them_back(self):
+        script = ('cat "$LARGE_SESSION_MEASURE_LOCK/owner" > "$T/measure-owner"; cat "$LARGE_SESSION_ROOT/lock/owner" > "$T/owner"\n'
+                  'bash "$SCRIPT_PATH" --status > "$T/status" 2>&1; echo "it ran"; exit 7\n')
+        self.env["SCRIPT_PATH"] = SCRIPT
+        code, out = self.slot("--who", "film", "--", "bash", "-s", stdin=script)
+        self.assertEqual(code, 7, out)
+        self.assertIn("it ran", out)
+        self.assertIn("film", text_of(self.tmp, "owner"))
+        self.assertIn("slot", text_of(self.tmp, "measure-owner"))
+        self.assertIn("RUNNING", text_of(self.tmp, "status"))
+        self.assertFalse(os.path.exists(self.measure))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "lock")))
+        [run] = os.listdir(os.path.join(self.root, "runs"))
+        self.assertEqual(text_of(self.root, "runs", run, "exit").strip(), "7")
+
+    def test_the_limit_ends_the_command_by_its_pid_and_frees_the_mac(self):
+        code, out = self.slot("--who", "slow", "--limit", "2", "--", "sleep", "30")
+        self.assertEqual(code, 124, out)
+        self.assertIn("are over", out)
+        self.assertFalse(os.path.exists(self.measure))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "lock")))
+
+    def test_a_second_caller_is_told_busy_or_waits_its_turn(self):
+        first = self.slot("--who", "first", "--limit", "20", "--", "bash", "-c", 'until [ -f "$T/go" ]; do sleep 0.2; done; echo first-done', wait=False)
+        deadline = time.time() + 20
+        while not os.path.exists(self.measure) and time.time() < deadline:
+            time.sleep(0.1)
+        code, out = self.slot("--who", "second", "--", "true")
+        self.assertEqual(code, 75, out)
+        self.assertIn("BUSY", out)
+        self.assertIn("first", out)
+        second = self.slot("--who", "second", "--wait", "--", "bash", "-c", 'cat "$LARGE_SESSION_ROOT/lock/owner"; echo second-done', wait=False)
+        time.sleep(1.5)
+        self.assertIsNone(second.poll())  # in line behind the first
+        open(os.path.join(self.tmp, "go"), "w").close()
+        self.assertIn("first-done", first.communicate(timeout=30)[0])
+        out = second.communicate(timeout=30)[0]
+        self.assertEqual(second.returncode, 0, out)
+        self.assertIn("second-done", out)
+        self.assertFalse(os.path.exists(self.measure))
+
+    def test_without_a_command_it_is_a_usage_error(self):
+        code, out = self.slot("--who", "nobody")
+        self.assertEqual(code, 2, out)
+        self.assertIn("usage", out)
+
+
 class Script(unittest.TestCase):
     def test_help_is_the_header_and_the_version_is_stated(self):
         done = subprocess.run(["bash", SCRIPT, "--help"], capture_output=True, text=True, timeout=30)
