@@ -588,6 +588,9 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
 impl Started {
     async fn serve(self, spec: SpawnSpec) -> Result<()> {
         let Started { record, listener, harness, holder, _live } = self;
+        // Keep the child's stdin open for this host's lifetime. EOF ends the relay
+        // after a host crash as well as on orderly shutdown.
+        let _broker_relay = crate::codex_app_server::broker_cache::start_session_relay(&spec);
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
         type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
@@ -825,7 +828,12 @@ impl Started {
             tr
         });
         let codex = (spec.translator.is_none() && spec.codex_bridge)
-            .then(|| crate::codex_app_server::translator_with(spec.codex_prompt_suggestions));
+            .then(|| {
+                crate::codex_app_server::translator_with_broker_cache(
+                    spec.codex_prompt_suggestions,
+                    spec.codex_broker_cache.clone(),
+                )
+            });
         let resumed_at = holder.as_ref().and_then(|h| h.adopt.as_ref());
         let (start_h, start_out_id) = resumed_at.map_or((0, 0), |a| (a.last_h, a.max_out_id));
         let mut state = State {
