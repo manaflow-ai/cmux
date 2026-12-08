@@ -68,6 +68,7 @@ impl ImagePasteRequest {
             }
             ("commit", None, None, None, None, None) => {
                 mux.image_pastes.commit(&owner, &upload_id, |path| {
+                    mux.note_terminal_auto_resume_input(&surface, path.as_bytes());
                     surface.write_paste_bounded(path.as_bytes())
                 })?;
             }

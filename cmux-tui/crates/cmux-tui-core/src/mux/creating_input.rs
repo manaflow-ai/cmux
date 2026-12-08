@@ -367,6 +367,7 @@ impl Mux {
                 None => return Ok(TerminalInputTarget::Queued),
             },
         };
+        self.note_terminal_auto_resume_input(&surface, bytes);
         if paste {
             surface.write_paste(bytes)?;
         } else {

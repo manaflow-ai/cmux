@@ -484,8 +484,8 @@ fn execute_terminal_effect(
     // Bytes queued for this terminal while it was being created go first.
     mux.wait_for_creating_input_flush(&surface);
     let action = match prepared.operation.as_str() {
-        "terminal.input.write" => terminal_write(&surface, &fields),
-        "terminal.input.keys" => terminal_keys(&surface, &fields),
+        "terminal.input.write" => terminal_write(mux, &surface, &fields),
+        "terminal.input.keys" => terminal_keys(mux, &surface, &fields),
         "terminal.input.mouse" => terminal_mouse(&surface, &fields),
         "terminal.input.focus" => terminal_focus(&surface, &fields),
         "terminal.history.clear" => {
@@ -847,7 +847,11 @@ fn confirmed_input_error(
 #[path = "confirmed_input_error_tests.rs"]
 mod confirmed_input_error_tests;
 
-fn terminal_write(surface: &Surface, fields: &Map<String, Value>) -> Result<(), ActionFailure> {
+fn terminal_write(
+    mux: &Mux,
+    surface: &Surface,
+    fields: &Map<String, Value>,
+) -> Result<(), ActionFailure> {
     let bytes = match (fields.get("text"), fields.get("bytes_base64")) {
         (Some(Value::String(text)), None) => text.as_bytes().to_vec(),
         (None, Some(Value::String(encoded))) => {
@@ -865,6 +869,7 @@ fn terminal_write(surface: &Surface, fields: &Map<String, Value>) -> Result<(), 
             )));
         }
     };
+    mux.note_terminal_auto_resume_input(surface, &bytes);
     confirmed_terminal_write(surface, &bytes, "terminal.input.write")
 }
 
@@ -884,7 +889,11 @@ fn terminal_scroll_viewport(
         .map_err(|error| ActionFailure::Indeterminate(error.to_string()))
 }
 
-fn terminal_keys(surface: &Surface, fields: &Map<String, Value>) -> Result<(), ActionFailure> {
+fn terminal_keys(
+    mux: &Mux,
+    surface: &Surface,
+    fields: &Map<String, Value>,
+) -> Result<(), ActionFailure> {
     let keys = intent_string_array(fields, "keys", "terminal.input.keys")?;
     let mut encoder = KeyEncoder::new().map_err(|error| {
         ActionFailure::Known(ResourceError::operation_failed(
@@ -913,6 +922,7 @@ fn terminal_keys(surface: &Surface, fields: &Map<String, Value>) -> Result<(), A
         .map_err(|error| ActionFailure::Known(resource_operation_error(error)))?
         .map_err(ActionFailure::Known)?;
     surface.scroll_to_bottom().map_err(|error| ActionFailure::Indeterminate(error.to_string()))?;
+    mux.note_terminal_auto_resume_input(surface, &encoded);
     confirmed_terminal_write(surface, &encoded, "terminal.input.keys")
 }
 
