@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48025378826",
+  "recorded_at": "2026-12-08T09:12:06Z",
+  "reason": "cmux-tui c539a92c3c2e changes the image's cmux-tui (pinned 7f8b461ff555)",
+  "dry_run": false,
+  "cmux_tui": "c539a92c3c2e7018b2a85aaf6c85d2490913f573",
+  "fixes": [
+    {
+      "sha": "c3ca653b810cd97153a8c6eb979dc254d0b2b086",
+      "mergedAt": "2026-12-08T00:10:13-08:00",
+      "subject": "cmux next: tighten popup and menu vertical anchor gap by 3pt (#77181)"
+    },
+    {
+      "sha": "54ff2ec7ced24f6e3d815c2e56eb877c6cf28f42",
+      "mergedAt": "2026-12-08T08:03:49Z",
+      "subject": "cloud move: every mid-move kill ends done or back where it started, naming the step, with Retry (#73458)"
+    },
+    {
+      "sha": "a01df77c746792fd54e96eedfd014e060bd0d901",
+      "mergedAt": "2026-12-07T23:52:43-08:00",
+      "subject": "New Tab: Shift-Cmd-L = Cmd-T (New Tab page with omnibar) (#53398)"
+    },
+    {
+      "sha": "e1f44d8df505a82ef2fddc6a1960029866651651",
+      "mergedAt": "2026-12-07T23:42:01-08:00",
+      "subject": "Fix clippy errors from the session-move lane-data change (#76825)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-08T09:12:06Z",
+    "snapshot_id": "sh-83d410a9195e4bedb99c430dd3ba8233",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48025378826): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "603131076a742698bb6c2ae630649212a905f028",
+    "image": "cloud-native-auto-c539a92c-48025378826-1",
+    "revision": "ci-48025378826-1",
+    "at": "2026-12-08T09:12:06Z"
+  },
+  "rolled_back": false
+}
