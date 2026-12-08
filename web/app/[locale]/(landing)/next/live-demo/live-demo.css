@@ -281,6 +281,11 @@
 .cmux-demo .sel.on {
   opacity: 1;
 }
+/* In a group the selection starts right of the group's bar, which stays drawn beside it
+   (hero capture: bar at x 4-5, selection from x 7.6; rows start at x 2). */
+.cmux-demo .ws-row .sel {
+  left: 5.6px;
+}
 .cmux-demo .ws-label {
   font-weight: 500;
   position: relative;
