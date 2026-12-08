@@ -105,6 +105,21 @@ test("an edit whose growth has yet to start is decided once the growth took the 
   stop();
 });
 
+test("a growth that waits frames for its edit is not marked before it starts", () => {
+  const { element, size, report, stop } = field();
+  // fieldGrowth.ts waits two frames for the edit: the box holds its old height meanwhile.
+  markGrowthPending(element, true);
+  size.scroll = 60;
+  report();
+  nextFrame();
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(false);
+  markGrowthPending(element, false);
+  element.setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
+  nextFrame();
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(false);
+  stop();
+});
+
 test("a growth that starts settling drops the mark its edit's frame left", () => {
   const cleared: unknown[] = [];
   const timers: ScrollTimers = { set: () => 7, clear: (handle) => cleared.push(handle) };

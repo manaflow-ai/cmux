@@ -69,6 +69,9 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
 // restored draft does not flash) or while the draft fits (it has nothing to scroll). The fade in and
 // out is the shown scroller's (MarkdownField.tsx followShownScrollerFade).
 
+// The frames a length change waits for a pending growth to start (fieldGrowth.ts waits two for the edit).
+const PENDING_FRAMES = 6;
+
 /** Marks `field` scrolling when its draft's length changes while it overflows; returns the cleanup. */
 export function flashThumbOnLength(field: HTMLElement): () => void {
   let length = -1;
@@ -81,7 +84,8 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
     if (first) return;
     // A field growing to a height its draft fits (composer/fieldGrowth.ts, settling) overflows only the
     // motion's height: a line typed is not past the cap. An edit whose growth has yet to start is decided
-    // in the next frame, once the growth (told in this same round of observers) took the field or not.
+    // once the growth (which waits frames for the edit to settle) took the field or not: checked each
+    // frame while it is still pending, a few frames at most.
     // Marked, its thumb faded in under the growth and lingered after it landed (Leo, 2026-12-08: "the
     // scroll thumb flickers intermittently").
     const pastCap = () =>
@@ -92,10 +96,17 @@ export function flashThumbOnLength(field: HTMLElement): () => void {
     }
     if (typeof requestAnimationFrame !== "function") return;
     if (waiting) cancelAnimationFrame(waiting);
-    waiting = requestAnimationFrame(() => {
+    let frames = 0;
+    const decide = () => {
       waiting = 0;
-      if (field.isConnected && pastCap()) markScrolling(field);
-    });
+      if (!field.isConnected) return;
+      if (growthPending(field) && ++frames < PENDING_FRAMES) {
+        waiting = requestAnimationFrame(decide);
+        return;
+      }
+      if (pastCap()) markScrolling(field);
+    };
+    waiting = requestAnimationFrame(decide);
   });
   observer.observe(field);
   const watchText = () => {
