@@ -62,19 +62,10 @@ final class SidebarSectionHeaderView: NSView {
         Motion.feedback.animate(.hover, in: self) { chevron.animator().alphaValue = alpha }
     }
 
-    /// The name's ink and the chevron's tint. They follow the theme alone, so they are set where a theme arrives
-    /// (the theme hook, the move into a window), never in `updateLayer()`: a view written while the layers
-    /// display is displayed again in a second pass of the same frame, and an image view's tint marks it on every
-    /// set, equal or not (display-pass audit, macOS 27.2.1).
-    private func paintParts() {
-        performWithTheme {
-            name.textColor = Palette.textSecondary
-            chevron.setTint(Palette.textTertiary)
-        }
-    }
-
     override func updateLayer() {
         performWithTheme {
+            name.textColor = Palette.textSecondary
+            chevron.contentTintColor = Palette.textTertiary
             // A click folds the section: hover shows the row hover fill (cx-qno.17).
             if let layer {
                 layer.cornerRadius = SidebarStyle.rowCornerRadius
@@ -102,14 +93,7 @@ final class SidebarSectionHeaderView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        paintParts()
         needsDisplay = true
-    }
-
-    /// The first paint of the parts: in a window the view has its theme scope and its appearance.
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { paintParts() }
     }
 
     /// A click toggles on release; a drag moves the section (R77).
