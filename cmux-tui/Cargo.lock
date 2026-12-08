@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acpmux"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-book",
  "acpmux-build-id",
@@ -186,11 +186,11 @@ dependencies = [
 
 [[package]]
 name = "acpmux-build-id"
-version = "1.0.0"
+version = "2.0.0"
 
 [[package]]
 name = "acpmux-client"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-list-types",
  "serde",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux-book",
  "acpmux-client",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-list-types"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -237,7 +237,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-standalone"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-team-space"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -255,7 +255,7 @@ dependencies = [
 
 [[package]]
 name = "acpmux-tui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "anyhow",
@@ -1592,7 +1592,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-browser-host"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "chacha20poly1305",
@@ -1768,7 +1768,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-cloud-api"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "bytes",
@@ -1917,7 +1917,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-computer-use"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "block2",
@@ -1940,7 +1940,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-computer-use-ffi"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "cmux-computer-use",
  "serde_json",
@@ -2129,7 +2129,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-egress"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "bytes",
  "cmux-egress",
@@ -2911,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-pty"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "cmux-process",
@@ -3308,7 +3308,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-shotdiff"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "png",
  "serde",
@@ -3359,7 +3359,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-source-scan"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3633,7 +3633,7 @@ version = "0.1.0"
 
 [[package]]
 name = "cmux-tui"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
@@ -3823,7 +3823,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-tui-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-client",
@@ -3972,7 +3972,7 @@ dependencies = [
 
 [[package]]
 name = "cmux-tui-lib"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "acpmux",
  "acpmux-build-id",
