@@ -1355,7 +1355,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
         steps = [step for job in workflow["jobs"].values() for step in job.get("steps", [])]
         declaration = next(step for step in steps if step.get("id") == "declaration")
         check = next(step for step in steps if "runner_pools.py --check" in str(step.get("run", "")))
-        self.assertIn("github.event_name == 'push'", declaration["if"])
+        self.assertIn("!cancelled()", declaration["if"])
         self.assertIn("steps.declaration.outputs.pending != 'true'", check["if"])
         # Review of #30627: a depth-1 clone lacks event.before, so the diff must have it or call it pending.
         checkout = next(step for step in steps if step.get("name") == "Checkout")
@@ -1365,6 +1365,38 @@ class Main(BlacksmithFailover, unittest.TestCase):
         self.assertIn("check_runner_pool_declaration.sh", declaration["run"])
         declaration_script = (ROOT / "scripts/ci/check_runner_pool_declaration.sh").read_text()
         self.assertIn(".github/runners.json", declaration_script)
+        self.assertEqual(declaration["env"]["RUNNER_POOLS"], "${{ vars.RUNNER_POOLS }}")
+
+    def test_runner_pool_declaration_defers_only_for_a_stale_live_schema(self) -> None:
+        script = ROOT / "scripts/ci/check_runner_pool_declaration.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_git = Path(tmp) / "git"
+            fake_git.write_text("""#!/bin/sh
+case "$1" in
+  cat-file) exit 0 ;;
+  diff) exit 1 ;;
+  log) printf '%s\\n' 'after' ;;
+  show)
+    if [ "$2" = "-s" ]; then date +%s; else printf '%s\\n' '{"pools":{"linux":{"members":["cmux-linux"]},"overflow_linux_s":{"members":["blacksmith-2vcpu-ubuntu-2404"]}}}'; fi
+    ;;
+  *) exit 0 ;;
+esac
+""", encoding="utf-8")
+            fake_git.chmod(0o755)
+            output = Path(tmp) / "github-output"
+            env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", BEFORE="before", SHA="after",
+                       RUNNER_POOLS='{"_updated":"2026-12-08T15:00:00Z","linux":"cmux-linux"}', GITHUB_OUTPUT=str(output))
+            result = subprocess.run(["bash", str(script)], env=env, text=True,
+                                    capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_text(), "pending=true\n")
+
+            output.unlink()
+            env["RUNNER_POOLS"] = '{"_updated":"2026-12-08T15:00:00Z","linux":"cmux-linux","overflow_linux_s":"blacksmith-2vcpu-ubuntu-2404"}'
+            result = subprocess.run(["bash", str(script)], env=env, text=True,
+                                    capture_output=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_text(), "pending=false\n")
 
     def test_runner_pool_declaration_diff_failure_fails_closed(self) -> None:
         script = ROOT / "scripts/ci/check_runner_pool_declaration.sh"

@@ -134,15 +134,16 @@ jobs:
         run: bash scripts/ci/python-with-yaml.sh scripts/ci/check_repo_variables.py
 
       # A runners.json change adds a pool before the scheduled writer has had a
-      # chance to publish its first RUNNER_POOLS value. Defer this one check on
-      # that merge push; the next scheduled pass validates the reconciled value.
+      # chance to publish its first RUNNER_POOLS value. Defer only while the
+      # live value is missing a declared pool, then validate it on the next pass.
       - name: Detect a pending runner pool declaration
         id: declaration
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ !cancelled() }}
         shell: bash
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.before || '' }}
           SHA: ${{ github.sha }}
+          RUNNER_POOLS: ${{ vars.RUNNER_POOLS }}
         run: |
           scripts/ci/check_runner_pool_declaration.sh
 
