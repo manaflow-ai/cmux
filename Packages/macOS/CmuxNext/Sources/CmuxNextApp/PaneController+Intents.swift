@@ -459,7 +459,7 @@ extension PaneController {
                                     sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
                                     registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID)
             if selection.count <= 1 { prependOwnRows(to: menu, tab: id.rawValue, model: tab(id)) }
-            return menu.themeRows(in: view.themeScope.fullStrength)
+            return (services.agentTabs.isAgentTab(id.rawValue, machine: daemon.machineID) ? menu.namingAgentChatLink() : menu).themeRows(in: view.themeScope.fullStrength)
         case .group(let group), .savedGroup(let group):
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }
             return registry.makeContextMenu(for: .tabGroup, target: ActionTargetRef(kind: .tabGroup, id: group.rawValue),

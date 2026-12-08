@@ -65,6 +65,9 @@ pub struct OwnerRecord {
 }
 
 /// The owners in the order given, and what is known of each.
+/// Round-trip slack (ms) added to twice the best owner's before a healthy owner counts as slower.
+const RTT_BAND_MS: u64 = 25;
+
 #[derive(Debug)]
 pub struct Owners {
     records: Mutex<Vec<OwnerRecord>>,
@@ -103,13 +106,24 @@ impl Owners {
     }
 
     /// The owners a connection tries, in turn: healthy, then unchecked, then down, each group
-    /// in the order given.
+    /// in the order given. Among the healthy, the fastest ones come first: an owner whose last
+    /// round trip is within twice the best's (plus [`RTT_BAND_MS`]) keeps the given order, a
+    /// slower one goes behind them. Leo: a carrier sent 99 of 100 calls to the first owner at
+    /// 643 ms while a healthy second owner answered in 76 ms.
     pub fn order(&self) -> Vec<String> {
         let records = self.lock();
+        let best = records
+            .iter()
+            .filter(|r| r.healthy == Some(true))
+            .filter_map(|r| r.rtt_ms)
+            .min();
         let rank = |r: &OwnerRecord| match r.healthy {
-            Some(true) => 0,
-            None => 1,
-            Some(false) => 2,
+            Some(true) => match (best, r.rtt_ms) {
+                (Some(best), Some(rtt)) if rtt > best.saturating_mul(2).saturating_add(RTT_BAND_MS) => 1,
+                _ => 0,
+            },
+            None => 2,
+            Some(false) => 3,
         };
         let mut ranked: Vec<(usize, &OwnerRecord)> = records.iter().map(|r| (rank(r), r)).collect();
         ranked.sort_by_key(|(rank, _)| *rank);
