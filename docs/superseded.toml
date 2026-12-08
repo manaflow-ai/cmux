@@ -38,14 +38,12 @@ symbols = [
   '"link",\s*"agent",\s*"move"',
 ]
 new = """
-AutoCloud's runtime (#52931, #54159): acpmux `auto_session` moves and hands back a chat (runtime/moves.rs,
-give.rs) while the machine reads the folder as a projection (`cmux link project`, cmux-projection): no
-folder copy before the chat runs, a spare claimed instead of a machine made.
+Cloud v2 (`cloud-ts`): the machine reads the folder as a projection (`cmux link project`, cmux-projection),
+so no folder copy runs before the chat does. AutoCloud's acpmux `auto_session` runtime (#52931, #54159),
+the first replacement, went with the rest of Cloud v1 in #76577 (2026-12-08).
 """
 new_paths = [
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/moves.rs",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/give.rs",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/projection.rs",
+  "cloud-ts/DESIGN.md",
   "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
 ]
 why = """
