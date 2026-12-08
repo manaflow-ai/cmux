@@ -80,8 +80,8 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
-  setComposerSettings({ attachmentView: "strip" });
+  const { DEFAULT_COMPOSER, setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
+  setComposerSettings(DEFAULT_COMPOSER);
   await teardownDom(saved, { window: dom.window, scope });
 });
 

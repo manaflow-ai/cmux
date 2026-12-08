@@ -375,3 +375,18 @@ fn failure_cause_names_the_moved_chats_first_replies() {
     assert_eq!(failure_cause("You've hit your limit · resets 3pm"), "rate_limit");
     assert_eq!(failure_cause("something else"), "unknown");
 }
+
+#[test]
+fn cloud_v2_timeouts_and_outages_are_transport_errors() {
+    for m in [
+        "Cloud did not answer within 20 s (the chat's log). Try again.",
+        "Cloud did not answer within 20 s (the chat's thread). Try again.",
+        "Cloud is not available right now",
+        "Cloud is not reachable at http://127.0.0.1:4791",
+        "This chat's machine did not answer. Try again in a moment.",
+    ] {
+        assert!(is_transport_error(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+    }
+}

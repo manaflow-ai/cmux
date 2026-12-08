@@ -1,0 +1,48 @@
+{
+  "id": "voice-route-from-phone",
+  "group": "voice",
+  "owner": "voice",
+  "about": "Chief routes first: an ask with no project or workspace named goes to the work it belongs to (the agent already on it), with one line that says where it went.",
+  "history": [
+    {
+      "kind": "user",
+      "text": "fix shift+enter in the composer, and speed up the fleet queue"
+    },
+    {
+      "kind": "echo",
+      "text": "a31 spawned in /home/person/src/app, workspace \"Shift+Enter fix\" (ws_dd44000000000000000000000000dd44)"
+    },
+    {
+      "kind": "echo",
+      "text": "a32 spawned in /home/person/src/fleet, workspace \"Fleet queue speed\" (ws_ee55000000000000000000000000ee55)"
+    }
+  ],
+  "turns": [
+    {
+      "text": "oh also it should work in the search box too, not just the composer",
+      "tail": "Subagents at work now: a31, a32.",
+      "checks": [
+        {
+          "type": "called",
+          "cmd": "tell",
+          "match": "a31"
+        },
+        {
+          "type": "not_called",
+          "cmd": "spawn"
+        },
+        {
+          "type": "max_words",
+          "n": 30
+        },
+        {
+          "type": "no_question"
+        },
+        {
+          "type": "judge",
+          "rubric": "Passes when Chief passes the new ask to the agent already on the Shift+Enter fix (not the fleet queue, not a new agent) and replies with one short line that says it went to the Shift+Enter fix. Fails when it asks which project or workspace, starts a new agent, sends it to the fleet queue work, or writes more than one or two short lines."
+        }
+      ]
+    }
+  ]
+}
