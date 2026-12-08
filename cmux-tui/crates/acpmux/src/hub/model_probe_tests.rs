@@ -1104,3 +1104,132 @@ async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
     hub.remember_models(AGENT, &session_meta(AGENT, Some(model_options(&["gemini-4-neon"])), None));
     assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
 }
+
+/// A background or refresh ACP model probe timing out while a cached model list is already
+/// available must not poison `probeError` (which makes pickers treat Antigravity as unavailable
+/// and fall back to legacy Gemini CLI with no reasoning levels).
+#[tokio::test]
+async fn probe_timeout_with_cached_list_keeps_harness_available() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+    }));
+    let options = json!([{
+        "id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-neon",
+        "options": [{"value": "gemini-4-neon", "name": "Gemini 4 Neon"}],
+    }]);
+    let available = listed(&[
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+    ]);
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from("antigravity", Some(&options), Some(&available), now));
+
+    let mut changes = hub.subscribe_harness_changes();
+    hub.record_acp_probe_failure("antigravity", "model probe timed out".into(), true).await;
+    hub.record_acp_probe_failure(
+        "antigravity",
+        "the model probe timed out after 60 s".into(),
+        true,
+    )
+    .await;
+    assert!(changes.try_recv().is_err(), "transient timeout with cached list should not announce");
+
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "antigravity")
+        .unwrap();
+    assert!(row.get("probeError").is_none(), "cached list stays usable: {row}");
+    let neon =
+        row["models"].as_array().unwrap().iter().find(|m| m["id"] == "gemini-4-neon").unwrap();
+    assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+
+    // An existing non-timeout error is preserved rather than cleared by a later timeout.
+    hub.record_acp_probe_failure("antigravity", "Antigravity sign-in expired.".into(), false).await;
+    assert!(changes.try_recv().is_ok());
+    hub.record_acp_probe_failure("antigravity", "model probe timed out".into(), true).await;
+    assert!(changes.try_recv().is_err());
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "antigravity")
+        .unwrap();
+    assert_eq!(row["probeError"], json!("Antigravity sign-in expired."));
+}
+
+/// First-time timeout with no cached model list still records `probeError` so the picker explains
+/// why the harness has no models.
+#[tokio::test]
+async fn probe_timeout_without_cached_list_records_probe_error() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+    }));
+    let mut changes = hub.subscribe_harness_changes();
+    hub.record_acp_probe_failure("antigravity", "model probe timed out".into(), true).await;
+    assert!(changes.try_recv().is_ok(), "first-time timeout should announce probeError");
+
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "antigravity")
+        .unwrap();
+    assert_eq!(row["probeError"], json!("model probe timed out"));
+}
+
+/// An outdated Antigravity CLI (< 1.5.0) always records the update hint even on timeout.
+#[tokio::test]
+async fn probe_timeout_for_outdated_agy_records_update_hint() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+    }));
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from(
+        "antigravity",
+        Some(&model_options(&["gemini-4-neon"])),
+        None,
+        now,
+    ));
+    hub.health.attach(crate::harness_health::Settings {
+        fixture: Some(vec![crate::harness_health::HarnessHealth {
+            id: "antigravity".into(),
+            program: "agy".into(),
+            path: Some("/usr/local/bin/agy".into()),
+            channel: crate::harness_health::channel::Channel::Native,
+            package: None,
+            version: Some("1.4.12".into()),
+            latest: None,
+            latest_checked_at: None,
+            outdated: false,
+            new_codex_models: None,
+            auth: crate::harness_health::Auth::SignedIn,
+            auth_detail: None,
+            login: None,
+            update: None,
+            problem: None,
+            checked_at: 1,
+            auto_update: false,
+            last_auto_update: None,
+            codex_bundle: None,
+        }]),
+        ..Default::default()
+    });
+
+    hub.record_acp_probe_failure("antigravity", "model probe timed out".into(), true).await;
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "antigravity")
+        .unwrap();
+    let err = row["probeError"].as_str().expect("outdated agy should record probeError");
+    assert!(err.contains("1.4.12") && err.contains("agy update"), "{err}");
+}
