@@ -378,7 +378,7 @@ fn vt_cache_store(entry: &Path, key: &str, prefix: &Path) {
             Some((modified, item.path()))
         })
         .collect();
-    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (_, old) in entries.into_iter().skip(build_support::VT_CACHE_KEEP) {
         let _ = std::fs::remove_dir_all(old);
     }
