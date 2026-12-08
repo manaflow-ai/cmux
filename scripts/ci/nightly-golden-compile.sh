@@ -9,6 +9,14 @@
 set -euo pipefail
 log="${1:?usage: nightly-golden-compile.sh LOG}"
 cd "$(git rev-parse --show-toplevel)"
+
+# Use the runner's core grant as the Cargo and Xcode job limit.
+xcode_jobs=()
+if [[ "${CMUX_SCHED_GRANT_CORES:-}" =~ ^[1-9][0-9]?$ ]]; then
+  export CARGO_BUILD_JOBS="$CMUX_SCHED_GRANT_CORES"
+  xcode_jobs=(-jobs "$CMUX_SCHED_GRANT_CORES")
+  printf 'golden compile parallelism: %s scheduler cores\n' "$CMUX_SCHED_GRANT_CORES"
+fi
 derived="${CMUX_GOLDEN_DERIVED_DATA:-$HOME/Library/Caches/cmux-golden-compile/derived-data}"
 mkdir -p "$derived"
 derived="$(cd "$derived" && pwd)"
@@ -61,6 +69,7 @@ env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=
   ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
   xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \
     -destination 'generic/platform=macOS' \
+    ${xcode_jobs[@]+"${xcode_jobs[@]}"} \
     -clonedSourcePackagesDirPath "$source_packages" -packageCachePath "$package_cache" \
     ARCHS=arm64 ONLY_ACTIVE_ARCH=YES COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO \
     "OTHER_SWIFT_FLAGS=\$(inherited) $CMUX_NIGHTLY_NEXT_SWIFT_DEFINES" \
