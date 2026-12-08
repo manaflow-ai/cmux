@@ -225,12 +225,88 @@ def refusal(reply) -> str:
     return ""
 
 
+STAGE_PHASES = ("quiet", "streaming", "after_relaunch")
+# The tab content lane's rows that are measured on the relaunched session; every other row is of its first run.
+RESTORE_ROWS = ("browser_restore_after_launch", "browser_restored_tab_first_show")
+
+
+def stage_row_failure(row: dict) -> str:
+    """Why a stage row is not the measurement its name says, "" when it is (pure): it did not run (`error`), its
+    setup failed (`setup_error`), rounds were refused, or rounds timed out before a stage was reached."""
+    why = []
+    if row.get("error"):
+        why.append(f"{'did not run' if not row.get('ran') else 'error'}: {str(row['error'])[:200]}")
+    if row.get("setup_error"):
+        why.append(f"setup failed: {str(row['setup_error'])[:200]}")
+    if row.get("refused") and row.get("ran"):
+        why.append(f"{row['refused']} of {row.get('rounds')} rounds did not run, first: {str(row.get('first_failure'))[:160]}")
+    if row.get("timed_out"):
+        why.append(f"{row['timed_out']} of {row.get('ran')} rounds timed out (never reached: {', '.join(row.get('missed') or []) or '?'})")
+    return "; ".join(why)
+
+
+def content_row_failure(row: dict, rounds: list) -> str:
+    """Why a tab content row is not the measurement its name says, "" when it is (pure). `row` is the lane's summary
+    of it and `rounds` its rounds (`pairs`): an `error`, calls that timed out (`timed_out`), sides whose page never
+    sent the row's mark within the wait (`missed`), a page that did not paint in every round, a round with an error."""
+    why = []
+    if row.get("error"):
+        why.append(str(row["error"])[:200])
+    if row.get("timed_out"):
+        why.append(f"{row['timed_out']} of {row.get('rounds')} rounds timed out")
+    for side, missed in sorted((row.get("missed") or {}).items()):
+        why.append(f"{side} had no {row.get('mark') or 'mark'} in {missed} of {row.get('rounds')} rounds")
+    painted = (row.get("cmux") or {}).get("painted") if isinstance(row.get("cmux"), dict) else None
+    if "prepainted" in row and (painted or {}).get("n", 0) < (row.get("rounds") or 0):
+        why.append(f"the page painted in {(painted or {}).get('n', 0)} of {row.get('rounds')} rounds")
+    errors = [str(side["error"])[:160] for entry in rounds or [] if isinstance(entry, dict)
+              for side in entry.values() if isinstance(side, dict) and side.get("error")]
+    if errors and not row.get("error"):
+        why.append(f"{len(errors)} rounds carried an error, first: {errors[0]}")
+    return "; ".join(why)
+
+
+def lane_failures(arm: str, lanes: dict) -> list:
+    """One line per row of the stage lane and of the tab content lane that did not measure what it names (pure): the
+    arm, the lane, the phase and the row, then why. A phase or lane that ended early (an `error` beside rows it did
+    measure) is a line too. What a lane could not attempt (`not_measured`: an app that is not installed, a build
+    without the verb) is no line: nothing claims to have measured it."""
+    out = []
+    stages = lanes.get("stages") if isinstance(lanes.get("stages"), dict) else {}
+    for phase in STAGE_PHASES:
+        rows = stages.get(phase)
+        if not isinstance(rows, dict):
+            continue
+        measured = {name: row for name, row in rows.items() if isinstance(row, dict) and "rounds" in row}
+        if rows.get("error") and measured:
+            out.append(f"{arm}: stages {phase}: ended early: {str(rows['error'])[:200]}")
+        for name, row in measured.items():
+            why = stage_row_failure(row)
+            if why:
+                out.append(f"{arm}: stages {phase} {name}: {why}")
+    content = lanes.get("tab_content") if isinstance(lanes.get("tab_content"), dict) else {}
+    rows = content.get("rows") if isinstance(content.get("rows"), dict) else {}
+    pairs = content.get("pairs") if isinstance(content.get("pairs"), dict) else {}
+    if content.get("error") and rows:
+        out.append(f"{arm}: tab_content run: ended early: {str(content['error'])[:200]}")
+    restore = content.get("restore_error") or ((content.get("after_relaunch") or {}).get("error") if isinstance(content.get("after_relaunch"), dict) else None)
+    if restore:
+        out.append(f"{arm}: tab_content after_relaunch: {str(restore)[:200]}")
+    for name, row in rows.items():
+        why = content_row_failure(row, pairs.get(name)) if isinstance(row, dict) else ""
+        if why:
+            out.append(f"{arm}: tab_content {'after_relaunch' if name.split(':')[0] in RESTORE_ROWS else 'run'} {name}: {why}")
+    return out
+
+
 def harness_failures(report: dict) -> list:
     """Every place the run did not do what its rows say (pure): an action that was refused or left no effect, a target
-    workspace that was gone, a burst step that was refused. Any of these makes the run `blind`: a row that measured a
+    workspace that was gone, a burst step that was refused, a stage or tab content row that did not run, whose setup
+    failed or whose rounds timed out (`lane_failures`). Any of these makes the run `blind`: a row that measured a
     refusal is not a measurement."""
     out = []
     for name, arm in (report.get("arms") or {}).items():
+        out += lane_failures(name, arm.get("competitors") if isinstance(arm.get("competitors"), dict) else {})
         for lost in arm.get("targets_lost") or []:
             out.append(f"{name}: {lost}")
         for action, row in (arm.get("actions") or {}).items():

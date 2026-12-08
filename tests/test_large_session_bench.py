@@ -218,6 +218,88 @@ class Effects(unittest.TestCase):
         self.assertIn("burst keys: 4 steps refused", " ".join(reasons))
 
 
+def stage_row(**more):
+    """A stage row as action_stages.summary writes it: five rounds that all ran and reached every stage."""
+    return dict({"rounds": 5, "ran": 5, "missed": [], "timed_out": 0, "stages_ms": {"commit": {"p50": 6.0, "p95": 7.0, "n": 5}},
+                 "target": {"ok": True, "why": []}}, **more)
+
+
+class LaneFailures(unittest.TestCase):
+    """A lane row that did not measure what it names makes the run blind, and the line names where it is."""
+
+    def lines(self, lanes):
+        return bench.lane_failures("large", lanes)
+
+    def test_a_clean_stage_lane_and_a_clean_tab_content_lane_add_nothing(self):
+        lanes = {"stages": {"quiet": {"split_right": stage_row()}, "streaming": {"split_right": stage_row()}, "turns": {"turns": 12},
+                            "misses": [], "target": {"main_ms": 20.0, "frames": 2}, "seconds": 190.1,
+                            "after_relaunch": {"launch_split_right": stage_row(timeline=[[4.0, 1.0, 6.0, 14.0]]), "turns": None, "misses": []}},
+                 "tab_content": {"rows": {"browser_new:light": {"mark": "content", "rounds": 5, "chromium": {"p50": 90.0}, "chrome": {"p50": 80.0}},
+                                          "chat_new": {"rounds": 5, "cmux": {}, "timed_out": 0, "stand_ins": 0},
+                                          "markdown_new": {"rounds": 5, "cmux": {"painted": {"p50": 40.0, "n": 5}}, "prepainted": 0, "reused": 0},
+                                          "new_tab_page_new": {"rounds": 5, "cmux": {"content": {"p50": 12.0, "n": 5}}, "timed_out": 0}},
+                                 "pairs": {"chat_new": [{"round": 0, "cmux": {"loading_left": 300.0}}]},
+                                 "not_measured": {"Ghostty": "not installed"}, "seconds": 400.0}}
+        self.assertEqual(self.lines(lanes), [])
+        self.assertEqual(self.lines({}), [])
+        self.assertEqual(self.lines({"stages": {"error": "RuntimeError: x", "seconds": 1.0}}), [])  # nothing claims a measurement
+
+    def test_a_stage_row_that_did_not_run_names_its_arm_lane_phase_and_row(self):
+        lanes = {"stages": {"quiet": {"split_right": stage_row(),
+                                      "chromium_split_right": {"rounds": 0, "ran": 0, "error": "the focused pane shows terminal, not a Chromium page"}}}}
+        self.assertEqual(self.lines(lanes), ["large: stages quiet chromium_split_right: did not run: the focused pane shows terminal, not a Chromium page"])
+
+    def test_a_setup_error_beside_numbers_is_a_failure(self):
+        row = stage_row(setup_error={"code": "invalid_params", "message": "splitBrowserRight has no argument 'url'"})
+        lines = self.lines({"stages": {"streaming": {"chromium_close_split": row}}})
+        self.assertEqual(len(lines), 1)
+        self.assertIn("large: stages streaming chromium_close_split: setup failed:", lines[0])
+        self.assertIn("splitBrowserRight has no argument 'url'", lines[0])
+
+    def test_rounds_that_timed_out_or_were_refused_are_one_line_for_their_row(self):
+        late = stage_row(timed_out=2, missed=["content", "focus"])
+        refused = stage_row(ran=3, refused=2, first_failure="{'id': 'focus_pane', 'refused': True}")
+        lines = self.lines({"stages": {"quiet": {"new_tab": late}, "after_relaunch": {"launch_new_tab": refused, "turns": None, "misses": []}}})
+        self.assertEqual(lines[0], "large: stages quiet new_tab: 2 of 5 rounds timed out (never reached: content, focus)")
+        self.assertIn("large: stages after_relaunch launch_new_tab: 2 of 5 rounds did not run, first:", lines[1])
+        self.assertEqual(len(lines), 2)
+
+    def test_a_phase_that_ended_early_is_a_line_beside_its_rows(self):
+        lines = self.lines({"stages": {"quiet": {"split_right": stage_row(), "error": "KeyError: 'panes'"},
+                                       "streaming": {"error": "this build has no debug.action_stages: {}"}}})
+        self.assertEqual(lines, ["large: stages quiet: ended early: KeyError: 'panes'"])
+
+    def test_a_tab_content_row_whose_calls_timed_out_is_a_failure(self):
+        rows = {"new_tab_page_new": {"rounds": 5, "cmux": {"call_ms": {"p50": 15401.0}}, "timed_out": 5, "stand_ins": 0},
+                "browser_new:heavy_js": {"mark": "content", "rounds": 5, "chromium": {"p50": 200.0}, "chrome": None, "missed": {"chrome": 2, "webkit": 1}},
+                "diff_new": {"rounds": 5, "cmux": {"painted": {"p50": 80.0, "n": 3}}, "prepainted": 0, "reused": 0},
+                "browser_restore_after_launch:heavy_js": {"mark": "content", "rounds": 1, "chromium": None, "missed": {"chromium": 1}}}
+        lines = self.lines({"tab_content": {"rows": rows, "pairs": {}}})
+        self.assertEqual(lines, ["large: tab_content run new_tab_page_new: 5 of 5 rounds timed out",
+                                 "large: tab_content run browser_new:heavy_js: chrome had no content in 2 of 5 rounds; webkit had no content in 1 of 5 rounds",
+                                 "large: tab_content run diff_new: the page painted in 3 of 5 rounds",
+                                 "large: tab_content after_relaunch browser_restore_after_launch:heavy_js: chromium had no content in 1 of 1 rounds"])
+
+    def test_a_tab_content_rows_error_and_a_rounds_error_are_failures(self):
+        rows = {"new_tab_page_new": {"rounds": 2, "cmux": {}, "timed_out": 2, "error": "the page did not report ready within 15000 ms in any of 2 rounds"},
+                "chat_new": {"rounds": 2, "cmux": {}, "timed_out": 0, "stand_ins": 0}}
+        pairs = {"chat_new": [{"round": 0, "cmux": {"error": "unavailable: no agent", "call_ms": 3.0}}, {"round": 1, "cmux": {"loading_left": 280.0}}]}
+        lines = self.lines({"tab_content": {"rows": rows, "pairs": pairs, "error": "OSError: socket closed", "restore_error": "KeyError: 'x'"}})
+        self.assertEqual(lines[0], "large: tab_content run: ended early: OSError: socket closed")
+        self.assertEqual(lines[1], "large: tab_content after_relaunch: KeyError: 'x'")
+        self.assertIn("large: tab_content run new_tab_page_new: the page did not report ready within 15000 ms in any of 2 rounds; 2 of 2 rounds timed out", lines[2])
+        self.assertEqual(lines[3], "large: tab_content run chat_new: 1 rounds carried an error, first: unavailable: no agent")
+
+    def test_a_lane_row_failure_makes_the_run_blind(self):
+        large = arm(workspaces=1500, wanted=1500)
+        large["competitors"] = {"stages": {"quiet": {"chromium_split_right": {"rounds": 0, "ran": 0, "error": "openBrowser.chromium: unavailable"}}}}
+        report = {"arms": {"small": arm(), "large": large}}
+        name, code, reasons = bench.verdict(report)
+        self.assertEqual((name, code), ("blind", 2))
+        self.assertEqual(report["harness_failures"], ["large: stages quiet chromium_split_right: did not run: openBrowser.chromium: unavailable"])
+        self.assertEqual(reasons, report["harness_failures"])
+
+
 class Perfect(unittest.TestCase):
     def lines(self, report):
         bench.verdict(report)
