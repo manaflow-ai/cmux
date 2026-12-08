@@ -57,6 +57,10 @@
 # switches. With two commits or two apps the pairs are still set, and the pair is no switch pair: the sides differ in
 # more than the environment. The harness must have the suite's --app-env; an older one is refused before anything runs.
 #
+# A commit that is on no branch of the repository yet (a harness or a lane that is still to be handed in) comes as a git
+# bundle: put NAME.bundle (`git bundle create NAME.bundle BASE..BRANCH`) into ~/large-session/bundles and name the
+# commit by its full id as BASE, HEAD or --harness. Nothing is pushed anywhere for a run.
+#
 # --fixture SIZES builds (or finds) the saved-session fixtures of those sizes for HEAD's app and launches the app on
 # each (scripts/perf-bench/session_fixture.py launch): build time, size, launch and memory, no suite. The suite's huge
 # arm (--arms small,large,huge) then installs the cached fixture. Both need the same --tag: a fixture is its tag's.
@@ -77,9 +81,10 @@
 # or more), and any other process at LARGE_SESSION_LOAD_CPU (20) % CPU or more (a simulator, a CI job, a disk
 # sweep). Three more end the try at once: a simulator that boots while the side is timed (a launchd_sim that was not
 # there at the look before); a file a background builder of the Mac writes only while it builds
-# (LARGE_SESSION_WATCH_FILES) that changed; and, from a minute in, more than LARGE_SESSION_WATCH_CPU_PER_MIN (5)
-# CPU-seconds a minute by the accounts and process trees the Mac is told to watch (LARGE_SESSION_WATCH_UIDS, the
-# seats of other logged-in sessions; LARGE_SESSION_WATCH_TREES, a CI job's worker). A Mac's own settings are lines
+# (LARGE_SESSION_WATCH_FILES) that changed; and more than LARGE_SESSION_WATCH_CPU_PER_MIN (5) CPU-seconds a minute
+# by the accounts and process trees the Mac is told to watch (LARGE_SESSION_WATCH_UIDS, the seats of other logged-in
+# sessions; LARGE_SESSION_WATCH_TREES, a CI job's worker), counted from a minute into the side (their agents answer
+# the app's own launch) and judged once a minute of that is in. A Mac's own settings are lines
 # LARGE_SESSION_NAME=value in ~/large-session/host.env. The benchmark's own are the suite and what it started, the app and its daemons (their executable is in the
 # app bundle), its terminal hosts and holders (their --owner names the tag) and what those started; the system
 # services the app itself keeps busy (the window server, WebKit's processes, Terminal.app as a competitor, ...:
@@ -147,7 +152,7 @@ MEASURE_LOCK="${LARGE_SESSION_MEASURE_LOCK:-$HOME/measure.lock}"
 QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
 LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
 # The installed copy (~/large-session/run-here.sh) is replaced by a harness's only when that one is not older.
-RUNNER_VERSION=4
+RUNNER_VERSION=5
 # A side is void for timings when somebody's build was seen in VOID_LOOKS looks, LOOK_SECONDS apart, while it was
 # timed; such a side is stopped and run again at most VOID_RETRIES times.
 LOOK_SECONDS="${LARGE_SESSION_LOOK_SECONDS:-10}"
@@ -169,13 +174,27 @@ SYSTEM_NAMES="${LARGE_SESSION_SYSTEM_NAMES:-^(WindowServer|kernel_task|launchd|l
 WATCH_UIDS="${LARGE_SESSION_WATCH_UIDS:-}"
 WATCH_TREES="${LARGE_SESSION_WATCH_TREES-Runner.Worker}"  # set and empty: no tree is watched
 WATCH_CPU_PER_MIN="${LARGE_SESSION_WATCH_CPU_PER_MIN:-5}"
-WATCH_AFTER="${LARGE_SESSION_WATCH_AFTER:-60}"  # a side is judged by it from this many seconds in
+# What they use in a side's first WATCH_AFTER seconds is written down and not judged: the other sessions' own agents
+# (menu bar, Control Center, Spotlight) answer the launch of the app under test with a few CPU-seconds, on every side
+# (a Mac with four other seats, 2026-12-07: 4.2 in the first ten seconds of each try, then 0.4 a look). They are judged on what
+# they use after that, once WATCH_SPAN seconds of it are in.
+WATCH_AFTER="${LARGE_SESSION_WATCH_AFTER:-60}"
+WATCH_SPAN="${LARGE_SESSION_WATCH_SPAN:-60}"
 # Where this Mac's limit comes from (its measured rest and the spread: one line of words), written into every side's
 # record beside the number, so a side that was stopped by it says what it was held to.
 WATCH_WHY="${LARGE_SESSION_WATCH_WHY:-}"
 # Files a background builder of this Mac writes only while it builds (its log, its stamp; paths without spaces): one
 # that changes while a side is timed voids the side. Set per Mac in $ROOT/host.env.
 WATCH_FILES="${LARGE_SESSION_WATCH_FILES:-}"
+# Agents this Mac's owner keeps unloaded while it measures (launchd labels of this account's session, or DOMAIN/LABEL):
+# timers whose runs take a core for longer than a look. This runner loads and unloads nothing. It looks before every
+# try and at every look: one that is loaded again ends the run untimed (exit 69), so whoever paused it hears of it
+# instead of reading numbers taken beside it. Set per Mac in $ROOT/host.env.
+PAUSED_LABELS="${LARGE_SESSION_PAUSED_LABELS:-}"
+# The census: every CENSUS_SECONDS (0: never) while a side is timed, the CPU time of every process on this Mac is read
+# and summed per launchd job, so a side's record says what each agent of the Mac cost it, per run of that agent, and
+# in how many looks one of its processes was busy. It costs a `ps` each time (its own cost is in the record).
+CENSUS_SECONDS="${LARGE_SESSION_CENSUS_SECONDS:-0}"
 # The line of callers that wait for the Mac (--wait), and how often a waiter looks.
 QUEUE="$ROOT/queue"
 QUEUE_POLL="${LARGE_SESSION_QUEUE_POLL:-15}"
@@ -460,7 +479,7 @@ look_for_load() {
         sub(/.*\//, "", name)
         gsub(/^[(]|[)]$/, "", name)  # ps prints (name) for a process that is starting or ending
         if (name ~ builds) {
-          # Whose build: the folder of this account its command line names first (clang [~/ios-live]), so a side
+          # Whose build: the folder of this account its command line names first (clang [~/warm-builds]), so a side
           # that was stopped says which build stopped it. Library holds the products of every build: it names nobody.
           where = ""
           at = (home != "") ? index(line[p], home "/") : 0
@@ -505,6 +524,170 @@ files_changed() {
   local new
   new="$(comm -13 <(printf '%s\n' "$1" | sed '/^$/d' | LC_ALL=C sort) <(printf '%s\n' "$2" | sed '/^$/d' | LC_ALL=C sort) | cut -d' ' -f2- | tr '\n' ' ')"
   printf '%s\n' "${new% }"
+}
+
+# label_loaded LABEL: whether launchd holds that job now (it runs, or will on its timer).
+label_loaded() {
+  local target="$1"
+  [[ "$target" == */* ]] || target="$DOMAIN/$target"
+  launchctl print "$target" >/dev/null 2>&1
+}
+
+# paused_loaded: the labels of PAUSED_LABELS that are loaded now, on one line (nothing: all are still paused).
+paused_loaded() {
+  local label found=""
+  for label in $PAUSED_LABELS; do
+    if label_loaded "$label"; then found="$found$label "; fi
+  done
+  printf '%s\n' "${found% }"
+}
+
+# census_start OUT SUITE_PID APP TAG: starts the census of a side (CENSUS_SECONDS > 0) and sets census_pid; census_stop
+# OUT ends it, and it writes OUT/census.json then: per launchd job (its label; for a process no job of this session or
+# of the system owns, its name and account) the runs seen (one per process launchd started), the CPU-seconds they
+# used while the side was timed, and the looks (load-during.txt) in which one of its processes was busy. A process
+# that lived less than CENSUS_SECONDS between two samples is not seen: every number is a floor. The benchmark's own
+# (this runner, the suite, the app APP, the terminals of TAG) are summed as `(benchmark)`.
+census_start() {
+  census_pid=""
+  [[ "$CENSUS_SECONDS" =~ ^[1-9][0-9]*$ ]] || return 0
+  rm -f "$1/.census-stop" "$1/census.json"
+  LS_CENSUS_EVERY="$CENSUS_SECONDS" python3 - "$1" "$$" "${2:-0}" "${3:-}" "${4:-}" <<'PY' &
+import json, os, resource, subprocess, sys, time
+out, runner, suite, app, tag = sys.argv[1], int(sys.argv[2]), int(sys.argv[3] or 0), sys.argv[4], sys.argv[5]
+every = max(float(os.environ.get("LS_CENSUS_EVERY") or 1), 1.0)
+stop, me = os.path.join(out, ".census-stop"), str(os.getuid())
+def run(*command):
+    try:
+        return subprocess.run(list(command), capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+def hundredths(text):  # [[dd-]hh:]mm:ss.ss
+    try:
+        days, _, rest = text.rpartition("-")
+        total = 0.0
+        for part in rest.split(":"):
+            total = total * 60 + float(part.replace(",", "."))
+        return int(round((total + (int(days) * 86400 if days else 0)) * 100))
+    except ValueError:
+        return 0
+def session_labels():
+    """PID -> label of this session's jobs (`launchctl list`: PID, last exit, label)."""
+    found = {}
+    for line in run("launchctl", "list").splitlines():
+        part = line.split()
+        if len(part) == 3 and part[0].isdigit():
+            found[int(part[0])] = part[2]
+    return found
+def system_labels():
+    """PID -> label of the system's jobs (`launchctl print system`, the rows of its services: PID, last exit, label)."""
+    found = {}
+    for line in run("launchctl", "print", "system").splitlines():
+        part = line.split()
+        if len(part) == 3 and part[0].isdigit() and int(part[0]) > 1 and "." in part[2]:
+            found[int(part[0])] = "system/" + part[2]
+    return found
+OWN, OURS = "(benchmark)", -1
+# Per top process (a child of launchd: one run of a job): its name, its account, the CPU time it and what it started
+# used since the first sample. OURS stands for this runner and the suite with all they started.
+group_of, uid_of, cpu_of, top_of = {OURS: OWN}, {}, {}, {}
+used, first, samples, began, system_read, waiting = {}, True, 0, time.time(), 0.0, set()
+while True:
+    tick = time.time()
+    now = {}
+    for line in run("ps", "-axo", "pid=,ppid=,uid=,time=,comm=").splitlines():
+        part = line.split(None, 4)
+        if len(part) == 5 and part[0].isdigit() and part[1].isdigit():
+            now[int(part[0])] = (int(part[1]), part[2], hundredths(part[3]), part[4])
+    if now:
+        samples += 1
+        tops = {}
+        for pid in now:
+            top, hops, mine = pid, 0, pid in (runner, suite)
+            while now[top][0] > 1 and now[top][0] in now and hops < 64:
+                top, hops = now[top][0], hops + 1
+                mine = mine or top in (runner, suite)
+            tops[pid] = OURS if mine else top
+        new = [top for top in set(tops.values()) if top not in group_of]
+        if new:
+            # One read of this session's jobs names the new ones of this account at once (a timer's run is short);
+            # the system's jobs are read at most every ten seconds, and one that is gone by then keeps its name.
+            labels = session_labels() if any(now[top][1] == me for top in new) else {}
+            words = {}
+            if any(now[top][1] == me and top not in labels for top in new):
+                for line in run("ps", "-axww", "-o", "pid=,command=").splitlines():
+                    part = line.split(None, 1)
+                    if len(part) == 2 and part[0].isdigit():
+                        words[int(part[0])] = part[1]
+            for top in new:
+                _, uid, _, name = now[top]
+                line = words.get(top, "")
+                if (app and (name.startswith(app) or app in line)) or (tag and f":{tag}@" in line):
+                    group_of[top] = OWN
+                elif top in labels:
+                    group_of[top] = labels[top]
+                else:
+                    group_of[top] = f"({name.rsplit('/', 1)[-1].strip('()')}) of account {uid}"
+                    if uid != me:
+                        waiting.add(top)
+                uid_of[top] = uid
+        if waiting and tick - system_read >= 10:
+            system_read, labels = tick, system_labels()
+            for top in waiting:
+                if top in labels and top in now:
+                    group_of[top] = labels[top]
+            waiting = set()
+        for pid, (_, _, cpu, _) in now.items():
+            before = used.get(pid)
+            delta = (0 if first else cpu) if before is None else (cpu - before if cpu >= before else cpu)
+            cpu_of[tops[pid]] = cpu_of.get(tops[pid], 0) + delta
+            top_of[pid] = tops[pid]
+        used, first = {pid: row[2] for pid, row in now.items()}, False
+    if os.path.exists(stop) or os.getppid() != runner:
+        break
+    time.sleep(max(0.05, every - (time.time() - tick)))
+groups = {}
+for top, cpu in cpu_of.items():
+    groups.setdefault(group_of.get(top, "?"), {})[top] = cpu
+# The looks in which a process was busy (load-during.txt and builds-during.txt: `LOOK PID CPU% NAME`), per job.
+busy = {}
+for name in ("load-during.txt", "builds-during.txt"):
+    try:
+        with open(os.path.join(out, name)) as handle:
+            for line in handle:
+                part = line.split()
+                if len(part) >= 3 and part[0].isdigit() and part[1].isdigit() and int(part[1]) in top_of:
+                    busy.setdefault(group_of.get(top_of[int(part[1])], "?"), set()).add(int(part[0]))
+    except OSError:
+        pass
+cost = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
+table, rest = {}, 0.0
+for name, runs in groups.items():
+    total = sum(runs.values()) / 100
+    if name != OWN and total < 0.2 and name not in busy:
+        rest += total
+        continue
+    table[name] = {"account": next((uid_of[top] for top in runs if top in uid_of), None), "runs": len(runs), "cpu_s": round(total, 2),
+                   "cpu_s_per_run": round(total / max(len(runs), 1), 2), "most_cpu_s_in_a_run": round(max(runs.values(), default=0) / 100, 2),
+                   "busy_looks": len(busy.get(name, ()))}
+others = sum(row["cpu_s"] for name, row in table.items() if name != OWN)
+result = {"every_s": every, "seconds": round(time.time() - began, 1), "samples": samples,
+          "cost_cpu_s": round(sum(use.ru_utime + use.ru_stime for use in cost), 2),
+          "floor": "a process that lived less than every_s seconds between two samples is not seen",
+          "benchmark_cpu_s": table.get(OWN, {}).get("cpu_s", 0.0), "others_cpu_s": round(others + rest, 2), "small_ones_cpu_s": round(rest, 2),
+          "jobs": dict(sorted(((name, row) for name, row in table.items() if name != OWN), key=lambda item: -item[1]["cpu_s"]))}
+with open(os.path.join(out, "census.json.part"), "w") as handle:
+    json.dump(result, handle, indent=1)
+os.replace(os.path.join(out, "census.json.part"), os.path.join(out, "census.json"))
+PY
+  census_pid=$!
+}
+
+census_stop() {
+  [[ -n "${census_pid:-}" ]] || return 0
+  touch "$1/.census-stop"
+  wait "$census_pid" 2>/dev/null || true
+  census_pid=""
 }
 
 # watched_step STATE: the CPU time the watched processes (WATCH_UIDS, WATCH_TREES) used since the look before, as
@@ -687,7 +870,7 @@ wait_quiet() {
 record_host() {
   LS_VOID_LOOKS="$VOID_LOOKS" LS_LOOK_SECONDS="$LOOK_SECONDS" LS_VOID_RETRIES="$VOID_RETRIES" LS_LOADED_OK="${loaded_ok:-0}" \
     LS_VOID_ON="$VOID_ON" LS_LOAD_CPU="$LOAD_CPU" LS_RUNNER_VERSION="$RUNNER_VERSION" \
-    LS_WATCH_UIDS="$WATCH_UIDS" LS_WATCH_NAMES="$WATCH_TREES" LS_WATCH_LIMIT="$WATCH_CPU_PER_MIN" LS_WATCH_AFTER="$WATCH_AFTER" \
+    LS_WATCH_UIDS="$WATCH_UIDS" LS_WATCH_NAMES="$WATCH_TREES" LS_WATCH_LIMIT="$WATCH_CPU_PER_MIN" LS_WATCH_AFTER="$WATCH_AFTER" LS_WATCH_SPAN="$WATCH_SPAN" \
     LS_SIDE_ENV="$(printf '%s\n' ${side_env[@]+"${side_env[@]}"})" LS_PAIR="${pair:-commits}" LS_APP="${app:-}" LS_WATCH_WHY="$WATCH_WHY" python3 - "$@" <<'PY' || true
 import json, os, re, subprocess, sys
 out, side, sha, state, attempt, seconds, tries = (sys.argv[1:8] + [""] * 7)[:7]
@@ -755,6 +938,19 @@ if written and rule["on"] != "builds":
                f"({min(w['look'] for w in written) * rule['look_seconds']} s in)")
 if os.environ.get("LS_NOT_QUIET") == "1":
     why.append("the Mac was not quiet when it started (the wait for quiet ran out)")
+# The agents this Mac keeps paused while it measures (paused.txt), and one that launchd had loaded again at a look
+# (`LOOK LABEL`): the side began with all of them unloaded, or it would not have begun.
+reloaded = [{"look": int(row.split()[0]), "label": row.split()[1]} for row in lines("paused-during.txt") if len(row.split()) == 2 and row.split()[0].isdigit()]
+paused = {"labels": lines("paused.txt"), "unloaded_at_start": True, "loaded_during": reloaded}
+if reloaded:
+    why.append(f"an agent this Mac keeps paused while it measures was loaded again while it was timed: {', '.join(sorted({r['label'] for r in reloaded}))} "
+               f"({min(r['look'] for r in reloaded) * rule['look_seconds']} s in)")
+# The census (census_start): what every launchd job of this Mac used while the side was timed.
+try:
+    with open(os.path.join(out, "census.json")) as handle:
+        census = json.load(handle)
+except (OSError, ValueError):
+    census = None
 # The accounts and process trees this Mac is told to watch: the CPU time they used while the side was timed.
 def limit_of(text):
     try:
@@ -765,15 +961,22 @@ took = max(whole(seconds), 1)
 watched = {"accounts": (os.environ.get("LS_WATCH_UIDS") or "").replace(",", " ").split(), "trees": (os.environ.get("LS_WATCH_NAMES") or "").replace(",", " ").split(),
            "account_cpu_s": round(env("LS_WATCH_ACCOUNTS") / 100, 2), "tree_cpu_s": round(env("LS_WATCH_TREES") / 100, 2),
            "limit_cpu_s_per_min": limit_of(os.environ.get("LS_WATCH_LIMIT")), "limit_why": os.environ.get("LS_WATCH_WHY") or None,
-           "judged_from_s": env("LS_WATCH_AFTER", 60)}
+           "judged_from_s": env("LS_WATCH_AFTER", 60), "judged_least_s": env("LS_WATCH_SPAN", 60)}
 watched["account_cpu_s_per_min"] = round(watched["account_cpu_s"] * 60 / took, 2)
 watched["tree_cpu_s_per_min"] = round(watched["tree_cpu_s"] * 60 / took, 2)
-watched["over"] = bool((watched["accounts"] or watched["trees"]) and took >= watched["judged_from_s"]
-                       and max(watched["account_cpu_s_per_min"], watched["tree_cpu_s_per_min"]) > watched["limit_cpu_s_per_min"])
+# Judged: what they used after the side's first `judged_from_s` seconds (the launch of the app under test is theirs
+# to answer), over the seconds that were judged. The whole side's use stays above, written down and not judged.
+span = env("LS_WATCH_JUDGED_S")
+judged = {"seconds": span, "account_cpu_s": round(env("LS_WATCH_JUDGED_ACCOUNTS") / 100, 2), "tree_cpu_s": round(env("LS_WATCH_JUDGED_TREES") / 100, 2)}
+judged["account_cpu_s_per_min"] = round(judged["account_cpu_s"] * 60 / span, 2) if span else None
+judged["tree_cpu_s_per_min"] = round(judged["tree_cpu_s"] * 60 / span, 2) if span else None
+watched["judged"] = judged
+watched["over"] = bool((watched["accounts"] or watched["trees"]) and span and span >= watched["judged_least_s"]
+                       and max(judged["account_cpu_s_per_min"], judged["tree_cpu_s_per_min"]) > watched["limit_cpu_s_per_min"])
 if watched["over"] and rule["on"] == "load":
-    why.append(f"the watched accounts and process trees were at work while it was timed: {watched['account_cpu_s_per_min']} CPU-seconds a minute by "
-               f"accounts {' '.join(watched['accounts']) or 'none'}, {watched['tree_cpu_s_per_min']} by the trees of {' '.join(watched['trees']) or 'none'} "
-               f"(the limit is {watched['limit_cpu_s_per_min']:g})")
+    why.append(f"the watched accounts and process trees were at work while it was timed: {judged['account_cpu_s_per_min']} CPU-seconds a minute by "
+               f"accounts {' '.join(watched['accounts']) or 'none'}, {judged['tree_cpu_s_per_min']} by the trees of {' '.join(watched['trees']) or 'none'} "
+               f"over {span} s from {watched['judged_from_s']} s in (the limit is {watched['limit_cpu_s_per_min']:g})")
 before, after = (lines("uptime-before.txt") or [None])[0], (lines("uptime-after.txt") or [None])[0]
 # The side's switches (--base-env, --head-env): what the suite was told to start the app with. `pair` is "switch" when
 # both sides are one app and differ in these alone.
@@ -788,14 +991,14 @@ entry = {
     "build_lines_during": len(builds), "load_lines_during": len(others),
     "looks": looks, "build_looks": build_looks, "load_looks": load_looks, "build_looks_in_a_row": build_row, "load_looks_in_a_row": load_row,
     "load_during": seen, "build_during": built, "simulators": simulators, "watched_files": files, "disk": disk,
-    "watched": watched,
+    "watched": watched, "paused": paused, "census": census,
     "contaminated": bool(why), "contaminated_why": "; ".join(why) or None,
     "state": state or "kept", "try": whole(attempt, 1), "seconds": whole(seconds), "loaded_ok": os.environ.get("LS_LOADED_OK") == "1",
     "void_rule": rule, "runner_version": env("LS_RUNNER_VERSION")}
 if state == "voided":
     brief = {key: entry[key] for key in ("try", "seconds", "looks", "build_looks", "load_looks", "build_looks_in_a_row", "load_looks_in_a_row",
                                          "build_lines_during", "load_lines_during", "builds_during", "load_during", "build_during", "simulators",
-                                         "watched_files", "disk", "load_before", "load_after", "watched")}
+                                         "watched_files", "disk", "load_before", "load_after", "watched", "paused")}
     if tries:
         with open(tries, "a") as handle:
             handle.write(json.dumps(brief) + "\n")
@@ -835,10 +1038,38 @@ worktree() {
   printf '%s\n' "$path"
 }
 
-# resolve REF: the full commit id of a commit or branch of the repository, fetched now.
+# take_bundles: the commits of every git bundle in $ROOT/bundles (NAME.bundle) that was not read yet, or changed since,
+# into the clone, under refs/bundles/NAME/. A bundle is how a commit that is on no branch of the repository yet gets
+# here (`git bundle create NAME.bundle BASE..BRANCH`, BASE a commit the repository has): the commits it was cut from
+# are fetched from the repository first when the clone lacks them. A bundle that cannot be read is said and left.
+take_bundles() {
+  local file name need
+  for file in "$ROOT"/bundles/*.bundle; do
+    [[ -f "$file" ]] || continue
+    name="$(basename "$file" .bundle)"
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+    [[ "$ROOT/bundles/.read-$name" -nt "$file" ]] && continue
+    # The header's lines `-COMMIT subject` name the commits the bundle was cut from.
+    for need in $(LC_ALL=C sed -n -e '/^$/q' -e 's/^-\([0-9a-f]\{40\}\).*/\1/p' "$file" 2>/dev/null); do
+      git -C "$ROOT/src" cat-file -e "$need^{commit}" 2>/dev/null || git -C "$ROOT/src" fetch -q --no-recurse-submodules origin "$need" 2>/dev/null || true
+    done
+    if git -C "$ROOT/src" fetch -q --no-recurse-submodules "$file" "+refs/*:refs/bundles/$name/*" 2>/dev/null; then
+      touch "$ROOT/bundles/.read-$name"
+    else
+      say "the bundle $file could not be read into the clone (is the commit it was cut from in the repository?): left as it is" >&2
+    fi
+  done
+}
+
+# resolve REF: the full commit id of a commit or branch of the repository, fetched now; or, for a full commit id the
+# repository does not have, of a commit a bundle brought (take_bundles).
 resolve() {
-  git -C "$ROOT/src" fetch -q --no-recurse-submodules origin "$1" 2>/dev/null || return 1
-  git -C "$ROOT/src" rev-parse --verify -q 'FETCH_HEAD^{commit}'
+  take_bundles
+  if git -C "$ROOT/src" fetch -q --no-recurse-submodules origin "$1" 2>/dev/null; then
+    git -C "$ROOT/src" rev-parse --verify -q 'FETCH_HEAD^{commit}'
+    return
+  fi
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] && git -C "$ROOT/src" rev-parse --verify -q "$1^{commit}" 2>/dev/null
 }
 
 # app_key WORKTREE: the key of the app built there: the app's sources, which is every path but scripts/cmux-next and
@@ -1017,13 +1248,23 @@ stop_bench() {
 measure_side() {
   local side="$1" i="$2" app="$3" sha="$4" out="$RUN/$1-$2" tries="$RUN/void/$1-$2.tries" tag
   local attempt=0 need_quiet=0 not_quiet looks build_looks load_looks build_row build_worst load_row load_worst seen builds loads stop began tick follow_pid
-  local watched watch_accounts watch_trees watch_stop sims sims_up sim_new sim_pid stamps stamps_now file_new file_path
+  local watched watch_accounts watch_trees watch_stop judged_accounts judged_trees judged_began sims sims_up sim_new sim_pid stamps stamps_now file_new file_path
+  local paused_now paused_label census_pid=""
   tag="$(basename "$app" .app | sed 's/^cmux DEV //')"
   mkdir -p "$RUN/void"
   : > "$tries"
   while :; do
     attempt=$((attempt + 1))
     not_quiet=0
+    # The agents this Mac keeps paused while it measures: one that is loaded again (a deploy, a restart) is not this
+    # runner's to pause, and a side beside it is no measurement.
+    paused_now="$(paused_loaded)"
+    if [[ -n "$paused_now" ]]; then
+      not_run="$side run $i (try $attempt): this Mac measures only with these agents paused, and launchd has them loaded again: $paused_now"
+      printf '%s\n' "$not_run" >> "$RUN/not-run.txt"
+      say "NOT RUN: $not_run. This runner pauses nothing: tell whoever paused them. The sides before this one stay as they are, and the run ends here (exit 69)"
+      return 0
+    fi
     if (( loaded_ok )); then
       say "--loaded-ok: timing beside whatever else runs on this Mac; counts hold, times do not"
     elif (( need_quiet )) || ! { rm -f "$RUN/.quiet-looks"; quiet_pair "$RUN/.quiet-looks" > /dev/null; }; then
@@ -1041,7 +1282,7 @@ measure_side() {
     say "measuring $side ${sha:0:12}, run $i of $runs$(if (( attempt > 1 )); then printf ', try %d of %d' "$attempt" "$((VOID_RETRIES + 1))"; fi) (log $out/bench.log); uptime:$(cat "$out/uptime-before.txt")"
     app_running="$app"
     began=$SECONDS looks=0 build_looks=0 load_looks=0 build_row=0 build_worst=0 load_row=0 load_worst=0 stop=0 seen=""
-    watch_accounts=0 watch_trees=0 watch_stop=0
+    watch_accounts=0 watch_trees=0 watch_stop=0 judged_accounts=0 judged_trees=0 judged_began=0
     rm -f "$out/.watched"
     : > "$out/watched-during.txt"
     watched_step "$out/.watched" > /dev/null || true
@@ -1051,8 +1292,11 @@ measure_side() {
     stamps="$(files_stamp || true)"
     printf '%s\n' "$stamps" | sed '/^$/d' > "$out/files-before.txt"
     : > "$out/files-during.txt"
+    printf '%s\n' $PAUSED_LABELS > "$out/paused.txt"
+    : > "$out/paused-during.txt"
     df -g "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }' > "$out/disk-free-before.txt" || true
     start_bench "$app" "$out"
+    census_start "$out" "$bench_pid" "$app" "$tag"
     # The suite's own lines, as they come, in the run's log.
     tail -n +1 -F "$out/bench.log" 2>/dev/null > >(grep --line-buffered -E '^(large-session|LARGE-SESSION)') &
     follow_pid=$!  # the tail; its grep ends with it
@@ -1083,6 +1327,12 @@ measure_side() {
       # The watched accounts and trees (watched-during.txt: `LOOK ACCOUNTS TREES`, hundredths of a CPU-second).
       watched="$(watched_step "$out/.watched" || echo "0 0")"
       watch_accounts=$((watch_accounts + ${watched%% *})) watch_trees=$((watch_trees + ${watched##* }))
+      # Judged from WATCH_AFTER seconds in: the look that passes it starts the judged stretch, the next ones are in it.
+      if (( judged_began )); then
+        judged_accounts=$((judged_accounts + ${watched%% *})) judged_trees=$((judged_trees + ${watched##* }))
+      elif (( SECONDS - began >= WATCH_AFTER )); then
+        judged_began=$SECONDS
+      fi
       echo "$looks $watched" >> "$out/watched-during.txt"
       # A simulator that came up since the look before (simulators-during.txt: `LOOK PID` of its launchd_sim), and a
       # watched file that was written since then (files-during.txt: `LOOK PATH`).
@@ -1094,14 +1344,23 @@ measure_side() {
       file_new="$(files_changed "$stamps" "$stamps_now")"
       stamps="$stamps_now"
       for file_path in $file_new; do echo "$looks $file_path" >> "$out/files-during.txt"; done
+      # A paused agent that is loaded again (paused-during.txt: `LOOK LABEL`) stops the side whatever the rule: the
+      # next try finds it loaded and ends the run.
+      paused_now="$(paused_loaded)"
+      for paused_label in $paused_now; do echo "$looks $paused_label" >> "$out/paused-during.txt"; done
+      if [[ -n "$paused_now" ]] && (( ! loaded_ok )); then
+        stop=1
+        seen="agent - an agent this Mac keeps paused while it measures was loaded again ($paused_now)"
+        break
+      fi
       if (( loaded_ok || not_quiet || attempt > VOID_RETRIES )) || [[ "$VOID_ON" == off ]]; then continue; fi
       if (( build_row >= VOID_LOOKS )) || { [[ "$VOID_ON" == load ]] && (( load_row >= VOID_LOOKS )); }; then
         stop=1
         break
       fi
-      if [[ "$VOID_ON" == load ]] && (( SECONDS - began >= WATCH_AFTER )) && watched_over "$watch_accounts" "$watch_trees" "$((SECONDS - began))"; then
+      if [[ "$VOID_ON" == load ]] && (( judged_began && SECONDS - judged_began >= WATCH_SPAN )) && watched_over "$judged_accounts" "$judged_trees" "$((SECONDS - judged_began))"; then
         stop=1 watch_stop=1
-        seen="watched - $(per_minute "$watch_accounts" "$((SECONDS - began))") and $(per_minute "$watch_trees" "$((SECONDS - began))") CPU-seconds a minute by the watched accounts and trees (the limit is $WATCH_CPU_PER_MIN)"
+        seen="watched - $(per_minute "$judged_accounts" "$((SECONDS - judged_began))") and $(per_minute "$judged_trees" "$((SECONDS - judged_began))") CPU-seconds a minute by the watched accounts and trees over $((SECONDS - judged_began)) s (the limit is $WATCH_CPU_PER_MIN)"
         break
       fi
       if [[ "$VOID_ON" == load && -n "$sim_new" ]]; then
@@ -1121,11 +1380,13 @@ measure_side() {
       df -g "$HOME" 2>/dev/null | awk 'NR == 2 { print $4 }' > "$out/disk-free-after.txt" || true
       stop_bench "$app"
       app_running=""
+      census_stop "$out"
       kill "$follow_pid" 2>/dev/null || true
       wait "$follow_pid" 2>/dev/null || true
       heavy_builds > "$out/builds-after.txt"
       LS_LOOKS="$looks" LS_BUILD_LOOKS="$build_looks" LS_LOAD_LOOKS="$load_looks" LS_BUILD_ROW="$build_worst" LS_LOAD_ROW="$load_worst" LS_NOT_QUIET="$not_quiet" \
         LS_WATCH_ACCOUNTS="$watch_accounts" LS_WATCH_TREES="$watch_trees" \
+        LS_WATCH_JUDGED_ACCOUNTS="$judged_accounts" LS_WATCH_JUDGED_TREES="$judged_trees" LS_WATCH_JUDGED_S="$(( judged_began ? SECONDS - judged_began : 0 ))" \
         record_host "$out" "$side" "$sha" voided "$attempt" "$((SECONDS - began))" "$tries"
       rm -rf "${RUN:?}/void/$side-$i.try$attempt"
       mv "$out" "$RUN/void/$side-$i.try$attempt"
@@ -1134,6 +1395,7 @@ measure_side() {
     fi
     wait "$bench_pid" || code=$?
     bench_pid=""
+    census_stop "$out"
     sleep 1
     kill "$follow_pid" 2>/dev/null || true
     wait "$follow_pid" 2>/dev/null || true
@@ -1144,8 +1406,10 @@ measure_side() {
     heavy_builds > "$out/builds-after.txt"
     watched="$(watched_step "$out/.watched" || echo "0 0")"  # what they used since the last look
     watch_accounts=$((watch_accounts + ${watched%% *})) watch_trees=$((watch_trees + ${watched##* }))
+    if (( judged_began )); then judged_accounts=$((judged_accounts + ${watched%% *})) judged_trees=$((judged_trees + ${watched##* })); fi
     LS_LOOKS="$looks" LS_BUILD_LOOKS="$build_looks" LS_LOAD_LOOKS="$load_looks" LS_BUILD_ROW="$build_worst" LS_LOAD_ROW="$load_worst" LS_NOT_QUIET="$not_quiet" \
       LS_WATCH_ACCOUNTS="$watch_accounts" LS_WATCH_TREES="$watch_trees" \
+      LS_WATCH_JUDGED_ACCOUNTS="$judged_accounts" LS_WATCH_JUDGED_TREES="$judged_trees" LS_WATCH_JUDGED_S="$(( judged_began ? SECONDS - judged_began : 0 ))" \
       record_host "$out" "$side" "$sha" kept "$attempt" "$((SECONDS - began))" "$tries"
     # side.json holds the verdict (record_host): one rule, written once.
     if grep -q '"contaminated": true' "$out/side.json" 2>/dev/null; then
@@ -1333,7 +1597,7 @@ job() {
   # Quiet first, then the lock: a run that waits for somebody's build must not hold the lock while it waits.
   (( loaded_ok )) || wait_quiet
   take_measure_lock
-  local i side app sha order
+  local i side app sha order not_run=""
   for (( i = 1; i <= runs; i++ )); do
     order=("${sides[@]}")
     # Interleaved: base, head, then head, base, so a drift of the Mac over the hour is not one side's.
@@ -1345,6 +1609,7 @@ job() {
         app="$head_app" sha="$head" side_env=(${head_env[@]+"${head_env[@]}"})
       fi
       measure_side "$side" "$i" "$app" "$sha"
+      [[ -z "$not_run" ]] || break 2
     done
   done
   release_measure_lock
@@ -1359,6 +1624,7 @@ job() {
   if (( ${#verify_args[@]} )); then verify_args+=(--stable "$ROOT/stable-metrics.json"); fi
   python3 "$harness/scripts/cmux-next/large_session_summary.py" --run "$RUN" --base "$base" --head "$head" \
     --harness "$harness_sha" --host "$(hostname -s)" ${verify_args[@]+"${verify_args[@]}"} || code=$?
+  if [[ -n "$not_run" ]]; then code=69; fi  # a side was not run: the summary above is of the sides before it
   # A harness from before sides were voided has a summary that averages a contaminated side with the quiet ones.
   local dirty
   dirty="$(grep -l '"contaminated": true' "$RUN"/*-*/side.json 2>/dev/null | sed -e "s|^$RUN/||" -e 's|/side.json$||' | tr '\n' ' ' || true)"
