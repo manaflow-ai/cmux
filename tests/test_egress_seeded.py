@@ -90,18 +90,17 @@ def scan(root: Path = ROOT) -> dict[str, list[str]]:
     return found
 
 
-def unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    """A JSON object, refusing a key given twice: json.loads keeps only the last copy, so an edit to the
-    first copy would do nothing (cmux_relay::wake had two rows from #73325 and #72626)."""
-    out: dict = {}
-    for key, value in pairs:
-        if key in out:
-            raise ValueError(f"tests/egress_seeded.json: {key!r} is listed twice; keep one row")
-        out[key] = value
-    return out
-
-
 def load(path: Path = SEEDED) -> dict:
+    """The file, refusing a key given twice in any object: json.loads keeps only the last copy, so an edit to
+    the first copy would do nothing (cmux_relay::wake had two rows, from #73325 and #72626)."""
+    def unique_keys(pairs: list[tuple[str, object]]) -> dict:
+        out: dict = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"{path}: the key {key!r} is listed twice in one object; keep one")
+            out[key] = value
+        return out
+
     return json.loads(path.read_text(), object_pairs_hook=unique_keys)
 
 
@@ -193,7 +192,7 @@ class Matcher(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             twice = Path(tmp) / "seeded.json"
             twice.write_text('{"sites": {"a": {"none": "first"}, "a": {"none": "second"}}}')
-            with self.assertRaisesRegex(ValueError, "'a' is listed twice"):
+            with self.assertRaisesRegex(ValueError, r"seeded\.json: the key 'a' is listed twice"):
                 load(twice)
             once = Path(tmp) / "once.json"
             once.write_text('{"sites": {"a": {"none": "x"}, "b": {"none": "y"}}}')
