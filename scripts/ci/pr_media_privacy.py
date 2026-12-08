@@ -816,10 +816,12 @@ def main(argv: list[str] | None = None, lookup=github_authors) -> int:
     if args.report:
         args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     write_summary(report)
+    found, unread = len(report["files"]), len(report["unscanned"])
+    blocking = bool(unread or any(item["action"] != "removed" for item in report["files"]))
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"marker={report['marker']}\n")
-    found, unread = len(report["files"]), len(report["unscanned"])
+            handle.write(f"blocking={'true' if blocking else 'false'}\n")
     print(f"pr-media privacy: {found} file(s) with private names, {unread} unreadable.", flush=True)
     # An unreadable file is not retried, so it fails the run like a hit.
     return 1 if found or unread else 0
