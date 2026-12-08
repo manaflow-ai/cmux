@@ -55,18 +55,11 @@ import {
 } from "./environmentPickerModel";
 import { WithFacts } from "./chips/FactsHoverCard";
 import { AutoIcon } from "./AutoWhere";
-import { autoPlaceForDigit } from "./autoCloud";
 
 /// The Cloud row's value (cloudRun.ts): not a machine id or a list action.
 const CLOUD_RUN = "\u0000cloud-run";
 /// Auto's row (autoWhereModel.ts): the daemon picks where the chat runs on Send.
 const AUTO_RUN = "\u0000auto-run";
-/// AutoCloud (autoCloud.ts): Auto's chevron row, opening Auto, Cloud only and Machine… in place.
-const AUTO_MENU = "\u0000auto-menu";
-/// The Auto list's Cloud only: Cloud's pick (CLOUD_RUN), never its Sandboxed face.
-const CLOUD_ONLY = "\u0000cloud-only";
-/// The Auto list's Machine…: opens Other devices (or every machine when Other devices is not offered).
-const MACHINE_MENU = "\u0000machine-menu";
 
 /// A machine's kind, also matched by search ("ssh", "cloud").
 const KIND_LABELS: Record<EnvironmentKind, StringKey> = {
@@ -326,8 +319,6 @@ export function EnvironmentPicker({
   // Auto picked: no other row is checked until the daemon says where (autoWhereModel.ts).
   const auto = runMode?.auto;
   const autoPicked = auto?.picked === true;
-  // AutoCloud: Auto's chevron row opens Auto, Cloud only and Machine… (autoCloud.ts).
-  const autoCloud = auto?.cloud === true && runMode !== undefined;
   const checkedRow = sandboxed || clouded || autoPicked ? undefined : currentRow;
   const persistent = () => {
     if (autoPicked) auto?.onPick(false);
@@ -536,7 +527,7 @@ export function EnvironmentPicker({
       : undefined;
   const cloudRow = runMode !== undefined ? CLOUD_RUN : cloud?.value;
   // Auto sits between This Mac and Cloud in a new chat's rows when the page offers it (cmux#51731).
-  const autoRows = auto ? [autoCloud ? AUTO_MENU : AUTO_RUN] : [];
+  const autoRows = auto ? [AUTO_RUN] : [];
   // Which machine's and Other devices' lists end with Add Machine….
   const addMachine: Action | undefined =
     (listRows === "machines" || offersDevices) && onConnect
@@ -739,25 +730,23 @@ export function EnvironmentPicker({
         ? choicesGrouped.count
         : machinesGrouped.count;
   const suggestions =
-    list === "auto"
-      ? [AUTO_RUN, CLOUD_ONLY, MACHINE_MENU]
-      : list === "moves"
-        ? moveRows
-        : list === "devices"
-          ? devicesGrouped.rows
-          : listRows === "machines" && list === "main"
-            ? machineChoices
-            : machineList
-              ? machines
-              : listRows === "where" || listRows === "run"
-                ? listRows === "run"
-                  ? [
-                      ...ordered.filter(isLocal).map((environment) => environment.id),
-                      ...autoRows,
-                      ...(cloudRow ? [cloudRow] : []),
-                    ]
-                  : where
-                : main;
+    list === "moves"
+      ? moveRows
+      : list === "devices"
+        ? devicesGrouped.rows
+        : listRows === "machines" && list === "main"
+          ? machineChoices
+          : machineList
+            ? machines
+            : listRows === "where" || listRows === "run"
+              ? listRows === "run"
+                ? [
+                    ...ordered.filter(isLocal).map((environment) => environment.id),
+                    ...autoRows,
+                    ...(cloudRow ? [cloudRow] : []),
+                  ]
+                : where
+              : main;
   // Rows as they settle while open (rowPresence.ts): it opens with final rows, and rows the data
   // adds or drops grow or shrink in place. Another list or a search replaces rows at once.
   const presence = useRowPresence(
@@ -810,14 +799,11 @@ export function EnvironmentPicker({
   // ⌥⌘1–9: while the list is open or focus is in the composer this picker heads.
   const openRef = useRef(open);
   openRef.current = open;
-  // While the Auto list is open, ⌥⌘1–3 name its rows, not machines.
-  const autoListRef = useRef(false);
-  autoListRef.current = open && list === "auto";
   useEffect(() => {
     if (!digits) return;
     const onKey = (event: KeyboardEvent) => {
       const digit = environmentDigit(event);
-      if (digit === undefined || autoListRef.current) return;
+      if (digit === undefined) return;
       const scope = control.current?.closest(".acpmux-composer, .nt-composer");
       const active = document.activeElement;
       if (!openRef.current && !(scope && active && scope.contains(active))) return;
@@ -860,17 +846,6 @@ export function EnvironmentPicker({
       setList("moves");
       return;
     }
-    // AutoCloud: Auto's chevron opens its list in place, and Machine… the person's machines.
-    if (value === AUTO_MENU) {
-      setQuery("");
-      setList("auto");
-      return;
-    }
-    if (value === MACHINE_MENU) {
-      setQuery("");
-      setList(offersDevices ? "devices" : "machines");
-      return;
-    }
     // Agent machines open to the side; the main list stays open.
     if (value === AGENTS_MENU) {
       openAgents(true);
@@ -893,14 +868,7 @@ export function EnvironmentPicker({
       return;
     }
     // Cloud itself is a new machine: a Cloud v2 machine picked before is no longer the start's.
-    if (value === CLOUD_ONLY || value === CLOUD_RUN) setCloudV2MachinePick(undefined);
-    if (value === CLOUD_ONLY) {
-      if (cloudHeld()) return;
-      if (autoPicked) auto?.onPick(false);
-      if (!clouded) runMode?.onMode("cloud");
-      focusPrompt();
-      return;
-    }
+    if (value === CLOUD_RUN) setCloudV2MachinePick(undefined);
     if (value === CLOUD_RUN) {
       if (cloudHeld()) return;
       if (autoPicked) auto?.onPick(false);
@@ -942,23 +910,6 @@ export function EnvironmentPicker({
     };
   }, [agentsOpen]);
   useEffect(() => keepAgents, []);
-  // ⌥⌘1 Auto, ⌥⌘2 Cloud only, ⌥⌘3 Machine…, while the Auto list is open (autoCloud.ts). Elsewhere
-  // digits stay the machines' (above).
-  useEffect(() => {
-    if (!autoCloud) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (!autoListRef.current) return;
-      const digit = environmentDigit(event);
-      const place = digit === undefined ? undefined : autoPlaceForDigit(digit);
-      if (!place) return;
-      event.preventDefault();
-      event.stopPropagation();
-      submitRef.current(place === "auto" ? AUTO_RUN : place === "cloudOnly" ? CLOUD_ONLY : MACHINE_MENU);
-    };
-    // ui-allow: ⌥⌘1–3 pick the Auto list's rows while it is open, like an app menu key.
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [autoCloud]);
   const row = (value: string): React.ReactNode => {
     const motion = presence.motion(value);
     if (motion === "leave") return drawn.current.get(value) ?? null;
@@ -997,88 +948,6 @@ export function EnvironmentPicker({
           )}
           <span className="acpmux-location-check acpmux-env-more-chevron" aria-hidden="true">
             <ChevronIcon />
-          </span>
-        </span>
-      );
-    }
-    // AutoCloud: Auto's chevron row, checked while Auto is the pick, like Other devices.
-    if (value === AUTO_MENU && auto) {
-      return (
-        <WithFacts facts={[{ value: t("composer.autoRunDetail") }]}>
-          {(facts) => (
-            <span
-              {...facts}
-              className="acpmux-location-row acpmux-env-row acpmux-env-new"
-              data-kind="auto"
-              data-action="autoPlaces"
-              data-auto-look={auto.look}
-              data-current={autoPicked ? "" : undefined}
-            >
-              <AutoIcon look={auto.look} />
-              <span className="acpmux-menu-text acpmux-location-name">
-                <span className="acpmux-menu-label">{t("composer.auto")}</span>
-              </span>
-              {autoPicked && (
-                <span className="acpmux-location-check" aria-hidden="true">
-                  <CheckIcon />
-                </span>
-              )}
-              <span className="acpmux-location-check acpmux-env-more-chevron" aria-hidden="true">
-                <ChevronIcon />
-              </span>
-            </span>
-          )}
-        </WithFacts>
-      );
-    }
-    // The Auto list's rows: second line or icon, ⌥⌘ digit and check.
-    if (list === "auto" && auto && (value === AUTO_RUN || value === CLOUD_ONLY || value === MACHINE_MENU)) {
-      const checked = value === AUTO_RUN ? autoPicked : value === CLOUD_ONLY ? clouded : anotherPicked;
-      const digit = value === AUTO_RUN ? 1 : value === CLOUD_ONLY ? 2 : 3;
-      const cloudOnlyLocked = value === CLOUD_ONLY && cloudLocked;
-      const cloudOnlyPlanNeeded =
-        value === CLOUD_ONLY && cloudSignedIn === false
-          ? t("composer.cloudSignIn")
-          : cloudOnlyLocked
-            ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
-            : undefined;
-      return (
-        <span
-          className="acpmux-location-row acpmux-env-row acpmux-env-new"
-          data-kind={value === AUTO_RUN ? "auto" : value === CLOUD_ONLY ? "cloud" : "local"}
-          data-action={value === AUTO_RUN ? "autoPlace" : value === CLOUD_ONLY ? "cloudOnly" : "machine"}
-          data-auto-look={value === AUTO_RUN ? auto.look : undefined}
-          data-plan-locked={cloudOnlyLocked || undefined}
-          data-current={checked ? "" : undefined}
-        >
-          {value === AUTO_RUN ? (
-            <AutoIcon look={auto.look} />
-          ) : value === CLOUD_ONLY ? (
-            <EnvironmentIcon kind="cloud" />
-          ) : (
-            <DevicesIcon />
-          )}
-          <span className="acpmux-menu-text acpmux-location-name">
-            <span className="acpmux-menu-label">
-              {t(
-                value === AUTO_RUN
-                  ? "composer.auto"
-                  : value === CLOUD_ONLY
-                    ? "composer.autoCloudOnly"
-                    : "composer.autoMachine",
-              )}
-            </span>
-            {value === AUTO_RUN && <span className="acpmux-menu-description">{t("composer.autoPlaceDetail")}</span>}
-            {cloudOnlyPlanNeeded && <span className="acpmux-menu-description">{cloudOnlyPlanNeeded}</span>}
-          </span>
-          {cloudOnlyLocked && (
-            <span className="acpmux-location-lock" data-plan-lock={CLOUD_PLAN_IDS[0]}>
-              <LockIcon />
-            </span>
-          )}
-          <KeyHint keys={`⌥⌘${digit}`} className="acpmux-env-key" />
-          <span className="acpmux-location-check" aria-hidden="true">
-            {checked && <CheckIcon />}
           </span>
         </span>
       );
@@ -1429,7 +1298,6 @@ export function EnvironmentPicker({
           ` acpmux-env-rows-${listRows}` +
           (list === "moves" ? " acpmux-env-moves" : "") +
           (list === "devices" ? " acpmux-env-devices" : "") +
-          (list === "auto" ? " acpmux-env-auto-places" : "") +
           (highlightAuto && query.trim() === "" ? " acpmux-env-highlight-auto" : "") +
           (card ? " acpmux-env-card" : "") +
           (windowed ? " acpmux-env-windowed" : "")
@@ -1627,7 +1495,7 @@ function isCloudDevice(environment: Environment): boolean {
 
 /// Which list the picker shows: This Mac and Cloud, every machine, Move to…'s targets, Other
 /// devices, or Auto's places (AutoCloud).
-type PickerList = "main" | "machines" | "moves" | "devices" | "auto";
+type PickerList = "main" | "machines" | "moves" | "devices";
 
 /// An action row's value: never a machine's id.
 const ACTION = "\u0000action:";
