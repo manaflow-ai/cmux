@@ -3,6 +3,7 @@ import { experimentArm } from "../../experiments/experiment";
 import { Button } from "../../ui/Button";
 import { usePageNow } from "../../ui/pageClock";
 import { cloudStartLook, cloudStartQuietLook } from "./cloudStart.experiment";
+import { CloudPricingView } from "./CloudPricingView";
 import {
   CLOUD_START_STALL_MS,
   CLOUD_START_STEPS,
@@ -796,7 +797,29 @@ export function CloudStartView({
   );
   const needsGitHub = failed && start.code === "seed.needs_github";
   const sizeLocked = failed && start.code === "cloud_size_locked" ? start.sizeLocked : undefined;
-  const planTeamRefusal = failed && start.code === "cloud_plan_required" && (
+  const planRequired = failed && start.code === "cloud_plan_required";
+  // No plan, and no team in the way: the pricing dialog over the chat (CloudPricingView), keyed by the start so a
+  // new send opens it again. The message stays in the chat behind it.
+  if (planRequired && !start.planTeam) {
+    return (
+      <section className="acpmux-cloud-start" data-state="failed" data-pricing="true">
+        {bubble && (
+          <div className="cv-user">
+            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+          </div>
+        )}
+        <CloudPricingView
+          key={start.key}
+          runHereLabel={planLabels.runHere}
+          {...(onRunHere ? { onRunHere } : {})}
+          {...(start.plans ? { plans: start.plans } : {})}
+          {...(planStore ? { planStore } : {})}
+          onDismiss={() => onDismiss?.()}
+        />
+      </section>
+    );
+  }
+  const planTeamRefusal = planRequired && (
     <PlanCard
       look={planTeamLook}
       steps={setupStepsLook}
