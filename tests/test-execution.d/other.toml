@@ -631,6 +631,16 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_frame_rules.py"
 
 [[test]]
+path = "tests/test_large_session_lane_input.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_lane_input.py"
+
+[[test]]
+path = "tests/test_large_session_lane_motion.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_lane_motion.py"
+
+[[test]]
 path = "tests/test_large_session_runner.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_runner.py"
