@@ -52,11 +52,12 @@ struct SidebarListBlocks: Equatable {
     var metrics: SidebarRegionMetrics
     var drawsLines: Bool
     var appHeights: [LayoutSectionID: CGFloat]
+    var busyUnreadMark: SidebarBusyUnreadMark = .dotInSpinner
 
     /// The same sections, drawing inputs and heights of app sections as `other`, whatever their items' infos.
     func differsOnlyInInfos(from other: SidebarListBlocks) -> Bool {
         var same = other
-        same.infos = infos
+        (same.infos, same.busyUnreadMark) = (infos, busyUnreadMark)
         return same == self
     }
 
@@ -122,7 +123,7 @@ struct SidebarListBlocks: Equatable {
         // rows step (Lawrence 2026-11-28, undoing Lucas's 8 pt gap of 2026-11-23).
         edges.bottomPadding = 0
         return SidebarRegionView.Content(sections: [section], infos: infos, collapsed: collapsed, look: look, metrics: edges,
-                                         drawsLines: drawsLines, appHeights: appHeights)
+                                         drawsLines: drawsLines, appHeights: appHeights, busyUnreadMark: busyUnreadMark)
     }
 }
 
