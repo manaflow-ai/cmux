@@ -104,6 +104,10 @@ SAMPLE_ROWS = 15            # rows of the sample's tables
 # parser that went by the name read the watchdog (run 20261208T061934Z-64565).
 APP_RUN = ("NSApplicationMain", "-[NSApplication run]")
 SAMPLE_SUM_PCT = 5.0        # the read thread's idle + busy must be the sample's window within this share, or the side fails
+# The tool's own cycle on a process with next to nothing to stop and walk, asked for a sample every 1 ms (mini-cmux14,
+# 2026-12-08: 8,213 samples in 13.03 s; 3,522 in 6.01 s; 3,506 in 6.05 s). A larger process's longer cycle is, by this
+# estimate, the time the app is stopped for each sample.
+SAMPLE_SMALL_CYCLE_MS = (1.59, 1.73)
 # The app's own images: a frame of one of these is the app's code (named by the run's dSYMs, or `Image +0xoffset`).
 APP_IMAGES = ("CmuxNextApp", "libcmux_app_ffi.dylib", "cmux")
 # The app's frame scheduler and actor hops: every frame-driven piece of work enters through them, so they say nothing
@@ -432,6 +436,36 @@ def sample_sum(table: dict, asked_s: float, window_s: float | None, within_pct: 
             "window": "timed from the tool's own lines" if window_s else "as asked, not timed",
             "idle_plus_busy_ms": round(total, 1), "off_pct": off, "within_pct": within_pct,
             "ok": off is not None and abs(off) <= within_pct}
+
+
+def sampler_cost(sample: dict) -> dict | None:
+    """What the sampler itself cost the slice it ran in (pure): an ESTIMATE FROM COUNTS, never a measurement. The app is
+    stopped while each sample is taken; the estimate is this sample's cycle (`ms_per_sample`) less the tool's cycle on
+    a small process, as a range (`SAMPLE_SMALL_CYCLE_MS`, another Mac of the same kind). `at_most_pct` is the bound the
+    tool itself gives: it leaves the app 1 ms of run time between samples. None when no sample was read."""
+    cycle, samples = number(sample.get("ms_per_sample")), number(sample.get("samples"))
+    if not cycle or not samples:
+        return None
+    low, high = (max(0.0, cycle - small) for small in sorted(SAMPLE_SMALL_CYCLE_MS, reverse=True))
+    return {"what": "estimate from sample counts, not measured: the app is stopped while each sample is taken",
+            "ms_per_sample": cycle, "small_process_ms_per_sample": list(SAMPLE_SMALL_CYCLE_MS),
+            "app_stopped_ms_per_sample": [round(low, 2), round(high, 2)],
+            "app_stopped_ms": [round(low * samples), round(high * samples)],
+            "app_stopped_pct_of_sampled_time": [round(low * 100 / cycle, 1), round(high * 100 / cycle, 1)],
+            "at_most_pct": round(max(0.0, cycle - 1.0) * 100 / cycle, 1),
+            "note": "this slice's dropped % is not comparable with a slice that was not sampled"}
+
+
+def mark_sampled(row: dict) -> None:
+    """Puts what the sampler is estimated to have cost beside the slice it ran in (in place: `row["sampler_cost"]`, and
+    `sampled` with the same cost on every slice from `sampled_slice` on), so nobody holds a sampled slice's dropped %
+    against a clean slice's."""
+    row["sampler_cost"] = cost = sampler_cost(row.get("main_thread_sample") or {})
+    for part in row.get("slices") or []:
+        if row.get("sampled_slice") and part.get("slice", 0) >= row["sampled_slice"]:
+            part["sampled"] = True
+            part["sampler_cost"] = cost or {"note": "sampled; no sample was read, so its cost is not estimated: this slice's dropped % is "
+                                                    "not comparable with a slice that was not sampled"}
 
 
 def name_frames(arm, value: dict) -> dict:
@@ -1100,13 +1134,15 @@ def run(arm) -> dict:
                     expected = sum(r["frames"] + r["dropped_slots"] for r in clean)
                     late["unsampled_dropped_pct"] = round(sum(r["dropped_slots"] for r in clean) * 100 / expected, 2) if expected else None
                     late["main_thread_sample"] = sample_finish(arm, sampling)  # before the film: the tool's own work is over
+                    mark_sampled(late)
                     if late["main_thread_sample"].get("failed"):
                         # The side fails on it (large_session_summary: a failed sample never passes); the frames
                         # counted by the app's own display link do not come from the sample and stay.
                         out["sample_failed"] = late["main_thread_sample"].get("error")
                         arm.say(f"scroll_frames SAMPLE FAILED: {out['sample_failed']}")
                     arm.say(f"scroll_frames stress_still_late: dropped % per slice {[r.get('dropped_pct') for r in late.get('slices') or []]} "
-                            f"(the last sampled; the first three together {late['unsampled_dropped_pct']}%); main-thread sample: "
+                            f"(the last sampled, the sampler's estimated cost {json.dumps(late['sampler_cost'])}; the first three together "
+                            f"{late['unsampled_dropped_pct']}%); main-thread sample: "
                             f"{json.dumps({k: v for k, v in late['main_thread_sample'].items() if k in ('thread', 'chosen_by', 'samples', 'idle_ms', 'busy_ms', 'app_ms', 'sum', 'error')})}, "
                             f"started by {[(r['frame'][:60], r['ms']) for r in (late['main_thread_sample'].get('by_first_app_frame') or [])[:5]]}")
                 except Exception as failure:  # noqa: BLE001

@@ -606,6 +606,23 @@ Total number in stack (recursive counted multiple, when >=5):
         self.assertNotIn("failed", good)
         self.assertEqual(good["by_first_app_frame"][0]["frame"], "SidebarView.observe")
         self.assertEqual(lane.sample_read(read, 7.0, None)["sum"]["window"], "as asked, not timed")
+        # What the sampler cost its slice, as an estimate from counts: the bench app's 7,000 samples in 13 s (1.857 ms
+        # a sample) against the tool's 1.59 to 1.73 ms on a small process.
+        cost = lane.sampler_cost({"ms_per_sample": 1.857, "samples": 7000})
+        self.assertEqual((cost["app_stopped_ms_per_sample"], cost["app_stopped_ms"], cost["app_stopped_pct_of_sampled_time"], cost["at_most_pct"]),
+                         ([0.13, 0.27], [889, 1869], [6.8, 14.4], 46.1))
+        self.assertIn("estimate from sample counts, not measured", cost["what"])
+        self.assertIsNone(lane.sampler_cost({"error": "the sampler was not started"}))
+        self.assertEqual(lane.sampler_cost({"ms_per_sample": 1.2, "samples": 100})["app_stopped_ms"], [0, 0])  # never under nothing
+        # It goes beside the sampled slice and no other; with no sample read the slice still says it was sampled.
+        row = {"sampled_slice": 4, "slices": [{"slice": n} for n in (1, 2, 3, 4)], "main_thread_sample": {"ms_per_sample": 1.857, "samples": 7000}}
+        lane.mark_sampled(row)
+        self.assertEqual([bool(part.get("sampled")) for part in row["slices"]], [False, False, False, True])
+        self.assertEqual((row["slices"][3]["sampler_cost"], row["sampler_cost"]), (cost, cost))
+        bare = {"sampled_slice": 4, "slices": [{"slice": n} for n in (1, 2, 3, 4)], "main_thread_sample": {"error": "the sampler was not started"}}
+        lane.mark_sampled(bare)
+        self.assertEqual((bare["sampler_cost"], bare["slices"][3]["sampled"]), (None, True))
+        self.assertIn("not comparable", bare["slices"][3]["sampler_cost"]["note"])
         # The tool sampled for half the time asked (it was cut, or the app left): the side fails.
         cut = lane.sample_read(read, 7.0, 3.5)
         self.assertEqual((cut["failed"], cut["sum"]["ok"], cut["sum"]["off_pct"]), (True, False, -50.0))
@@ -637,10 +654,13 @@ Total number in stack (recursive counted multiple, when >=5):
         # And the page says which thread was read, how it was chosen and what it added up to; a failed one says so.
         for sample, words in ((cut, ("FAILED its side", "does not add up")), (good, ("Thread_25095306: CrBrowserMain", "its stack holding AppKit", "1% off"))):
             body = report()
-            body["arms"]["large"]["competitors"] = {"scroll_frames": {"scenarios": {"stress_still_late": {"frames": 10, "dropped_pct": 1.0, "main_thread_sample": sample}},
+            body["arms"]["large"]["competitors"] = {"scroll_frames": {"scenarios": {"stress_still_late": {
+                "frames": 10, "dropped_pct": 1.0, "main_thread_sample": sample, "sampled_slice": 1, "sampler_cost": cost,
+                "slices": [{"slice": 1, "from_s": 0.0, "frames": 10, "dropped_pct": 1.0, "sampled": True, "sampler_cost": cost}]}},
                                                                       "summary": {"stress_still_late": {"frames": 10, "dropped_pct": 1.0}}}}
             text = summary.page(dict(summary.summarize([{"side": "head", "n": 1, "report": body}]), launch={}))
-            for word in words:
+            for word in words + ("1 (sampled)", "Estimated from sample counts, not measured: 0.13 to 0.27 ms of every 1.86 ms, 889 to 1,869 ms in all",
+                                 "6.8 to 14.4% of the sampled time; at most 46.1%"):
                 self.assertIn(word, text)
 
     def test_the_sampler_s_window_is_timed_from_its_own_lines(self):
@@ -787,6 +807,7 @@ Total number in stack (recursive counted multiple, when >=5):
         test.assertEqual(late["main_thread_sample"]["error"], "no sampler in a test")  # no sample never loses the still
         test.assertNotIn("sample_failed", out)  # a sampler that gave nothing is "not read", not a failed side
         test.assertNotIn("sample_failed", out["summary"]["stress_still_late"])
+        test.assertIsNone(late["sampler_cost"])  # no sample read: no estimate of its cost
         test.assertEqual(late["sampled_slice"], 4)
         test.assertNotIn("appended_error", out)
         test.assertNotIn("ramp2_error", out)
@@ -821,7 +842,7 @@ Total number in stack (recursive counted multiple, when >=5):
         made = summary.summarize([{"side": "head", "n": 1, "report": body}])
         text = summary.page(dict(made, launch={}))
         for word in ("Sidebar scroll frames", "stress_wheel_fling_late", "ramp2_still", "CEFTab.setContentVisible", "not applicable at this seed",
-                     "per slice", "no sampler in a test", "carried a hover card"):
+                     "per slice", "no sampler in a test", "carried a hover card", "The sampled slice is not comparable"):
             test.assertIn(word, text)
 
 

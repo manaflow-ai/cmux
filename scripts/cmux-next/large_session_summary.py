@@ -191,7 +191,7 @@ SCROLL_BLOCK = ("idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fli
                 "ramp2_still", "ramp2_wheel_fling", "launch_flick")
 SCROLL_SHOWN = ("frames", "expected_frames", "dropped_pct", "main_ms_per_frame", "main_p95_ms", "frame_p95_ms", "worst_ms", "stalls",
                 "stall_ms", "turns_still_running", "error", "not_applicable", "warning", "slices", "sampled_slice", "unsampled_dropped_pct",
-                "stall_owners", "hover_card", "card_warning")
+                "stall_owners", "hover_card", "card_warning", "sampler_cost")
 
 
 def scroll_block(report: dict) -> dict:
@@ -492,8 +492,19 @@ def scroll_section(runs: list) -> str:
                 if row.get("slices"):
                     inner.append(f"<p>{fmt(name)} per slice" + (f" (slice {fmt(row.get('sampled_slice'))} is sampled)" if row.get("sampled_slice") else "") + ":</p>"
                                  + table(["slice", "from s", "frames", "dropped %", "main ms a frame", "worst ms", "stalls", "stall ms"],
-                                         [[fmt(x.get(k)) for k in ("slice", "from_s", "frames", "dropped_pct", "main_ms_per_frame", "worst_ms", "stalls", "stall_ms")]
+                                         [[fmt(x.get("slice")) + (" (sampled)" if x.get("sampled") else "")]
+                                          + [fmt(x.get(k)) for k in ("from_s", "frames", "dropped_pct", "main_ms_per_frame", "worst_ms", "stalls", "stall_ms")]
                                           for x in row["slices"]]))
+                    cost = row.get("sampler_cost") or {}
+                    if cost.get("app_stopped_ms"):
+                        inner.append(f"<p>The sampled slice is not comparable with the others: the sampler stops the app for every sample. Estimated from "
+                                     f"sample counts, not measured: {fmt(cost['app_stopped_ms_per_sample'][0])} to {fmt(cost['app_stopped_ms_per_sample'][1])} ms "
+                                     f"of every {fmt(cost.get('ms_per_sample'))} ms, {fmt(cost['app_stopped_ms'][0])} to {fmt(cost['app_stopped_ms'][1])} ms in all "
+                                     f"({fmt(cost['app_stopped_pct_of_sampled_time'][0])} to {fmt(cost['app_stopped_pct_of_sampled_time'][1])}% of the sampled time; "
+                                     f"at most {fmt(cost.get('at_most_pct'))}% by the tool's own 1 ms of run time between samples).</p>")
+                    elif row.get("sampled_slice"):
+                        inner.append("<p>The sampled slice is not comparable with the others: the sampler stops the app for every sample (no sample was read, "
+                                     "so its cost is not estimated).</p>")
                 sample = row.get("main_thread_sample")
                 if sample:
                     if sample.get("error"):
