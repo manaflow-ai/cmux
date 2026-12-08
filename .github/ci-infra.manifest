@@ -211,7 +211,7 @@ d009a3d8047400d433df7a5be669ecec5d54b5eff6097d520444d7488d585519  scripts/ci/cmu
 8bcdf839a54cc7b9b02173539b60e7330840cf775f28ee1f6122fcefee0a1208  scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
 acd82c9261eba9a5a1a8f3743113c1df3de948d81b09f7597390c74970bf0260  scripts/ci/cmux-next-steps/checks-web-update-pointer.sh
 4dbe00bd17386c4e4101681649f259f46009aff8f0a6ac4059fd06daecb68325  scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
-67247ae0c3c0d07cccd02b31df8da0fcb4b566eacf0b23e42bec563c9e11beaf  scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
+743503a377451aa8b706cca4b78ba130cd3d38eba2d6eed560005c9d9c40bb41  scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
 984e1f0b553c616d149435a5c0ead4fd61f6d52b4cad69bd4f8d1ad2b4153029  scripts/ci/cmux-next-steps/cmux-scheme-compile-capture-the-fleet-build-s-ref.sh
 d5fee43a50cd10cd88af59d6c2ba6bf18872fe026813e3e2bdad9e030b7b54dc  scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-next-dev-release-app.sh
 ebe8191376378cb96a4fc4f8f580a1f037b5acad26d9c2b6f0a94218d6bcfd30  scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-scheme.sh
@@ -230,7 +230,7 @@ a790c2dc88786f304637cf2238564fdb4d325038755a9453dd3756ef9e236b12  scripts/ci/cmu
 4c5fa88e429d7af56cc4fc46349c139bfa0e121dfe13b8d75992f87504a98ba6  scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh
 95b68328274c6d753a1f323163049c8e1107978e4f2b74e048a6bc3ed627f85a  scripts/ci/cmux-next-steps/daemon-test-reuse-that-pass.sh
 dd8bd94d04a9824558d528593e11cbcf8b129ece73f2939434ed427f0c84fda0  scripts/ci/cmux-next-steps/dev-daily-place-place-the-dev-compile-on-the-nearest-cache.sh
-1843effe0d132a7443a2b5f97d2f100fe08262925185a882bbe3411767f10dcd  scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
+ba205aecafeeff71d95253e1bdaf32a33ed85ffbcef996e106ba6ec8aaa56ec1  scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
 b9fdd4fec4808491f8c3145cafdeef55dc076e6e68957bcfe0634cf5ed419849  scripts/ci/cmux-next-steps/dev-landing-compile-compile-the-cmux-next-dev-release-app.sh
 227761827c8519602a134ca0df6bcb06a2ac6823b120675b6844bc098bcf4ef4  scripts/ci/cmux-next-steps/dev-landing-compile-lookup.sh
 0279bc24aeebe1718756615b7fd53a491597ae9f0663131731b9f4e075eea915  scripts/ci/cmux-next-steps/dev-landing-compile-publish-the-compile-cache-seed.sh
