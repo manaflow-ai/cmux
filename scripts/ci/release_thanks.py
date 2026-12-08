@@ -131,14 +131,26 @@ def main(argv=None):
     parser.add_argument("--repo", default="manaflow-ai/cmux")
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--authors", help="a JSON list of authors instead of git and gh (tests, dry runs)")
+    parser.add_argument("--list-prs", action="store_true", help="output PR numbers for --head as JSON without calling GitHub")
+    parser.add_argument("--pr-numbers", type=Path, help="read PR numbers from JSON instead of git")
     args = parser.parse_args(argv)
-    if not args.authors and not args.head:
-        parser.error("--head (or --authors) is required")
+    if args.list_prs:
+        if not args.head:
+            parser.error("--list-prs requires --head")
+        print(json.dumps(pr_numbers(range_subjects(args.since, args.head))))
+        return 0
+    if not (args.authors or args.head or args.pr_numbers):
+        parser.error("--head, --authors, or --pr-numbers is required")
     config = load_config(args.config)
     if args.authors:
         authors = json.loads(Path(args.authors).read_text(encoding="utf-8"))
     else:
-        numbers = pr_numbers(range_subjects(args.since, args.head))
+        if args.pr_numbers:
+            numbers = json.loads(args.pr_numbers.read_text(encoding="utf-8"))
+            if not isinstance(numbers, list) or any(type(number) is not int or number < 1 for number in numbers):
+                parser.error("--pr-numbers must contain a JSON array of positive PR numbers")
+        else:
+            numbers = pr_numbers(range_subjects(args.since, args.head))
         authors = fetch_authors(args.repo, numbers) if numbers else []
     sys.stdout.write(thanks(authors, config))
     return 0

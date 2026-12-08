@@ -9,3 +9,6 @@ set -euo pipefail
 mkdir -p next-github
 for feed in $NIGHTLY_FEEDS; do cp "nightly-out/$feed" next-github/; done
 if [ -s "$RUNNER_TEMP/nightly-prs.md" ]; then cp "$RUNNER_TEMP/nightly-prs.md" next-github/; fi
+if [ -s "$RUNNER_TEMP/nightly-credit-prs.json" ] && [ -f .github/release-thanks.json ]; then
+  cp "$RUNNER_TEMP/nightly-credit-prs.json" .github/release-thanks.json next-github/
+fi

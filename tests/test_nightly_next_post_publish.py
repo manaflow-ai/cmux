@@ -106,11 +106,10 @@ def post_publish_runnable() -> list[str]:
         return term
 
     def requires_a_skipped_job(term: str, skipped: set[str]) -> bool:
-        """The term holds only if one of the skipped jobs ran: needs.<job>.result or an output equals a non-empty value,
-        or an output is not empty (a skipped job's outputs are all '': report-nightly-fix-forward, #47756)."""
+        """Detect terms that require a skipped job to have run."""
         alternatives = [alt.strip() for alt in unwrap(term).split("||")]
-        found = [re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.(?:result|outputs\.[A-Za-z0-9_]+) == '[^']+'", alt)
-                 or re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-9_]+ != ''", alt)
+        found = [re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.result (?:== '(?:success|failure|cancelled)'|!= 'skipped')", alt)
+                 or re.fullmatch(r"needs\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-9_]+ (?:== '[^']+'|!= '')", alt)
                  for alt in alternatives]
         return all(found) and all(match.group(1) in skipped for match in found)
 
@@ -195,6 +194,14 @@ else:
         return names.index(name) if name in names else -1
 
     upload, order = at("Publish nightly-next release assets"), at("Check this build is still the feed's newest")
+    credits = at("Add contributor credits to the GitHub release notes")
+    if not 0 <= order < credits < at("Take the release names lease"):
+        failures.append("the contributor lookup must run after public publication and before the GitHub names lease")
+    elif steps[credits].get("if") != "steps.order.outputs.newest == 'true'" or steps[credits].get("continue-on-error") is not True:
+        failures.append("the contributor lookup must skip stale mirrors and leave release metadata writable on failure")
+    prepare = (ROOT / "scripts/ci/nightly-steps/publish-prepare-release-notes.sh").read_text()
+    if '--since "$span_since" --list-prs' not in prepare or "fetch_authors" in prepare:
+        failures.append("the public feed writer must hand off the exact PR range without looking up contributors")
     writes = {
         "Take the release names lease": "steps.order.outputs.newest == 'true'",
         "Take the published feed": "steps.names_lease.outcome == 'success'",

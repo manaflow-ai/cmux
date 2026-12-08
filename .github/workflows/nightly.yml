@@ -5651,7 +5651,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/github-publish-require-tested-digest.sh
 
       - name: Prune old nightly release assets
-        env:
+        env: &nightly-github-auth
           GH_TOKEN: ${{ github.token }}
           GH_APP_TOKEN: ${{ steps.gh-app-token.outputs.token }} # App first, GH_TOKEN as fallback
         run: bash .publish-tooling/scripts/ci/nightly-steps/github-publish-prune-old-assets.sh
@@ -5690,6 +5690,19 @@ jobs:
       - name: Check this build is still the feed's newest
         id: order
         run: bash .publish-tooling/scripts/ci/nightly-steps/github-publish-still-newest.sh
+
+      - name: Add contributor credits to the GitHub release notes
+        if: steps.order.outputs.newest == 'true'
+        continue-on-error: true
+        env: *nightly-github-auth
+        run: |
+          [[ -s next-github/nightly-credit-prs.json ]] || exit 0
+          if thanks="$(python3 .publish-tooling/scripts/ci/release_thanks.py --repo "$GITHUB_REPOSITORY" \
+              --config next-github/release-thanks.json --pr-numbers next-github/nightly-credit-prs.json)"; then
+            if [[ -n "$thanks" ]]; then printf '\n%s\n' "$thanks" >> next-github/nightly-prs.md; fi
+          else
+            echo "::warning::Contributor lookup failed; this build's notes have no Thank you section"
+          fi
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-next-github-1.md
       - name: Take the release names lease
