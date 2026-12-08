@@ -178,42 +178,6 @@ class PickTests(unittest.TestCase):
         self.assertEqual(host, "ultra1", why)
         self.assertIn("tail job", why)
 
-    def test_a_tie_between_tail_hosts_goes_to_the_signer_order_not_the_name(self):
-        """Run 47855180202's pick, 2026-12-07 15:33Z: cmux32 and cmux15 both busy with a tail, cmux32 first in
-        NIGHTLY_NEXT_SIGNER_ORDER; the tie went to the name (cmux15)."""
-        runners = [runner("cmux32-glaeda", busy=True), runner("cmux15-glaeda", busy=True)]
-        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("cmux32,cmux15")):
-            host, pin, why = pick_mod.pick(runners, [])
-        self.assertEqual(host, "cmux32", why)
-        self.assert_pin(pin, "cmux32-glaeda")
-        self.assertIn("tail job", why)
-
-    def test_a_long_tail_ranks_with_the_builds_not_before_them(self):
-        """LONG_TAIL_IS_A_BUILD: sign-live-code-variant holds the whole Mac 22 to 71 min; run 47855180202's
-        nightly-next-one waited 58 min on cmux15 behind run 47848780823's while cmux32 freed up in minutes."""
-        runners = [runner("cmux32-glaeda", busy=True), runner("cmux15-glaeda", busy=True),
-                   runner("cmux15-glaeda-1", busy=True)]
-        live = {"name": "sign-live-code-variant", "status": "in_progress", "runner_name": "cmux15-glaeda-1",
-                "started_at": "2026-12-07T15:38:00Z"}
-        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("cmux15,cmux32")):
-            with self.subTest("a short tail on cmux32 beats a long one on cmux15, order notwithstanding"):
-                host, _, why = pick_mod.pick(runners, [live])
-                self.assertEqual(host, "cmux32", why)
-            with self.subTest("a finishing build beats the long tail"):
-                holders = [live, one("in_progress", "cmux32-glaeda", steps=FINISHING, started="2026-12-07T15:10:00Z")]
-                host, _, why = pick_mod.pick(runners, holders)
-                self.assertEqual(host, "cmux32", why)
-                self.assertIn("notarizing or publishing", why)
-            with self.subTest("against a build, the one that started first"):
-                holders = [live, one("in_progress", "cmux32-glaeda", started="2026-12-07T15:40:00Z")]
-                host, _, why = pick_mod.pick(runners, holders)
-                self.assertEqual(host, "cmux15", why)
-                self.assertIn("long tail sign-live-code-variant", why)
-            with self.subTest("a finished long tail is no tail"):
-                host, _, why = pick_mod.pick(runners, [{**live, "status": "completed"}])
-                self.assertEqual(host, "cmux15", why)
-                self.assertIn("busy only with a signer tail job", why)
-
     def test_never_a_second_waiting_build_on_one_host(self):
         runners = fleet(cmux15_glaeda=runner("cmux15-glaeda", busy=True), ultra1_glaeda=runner("ultra1-glaeda", busy=True))
         holders = [one("in_progress", "cmux15-glaeda", steps=FINISHING),

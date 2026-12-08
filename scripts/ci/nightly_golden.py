@@ -29,7 +29,6 @@ rate limit, the step exited 0, and the promote refused every commit for want of 
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import re
@@ -81,40 +80,8 @@ def has_compile_error(text: str) -> bool:
     return bool(error_line(text))
 
 
-# GitHub's transient failures: a 5xx (12-07 13:39Z: the verdict read of refs/golden/compile came back HTTP 504 and
-# the green compile 187da4bc never recorded), a gateway "couldn't respond in time", a TLS or i/o timeout, or gh
-# itself hanging past its bound. Every `gh api` call here goes through gh_run, which retries those with backoff.
-_TRANSIENT = re.compile(r"HTTP 5\d\d|couldn't respond to your request in time|TLS handshake timeout|i/o timeout|"
-                        r"connection reset|unexpected EOF|timed out", re.IGNORECASE)
-# Seconds before the 2nd, 3rd and 4th try: four tries over about 45 s at most.
-TRANSIENT_WAITS = (5, 15, 25)
-
-
-def transient(stderr: str) -> bool:
-    return bool(_TRANSIENT.search(stderr))
-
-
-def gh_run(args: list[str], stdin: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
-    """`gh api ARGS`, tried up to len(TRANSIENT_WAITS) + 1 times while GitHub answers with a transient failure.
-
-    A gh that hangs past timeout is a transient failure (returncode 124), never an uncaught exception.
-    """
-    for attempt in range(len(TRANSIENT_WAITS) + 1):
-        if attempt:
-            time.sleep(TRANSIENT_WAITS[attempt - 1])
-        try:
-            out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            out = subprocess.CompletedProcess(["gh", "api", *args], 124, "", f"gh api {args[0]} timed out after {timeout}s")
-        if out.returncode == 0 or not transient(out.stderr) or attempt == len(TRANSIENT_WAITS):
-            return out
-        print(f"nightly_golden: gh api {args[0]} transient failure (try {attempt + 1}): {out.stderr.strip()[:200]}",
-              file=sys.stderr)
-    return out  # unreachable
-
-
 def gh_json(*args: str):
-    out = gh_run(list(args))
+    out = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.strip()[:300] or f"gh api {args[0]} failed")
     return json.loads(out.stdout) if out.stdout.strip() else None
@@ -128,7 +95,8 @@ def rate_limited(stderr: str) -> bool:
 def rate_reset_in() -> int:
     """Seconds to the core limit's reset (the rate_limit endpoint costs nothing); 60 when unknown."""
     try:
-        out = gh_run(["rate_limit", "--jq", ".resources.core.reset"], timeout=30)
+        out = subprocess.run(["gh", "api", "rate_limit", "--jq", ".resources.core.reset"], capture_output=True,
+                             text=True, timeout=30)
         return max(5, int(out.stdout.strip()) - int(time.time()) + 5)
     except Exception:  # noqa: BLE001
         return 60
@@ -139,7 +107,7 @@ def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> 
     budget = int(os.environ.get("NIGHTLY_GOLDEN_RATE_WAIT_SECONDS", "1200")) if wait_s is None else wait_s
     deadline = time.monotonic() + budget
     while True:
-        out = gh_run(list(args), stdin=stdin)
+        out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=60)
         if out.returncode == 0:
             return True
         print(f"nightly_golden: gh api {args[0]} failed: {out.stderr.strip()[:200]}", file=sys.stderr)
@@ -242,7 +210,8 @@ def record(repo: str, sha: str, result: str, log_text: str, run_url: str) -> int
 
 def read_golden(repo: str) -> tuple[str, str]:
     """(state, sha): state is "ok", "missing" (404, no ref yet) or "error" (unreadable: say nothing about the ref)."""
-    out = gh_run([f"repos/{repo}/git/ref/{GOLDEN_REF.removeprefix('refs/')}"])
+    out = subprocess.run(["gh", "api", f"repos/{repo}/git/ref/{GOLDEN_REF.removeprefix('refs/')}"],
+                         capture_output=True, text=True, timeout=60)
     if out.returncode == 0:
         try:
             return "ok", json.loads(out.stdout)["object"]["sha"]
@@ -269,53 +238,6 @@ def _golden_at_or_past(repo: str, sha: str) -> bool:
 
 # Seconds between the ref writes: five writes over 130 s.
 MOVE_WAITS = (10, 20, 40, 60)
-PUSH_TIMEOUT_S = 90
-
-
-def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | None:
-    """`git ARGS` in this checkout within PUSH_TIMEOUT_S; None when git could not run or outran it."""
-    try:
-        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=PUSH_TIMEOUT_S, env=env,
-                              cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        print(f"nightly_golden: git {args[0]} failed: {exc}", file=sys.stderr)
-        return None
-
-
-def push_ref(repo: str, sha: str, expect: str) -> bool:
-    """Move GOLDEN_REF from EXPECT (its value just read) to sha with `git push` over HTTPS, leased on EXPECT.
-
-    The REST ref write 504s for hours at a time on this repo: 12-07 20:13Z-20:23Z every forced PATCH of run
-    47902137273 (8ff3f1efb69b, compiled green) came back HTTP 504 or 502, twenty calls over five writes, and the ref
-    stayed at 9f54cd1c. A push goes through git's receive-pack, not the REST API, and the lease means a writer that
-    raced us is never overwritten. The job's checkout is shallow, so EXPECT is fetched first at depth 1 (the server
-    sends only what differs from the checkout): the push then sends the commits between them, never the whole tree.
-    The token rides in an http.extraheader from the environment, never on the command line or in the log.
-    """
-    if not expect:
-        return False
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    if not token:
-        print("nightly_golden: git push skipped: no GH_TOKEN", file=sys.stderr)
-        return False
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "1",
-           "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
-           "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
-    url = f"https://github.com/{repo}.git"
-    got = _git(["fetch", "--no-tags", "--depth=1", url, expect], env)
-    if got is None or got.returncode != 0:
-        if got is not None:
-            print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
-        return False
-    out = _git(["push", "--no-verify", f"--force-with-lease={GOLDEN_REF}:{expect}", url, f"{sha}:{GOLDEN_REF}"], env)
-    if out is None:
-        return False
-    if out.returncode != 0:
-        print(f"nightly_golden: git push {GOLDEN_REF} failed: {out.stderr.strip()[-300:]}", file=sys.stderr)
-        return False
-    print(f"nightly_golden: git push moved {GOLDEN_REF} to {sha[:12]}", file=sys.stderr)
-    return True
 
 
 def move_golden(repo: str, sha: str) -> bool:
@@ -352,10 +274,8 @@ def move_golden(repo: str, sha: str) -> bool:
             # group serializes the writers. With force=false GitHub re-walks the ancestry itself, and on this repo
             # that walk outran its 10 s limit: every PATCH from 12-07 05:00Z to 13:00Z came back HTTP 504 (runs
             # 47772783021, 47776475994, 47815836578, 47819207046) and the ref sat at 517fad3d for eight hours.
-            # The PATCH stayed 504 with force=true too (12-07 20:13Z, run 47902137273), so the ref moves by git push
-            # (push_ref), leased on the value just read; the PATCH only when the push failed.
-            wrote = status == "ahead" and (push_ref(repo, sha, current) or gh_call(
-                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true"))
+            wrote = status == "ahead" and gh_call(
+                f"repos/{repo}/git/refs/{ref}", "-X", "PATCH", "-f", f"sha={sha}", "-F", "force=true")
         # The write's own answer is not trusted either way: the ref is read back.
         if _golden_at_or_past(repo, sha):
             return True
