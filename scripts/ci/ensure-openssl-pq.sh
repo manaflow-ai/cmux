@@ -53,7 +53,8 @@ if [[ -z "$found" ]]; then
   found="$cache/bin/openssl"
   if ! { [[ -x "$found" ]] && has_ml_dsa "$found"; }; then
     work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/openssl-build.XXXXXX")"
-    trap 'rm -rf "$work"' EXIT
+    stage_dir=""
+    trap 'rm -rf "$work" ${stage_dir:+"$stage_dir"}' EXIT
     curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location --connect-timeout 10 \
       --max-time 300 --retry 5 --retry-delay 2 --retry-all-errors --output "$work/src.tar.gz" "$OPENSSL_URL"
     got="$( (sha256sum "$work/src.tar.gz" 2>/dev/null || shasum -a 256 "$work/src.tar.gz") | cut -d' ' -f1)"
@@ -74,13 +75,14 @@ if [[ -z "$found" ]]; then
     stage_parent="$(dirname "$cache")"
     stage_dir="$(mktemp -d "$stage_parent/.openssl-stage.XXXXXX")"
     mv "$work/stage$cache" "$stage_dir/install"
-    # Atomic publish on the same filesystem without deleting an already-published cache
-    # that a sibling runner job may be executing concurrently.
-    if mv "$stage_dir/install" "$cache" 2>/dev/null; then
+    # Atomic rename(2) on the same filesystem: fails cleanly with EEXIST/ENOTEMPTY if a sibling
+    # runner job already published $cache (unlike `mv`, which would nest `$cache/install`).
+    if python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$stage_dir/install" "$cache" 2>/dev/null; then
       rmdir "$stage_dir" 2>/dev/null || true
     else
       rm -rf "$stage_dir"
     fi
+    stage_dir=""
     has_ml_dsa "$found" || { echo "ensure-openssl-pq: the built $found has no ML-DSA" >&2; exit 1; }
   fi
 fi

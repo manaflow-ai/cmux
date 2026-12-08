@@ -236,6 +236,10 @@ except Exception:
           echo "The signed $channel channel names no commit this run can compare with; left as it is."
           return 0
         fi
+        if [[ "$current_hybrid" == "1" && "$new_hybrid" != "1" ]]; then
+          echo "The signed $channel channel already carries an ML-DSA-87 signature and this run has none; refusing downgrade."
+          return 0
+        fi
         if [[ "$current_signed" == "$GITHUB_SHA" ]]; then
           if [[ "$current_hybrid" == "1" || "$new_hybrid" != "1" ]]; then
             echo "The signed $channel channel already names $GITHUB_SHA."

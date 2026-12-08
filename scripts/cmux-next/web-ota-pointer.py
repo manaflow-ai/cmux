@@ -846,11 +846,21 @@ def run(args):
             and ("key" not in new or same_key)
         )
         if same_build_upgrade and purpose == MACHINE_UPDATE:
-            cur_targets = current.get("targets") if isinstance(current.get("targets"), dict) else {}
-            new_targets = new.get("targets") if isinstance(new.get("targets"), dict) else {}
-            targets_preserved = all(
-                name in new_targets and new_targets[name].get("sha256") == entry.get("sha256")
-                for name, entry in cur_targets.items()
+            cur_targets = current.get("targets")
+            new_targets = new.get("targets")
+            def target_shas(entry):
+                if not isinstance(entry, dict):
+                    return None
+                return {bname: binary.get("sha256") if isinstance(binary, dict) else None
+                        for bname, binary in entry.items()}
+            targets_preserved = (
+                isinstance(cur_targets, dict) and isinstance(new_targets, dict)
+                and set(cur_targets) <= set(new_targets)
+                and all(
+                    target_shas(cur_targets[t]) is not None
+                    and target_shas(new_targets.get(t)) == target_shas(cur_targets[t])
+                    for t in cur_targets
+                )
             )
             rollout_preserved = all(n >= c for n, c in zip(ring_shares(new), ring_shares(current)))
             same_build_upgrade = targets_preserved and rollout_preserved
