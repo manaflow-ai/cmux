@@ -94,13 +94,14 @@ export type State = {
   listRows?: ListRow[];
   /** Selected row of listRows. */
   listSel?: number;
-  /** The sidebar profile menu: closed, open, or open with its Appearance submenu. */
-  menu: boolean;
-  submenu: boolean;
-  /** The row under the pointer in the profile menu or its submenu (a highlight), or null. */
-  menuHover: string | null;
-  /** Appearance › mode: the checked row of the submenu. */
+  /** The command palette (⌘⇧P): what is typed and the selected result, or null when closed. */
+  palette: { query: string; sel: number } | null;
+  /** Keys just pressed, shown as key caps under the window (⌘⇧P, ↓, ↩), or null. */
+  keys: string[] | null;
+  /** Settings › Appearance: what the palette's Appearance commands set. */
   appearance: "system" | "light" | "dark";
+  /** The shown space (an index into SPACES): the sidebar's page and the dot its chip is on. */
+  space: number;
   focused: boolean;
   cursor: Cursor;
   /** Bumps on every loop so keyed enter animations replay. */
@@ -412,7 +413,7 @@ export function initialState(run = 0): State {
   const simple = (
     id: string,
     name: string,
-    group: "launch" | "product",
+    group: "launch" | "product" | undefined,
     text: string,
   ): Workspace => ({
     id,
@@ -445,18 +446,84 @@ export function initialState(run = 0): State {
       api,
       release: simple("release", "release notes", "launch", "git log --oneline v1.0..HEAD"),
       docs: simple("docs", "docs", "launch", "bun run docs:dev"),
+      dotfiles: simple("dotfiles", "dotfiles", undefined, "git status"),
+      blog: {
+        id: "blog",
+        name: "blog",
+        scroll: 0,
+        focusPane: "b1",
+        panes: [
+          {
+            id: "b1",
+            width: CONTENT_W,
+            active: 0,
+            tabs: [
+              {
+                kind: "terminal",
+                id: "t-blog",
+                title: "calendar",
+                lines: [...trimBlankTail(calYear(2026, [11, 6])), "", ...LS_MAN],
+                input: "",
+                prompt: "$ ",
+              },
+            ],
+          },
+        ],
+      },
     },
     wallpaper: 0,
-    menu: false,
-    submenu: false,
-    menuHover: null,
+    palette: null,
+    keys: null,
     appearance: "system",
+    space: 0,
     focused: false,
     cursor: { x: 640, y: 780, dur: 0, down: false, shown: false },
     run,
     leaving: false,
   };
 }
+
+/**
+ * The spaces (feat-cmux-next design/spaces.md): each is a page of the sidebar with its own workspaces, side
+ * by side in dot order; the footer's strip shows a dot per space in its color (the spaces capture's blue and
+ * green) and slides its chip to the shown one.
+ */
+export const SPACES = [
+  { id: "work", color: "#5ba3fc", rows: SIDEBAR_ORDER, home: "web" },
+  {
+    id: "home",
+    color: "#1bbf5c",
+    rows: [{ id: "dotfiles" }, { id: "blog" }] as typeof SIDEBAR_ORDER,
+    home: "blog",
+  },
+];
+
+/** `man ls` below the calendar, as the spaces capture's terminal shows it. */
+/** `lines` without the blank lines at its end. */
+function trimBlankTail(lines: Line[]): Line[] {
+  let end = lines.length;
+  while (end > 0 && lines[end - 1] === "") end--;
+  return lines.slice(0, end);
+}
+
+/** `man ls`'s head as a 105-column terminal shows it (the spaces capture). */
+const LS_MAN: Line[] = [
+  "",
+  "LS(1)                                    General Commands Manual                                    LS(1)",
+  "",
+  "NAME",
+  "     ls – list directory contents",
+  "",
+  "SYNOPSIS",
+  "     ls [-@ABCFGHILOPRSTUWabcdefghiklmnopqrstuvwxy1%,] [--color=when] [-D format] [file ...]",
+  "",
+  "DESCRIPTION",
+  "     For each operand that names a file of a type other than directory, ls displays its name as well as",
+  "     any requested, associated information.  For each operand that names a file of type directory, ls",
+  "     displays the names of files contained within that directory, as well as any requested, associated",
+  "     information.",
+  "",
+];
 
 /** Window backgrounds; index 0 is none (the opaque theme). */
 export const WALLPAPERS = [

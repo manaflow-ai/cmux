@@ -84,6 +84,25 @@
     -apple-system, BlinkMacSystemFont, "System Font", ".SF NS", "Inter Variable", system-ui,
     sans-serif;
   --out: cubic-bezier(0.32, 0.72, 0, 1);
+  --space-spring: linear(
+    0,
+    0.1125 6.25%,
+    0.3165 12.5%,
+    0.511 18.75%,
+    0.6656 25%,
+    0.7783 31.25%,
+    0.8562 37.5%,
+    0.9083 43.75%,
+    0.9423 50%,
+    0.9641 56.25%,
+    0.9778 62.5%,
+    0.9864 68.75%,
+    0.9917 75%,
+    0.995 81.25%,
+    0.997 87.5%,
+    0.9982 93.75%,
+    1
+  );
   --move: cubic-bezier(0.65, 0, 0.35, 1);
 }
 
@@ -336,6 +355,43 @@
   font-weight: 700;
   display: grid;
   place-items: center;
+}
+/* The spaces: pages side by side, moved together on one critically damped spring
+   (SidebarSpacePaging.switchResponse 0.44 s: 1 - (1 + wt) e^-wt, w = 2 pi / 0.44, sampled). */
+.cmux-demo .space-pages {
+  overflow: hidden;
+}
+.cmux-demo .space-track {
+  display: flex;
+  transition: transform 640ms var(--space-spring);
+}
+.cmux-demo .space-page {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+/* The strip, measured off the spaces capture: a 24 pt selection chip, 9 pt dots 28 pt apart, "+". */
+.cmux-demo .space-chip {
+  position: absolute;
+  left: 88px;
+  top: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: #1f2228;
+  transition: transform 640ms var(--space-spring);
+}
+.cmux-demo .space-dot {
+  position: absolute;
+  top: 17px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.cmux-demo .space-plus {
+  position: absolute;
+  left: 146px;
+  top: 12px;
+  color: #606369;
 }
 .cmux-demo .sb-search {
   position: absolute;
@@ -789,79 +845,208 @@
   width: 60%;
 }
 
-/* ---------- menu ---------- */
-/* The sidebar profile menu (ProfileMenu.tsx): a dark NSMenu, measured off a nightly capture. */
-.cmux-demo .pm {
+/* ---------- command palette ---------- */
+/* feat-cmux-next PaletteLayout: a 750 x 475 pt card (58 pt field, 417 pt body with a 50 pt foot),
+   26 pt corners, centered and 18% down the window (cardTop); 38 pt rows, 10 pt row corners, 22 pt
+   icon tiles at the 16 pt gutter, 12 pt gaps; ThemeTokens colors for GitHub Dark Default. */
+.cmux-demo .cp {
   position: absolute;
-  left: 8px;
-  top: 429px;
-  width: 242px;
-  padding: 5px;
-  border-radius: 12px;
-  background: rgba(29, 29, 30, 0.96);
-  backdrop-filter: blur(30px) saturate(1.4);
+  left: 175px;
+  top: 123px;
+  width: 750px;
+  height: 475px;
+  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: rgba(35, 39, 44, 0.86);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
   box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.13) inset,
-    0 0 0 0.5px rgba(0, 0, 0, 0.6),
-    0 10px 30px rgba(0, 0, 0, 0.45);
-  font-size: 14px;
-  font-weight: 500;
-  color: #f2f2f2;
+    inset 0 0 0 1px rgba(230, 237, 243, 0.12),
+    0 0 0 1px rgba(0, 0, 0, 0.5),
+    0 24px 70px rgba(0, 0, 0, 0.55);
+  color: #e6edf3;
   z-index: 5;
   opacity: 0;
+  transform: scale(0.985);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
   pointer-events: none;
-  transition: opacity 120ms ease-out;
 }
-.cmux-demo .pm.open {
+.cmux-demo .cp.open {
   opacity: 1;
+  transform: none;
 }
-.cmux-demo .pm-sub {
-  left: 247px;
-  top: 550px;
-  width: 168px;
-}
-.cmux-demo .pm-row {
-  position: relative;
-  height: 28px;
+.cmux-demo .cp-field {
+  flex: 0 0 58px;
   display: flex;
   align-items: center;
-  padding: 0 8px 0 11px;
-  border-radius: 7px;
-  white-space: nowrap;
+  border-bottom: 1px solid rgba(230, 237, 243, 0.08);
 }
-.cmux-demo .pm-row.hover {
-  background: #0058d0;
+.cmux-demo .cp-mag {
+  margin-left: 17px;
+  color: #94999f;
 }
-.cmux-demo .pm-ic {
-  flex: none;
-  margin-right: 6px;
-  color: rgba(242, 242, 242, 0.78);
+.cmux-demo .cp-input {
+  margin-left: 13px;
+  font-size: 20px;
+  letter-spacing: -0.2px;
+  white-space: pre;
 }
-.cmux-demo .pm-row.hover .pm-ic,
-.cmux-demo .pm-row.hover .pm-key,
-.cmux-demo .pm-row.hover .pm-chev {
-  color: #fff;
+.cmux-demo .cp-input.ph {
+  color: #94999f;
 }
-.cmux-demo .pm-state {
-  width: 16px;
-  margin-left: -4px;
+.cmux-demo .cp-list {
+  flex: 0 0 367px;
+  overflow: hidden;
+  padding: 0 8px;
+}
+.cmux-demo .cp-header {
+  padding: 12px 8px 6px;
+  font-size: 12px;
+  line-height: 15px;
+  color: #94999f;
+}
+.cmux-demo .cp-section.first .cp-header {
+  padding-top: 4px;
+}
+.cmux-demo .cp-row {
+  height: 38px;
+  padding: 0 8px;
+  border-radius: 10px;
   display: flex;
-  flex: none;
+  align-items: center;
 }
-.cmux-demo .pm-title {
-  flex: 1;
+.cmux-demo .cp-row.on {
+  background: rgba(230, 237, 243, 0.08);
 }
-.cmux-demo .pm-key {
-  color: rgba(242, 242, 242, 0.5);
-  font-weight: 400;
+.cmux-demo .cp-tile {
+  flex: 0 0 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: rgba(230, 237, 243, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(230, 237, 243, 0.08);
 }
-.cmux-demo .pm-chev {
-  color: rgba(242, 242, 242, 0.5);
+.cmux-demo .cp-title {
+  margin-left: 12px;
+  font-size: 13.5px;
+  white-space: pre;
 }
-.cmux-demo .pm-sep {
-  height: 1px;
-  margin: 4px 11px;
-  background: rgba(255, 255, 255, 0.1);
+.cmux-demo .cp-title.matched {
+  color: rgba(230, 237, 243, 0.78);
+}
+.cmux-demo .cp-title b {
+  font-weight: 600;
+  color: #e6edf3;
+}
+.cmux-demo .cp-keys {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+.cmux-demo .cp-key {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  background: rgba(230, 237, 243, 0.05);
+  color: #94999f;
+  font-size: 12px;
+}
+.cmux-demo .cp-foot {
+  position: relative;
+  flex: 0 0 50px;
+}
+/* The empty root's scope hints: each prefix medium in the secondary ink, its title in the tertiary, 4 apart,
+   14 between hints, 12 pt (PaletteFooterView.hintText). */
+.cmux-demo .cp-hints {
+  position: absolute;
+  left: 16px;
+  top: 0;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+  color: #6f7479;
+}
+.cmux-demo .cp-hints i {
+  font-style: normal;
+  font-weight: 500;
+  color: #94999f;
+  margin-right: 4px;
+}
+/* The foot's capsule: 34 high, 8 from the card's right and bottom, 2 around its buttons (Yab's glass pill). */
+.cmux-demo .cp-pill {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  height: 34px;
+  padding: 2px;
+  box-sizing: border-box;
+  display: flex;
+  border-radius: 17px;
+  background: rgba(230, 237, 243, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(230, 237, 243, 0.08);
+}
+.cmux-demo .cp-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px 0 14px;
+  height: 30px;
+  border-radius: 15px;
+  font-size: 13.5px;
+  color: rgba(230, 237, 243, 0.72);
+}
+.cmux-demo .cp-button.primary {
+  color: #e6edf3;
+}
+.cmux-demo .cp-kind {
+  margin-left: auto;
+  font-size: 13.5px;
+  color: #94999f;
+}
+
+/* The keys pressed, as a screencast shows them: key caps under the window's middle. */
+.cmux-demo .key-hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 30px;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  z-index: 9;
+  opacity: 0;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+}
+.cmux-demo .key-hud.on {
+  opacity: 1;
+}
+.cmux-demo .key-cap {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: rgba(35, 39, 44, 0.92);
+  box-shadow:
+    inset 0 0 0 1px rgba(230, 237, 243, 0.14),
+    0 6px 18px rgba(0, 0, 0, 0.45);
+  color: #e6edf3;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 /* ---------- cursor ---------- */

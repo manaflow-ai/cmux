@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppWindow } from "./app-window";
 import { chatDone } from "./chat-frame";
+import { paletteRows } from "./command-palette";
 import { Cursor } from "./cursor";
 import {
   AGENT_ASK,
@@ -13,6 +14,7 @@ import {
   DEV_OUTPUT,
   DIVIDER,
   GIT_HELP,
+  SPACES,
   type BrowserTab,
   type Line,
   type NewTab,
@@ -28,10 +30,10 @@ import "./live-demo.css";
 class Stop extends Error {}
 
 /**
- * A live, animated cmux NEXT window for the /next hero: a pointer opens the
- * profile menu's Appearance submenu, opens a terminal tab and a dev server, opens a browser from the
- * New Tab box, answers an agent in another workspace, asks a new agent chat a question there (the
- * chat is cmux NEXT's own agent pane, public/next/live/chat), and loops.
+ * A live, animated cmux NEXT window for the /next hero: ⌘⇧P sets Appearance: Dark from the command
+ * palette, a pointer opens a terminal tab and a dev server, opens a browser from the New Tab box,
+ * answers an agent in another workspace, asks a new agent chat a question there (the chat is cmux
+ * NEXT's own agent pane, public/next/live/chat), switches to the other space and back, and loops.
  *
  * It is drawn in HTML and CSS, matched pixel for pixel to the real NIGHTLY
  * captures in /public/next (the same window as the `hero` shot). The 1100x720
@@ -200,44 +202,44 @@ export function LiveDemo({ label }: { label: string }) {
       await stream("web", "t-git", GIT_HELP, 14);
       await wait(500);
 
-      // 2. The profile menu at the sidebar's foot: Appearance › Dark, as cmux NEXT draws it.
-      set((d) => {
-        d.cursor = { ...d.cursor, x: 560, y: 760, dur: 0 };
-      });
-      await wait(30);
-      await move("avatar");
-      await click();
-      set((d) => {
-        d.menu = true;
-      });
-      await wait(420);
-      await move("pm-settings", 0.3);
-      set((d) => {
-        d.menuHover = "settings";
-      });
-      await wait(140);
-      await move("pm-appearance", 0.3);
-      set((d) => {
-        d.menuHover = "appearance";
-        d.submenu = true;
-      });
-      await wait(260);
-      for (const [row, pause] of [
-        ["mode-system", 160],
-        ["mode-dark", 380],
-      ] as const) {
-        await move(`pm-${row}`, 0.35);
+      // 2. ⌘⇧P: the command palette finds Appearance: Dark, picked with the arrow keys and Return.
+      const press = async (keys: string[], ms: number) => {
         set((d) => {
-          d.menuHover = row;
+          d.keys = keys;
         });
-        await wait(pause);
-      }
-      await click();
+        await wait(ms);
+      };
+      await press(["⌘", "⇧", "P"], 220);
       set((d) => {
+        d.palette = { query: "", sel: 0 };
+      });
+      await wait(900);
+      set((d) => {
+        d.keys = null;
+      });
+      for (const ch of "appearance") {
+        set((d) => {
+          if (d.palette) d.palette = { query: d.palette.query + ch, sel: 0 };
+        });
+        await wait(60 + Math.random() * 55);
+      }
+      await wait(450);
+      const dark = paletteRows("appearance").findIndex((r) => r.id === "appearance.mode.dark");
+      for (let i = 1; i <= dark; i++) {
+        await press(["↓"], 90);
+        set((d) => {
+          if (d.palette) d.palette.sel = i;
+        });
+        await wait(300);
+      }
+      await press(["↩"], 260);
+      set((d) => {
+        d.palette = null;
         d.appearance = "dark";
-        d.menu = false;
-        d.submenu = false;
-        d.menuHover = null;
+      });
+      await wait(250);
+      set((d) => {
+        d.keys = null;
       });
       await wait(300);
 
@@ -378,7 +380,23 @@ export function LiveDemo({ label }: { label: string }) {
       chat = undefined;
       await wait(2200);
 
-      // 7. Back to the web app, then loop.
+      // 7. Spaces: the green dot slides the sidebar to the other space's workspaces, and back.
+      await move("space-home");
+      await click();
+      set((d) => {
+        d.space = 1;
+        d.ws = SPACES[1].home;
+      });
+      await wait(2600);
+      await move("space-work");
+      await click();
+      set((d) => {
+        d.space = 0;
+        d.ws = "api";
+      });
+      await wait(1300);
+
+      // 8. Back to the web app, then loop.
       await move("ws-web", 0.35, 0.5);
       await click();
       set((d) => {
