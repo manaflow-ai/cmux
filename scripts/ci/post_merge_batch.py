@@ -237,6 +237,7 @@ DEFER_DEFAULT_SECONDS = 180.0
 DEFER_EXIT = 75
 DEFER_MARK = "post-merge-judge-deferred"
 DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
+DEFER_OUTPUT = "deferred"
 # The tick reruns a deferred judge at most this many attempts of its run, and only in runs at most this old.
 DEFER_MAX_ATTEMPTS = 4
 DEFER_LOOKBACK_HOURS = 6
@@ -2910,9 +2911,13 @@ def defer_seconds(value: str | None) -> float:
 
 
 def defer_judge(err: RateLimitDeferred) -> int:
-    """Leave the deferral mark for the workflow's DEFER_STEP and give the runner back."""
+    """Mark the judge step as deferred and give the runner back."""
     until = time.strftime("%H:%MZ", time.gmtime(err.reset)) if err.reset else "the reset"
     Path(os.environ.get("RUNNER_TEMP") or ".", DEFER_MARK).write_text(f"{err.reset or ''}\n")
+    github_output = os.environ.get("GITHUB_OUTPUT")
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as output:
+            output.write(f"{DEFER_OUTPUT}=1\n")
     print(f"::warning title=Judge deferred::{err}; not holding the runner until {until}: the next tick reruns this judge")
     return DEFER_EXIT
 
