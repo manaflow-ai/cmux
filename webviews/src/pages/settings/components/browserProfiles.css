@@ -134,7 +134,6 @@
   padding: 0;
   border: 0;
   background: transparent;
-  cursor: pointer;
   border-radius: 50%; /* radius-allow: circular 48px avatar preview */
 }
 
@@ -177,7 +176,6 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .bp-row-text {
@@ -281,7 +279,6 @@
   padding: 0;
   border: 0;
   border-radius: 50%; /* radius-allow: circular 22px color swatch */
-  cursor: pointer;
   transition: box-shadow var(--motion-hover) ease-out;
 }
 
@@ -318,7 +315,6 @@
   color: var(--muted-text);
   font-size: var(--text-body);
   font-weight: 600;
-  cursor: pointer;
   transition: background-color var(--motion-hover) ease-out, color var(--motion-hover) ease-out, border-color var(--motion-hover) ease-out;
 }
 
@@ -344,7 +340,6 @@
   background: transparent;
   color: var(--muted-text);
   font-size: var(--text-caption);
-  cursor: pointer;
   transition: color var(--motion-hover), background-color var(--motion-hover);
 }
 
@@ -439,7 +434,6 @@
   gap: 6px;
   font-size: var(--text-caption);
   color: var(--text);
-  cursor: pointer;
 }
 
 /* Danger zone separated by breathing room + hairline */

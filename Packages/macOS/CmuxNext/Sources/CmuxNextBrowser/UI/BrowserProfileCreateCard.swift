@@ -36,6 +36,7 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
     private var colorButtons: [ProfileColorSwatchButton] = []
     private var iconTiles: [ProfileIconTileButton] = []
     private let moreIconsButton = ProfileLinkButton()
+    private var closeButton: NSButton?
     private var assetObservation: ObservationLoop?
 
     public init(defaultName: String, initialColor: GroupColor?, closeImage: NSImage) {
@@ -58,25 +59,25 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
         cancelButton.identifier = NSUserInterfaceItemIdentifier("cmux.browserProfile.create.cancel")
 
         let content = build(closeImage: closeImage)
-        let size = content.fittingSize
-        let holder = NSView(frame: NSRect(origin: .zero, size: size))
-        holder.addSubview(content)
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
-            content.topAnchor.constraint(equalTo: holder.topAnchor),
-            content.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-        ])
         let surface = CmuxDialogCardSurface(
-            content: holder,
+            content: NSView(),
             activeLook: nil,
             cornerRadius: Metrics.buttonContainer(padding: Metrics.space5).outerRadius
         )
-        surface.translatesAutoresizingMaskIntoConstraints = true
-        surface.frame = NSRect(origin: .zero, size: size)
-        surface.autoresizingMask = [.width, .height]
+        surface.translatesAutoresizingMaskIntoConstraints = false
         addSubview(surface)
-        setFrameSize(size)
+        addSubview(content)
+        NSLayoutConstraint.activate([
+            surface.leadingAnchor.constraint(equalTo: leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            surface.topAnchor.constraint(equalTo: topAnchor),
+            surface.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            widthAnchor.constraint(equalToConstant: Self.width),
+        ])
 
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -93,6 +94,7 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     public func focusField() {
+        if InTreePages.shared.isActive { (superview ?? self).layoutSubtreeIfNeeded() }
         window?.makeFirstResponder(nameField)
         nameField.currentEditor()?.selectAll(nil)
     }
@@ -130,6 +132,7 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshPreview()
+        performWithTheme { closeButton?.contentTintColor = Palette.sheetText(.secondary) }
         colorButtons.forEach { $0.refreshAppearance() }
         iconTiles.forEach { $0.refreshAppearance() }
     }
@@ -221,26 +224,46 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
     private func makeSectionLabel(_ text: String) -> ThemedLabel {
         let label = ThemedLabel(labelWithString: text)
         label.font = Typography.caption
-        label.ink = .secondary
+        label.themeColor = { Palette.sheetText(.secondary) }
         label.isSelectable = false
+        label.translatesAutoresizingMaskIntoConstraints = false
         return label
     }
 
     private func makeStack(_ views: [NSView], vertical: Bool, spacing: CGFloat = 0, width: CGFloat? = nil) -> NSStackView {
-        let stack = NSStackView(views: views)
+        let stack = NSStackView()
         stack.orientation = vertical ? .vertical : .horizontal
         stack.alignment = vertical ? .leading : .centerY
         stack.spacing = spacing
         stack.translatesAutoresizingMaskIntoConstraints = false
+        for view in views { stack.addArrangedSubview(view) }
         if let width { stack.widthAnchor.constraint(equalToConstant: width).isActive = true }
         return stack
     }
 
+    private func makeBar(leading: NSView, trailing: NSView, width: CGFloat, height: CGFloat) -> NSView {
+        let bar = NSView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(leading)
+        bar.addSubview(trailing)
+        NSLayoutConstraint.activate([
+            bar.widthAnchor.constraint(equalToConstant: width),
+            bar.heightAnchor.constraint(equalToConstant: height),
+            leading.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+            leading.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            trailing.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            trailing.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            leading.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Metrics.space2),
+        ])
+        return bar
+    }
+
     private func buildHeader(inner: CGFloat, closeImage: NSImage) -> NSView {
         let title = ThemedLabel(labelWithString: BrowserProfileStrings.createDialogTitle)
-        title.font = Typography.title
-        title.ink = .primary
+        title.font = Typography.dialogTitle
+        title.themeColor = { Palette.sheetText(.primary) }
         title.isSelectable = false
+        title.translatesAutoresizingMaskIntoConstraints = false
 
         let close = NSButton(image: closeImage, target: self, action: #selector(cancelPressed))
         close.isBordered = false
@@ -250,8 +273,10 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
         close.setAccessibilityLabel(CmuxDialogStrings.cancel)
         close.identifier = NSUserInterfaceItemIdentifier("cmux.browserProfile.create.close")
         close.translatesAutoresizingMaskIntoConstraints = false
+        performWithTheme { close.contentTintColor = Palette.sheetText(.secondary) }
+        closeButton = close
         NSLayoutConstraint.activate([close.widthAnchor.constraint(equalToConstant: 20), close.heightAnchor.constraint(equalToConstant: 20)])
-        return makeStack([title, NSView(), close], vertical: false, width: inner)
+        return makeBar(leading: title, trailing: close, width: inner, height: 22)
     }
 
     private func buildIdentityRow(inner: CGFloat) -> NSView {
@@ -267,11 +292,12 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
         nameField.delegate = self
         nameField.identifier = NSUserInterfaceItemIdentifier("cmux.browserProfile.create.name")
         nameField.setAccessibilityLabel(BrowserProfileStrings.createDialogNameLabel)
-        let box = ThemedFieldBox(field: nameField, height: 28 * Typography.userScale)
-        box.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let fieldCol = makeStack([makeSectionLabel(BrowserProfileStrings.createDialogNameLabel), box], vertical: true, spacing: Metrics.space1)
-        box.widthAnchor.constraint(equalTo: fieldCol.widthAnchor).isActive = true
+        let fieldWidth = inner - 48 - Metrics.space3
+        let box = ThemedFieldBox(field: nameField, height: 28 * Typography.userScale)
+        box.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true
+
+        let fieldCol = makeStack([makeSectionLabel(BrowserProfileStrings.createDialogNameLabel), box], vertical: true, spacing: Metrics.space1, width: fieldWidth)
         return makeStack([avatarButton, fieldCol], vertical: false, spacing: Metrics.space3, width: inner)
     }
 
@@ -284,7 +310,7 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
         let swatches = GroupColor.allCases.map { ProfileColorSwatchButton(color: $0, onSelect: onPick) }
             + [ProfileColorSwatchButton(color: nil, onSelect: onPick)]
         colorButtons = swatches
-        let row = makeStack(swatches, vertical: false, spacing: 10)
+        let row = makeStack(swatches, vertical: false, spacing: 12)
         return makeStack([makeSectionLabel(BrowserProfileStrings.createDialogColorLabel), row], vertical: true, spacing: Metrics.space2, width: inner)
     }
 
@@ -293,7 +319,7 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
         moreIconsButton.target = self
         moreIconsButton.action = #selector(moreIconsPressed(_:))
         moreIconsButton.identifier = NSUserInterfaceItemIdentifier("cmux.browserProfile.create.moreIcons")
-        let headerRow = makeStack([makeSectionLabel(BrowserProfileStrings.createDialogIconLabel), NSView(), moreIconsButton], vertical: false, width: inner)
+        let headerRow = makeBar(leading: makeSectionLabel(BrowserProfileStrings.createDialogIconLabel), trailing: moreIconsButton, width: inner, height: 18)
 
         let onPick: (String?) -> Void = { [weak self] picked in
             self?.selectedIcon = picked
@@ -321,6 +347,21 @@ public final class BrowserProfileCreateCard: NSView, NSTextFieldDelegate {
     }
 
     private func buildFooter(inner: CGFloat) -> NSView {
-        makeStack([NSView(), cancelButton, createButton], vertical: false, spacing: Metrics.space2, width: inner)
+        let footer = NSView()
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        cancelButton.translatesAutoresizingMaskIntoConstraints = false
+        createButton.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(cancelButton)
+        footer.addSubview(createButton)
+        let rowHeight = ceil(max(cancelButton.intrinsicContentSize.height, createButton.intrinsicContentSize.height))
+        NSLayoutConstraint.activate([
+            footer.widthAnchor.constraint(equalToConstant: inner),
+            footer.heightAnchor.constraint(equalToConstant: max(rowHeight, 26 * Typography.userScale)),
+            createButton.trailingAnchor.constraint(equalTo: footer.trailingAnchor),
+            createButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+            cancelButton.trailingAnchor.constraint(equalTo: createButton.leadingAnchor, constant: -Metrics.space2),
+            cancelButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
+        ])
+        return footer
     }
 }

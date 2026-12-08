@@ -947,7 +947,7 @@
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Name"
           }
         },
@@ -1084,7 +1084,7 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
+            "state" : "translated",
             "value" : "Color"
           }
         },
@@ -1465,8 +1465,8 @@
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Initial"
+            "state" : "translated",
+            "value" : "Forbogstav"
           }
         },
         "de" : {
