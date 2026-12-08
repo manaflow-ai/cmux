@@ -1823,6 +1823,45 @@ class SetupTest(unittest.TestCase):
         code, out = self.run_job(t, "linux", ["docs/x.md"])
         self.assertNotIn("made-", out)
 
+    def test_rust_setup_installs_only_when_pinned_components_are_missing(self) -> None:
+        cases = {
+            "warm mac": ("clippy-aarch64-apple-darwin\nrustfmt-aarch64-apple-darwin", 0, False),
+            "warm linux": ("clippy-x86_64-unknown-linux-gnu\nrustfmt-x86_64-unknown-linux-gnu", 0, False),
+            "missing clippy": ("rustfmt-x86_64-unknown-linux-gnu", 0, True),
+            "missing rustfmt": ("clippy-x86_64-unknown-linux-gnu", 0, True),
+            "missing toolchain": ("", 1, True),
+        }
+        setup = ci_steps.load().tools["rust"]
+        for name, (components, query_exit, installs) in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                bin_dir = root / "cargo" / "bin"
+                bin_dir.mkdir(parents=True)
+                rustup = bin_dir / "rustup"
+                rustup.write_text(
+                    '#!/bin/sh\n'
+                    'case "$*" in\n'
+                    '  "component list --toolchain 1.94.0 --installed")\n'
+                    '    [ "$RUSTUP_AUTO_INSTALL" = 0 ] || exit 90\n'
+                    '    printf "%s\\n" "$COMPONENTS"; exit "$QUERY_EXIT" ;;\n'
+                    '  "toolchain install 1.94.0 --profile minimal --component clippy,rustfmt")\n'
+                    '    touch "$INSTALL_RECORD" ;;\n'
+                    '  *) exit 91 ;;\n'
+                    'esac\n'
+                )
+                rustup.chmod(0o755)
+                marker = root / "installed"
+                env = dict(os.environ, CARGO_HOME=str(bin_dir.parent), CI_TOOLS=str(root / "tools"),
+                           GITHUB_ACTIONS="false", COMPONENTS=components, QUERY_EXIT=str(query_exit),
+                           INSTALL_RECORD=str(marker))
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", setup],
+                    env=env, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(marker.exists(), installs)
+                self.assertTrue((root / "tools" / "bin" / "cargo").is_symlink())
+
     def test_tools_only_makes_every_routed_steps_tools_and_runs_no_step(self) -> None:
         # A pool image bake warms the caches the tools keep (RUNNER_TOOL_CACHE, CARGO_HOME) without a step.
         t = table('''

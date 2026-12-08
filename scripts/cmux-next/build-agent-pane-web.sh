@@ -169,7 +169,7 @@ bun scripts/agent-pane/paneCssComments.mjs "$WORK/styles.css"
 # pages (URL+AgentPanePreview.swift keeps the same hosts) and the render frame
 # (a render card; AgentPaneRenderFrame.swift). The page host sends the same
 # script-src (PageDescriptor.agent, test/fixtures/agent-page-csp.txt).
-CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data:; media-src 'self'; font-src data:; connect-src 'none'; frame-src cmux-agent://render http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*"
+CSP="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data:; media-src 'self'; font-src data:; connect-src 'none'; frame-src cmux-agent://render cmux-page://cmux.agent/__artifact http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*"
 
 perl -pe 's/[ \t]+$//' "$WORK/styles.css" > "$WORK/pane.css"
 # The chat's drawn copy draws in a shadow root under pane.css too, plus its `html`, `body` and `:root`

@@ -401,3 +401,13 @@ fn vt_cache_key_names_every_input_but_not_the_checkout_path() {
     }
     assert_eq!(vt_cache_dir_name(&base).len(), 16);
 }
+
+#[test]
+fn vt_shared_tool_is_off_or_named() {
+    assert_eq!(vt_shared_tool(Some("off")), None);
+    assert_eq!(vt_shared_tool(Some("0")), None);
+    assert_eq!(
+        vt_shared_tool(Some("/opt/x/cmux-artifact")).as_deref(),
+        Some("/opt/x/cmux-artifact")
+    );
+}
