@@ -12,6 +12,7 @@ dependencies = [
  "acpmux-core",
  "acpmux-hot",
  "acpmux-list-types",
+ "acpmux-sandbox",
  "aho-corasick",
  "anyhow",
  "arc-swap",
@@ -234,6 +235,21 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "acpmux-sandbox"
+version = "2.0.0"
+dependencies = [
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "wait-timeout",
 ]
 
 [[package]]

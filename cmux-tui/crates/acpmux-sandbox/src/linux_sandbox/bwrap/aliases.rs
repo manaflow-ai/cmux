@@ -590,6 +590,6 @@ fn check_trees(
     Ok(reasons)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "aliases_tests.rs"]
 mod tests;

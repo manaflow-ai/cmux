@@ -13,20 +13,20 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
-pub(crate) type Params = BTreeMap<String, PathBuf>;
+pub type Params = BTreeMap<String, PathBuf>;
 
 #[derive(Debug, thiserror::Error)]
 #[error("unsupported Seatbelt profile: {0}")]
-pub(crate) struct ParseError(pub(crate) String);
+pub struct ParseError(pub String);
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Denied {
-    pub(crate) rule: String,
+pub struct Denied {
+    pub rule: String,
 }
 
 #[derive(Debug)]
-pub(crate) struct WritePolicy {
-    pub(crate) skipped: Vec<String>,
+pub struct WritePolicy {
+    pub skipped: Vec<String>,
     writes: Vec<WriteRule>,
     reads: Vec<PathBuf>,
 }
@@ -49,7 +49,7 @@ impl WritePolicy {
     /// Use `crate::remote_chain_profile::PROFILE` for the production policy.
     /// Parse both write rules and read masks; unsupported file forms fail closed.
     /// The loop ends at EOF or the first invalid form.
-    pub(crate) fn from_profile(sb: &str, params: &Params) -> Result<Self, ParseError> {
+    pub fn from_profile(sb: &str, params: &Params) -> Result<Self, ParseError> {
         if sb.len() > 64 * 1024 {
             return Err(ParseError("profile exceeds 64 KiB".into()));
         }
@@ -105,7 +105,7 @@ impl WritePolicy {
 
     /// The caller must resolve symlinks in the target's view before checking.
     /// The reverse scan stops at the first matching rule or after all rules.
-    pub(crate) fn check(&self, path: &Path) -> Result<(), Denied> {
+    pub fn check(&self, path: &Path) -> Result<(), Denied> {
         let text = canonical_text(path).map_err(|e| Denied { rule: e.0 })?;
         for rule in self.writes.iter().rev() {
             if rule.filters.iter().any(|f| match f {
@@ -120,7 +120,7 @@ impl WritePolicy {
     }
 
     /// Read masks from a successfully parsed profile, without filesystem I/O.
-    pub(crate) fn read_denies(&self) -> Vec<PathBuf> {
+    pub fn read_denies(&self) -> Vec<PathBuf> {
         self.reads.clone()
     }
 }
@@ -327,6 +327,6 @@ impl<'a> Reader<'a> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "rules_tests.rs"]
 mod tests;

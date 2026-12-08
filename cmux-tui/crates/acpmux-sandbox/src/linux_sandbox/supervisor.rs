@@ -616,7 +616,7 @@ fn emulate(fd: RawFd, request: &seccomp_notif, policy: &WritePolicy, stop: RawFd
 /// Dropping the last listener (including acpmux death) fails pending and later
 /// notified syscalls with ENOSYS: fail closed. All inner loops consume bounded
 /// paths/collections; poll/RECV retries end on stop, HUP, or fatal I/O error.
-pub(crate) fn run(notify_fd: OwnedFd, policy: WritePolicy, stop: OwnedFd) -> io::Result<()> {
+pub fn run(notify_fd: OwnedFd, policy: WritePolicy, stop: OwnedFd) -> io::Result<()> {
     checked(unsafe { unshare(CLONE_FS) }).map_err(io::Error::from_raw_os_error)?;
     unsafe {
         umask(0);
@@ -690,11 +690,11 @@ pub(crate) fn run(notify_fd: OwnedFd, policy: WritePolicy, stop: OwnedFd) -> io:
 }
 
 /// Resolver regression loops terminate at the end of their fixed input tables.
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "supervisor_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod notification_tests {
     include!("supervisor/review_tests.rs");
     use super::*;
