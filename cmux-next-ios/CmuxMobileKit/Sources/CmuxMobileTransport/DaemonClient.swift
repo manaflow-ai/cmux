@@ -181,6 +181,31 @@ public actor DaemonClient {
     public func resourceRequest(_ operation: String, params: sending [String: Any] = [:], idempotencyKey: String? = nil,
                                 deadline: Duration? = nil, clock: any Clock<Duration> = ContinuousClock()) async throws -> Data {
         start()
+        let (id, line) = try resourceLine(operation, params: params, idempotencyKey: idempotencyKey)
+        return try await perform(id: id, op: Self.op(operation), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
+    }
+
+    /// `resourceRequest` bounded as `requestReceiving` is: its deadline counts from the last bytes the
+    /// channel received, up to `ceiling` in all. For a read the phone waits on while the link is busy
+    /// with a long list (the sidebar document on a cold bind): on a 256 kbit relay its answer queued
+    /// behind other replies for more than a fixed 10 s while bytes kept coming, and the first rows
+    /// drew without their arrangement (the rig, 2026-12-08).
+    public func resourceRequestReceiving(_ operation: String, params: sending [String: Any] = [:],
+                                         stall: Duration, ceiling: Duration) async throws -> Data {
+        start()
+        let (id, line) = try resourceLine(operation, params: params, idempotencyKey: nil)
+        try Task.checkCancellation()
+        if let ended { throw ended }
+        expected.insert(id)
+        rpcLedger.begin(id, op: Self.op(operation), reporter: latency)
+        let armedAt = ContinuousClock.now
+        deadlines[id] = Task { await self.expireWithoutReceiving(id, armedAt: armedAt, stall: stall, ceiling: ceiling) }
+        let write = Task { await self.send(line, ids: [id]) }
+        defer { write.cancel() }
+        return try await reply(id).data
+    }
+
+    private func resourceLine(_ operation: String, params: [String: Any], idempotencyKey: String?) throws -> (String, Data) {
         let id = "r\(nextID)"
         nextID += 1
         var fields = params
@@ -190,7 +215,7 @@ public actor DaemonClient {
         if let idempotencyKey { object["idempotency_key"] = idempotencyKey }
         var line = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         line.append(0x0A)
-        return try await perform(id: id, op: Self.op(operation), line: line, deadline: deadline ?? Self.defaultDeadline, clock: clock).data
+        return (id, line)
     }
 
     private func perform(id: String, op: String?, line: Data, deadline: Duration, clock: any Clock<Duration>) async throws -> ReceivedLine {

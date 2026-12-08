@@ -375,8 +375,8 @@ impl Window {
         }
         let rate = self.bytes / elapsed;
         let average = self.bytes / self.replies;
-        let wanted =
-            ((2.0 * self.min_rtt * rate / average).ceil() as usize).clamp(Self::START, Self::CAP);
+        let delay = (self.min_rtt - average / rate).max(0.005);
+        let wanted = ((2.0 * delay * rate / average).ceil() as usize).clamp(Self::START, Self::CAP);
         if wanted > self.limit && rate > self.last_rate * 1.05 {
             self.limit += 1;
         } else if wanted < self.limit {

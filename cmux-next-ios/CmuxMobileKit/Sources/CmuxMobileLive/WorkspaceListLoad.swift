@@ -376,14 +376,16 @@ extension WorkspaceSync {
     nonisolated static let syncCapability = "workspace-list-sync-v1"
     /// How many requests a list read keeps out at once (`syncList`), sized by what the link
     /// carries: from 2, one more each reply while the throughput rises and twice the
-    /// bandwidth-delay product (the shortest round trip seen times the throughput so far, in
-    /// replies of the average size) asks for more; never past ``cap`` (about 384 KiB of rows), so a
+    /// bandwidth-delay product (the shortest round trip seen, less an average reply's transfer,
+    /// times the throughput so far, in replies of the average size) asks for more; never past ``cap`` (about 384 KiB of rows), so a
     /// terminal's keystrokes, a chat's replies and the agents' reads on the same link never queue
     /// behind more than that. The Mac answers a line's requests in order: a second and a third keep
     /// the link busy across the round trip.
     struct SyncWindow: Sendable {
         static let start = 2
         static let cap = 6
+        /// The least round trip the window counts (a reply that took no time beyond its transfer).
+        static let shortestDelay = 0.005
         private(set) var limit = SyncWindow.start
         private var shortest = Double.infinity
         private var bytes = 0.0
@@ -404,7 +406,13 @@ extension WorkspaceSync {
             guard elapsed > 0, replies > 0 else { return }
             let rate = bytes / elapsed
             let average = bytes / replies
-            let wanted = min(max(Int((2 * shortest * rate / average).rounded(.up)), Self.start), Self.cap)
+            // The round trip without the reply's own transfer: on a slow link a 64 KiB reply takes
+            // seconds to arrive, and counting that as delay asked for more requests out exactly
+            // where the link was already full (256 kbit at 300 ms: 2.6 s "round trips", three and
+            // more replies queued, the link's probes answered 7 to 19 s late and the link redialed
+            // under the read; the rig, 2026-12-08).
+            let delay = max(shortest - average / rate, Self.shortestDelay)
+            let wanted = min(max(Int((2 * delay * rate / average).rounded(.up)), Self.start), Self.cap)
             if wanted > limit, rate > lastRate * 1.05 {
                 limit += 1
             } else if wanted < limit {

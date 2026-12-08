@@ -346,6 +346,14 @@ public final class WorkspaceSync {
     /// The live client (nil while unbound), for Chief and other daemon users.
     public var daemon: DaemonClient? { client }
 
+    /// How long the sidebar document's read on a cold bind waits with no bytes on the channel
+    /// (``arrangementCeiling`` in all); tests shorten it.
+    @ObservationIgnored var arrangementStall: Duration = .seconds(10)
+    nonisolated static let arrangementCeiling: Duration = .seconds(60)
+    /// A cold bind's document read failed: this line's list shows only whole, never a part drawn
+    /// without its arrangement.
+    @ObservationIgnored private var firstRowsWithoutArrangement = false
+
     #if DEBUG
     /// The Mac's sidebar arrangement is not known yet, as on its first bind (tests).
     func forgetArrangementForTest() { arrangement = nil }
@@ -470,6 +478,7 @@ public final class WorkspaceSync {
         // Another Mac's order and groups are not this one's. The same Mac's stay until the
         // read below replaces them, so a reconnect's first list draws in its groups, not flat.
         if self.macID != macID { arrangement = nil }
+        firstRowsWithoutArrangement = false
         arrangementStale = true
         listsKnown = false
         listsPages = false
@@ -556,7 +565,22 @@ public final class WorkspaceSync {
                 // can be megabytes) is read right after the list, as on every bind. A Mac without
                 // the document answers at once, and its first list is the daemon's order.
                 onAwaitingArrangement?()
-                let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+                // Bounded by the channel's silence, not a fixed 10 s: on a slow relay the answer
+                // queues behind the setup's replies while bytes keep coming, and a fixed bound
+                // drew the first rows flat exactly 10 s after the setup, then moved every row when
+                // the whole list came in its arrangement (the rig, 2026-12-08: 10.1 to 10.6 s in
+                // each slow cold run).
+                let document: Data?
+                do {
+                    document = try await client.resourceRequestReceiving("sidebar.get", stall: arrangementStall,
+                                                                         ceiling: Self.arrangementCeiling)
+                } catch {
+                    document = nil
+                    // Never drawn flat and moved later: this line shows no part of the list, only
+                    // the whole one (the loading line says the list is coming meanwhile).
+                    firstRowsWithoutArrangement = true
+                    log.info("workspaces: the Mac's sidebar document did not come: the list shows when whole")
+                }
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
                     return
@@ -1173,7 +1197,7 @@ public final class WorkspaceSync {
     /// What a paged read calls with the pages read so far (`wholeList`'s `firstRows`), for a line
     /// with no tree yet: one that holds a tree keeps showing it until the whole new one is read.
     private func firstRowsHandler(for client: DaemonClient) -> (@Sendable (Data) async -> Void)? {
-        guard tree == nil, pendingPublication == nil, onFirstRows != nil else { return nil }
+        guard tree == nil, pendingPublication == nil, onFirstRows != nil, !firstRowsWithoutArrangement else { return nil }
         let (macID, agents, activity, arrangement) = (self.macID, self.agents, self.activity, self.arrangement)
         return { [weak self] rows in
             // Mapped here, off the main actor, as the projection maps the whole tree.

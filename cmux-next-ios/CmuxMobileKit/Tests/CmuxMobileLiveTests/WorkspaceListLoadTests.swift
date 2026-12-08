@@ -383,6 +383,21 @@ import Testing
         #expect(window.limit <= WorkspaceSync.SyncWindow.cap)
     }
 
+    /// A link that is full keeps two requests out, never more (the rig, 2026-12-08): on 256 kbit at
+    /// 300 ms a 64 KiB reply takes 2 s to arrive, and the window counted that transfer as round
+    /// trip, asked for a third request, and queued seconds of rows in front of the link's probes,
+    /// which then failed and redialed the link under the read.
+    @Test func aFullSlowLinkKeepsTwoRequestsOut() {
+        let start = ContinuousClock.now
+        var window = WorkspaceSync.SyncWindow(started: start)
+        // 64 KiB replies, one every 2.05 s (32 KB/s), each 0.6 s of round trip plus 2 s on the wire.
+        for i in 1...30 {
+            let now = start + .milliseconds(600 + 2_050 * i)
+            window.reply(bytes: 65_536, sent: now - .milliseconds(2_600), now: now)
+        }
+        #expect(window.limit == 2)
+    }
+
     /// The projection takes a synced list as it takes a whole tree.
     @Test func theProjectionTakesASyncedList() async throws {
         let daemon = SyncDaemon(count: 50, perReply: 9)

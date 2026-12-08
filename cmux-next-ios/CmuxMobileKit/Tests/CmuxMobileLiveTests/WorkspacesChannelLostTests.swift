@@ -1572,6 +1572,89 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.saidNotAnswering)
     }
 
+    /// A cold bind's sidebar document that comes slowly while its bytes keep coming is waited for:
+    /// its first rows never draw before it (the rig, 2026-12-08: on a 256 kbit relay the document's
+    /// fixed 10 s bound passed 10.1 to 10.6 s after the setup in every slow cold run, and the first
+    /// part drew flat, with no Pinned or Workspaces header, then every row moved at live).
+    @Test(.timeLimit(.minutes(3))) func aColdMacsSlowDocumentIsWaitedForWhileItsBytesCome() async throws {
+        WorkspaceSync.heldLists.forget("m1")
+        WorkspaceSync.noteSync(true, macID: "m1")
+        defer {
+            WorkspaceSync.noteSync(false, macID: "m1")
+            WorkspaceSync.heldLists.forget("m1")
+        }
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.syncWorkspaces = 1_500
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        // The bound on the document's silence, shortened: a fixed bound this long fails the read below.
+        rig.session.workspaces.arrangementStall = .milliseconds(300)
+        let link = try #require(rig.session.currentLink)
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        for line in 0..<5 {
+            try await eventually("setup answer \(line)", within: .seconds(30)) { channel.heldBytes > 0 }
+            channel.deliverLine()
+            try await letWokenTasksRun()
+        }
+        try await eventually("the sidebar document's answer", within: .seconds(30)) { channel.heldBytes > 0 }
+        // Its bytes come a few at a time, each well within the bound, in all four times past it.
+        for _ in 0..<8 {
+            channel.deliver(4)
+            try await Task.sleep(for: .milliseconds(150)) // test: real time, the client's own bound runs on it
+            #expect(rig.store.workspaces.filter { $0.macID == "m1" }.isEmpty, "rows drawn before their arrangement")
+        }
+        #expect(rig.store.listsLoadingMore.contains("m1") && rig.store.macListReading.contains("m1"))
+        channel.deliverLine()
+        try await eventually("the first rows to show after the document") {
+            rig.store.workspaces.filter { $0.macID == "m1" }.count == 50
+        }
+        channel.deliverAll()
+        try await eventually("the whole list") {
+            rig.phase == .live && rig.store.workspaces.filter({ $0.macID == "m1" }).count == 1_500
+        }
+    }
+
+    /// The list's bound passes while the link redials under a part of the list (a missed probe, its
+    /// standby kept with the list's channel on it): that silence is the link's, not cmux's, and the
+    /// list never says it did not arrive (the rig, 2026-12-08: "workspaces did not arrive in time"
+    /// four times in one slow cold run, each 2 to 7 s into a redial, the list still coming).
+    @Test(.timeLimit(.minutes(3))) func theListsBoundWhileItsLinkRedialsIsNotAFailure() async throws {
+        WorkspaceSync.heldLists.forget("m1")
+        WorkspaceSync.noteSync(true, macID: "m1")
+        defer {
+            WorkspaceSync.noteSync(false, macID: "m1")
+            WorkspaceSync.heldLists.forget("m1")
+        }
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.syncWorkspaces = 1_500
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        for line in 0..<6 {
+            try await eventually("answer \(line)", within: .seconds(30)) { channel.heldBytes > 0 }
+            channel.deliverLine()
+            try await letWokenTasksRun()
+        }
+        try await eventually("the first rows") {
+            rig.store.workspaces.filter { $0.macID == "m1" }.count == 50 && rig.session.showsFirstRows
+        }
+        let bound = rig.clock.now.advanced(by: Self.deadline)
+        try await eventually("the list's bound", within: .seconds(30)) { rig.clock.isSleeping(until: bound) }
+        // A missed probe: the link redials, its standby kept, and the redial does not land.
+        rig.dialer.silent = true
+        rig.dialer.holdsDials = true
+        rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
+        try await eventually("the link to redial") { !rig.session.link.phase.isConnected }
+        rig.clock.advance(by: Self.deadline)
+        try await letWokenTasksRun()
+        try await letWokenTasksRun()
+        #expect(!rig.offersRetry, "the list said it did not arrive while its link redialed")
+        #expect(rig.session.daemonError != LiveCoordinator.workspacesLate)
+    }
+
     /// A large Mac the phone holds nothing of (no cache, no tree): its first list reads live from its
     /// first pages, so the person sees rows at once, but those are not the whole list. A first read
     /// that stalls at page 20 of 110 is still a list coming: its deadline closes the stalled channel,
