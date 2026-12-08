@@ -12,7 +12,7 @@ final class SidebarLivePlaygroundView: NSView, NSWindowDelegate {
     private let densityControl = NSSegmentedControl()
     private let textSizeControl = NSSegmentedControl()
     private let busyUnreadPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private var savedSections: SidebarSectionsSetting?
+    private var savedDisplay: (density: SidebarDensity, textSize: SidebarTextSize)?
 
     init(design: DesignSettings, themes: SidebarStatesPlaygroundThemes, onOpenMatrix: @escaping () -> Void) {
         self.design = design
@@ -47,9 +47,10 @@ final class SidebarLivePlaygroundView: NSView, NSWindowDelegate {
     }
 
     func restoreDesignIfEdited() {
-        guard let saved = savedSections else { return }
-        design.sidebarSections = saved
-        savedSections = nil
+        guard let saved = savedDisplay else { return }
+        design.sidebarSections.density = saved.density
+        design.sidebarSections.textSize = saved.textSize
+        savedDisplay = nil
     }
 
     private func setupSegments(_ control: NSSegmentedControl, labels: [String], action: Selector) {
@@ -127,13 +128,13 @@ final class SidebarLivePlaygroundView: NSView, NSWindowDelegate {
 
     @objc private func densityChanged() {
         guard SidebarDensity.allCases.indices.contains(densityControl.selectedSegment) else { return }
-        if savedSections == nil { savedSections = design.sidebarSections }
+        if savedDisplay == nil { savedDisplay = (design.sidebarSections.density, design.sidebarSections.textSize) }
         design.sidebarSections.density = SidebarDensity.allCases[densityControl.selectedSegment]
     }
 
     @objc private func textSizeChanged() {
         guard SidebarTextSize.allCases.indices.contains(textSizeControl.selectedSegment) else { return }
-        if savedSections == nil { savedSections = design.sidebarSections }
+        if savedDisplay == nil { savedDisplay = (design.sidebarSections.density, design.sidebarSections.textSize) }
         design.sidebarSections.textSize = SidebarTextSize.allCases[textSizeControl.selectedSegment]
     }
 
