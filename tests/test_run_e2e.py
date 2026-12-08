@@ -28,8 +28,8 @@ LARGE = "blacksmith-12vcpu-macos-26"
 
 
 OLD = "blacksmith-6vcpu-macos-15"
-MINI = "glaeda-std-xcode-26.6"
-GUI_MINI = "glaeda-gui-std-xcode-26.6"
+MINI = "glaeda-std-xcode-27.2"
+GUI_MINI = "glaeda-gui-std-xcode-27.2"
 
 
 def e2e_run(runner, run_id, *, status="in_progress"):
@@ -261,7 +261,7 @@ class FocusedLauncherTests(unittest.TestCase):
              "head_repository": {"full_name": "manaflow-ai/cmux"},
              "referenced_workflows": [{"ref": "refs/pull/7/merge", "sha": MERGE}]}
     PRODUCTS = [{"id": 7, "name": "app-host-products-v1-k-1", "expired": False}]
-    ADMISSION_26 = [{"name": "macos / macOS compile admission", "labels": ["glaeda-root-std-xcode-26.6"]}]
+    ADMISSION_26 = [{"name": "macos / macOS compile admission", "labels": ["glaeda-root-std-xcode-27.2"]}]
 
     def ci_env(self, run=None, *, artifacts=PRODUCTS, jobs=ADMISSION_26, status="completed"):
         return {
@@ -1454,12 +1454,12 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
     def test_an_explicit_owned_pool_takes_its_root_runners(self):
         # glaeda gives an E2E build a canonical root: on the pool label a non-root runner took it, and two such
         # builds held both of a mini's roots while its root runner's compile admission waited (2026-09-28)
-        root = "glaeda-root-std-xcode-26.6"
+        root = "glaeda-root-std-xcode-27.2"
         for slots, want in (({MINI: 8, root: 4}, root), ({MINI: 8}, MINI), ({MINI: 8, root: 0}, MINI)):
             with self.subTest(slots=slots):
                 label = self.pool.resolve(MINI, "", overflow="", order="", max_queued="", measure=lambda: None,
                                           now=NOW, owned_slots=json.dumps(slots),
-                                          pr_xcode_app="/Applications/Xcode_26.6.app")
+                                          pr_xcode_app="/Applications/Xcode_27.2.app")
                 self.assertEqual(label, want)
         self.assertEqual(self.pool.resolve(root, "", overflow="", order="", max_queued="", measure=lambda: None,
                                            now=NOW, owned_slots=json.dumps({root: 4})), root)
@@ -1578,7 +1578,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
             "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}": "",
             "${{ vars.CI_PR_POOL_OWNED }}": "1",
             "${{ vars.CI_OWNED_POOL_SLOTS }}": json.dumps({MINI: 8}),
-            "${{ vars.CMUX_CI_XCODE_APP_PR }}": "/Applications/Xcode_26.6.app",
+            "${{ vars.CMUX_CI_XCODE_APP_PR }}": "/Applications/Xcode_27.2.app",
             "${{ inputs.test_filter }}": "cmuxTests/ExampleTests",
             "${{ vars.CI_E2E_OWNED_UI }}": "",
         }
@@ -1677,7 +1677,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
     # Owned Macs -----------------------------------------------------------
 
     def owned(self, *, running=0, queued=0, committed=0, age=5, owned="1", slots=None,
-              pin="/Applications/Xcode_26.6.app", requested="auto",
+              pin="/Applications/Xcode_27.2.app", requested="auto",
               test_filter="cmuxTests/ExampleTests", owned_ui=""):
         state = queue(age=age)
         state["pools"][MINI] = {"queued": queued, "running": running, "committed": committed}
@@ -1698,7 +1698,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         logs = []
         label = self.pool.resolve(
             "auto", "", overflow="", order="", max_queued="",
-            owned="1", owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_26.6.app",
+            owned="1", owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_27.2.app",
             test_filter="cmuxTests/ExampleTests",
             measure=lambda: self.pool.measure_load(client, now=NOW, live_owned={MINI: idle},
                                                    live_online=None if online is None else {MINI: online}),
@@ -1742,22 +1742,22 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_live_owned_needs_the_token_and_owned_pools(self):
         read = self.pool.read_live_owned
-        self.assertIsNone(read("manaflow-ai/cmux", {}, "1", "/Applications/Xcode_26.6.app"))
-        self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "", "/Applications/Xcode_26.6.app"))
+        self.assertIsNone(read("manaflow-ai/cmux", {}, "1", "/Applications/Xcode_27.2.app"))
+        self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "", "/Applications/Xcode_27.2.app"))
         runners = [{"status": "online", "busy": False, "labels": [{"name": MINI}]},
                    {"status": "online", "busy": True, "labels": [{"name": MINI}]}]
         with mock.patch.object(self.pool.pr_runner_pool.GitHub, "runners", return_value=runners):
-            idle, online = read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_26.6.app")
+            idle, online = read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_27.2.app")
             self.assertEqual((idle[MINI], online[MINI]), (1, 2))
         with mock.patch.object(self.pool.pr_runner_pool.GitHub, "runners", side_effect=RuntimeError("403")), \
                 mock.patch("sys.stderr"):
-            self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_26.6.app"))
+            self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_27.2.app"))
 
     def test_main_routes_by_the_online_runners_not_the_slot_variable(self):
         root = self.pool.pr_runner_pool.root_label(MINI)
         runners = [{"status": "online", "busy": False, "labels": [{"name": MINI}, {"name": root}]}]
         argv = ["--requested", MINI, "--owned", "1", "--owned-slots", '{"std": 40}',
-                "--pr-xcode-app", "/Applications/Xcode_26.6.app"]
+                "--pr-xcode-app", "/Applications/Xcode_27.2.app"]
         env = {"ROUTE_TOKEN": "t", "GITHUB_REPOSITORY": "manaflow-ai/cmux"}
 
         def run(listing):
@@ -1837,7 +1837,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_the_ui_rule_holds_over_every_fallback_but_a_drained_fleet(self):
         move = dict(test_filter="cmuxUITests/A", owned="1", owned_ui="1", order="",
-                    owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_26.6.app")
+                    owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_27.2.app")
         for label in (SMALL, LARGE):
             self.assertEqual(self.pool.ui_owned_runner(label, **move), GUI_MINI)
         root = "glaeda-root-" + MINI.removeprefix("glaeda-")
@@ -2086,7 +2086,7 @@ class CIProductReuseTests(unittest.TestCase):
         self.find_run.assert_not_called()
 
     def test_any_owned_class_maps_to_the_owned_choice_test_e2e_offers(self):
-        for label in ("glaeda-root-std-xcode-26.6", "glaeda-root-light-xcode-26.6", "glaeda-xl-xcode-26.6"):
+        for label in ("glaeda-root-std-xcode-27.2", "glaeda-root-light-xcode-27.2", "glaeda-xl-xcode-27.2"):
             with self.subTest(label):
                 self.dispatch.rerun.gh_api.side_effect = lambda path, label=label: {
                     "jobs": [{"name": "macos / macOS compile admission", "labels": [label]}]}
