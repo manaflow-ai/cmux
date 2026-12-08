@@ -87,7 +87,8 @@ class WriteTokenJitLabelTests(unittest.TestCase):
             rest = runs_on[len(FORK_BRANCH):] if runs_on.startswith(FORK_BRANCH) else None
             if rest is not None and name in QUEUE_WORKFLOWS and rest.startswith(QUEUE_OPERAND):
                 rest = rest[len(QUEUE_OPERAND):]
-            if rest is not None and rest.startswith("github.event_name == 'pull_request' && "):
+            if rest is not None and (rest.startswith("github.event_name == 'pull_request' && ")
+                                     or rest.startswith("startsWith(github.event_name, 'pull_request') && ")):
                 rest = rest.split(" || ", 1)[1]
             if rest is not None and LITERAL_LEAD.fullmatch(rest):
                 if QUEUE_LABEL in rest and name not in QUEUE_WORKFLOWS:
