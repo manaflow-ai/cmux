@@ -42,6 +42,7 @@
 
 pub mod archive;
 pub mod auth;
+pub mod breaker;
 pub mod cli;
 pub mod crates;
 pub mod credential;
