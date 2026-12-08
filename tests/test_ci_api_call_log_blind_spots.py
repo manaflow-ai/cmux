@@ -217,6 +217,41 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 4)
         self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
 
+    def test_pr_and_issue_reads_spill_only_with_a_number_selector(self) -> None:
+        self.spill_gh()
+        done = self.spill_step(
+            "gh pr view https://github.com/other/r/pull/1 -R o/r;"
+            " gh issue view https://github.com/other/r/issues/1 -R o/r;"
+            " gh pr checks --watch --interval 5 HTTPS://github.com/other/r/pull/1 -R o/r;"
+            " gh pr checks -R o/r;"
+            " gh pr diff branch -R o/r;"
+            " gh issue view '#1' -R o/r"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 5 + ["ran with pool-b"])
+
+    def test_only_literal_repository_api_paths_spill(self) -> None:
+        self.spill_gh()
+        done = self.spill_step(
+            "gh api repos/o/r/../other;"
+            " gh api repos/o/r/actions/%2E%2E;"
+            " gh api 'repos/o/r?key=value';"
+            " gh api 'repos/o/r/pulls?state=all'"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 2 + ["ran with pool-b"] * 2)
+
+    def test_free_form_search_and_reads_from_stdin_stay_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step(
+            "gh pr list -R o/r --search queued;"
+            " gh issue list -R o/r -S waiting;"
+            " gh api repos/o/r/pulls -X GET -F state=@- </dev/null;"
+            " gh api repos/o/r/pulls --method=GET --field=state=@- </dev/null"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 4)
+
     def test_a_job_token_on_a_bigger_hour_or_no_pool_never_spills(self) -> None:
         self.spill_gh()
         done = self.step("gh api repos/o/r/pulls/1", extra_env={"GH_TOKEN": "app-token", "GITHUB_REPOSITORY": "o/r",

@@ -58,11 +58,14 @@ export API_CALL_LOG_GH_SEEN="$real" API_CALL_LOG_GH_PID="$$"
 word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 
 {
-  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" repo="" other="" rawep="" bundle=""
+  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" repo="" other="" rawep="" bundle="" selector=""
   for a in "$@"; do
+    # A raw URL can supply its own repository even when options change positional parsing.
+    case $a in [Hh][Tt][Tt][Pp]:* | [Hh][Tt][Tt][Pp][Ss]:*) other=1 ;; esac
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
       [ "$take" = repo ] && repo=$a
+      if [ "$take" = field ]; then case $a in *=@-) other=1 ;; esac; fi
       skip="" take=""
       continue
     fi
@@ -71,15 +74,18 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       --method=*) meth=${a#--method=}; continue ;;
       -R | --repo) skip=1 take=repo; continue ;;
       --repo=*) repo=${a#--repo=}; continue ;;
-      --input | --input=* | --hostname | --hostname=*) other=1 ;;
+      --input | --input=* | --hostname | --hostname=* | --field=*=@-) other=1 ;;
+      # Free-form search can add its own repository qualifiers.
+      -S | --search | --search=*) other=1 ;;
     esac
     case $a in
-      -f | -F | --field | --raw-field | --input) skip=1 fields=1; continue ;;
+      -F | --field) skip=1 take=field fields=1; continue ;;
+      -f | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
       -b | --bundle) skip=1 bundle=1; continue ;;
       --bundle=*) bundle=1; continue ;;
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview) skip=1; continue ;;
-      -[!-]?*) other=1; continue ;;
+      -- | -[!-]?*) other=1; continue ;;
       -*) continue ;;
     esac
     n=$((n + 1))
@@ -87,6 +93,8 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       cmd=$a
     elif [ $n = 2 ]; then
       if [ "$cmd" = api ]; then ep=$a; else sub=$a; fi
+    elif [ $n = 3 ]; then
+      selector=$a
     fi
   done
   cmd=$(word "$cmd")
@@ -135,17 +143,24 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
     [ -z "$other" ]; then
     readcall=""
     if [ "$cmd" = api ]; then
-      case $rawep in
-        "repos/$GITHUB_REPOSITORY/"* | "repos/$GITHUB_REPOSITORY?"* | "repos/$GITHUB_REPOSITORY")
-          [ "$meth" = GET ] && readcall=1 ;;
+      # Route only literal paths within this repository. An ambiguous path can resolve elsewhere.
+      path=${rawep%%\?*}
+      case $path/ in
+        *[!A-Za-z0-9_./-]* | *//* | */./* | */../*) ;;
+        "repos/$GITHUB_REPOSITORY/"*) [ "$meth" = GET ] && readcall=1 ;;
       esac
     else
       [ -n "$repo" ] || repo=${GH_REPO:-}
       case $repo in https://github.com/*) repo=${repo#https://github.com/} ;; esac
       if [ "$repo" = "$GITHUB_REPOSITORY" ]; then
         case "$cmd $sub" in
-          "pr view" | "pr list" | "pr diff" | "pr checks" | "issue view" | "issue list" | "run view" | "run list" | \
-            "release view" | "release list" | "label list" | "workflow list" | "workflow view") readcall=1 ;;
+          "pr view" | "pr diff" | "pr checks" | "issue view")
+            # A URL selector overrides --repo. Only explicit numbers use the pool.
+            if [ "$n" = 3 ]; then
+              case ${selector#\#} in "" | *[!0-9]*) ;; *) readcall=1 ;; esac
+            fi ;;
+          "pr list" | "issue list" | "run view" | "run list" | "release view" | "release list" | \
+            "label list" | "workflow list" | "workflow view") readcall=1 ;;
         esac
       fi
     fi
