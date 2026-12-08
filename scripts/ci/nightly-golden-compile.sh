@@ -20,6 +20,19 @@ cd "$(git rev-parse --show-toplevel)"
   fi
 } 2>&1 | tee "$log"
 [[ "${PIPESTATUS[0]}" -eq 0 ]] || exit 1
+# SwiftPM's artifact cache is keyed by URL, not checksum. A tip pin that built CCmuxAppFFI from source put that zip
+# under the release URL; once the release was published with other bytes, every resolve on that host read the stale
+# zip and stopped: "checksum of downloaded artifact of binary target 'CCmuxAppFFI' (345655...) does not match
+# checksum specified by the manifest (616d93...)". No golden compile passed for a day, so the NIGHTLY NEXT tick
+# promoted nothing (golden jobs 147262632372 and 147265664867, 2026-12-07). The nightly's own build seeds its cache
+# the same way (nightly-steps/app-build-release.sh). Seeding links each artifact of the pinned graph from the
+# host's checksum-keyed store, downloading what the store lacks, and replaces any cache entry whose bytes are not
+# the pinned checksum. It never fails the step: the resolve fetches whatever it missed.
+if [[ "$(uname -s)" == Darwin && "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 && -d Packages/macOS/CmuxNext ]]; then
+  echo "==> Seeding SwiftPM's artifact cache with the pinned binary artifacts" | tee -a "$log"
+  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext 2>&1 \
+    | tee -a "$log" || true
+fi
 # The nightly's Swift defines and its size-optimization settings (the same two libraries).
 # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
 source scripts/cmux-next/lib/nightly-swift-defines.sh
