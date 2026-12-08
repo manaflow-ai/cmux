@@ -177,13 +177,17 @@ every resource operation, on any of the person's machines and sessions.
   question (`agent_session.untrusted_folder`), and a start outside the Web
   roots is refused with `remote.cwd_outside_roots` (the phone says a chat
   can't start in that folder). A change
-  of how the record serves the link (the switch, a removal, the phone's first
-  record) ends the link and refuses requests and Stops read before it ended;
-  a new credential alone (the Mac app issues one at each launch and
-  reconnect, with the same setting) leaves it open, and its prompts and Stop
-  run as before. A phone with no record
-  yet gets the dashboard token's rules, as the `acpmux` service gives it
-  before its credential comes. The Cloud mobile marker (`via: cloud-mobile`)
+  of how the record serves the link (the switch, a removal) ends the link
+  and refuses requests and Stops read before it ended; a new credential
+  alone (the Mac app issues one at each launch and reconnect, with the same
+  setting) leaves it open, and its prompts and Stop run as before: acpmux
+  reads the lane's phone from its record's name on each request, so a turn's
+  device and a request forwarded to a peer name the phone's live credential.
+  A phone with no record yet (the seconds between pairing and the Mac app
+  issuing it one) gets no lane: `_acpmux/phone_lane` is refused with
+  `device.pending` (`retryable`), and the phone tries again quietly, so a
+  chat it starts then runs under its record's setting, not the dashboard
+  token's rules. The Cloud mobile marker (`via: cloud-mobile`)
   gives such a link nothing. An agent message (`agent.message.send`) or a
   review (`diff.comments.send`) the phone sends on this lane is queued with
   the phone's device id (from the mark, never the request), and the daemon
@@ -296,7 +300,11 @@ every resource operation, on any of the person's machines and sessions.
     it. hostd waits up to 5 s for a late one, and a channel that opened
     without it ends when it arrives, so the phone's hub reopens it on the
     credential. hostd forwards every request as is; acpmux judges it by the
-    credential.
+    credential. A credential the Mac app replaced with a newer one (it issues
+    one at each launch and reconnect, with the same setting) ends its
+    connections, and a request or Stop read on it before the end is refused
+    with `device.replaced`; the phone connects again on the new one and shows
+    no message. `device.revoked` means a removed phone only.
   - **Full access on** (Settings > Devices on the Mac; on by default for a
     phone, off at once when the person turns it off or removes the phone, and
     an off stays off): acpmux serves the phone as the Mac app's own
