@@ -5,8 +5,8 @@ name: CI failure attribution
 # (scripts/ci/classify_failures.py has the signatures and the rules). On every
 # completed pull request run of CI:
 #
-#   red or cancelled   each failed job gets a verdict (machine, code, unknown)
-#                      in the job summary and in one comment on the pull
+#   red, timed out     each failed job gets a verdict (machine, code, unknown)
+#   or cancelled       in the job summary and in one comment on the pull
 #                      request, edited in place; when every failed job of a
 #                      failed attempt 1 or 2 is machine, the failed jobs are
 #                      re-run (attempt 3 goes to Blacksmith, which ends it)
@@ -85,7 +85,7 @@ jobs:
     needs: gate
     # Skipped only when the gate said need=false; a skipped (red run, switch off), failed or cancelled gate leaves
     # need empty and attribute runs as before.
-    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false' }}
+    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled","timed_out"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: write token; the re-run must follow CI within a minute
     timeout-minutes: 10
     permissions:
