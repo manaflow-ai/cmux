@@ -1002,6 +1002,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const previousAnchorFirstIdRef = useRef<string | undefined>(undefined);
   const firstRowId = rows[0]?.id;
   useLayoutEffect(() => {
+    // Keep the last visible first row while hidden release is active. Older history can arrive while
+    // the rows are unmounted, and the reveal commit must still see that first-row transition.
+    if (released) return;
     const previousFirstId = previousAnchorFirstIdRef.current;
     previousAnchorFirstIdRef.current = firstRowId;
     if (previousFirstId === undefined || previousFirstId === firstRowId) return;
@@ -1011,7 +1014,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     const el = scroller.current;
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
     cancelAnimationFrame(prependAnchorRafRef.current);
-    prependAnchorRafRef.current = requestAnimationFrame(() => {
+    let attempts = 0;
+    const retry = () => {
       prependAnchorRafRef.current = 0;
       const node = scroller.current;
       if (
@@ -1024,13 +1028,22 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         userScrollIntent(node).isScrollbarDragging()
       )
         return;
-      restoreReadingAnchor(node);
-    });
-    return () => {
+      const restored = restoreReadingAnchor(node);
+      if (!restored && attempts < 8) {
+        attempts += 1;
+        prependAnchorRafRef.current = requestAnimationFrame(retry);
+      }
+    };
+    prependAnchorRafRef.current = requestAnimationFrame(retry);
+  }, [firstRowId, rows.length, released, pendingScroll, sessionId, restoreReadingAnchor]);
+
+  useLayoutEffect(
+    () => () => {
       cancelAnimationFrame(prependAnchorRafRef.current);
       prependAnchorRafRef.current = 0;
-    };
-  }, [firstRowId, rows.length, released, pendingScroll, sessionId, restoreReadingAnchor]);
+    },
+    [],
+  );
 
   // When a new row appends after the previous last row, that previous row now has a `gapBelow > 0`.
   // Re-measure its mounted element so TanStack Virtual includes the new gap immediately.
