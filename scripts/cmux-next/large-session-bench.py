@@ -18,7 +18,9 @@ and a share of them get a tab or pane of another kind (large_session_kinds.py's 
 Per arm, in order:
   launch   a fresh tagged bench app (bench_launch.py); a 400 ms `debug.stall` proves the watchdog sees a block
   seed     the mock chats (`cmux dev stress-mock seed`) and the lane chats (`agent.openSessionWorkspace`), timed; the
-           size is what the app's own topology lists afterwards
+           size is what the app's own topology lists afterwards. `seed.work`: the sidebar's list reloads (by caller,
+           and by reason when the app counts that), layout rows and rows sent to the layout, in all and per workspace
+           the seed made, and what the launch had counted before it; reported, no bound
   idle     --idle-seconds with no input: the app's and the daemon's CPU, bytes written, stalls (`cmux app perf doctor`)
   actions  each scripted action --rounds times, alone: new workspace, close workspace, new tab, close tab, a new agent
            chat tab in a workspace that is not on screen, split, close pane, switch workspace, rename, one agent event.
@@ -53,7 +55,9 @@ the app does. For `switch`'s `row_configures` the allowance adds one window of r
 the app's own `debug.sidebar_rows` (the rows the window's sidebar holds views for at one place: those in view and its
 overscan): COUNT_FACTOR x small + COUNT_SLACK + W, with `window_rows` and `window_rows_source` in the row; when W can
 not be read the row keeps the plain bound and says why. Large against huge compares two far switches and keeps the
-plain bound. Timed rows are reported as large / small and
+plain bound. A row's `counts` also carries counters no bound judges (`bound.reported` in the report: `layout_seeds`,
+`layout_rows_sent`, and every key that starts with `list_reloads@` or `reload_full@`, kept under the app's own name);
+the judged names are `bound.judged`. Timed rows are reported as large / small and
 never decide the verdict. `blind`: the watchdog missed the probe, the large arm did not reach half its workspaces, no
 mock chat finished a turn, or the run did not do what its rows say (`harness_failures`: a refused or effectless action,
 a lost target, a refused burst step). `skipped` (fail open): no GUI session, or the app did not come up for a reason of
@@ -77,9 +81,17 @@ sys.path.insert(0, HERE)
 PROBE_MS = 400
 # An action's count in the large arm may be this many times the small arm's, plus this many: the proposed bound.
 COUNT_FACTOR, COUNT_SLACK = 2.0, 16.0
-# The sidebar counters that count rows or passes (never time): what "work per action" is read from.
+# The sidebar counters that count rows or passes (never time): what "work per action" is read from, and with
+# `main_task_runs` the names the bound judges (count_rows).
 COUNTERS = ("rebuilds", "section_sets", "list_reloads", "row_patches", "row_configures", "row_maps", "rows_made",
             "rows_walked", "layout_rows", "row_cache_rows", "row_frames", "row_invalidations", "ffi_calls", "row_batch_runs")
+# Counters a row carries beside those, which no bound judges: reported, so a run says what a list reload cost and why.
+# A key that starts with one of REPORTED_PREFIXES is kept under its own name (the app counts those by caller or by
+# reason: `list_reloads@<file>:<line>`, `reload_full@<reason>`), so the app's next such key needs no change here.
+REPORTED_COUNTERS = ("layout_seeds", "layout_rows_sent")
+REPORTED_PREFIXES = ("list_reloads@", "reload_full@")
+# What the seed reports of the sidebar's work per workspace it made (seed_work), with every REPORTED_PREFIXES key.
+SEED_COUNTERS = ("list_reloads", "layout_rows", "layout_rows_sent", "layout_seeds")
 ACTIONS = ("new_workspace", "close_workspace", "new_tab", "close_tab", "new_page_tab", "close_page_tab", "new_chat_tab",
            "close_chat_tab", "split",
            "close_pane", "switch", "rename", "agent_event", "sidebar_scroll")
@@ -110,10 +122,36 @@ def number(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def prefixed(counters) -> list:
+    """The keys of `counters` that start with one of REPORTED_PREFIXES, sorted (pure)."""
+    return sorted(key for key in (counters if isinstance(counters, dict) else {}) if isinstance(key, str) and key.startswith(REPORTED_PREFIXES))
+
+
 def per_action(counters: dict, rounds: int) -> dict:
-    """The counted work of one action: each counter over the rounds it ran (pure)."""
+    """The counted work of one action: each kept counter over the rounds it ran (pure). Kept: COUNTERS (the judged
+    names), REPORTED_COUNTERS and every key with a REPORTED_PREFIXES prefix (both reported only)."""
     rounds = max(1, rounds)
-    return {key: round(number(counters.get(key)) / rounds, 2) for key in COUNTERS if number(counters.get(key)) is not None}
+    keys = COUNTERS + REPORTED_COUNTERS + tuple(prefixed(counters))
+    return {key: round(number(counters.get(key)) / rounds, 2) for key in keys if number(counters.get(key)) is not None}
+
+
+def seed_work(counters, made, launch=None) -> dict:
+    """The sidebar's counted work while the session was seeded, as totals and per workspace the seed made (pure):
+    SEED_COUNTERS and every REPORTED_PREFIXES key of `counters` (`debug.sidebar_perf`, cleared before the seed and read
+    after it and its settle). `launch` is what the counters held when they were cleared: the app's work from its start
+    to the seed, as totals. A reply that is a refusal gives `error` and no number. Reported, never judged."""
+    if refusal(counters):
+        return {"error": f"debug.sidebar_perf: {refusal(counters)}"[:300]}
+    made = max(1, int(number(made) or 0))
+
+    def totals(reply) -> dict:
+        return {key: number(reply.get(key)) for key in SEED_COUNTERS + tuple(prefixed(reply)) if number(reply.get(key)) is not None}
+
+    work = {"workspaces": made, "totals": totals(counters)}
+    work["per_workspace"] = {key: round(value / made, 4) for key, value in work["totals"].items()}
+    if isinstance(launch, dict) and not refusal(launch):
+        work["launch_totals"] = totals(launch)
+    return work
 
 
 def main_task_runs(record: dict) -> dict:
@@ -1688,7 +1726,11 @@ class Arm:
             time.sleep(0.5)
             seen = self.fixture.hangs(self.app)
             self.report["probe"] = {"stall_ms": PROBE_MS, "seen_ms": max(seen.get("max_gap_ms") or 0, seen.get("max_ms") or 0)}
+            launched = self.call("debug.sidebar_perf", {"reset": True})  # the launch's counts, and the seed's start from zero
             self.seed()
+            seeded = self.report["seed"]
+            seeded["work"] = seed_work(self.call("debug.sidebar_perf", {"reset": False}), (seeded.get("workspaces_made") or 1) - 1, launched)
+            self.say(f"seed work: {json.dumps(seeded['work'])[:600]}")
             import large_session_kinds
             if self.opts.mix_browser_share is not None:  # browser tabs per seeded workspace, as the person's session had
                 large_session_kinds.MIX_BROWSER_SHARE = self.opts.mix_browser_share
@@ -1778,7 +1820,8 @@ def run(opts) -> dict:
     from bench_launch import gui_session
 
     fixture = load("scale-fixture-bench")
-    report: dict = {"host": os.uname().nodename, "arms": {}, "bound": {"factor": COUNT_FACTOR, "slack": COUNT_SLACK},
+    report: dict = {"host": os.uname().nodename, "arms": {}, "bound": {"factor": COUNT_FACTOR, "slack": COUNT_SLACK, "judged": list(COUNTERS) + ["main_task_runs"],
+                              "reported": list(REPORTED_COUNTERS), "reported_prefixes": list(REPORTED_PREFIXES)},
                     "contention": fixture.contention_factor([fixture.spin_ratio() for _ in range(9)])}
     session = gui_session()
     if not session.get("ok"):

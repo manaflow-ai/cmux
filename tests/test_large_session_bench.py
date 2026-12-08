@@ -119,6 +119,51 @@ class Reductions(unittest.TestCase):
         counts = bench.per_action({"rows_made": 10, "main_ns": 5_000_000, "rows_made@a.swift:3": 10, "ffi_calls": True}, 5)
         self.assertEqual(counts, {"rows_made": 2.0})
 
+    def test_a_row_keeps_the_reported_counters_and_every_key_with_a_known_prefix(self):
+        counters = {"list_reloads": 10, "layout_seeds": 5, "layout_rows_sent": 40, "layout_rows_read": 3, "main_ns": 7_000_000,
+                    "list_reloads@SidebarView+Observation.swift:90": 6, "rebuilds@SidebarBridge.swift:12": 9,
+                    "reload_full@structure": 4, "reload_full@a_reason_the_app_adds_later": 2}
+        self.assertEqual(bench.per_action(counters, 5),
+                         {"list_reloads": 2.0, "layout_seeds": 1.0, "layout_rows_sent": 8.0, "list_reloads@SidebarView+Observation.swift:90": 1.2,
+                          "reload_full@structure": 0.8, "reload_full@a_reason_the_app_adds_later": 0.4})
+        # An app that has none of them: the row is what it was.
+        self.assertEqual(bench.per_action({"list_reloads": 10, "rows_made": 5}, 5), {"list_reloads": 2.0, "rows_made": 1.0})
+
+    def test_a_reported_counter_gates_nothing(self):
+        reported = {"layout_seeds": 1.0, "layout_rows_sent": 2.0, "reload_full@structure": 0.0, "list_reloads@SidebarView+Observation.swift:90": 0.0}
+        grown = {"layout_seeds": 40.0, "layout_rows_sent": 9000.0, "reload_full@structure": 500.0, "list_reloads@SidebarView+Observation.swift:90": 500.0}
+        rows = bench.count_rows({"new_tab": {"counts": {"rows_made": 1.0, **reported}}}, {"new_tab": {"counts": {"rows_made": 1.0, **grown}}})
+        self.assertEqual([(row["counter"], row["ok"]) for row in rows], [("rows_made", True)])
+        small, large = arm(), arm(rows_made=2, tasks=5, workspaces=1500, wanted=1500)
+        small["actions"]["new_tab"]["counts"].update(reported)
+        large["actions"]["new_tab"]["counts"].update(grown)
+        report = {"arms": {"small": small, "large": large}}
+        self.assertEqual(bench.verdict(report)[:2], ("pass", 0))
+        self.assertEqual({row["counter"] for row in report["count_rows"]}, {"rows_made", "main_task_runs"})
+        # The judged names are the ones judged before these were kept.
+        self.assertFalse(set(bench.REPORTED_COUNTERS) & set(bench.COUNTERS))
+        self.assertFalse([key for key in bench.COUNTERS if key.startswith(bench.REPORTED_PREFIXES)])
+
+    def test_the_seed_reports_the_sidebar_work_per_workspace_it_made(self):
+        counters = {"list_reloads": 2184, "layout_rows": 300000, "layout_rows_sent": 4500, "layout_seeds": 3, "rows_made": 99,
+                    "reload_full@structure": 2100, "list_reloads@SidebarView+Observation.swift:90": 2000, "main_ns": 9_000_000}
+        work = bench.seed_work(counters, 1500, {"list_reloads": 12, "layout_seeds": 1, "rebuilds": 4})
+        self.assertEqual(work["workspaces"], 1500)
+        self.assertEqual(work["totals"], {"list_reloads": 2184.0, "layout_rows": 300000.0, "layout_rows_sent": 4500.0, "layout_seeds": 3.0,
+                                          "list_reloads@SidebarView+Observation.swift:90": 2000.0, "reload_full@structure": 2100.0})
+        self.assertEqual(work["per_workspace"], {"list_reloads": 1.456, "layout_rows": 200.0, "layout_rows_sent": 3.0, "layout_seeds": 0.002,
+                                                 "list_reloads@SidebarView+Observation.swift:90": 1.3333, "reload_full@structure": 1.4})
+        self.assertEqual(work["launch_totals"], {"list_reloads": 12.0, "layout_seeds": 1.0})
+
+    def test_a_seed_whose_counters_were_refused_reports_the_refusal_and_no_number(self):
+        work = bench.seed_work({"error": {"code": "unknown_method", "message": "no such method"}}, 30)
+        self.assertEqual(list(work), ["error"])
+        self.assertIn("no such method", work["error"])
+        # An app without the newer counters, a seed that made nothing, a launch read that failed: what there is, no more.
+        old = bench.seed_work({"list_reloads": 60, "layout_rows": 900}, 0, {"error": "debug.sidebar_perf: timed out"})
+        self.assertEqual((old["workspaces"], old["per_workspace"]), (1, {"list_reloads": 60.0, "layout_rows": 900.0}))
+        self.assertNotIn("launch_totals", old)
+
     def test_main_task_runs_by_owner(self):
         record = {"spans": [{"name": "stall.main_task", "detail": "owner=A.swift:130", "count": 7},
                             {"name": "stall.main_task", "detail": "owner=B.swift:30", "count": 2},
