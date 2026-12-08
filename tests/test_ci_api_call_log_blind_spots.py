@@ -176,12 +176,20 @@ class BlindSpots(unittest.TestCase):
 
     def test_a_read_on_the_job_token_spills_to_the_pool_token_with_most_left(self) -> None:
         self.spill_gh()
-        done = self.spill_step("gh api repos/o/r/pulls/1 --jq .x; gh pr view 1 --repo o/r; gh run list -R o/r")
+        commands = (
+            "gh api repos/o/r/pulls/1 --jq .x",
+            "gh pr view 1 --repo o/r",
+            "gh pr diff -p 1 -R o/r",
+            "gh pr checks --interval 5 1 -R o/r",
+            "gh issue view --json number 1 -R o/r",
+            "gh run list -R o/r",
+        )
+        done = self.spill_step("; ".join(commands))
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.splitlines(), ["ran with pool-b"] * 3)
-        self.assertEqual(done.stderr.count("note on stderr"), 3, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with pool-b"] * len(commands))
+        self.assertEqual(done.stderr.count("note on stderr"), len(commands), done.stderr)
         named = [c for c in self.lines(done) if "gh-bucket" not in c[-1]]
-        self.assertEqual(len(named), 3, named)
+        self.assertEqual(len(named), len(commands), named)
         self.assertTrue(all(" spill=" in c[-1] for c in named), named)
         self.assertNotIn("pool-b", done.stderr.replace("ran with pool-b", ""))
         self.assertEqual(list((self.temp / "api-call-log").glob("pace-*")), [])
@@ -206,6 +214,10 @@ class BlindSpots(unittest.TestCase):
             "gh pr view -R o/r https://github.com/o/different/pull/1",
             "gh issue view -R o/r https://github.com/o/different/issues/1",
             "gh pr view -R o/r user:head-branch",
+            "gh pr view -R o/r",
+            "gh pr checks -R o/r --interval 10",
+            "gh pr checks -R o/r --interval 10 HTTPS://github.com/o/different/pull/1",
+            "gh pr checks -R o/r 1 --interval HTTPS://github.com/o/different/pull/1",
             "GH_HOST=enterprise.example gh api repos/o/r/pulls/1",
         )
         done = self.spill_step("; ".join(commands))
