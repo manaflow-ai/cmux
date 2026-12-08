@@ -33,7 +33,8 @@ BASE_ENV = {
     "BUILD_RESULT_TREE_KEY": TREE,
     "BUILD_RESULT_WORKFLOW_SHA": COMMIT,
     "BUILD_RESULT_INPUTS": json.dumps({"lto": "fat", "artifact_prefix": "a", "retention_days": 3,
-                                       "version": f"0.0.0-r2.sha-{COMMIT}", "package_npm": False}),
+                                       "version": f"0.0.0-r2.sha-{COMMIT}", "package_npm": False,
+                                       "reuse_by_tree": True}),
     "BUILD_RESULT_MATRIX": json.dumps({"target": "x86_64-unknown-linux-musl", "runner": "linux"}),
     "BUILD_RESULT_VARS": "keys",
     "RUNNER_OS": "Linux",
@@ -84,6 +85,26 @@ class KeyTests(unittest.TestCase):
             with self.subTest(tree=tree):
                 bare = dict(BASE_ENV, BUILD_RESULT_TREE_KEY=tree)
                 self.assertNotEqual(build_result.key(bare), build_result.key(dict(bare, BUILD_RESULT_COMMIT=OTHER_COMMIT)))
+
+    def test_a_leg_that_ships_keeps_its_commit(self):
+        inputs = json.loads(BASE_ENV["BUILD_RESULT_INPUTS"]) | {"reuse_by_tree": False}
+        leg = dict(BASE_ENV, BUILD_RESULT_INPUTS=json.dumps(inputs))
+        moved = dict(leg, BUILD_RESULT_COMMIT=OTHER_COMMIT, BUILD_RESULT_WORKFLOW_SHA=OTHER_COMMIT,
+                     BUILD_RESULT_INPUTS=leg["BUILD_RESULT_INPUTS"].replace(COMMIT, OTHER_COMMIT))
+        self.assertNotEqual(build_result.key(leg), build_result.key(moved))
+        absent = json.loads(BASE_ENV["BUILD_RESULT_INPUTS"])
+        del absent["reuse_by_tree"]
+        self.assertNotEqual(build_result.key(dict(leg, BUILD_RESULT_INPUTS=json.dumps(absent))),
+                            build_result.key(dict(moved, BUILD_RESULT_INPUTS=json.dumps(absent).replace(COMMIT, OTHER_COMMIT))))
+
+    def test_only_test_and_check_callers_reuse_by_tree(self):
+        callers = {}
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+                if str(job.get("uses", "")).endswith("cmux-tui-build-package.yml"):
+                    callers[f"{path.name}:{name}"] = (job.get("with") or {}).get("reuse_by_tree", False)
+        self.assertEqual({c for c, on in callers.items() if on},
+                         {"cmux-tui.yml:build-artifacts", "macos-cross-parity.yml:mac-build"})
 
     def test_a_leg_that_packages_the_commit_keeps_it(self):
         for name in build_result.COMMIT_BOUND:

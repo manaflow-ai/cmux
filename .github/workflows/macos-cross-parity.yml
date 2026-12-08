@@ -37,6 +37,8 @@ jobs:
     with:
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
+      # A parity check, never shipped: a same-tree leg reuses the stored result.
+      reuse_by_tree: true
       package_pypi: false
       include_windows: false
       target_set: macos
