@@ -43,49 +43,6 @@ fn inside(path: &std::path::Path, dir: &std::path::Path) -> bool {
     path != dir && path.starts_with(dir)
 }
 
-#[cfg(test)]
-mod shared_home_tests {
-    use super::is_shared_home_of;
-    use std::path::Path;
-
-    #[test]
-    fn a_home_inside_the_temporary_folder_is_never_the_shared_one() {
-        let temp = Path::new("/tmp/acpmux-501/t/session");
-        let test_home = temp.join("tmpabc");
-        let home = test_home.join(".acpmux");
-        assert!(!is_shared_home_of(&home, Some(&test_home), temp));
-        // So it never claims the fixed port, and it may take the unused exit.
-        assert_eq!(super::first_run_listen(false, None), "127.0.0.1:0");
-    }
-
-    #[test]
-    fn the_persons_home_stays_the_shared_one() {
-        let temp = Path::new("/var/folders/xy/T");
-        let person = Path::new("/Users/someone");
-        assert!(is_shared_home_of(&person.join(".acpmux"), Some(person), temp));
-        // Another home is never shared, and no HOME at all is none.
-        assert!(!is_shared_home_of(Path::new("/Users/someone/.acpmux-dev"), Some(person), temp));
-        assert!(!is_shared_home_of(&person.join(".acpmux"), None, temp));
-        // A container whose HOME is the temporary folder itself keeps its shared daemon.
-        let tmp = Path::new("/tmp");
-        assert!(is_shared_home_of(&tmp.join(".acpmux"), Some(tmp), tmp));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_temporary_folder_reached_by_a_link_is_seen_through() {
-        let real = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let link = outside.path().join("tmp-link");
-        std::os::unix::fs::symlink(real.path(), &link).unwrap();
-        let test_home = link.join("home");
-        std::fs::create_dir_all(&test_home).unwrap();
-        // HOME names the link; the temporary folder is named by its real path.
-        let canonical_real = std::fs::canonicalize(real.path()).unwrap();
-        assert!(!is_shared_home_of(&test_home.join(".acpmux"), Some(&test_home), &canonical_real));
-    }
-}
-
 /// The fixed dashboard port belongs to the shared daemon (`~/.acpmux`). Any other home (a
 /// tagged dev build's, `ACPMUX_HOME`) listens on a free port and never saves the fixed one,
 /// so it can never take the release daemon's port; a home that saved it before is moved off.
@@ -129,4 +86,47 @@ pub(crate) fn not_dumpable() -> std::io::Result<()> {
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn not_dumpable() -> std::io::Result<()> {
     Ok(())
+}
+
+#[cfg(test)]
+mod shared_home_tests {
+    use super::is_shared_home_of;
+    use std::path::Path;
+
+    #[test]
+    fn a_home_inside_the_temporary_folder_is_never_the_shared_one() {
+        let temp = Path::new("/tmp/acpmux-501/t/session");
+        let test_home = temp.join("tmpabc");
+        let home = test_home.join(".acpmux");
+        assert!(!is_shared_home_of(&home, Some(&test_home), temp));
+        // So it never claims the fixed port, and it may take the unused exit.
+        assert_eq!(super::first_run_listen(false, None), "127.0.0.1:0");
+    }
+
+    #[test]
+    fn the_persons_home_stays_the_shared_one() {
+        let temp = Path::new("/var/folders/xy/T");
+        let person = Path::new("/Users/someone");
+        assert!(is_shared_home_of(&person.join(".acpmux"), Some(person), temp));
+        // Another home is never shared, and no HOME at all is none.
+        assert!(!is_shared_home_of(Path::new("/Users/someone/.acpmux-dev"), Some(person), temp));
+        assert!(!is_shared_home_of(&person.join(".acpmux"), None, temp));
+        // A container whose HOME is the temporary folder itself keeps its shared daemon.
+        let tmp = Path::new("/tmp");
+        assert!(is_shared_home_of(&tmp.join(".acpmux"), Some(tmp), tmp));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_temporary_folder_reached_by_a_link_is_seen_through() {
+        let real = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let link = outside.path().join("tmp-link");
+        std::os::unix::fs::symlink(real.path(), &link).unwrap();
+        let test_home = link.join("home");
+        std::fs::create_dir_all(&test_home).unwrap();
+        // HOME names the link; the temporary folder is named by its real path.
+        let canonical_real = std::fs::canonicalize(real.path()).unwrap();
+        assert!(!is_shared_home_of(&test_home.join(".acpmux"), Some(&test_home), &canonical_real));
+    }
 }
