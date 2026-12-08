@@ -101,6 +101,30 @@ struct CEFPageGestureTests {
         #expect(presses[7] == [true, false, true, false, true, false, true, false, false])
     }
 
+    /// Chromium shows a page's "Leave site?" only after user activation, so a tab whose page got no input closes
+    /// without waiting for the page (`CEFTab.userCloseCanAsk`). What may activate a page is the input Chromium itself
+    /// gets: presses and releases over it, a menu's pick, a key it receives. A key the host kept (Cmd-W itself, as the
+    /// page has the keyboard) never reaches Chromium: counted, the close's own key made every page one that can ask.
+    @Test func onlyInputChromiumGetsMayActivateAPage() {
+        let tracker = CEFLinkClickTracker()
+        var activated: [Int32] = []
+        tracker.onActivation = { activated.append($0) }
+        tracker.recordKey(on: 7, delivered: false, byPerson: true)
+        #expect(activated.isEmpty, "a key the host kept counted as the page's input")
+        tracker.recordKey(on: 7, delivered: true, byPerson: true)
+        #expect(activated == [7])
+        tracker.record(.leftMouseDown, on: 8, button: 0, flags: [], timestamp: 1, byPerson: true)
+        tracker.record(.leftMouseUp, on: 8, button: 0, flags: [], timestamp: 2, byPerson: true)
+        #expect(activated == [7, 8, 8])
+        let select = NSMenu()
+        tracker.recordMenuOpened(select)
+        tracker.recordMenuChoice(select)
+        #expect(activated == [7, 8, 8, 8], "a pick in the page's own menu is input Chromium gets")
+        // Input another process posts (an agent's click) reaches Chromium as well.
+        tracker.record(.leftMouseDown, on: 9, button: 0, flags: [], timestamp: 3, byPerson: false)
+        #expect(activated.last == 9)
+    }
+
     /// #66860: a key down the event monitor sees was credited to the page under the key window's
     /// middle. In a window split between a chat and Settings that is the other pane's page: it got
     /// the person's typing as its input, never saw a key, and App health reloaded it. A key goes

@@ -121,6 +121,7 @@ extension CEFRuntime {
         case .evaluateResult(let token, let status, let value):
             evaluationAnswered(token: token, CEFEvaluationResult(status: status, text: value))
         case .pageDragEnter(let browser, let pathsJSON):
+            tabsByBrowser[browser]?.mayHaveUserActivation = true // a drop activates the page, and no mouse press of it reaches the app
             if let tab = tabsByBrowser[browser], let entered = tab.pageFilesDragged { entered(CEFTab.dragPaths(pathsJSON)) }
         case .jsDialog(let browser, let token, let type, let origin, let textJSON):
             // A page with no tab to ask in never keeps its script waiting: Cancel.
@@ -236,6 +237,7 @@ extension CEFRuntime {
             tab.refusesDownloadsUntilGesture = false
             tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
         }
+        windowRequests.linkClicks.onActivation = { [weak self] browser in self?.tabsByBrowser[browser]?.mayHaveUserActivation = true }
         windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
         windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }
         tabsByBrowser[browser] = tab

@@ -38,6 +38,11 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// (`CEFDownloads`): its address turned into a download in the run before, and every relaunch downloaded it
     /// again. A person's gesture, load, reload or history step, or a committed document, ends it.
     @ObservationIgnored public var refusesDownloadsUntilGesture = false
+    /// Whether something the host knows of may have given a document of this page Chromium's user activation: a mouse
+    /// press or a key the page received, a menu's choice, an accessibility press, a drop of files, an agent's script or
+    /// input, an extension's action or command, DevTools. Never cleared: a document that comes back from the
+    /// back/forward cache keeps its activation. A page without one cannot show "Leave site?" (``userCloseCanAsk``).
+    @ObservationIgnored public internal(set) var mayHaveUserActivation = false
 
     /// Chromium browser identifier once created.
     @ObservationIgnored public private(set) var browserID: Int32?
