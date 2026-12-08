@@ -42,7 +42,6 @@ members = [
     "crates/cmux-chat-index",
     "crates/cmux-apps",
     "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-cloud-environment",
     "crates/cmux-conversation",
     "crates/cmux-sync",
@@ -99,8 +98,6 @@ members = [
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
@@ -132,7 +129,6 @@ members = [
     "crates/cmux-files-host",
     "crates/cmux-projection",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
@@ -270,7 +266,6 @@ default-members = [
     "crates/acpmux-book",
     "crates/cmux-apps",
     "crates/cmux-cloud-cli",
-    "crates/cmux-autocloud",
     "crates/cmux-conversation",
     "crates/cmux-sync",
     "crates/cmux-live-sync",
@@ -316,8 +311,6 @@ default-members = [
     "crates/cmux-error-journal",
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-auto-session",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
@@ -340,7 +333,6 @@ default-members = [
     "crates/cmux-tag-cache",
     "crates/cmux-install-check",
     "crates/cmux-deadline",
-    "crates/cmux-cloud-phone-acp",
     "crates/cmux-tailnet-join",
     "crates/cmux-bounded",
     "crates/cmux-tier-caps",
@@ -517,7 +509,6 @@ cmux-web-route = { path = "crates/cmux-web-route" }
 cmux-projection = { path = "crates/cmux-projection" }
 cmux-bytes = { path = "crates/cmux-bytes" }
 cmux-deadline = { path = "crates/cmux-deadline" }
-cmux-cloud-phone-acp = { path = "crates/cmux-cloud-phone-acp" }
 cmux-interactivity = { path = "crates/cmux-interactivity" }
 cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
 cmux-bounded = { path = "crates/cmux-bounded" }
@@ -539,8 +530,6 @@ cmux-bookmarks-ops = { path = "crates/cmux-bookmarks-ops" }
 cmux-cloud-start-core = { path = "crates/cmux-cloud-start-core" }
 cmux-lifeline = { path = "crates/cmux-lifeline" }
 cmux-cloud-machine = { path = "crates/cmux-cloud-machine" }
-cmux-auto-session = { path = "crates/cmux-auto-session" }
-cmux-cloud-tasks = { path = "crates/cmux-cloud-tasks" }
 cmux-cloud-config = { path = "crates/cmux-cloud-config" }
 cmux-cloud-handlers = { path = "crates/cmux-cloud-handlers" }
 cmux-window-rules = { path = "crates/cmux-window-rules" }

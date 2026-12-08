@@ -1210,16 +1210,10 @@ fn setup(args: &[String]) -> u8 {
     0
 }
 
-/// The person's own GitHub login carried to this machine (`github_own_login.rs`), when `HOME`
-/// has one that passes the file checks; a file that fails them is one stderr line.
-pub(crate) fn own_login_token() -> Option<zeroize::Zeroizing<String>> {
-    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)?;
-    match crate::github_own_login::token(&home) {
-        Ok(token) => token,
-        Err(note) => {
-            eprintln!("cmux github: your carried GitHub login is not used: {note}");
-            None
-        }
+fn gh_untokened_note(repo: &str, e: &Refused) -> String {
+    match e.explain(repo) {
+        (what, Some(fix)) => format!("{what} gh runs without one. {fix} {}", e.tag()),
+        (what, None) => format!("{what} gh runs without one. {}", e.tag()),
     }
 }
 
@@ -1287,37 +1281,20 @@ fn gh_auto(args: &[String]) -> u8 {
         }
         GhRoute::Token { repo, args, asks } => {
             command.args(&args);
-            // The cmux GitHub App is always tried first; the carried personal
-            // login is only used as a fallback when the App does not cover the
-            // repository (never when team policy explicitly denies it).
-            let reads_only = gh_reads_only(&args);
-            let own = own_login_token();
-            let gh_bin = crate::github_own_login::probe_gh();
-            let own_token: &str = own.as_ref().map_or("", |t| t.as_str());
-            let mut probe = |r: &str| crate::github_own_login::probe(&gh_bin, own_token, r);
-            let own_arg =
-                own.is_some().then_some((own_token, &mut probe as &mut dyn FnMut(&str) -> _));
-            match crate::github_own_login::resolve_gh_auto_token(
-                &repo,
-                reads_only,
-                &asks,
-                own_arg,
-                &mut |ask| ask_retrying(Path::new(AGENT_SOCKET), ask),
-            ) {
-                crate::github_own_login::GhAutoToken::App { token, note }
-                | crate::github_own_login::GhAutoToken::Own { token, note } => {
-                    if let Some(note) = note {
-                        eprintln!("cmux github gh: {note}");
+            match first_token(&asks, &mut |ask| ask_retrying(Path::new(AGENT_SOCKET), ask)) {
+                Ok((minted, wider)) => {
+                    if let Some(w) = wider {
+                        eprintln!("cmux github gh: {}", read_only_note(&repo, &w));
                     }
                     command
-                        .env("GH_TOKEN", &token)
+                        .env("GH_TOKEN", &minted.token)
                         .env("GH_HOST", "github.com")
                         .env_remove("GITHUB_TOKEN")
                         .env_remove("GH_ENTERPRISE_TOKEN")
                         .env_remove("GITHUB_ENTERPRISE_TOKEN");
                 }
-                crate::github_own_login::GhAutoToken::Untokened { note } => {
-                    eprintln!("cmux github gh: {note}");
+                Err(e) => {
+                    eprintln!("cmux github gh: {}", gh_untokened_note(&repo, &e));
                 }
             }
         }
@@ -1373,7 +1350,6 @@ pub fn run(args: &[String]) -> u8 {
         "gh" => gh(rest),
         "setup" => setup(rest),
         "check" => crate::github_machine_state::command(rest),
-        "login" => crate::github_own_login::login_command(rest),
         "--help" | "-h" | "help" => {
             println!("{USAGE}");
             0
