@@ -144,8 +144,8 @@ export function AccountCardCorner({
             pick: () => onShowRoute(route),
           }))
       : [];
-  const others: CardRow[] = [
-    ...(onChatTab && accounts.list
+  const others: CardRow[] =
+    onChatTab && accounts.list
       ? [
           ...(accounts.list.active
             ? [
@@ -171,8 +171,7 @@ export function AccountCardCorner({
               };
             }),
         ]
-      : []),
-  ];
+      : [];
   const accountsLoading = onChatTab && !!account && !accounts.list;
   const canSignIn = signedOut && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
@@ -279,6 +278,7 @@ export function AccountCardCorner({
           {harnessRows.length > 0 && (
             <>
               <hr className="acpmux-cols-sep" />
+              {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- popover harness list group, not a form fieldset */}
               <div className="acpmux-cols-card-list" role="group" aria-label={t("picker.harnessSection")}>
                 <div className="acpmux-cols-caption">{t("picker.harnessSection")}</div>
                 {harnessRows.map((row) => (
