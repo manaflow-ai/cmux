@@ -36,13 +36,15 @@ extension ScreenContentView {
     private func makeScrollbar() -> StripScrollbarView {
         let bar = StripScrollbarView(hideClock: context.scrollbarClock)
         addSubview(bar)
+        // A new view is in front of each other view: the bar goes to its place, under the floating panes (`rank`).
+        ensureStacking()
         scrollbar = bar
         bar.onDragBegan = { [weak self] in
             guard let self else { return }
             self.beginUserScroll()
         }
         bar.onDrag = { [weak self] offset in
-            guard let self, let raw = self.scrollState.gesture?.raw else { return }
+            guard let self, let raw = self.scrollState.gestureRaw else { return }
             self.userScroll(deltaX: raw - offset, timestamp: ProcessInfo.processInfo.systemUptime)
             self.context.requestFrames()
         }

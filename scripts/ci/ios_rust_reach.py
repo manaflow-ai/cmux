@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Whether a change can break the cmux-next-ios/rust Cargo workspace (the iPhone app's Rust, CmuxMobileLinkFFI).
+
+That workspace is a second Cargo workspace beside cmux-tui's: it reaches cmux-tui/crates/* by path
+(cmux-braid-path, cmux-cloud-handlers, cmux-wg, ...), and no pull request's own compile built it, so a cmux-tui PR
+that added a struct field, or two PRs each green on their own base, broke only the TestFlight archive (lane
+ios-compile-breaks-design, part 1: #65536 `Hint`, #59215 `RacePolicy`, #54075 + #50638 `dial::Connected`, #58500 +
+#56625 the `url` dependency, #60612 a duplicate manifest key; 9 TestFlight runs, 11-22..11-29).
+
+The reach is every path the workspace compiles: cmux-next-ios/rust itself, every crate its manifests name by path,
+followed through those crates' own path dependencies (a `workspace = true` entry resolved against the workspace that
+crate belongs to), each such workspace's root Cargo.toml and Cargo.lock, the toolchain pin, the cargo config, and
+every file outside those crates that one of them compiles in (include_str!/include_bytes! of a literal path).
+Read from the files on disk (the merge checkout), tomllib only.
+
+    ios_rust_reach.py [--root R] --base REV [--head REV]   prints true or false (exit 0); the reached
+                                                           changed files on stderr
+    ios_rust_reach.py [--root R] --list                    prints the reach, one path a line
+Exit 2: a manifest of the reach does not load (that is itself a break: cargo would refuse it, so the
+caller compiles).
+"""
+from __future__ import annotations
+
+import argparse
+import posixpath
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+WORKSPACE = "cmux-next-ios/rust"
+ALWAYS = (".cargo/config.toml", "cmux-tui/rust-toolchain.toml")
+DEP_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+# A file a reached crate compiles in from outside itself (cmux-region-pick reads cmux-next-ios/backend/src/placement.ts,
+# others schemas/*/vectors.json): a literal path, relative to the file or to CARGO_MANIFEST_DIR.
+INCLUDE = re.compile(r'include_(?:str|bytes)!\s*\(\s*(concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)?"([^"]+)"')
+
+
+class Unloadable(Exception):
+    pass
+
+
+def load(root: Path, manifest: str) -> dict:
+    try:
+        return tomllib.loads((root / manifest).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise Unloadable(f"{manifest}: {error}") from error
+
+
+def workspace_of(root: Path, crate: str, cache: dict[str, dict]) -> str | None:
+    directory = crate
+    while directory not in ("", "."):
+        manifest = posixpath.join(directory, "Cargo.toml")
+        data = cache.setdefault(manifest, load(root, manifest))
+        if isinstance(data.get("workspace"), dict):
+            return directory
+        directory = posixpath.dirname(directory)
+    return None
+
+
+def path_deps(root: Path, crate: str, cache: dict[str, dict]) -> list[str]:
+    manifest = posixpath.join(crate, "Cargo.toml")
+    data = cache.setdefault(manifest, load(root, manifest))
+    tables = [data, *(t for t in (data.get("target") or {}).values() if isinstance(t, dict))]
+    workspace = data.get("workspace") if isinstance(data.get("workspace"), dict) else None
+    if workspace:
+        tables.append({"dependencies": workspace.get("dependencies") or {}})
+    out: list[str] = []
+    ws_root = None
+    for table in tables:
+        for kind in DEP_TABLES:
+            for key, spec in (table.get(kind) or {}).items():
+                if not isinstance(spec, dict):
+                    continue
+                if isinstance(spec.get("path"), str):
+                    out.append(posixpath.normpath(posixpath.join(crate, spec["path"])))
+                elif spec.get("workspace") is True:
+                    ws_root = ws_root or workspace_of(root, crate, cache)
+                    if not ws_root:
+                        continue
+                    ws = cache.setdefault(posixpath.join(ws_root, "Cargo.toml"),
+                                          load(root, posixpath.join(ws_root, "Cargo.toml")))
+                    shared = ((ws.get("workspace") or {}).get("dependencies") or {}).get(key)
+                    if isinstance(shared, dict) and isinstance(shared.get("path"), str):
+                        out.append(posixpath.normpath(posixpath.join(ws_root, shared["path"])))
+    members = (workspace or {}).get("members") or []
+    out += [posixpath.normpath(posixpath.join(crate, m)) for m in members if isinstance(m, str) and "*" not in m]
+    return out
+
+
+def reach(root: Path) -> list[str]:
+    """Directories (with a trailing /) and files whose change can change what cmux-next-ios/rust compiles."""
+    cache: dict[str, dict] = {}
+    seen: set[str] = set()
+    todo = [WORKSPACE]
+    while todo:
+        crate = todo.pop()
+        if crate in seen or not (root / crate / "Cargo.toml").is_file():
+            continue
+        seen.add(crate)
+        todo += path_deps(root, crate, cache)
+    out = {f"{crate}/" for crate in seen}
+    for crate in seen:
+        ws = workspace_of(root, crate, cache)
+        if ws:
+            out.update({f"{ws}/Cargo.toml", f"{ws}/Cargo.lock", f"{ws}/rust-toolchain.toml"})
+    out.update(ALWAYS)
+    out.update(included(root, seen))
+    # A crate inside another reached crate's folder is covered by it.
+    dirs = sorted(p for p in out if p.endswith("/"))
+    kept = [d for d in dirs if not any(d != o and d.startswith(o) for o in dirs)]
+    return sorted(kept + [p for p in out if not p.endswith("/") and not any(p.startswith(d) for d in kept)])
+
+
+def included(root: Path, crates: set[str]) -> set[str]:
+    """Files outside CRATES that their .rs sources include_str!/include_bytes! by a literal path."""
+    out: set[str] = set()
+    for crate in crates:
+        for file in (root / crate).rglob("*.rs"):
+            if "target" in file.relative_to(root / crate).parts:
+                continue
+            try:
+                text = file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for match in INCLUDE.finditer(text):
+                start = crate if match.group(1) else posixpath.dirname(str(file.relative_to(root)))
+                target = posixpath.normpath(posixpath.join(start, match.group(2)))
+                if not target.startswith("../") and not any(target.startswith(c + "/") for c in crates):
+                    out.add(target)
+    return out
+
+
+def reached(paths: list[str], changed: list[str]) -> list[str]:
+    return [c for c in changed if any(c.startswith(p) if p.endswith("/") else c == p for p in paths)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--base")
+    parser.add_argument("--head", default="HEAD")
+    parser.add_argument("--list", action="store_true")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    try:
+        paths = reach(root)
+    except Unloadable as error:
+        print(f"ios_rust_reach: a manifest cargo cannot load: {error}", file=sys.stderr)
+        print("true")
+        return 2
+    if args.list:
+        print("\n".join(paths))
+        return 0
+    if not args.base:
+        parser.error("--base or --list")
+    done = subprocess.run(["git", "-C", str(root), "diff", "--no-renames", "--name-only", args.base, args.head],
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        print(f"ios_rust_reach: git diff failed ({done.stderr.strip()}); compiling", file=sys.stderr)
+        print("true")
+        return 0
+    hits = reached(paths, done.stdout.split())
+    for hit in hits[:20]:
+        print(f"reaches {WORKSPACE}: {hit}", file=sys.stderr)
+    print("true" if hits else "false")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,3 +1,4 @@
+public import CmuxNextAgentIntegrations
 public import AppKit
 public import CmuxNextBrowserImport
 public import Foundation
@@ -16,7 +17,7 @@ public protocol OnboardingServices: AnyObject {
     /// the Mac's password (LocalAuthentication). False when the person
     /// cancels or fails; nothing is read then.
     func authorizePasswordRead(reason: String) async -> Bool
-    /// Opens a URL with the system (System Settings panes).
+    /// Opens a URL with the system (System Settings panes), in front.
     func openExternal(_ url: URL)
     /// Import from Another Browser… (cx-d0d.65): the browser's export steps,
     /// then the files it exported, into `profile` (nil: the default profile).
@@ -48,11 +49,20 @@ public protocol OnboardingServices: AnyObject {
     // Agents
     /// The installed agent CLIs and their sign-ins, or nil when this app has no acpmux.
     var agentSignIns: (any AgentSignInSource)? { get }
+
+    // Make cmux Yours
+    /// The first run's choices (how the person works, density, background), or nil when this app has no settings owner.
+    var firstRunChoices: (any FirstRunChoicesSource)? { get }
+    /// Make cmux Yours' split: this install's bundle and its walk records, or nil when this app logs none
+    /// (default: this Mac's log file, `IntroWalkSplitLog.defaultFile`).
+    var introWalkSplit: (any IntroWalkSplitSource)? { get }
 }
 
 public extension OnboardingServices {
     var computerUsePermissions: (any ComputerUsePermissionSource)? { nil }
     var agentSignIns: (any AgentSignInSource)? { nil }
+    var firstRunChoices: (any FirstRunChoicesSource)? { nil }
+    var introWalkSplit: (any IntroWalkSplitSource)? { IntroWalkSplitLog() }
     func canImportPasswords() async -> Bool { false }
     func importFromFiles(into profile: String?) {}
     func browsersAwaitingAccess() async -> [ImportBrowser] { [] }

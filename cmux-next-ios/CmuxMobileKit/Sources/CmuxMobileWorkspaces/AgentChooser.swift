@@ -7,7 +7,7 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// New Agent Chat With…: the Mac's agents and their models, as the Mac's model
-/// picker lists them (sections "Harness" and "Model"; an agent a phone can't start
+/// picker lists them (sections "Harness" and "Model"; an agent the Mac can't run now
 /// is "Unavailable" with the Mac's reason). Start Chat opens the chat on the Mac.
 struct AgentChooser: View {
     let load: @MainActor () async throws -> AgentCatalog
@@ -47,11 +47,16 @@ struct AgentChooser: View {
     private var content: some View {
         switch phase {
         case .loading:
-            CmuxSpinner(label: Text("Loading agents…"))
+            // The plain spinner at the system's full-page size, no words beside it (Aziz, I37:
+            // "the spinner is too close to the text, just use a normal native spinner"). The shared
+            // spinner turns at every cmux spinner's speed (NoSystemSpinnerTests); VoiceOver says what loads.
+            // placeholder-ok: the chooser reads this Mac's agents as it opens; nothing kept can stand in.
+            CmuxSpinner().controlSize(.large).accessibilityLabel(Text("Loading agents"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("agentChooser.loading")
         case .failed(let message):
             ContentUnavailableView {
-                Label("Couldn't load the agents", systemImage: "exclamationmark.circle")
+                Label("Couldn't load the agents", systemImage: TaskComposerPhase.pickerErrorSymbol)
             } description: {
                 Text(message)
             } actions: {
@@ -100,7 +105,7 @@ struct AgentChooser: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .disabled(!harness.canStart)
         .accessibilityIdentifier("agentChooser.harness.\(harness.id)")
     }
@@ -127,7 +132,7 @@ struct AgentChooser: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .disabled(reason != nil)
         .accessibilityIdentifier("agentChooser.model.\(id ?? "default")")
     }
@@ -159,7 +164,7 @@ struct AgentChooser: View {
             modelID = nil
             phase = .loaded(catalog)
         } catch {
-            phase = .failed((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+            phase = .failed(UserFacingError.message(error, fallback: "Couldn't load the agents. Try again."))
         }
     }
 }

@@ -5,7 +5,9 @@ surface, on a tagged cmux-next build (palette-open-latency).
 Launches the tagged app itself (no activation, scratch config, empty Ghostty config), makes one pane with a
 terminal, a Chromium page, a WebKit page, a Markdown file and Home, then for each tab (selected by a click on the
 tab strip) presses Cmd-Shift-P and Cmd-P through `debug.key` (the key router's real path; for Chromium also with
-the page window as the key window, `target: page`), and closes the palette with Escape. Per open,
+the page window as the key window, `target: page`), and closes the palette with Escape. That page window exists only
+with in-tree pages off (on by default): these opens launch with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py) and fail the
+setup row when the app reports another mode; --search-keys keeps the build's mode. Per open,
 `debug.timings` reports (ms):
   input    the key-down's age when the palette began to open (key router, action dispatch)
   model    the page's items and first results;  panel  creating the panel (zero once made)
@@ -41,8 +43,11 @@ Usage: palette-open-stages.py --tag <tag> --app PATH [--rounds 10] [--interval 0
 import argparse, glob, importlib.util, json, os, re, signal, socket, statistics, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_debug_rpc import debug_rpc  # noqa: E402
 from bench_launch import BenchApp, bundle_id  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
+from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -81,22 +86,7 @@ def run(*args, timeout=30):
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def action(name, args=None, timeout=60):
@@ -130,6 +120,24 @@ def row(check, expected, observed, ok):
     print(f"{'PASS' if ok else 'FAIL'} | {check} | {expected} | {observed}", flush=True)
 
 
+def palette_open():
+    return (rpc("debug.focus") or {}).get("context", {}).get("palette_open")
+
+
+def palette_closed(what):
+    """Until the palette is closed and the app's visible windows hold still (its close animation ended)."""
+    if not wait_until(lambda: palette_open() is False, f"{what}: the palette to close", timeout=5, interval=0.02,
+                      raise_on_timeout=False):
+        print(f"note: {what}: the palette still reads open 5 s after Escape", flush=True)
+    wait_stable(lambda: json.dumps([w for w in (rpc("debug.window_list") or {}).get("windows") or [] if w.get("visible")],
+                                   sort_keys=True), f"{what}: the windows after the close", timeout=5, interval=0.03,
+                reads=3, raise_on_timeout=False)
+
+
+def palette_rows():
+    return (rpc("debug.palette.capture", {"path": os.path.join(SCRATCH, "key.png")}) or {}).get("rows") or []
+
+
 def strip_tabs(minimum):
     """The focused strip's tabs as (id-or-label, center point in window coordinates)."""
     for strip in (rpc("debug.tab_drag") or {}).get("strips") or []:
@@ -156,13 +164,14 @@ def one_open(params):
     started = time.monotonic()
     reply = rpc("debug.key", params)
     rpc_ms = (time.monotonic() - started) * 1000
-    time.sleep(opts.interval)  # test harness: the open's commit lands
-    opens = (rpc("debug.timings") or {}).get("palette_opens") or []
+    # Until the open's timing row (its commit) is in debug.timings.
+    opens = wait_until(lambda: (rpc("debug.timings") or {}).get("palette_opens"), "the open's timing row",
+                       timeout=max(5.0, opts.interval * 10), interval=0.02, raise_on_timeout=False) or []
     hangs = rpc("debug.hangs") or {}
     closed = rpc("debug.key", {"key": "escape", "target": "palette"})
     if isinstance(closed, dict) and closed.get("error"):
         rpc("debug.key", {"key": "escape"})
-    time.sleep(0.25)  # test harness: the close animation ends before the next open
+    palette_closed("the open")
     if not opens:
         return None, reply
     o = opens[-1]
@@ -181,7 +190,11 @@ def search_typing(word):
     """Opens Search and types WORD a key at a time: each key's debug.key round trip (ms), the query frames
     (the signposts are recorded around all rounds) and the typing's longest stall."""
     rpc("debug.key", {"key": "a", "modifiers": ["command", "shift"]})
-    time.sleep(opts.interval)  # test harness: Search opens and its first rows land
+    # Until Search is open and its first rows hold still.
+    if not wait_until(lambda: palette_open() is True, "Search to open", timeout=max(5.0, opts.interval * 10),
+                      interval=0.02, raise_on_timeout=False):
+        print("note: Search never read open", flush=True)
+    wait_stable(palette_rows, "Search's first rows", timeout=5, interval=0.05, reads=3, raise_on_timeout=False)
     rpc("debug.hangs", {"clear": True})
     keys = []
     for char in word:
@@ -190,15 +203,16 @@ def search_typing(word):
         keys.append(round((time.monotonic() - started) * 1000, 3))
         time.sleep(0.12)  # test harness: a typing pace; the key's rank and answers land between keys
         # The chat rows on screen for this key (Search's Agent Chats section; at the base, ranked chat rows).
-        shown = (rpc("debug.palette.capture", {"path": os.path.join(SCRATCH, "key.png")}) or {}).get("rows") or []
+        shown = palette_rows()
         CHAT_ROWS.append(sum(1 for row in shown if str(row).startswith("chat:")))
-    time.sleep(0.4)  # test harness: the last key's answer lands
+    # Until the last key's rows (its answer) hold still.
+    wait_stable(palette_rows, "the last key's rows", timeout=5, interval=0.05, reads=4, raise_on_timeout=False)
     hangs = rpc("debug.hangs") or {}
     closed = rpc("debug.key", {"key": "escape", "target": "palette"})
     if isinstance(closed, dict) and closed.get("error"):
         rpc("debug.key", {"key": "escape"})
     rpc("debug.key", {"key": "escape", "target": "palette"})
-    time.sleep(0.25)  # test harness: the close animation ends before the next open
+    palette_closed("Search")
     return keys, hangs.get("max_ms")
 
 
@@ -421,7 +435,16 @@ def start_vdisplay(hz):
     if not line.startswith("ready"):
         raise SystemExit(f"palette-open: no virtual display ({line or 'no line'})")
     print(f"vdisplay: {line}", flush=True)
-    time.sleep(2)  # test harness: WindowServer settles the new main display before the app opens on it
+    # Until a new process sees the virtual display as its main display (what the app opens on), as split-spring.sh.
+    made = re.match(r"ready (\d+) [\d.]+ main=(\d+)", line)
+    if made and made.group(1) == made.group(2):
+        def main_display():
+            probe = subprocess.run([binary, "probe"], capture_output=True, text=True, timeout=10).stdout
+            return next((l.split()[1] for l in probe.splitlines() if l.startswith("main ")), None)
+        if not wait_until(lambda: main_display() == made.group(1), "the virtual display as the main display",
+                          timeout=15, interval=0.2, raise_on_timeout=False):
+            print(f"warning: a new process still sees display {main_display()} as main, not the virtual display "
+                  f"{made.group(1)}, after 15 s", flush=True)
 
 
 def main():
@@ -436,6 +459,10 @@ def main():
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900"}
     if opts.search_keys and opts.seed_chats:
         env["HOME"] = seed_chats(opts.seed_chats)
+    if not opts.search_keys:
+        # The "chromium page window" rows send their keys to the page's child window (debug.key target page), which
+        # exists only with in-tree pages off, and they are on by default. --search-keys types into the palette only.
+        in_tree_mode.apply("off", env)
     # One launch path (bench_launch.py): socket in the state folder, bench env, a clear reason when it does not come up.
     launcher = BenchApp(APP, out=opts.out, log_name=f"app-{TAG}.log", window=None, screen=None, teardown=False, env=env)
     try:
@@ -445,6 +472,11 @@ def main():
     SOCKET = launcher.socket
     ENV["CMUX_SOCKET_PATH"] = SOCKET
     print(f"launched pid {app.pid}", flush=True)
+    if not opts.search_keys:
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if in_tree_problem:
+            row("setup", "in-tree pages off (the chromium page window rows)", in_tree_problem, False)
+            return
     made = run("workspace", "create", "--name", "paletteopen-e2e")
     tab = re.search(r"value\.tab_id\s+(tab_\S+)", made.stdout)
     workspace = re.search(r"value\.workspace_id\s+(\S+)", made.stdout)
@@ -457,7 +489,9 @@ def main():
     if not wait(lambda: (focused_pane() or {}).get("kind") == "terminal", 30):
         row("setup", "a focused terminal", json.dumps(panes())[:400], False)
         return
-    time.sleep(2)  # test harness: shell prompt
+    # Until the terminal's text (the shell prompt) stops changing.
+    wait_stable(lambda: json.dumps((rpc("debug.surfaces", {"text": True}) or {}).get("windows"), sort_keys=True),
+                "the shell prompt", timeout=15, interval=0.1, reads=5, raise_on_timeout=False)
     if opts.search_keys:
         if opts.stress:
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf-stress-session.py")

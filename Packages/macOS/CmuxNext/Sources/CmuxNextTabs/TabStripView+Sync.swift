@@ -14,12 +14,10 @@ extension TabStripView {
     /// A strip in a window but out of sight (a parked workspace's, a hidden screen bar) lays
     /// nothing out and animates nothing: a script that reorders, renames or moves tabs in
     /// background workspaces costs it no work until it shows, then one sync to the final state
-    /// (``syncShown(_:)``; CLAUDE.md "Go past Chrome where cmux is scripted").
+    /// (``syncShown(_:)``; CLAUDE.md "Go past Chrome where cmux is scripted"). A strip whose pane leaves after a close
+    /// keeps the tabs it shows until the pane goes (``TabStripSyncHold``).
     public func syncFromModel() {
-        if window != nil, !isShownInWindow {
-            modelChangedWhileHidden = true
-            return
-        }
+        if syncHold.holds(self, atRest: isAtRest(closing: true)) { return }
         layOutPaneIfOneTabChanged()
         let input = ModelSnapshot(model)
         if hasSynced, window != nil, let last = lastSyncedInput {
@@ -52,9 +50,11 @@ extension TabStripView {
         // Only a cell that lost the selection drops its zoomed state (VoiceOver).
         if let lastSelectedID, lastSelectedID != selected, let cell = cells[lastSelectedID] {
             cell.isSelected = false
+            cell.siteChromeARGB = nil
             cell.showsZoom = false
         }
         if let selected, let cell = cells[selected] {
+            cell.siteChromeARGB = activeTabSiteChromeARGB
             cell.isSelected = true
             cell.showsZoom = input.zoomsSelected // VoiceOver's zoomed state follows the selection
         }
@@ -92,7 +92,7 @@ extension TabStripView {
                 groups.membershipOverride = [:]
                 if let detachedID, !order.contains(detachedID) { self.detachedID = nil }
                 if let detached = groups.detachedGroupID, !membership.contains(detached) { groups.detachedGroupID = nil }
-                if let pendingDrop, !order.contains(pendingDrop.id) { (self.pendingDrop, dropPlaceholderIndex) = (nil, nil) }
+                if let pendingDrop, !order.contains(pendingDrop.id) { (self.pendingDrop, dropPlaceholderIndex, groups.phantomTabWidth) = (nil, nil, nil) }
                 lastModelOrder = order
                 groups.lastMembership = membership
             }
@@ -171,7 +171,7 @@ extension TabStripView {
                 _ = makeCell(item, animated: false)
                 placed[item.id] = place
                 // It shows where that cell shows now; `relayout` moves it on from there.
-                cells[item.id]?.frame = (shown.layer.presentation() ?? shown.layer).frame
+                cells[item.id]?.frame = TabStripMove.shownFrame(shown.layer)
                 removeTab(from)
             } else {
                 added.insert(makeCell(item, animated: cellsAnimate))
@@ -186,31 +186,34 @@ extension TabStripView {
             closingWatch.end()
         }
 
-        if pendingDrop.map({ ids.contains($0.id) }) == true { (dropPlaceholderIndex, dropPlaceholderGroup) = (nil, nil) }
+        if pendingDrop.map({ ids.contains($0.id) }) == true { (dropPlaceholderIndex, dropPlaceholderGroup, groups.phantomTabWidth) = (nil, nil, nil) }
 
         displayed = ordered
         let styleChanged = lastStyle != nil && lastStyle != model.style
         lastStyle = model.style
         for item in displayed {
             let cell = cells[item.id]
-            cell?.isSelected = item.id == model.selectedID
-            cell?.showsZoom = model.zoomsSelected && item.id == model.selectedID
+            let isSelected = item.id == model.selectedID
+            if isSelected { cell?.siteChromeARGB = activeTabSiteChromeARGB }
+            cell?.isSelected = isSelected
+            if !isSelected { cell?.siteChromeARGB = nil }
+            cell?.showsZoom = model.zoomsSelected && isSelected
             cell?.style = model.style
         }
         applyMultiSelection()
-        if newTabButton.isHidden == model.showsNewTabButton {
-            newTabButton.isHidden = !model.showsNewTabButton
-            needsLayout = true
-        }
-        newTabMenuButton.isHidden = !model.showsNewTabButton || !showsTypeChooser
-
-        relayout(animated: animated || (styleChanged && !reduceMotion), added: added, growsAdded: cellsAnimate && adding,
-                 token: cellsAnimate && closing && !adding ? .tabClose : nil)
+        let wasHidden = newTabButton.isHidden
+        syncNewTabControlsVisibility()
+        if newTabButton.isHidden != wasHidden { needsLayout = true }
 
         let selected = model.selectedID
-        if let selected, selected != lastSelectedID || added.contains(selected) {
-            reveal(selected, animated: animated)
-        }
+        let revealsSelection = selected.map(added.contains) ?? false
+        // Fold an insert's reveal into the same strip move as its width and neighbour
+        // reflow. Starting a second spring immediately after relayout retargets the
+        // scroll independently and makes crowded strips jitter at the new tab's edge.
+        relayout(animated: animated || (styleChanged && !reduceMotion), added: added, growsAdded: cellsAnimate && adding,
+                 token: cellsAnimate && closing && !adding ? .tabClose : nil,
+                 keepsSelectedInView: revealsSelection)
+        if let selected, selected != lastSelectedID, !revealsSelection { reveal(selected, animated: animated) }
         lastSelectedID = selected
         refreshHoverCard()
         hasSynced = true

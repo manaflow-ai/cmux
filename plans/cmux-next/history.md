@@ -124,6 +124,7 @@ one cursor.
 | `focusHistoryBack` | Go Back | Ctrl-- | 1 (navigation) |
 | `focusHistoryForward` | Go Forward | Ctrl-Shift-- | 1 |
 | `focusHistoryLast` | Go to Last Location | none | 1 |
+| `focusHistoryBackSession` | Go Back One Session | none | 1 (4.2d) |
 | `recentlyFocused` | Location History… | none | palette page |
 
 Chord choice. Ctrl-- and Ctrl-Shift-- follow the VS Code navigation pair,
@@ -135,9 +136,14 @@ the standard browser chords, cmux's workspace keys, and Ghostty's split resize
 bindings. Rejected: Cmd-[ / Cmd-] (page history), Ctrl-Cmd-[ / ] (workspaces),
 and Ctrl-Opt-arrows (Rectangle's defaults).
 
-Cmd-[ / Cmd-] act only in a browser context or on a page with its own
-history (4.2b) (user 2026-09-30, "consistency is most important for
-keyboard shortcuts"). In a terminal or any other context they do nothing: cmux consumes them, so neither Ghostty's
+Go Back / Go Forward's own keys are Opt-Cmd-, / Opt-Cmd-. in every pane (Lawrence
+2026-11-07). Cmd-[ / Cmd-] are never Go Back / Go Forward (Lawrence 2026-12-02: "get rid
+of cmd[] shortcuts for navigating history, only allow cmd opt <>"); Opt-Cmd-[ / ] are
+Previous / Next Space, so they are not history keys either.
+
+Cmd-[ / Cmd-] act only in a browser context (user 2026-09-30, "consistency is most
+important for keyboard shortcuts"). In a terminal, on a page with its own history
+(4.2b) or any other context they do nothing: cmux consumes them, so neither Ghostty's
 `super+[` keybind nor the shell gets them (focus.md section 5).
 
 Rules:
@@ -224,8 +230,8 @@ navigations. Back leaves the chat to what the tab showed before it (New
 Tab), else falls to the trail; with neither it is disabled.
 
 Every entry point runs the same two actions, `focusHistoryBack` and
-`focusHistoryForward`: the titlebar arrows, Ctrl-- / Ctrl-Shift--, Cmd-[ /
-Cmd-] on a page with page history (a browser page keeps `browserBack`), the
+`focusHistoryForward`: the titlebar arrows, Opt-Cmd-, / Opt-Cmd-., Ctrl-- /
+Ctrl-Shift-- (a browser page keeps `browserBack` on Cmd-[), the
 mouse side buttons and a swipe over a page, and a page's own crumb ("<
 Discover"). The arrows are enabled exactly when one level has somewhere to
 go, and re-read on every page navigation, focus settle and top page
@@ -284,6 +290,26 @@ entry, at most 12 rows (`LocationTrail.menuSectionLimit`); every row runs `histo
 the two new layouts end with Show All History (`history.show`) and always open. With the `surface`
 scope the page's own entry menu (4.1) is the list. Agent chats are `content: other` locations, so
 they share Chats and Pages with cmux pages until the trail records a chat kind.
+
+### 4.2d Go Back One Session
+
+Go Back One Session (`focusHistoryBackSession`, palette, Window menu, a shortcut the person sets) returns
+to the agent chat the user was in before this one. It walks its own trail of agent chats
+(`LocationTrailService.sessions`, a second `LocationTrail` in memory), not the location trail:
+
+1. Every settled agent chat tab is a step, whatever `navigation.history.scope` says, so two chats
+   in one workspace are two steps (the location trail keeps one entry per workspace by default).
+   Terminals, browser pages and cmux pages are never steps.
+2. Each press steps one chat further back, in any window or workspace; a chat whose tab closed or
+   whose agent session ended is skipped and kept. Nowhere to go refuses quietly with "No earlier
+   agent session to go back to".
+3. The chat it focuses settles without a new step (the pending rule of 4.2 rule 5); opening
+   another chat after going back drops the later steps, like Back.
+4. Clear, Remove from History and the end of an incognito session clear it as they clear the
+   location trail. It is not persisted: a relaunch starts it empty.
+
+The walk is a row of the history actions table (`cmux-window-rules` `history::actions`,
+direction `backSession`); the app binds what the table lists.
 
 ### 4.3 Existing actions mapped
 

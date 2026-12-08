@@ -4,6 +4,7 @@ import CmuxMobileDesign
 import CmuxSpinner
 import PDFKit
 import QuickLook
+import CmuxTelemetryUplink
 import SwiftUI
 import WebKit
 
@@ -71,11 +72,13 @@ public struct ArtifactPreview: View {
         }
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.files) }
+
+    @ViewBuilder private var screenBody: some View {
         Group {
             switch content {
             case nil:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("artifact.loading")
             case .failure(let error):
                 // Never a blank page: what the Mac said, and a way to try again.
@@ -135,41 +138,26 @@ public struct ArtifactPreview: View {
                         .accessibilityIdentifier("artifact.close")
                 }
             }
-            if rendersAsWeb, !isDeadEnd {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Picker("View", selection: $showSource) {
-                        Image(systemName: "eye").tag(false).accessibilityLabel("Preview")
-                        Image(systemName: "chevron.left.forwardslash.chevron.right").tag(true).accessibilityLabel("Source")
+            // One trailing group on one shared glass background: Preview and Source are bar items
+            // like More, not a segmented Picker, which draws its own glass capsule inside the
+            // group's (glass on glass; Aziz, 2026-12-04). The system draws the selected one.
+            // Nothing to put in it while a file loads: no group, not an empty one.
+            if content != nil || artifact.kind == .link {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if rendersAsWeb, !isDeadEnd {
+                        Toggle(isOn: showing(source: false)) { Label("Preview", systemImage: "eye") }
+                            .accessibilityIdentifier("artifact.mode.preview")
+                        Toggle(isOn: showing(source: true)) {
+                            Label("Source", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                        .accessibilityIdentifier("artifact.mode.source")
                     }
-                    .pickerStyle(.segmented)
-                    .frame(width: 110)
-                    .accessibilityIdentifier("artifact.sourceToggle")
-                }
-            }
-            if artifact.kind == .link, let url = URL(string: artifact.reference) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Open in Safari", systemImage: "safari") { openURL(url) }
-                }
-            }
-            if content != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        if !isDeadEnd, let shareItem {
-                            // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
-                            ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
-                                Label("Share or Save", systemImage: "square.and.arrow.up")
-                            }
-                        }
-                        if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
-                            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
-                        }
-                        if !isDeadEnd, case .success(.text(let text)) = content {
-                            Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
+                    if artifact.kind == .link, let url = URL(string: artifact.reference) {
+                        Button("Open in Safari", systemImage: "safari") { openURL(url) }
                     }
-                    .accessibilityLabel("More")
+                    if content != nil {
+                        moreMenu
+                    }
                 }
             }
         }
@@ -203,14 +191,43 @@ public struct ArtifactPreview: View {
         .offset(y: dismissDrag)
     }
 
+    /// On while the page shows the rendered file (`source` false) or its source (`source` true).
+    /// Turning one on picks it; turning the shown one off does nothing: one of them is always on.
+    private func showing(source: Bool) -> Binding<Bool> {
+        Binding(get: { showSource == source }, set: { if $0 { showSource = source } })
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            if !isDeadEnd, let shareItem {
+                // Save to Files, Save Image, AirDrop and Open In live in the share sheet.
+                ShareLink(item: shareItem, preview: SharePreview(artifact.name)) {
+                    Label("Share or Save", systemImage: "square.and.arrow.up")
+                }
+            }
+            if !artifact.reference.hasPrefix(LocalFileArtifactSource.scheme) {
+                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = artifact.reference }
+            }
+            if !isDeadEnd, case .success(.text(let text)) = content {
+                Button("Copy Contents", systemImage: "text.document") { UIPasteboard.general.string = text }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("artifact.more")
+    }
+
     @ViewBuilder
     private func view(for content: ArtifactContent) -> some View {
         switch content {
         case .text(let text):
             if artifact.kind == .html, !showSource {
                 WebPreview(mode: .html(artifact.fileExtension == "svg" ? TerminalArtifact.fittedSVG(text) : text))
+                    .ignoresSafeArea(.container, edges: .top)
             } else if artifact.kind == .markdown, !showSource {
                 WebPreview(mode: .html(MarkdownHTML.render(text)))
+                    .ignoresSafeArea(.container, edges: .top)
             } else {
                 CodeView(text: text, language: artifact.kind == .html ? "html" : artifact.kind == .markdown ? "md" : artifact.fileExtension,
                          highlightLine: artifact.line)
@@ -237,6 +254,7 @@ public struct ArtifactPreview: View {
             }
         case .web(let url):
             WebPreview(mode: .url(url))
+                .ignoresSafeArea(.container, edges: .top)
         case .pdf(let data):
             PDFPreview(data: data)
         case .directory(let children):
@@ -432,6 +450,12 @@ struct PDFPreview: UIViewRepresentable {
 }
 
 /// WKWebView for HTML artifacts (JavaScript off) and links.
+///
+/// Laid out under the navigation bar (its callers ignore the top safe area) with its content inset
+/// below the bar, and registered as its controller's content scroll view for the top edge, so the
+/// page scrolls under the bar into the system's scroll edge effect, as Safari's does. Inside the
+/// safe area the page stopped at the bar's bottom with a hard cut and no edge (Aziz, 2026-12-04:
+/// "ensure that all tabs that have a scroll have a scroll edge effect at the top toolbar").
 public struct WebPreview: UIViewRepresentable {
     public enum Mode: Equatable { case html(String), url(URL) }
     let mode: Mode
@@ -443,7 +467,7 @@ public struct WebPreview: UIViewRepresentable {
         if case .html = mode {
             configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         }
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = TopEdgeWebView(frame: .zero, configuration: configuration)
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.scrollView.contentInsetAdjustmentBehavior = .automatic
@@ -467,6 +491,19 @@ public struct WebPreview: UIViewRepresentable {
         case .html(let html): web.loadHTMLString(html, baseURL: nil)
         case .url(let url): web.load(URLRequest(url: url))
         }
+    }
+}
+
+/// A web view that names its scroll view as its view controller's content scroll view for the
+/// top edge (`setContentScrollView(_:for:)`), so the navigation bar over it draws the scroll edge
+/// effect for the page.
+final class TopEdgeWebView: WKWebView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        var responder: UIResponder? = next
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        (responder as? UIViewController)?.setContentScrollView(scrollView, for: .top)
     }
 }
 
@@ -679,6 +716,9 @@ struct CodeView: View {
     var highlightLine: Int?
     @State private var wrap = false
     @State private var prepared = PreparedLines()
+    // Code and its line-number gutter grow with Dynamic Type.
+    @ScaledMetric(relativeTo: .footnote) private var codeSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .footnote) private var gutterWidth: CGFloat = 40
 
     struct Source: Hashable {
         let text: String
@@ -705,12 +745,12 @@ struct CodeView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             Text("\(index + 1)")
                                 .foregroundStyle(.tertiary)
-                                .frame(width: 40, alignment: .trailing)
+                                .frame(width: gutterWidth, alignment: .trailing)
                                 .padding(.trailing, 12)
                             Text(lines[index])
                                 .fixedSize(horizontal: !wrap, vertical: true)
                         }
-                        .font(.system(size: 13, design: .monospaced))
+                        .font(.system(size: codeSize, design: .monospaced))
                         .padding(.vertical, 1)
                         .background(index + 1 == highlightLine ? Color.yellow.opacity(0.15) : .clear)
                         .id(index + 1)

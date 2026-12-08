@@ -7,7 +7,7 @@ mod common;
 use cmux_server::cli::{Context, dispatch, parse};
 use cmux_server::exec::RecordingExec;
 use cmux_server::host;
-use cmux_server::process::RecordingRunner;
+use cmux_server::process::{Output, RecordingRunner};
 use common::*;
 
 fn words(s: &str) -> Vec<String> {
@@ -25,9 +25,34 @@ struct Env {
 
 impl Env {
     fn new() -> Env {
+        let runner = RecordingRunner::new();
+        // systemd knows no cmux-server.service here (tests answer otherwise).
+        runner.answer_always(
+            "--property=LoadState",
+            Output {
+                code: Some(0),
+                stdout: b"LoadState=not-found\nFragmentPath=\nTransient=no\n".to_vec(),
+                ..Output::default()
+            },
+        );
+        // launchd has no com.cmux.server loaded here.
+        runner.answer_always("launchctl print", Output { code: Some(113), ..Output::default() });
+        // Every unit systemd is asked about is stopped.
+        runner.answer_always(
+            "--property=ActiveState",
+            Output { code: Some(0), stdout: b"inactive\n".to_vec(), ..Output::default() },
+        );
+        runner.answer_always(
+            "--property=ControlGroup,TasksCurrent",
+            Output {
+                code: Some(0),
+                stdout: b"ControlGroup=\nTasksCurrent=[not set]\n".to_vec(),
+                ..Output::default()
+            },
+        );
         Env {
             tmp: tempfile::tempdir().unwrap(),
-            runner: RecordingRunner::new(),
+            runner,
             fetcher: MapFetcher::default(),
             exec: RecordingExec::default(),
             signer: Signer::new(3),
@@ -45,6 +70,8 @@ impl Env {
             reexec_guard: self.guard.clone(),
             env: env_for(self.tmp.path()),
             now_ms: NOW_MS,
+            self_exe: None,
+            terminal_socket: None,
         }
     }
 
@@ -226,4 +253,185 @@ fn up_and_down_switch_the_installed_service_and_keep_the_install() {
     let lines = env.runner.lines()[before..].join("\n");
     assert!(lines.contains("enable") && !lines.contains("disable"), "{lines}");
     assert_eq!(env.run("status").unwrap()["service"]["installed"], true);
+}
+
+/// `cmux server logs` takes the short flags the Rex docs use, `-n N` for
+/// `--lines N` and `-f` for `--follow`. Other verbs keep such words as
+/// positionals (a file may be named `-n`).
+#[test]
+fn logs_takes_n_and_f_as_short_flags() {
+    let args = parse(&words("server logs -n 50 -f")).unwrap();
+    assert_eq!(args.verb, vec!["logs".to_owned()]);
+    assert_eq!(args.value("lines"), Some("50"));
+    assert!(args.has("follow"));
+    assert!(args.positionals.is_empty());
+    let args = parse(&words("--json logs -f -n=7")).unwrap();
+    assert_eq!((args.value("lines"), args.has("follow"), args.json), (Some("7"), true, true));
+    assert!(parse(&words("logs -n")).is_err(), "-n needs a value");
+    assert!(parse(&words("status -n 5")).is_err(), "status has no -n");
+    // Before the verb, as the long forms may be.
+    let args = parse(&words("server -f -n 3 logs")).unwrap();
+    assert_eq!((args.value("lines"), args.has("follow")), (Some("3"), true));
+    // Read in order with the long forms: the last one wins, and a last
+    // one with no value is an error.
+    assert_eq!(parse(&words("logs -n 5 --lines 10")).unwrap().value("lines"), Some("10"));
+    assert_eq!(parse(&words("logs --lines 10 -n 5")).unwrap().value("lines"), Some("5"));
+    assert!(parse(&words("logs -n 5 --lines")).is_err());
+    // -n takes only the next word, as --lines does.
+    assert!(parse(&words("logs -n --json 5")).is_err());
+    // After `--` they are words, and logs takes none.
+    assert!(parse(&words("logs -- -f")).is_err());
+    assert!(parse(&words("logs -- -n 5")).is_err());
+}
+
+#[test]
+fn upgrade_prefers_signed_envelope_arms_ratchet_and_refuses_downgrade_or_tampering() {
+    use base64::Engine as _;
+    use cmux_server::error::ExitKind;
+    use cmux_server::store::Store;
+
+    if cmux_server::sys::is_root() {
+        eprintln!("skipped: user-mode install refuses root");
+        return;
+    }
+    let env = Env::new();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let key = env.signer.key("current");
+    let ed_id = cmux_signed_envelope::key_id(&key.public_key);
+    let make_envelope = |sequence: u64, version: &'static str, purpose: &str| -> Vec<u8> {
+        let archive = files_package(&[("cmux", format!("cmux {version}").as_bytes())]);
+        let pkg = Pkg { name: "cmux", version, archive };
+        env.fetcher.serve(&pkg);
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&manifest(sequence, "2027-01-01T00:00:00Z", "1.0.0", &[&pkg]))
+                .unwrap();
+        doc["purpose"] = serde_json::json!(purpose);
+        let payload = serde_json::to_vec(&doc).unwrap();
+        let sig = env.signer.sign(&payload);
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1,
+            "payload": b64.encode(&payload),
+            "signatures": [{"key_id": ed_id, "sig": b64.encode(&sig)}],
+        }))
+        .unwrap()
+    };
+
+    let base = format!("https://chan.example.test/stable/{}", host::TARGET);
+    let env_url = format!("{base}/latest.envelope.json");
+
+    // 1. Tampered latest.envelope.json refuses upgrade and NEVER falls back to legacy latest.json.
+    env.publish(1, "1.0.0");
+    env.fetcher.put(&env_url, br#"{"schema":1,"payload":"e30=","signatures":[]}"#.to_vec());
+    let err = env.run(&format!("upgrade {CHAN}")).unwrap_err();
+    assert_eq!(err.kind, ExitKind::Verification, "{err:?}");
+
+    // 2. Valid signed envelope applies and arms the one-way envelope ratchet in <state>/.
+    env.fetcher.put(&env_url, make_envelope(2, "1.0.1", "cmux-server-manifest"));
+    let applied = env.run(&format!("upgrade {CHAN}")).unwrap();
+    assert_eq!(applied["to"], 2);
+    let layout =
+        host::layout_for(cmux_server_core::InstallMode::User, &env_for(env.tmp.path())).unwrap();
+    let store = Store::new(&layout);
+    assert!(store.manifest_ratchet_path().is_file());
+
+    // 3. Stripping latest.envelope.json to 404 refuses downgrade to legacy latest.json + .sig.
+    env.fetcher.files.lock().unwrap().remove(&env_url);
+    env.publish(3, "1.0.2");
+    let err = env.run(&format!("upgrade {CHAN}")).unwrap_err();
+    assert_eq!(err.kind, ExitKind::Verification, "{err:?}");
+    assert!(
+        err.message.contains("refusing legacy detached signature downgrade"),
+        "{}",
+        err.message
+    );
+
+    // 4. Corrupt ratchet file fails closed even for a freshly signed envelope.
+    std::fs::write(store.manifest_ratchet_path(), b"corrupt").unwrap();
+    env.fetcher.put(&env_url, make_envelope(4, "1.0.3", "cmux-server-manifest"));
+    let err = env.run(&format!("upgrade {CHAN}")).unwrap_err();
+    assert_eq!(err.kind, ExitKind::Verification, "{err:?}");
+}
+
+#[test]
+fn hybrid_manifest_envelope_verifies_enforces_purpose_and_arms_pq_ratchet() {
+    use aws_lc_rs::signature::{KeyPair as _, ML_DSA_87_SIGNING, PqdsaKeyPair};
+    use base64::Engine as _;
+    use cmux_server::store::verify_envelope;
+    use cmux_server_core::manifest::{ENVELOPE_PURPOSE, ManifestError, VerifyContext};
+    use cmux_signed_envelope::hybrid::{ALG, Partner, SIGNATURE_LEN};
+
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let signer = Signer::new(7);
+    let trusted_key = signer.key("release-2026");
+    let ed_id = cmux_signed_envelope::key_id(&trusted_key.public_key);
+    let pq = PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap();
+    let pq_raw = pq.public_key().as_ref().to_vec();
+    let partner = Partner::new(ed_id.clone(), pq_raw, false);
+    let partners = [partner.clone()];
+
+    let pkg = Pkg { name: "cmux", version: "1.0.1", archive: bin_package("cmux", b"cmux") };
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&manifest(42, "2027-01-01T00:00:00Z", "1.0.0", &[&pkg])).unwrap();
+    doc["purpose"] = serde_json::json!(ENVELOPE_PURPOSE);
+    let good_payload = serde_json::to_vec(&doc).unwrap();
+    let sign_env = |payload: &[u8], with_pq: bool| -> Vec<u8> {
+        let mut sigs = vec![serde_json::json!({
+            "key_id": ed_id,
+            "sig": b64.encode(signer.sign(payload)),
+        })];
+        if with_pq {
+            let mut buf = vec![0u8; SIGNATURE_LEN];
+            let n = pq.sign(payload, &mut buf).unwrap();
+            buf.truncate(n);
+            sigs.push(serde_json::json!({
+                "key_id": partner.id,
+                "alg": ALG,
+                "sig": b64.encode(&buf),
+            }));
+        }
+        serde_json::to_vec(&serde_json::json!({
+            "schema": 1,
+            "payload": b64.encode(payload),
+            "signatures": sigs,
+        }))
+        .unwrap()
+    };
+
+    let ratchet_dir = tempfile::tempdir().unwrap();
+    let ratchet = ratchet_dir.path().join("pq-ratchet.json");
+    let trusted = [trusted_key];
+    // rustfmt would move the struct-literal-ok comment off the literal's opening line.
+    #[rustfmt::skip]
+    let ctx = VerifyContext { // struct-literal-ok: borrowed fields, no Default
+        keys: &trusted,
+        now_ms: NOW_MS,
+        expected_channel: "stable",
+        last_applied: None,
+        running_cmux: "1.0.0",
+    };
+
+    // Wrong purpose is refused even under valid hybrid signature.
+    let mut wrong_doc = doc.clone();
+    wrong_doc["purpose"] = serde_json::json!("cmux-config-ring");
+    let wrong_env = sign_env(&serde_json::to_vec(&wrong_doc).unwrap(), true);
+    assert!(matches!(
+        verify_envelope(&wrong_env, &ctx, &partners, Some(&ratchet)),
+        Err(ManifestError::Invalid(_))
+    ));
+
+    // Valid hybrid envelope verifies, preserves TrustedKey.id, and arms the PQ ratchet.
+    let hybrid_env = sign_env(&good_payload, true);
+    let (verified, payload_bytes) =
+        verify_envelope(&hybrid_env, &ctx, &partners, Some(&ratchet)).unwrap();
+    assert_eq!(verified.key_id, "release-2026");
+    assert_eq!(verified.manifest.sequence, 42);
+    assert_eq!(payload_bytes, good_payload);
+    assert!(ratchet.is_file());
+
+    // Classical-only envelope is refused after PQ ratchet arms.
+    let classical_env = sign_env(&good_payload, false);
+    assert_eq!(
+        verify_envelope(&classical_env, &ctx, &partners, Some(&ratchet)),
+        Err(ManifestError::BadSignature)
+    );
 }

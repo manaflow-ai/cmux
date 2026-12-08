@@ -52,7 +52,10 @@ those defaults; they never invent a third model.
   ("⌥ Push: the column grows and moves the columns after it"); it names only modes that apply to the
   handle and goes on release. While Shift is held, the snap haptic (`.alignment`) plays when the snap (or
   preset width) the release would land on changes, on split dividers and column edges.
-- Double-click stays: a split divider evens its chain, a column edge steps to the next preset.
+- Double-click stays: a split divider evens its whole same-axis chain, sized for the chain's container (a cell
+  whose panes need more than an even share keeps its minimum and the others share the rest equally); a row
+  edge evens its column's rows so they fit (`SetRowHeights` with `fit`); a column edge steps to the next
+  preset (https://github.com/manaflow-ai/cmux/issues/57175).
 - Row edges ignore the modifiers (their own fit-and-scroll rules, rows.md Z1).
 - Option on a vertical divider, a `splits` screen or a docked column has nothing to push: the drag is
   a plain one and no hint shows.
@@ -64,10 +67,12 @@ secondary click only when pressed before the press, and the handle has no menu.
 
 ## Daemon and undo
 
-Unchanged wire: a drag still sends only its ended values, one command per changed split or column, all
-under one `LayoutTransactionID`. Option on a split sends its ratios and the column width; Command on a
-column edge sends every column's width. Single-op atomicity for multi-value drags waits for
-`LayoutOp` batches (column-sizing.md, agreed op shapes).
+A drag still sends only its ended values, all under one `LayoutTransactionID`. Option on a split sends
+its ratios and the column width; Command on a column edge sends every column's width. A release of more
+than one value goes as one `set-layout-sizes` command (`layout-sizes-batch-v1`): one daemon commit, every
+value or none, one undo step. A daemon without the capability, and a release of more than 64 values, gets
+one command per changed split or column, as before; there a value the daemon refuses leaves the values
+before it applied. A keyboard trade's two widths go the same way.
 
 ## Tests
 

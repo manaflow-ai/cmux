@@ -135,3 +135,29 @@ fn only_a_used_up_window_is_a_limit_reached() {
     assert!(usage_limit_reached(Some(&resets), 1_999));
     assert!(!usage_limit_reached(Some(&resets), 2_000));
 }
+
+/// Claude Code retrying a refused model call (`api_retry`, 2.1.332) says so as `modelRetry`, so
+/// the turn's activity names it (`hub/activity.rs`) instead of a silent running turn.
+#[tokio::test]
+async fn an_api_retry_names_the_model_retry() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let line = json!({"type": "system", "subtype": "api_retry", "attempt": 3, "max_retries": 10,
+        "retry_delay_ms": 4000, "error_status": 429, "error": "rate_limit",
+        "uuid": "u-2", "session_id": "s-1"});
+    let got: Vec<Value> = t
+        .inbound(&line)
+        .await
+        .iter()
+        .filter_map(|m| match m {
+            Message::Notification { params, .. } => {
+                params.as_ref()?.pointer("/update/_meta/acpmux/modelRetry").cloned()
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![json!({"attempt": 3, "maxRetries": 10, "retryDelayMs": 4000,
+            "errorStatus": 429, "error": "rate_limit"})]
+    );
+}

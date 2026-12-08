@@ -61,7 +61,7 @@
 .cv-notice__tag {
   display: inline-block;
   margin-inline-end: var(--ds-space-1);
-  padding: 0 4px;
+  padding: 0 var(--ds-space-fixed-1);
   border-radius: 4px;
   font-size: 0.8em;
   font-weight: 600;
@@ -76,4 +76,13 @@
 .cv-notice__tag[data-severity="warn"] {
   color: var(--agent-status-warning);
   background: color-mix(in srgb, var(--agent-status-warning) 16%, transparent);
+}
+/* `wrap` body look (noticeLook.ts, a gallery version): while open, the line's title wraps whole and
+   the panel holds the body alone. */
+.cv-received.cv-notice.body-wrap[data-open] .cv-notice__title {
+  flex-wrap: wrap;
+}
+.cv-received.cv-notice.body-wrap[data-open] .cv-notice__lead {
+  overflow: visible;
+  white-space: normal;
 }

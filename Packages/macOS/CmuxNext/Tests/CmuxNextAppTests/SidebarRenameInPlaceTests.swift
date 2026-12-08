@@ -122,14 +122,24 @@ import Testing
         let font = row.title.font
 
         let title = list.convert(row.title.frame, from: row)
+        row.isHovered = true
+        row.layoutSubtreeIfNeeded()
+        #expect(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "the hovered workspace row shows no close x")
+
         try harness.doubleClick(at: NSPoint(x: title.minX + 4, y: title.midY))
         let field = try #require(harness.field, "a double-click on the workspace did not open the rename")
+        row.layoutSubtreeIfNeeded()
+        #expect(!field.drawsBackground, "the rename field draws a second fill over the row")
+        #expect(row.closeSlot.made.map { $0.isHidden || $0.alphaValue == 0 } == true, "the close x stayed visible while renaming")
+        #expect(row.moreSlot.made.map { $0.isHidden || $0.alphaValue == 0 } ?? true, "the more button stayed visible while renaming")
         Self.expectSame(before, harness.rowFrames, "while renaming")
         #expect(field.font == font, "the editor's font \(String(describing: field.font)) is not the title's \(font)")
         let editing = try Self.editorPen(field, in: list)
         #expect(Self.samePixel(editing, pen, scale: scale), "the editor's text starts at \(editing), the title's at \(pen)")
 
         list.inlineRename.end(commit: false)
+        row.layoutSubtreeIfNeeded()
+        #expect(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "the close x did not return after renaming")
         Self.expectSame(before, harness.rowFrames, "after renaming")
     }
 

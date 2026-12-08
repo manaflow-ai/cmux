@@ -42,8 +42,7 @@ fn the_terminal_revision_read_does_not_wait_for_the_registry_lock() {
         Some(Some(expected)),
         "the terminal revision read waited for the held registry lock"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -90,6 +89,7 @@ fn a_progress_report_reads_only_its_own_terminals_tabs() {
         "resource_column_docks",
         "resource_lone_docks",
         "resource_parked_splits",
+        "resource_floating_panes",
     ] {
         assert!(
             !read.contains(table),
@@ -137,8 +137,7 @@ fn a_committed_read_during_an_open_write_transaction_sees_only_committed_data() 
         "a committed read returned uncommitted data or no reader exists"
     );
     assert_eq!(mux.terminal_registry_revision().unwrap(), committed + 1000, "the commit is read");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -331,8 +330,7 @@ fn list_reads_answer_while_a_writer_holds_the_registry_lock() {
             assert_eq!(ids(&response["result"]), ids(expected), "{operation} listed the same rows");
         }
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -418,8 +416,7 @@ fn a_committed_read_does_not_wait_for_another_committed_read() {
     release.send(()).unwrap();
     assert_eq!(holder.join().unwrap(), expected);
     assert_eq!(during.expect("a committed read waited for another committed read"), expected);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -459,8 +456,7 @@ fn committed_reads_past_the_pool_wait_for_a_connection_and_open_no_more() {
         assert_eq!(holder.join().unwrap(), expected);
     }
     assert_eq!(mux.registry_connection.committed_readers_open(), COMMITTED_READERS);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -485,8 +481,7 @@ fn a_committed_read_that_panics_frees_its_connection() {
         expected
     );
     assert_eq!(mux.registry_connection.committed_readers_open(), 1);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -500,6 +495,16 @@ fn point_reads_do_not_wait_for_a_full_reader_pool() {
     use crate::workspace_registry::registry_connection::COMMITTED_READERS;
     let (mux, root) = persistent_mux("point-reads");
     mux.new_workspace(None, Some((80, 24))).unwrap();
+    // The terminal publisher commits what the new terminal's output reports
+    // (its directory, a program status) on a thread of its own. Such a commit
+    // between this test's 2 reads of the cursor moves the cursor, and the
+    // compare below then fails for no fault of a point read. So the publisher
+    // ends the job that it has, and takes no job while the test compares.
+    assert!(
+        mux.wait_for_terminal_publisher_for_test(Duration::from_secs(10)),
+        "the publisher did not finish"
+    );
+    let publisher = mux.hold_terminal_publisher_for_test();
     let revision = mux.terminal_registry_revision().unwrap();
     let cursor = crate::resource_api::public_session_cursor(&mux).unwrap();
     let (entered, inside) = std::sync::mpsc::sync_channel(COMMITTED_READERS);
@@ -534,7 +539,7 @@ fn point_reads_do_not_wait_for_a_full_reader_pool() {
     assert_eq!(during_revision, Some(revision));
     assert_eq!(during_cursor, Some(cursor));
     assert_eq!(mux.registry_connection.committed_readers_open(), COMMITTED_READERS);
-    mux.shutdown();
-    drop(mux);
+    drop(publisher);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }

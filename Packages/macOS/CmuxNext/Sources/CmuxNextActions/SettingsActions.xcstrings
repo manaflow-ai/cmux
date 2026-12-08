@@ -1,6 +1,10 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "action.appearance.mode.system": {"comment":"Command palette and CLI: set the app's appearance (appearance.mode) to Match System. Every title starts with the same word so typing it lists all three.","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Appearance: Match System"}},"ar":{"stringUnit":{"state":"needs_review","value":"المظهر: مطابقة النظام"}},"bs":{"stringUnit":{"state":"needs_review","value":"Izgled: Prati sistem"}},"da":{"stringUnit":{"state":"needs_review","value":"Udseende: Følg systemet"}},"de":{"stringUnit":{"state":"needs_review","value":"Erscheinungsbild: Wie System"}},"es":{"stringUnit":{"state":"needs_review","value":"Apariencia: Igual que el sistema"}},"fr":{"stringUnit":{"state":"needs_review","value":"Apparence: Comme le système"}},"it":{"stringUnit":{"state":"needs_review","value":"Aspetto: Come il sistema"}},"ja":{"stringUnit":{"state":"needs_review","value":"外観：システムに合わせる"}},"km":{"stringUnit":{"state":"needs_review","value":"រូបរាង: តាមប្រព័ន្ធ"}},"ko":{"stringUnit":{"state":"needs_review","value":"모양: 시스템과 일치"}},"nb":{"stringUnit":{"state":"needs_review","value":"Utseende: Følg systemet"}},"pl":{"stringUnit":{"state":"needs_review","value":"Wygląd: Zgodnie z systemem"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Aparência: Igual ao sistema"}},"ru":{"stringUnit":{"state":"needs_review","value":"Оформление: Как в системе"}},"th":{"stringUnit":{"state":"needs_review","value":"ลักษณะที่ปรากฏ: ตามระบบ"}},"tr":{"stringUnit":{"state":"needs_review","value":"Görünüm: Sistemle Aynı"}},"uk":{"stringUnit":{"state":"needs_review","value":"Вигляд: Як у системі"}},"vi":{"stringUnit":{"state":"needs_review","value":"Giao diện: Theo hệ thống"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"外观：跟随系统"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"外觀：跟隨系統"}}}},
+    "action.appearance.mode.light": {"comment":"Command palette and CLI: set the app's appearance (appearance.mode) to Light. Every title starts with the same word so typing it lists all three.","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Appearance: Light"}},"ar":{"stringUnit":{"state":"needs_review","value":"المظهر: فاتح"}},"bs":{"stringUnit":{"state":"needs_review","value":"Izgled: Svijetlo"}},"da":{"stringUnit":{"state":"needs_review","value":"Udseende: Lyst"}},"de":{"stringUnit":{"state":"needs_review","value":"Erscheinungsbild: Hell"}},"es":{"stringUnit":{"state":"needs_review","value":"Apariencia: Claro"}},"fr":{"stringUnit":{"state":"needs_review","value":"Apparence: Clair"}},"it":{"stringUnit":{"state":"needs_review","value":"Aspetto: Chiaro"}},"ja":{"stringUnit":{"state":"needs_review","value":"外観：ライト"}},"km":{"stringUnit":{"state":"needs_review","value":"រូបរាង: ភ្លឺ"}},"ko":{"stringUnit":{"state":"needs_review","value":"모양: 라이트"}},"nb":{"stringUnit":{"state":"needs_review","value":"Utseende: Lyst"}},"pl":{"stringUnit":{"state":"needs_review","value":"Wygląd: Jasny"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Aparência: Clara"}},"ru":{"stringUnit":{"state":"needs_review","value":"Оформление: Светлое"}},"th":{"stringUnit":{"state":"needs_review","value":"ลักษณะที่ปรากฏ: สว่าง"}},"tr":{"stringUnit":{"state":"needs_review","value":"Görünüm: Açık"}},"uk":{"stringUnit":{"state":"needs_review","value":"Вигляд: Світлий"}},"vi":{"stringUnit":{"state":"needs_review","value":"Giao diện: Sáng"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"外观：浅色"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"外觀：淺色"}}}},
+    "action.appearance.mode.dark": {"comment":"Command palette and CLI: set the app's appearance (appearance.mode) to Dark. Every title starts with the same word so typing it lists all three.","extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Appearance: Dark"}},"ar":{"stringUnit":{"state":"needs_review","value":"المظهر: داكن"}},"bs":{"stringUnit":{"state":"needs_review","value":"Izgled: Tamno"}},"da":{"stringUnit":{"state":"needs_review","value":"Udseende: Mørkt"}},"de":{"stringUnit":{"state":"needs_review","value":"Erscheinungsbild: Dunkel"}},"es":{"stringUnit":{"state":"needs_review","value":"Apariencia: Oscuro"}},"fr":{"stringUnit":{"state":"needs_review","value":"Apparence: Sombre"}},"it":{"stringUnit":{"state":"needs_review","value":"Aspetto: Scuro"}},"ja":{"stringUnit":{"state":"needs_review","value":"外観：ダーク"}},"km":{"stringUnit":{"state":"needs_review","value":"រូបរាង: ងងឹត"}},"ko":{"stringUnit":{"state":"needs_review","value":"모양: 다크"}},"nb":{"stringUnit":{"state":"needs_review","value":"Utseende: Mørkt"}},"pl":{"stringUnit":{"state":"needs_review","value":"Wygląd: Ciemny"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Aparência: Escura"}},"ru":{"stringUnit":{"state":"needs_review","value":"Оформление: Тёмное"}},"th":{"stringUnit":{"state":"needs_review","value":"ลักษณะที่ปรากฏ: มืด"}},"tr":{"stringUnit":{"state":"needs_review","value":"Görünüm: Koyu"}},"uk":{"stringUnit":{"state":"needs_review","value":"Вигляд: Темний"}},"vi":{"stringUnit":{"state":"needs_review","value":"Giao diện: Tối"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"外观：深色"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"外觀：深色"}}}},
+    "action.customize.library.reset": {"extractionState":"manual","localizations":{"ar":{"stringUnit":{"state":"needs_review","value":"إعادة تعيين مكتبة التخصيص"}},"bs":{"stringUnit":{"state":"needs_review","value":"Resetuj biblioteku prilagođavanja"}},"da":{"stringUnit":{"state":"needs_review","value":"Nulstil tilpasningsbibliotek"}},"de":{"stringUnit":{"state":"needs_review","value":"Anpassungsbibliothek zurücksetzen"}},"en":{"stringUnit":{"state":"translated","value":"Reset Customization Library"}},"es":{"stringUnit":{"state":"needs_review","value":"Restablecer biblioteca de personalización"}},"fr":{"stringUnit":{"state":"needs_review","value":"Réinitialiser la bibliothèque de personnalisation"}},"it":{"stringUnit":{"state":"needs_review","value":"Reimposta libreria di personalizzazione"}},"ja":{"stringUnit":{"state":"needs_review","value":"カスタマイズライブラリをリセット"}},"km":{"stringUnit":{"state":"needs_review","value":"កំណត់បណ្ណាល័យប្ដូរតាមបំណងឡើងវិញ"}},"ko":{"stringUnit":{"state":"needs_review","value":"사용자화 라이브러리 재설정"}},"nb":{"stringUnit":{"state":"needs_review","value":"Tilbakestill tilpasningsbiblioteket"}},"pl":{"stringUnit":{"state":"needs_review","value":"Resetuj bibliotekę dostosowań"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Redefinir biblioteca de personalização"}},"ru":{"stringUnit":{"state":"needs_review","value":"Сбросить библиотеку настроек"}},"th":{"stringUnit":{"state":"needs_review","value":"รีเซ็ตคลังการปรับแต่ง"}},"tr":{"stringUnit":{"state":"needs_review","value":"Özelleştirme Kitaplığını Sıfırla"}},"uk":{"stringUnit":{"state":"needs_review","value":"Скинути бібліотеку налаштувань"}},"vi":{"stringUnit":{"state":"needs_review","value":"Đặt lại thư viện tùy chỉnh"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"重置自定义库"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"重設自訂資料庫"}}}},
     "action.palette.clearSearchHistory": {
       "extractionState": "manual",
       "localizations": {
@@ -165,127 +169,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Home"
+            "value": "Chief"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "الرئيسية"
+            "value": "Chief"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Početna"
+            "value": "Chief"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Hjem"
+            "value": "Chief"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Home"
+            "value": "Chief"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Inicio"
+            "value": "Chief"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Accueil"
+            "value": "Chief"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Home"
+            "value": "Chief"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ホーム"
+            "value": "Chief"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ទំព័រដើម"
+            "value": "Chief"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "홈"
+            "value": "Chief"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Hjem"
+            "value": "Chief"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Strona główna"
+            "value": "Chief"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Início"
+            "value": "Chief"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Главная"
+            "value": "Chief"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "หน้าแรก"
+            "value": "Chief"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ana Sayfa"
+            "value": "Chief"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Головна"
+            "value": "Chief"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Trang chủ"
+            "value": "Chief"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "主页"
+            "value": "Chief"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "主頁"
+            "value": "Chief"
           }
         }
       }
@@ -3315,402 +3319,6 @@
         }
       }
     },
-    "action.appearance.chromeStyle.default": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Default. Every title starts with the same words so typing them lists all styles.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Window Style: Default"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "نمط النافذة: افتراضي"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stil prozora: Zadano"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vinduesstil: Standard"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Fensterstil: Standard"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo de ventana: Predeterminado"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Style de fenêtre: Par défaut"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stile finestra: Predefinito"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ウインドウスタイル：デフォルト"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: លំនាំដើម"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "창 스타일: 기본값"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vindusstil: Standard"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Styl okna: Domyślny"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo da janela: Padrão"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль окна: По умолчанию"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: ค่าเริ่มต้น"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pencere Stili: Varsayılan"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль вікна: Типовий"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Kiểu cửa sổ: Mặc định"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "窗口样式：默认"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "視窗樣式：預設"
-          }
-        }
-      }
-    },
-    "action.appearance.chromeStyle.card": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Card. Every title starts with the same words so typing them lists all styles.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Window Style: Card"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "نمط النافذة: بطاقة"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stil prozora: Kartica"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vinduesstil: Kort"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Fensterstil: Karte"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo de ventana: Tarjeta"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Style de fenêtre: Carte"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stile finestra: Scheda"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ウインドウスタイル：カード"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: កាត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "창 스타일: 카드"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vindusstil: Kort"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Styl okna: Karta"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo da janela: Cartão"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль окна: Карточка"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: การ์ด"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pencere Stili: Kart"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль вікна: Картка"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Kiểu cửa sổ: Thẻ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "窗口样式：卡片"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "視窗樣式：卡片"
-          }
-        }
-      }
-    },
-    "action.appearance.chromeStyle.cardOutlined": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Card with Outlines. Every title starts with the same words so typing them lists all styles.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Window Style: Card with Outlines"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "نمط النافذة: بطاقة بحدود"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stil prozora: Kartica s obrubima"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vinduesstil: Kort med konturer"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Fensterstil: Karte mit Umrissen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo de ventana: Tarjeta con contornos"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Style de fenêtre: Carte avec contours"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stile finestra: Scheda con contorni"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ウインドウスタイル：カード（枠線あり）"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: កាតមានគែម"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "창 스타일: 윤곽선 있는 카드"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vindusstil: Kort med omriss"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Styl okna: Karta z obramowaniem"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo da janela: Cartão com contornos"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль окна: Карточка с контурами"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: การ์ดมีเส้นขอบ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pencere Stili: Çerçeveli kart"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль вікна: Картка з контурами"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Kiểu cửa sổ: Thẻ có viền"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "窗口样式：带轮廓的卡片"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "視窗樣式：帶輪廓的卡片"
-          }
-        }
-      }
-    },
     "action.appearance.chromeStyle.flat": {
       "comment": "Command palette: switch the window style (appearance.chromeStyle) to Flat. Every title starts with the same words so typing them lists all styles.",
       "extractionState": "manual",
@@ -3843,662 +3451,266 @@
         }
       }
     },
-    "action.appearance.chromeStyle.flatSidebarLine": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Flat with Sidebar Line. Every title starts with the same words so typing them lists all styles.",
+    "action.appearance.chromeStyle.shell": {
+      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Shell. Every title starts with the same words so typing them lists all styles.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Window Style: Flat with Sidebar Line"
+            "value": "Window Style: Shell"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "نمط النافذة: مسطح مع خط الشريط الجانبي"
+            "value": "نمط النافذة: غلاف"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Stil prozora: Ravno s linijom bočne trake"
+            "value": "Stil prozora: Okvir"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vinduesstil: Flad med sidepanelstreg"
+            "value": "Vinduesstil: Skal"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fensterstil: Flach mit Seitenleistenlinie"
+            "value": "Fensterstil: Rahmen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Estilo de ventana: Plano con línea de barra lateral"
+            "value": "Estilo de ventana: Marco"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Style de fenêtre: Plat avec ligne de barre latérale"
+            "value": "Style de fenêtre: Cadre"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Stile finestra: Piatto con linea della barra laterale"
+            "value": "Stile finestra: Guscio"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ウインドウスタイル：フラット（サイドバー線あり）"
+            "value": "ウインドウスタイル：シェル"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: រាបស្មើមានបន្ទាត់របារចំហៀង"
+            "value": "រចនាប័ទ្មបង្អួច: សំបក"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "창 스타일: 사이드바 선 있는 플랫"
+            "value": "창 스타일: 셸"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vindusstil: Flat med sidepanellinje"
+            "value": "Vindusstil: Skall"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Styl okna: Płaski z linią paska bocznego"
+            "value": "Styl okna: Powłoka"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Estilo da janela: Plano com linha da barra lateral"
+            "value": "Estilo da janela: Moldura"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Стиль окна: Плоский с линией боковой панели"
+            "value": "Стиль окна: Оболочка"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: แบนมีเส้นแถบด้านข้าง"
+            "value": "สไตล์หน้าต่าง: เชลล์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pencere Stili: Kenar çubuğu çizgili düz"
+            "value": "Pencere Stili: Kabuk"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Стиль вікна: Плаский з лінією бічної панелі"
+            "value": "Стиль вікна: Оболонка"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kiểu cửa sổ: Phẳng có đường thanh bên"
+            "value": "Kiểu cửa sổ: Khung"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "窗口样式：扁平（带边栏线）"
+            "value": "窗口样式：外壳"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "視窗樣式：扁平（帶側邊欄線）"
+            "value": "視窗樣式：外殼"
           }
         }
       }
     },
-    "action.appearance.chromeStyle.bare": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Bare. Every title starts with the same words so typing them lists all styles.",
+    "action.appearance.chromeStyle.connectedTabSheet": {
+      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Connected Tab Sheet. Every title starts with the same words so typing them lists all styles.",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Window Style: Bare"
+            "value": "Window Style: Connected Tab Sheet"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "نمط النافذة: مجرد"
+            "value": "نمط النافذة: ورقة ألسنة متصلة"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Stil prozora: Bez linija"
+            "value": "Stil prozora: Povezani list kartica"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vinduesstil: Uden streger"
+            "value": "Vinduesstil: Forbundet faneark"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fensterstil: Ohne Linien"
+            "value": "Fensterstil: Verbundenes Tab-Blatt"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Estilo de ventana: Sin líneas"
+            "value": "Estilo de ventana: Hoja de pestañas conectada"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Style de fenêtre: Sans lignes"
+            "value": "Style de fenêtre: Feuille d'onglets connectée"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Stile finestra: Senza linee"
+            "value": "Stile finestra: Foglio schede connesso"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ウインドウスタイル：線なし"
+            "value": "ウインドウスタイル：連結タブシート"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: គ្មានបន្ទាត់"
+            "value": "រចនាប័ទ្មបង្អួច: សន្លឹកផ្ទាំងភ្ជាប់គ្នា"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "창 스타일: 선 없음"
+            "value": "창 스타일: 연결된 탭 시트"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Vindusstil: Uten linjer"
+            "value": "Vindusstil: Tilkoblet faneark"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Styl okna: Bez linii"
+            "value": "Styl okna: Połączony arkusz kart"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Estilo da janela: Sem linhas"
+            "value": "Estilo da janela: Folha de abas conectada"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Стиль окна: Без линий"
+            "value": "Стиль окна: Связанный лист вкладок"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: ไม่มีเส้น"
+            "value": "สไตล์หน้าต่าง: แผ่นแท็บเชื่อมต่อ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Pencere Stili: Çizgisiz"
+            "value": "Pencere Stili: Bağlı Sekme Sayfası"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Стиль вікна: Без ліній"
+            "value": "Стиль вікна: Пов'язаний аркуш вкладок"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Kiểu cửa sổ: Không đường kẻ"
+            "value": "Kiểu cửa sổ: Trang tab liền mạch"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "窗口样式：无线条"
+            "value": "窗口样式：相连标签页"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "視窗樣式：無線條"
-          }
-        }
-      }
-    },
-    "action.appearance.chromeStyle.panes": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Panes. Every title starts with the same words so typing them lists all styles.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Window Style: Panes"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "نمط النافذة: أجزاء"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stil prozora: Okna"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vinduesstil: Ruder"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Fensterstil: Bereiche"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo de ventana: Paneles"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Style de fenêtre: Panneaux"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stile finestra: Riquadri"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ウインドウスタイル：ペイン"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: ផ្ទាំង"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "창 스타일: 창 분할"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vindusstil: Ruter"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Styl okna: Panele"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo da janela: Painéis"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль окна: Панели"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: บานหน้าต่าง"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pencere Stili: Bölmeler"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль вікна: Панелі"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Kiểu cửa sổ: Ngăn"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "窗口样式：窗格"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "視窗樣式：窗格"
-          }
-        }
-      }
-    },
-    "action.appearance.chromeStyle.twoTone": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Two-Tone. Every title starts with the same words so typing them lists all styles.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Window Style: Two-Tone"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "نمط النافذة: لونان"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stil prozora: Dvobojno"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vinduesstil: Totonet"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Fensterstil: Zweifarbig"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo de ventana: Bicolor"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Style de fenêtre: Bicolore"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stile finestra: Bicolore"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ウインドウスタイル：ツートーン"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: ពីរពណ៌"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "창 스타일: 투톤"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vindusstil: Tofarget"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Styl okna: Dwukolorowy"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo da janela: Duas cores"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль окна: Двухцветный"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: สองโทน"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pencere Stili: İki tonlu"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль вікна: Двоколірний"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Kiểu cửa sổ: Hai tông màu"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "窗口样式：双色"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "視窗樣式：雙色"
-          }
-        }
-      }
-    },
-    "action.appearance.chromeStyle.floating": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Floating Panes. Every title starts with the same words so typing them lists all styles.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Window Style: Floating Panes"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "نمط النافذة: أجزاء عائمة"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stil prozora: Plutajuća okna"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vinduesstil: Svævende ruder"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Fensterstil: Schwebende Bereiche"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo de ventana: Paneles flotantes"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Style de fenêtre: Panneaux flottants"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stile finestra: Riquadri flottanti"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ウインドウスタイル：フローティングペイン"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: ផ្ទាំងអណ្ដែត"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "창 스타일: 떠 있는 창 분할"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vindusstil: Flytende ruter"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Styl okna: Pływające panele"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo da janela: Painéis flutuantes"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль окна: Плавающие панели"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: บานหน้าต่างลอย"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pencere Stili: Yüzen Bölmeler"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль вікна: Плаваючі панелі"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Kiểu cửa sổ: Ngăn nổi"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "窗口样式：浮动窗格"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "視窗樣式：浮動窗格"
+            "value": "視窗樣式：相連標籤頁"
           }
         }
       }
@@ -5291,138 +4503,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "將所有標籤頁移到新工作區"
-          }
-        }
-      }
-    },
-    "action.appearance.chromeStyle.blocks": {
-      "comment": "Command palette: switch the window style (appearance.chromeStyle) to Blocks. Every title starts with the same words so typing them lists all styles.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Window Style: Blocks"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "نمط النافذة: كتل"
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stil prozora: Blokovi"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vinduesstil: Blokke"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Fensterstil: Blöcke"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo de ventana: Bloques"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Style de fenêtre: Blocs"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Stile finestra: Blocchi"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "ウインドウスタイル：ブロック"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "រចនាប័ទ្មបង្អួច: ប្លុក"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "창 스타일: 블록"
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Vindusstil: Blokker"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Styl okna: Bloki"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Estilo da janela: Blocos"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль окна: Блоки"
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "สไตล์หน้าต่าง: บล็อก"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Pencere Stili: Bloklar"
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Стиль вікна: Блоки"
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Kiểu cửa sổ: Khối"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "窗口样式：色块"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "視窗樣式：色塊"
           }
         }
       }

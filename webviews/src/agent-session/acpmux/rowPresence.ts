@@ -1,6 +1,5 @@
 // A menu's rows as they settle while it is open. A menu opens with its final rows (the state its
-// rows depend on is read before it shows: cloudMachines.ts keeps the Cloud account across page
-// loads), so on open nothing moves. When the data truly changes while the menu is open (a machine
+// rows depend on is read before it shows), so on open nothing moves. When the data truly changes while the menu is open (a machine
 // connects, an account answer lands), a row that arrives grows in and fades in, and one that goes
 // keeps its place, disabled, while it shrinks and fades out: height and opacity in one transition,
 // never a pop (Leo, 2026-11-07: "if we do ever encounter those situations, we want to have, like,
@@ -8,10 +7,11 @@
 // search typed) is no data change: its rows replace the old ones at once, as filtering always did.
 import { useEffect, useState } from "react";
 import { isAgentMotionOff } from "../shared/motion";
+import { MOTION_MS } from "../../motion/scale.generated";
 
 /// How long a leaving row stays in the list: the menu row motion's length (`--agent-motion-move`,
 /// cmux-motion standard), read from the page when it can be.
-const LEAVE_FALLBACK_MS = 180;
+const LEAVE_FALLBACK_MS = MOTION_MS.standard;
 
 /// `swap`: the row stays and only its words change (Cloud to Sign in for Cloud); they fade in.
 export type RowMotion = "enter" | "leave" | "swap";

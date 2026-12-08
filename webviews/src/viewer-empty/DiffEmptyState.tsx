@@ -20,6 +20,7 @@ import {
   parseChosenPath,
   parseRecents,
   tildePath,
+  type DiffLostTab,
   type EmptySourceKind,
   type RecentItem,
 } from "./ops";
@@ -65,12 +66,34 @@ export interface DiffEmptyStateProps {
   label: DiffViewerLabelResolver;
   /** The page config `cmux.diff.open` answered. */
   onOpened(config: unknown): void;
+  /** Why the tab lost what it showed (#76283): the title and one line say so. */
+  lost?: DiffLostTab | null;
   now?: number;
+}
+
+/** The title and the one line of a tab that lost what it showed; null for a plain empty tab. */
+export function lostCopy(lost: DiffLostTab | null | undefined, strings: Strings, home: string | null) {
+  if (!lost) return null;
+  const { t, format } = strings;
+  const where = lost.path ? tildePath(lost.path, home) : "";
+  switch (lost.kind) {
+    case "missing":
+      return { title: t(E.lostMissingTitle), detail: where ? format(E.lostMissingDetail, where) : t(E.lostUnknownDetail) };
+    case "machine":
+      return {
+        title: t(E.lostMachineTitle),
+        detail: format(E.lostMachineDetail, lost.machine ?? "", lost.path ? baseName(lost.path) : ""),
+      };
+    case "chatPatch":
+      return { title: t(E.lostChatTitle), detail: t(E.lostChatDetail) };
+    default:
+      return { title: t(E.diffTitle), detail: t(E.lostUnknownDetail) };
+  }
 }
 
 type Step = { kind: "list" } | { kind: "source"; path: string; source: EmptySourceKind };
 
-export function DiffEmptyState({ client, strings, label, onOpened, now }: DiffEmptyStateProps) {
+export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: DiffEmptyStateProps) {
   const { t } = strings;
   const [recents, setRecents] = useState<RecentItem[] | null>(null);
   const [home, setHome] = useState<string | null>(null);
@@ -133,12 +156,13 @@ export function DiffEmptyState({ client, strings, label, onOpened, now }: DiffEm
     else setError(strings.format(E.errorOpen, item.name));
   };
 
+  const copy = lostCopy(lost, strings, home);
   return (
     <div ref={mountRef} className="ve-root">
       <EmptyState
         kind="diff"
-        title={t(E.diffTitle)}
-        subtitle={t(E.diffSubtitle)}
+        title={copy?.title ?? t(E.diffTitle)}
+        detail={copy?.detail}
         dropText={t(E.dropFolder)}
         onDrop={onDrop}
         error={error}

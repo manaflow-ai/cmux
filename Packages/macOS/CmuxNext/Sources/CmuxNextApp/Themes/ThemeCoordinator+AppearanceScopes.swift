@@ -30,8 +30,8 @@ extension ThemeCoordinator {
     /// The value `target` sets for `property` itself (nil: it inherits).
     func ownValue(_ property: AppearanceProperty, of target: AppearanceTarget) -> String? {
         switch (property, target) {
-        case (.theme, .window(let profile)): return roomTheme(profile)
-        case (.theme, .workspace(let id)): return workspaceTheme(id)
+        case (.theme, .window(let profile)): return theme(.room(profile))
+        case (.theme, .workspace(let id)): return theme(.workspace(id))
         case (.background, .workspace(let id)): return workspaceBackground(id)
         case (.opacity, .workspace(let id)): return workspaceOpacity(id).map { String($0) }
         default: return scopeKey(target).flatMap { appearanceScopes.background(for: "\($0)|\(property.rawValue)") }
@@ -82,6 +82,9 @@ extension ThemeCoordinator {
     func applyPaneBackground(_ pane: PaneController, waitsForTerminal: Bool? = nil) {
         let area = pane.view.contentHost, waits = waitsForTerminal ?? (area.waitingGround != nil)
         defer { area.waitingGround = waits ? TerminalHostView.ground(theme: resolver.resolve(area.themeScope.effectiveSpec)?.config, in: area) : nil }
+        // Its place among its workspace's panes picks its picture of the theme's pane art (`appearance.paneArt.*`).
+        let index = pane.workspace?.workspace.screens.flatMap(\.panes).firstIndex { $0.handle == pane.pane.handle } ?? 0
+        if index != pane.view.backdropState.artIndex { pane.view.backdropState.artIndex = index; pane.view.paintPaneBackdrop() }
         // Nothing stored anywhere below the app: the common case does no work.
         guard !appearanceScopes.backgrounds.isEmpty || pane.view.backdropState.hasOwnValues else { return }
         let own = { (property: AppearanceProperty) in self.ownValue(property, of: .pane(pane)) }

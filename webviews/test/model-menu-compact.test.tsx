@@ -3,15 +3,19 @@
 // 2026-11-03 a menu with a harness rail is columns (QuickModelColumns): the rail (Starred, then each
 // harness), the tab's models, then the shown model's settings (Effort levels, Fast as a switch). The
 // account is an avatar in the search row whose card lists the acpmux routes that serve the chat and
-// switches the chat's route. A started chat or a machine profile has no rail and keeps the list menu.
+// switches the chat's route. A machine profile has no rail and keeps the list menu; a started chat has the rail (cmux#55750).
 // The real composer, catalog and menu, in JSDOM.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import type { UpdateOffer } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
-import { DEFAULT_COMPOSER, setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { DEFAULT_COMPOSER, setComposerSettings } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composerSettings"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -96,6 +100,8 @@ async function mount(
   listed: unknown,
   options: {
     fast?: boolean;
+    /** The agent starts a new model on its own level and Fast off, as Codex does on a switch. */
+    modelResets?: boolean;
     refuse?: boolean;
     turnCount?: number;
     model?: string;
@@ -216,7 +222,9 @@ async function mount(
         pickerCatalog={picker.catalog}
         onModel={(model) => {
           sent.push({ method: "model", value: model });
-          setState((current) => ({ ...current, model }));
+          setState((current) =>
+            options.modelResets ? { ...current, model, effort: "medium", fast: "off" } : { ...current, model },
+          );
         }}
         onMode={() => undefined}
         onEffort={(id, value) => {
@@ -306,7 +314,8 @@ async function openCard() {
   const avatar = cols()!.querySelector<HTMLElement>("button.acpmux-cols-profile");
   expect(avatar, "the account avatar").not.toBeNull();
   await click(avatar!);
-  const card = cols()!.querySelector<HTMLElement>(".acpmux-cols-card");
+  // The card is its own popover beside the menu (cmux#66084), not inside it.
+  const card = doc().querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   return card!;
 }
@@ -437,7 +446,7 @@ test("Account preserves the selected legacy route while hiding other unknown rou
   expect(cardRows(card).map(nameOf)).toEqual(["CLI login"]);
 });
 
-// Leo 2026-10-29: "Why the fuck did you remove the fucking account switcher?" #27151 renamed the
+// Leo 2026-10-29: "Why did you remove the account switcher?" #27151 renamed the
 // composer's Account row to Provider. The account switcher stays; Cmux routers in it say Provider,
 // so Leo's "change provider to cmux" still reads as a provider choice.
 test("the composer keeps its Account switcher, with Cmux routers named Provider", async () => {
@@ -520,7 +529,7 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
 });
 
 test("every harness tab on the rail is a mark with no visible text, its name only its label", async () => {
-  // Leo 2026-10-31: "NOBODY FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON
+  // Leo 2026-10-31: "Nobody asked for the harnesses to have labeled text on
   // THEM THAT'S THE POINT". A glyph-only harness (no brand mark behind it) draws its initial.
   const { rememberHarnessIcons } = await import("../src/agent-session/shared/harnessIcons");
   rememberHarnessIcons([{ id: "glyph-harness", iconSpec: { kind: "glyph", name: "terminal", source: "default" } }]);
@@ -716,14 +725,16 @@ test("the search reads an effort word as the full picker does, and Enter lands t
   expect(sent).toContainEqual({ method: "effort", value: "high" });
 });
 
-// Review of #27303: a started chat's menu has no harness rail, so its empty search never says to
-// browse by harness.
+// Review of #27303: an empty search never says to browse by harness. A started chat's menu is the
+// shared columns picker now (cmux#55750), whose no-match note names no harness list.
 test("a started chat's empty search says what to do without naming a harness list", async () => {
   await mount({ routes: [] }, { turnCount: 1 });
   await open();
   await typeIn("zzzz");
   await settle();
-  expect(menu()!.querySelector(".acpmux-quick-note")?.textContent).toBe("No models match “zzzz”. Try part of a name.");
+  const note = cols()!.querySelector('[role="listbox"] .acpmux-cols-note')?.textContent;
+  expect(note).toBe("No matching models");
+  expect(cols()!.textContent).not.toContain("browse by harness");
 });
 
 test("a started chat's search field filters its own models in place, without opening the full picker", async () => {
@@ -878,25 +889,47 @@ test("Cmd-Ctrl-M over the compact menu opens the full picker in its place", asyn
   expect(cols()).toBeNull();
 });
 
-// Leo 2026-10-19: a started chat's menu drew a rail of its one harness, then offered Add harness….
-// Once a chat has a message its harness is fixed, as in Claude Code: the compact menu lists its
-// models with no rail, and More models opens the full picker, which has no rail either.
-test("a started chat's compact menu has no harness rail and no Add harness…", async () => {
+// #48444: model, reasoning and Fast are independent. A plain model pick in the full picker keeps the
+// chat's level and Fast, also on an agent that resets both on a switch (Codex).
+test("a model picked in the full picker keeps the chat's level and Fast", async () => {
+  const { sent } = await mount({ routes: [] }, { effort: "high", fast: true, modelResets: true });
+  await open();
+  await click(fastSwitch()!);
+  expect(sent).toEqual([{ method: "effort", value: "on" }]);
+  sent.length = 0;
+  await act(async () => {
+    dom.window.dispatchEvent(
+      new dom.window.KeyboardEvent("keydown", { key: "m", metaKey: true, ctrlKey: true, bubbles: true }),
+    );
+  });
+  await settle();
+  const row = [...doc().querySelectorAll<HTMLElement>('.acpmux-mp-models [role="option"]')].find((item) =>
+    item.textContent?.includes("Fable 5.2"),
+  );
+  expect(row, "the Fable 5.2 row").toBeDefined();
+  await click(row!);
+  await settle();
+  expect(sent[0]).toEqual({ method: "model", value: "claude-fable-5-2" });
+  expect(sent.slice(1)).toContainEqual({ method: "effort", value: "high" });
+  expect(sent.slice(1)).toContainEqual({ method: "effort", value: "on" });
+});
+
+// cmux#55750: "it should be the same picker here so i can fork to a different agent as well". A
+// started chat's model button opens the same columns picker as a New Tab's (it replaced the compact
+// list menu with no rail, Leo 2026-10-19): the harness rail, every harness's tab, and Add harness….
+test("a started chat's menu is the shared picker, with the harness rail and Add harness…", async () => {
   const { added } = await mount({ routes: [] }, { turnCount: 1 });
   await open();
-  expect(cols()).toBeNull();
-  expect(menu()!.querySelector(".acpmux-quick-rail")).toBeNull();
-  expect(modelNames(menu()!).length).toBeGreaterThan(0);
-  const more = [...menu()!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
-    item.textContent?.startsWith("More models"),
-  )!;
-  await act(async () => more.click());
-  await settle();
-  const full = doc().querySelector<HTMLElement>(".acpmux-mp")!;
-  expect(full).not.toBeNull();
-  expect(full.querySelector(".acpmux-mp-rail-scroll")).toBeNull();
-  expect(full.querySelector(".acpmux-mp-add-harness")).toBeNull();
-  expect(added).toEqual([]);
+  expect(cols()).not.toBeNull();
+  expect(doc().querySelector(".acpmux-quick-menu")).toBeNull();
+  const names = railTabs().map((tab) => tab.getAttribute("aria-label"));
+  expect(names).toContain("Claude Code");
+  expect(names.filter((name) => name !== "Starred" && name !== "Claude Code").length).toBeGreaterThan(0);
+  expect(modelNames(cols()!).length).toBeGreaterThan(0);
+  const add = cols()!.querySelector<HTMLElement>(".acpmux-cols-rail .acpmux-cols-tab-add")!;
+  expect(add.getAttribute("aria-label")).toBe("Add harness…");
+  await click(add);
+  expect(added).toEqual(["add"]);
 });
 
 // Tabs replace their visible rows while the rail itself stays in place.
@@ -956,7 +989,7 @@ test.each([{ turnCount: 0 }, { turnCount: 2 }, { folderProfile: true, currentFol
 // columns it ends the frame, below the three columns.
 test.each([
   ["a new chat (rail)", {}],
-  ["a started chat (no rail)", { turnCount: 1 }],
+  ["a started chat", { turnCount: 1 }],
   ["a machine profile", { folderProfile: true, currentFolder: true }],
 ] as const)("an agent update sits in a footer below the model list: %s", async (_name, options) => {
   let updated = 0;
@@ -1008,82 +1041,47 @@ test.each([
   expect(menu()).toBeNull();
 });
 
+// Add account opens Settings > Models, where every account and provider is added. The chat draws no
+// sign-in sheet and sends no account.add of its own.
 test.each(["claude", "codex"])(
-  "Add account submits a local native request and refreshes the picker without switching routes (%s)",
+  "Add account opens Settings > Models and adds nothing from the chat (%s)",
   async (family) => {
-    const { postNative, setNativeHost } = await import("../src/agent-session/acpmux/native");
-    const calls: { method: string; params: Record<string, unknown> }[] = [];
-    const listed = {
-      family,
-      routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
-      active: { routeId: "personal", scope: "chat" },
-    };
-    setNativeHost(async (method, params) => {
-      if (method !== "account.add") return undefined;
-      calls.push({ method, params });
-      listed.routes.push({
-        id: String(params.id),
-        name: String(params.name),
-        kind: String(params.kind),
-        serves: true,
-      });
-      return { id: params.id };
+    const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+    const calls: string[] = [];
+    setNativeHost(async (method) => {
+      if (method === "account.add") calls.push(method);
+      return undefined;
     });
-    const addDialog = () => doc().querySelector<HTMLElement>(".acpmux-add-account");
+    const opened: string[] = [];
+    const hear = (event: Event) => {
+      const link = event.composedPath().find((node) => node instanceof dom.window.HTMLAnchorElement);
+      if (!link) return;
+      opened.push((link as HTMLAnchorElement).href);
+      event.preventDefault();
+    };
+    dom.window.addEventListener("click", hear);
     try {
-      const state = await mount(listed, {
-        addAccount: async (params) => {
-          await postNative("account.add", params);
+      const state = await mount(
+        {
+          family,
+          routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
+          active: { routeId: "personal", scope: "chat" },
         },
-      });
+        { addAccount: async () => undefined },
+      );
       await open();
       const add = (await openCard()).querySelector<HTMLElement>('.acpmux-cols-add[role="button"]');
       expect(add?.textContent).toContain("Add account…");
       await click(add!);
-      // The menu gives way to the dialog.
+      expect(opened).toHaveLength(1);
+      expect(opened[0]).toMatch(/^[a-z][a-z0-9+.-]*:\/\/settings\/models$/);
+      // The menu closes; no sheet opens in its place.
       expect(cols()).toBeNull();
-      const dialog = addDialog()!;
-      expect(dialog).not.toBeNull();
-      const fill = async (name: string, value: string) => {
-        const input = dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-        await act(async () => {
-          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-          input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-        });
-      };
-      // No id or folder to type: the new login's id comes from its name, its folder from the id.
-      expect(dialog.querySelector('input[name="id"], input[name="accountHome"]')).toBeNull();
-      await fill("name", "Work login");
-      await act(async () =>
-        dialog
-          .querySelector("form")!
-          .dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
-      );
-      await settle();
-      expect(calls).toEqual([
-        {
-          method: "account.add",
-          params: {
-            id: "work-login",
-            name: "Work login",
-            kind: "direct-subscription",
-            family,
-            accountHome: "~/.cmux/accounts/work-login",
-            ...(family === "codex" ? { shadow: true } : {}),
-          },
-        },
-      ]);
+      expect(doc().querySelector(".acpmux-add-account")).toBeNull();
+      expect(calls).toEqual([]);
       expect(state.sent.filter((item) => item.method === "route")).toEqual([]);
-      expect(addDialog()).toBeNull();
-      // The menu comes back with the new account in the card; the chat stays on its own.
-      if (!cols()) await open();
-      const card = await openCard();
-      expect(cardName(card)).toBe("Personal");
-      const work = cardRows(card).find((row) => nameOf(row) === "Work login");
-      expect(work).toBeDefined();
-      expect(work!.getAttribute("aria-disabled")).not.toBe("true");
-      expect(state.asked.length).toBeGreaterThanOrEqual(2);
     } finally {
+      dom.window.removeEventListener("click", hear);
       setNativeHost(undefined);
     }
   },
@@ -1101,4 +1099,22 @@ test("a search that names a level checks and lights that level in the Effort col
   expect(checked && nameOf(checked)).toBe("High");
   expect(checked?.hasAttribute("data-named")).toBe(true);
   expect(levels().filter((level) => level.hasAttribute("data-named"))).toHaveLength(1);
+});
+
+// Regression (2026-12-01): a chat running a newer Claude release with [1m] that the catalog does not
+// list drew "Fable 5.2 · 1M context" on the closed chip, then switched to the raw id
+// "claude-fable-5-2[1m]" once the menu opened. Both the chip and the open menu name it readably.
+test("an uncatalogued running Claude model is named readably in the open menu, never as its raw id", async () => {
+  await mount({ routes: [] }, { model: "claude-fable-5-9[1m]" });
+  expect(chipButton().textContent ?? "").toContain("Fable 5.9 · 1M context");
+  await open();
+  const names = modelNames(cols()!);
+  expect(
+    names.some((name) => name.includes("Fable 5.9 · 1M context")),
+    names.join(" | "),
+  ).toBe(true);
+  expect(
+    names.some((name) => name.includes("claude-fable-5-9")),
+    names.join(" | "),
+  ).toBe(false);
 });

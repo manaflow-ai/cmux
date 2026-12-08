@@ -42,7 +42,7 @@ pub(super) fn page_credential(
 ) -> anyhow::Result<Value> {
     if let Some(page) = params.page {
         anyhow::ensure!(
-            mux.control_clients.is_unix(client),
+            mux.control_clients().is_unix(client),
             "page-credential with page requires a trusted local connection"
         );
         anyhow::ensure!(

@@ -67,7 +67,9 @@ import Testing
         #expect(CmuxMobilePreferences.terminalJumpToBottom(defaults) == settings.terminalJumpToBottom)
         #expect(settings.terminalJumpToBottom)
         #expect(CmuxMobilePreferences.predictiveEcho(defaults) == settings.predictiveEcho)
-        #expect(CmuxMobilePreferences.predictiveEcho(defaults))
+        // Off by default (Aziz, 2026-12-04), in both readers.
+        #expect(!CmuxMobilePreferences.predictiveEcho(defaults))
+        #expect(SettingsStore.defaultPredictiveEcho == CmuxMobilePreferences.defaultPredictiveEcho)
         #expect(CmuxMobilePreferences.dismissKeyboardAfterSend(defaults) == settings.dismissKeyboardAfterSend)
         #expect(!CmuxMobilePreferences.steersFollowUps(defaults))
         // Queueing on (the default), Send and Return still steer, as the Mac's Return does; only
@@ -79,6 +81,8 @@ import Testing
         settings.wrapCode = true
         settings.keyClicks = false
         settings.terminalJumpToBottom = false
+        settings.predictiveEcho = true
+        #expect(CmuxMobilePreferences.predictiveEcho(defaults))
         settings.predictiveEcho = false
         settings.dismissKeyboardAfterSend = false
         settings.followUp = .steer
@@ -95,11 +99,71 @@ import Testing
         settings.terminalFontSize = 99
         #expect(CmuxMobilePreferences.terminalFontSize(defaults) == CmuxMobilePreferences.terminalFontSizes.upperBound)
 
-        // Ultra mode on cellular: off by default, stored under the key the WireGuard dial reads.
-        #expect(!settings.ultraOnCellular)
-        #expect(CmuxMobilePreferences.Key.ultraOnCellular == "cmuxMobile.settings.ultraOnCellular")
-        settings.ultraOnCellular = true
-        #expect(defaults.bool(forKey: CmuxMobilePreferences.Key.ultraOnCellular))
+        // Ultra mode: Auto by default, stored under the key the WireGuard dial reads.
+        #expect(settings.ultra == .auto)
+        #expect(CmuxMobilePreferences.Key.ultra == "cmuxMobile.settings.ultra")
+        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "auto")
+        settings.ultra = .always
+        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "always")
+    }
+
+    @Test func theEarlierUltraOnCellularSwitchReadsAsAlways() throws {
+        let suite = "cmuxMobile.prefs.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "cmuxMobile.settings.ultraOnCellular")
+        let settings = SettingsStore(defaults: defaults)
+        #expect(settings.ultra == .always)
+        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "always")
+        #expect(defaults.object(forKey: "cmuxMobile.settings.ultraOnCellular") == nil)
+    }
+
+    @Test func predictiveEchoIsOffOnAFreshInstall() throws {
+        let suite = "cmuxMobile.prefs.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        CmuxMobilePreferences.migratePredictiveEchoDefault(defaults)
+        #expect(!CmuxMobilePreferences.predictiveEcho(defaults))
+        #expect(!SettingsStore(defaults: defaults).predictiveEcho)
+    }
+
+    /// An install from before the default became off may hold a stored "on": it goes once, at
+    /// launch, and the install reads off, in Settings and in the terminal.
+    @Test func aStoredOnFromTheOldDefaultIsResetOnce() throws {
+        let suite = "cmuxMobile.prefs.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: CmuxMobilePreferences.Key.predictiveEcho)
+        CmuxMobilePreferences.migratePredictiveEchoDefault(defaults)
+        #expect(defaults.object(forKey: CmuxMobilePreferences.Key.predictiveEcho) == nil)
+        #expect(!CmuxMobilePreferences.predictiveEcho(defaults))
+        #expect(!SettingsStore(defaults: defaults).predictiveEcho)
+    }
+
+    /// Turned on after the move, it stays on: later launches do not reset it again.
+    @Test func turnedOnAfterTheResetItStaysOn() throws {
+        let suite = "cmuxMobile.prefs.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: CmuxMobilePreferences.Key.predictiveEcho)
+        CmuxMobilePreferences.migratePredictiveEchoDefault(defaults)
+        let settings = SettingsStore(defaults: defaults)
+        #expect(!settings.predictiveEcho)
+        settings.predictiveEcho = true
+        for _ in 0..<2 { CmuxMobilePreferences.migratePredictiveEchoDefault(defaults) }
+        #expect(CmuxMobilePreferences.predictiveEcho(defaults))
+        #expect(SettingsStore(defaults: defaults).predictiveEcho)
+    }
+
+    /// A stored "off" is the new default already: it stays off.
+    @Test func aStoredOffStaysOff() throws {
+        let suite = "cmuxMobile.prefs.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: CmuxMobilePreferences.Key.predictiveEcho)
+        CmuxMobilePreferences.migratePredictiveEchoDefault(defaults)
+        #expect(!CmuxMobilePreferences.predictiveEcho(defaults))
+        #expect(!SettingsStore(defaults: defaults).predictiveEcho)
     }
 
     @Test func liveSessionsHideCheckpoints() {

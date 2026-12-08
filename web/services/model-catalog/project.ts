@@ -1,4 +1,4 @@
-import { HARNESS_OVERRIDES, METADATA_PROVIDERS, type HarnessOverride, type HarnessSource } from "./overrides";
+import { HARNESS_OVERRIDES, METADATA_PROVIDERS, SEARCH_WORDS, type HarnessOverride, type HarnessSource } from "./overrides";
 import type {
   CatalogHarness,
   EffortValue,
@@ -41,7 +41,15 @@ export function projectCatalog(
     names[providerId] = { name: provider.name };
     for (const model of provider.models) models[`${providerId}/${model.id}`] = modelInfo(model);
   }
-  return { schemaVersion: 1, generatedAt: now.toISOString(), source, harnesses, models, providers: names };
+  return {
+    schemaVersion: 1,
+    generatedAt: now.toISOString(),
+    source,
+    harnesses,
+    models,
+    providers: names,
+    searchWords: SEARCH_WORDS,
+  };
 }
 
 function readFeed(feed: unknown): Map<string, FeedProvider> {
@@ -78,7 +86,26 @@ function projectHarness(override: HarnessOverride, providers: Map<string, FeedPr
     modelSource: override.modelSource,
     ...(override.docsUrl ? { docsUrl: override.docsUrl } : {}),
     ...(defaultModel ? { defaultModel } : {}),
+    ...(override.runsAnyModel ? { runsAnyModel: true } : {}),
+    ...(override.modelSource === "catalog" && override.sources?.length ? { feed: feedRules(override) } : {}),
     models,
+  };
+}
+
+/** The override's feed rules, for older acpmux builds that still read the feed themselves (types.ts
+ *  `HarnessFeed`); current clients read only this catalog. */
+function feedRules(override: HarnessOverride): NonNullable<CatalogHarness["feed"]> {
+  const hidden = Object.entries(override.models ?? {})
+    .filter(([, model]) => model.hidden)
+    .map(([id]) => id);
+  return {
+    sources: (override.sources ?? []).map((source) => ({ ...source })),
+    ...(override.shortNamePrefix ? { shortNamePrefix: override.shortNamePrefix } : {}),
+    ...(override.familyNames ? { familyNames: { ...override.familyNames } } : {}),
+    ...(override.dropEfforts?.length ? { dropEfforts: [...override.dropEfforts] } : {}),
+    ...(override.defaultEffort ? { defaultEffort: override.defaultEffort } : {}),
+    ...(override.groupByProvider ? { groupByProvider: true } : {}),
+    ...(hidden.length ? { hidden } : {}),
   };
 }
 

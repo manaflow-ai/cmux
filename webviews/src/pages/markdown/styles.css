@@ -35,7 +35,7 @@
   --cmux-md-content-width: 72ch;
   --cmux-md-page-padding: var(--ds-space-6);
   --cmux-md-paragraph-spacing: 1em;
-  --cmux-md-list-spacing: 0.25em;
+  --cmux-md-list-spacing: 0.45em;
   --cmux-md-list-indent: 1.8em;
   --cmux-md-link-color: var(--cmux-accent, currentColor);
   --cmux-md-quote-color: var(--cmux-md-muted-color);
@@ -43,6 +43,7 @@
   --cmux-md-table-border: 1px solid var(--cmux-md-border-color);
   --cmux-md-table-header-background: var(--cmux-md-code-background);
   --cmux-md-task-checked-color: var(--cmux-diff-accent, var(--cmux-md-text-color));
+  --cmux-md-task-check-color: var(--cmux-on-accent, var(--cmux-surface-solid, Canvas));
   --cmux-md-selection-color: var(--cmux-text-selection, color-mix(in srgb, var(--cmux-md-link-color) 28%, transparent));
   --cmux-md-caret-color: var(--cmux-caret, var(--cmux-md-text-color));
   --cmux-md-footnote-size: 0.9em;
@@ -65,10 +66,10 @@ body,
 }
 
 /* The viewer is a reading surface. `--cmux-reading-background` (WebTheme.swift) is clear over a
-   background picture, which hides what is behind the window, so the page shows the App Theme's one
-   veil like the terminals (user 2026-11-02); where the desktop reads through (glass, a translucent
-   theme, Window Glass) it is the page color made opaque, so no faint text from behind the window
-   reads through the document (user 2026-10-31). An older host without it gets the opaque
+   background picture (Window Glass's too, user 2026-11-19), which covers what is behind the window,
+   so the page shows the App Theme's one veil like the terminals (user 2026-11-02); where the desktop
+   reads through (glass or a translucent theme with no picture) it is the page color made opaque, so
+   no faint text from behind the window reads through the document (user 2026-10-31). An older host without it gets the opaque
    `--cmux-surface-solid`. The native theme bootstrap forces
    `html{background:var(--cmux-surface-background) !important}` (WebTheme.bootstrapScript), so these
    page backgrounds are `!important` too: `:root` outranks `html`. The `markdown.theme` paper
@@ -139,8 +140,8 @@ body {
   align-items: center;
   gap: var(--ds-space-2);
   min-width: 0;
-  padding: var(--ds-space-2) var(--ds-space-3);
-  border-bottom: 1px solid var(--cmux-md-border-color);
+  padding: var(--ds-space-1) var(--ds-space-3);
+  border-bottom: 1px solid color-mix(in srgb, var(--cmux-md-border-color) 65%, transparent);
   user-select: none;
 }
 
@@ -148,13 +149,73 @@ body {
   display: none;
 }
 
-.md-file {
+.md-file-slot {
   flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.md-file {
   min-width: 0;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.md-file-button {
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  margin-inline-start: calc(var(--ds-space-2) * -1);
+  border-radius: var(--ds-radius-control);
+  font-weight: 600;
+  color: var(--cmux-md-text-color);
+  text-align: start;
+}
+
+.md-file-button:hover {
+  background: var(--cmux-md-accent-background);
+}
+
+.md-file-name {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-file-rename {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.md-file-input {
+  min-width: 12ch;
+  max-width: 36ch;
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border: 1px solid var(--cmux-md-link-color);
+  border-radius: var(--ds-radius-control);
+  background: var(--page-elevated);
+  color: var(--cmux-md-text-color);
+  font: inherit;
+  font-weight: 600;
+  outline: none;
+}
+
+.md-file-input[aria-invalid="true"] {
+  border-color: var(--cmux-md-error-color);
+}
+
+.md-file-error {
+  color: var(--cmux-md-error-color);
+  font-size: var(--cmux-md-toolbar-font-size);
+  white-space: nowrap;
 }
 
 .md-status {
@@ -173,10 +234,6 @@ body {
   border-radius: var(--ds-radius-control);
   background: var(--cmux-md-accent-background);
   color: var(--cmux-md-muted-color);
-}
-
-.md-edit-button {
-  font-weight: 600;
 }
 
 .md-mode {
@@ -245,21 +302,33 @@ body {
   font-weight: 600;
 }
 
+.md-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+
 .md-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
   /* The page scrolls only up and down. A wide table or code block scrolls sideways in its own box
      (below), so a sideways swipe never drags the whole page, and nothing wider than the pane
      pushes the column off screen. */
   overflow: hidden auto;
 }
 
-/* The reading column: `ch` is measured in the body font at its size. */
+/* The reading column: `ch` is measured in the body font at its size. Symmetric 48px horizontal
+   padding (default 32px page padding + 16px) keeps prose clear of the left outline rail in both
+   the standalone Markdown viewer and the Files page's Markdown preview while staying centered. */
 .md-doc {
   box-sizing: content-box;
   max-width: var(--cmux-md-content-width);
   margin: 0 auto;
-  padding: var(--cmux-md-page-padding) var(--cmux-md-page-padding) calc(var(--cmux-md-page-padding) * 3);
+  padding: calc(var(--cmux-md-page-padding) * 1.25) calc(var(--cmux-md-page-padding) + var(--ds-space-4))
+    calc(var(--cmux-md-page-padding) * 3);
   font-family: var(--cmux-md-font-family);
   /* `--cmux-md-zoom`: the viewer's Cmd-= / Cmd-- size over the default (fontZoom.ts). */
   font-size: calc(var(--cmux-md-font-size) * var(--cmux-md-zoom, 1));
@@ -270,10 +339,11 @@ body {
 .md-source {
   display: block;
   width: 100%;
+  max-width: min(92ch, 100%);
   height: 100%;
   min-height: 100%;
-  margin: 0;
-  padding: var(--cmux-md-page-padding);
+  margin: 0 auto;
+  padding: calc(var(--cmux-md-page-padding) * 1.25) var(--cmux-md-page-padding);
   border: 0;
   outline: none;
   resize: none;
@@ -318,18 +388,19 @@ body {
 
 .md-prose h1 {
   font-size: var(--cmux-md-h1-size);
-  padding-bottom: 0.25em;
-  border-bottom: var(--cmux-md-heading-rule);
+  letter-spacing: -0.02em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid color-mix(in srgb, var(--cmux-md-border-color) 65%, transparent);
 }
 
 .md-prose h2 {
   font-size: var(--cmux-md-h2-size);
-  padding-bottom: 0.25em;
-  border-bottom: var(--cmux-md-heading-rule);
+  letter-spacing: -0.015em;
 }
 
 .md-prose h3 {
   font-size: var(--cmux-md-h3-size);
+  letter-spacing: -0.01em;
 }
 
 .md-prose h4 {
@@ -348,20 +419,26 @@ body {
   color: var(--cmux-md-link-color);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--cmux-md-link-color) 40%, transparent);
+  text-underline-offset: 0.15em;
 }
 
-.md-prose code {
+.md-prose :not(pre) > code {
   padding: 0.1em 0.35em;
-  border-radius: 4px;
-  background: var(--cmux-md-code-background);
+  border: 1px solid color-mix(in srgb, var(--page-text) 9%, transparent);
+  border-radius: var(--ds-radius-sm);
+  background: color-mix(in srgb, var(--page-text) 6%, transparent);
   font-family: var(--cmux-md-code-font-family);
   font-size: var(--cmux-md-code-inline-size);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .md-prose blockquote {
   margin-left: 0;
-  padding: 0 1em;
+  padding: 0.4em 1em;
   border-left: var(--cmux-md-quote-border);
+  border-radius: 0 var(--ds-radius-sm) var(--ds-radius-sm) 0;
+  background: color-mix(in srgb, var(--page-text) 3%, transparent);
   color: var(--cmux-md-quote-color);
 }
 
@@ -374,8 +451,43 @@ body {
   margin: var(--cmux-md-list-spacing) 0;
 }
 
+.md-prose li::marker {
+  color: var(--cmux-md-muted-color);
+  font-variant-numeric: tabular-nums;
+}
+
 .md-prose li > p {
   margin: 0;
+}
+
+/* Each top-level block is its own layout root, so a keystroke lays out the block it is in, not
+   the blocks around it (bench/markdown-keystroke.bench.ts, 10,000 lines: keydown to paint p95
+   about a quarter lower, a resize step about a fifth). Layout and style containment only:
+   nothing is clipped or skipped, so comment markers, find and scrolling read real boxes. A
+   contained block's children's margins no longer collapse through it, so a top-level list takes
+   its items' margins itself and its first and last items (at any depth) drop theirs:
+   the spacing is what it was without containment. A blockquote's children have margins of every
+   kind, so it stays uncontained. */
+.md-prose > :not(blockquote) {
+  contain: layout style;
+}
+
+.md-prose > :is(ul, ol),
+.md-prose > :first-child:is(ul, ol) {
+  margin-top: var(--cmux-md-list-spacing);
+  margin-bottom: max(var(--cmux-md-paragraph-spacing), var(--cmux-md-list-spacing));
+}
+
+/* An element whose margin collapsed out through the list's top or bottom edge without containment:
+   it starts (ends) its parent, and so does each ancestor up to the top-level list, at any depth.
+   "No ancestor inside the list that is not first (last)" says that without one selector per
+   level, which left the deepest item's margin inside the list from six levels down. */
+.md-prose > :is(ul, ol) :first-child:not(.md-prose > :is(ul, ol) :not(:first-child) *) {
+  margin-top: 0;
+}
+
+.md-prose > :is(ul, ol) :last-child:not(.md-prose > :is(ul, ol) :not(:last-child) *) {
+  margin-bottom: 0;
 }
 
 .md-prose li[data-item-type="task"] {
@@ -383,13 +495,16 @@ body {
   position: relative;
 }
 
+/* The shared task checkbox (markdown-task-checkbox.css) in the bullet's place, centered on the
+   item's first line at any text size. The check takes the on-accent ink, as in agent replies; a
+   custom `colors.taskChecked` fill takes the page color instead (settings.ts). */
 .md-prose li[data-item-type="task"] .cmux-markdown-checkbox {
   position: absolute;
   left: -1.4em;
-  top: 0.3em;
+  top: var(--cmux-markdown-checkbox-top);
   --cmux-markdown-checkbox-secondary: var(--cmux-md-muted-color);
   --cmux-markdown-checkbox-accent: var(--cmux-md-task-checked-color);
-  --cmux-markdown-checkbox-ink: var(--cmux-surface-solid, Canvas);
+  --cmux-markdown-checkbox-ink: var(--cmux-md-task-check-color);
 }
 
 .md-prose hr {
@@ -411,7 +526,7 @@ body {
   display: inline-flex;
   max-width: 100%;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   padding: 4px 6px;
   border: 1px solid var(--cmux-md-border-color);
   border-radius: var(--cmux-md-code-radius);
@@ -459,21 +574,30 @@ body {
    expand?"). A top-level table's box reaches from the pane's left padding to its right padding:
    the box starts `--md-table-breakout` left of the column and keeps that much padding, so the
    table itself starts where the text does and grows right up to the pane's padding before it
-   scrolls. When the column fills the pane (a narrow pane, Full Width) the breakout is 0. The pane
-   is the size container (`.md-scroll`), so 100cqw is its width without its scrollbar.
+   scrolls. When the column fills the pane (a narrow pane, Full Width) the breakout is 0.
+   `--md-pane-width` is the pane's (`.md-scroll`) width without its scrollbar, kept by
+   MarkdownPage.tsx (`paneWidth`); the pane is no size container, which laid out every block of the
+   document on each keystroke.
    The box's thin sideways scrollbar (scrollers.ts SIDEWAYS_SCROLLER_ATTRIBUTE, set by tables.ts)
    shows that it scrolls, with the overlay scrollbar hidden too, and so does the edge fade below. */
-.md-scroll {
-  container-type: inline-size;
-}
-
 .md-prose > .tableWrapper {
-  --md-table-breakout: max(0px, (100cqw - 2 * var(--cmux-md-page-padding) - 100%) / 2);
+  --md-table-breakout: max(
+    0px,
+    (var(--md-pane-width, 100%) - 2 * (var(--cmux-md-page-padding) + var(--ds-space-4)) - 100%) / 2
+  );
   box-sizing: border-box;
   width: calc(100% + 2 * var(--md-table-breakout));
   max-width: none;
   margin-left: calc(-1 * var(--md-table-breakout));
   padding-left: var(--md-table-breakout);
+}
+/* Only the top-level table boxes read the pane width: every other block, and what is in a table
+   box, takes neither variable, so a resize writing it restyles the table boxes, not every element
+   of the document (bench/markdown-keystroke.bench.ts, resize: 318 ms a frame at 10,000 lines). */
+.md-prose > :not(.tableWrapper),
+.md-prose > .tableWrapper > * {
+  --md-pane-width: initial;
+  --md-table-breakout: initial;
 }
 
 /* The edge with more table past it fades out (tables.ts sets `data-more-left` once the table is
@@ -731,7 +855,7 @@ body {
   top: 0.35em;
   left: 0.8em;
   display: flex;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   align-items: center;
   max-width: calc(100% - 6em);
   line-height: 1.2;
@@ -753,7 +877,7 @@ body {
 
 .md-run-button::before {
   content: "\25B6\FE0E";
-  margin-inline-end: 4px;
+  margin-inline-end: var(--ds-space-fixed-1);
   font-size: 0.75em;
 }
 
@@ -805,7 +929,7 @@ body {
 
 .md-code-diagram .md-diagram {
   display: block;
-  padding: 12px;
+  padding: var(--ds-space-fixed-3);
   overflow-x: auto;
   text-align: center;
   cursor: text;
@@ -870,7 +994,8 @@ body {
   border: 0;
   padding: 0 0 2px;
   background: transparent;
-  color: var(--cmux-md-faint-color);
+  /* A button's label is text: the muted ink (4.5:1), not the faint hint (3:1). */
+  color: var(--cmux-md-muted-color);
   font-size: var(--cmux-md-toolbar-font-size);
   cursor: default;
 }
@@ -909,6 +1034,56 @@ body {
 .md-raw-definition.md-active .md-raw-label,
 .md-raw-source .md-raw-label {
   display: inline-block;
+}
+
+/* Front matter reads as a key and value table (frontmatter.ts) until it opens for editing: the
+   label's chevron or a click on the table shows the source, which is what a save writes. */
+.md-raw-frontmatter.md-raw-has-preview:not(.md-open):not(.md-active) .md-raw-preview {
+  display: block;
+  cursor: text;
+}
+
+.md-raw-frontmatter.md-raw-has-preview:is(.md-open, .md-active) .md-raw-preview {
+  display: none;
+}
+
+.md-frontmatter-table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+  border: 1px solid var(--cmux-md-border-color);
+  border-radius: var(--cmux-md-code-radius);
+  font-size: var(--cmux-md-toolbar-font-size);
+  line-height: 1.45;
+}
+
+.md-frontmatter-table th,
+.md-frontmatter-table td {
+  padding: var(--ds-space-1) var(--ds-space-3);
+  border-top: 1px solid var(--cmux-md-border-color);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.md-frontmatter-table tr:first-child > * {
+  border-top: 0;
+}
+
+.md-frontmatter-table th {
+  width: 1%;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--cmux-md-muted-color);
+  background: var(--cmux-md-code-background);
+}
+
+.md-frontmatter-item {
+  display: inline-block;
+  margin: 0 var(--ds-space-1) var(--grid-half-step) 0;
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  background: var(--cmux-md-accent-background);
 }
 
 .md-raw-preview img {
@@ -1099,7 +1274,7 @@ body {
 }
 
 .md-link-suggestions {
-  margin: 4px 0 0;
+  margin: var(--ds-space-fixed-1) 0 0;
   padding: 0;
   list-style: none;
   max-height: 220px;
@@ -1153,84 +1328,284 @@ body {
 }
 
 .md-reading-button {
-  font-weight: 600;
+  font-weight: var(--weight-emphasis);
   letter-spacing: -0.02em;
 }
 
 .md-reading {
-  width: 280px;
-  max-width: calc(100vw - 16px);
+  width: calc(276 * var(--ui-px, 1px));
+  max-width: calc(100vw - var(--ds-space-fixed-4));
+  padding: 0;
+  --ui-popup-radius: var(--ds-radius-xl);
+  border-radius: var(--ds-radius-xl);
 }
 
 .md-reading-body {
-  display: grid;
-  gap: var(--ds-space-3);
-  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-2);
+  padding: var(--ds-space-fixed-3);
   font-size: var(--cmux-md-ui-font-size);
 }
 
-.md-reading-row {
+/* Typeface specimen tiles: System, Serif, Mono. */
+.md-reading-fonts {
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: center;
-  gap: 4px 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ds-space-fixed-1);
   margin: 0;
   padding: 0;
   border: 0;
-  min-width: 0;
+  min-inline-size: 0;
 }
 
-.md-reading-label {
-  padding: 0;
-  color: var(--page-text);
-}
-
-.md-reading-value {
+.md-reading-font-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--grid-half-step);
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-1);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: var(--page-hover);
   color: var(--page-text-2);
-  font-variant-numeric: tabular-nums;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 
-.md-reading-slider {
-  grid-column: 1 / -1;
-  width: 100%;
+@media (hover: hover) and (pointer: fine) {
+  .md-reading-font-tile:hover {
+    background: var(--page-selection);
+    color: var(--page-text);
+  }
+}
+
+.md-reading-font-tile[aria-pressed="true"] {
+  background: var(--page-elevated);
+  color: var(--page-text);
+  box-shadow:
+    var(--elevation-1),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--page-separator);
+}
+
+.md-reading-font-tile:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
+}
+
+.md-reading-font-glyph {
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
+  letter-spacing: var(--text-title--letter-spacing);
+  font-weight: var(--weight-regular);
+}
+
+.md-reading-font-glyph[data-font="serif"] {
+  font-family: "New York", ui-serif, "Iowan Old Style", Georgia, serif;
+}
+
+.md-reading-font-glyph[data-font="mono"] {
+  font-family: var(--cmux-md-code-font-family);
+}
+
+.md-reading-font-name {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+/* Font size stepper pill (A- | 16 pt | A+). */
+.md-reading-size {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: var(--ds-control-primary);
   margin: 0;
-  accent-color: var(--page-text-2);
+  padding: var(--grid-half-step);
+  border: 0;
+  min-inline-size: 0;
+  border-radius: var(--ds-radius-lg);
+  background: var(--page-hover);
 }
 
-/* The text width row (WidthField.tsx): a typed number field with a unit and a small stepper, the
-   preset menu beside it, and the label that scrubs the value when dragged (as in Figma). */
+.md-reading-size-btn {
+  height: var(--ds-control-row);
+  border: 0;
+  border-radius: calc(var(--ds-radius-control) - var(--grid-half-step));
+  background: transparent;
+  color: var(--page-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .md-reading-size-btn:hover:not(:disabled) {
+    background: var(--page-selection);
+  }
+}
+
+.md-reading-size-btn:disabled {
+  color: var(--page-text-disabled);
+}
+
+.md-reading-size-btn:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
+}
+
+.md-reading-size-dec {
+  font-size: var(--text-detail);
+}
+
+.md-reading-size-inc {
+  font-size: var(--text-title);
+}
+
+.md-reading-size-value {
+  min-width: 7ch;
+  padding: 0 var(--ds-space-fixed-2);
+  text-align: center;
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  letter-spacing: var(--text-detail--letter-spacing);
+  font-variant-numeric: tabular-nums;
+  color: var(--page-text-2);
+  border-inline: var(--cmux-hairline, 0.5px) solid var(--page-separator);
+}
+
+/* Labeled sections: Paper theme and Column width. */
+.md-reading-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-1);
+}
+
+.md-reading-section-label {
+  padding: 0;
+  color: var(--page-text-2);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+
+.md-reading-themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--ds-space-fixed-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.md-reading-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-fixed-1);
+  min-width: 0;
+  height: var(--ds-control-primary);
+  padding: 0 var(--ds-space-fixed-2);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: var(--page-hover);
+  color: var(--page-text-2);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  letter-spacing: var(--text-detail--letter-spacing);
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.md-reading-theme-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .md-reading-theme-btn:hover {
+    background: var(--page-selection);
+    color: var(--page-text);
+  }
+}
+
+.md-reading-theme-btn[aria-pressed="true"] {
+  background: var(--page-elevated);
+  color: var(--page-text);
+  box-shadow:
+    var(--elevation-1),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--page-separator);
+}
+
+.md-reading-theme-btn:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
+}
+
+.md-reading-swatch-glyph {
+  width: var(--ds-icon-14);
+  height: var(--ds-icon-14);
+  border-radius: var(--ds-radius-full);
+  flex: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--page-text) 24%, transparent);
+}
+
+.md-reading-swatch-glyph[data-swatch="app"] {
+  background: linear-gradient(135deg, var(--ds-material-neutral-light) 50%, var(--ds-material-neutral-dark) 50%);
+}
+
+.md-reading-swatch-glyph[data-swatch="light"] {
+  background: var(--ds-material-neutral-light);
+}
+
+.md-reading-swatch-glyph[data-swatch="dark"] {
+  background: var(--ds-material-neutral-dark);
+}
+
+/* The text width section (WidthField.tsx): scrubbable label, inline ch badge, and 4 quick presets. */
+.md-width-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-fixed-2);
+}
+
 .md-width-scrub {
   cursor: ew-resize;
   user-select: none;
   touch-action: none;
 }
 
-.md-width-controls {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-}
-
 .md-width-field {
-  flex: 1 1 auto;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  min-width: 0;
-  height: 22px;
-  padding-left: 6px;
-  border-radius: 5px;
+  height: var(--ds-control-icon);
+  padding: 0 var(--ds-space-fixed-1);
+  border: var(--cmux-hairline, 0.5px) solid var(--page-separator);
+  border-radius: var(--ds-radius-sm);
   background: var(--page-hover);
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--page-separator);
 }
 
 .md-width-field:is(:focus-visible, :has(:focus-visible)) {
-  box-shadow: inset 0 0 0 1.5px var(--cmux-accent, var(--page-text-2));
+  border-color: var(--cmux-focus-ring-color);
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
 }
 
 .md-width-field[data-invalid] {
-  box-shadow: inset 0 0 0 1.5px var(--cmux-md-error-color);
+  border-color: var(--cmux-md-error-color);
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-md-error-color);
+  outline-offset: -1px;
 }
 
 .md-width-field[data-dimmed] .md-width-input,
@@ -1239,122 +1614,373 @@ body {
 }
 
 .md-width-input {
-  flex: 1 1 auto;
-  width: 0;
+  width: 4.2ch;
   min-width: 3ch;
   padding: 0;
   border: 0;
   outline: none;
   background: transparent;
   color: var(--page-text);
-  font: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
   font-variant-numeric: tabular-nums;
-  text-align: right;
+  text-align: end;
 }
 
 .md-width-unit {
-  padding: 0 4px 0 3px;
-  color: var(--page-text-2);
-}
-
-.md-width-stepper {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
-  border-left: 0.5px solid var(--page-separator);
-}
-
-.md-width-stepper button {
-  flex: 1 1 0;
-  display: grid;
-  place-items: center;
-  width: 16px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--page-text-2);
+  padding-inline-start: var(--grid-half-step);
+  color: var(--page-text-3);
   font-size: var(--text-caption);
-  line-height: 1;
-  cursor: default;
+  line-height: var(--text-caption--line-height);
   letter-spacing: var(--text-caption--letter-spacing);
-}
-
-.md-width-stepper button:hover {
-  background: var(--page-hover);
-  color: var(--page-text);
 }
 
 .md-width-presets {
-  flex: 0 0 auto;
-}
-
-.md-width-approx {
-  grid-column: 1 / -1;
-  color: var(--page-text-3);
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: var(--text-caption--letter-spacing);
-}
-
-.md-reading-check {
   display: flex;
-  gap: 6px;
-}
-
-.md-reading-check input {
+  gap: var(--grid-half-step);
   margin: 0;
-  accent-color: var(--page-text-2);
-}
-
-.md-reading-choice legend {
-  float: left;
-}
-
-.md-reading-segments {
-  grid-column: 1 / -1;
-  display: flex;
-  border-radius: 6px;
+  padding: var(--grid-half-step);
+  border: 0;
+  min-inline-size: 0;
+  border-radius: var(--ds-radius-lg);
   background: var(--page-hover);
-  padding: 2px;
 }
 
-.md-reading-segment {
-  flex: 1 1 0;
+.md-width-preset {
+  flex: 1 1 auto;
   min-width: 0;
-  padding: 3px 6px;
-  border-radius: 4px;
-  text-align: center;
+  height: var(--ds-control-row);
+  padding: 0 var(--ds-space-fixed-1);
+  border: 0;
+  border-radius: var(--ds-radius-md);
+  background: transparent;
+  color: var(--page-text-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 
-.md-reading-segment input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
+@media (hover: hover) and (pointer: fine) {
+  .md-width-preset:hover {
+    color: var(--page-text);
+  }
 }
 
-.md-reading-segment[data-checked] {
+.md-width-preset[aria-pressed="true"] {
   background: var(--page-elevated);
-  box-shadow: 0 0 0 var(--cmux-hairline, 0.5px) var(--page-separator);
+  color: var(--page-text);
+  box-shadow:
+    var(--elevation-1),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--page-separator);
 }
 
-.md-reading-segment:has(input:focus-visible) {
-  outline: 2px solid var(--page-text-2);
-  outline-offset: -2px;
+.md-width-preset:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
 }
 
+/* Divider and progressive disclosure for Spacing & Tables. */
+.md-reading-divider {
+  height: 0;
+  margin: var(--grid-half-step) 0;
+  border: 0;
+  border-top: var(--cmux-hairline, 0.5px) solid var(--page-separator);
+}
+
+.md-reading-disclosure {
+  display: flex;
+  flex-direction: column;
+}
+
+.md-reading-disclosure > .ui-disclosure-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-fixed-2);
+  height: var(--ds-control-row);
+  padding: 0 var(--ds-space-fixed-1);
+  margin: 0 calc(var(--ds-space-fixed-1) * -1);
+  border: 0;
+  border-radius: var(--ds-radius-md);
+  background: transparent;
+  color: var(--page-text);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  letter-spacing: var(--text-detail--letter-spacing);
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .md-reading-disclosure > .ui-disclosure-trigger:hover {
+    background: var(--page-hover);
+  }
+}
+
+.md-reading-disclosure > .ui-disclosure-trigger:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
+}
+
+.md-reading-disclosure-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.md-reading-disclosure-lead > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-reading-chevron {
+  width: var(--ds-icon-12);
+  height: var(--ds-icon-12);
+  flex: none;
+  color: var(--page-text-3);
+  transition: transform var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+.md-reading-chevron:dir(rtl) {
+  transform: scaleX(-1);
+}
+
+.md-reading-disclosure > .ui-disclosure-trigger[aria-expanded="true"] .md-reading-chevron {
+  transform: rotate(90deg);
+}
+
+.md-reading-disclosure-summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--page-text-3);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-reading-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-2);
+  padding-top: var(--ds-space-fixed-2);
+}
+
+.md-reading-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--grid-half-step) var(--ds-space-fixed-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.md-reading-label {
+  padding: 0;
+  color: var(--page-text-2);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+
+.md-reading-value {
+  color: var(--page-text);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-reading-slider-wrap {
+  grid-column: 1 / -1;
+  position: relative;
+  height: var(--ds-control-icon);
+  display: flex;
+  align-items: center;
+}
+
+.md-reading-slider-tick {
+  position: absolute;
+  inset-block-start: 50%;
+  inline-size: var(--grid-half-step);
+  block-size: var(--ds-space-fixed-2);
+  border-radius: var(--ds-radius-full);
+  background: var(--page-text-3);
+  opacity: 0.45;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.md-reading-slider {
+  position: relative;
+  z-index: 1;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: var(--ds-control-icon);
+  margin: 0;
+  --md-slider-dir: to right;
+  background: linear-gradient(
+    var(--md-slider-dir),
+    color-mix(in srgb, var(--page-text) 68%, transparent) 0%,
+    color-mix(in srgb, var(--page-text) 68%, transparent) var(--md-slider-pct, 50%),
+    color-mix(in srgb, var(--page-text) 14%, transparent) var(--md-slider-pct, 50%),
+    color-mix(in srgb, var(--page-text) 14%, transparent) 100%
+  );
+  background-size: 100% var(--ds-space-fixed-1);
+  background-position: center;
+  background-repeat: no-repeat;
+  border-radius: var(--ds-radius-full);
+  outline: none;
+  touch-action: none;
+}
+
+.md-reading-slider:dir(rtl) {
+  --md-slider-dir: to left;
+}
+
+.md-reading-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--ds-icon-14);
+  block-size: var(--ds-icon-14);
+  border: var(--cmux-hairline, 0.5px) solid color-mix(in srgb, var(--page-text) 24%, transparent);
+  border-radius: var(--ds-radius-full);
+  background: var(--cmux-tone-light);
+}
+
+.md-reading-slider:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: var(--grid-half-step);
+}
+
+.md-reading-inline-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-fixed-2);
+  min-width: 0;
+}
+
+.md-reading-mini-seg {
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  padding: var(--grid-half-step);
+  border: 0;
+  min-inline-size: 0;
+  border-radius: var(--ds-radius-md);
+  background: var(--page-hover);
+}
+
+.md-reading-mini-btn {
+  min-width: 0;
+  height: var(--ds-control-icon);
+  padding: 0 var(--ds-space-fixed-2);
+  border: 0;
+  border-radius: var(--ds-radius-sm); /* radius-allow: concentric inside var(--ds-radius-md) segmented track */
+  background: transparent;
+  color: var(--page-text-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.md-reading-mini-btn[aria-pressed="true"] {
+  background: var(--page-elevated);
+  color: var(--page-text);
+  box-shadow:
+    var(--elevation-1),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--page-separator);
+}
+
+.md-reading-mini-btn:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
+}
+
+/* Quiet footer: Print left, Reset right (lit when modified). */
 .md-reading-footer {
   display: flex;
-  justify-content: flex-end;
-  padding-top: 2px;
-  border-top: 1px solid var(--page-separator);
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ds-space-fixed-2);
+  padding-top: var(--ds-space-fixed-2);
+  border-top: var(--cmux-hairline, 0.5px) solid var(--page-separator);
 }
 
-.md-reading-footer .md-button {
-  margin-top: 8px;
+.md-reading-foot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-1);
+  min-width: 0;
+  height: var(--ds-control-compact);
+  padding: 0 var(--ds-space-fixed-2);
+  margin: 0 calc(var(--ds-space-fixed-1) * -1);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--page-text-2);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  letter-spacing: var(--text-detail--letter-spacing);
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.md-reading-foot-btn > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .md-reading-foot-btn:hover:not(:disabled) {
+    background: var(--page-hover);
+    color: var(--page-text);
+  }
+}
+
+.md-reading-foot-btn[data-dirty] {
+  background: var(--page-hover);
+  color: var(--page-text);
+}
+
+.md-reading-foot-btn:disabled {
+  color: var(--page-text-disabled);
+}
+
+.md-reading-foot-btn:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: -1px;
 }
 
 /* `markdown.theme`: light or dark paper whatever the app's theme. The page's base colors
@@ -1454,7 +2080,7 @@ body {
   margin-inline: 0;
   padding: 0.6em 0.9em;
   border-left: 3px solid var(--md-callout-color);
-  border-radius: 4px;
+  border-radius: var(--ds-radius-sm);
   background: color-mix(in srgb, var(--md-callout-color) 9%, transparent);
   color: var(--cmux-md-text-color);
 }
@@ -1598,7 +2224,7 @@ body {
 
 .cmux-comment-card blockquote {
   margin: 0 0 6px;
-  padding-left: 8px;
+  padding-left: var(--ds-space-fixed-2);
   border-left: 2px solid var(--cmux-md-border-color);
   color: var(--cmux-md-muted-color);
   white-space: pre-wrap;
@@ -1607,7 +2233,7 @@ body {
 }
 
 .cmux-comment-card p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--ds-space-fixed-2);
   white-space: pre-wrap;
 }
 
@@ -1622,4 +2248,367 @@ body {
 
 .cmux-comment-delete:hover {
   color: var(--cmux-md-text-color);
+}
+
+/* The heading outline (OutlineRail.tsx): a rail of dashes overlaid over the pane's left margin,
+   under the toolbar, so the reading column stays centered. A dash per heading on a 14px pitch,
+   flush-left on one spine 14px from the pane edge (12/8/5px wide, 1px thick), dash 1 aligned
+   with the opening H1's optical center, the current section's dash brighter and twice as thick.
+   Pointing at the rail opens the contents over it with Linear's spring (40ms wait, scale 0.5 to 1
+   over 270ms, 80ms linear fade); leaving closes it. A row's hover is instant. */
+.md-outline-host {
+  --md-outline-spring: linear(0, 0.056, 0.182, 0.334, 0.484, 0.618, 0.73, 0.819, 0.885, 0.933, 0.966, 0.987, 1, 1.007, 1.01, 1.011, 1.01, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1.001, 1);
+  --md-outline-spring-duration: 270ms; /* motion-allow: the reference's spring settles in 270ms (k 1369, c 60.7) */
+  --md-outline-open-delay: calc(var(--cmux-motion-quick) / 2);
+  --md-outline-fade: var(--ds-space-5);
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: flex;
+  align-items: stretch;
+  pointer-events: none;
+  z-index: var(--layer-raised);
+}
+
+/* Placement: dash 1 aligns with the opening H1's optical center (`.md-doc` top padding plus
+   1.125x the reading font size, less the rail's top padding), capped at 46 dashes or the pane's
+   remaining height. An edge with more headings beyond it fades over 24px. */
+.md-outline {
+  --md-outline-pitch: calc(var(--ds-space-3) + var(--grid-half-step));
+  --md-outline-gap: calc(var(--md-outline-pitch) - 1px);
+  --md-outline-slot-height: calc(var(--md-outline-pitch) * 46 + var(--ds-space-2) * 2);
+  --md-outline-top: max(
+    var(--ds-space-4),
+    calc(
+      var(--cmux-md-page-padding) * 1.25 +
+        var(--cmux-md-font-size) * var(--cmux-md-zoom, 1) * 1.125 -
+        var(--ds-space-2)
+    )
+  );
+  display: flex;
+  align-items: flex-start;
+  box-sizing: border-box;
+  height: 100%;
+  padding: var(--md-outline-top) 0 var(--ds-space-4);
+  position: relative;
+  pointer-events: none;
+}
+
+.md-outline[data-open="pinned"] {
+  padding: 0;
+  border-right: 1px solid color-mix(in srgb, var(--cmux-md-border-color) 65%, transparent);
+  background: color-mix(in srgb, var(--page-text) 2%, transparent);
+  pointer-events: auto;
+}
+
+.md-outline[data-open="pinned"] .md-outline-rail {
+  margin: var(--ds-space-3) 0 0 var(--ds-space-2);
+  max-height: min(var(--md-outline-slot-height), calc(100% - var(--ds-space-3) * 2));
+}
+
+/* The rail's box is the pointer's target: 8px margin plus 6px left padding puts the flush-left
+   dash spine 14px from the pane edge. */
+.md-outline-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  box-sizing: border-box;
+  gap: var(--md-outline-gap);
+  width: calc(var(--ds-space-4) + var(--ds-space-1));
+  max-height: min(var(--md-outline-slot-height), 100%);
+  margin-left: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--grid-half-step) var(--ds-space-2) calc(var(--ds-space-1) + var(--grid-half-step));
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  cursor: default;
+  pointer-events: auto;
+  transition: opacity var(--cmux-motion-quick) linear var(--cmux-motion-quick);
+}
+
+/* The rail and the list fade at an edge with more headings beyond it (OutlineRail.tsx markEdges). */
+.md-outline-rail,
+.md-outline-list {
+  --md-outline-fade-top: 0px;
+  --md-outline-fade-bottom: 0px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--md-outline-fade-top),
+    black calc(100% - var(--md-outline-fade-bottom)),
+    transparent
+  );
+}
+
+.md-outline-rail[data-more-above],
+.md-outline-list[data-more-above] {
+  --md-outline-fade-top: var(--md-outline-fade);
+}
+
+.md-outline-rail[data-more-below],
+.md-outline-list[data-more-below] {
+  --md-outline-fade-bottom: var(--md-outline-fade);
+}
+
+/* The open card covers the rail: the rail goes in the same frame the card starts. */
+.md-outline[data-open="hover"] .md-outline-rail {
+  opacity: 0;
+  transition: opacity 0s linear var(--md-outline-open-delay);
+}
+
+.md-outline-dash {
+  flex: 0 0 auto;
+  width: var(--ds-space-3);
+  height: var(--cmux-hairline-ring);
+  background: color-mix(in srgb, var(--cmux-md-text-color) 22%, transparent);
+}
+
+.md-outline-dash[data-depth="1"] {
+  width: var(--ds-space-2);
+}
+
+.md-outline-dash[data-depth="2"],
+.md-outline-dash[data-depth="3"] {
+  width: calc(var(--ds-space-1) + 1px);
+}
+
+/* The current section: brighter and twice as thick. The thickness scales, so the rail never moves. */
+.md-outline-dash[data-active] {
+  transform: scaleY(2);
+  background: color-mix(in srgb, var(--cmux-md-text-color) 92%, transparent);
+}
+
+/* The card: closed it stays mounted, scaled to half from a point left of its corner, transparent
+   and hidden, so a close plays out and a pass of the pointer under 40ms shows nothing. */
+.md-outline-panel {
+  position: absolute;
+  /* Centers the first 24px row (8px panel padding + 12px) directly over the first dash. */
+  top: calc(var(--md-outline-top) - var(--ds-space-3));
+  left: var(--ds-space-2);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: calc(var(--ds-space-6) * 6);
+  max-width: min(243px, calc(100vw - var(--ds-space-4) * 2));
+  max-height: min(
+    calc(var(--md-outline-slot-height) + var(--ds-space-3)),
+    calc(100% - var(--md-outline-top) + var(--ds-space-3) - var(--ds-space-4))
+  );
+  padding: var(--ds-space-2) 0;
+  overflow: hidden;
+  border: 0.5px solid color-mix(in srgb, var(--cmux-md-text-color) 11%, transparent);
+  border-radius: var(--ds-radius-popup);
+  /* Opaque: the page's own color lifted 4% toward the text (#1b1b1b on #111 in the reference). */
+  background: color-mix(in srgb, var(--cmux-md-text-color) 4%, var(--cmux-surface-solid, Canvas));
+  box-shadow: 0 2px 8px color-mix(in srgb, black 30%, transparent);
+  font-size: var(--text-body);
+  user-select: none;
+  transform-origin: calc(var(--ds-space-6) * -1.25) var(--ds-space-1);
+  transform: scale(0.5);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform var(--md-outline-spring-duration) var(--md-outline-spring),
+    opacity var(--cmux-motion-quick) linear,
+    visibility 0s linear var(--cmux-motion-quick);
+}
+
+.md-outline[data-open] .md-outline-panel {
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  /* motion-allow: the 40ms is the pointer's wait before the outline opens (--md-outline-open-delay), not a motion */
+  transition:
+    transform var(--md-outline-spring-duration) var(--md-outline-spring) var(--md-outline-open-delay),
+    opacity var(--cmux-motion-quick) linear var(--md-outline-open-delay),
+    visibility 0s linear var(--md-outline-open-delay);
+}
+
+/* Pinned (a click or Return): the card comes at once, with no hover wait. */
+.md-outline[data-open="pinned"] .md-outline-panel {
+  transition-delay: 0s;
+}
+
+/* Pinned on a wide pane: the contents dock as a sidebar beside the document, and go at once. */
+@media (min-width: 681px) {
+  .md-outline-host[data-open="pinned"] {
+    position: relative;
+    inset: auto;
+    flex: 0 0 auto;
+    pointer-events: auto;
+  }
+
+  .md-outline[data-from="pinned"]:not([data-open]) .md-outline-panel {
+    transition: none;
+  }
+
+  .md-outline[data-open="pinned"] .md-outline-panel {
+    position: static;
+    width: calc(var(--ds-space-6) * 8);
+    min-width: 0;
+    max-width: none;
+    max-height: 100%;
+    padding: var(--ds-space-3) 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    transition: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .md-outline[data-open="pinned"] {
+    border-right: 0;
+    background: transparent;
+    padding: var(--md-outline-top) 0 var(--ds-space-4);
+    pointer-events: none;
+  }
+
+  .md-outline[data-open="pinned"] .md-outline-rail {
+    margin: 0 0 0 var(--ds-space-2);
+    max-height: min(var(--md-outline-slot-height), 100%);
+    opacity: 0;
+    transition: none;
+  }
+}
+
+/* Motion off or reduced: the card fades, with no scale and no wait. Visible at once on open, so
+   the fade shows; hidden only after the fade on close. */
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline-panel {
+  transform: none;
+  transition:
+    opacity var(--cmux-motion-quick) linear,
+    visibility 0s linear var(--cmux-motion-quick);
+}
+
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"]) .md-outline[data-open] .md-outline-panel {
+  transform: none;
+  transition: opacity var(--cmux-motion-quick) linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-cmux-motion]) .md-outline-panel {
+    transform: none;
+    transition:
+      opacity var(--cmux-motion-quick) linear,
+      visibility 0s linear var(--cmux-motion-quick);
+  }
+
+  :root:not([data-cmux-motion]) .md-outline[data-open] .md-outline-panel {
+    transform: none;
+    transition: opacity var(--cmux-motion-quick) linear;
+  }
+}
+
+.md-outline-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  /* The fade says there is more; no scrollbar over the card. */
+  scrollbar-width: none;
+  list-style: none;
+}
+
+/* A row spans the card, so the pointer anywhere on its line lights it: the text turns to the text
+   colour at once, with no fill. Top-level headings are secondary, deeper ones tertiary. */
+.md-outline-item {
+  display: block;
+  width: 100%;
+  height: var(--ds-space-5);
+  padding: 0 calc(var(--ds-space-3) + var(--grid-half-step));
+  border: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--cmux-md-text-color) 58%, transparent);
+  font: inherit;
+  line-height: var(--ds-space-5);
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.md-outline-item[data-depth="1"] {
+  padding-left: calc(var(--ds-space-3) + var(--grid-half-step) + var(--ds-space-2));
+}
+
+.md-outline-item[data-depth="2"] {
+  padding-left: calc(var(--ds-space-3) + var(--grid-half-step) + var(--ds-space-2) * 2);
+}
+
+.md-outline-item[data-depth="3"] {
+  padding-left: calc(var(--ds-space-3) + var(--grid-half-step) + var(--ds-space-2) * 3);
+}
+
+.md-outline-item:not([data-depth="0"]) {
+  color: color-mix(in srgb, var(--cmux-md-text-color) 30%, transparent);
+}
+
+.md-outline-item:hover,
+.md-outline-item[aria-current] {
+  color: var(--cmux-md-text-color);
+}
+
+.md-outline-item:focus-visible {
+  outline: none;
+  background: var(--cmux-md-accent-background);
+  color: var(--cmux-md-text-color);
+}
+
+/* Print or Save as PDF: the rendered document alone, on white, at its full length. The toolbar,
+   banners, the outline, find and the link overlays stay off paper; front matter prints as its
+   table. */
+@media print {
+  .md-page {
+    display: block;
+    height: auto;
+  }
+
+  .md-toolbar-host,
+  .md-banner,
+  .md-note,
+  .md-find-host,
+  .md-outline-host,
+  .md-link-bubble,
+  .md-reading,
+  .ui-positioner,
+  .md-run,
+  .md-raw-label {
+    display: none !important;
+  }
+
+  .md-scroll {
+    overflow: visible;
+    container-type: normal;
+  }
+
+  .md-doc {
+    max-width: none;
+    padding: 0;
+  }
+
+  .md-prose .tableWrapper,
+  .md-prose pre {
+    overflow: visible;
+    white-space: pre-wrap;
+    mask-image: none;
+  }
+
+  .md-prose h1,
+  .md-prose h2,
+  .md-prose h3 {
+    break-after: avoid;
+  }
+
+  .md-prose pre,
+  .md-prose table,
+  .md-prose img {
+    break-inside: avoid;
+  }
 }

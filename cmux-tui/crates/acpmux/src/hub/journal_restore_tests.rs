@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! `journal_restore.rs` against a purge that races it (review of #37284 at df095c5d, F2).
 
 use super::*;
@@ -438,6 +439,15 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
     let (_, stored) = hub.append_logged(&session, "mux", "status", kept, None);
     fail.store(true, Ordering::SeqCst);
     hub.unpark_writes(&session);
+    let (behind, stored_behind) = hub.append_logged(
+        &session,
+        "mux",
+        "status",
+        json!({"status": "idle", "detail": "behind"}),
+        None,
+    );
+    assert_eq!(stored_behind, stored);
+    assert_eq!(behind.seq == 0, !stored_behind);
     fail.store(false, Ordering::SeqCst);
     hub.append(&session, "mux", "status", json!({"status": "idle", "detail": "after"}));
     let details = hub
@@ -445,7 +455,7 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
         .unwrap()
         .iter()
         .filter_map(|e| e.msg.get("detail").and_then(Value::as_str).map(str::to_owned))
-        .filter(|d| d == "kept" || d == "after")
+        .filter(|d| matches!(d.as_str(), "kept" | "behind" | "after"))
         .collect();
     (stored, details)
 }
@@ -458,10 +468,10 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
 async fn a_record_kept_during_a_restore_is_stored_before_it_is_told_stored() {
     let (stored, details) = a_kept_record_the_disk_refuses(super::journal_restore::AT_C4A6).await;
     assert!(stored, "c4a6f4e7 told it stored");
-    assert_eq!(details, vec!["after"], "c4a6f4e7 lost it");
+    assert_eq!(details, vec!["behind", "after"], "c4a6f4e7 lost it");
     let (stored, details) = a_kept_record_the_disk_refuses(0).await;
     assert!(!stored, "told stored before it was in");
-    assert_eq!(details, vec!["kept", "after"]);
+    assert_eq!(details, vec!["kept", "behind", "after"]);
 }
 
 /// A chat whose journal ends with 300 records of its own recovery (one per open subagent, say),
@@ -1436,7 +1446,7 @@ async fn a_cut_a_crash_stopped_between_segments_skips_no_record() {
 
 /// Whether `session`'s inbox holds message `prompt_id`, for its next turn to take.
 fn inbox_holds(session: &Session, prompt_id: &str) -> bool {
-    let inbox = session.inbox.lock().unwrap();
+    let inbox = session.inbox();
     inbox.items.iter().any(|i| i.prompt_id == prompt_id)
 }
 
@@ -1475,7 +1485,7 @@ async fn withdrawn_during_a_hold_then_crashed(rules: u8) -> (bool, Vec<String>, 
     // the inbox runs again from nothing at `rules`, the kept withdrawal still not stored.
     let loaded = inbox_holds(&reopened, "m1");
     {
-        let mut inbox = reopened.inbox.lock().unwrap();
+        let mut inbox = reopened.inbox();
         inbox.items.clear();
         inbox.removed.clear();
     }
@@ -1502,4 +1512,77 @@ async fn an_inbox_message_withdrawn_during_a_hold_stays_withdrawn_through_a_cras
     assert!(old, "918d2403 kept the withdrawal out of the rebuilt inbox: {kinds:?}, {kept} kept");
     let (now, kinds, kept) = withdrawn_during_a_hold_then_crashed(0).await;
     assert!(!now, "the withdrawn message is back in the inbox: {kinds:?}, {kept} kept");
+}
+
+/// A restore dates its chat (`count_restored`) with no record of the hub's own: it is told
+/// before the next list read, as any change no record carries is, so the kept list order
+/// (`list_order.rs`) is still every chat sorted after it. Before, nothing told the row log, and
+/// the restored chat kept its old place: under a chat it is now newer than, and out of the
+/// usage pass's chats of the last day (`usage_view.rs`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restore_that_dates_its_chat_moves_it_in_the_kept_order() {
+    let (hub, session) = hub_at(0).await;
+    let now = crate::store::now_ms();
+    let other: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "other", "name": "other", "harness": "fake",
+        "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": now + 1_000_000_000,
+    }))
+    .unwrap();
+    hub.store.save(&other).unwrap();
+    hub.insert_test_session(other);
+    let sorted = |hub: &Hub| {
+        let mut rows: Vec<(u64, String)> = hub
+            .session_handles()
+            .iter()
+            .map(|s| (s.read_meta(|m| m.updated_at), s.id.clone()))
+            .collect();
+        rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        rows.into_iter().map(|(_, id)| id).collect::<Vec<_>>()
+    };
+    assert_eq!(hub.kept_order_for_test(), sorted(&hub), "the kept order before the restore");
+    assert_eq!(hub.kept_order_for_test().first().map(String::as_str), Some("other"));
+    let last = session.seq.load(Ordering::SeqCst);
+    let records = json!([chunk(last + 1, now + 2_000_000_000)]);
+    hub.journal_restore(&restore_params(&session, records)).await.unwrap();
+    assert_eq!(session.read_meta(|m| m.updated_at), now + 2_000_000_000, "the restore dated it");
+    assert_eq!(hub.kept_order_for_test(), sorted(&hub), "the kept order after the restore");
+}
+
+/// A restore's file path is the chat's own uploads folder's, as the platform spells it: on
+/// Windows that is drive-qualified, and its `Prefix` component is not a reason to refuse it.
+#[test]
+fn an_upload_path_in_the_chats_folder_is_accepted_as_the_platform_spells_it() {
+    let dir = super::file_uploads::session_dir("chat-1").unwrap();
+    let file = dir.join("a.txt");
+    let file = file.to_str().unwrap();
+    assert_eq!(super::journal_restore::upload_path("chat-1", file), Some(dir.join("a.txt")));
+    assert!(super::journal_restore::upload_path("chat-1", dir.to_str().unwrap()).is_none());
+    assert!(super::journal_restore::upload_path("chat-2", file).is_none());
+}
+
+/// A legacy background result has no outcome marker, including when it failed. Restore
+/// must preserve the old error until a record explicitly proves a later successful turn.
+#[tokio::test]
+async fn tab_recovery_restore_requires_a_successful_result() {
+    for (kind, result, recovered) in [
+        ("background_turn", json!({"state": "ended", "reason": "result"}), false),
+        ("background_turn", json!({"state": "ended", "reason": "result", "failed": true}), false),
+        ("background_turn", json!({"state": "ended", "reason": "result", "failed": false}), true),
+        ("background_turn", json!({"state": "ended", "reason": "prompt", "failed": false}), false),
+        ("turn_result", json!({"trigger": true, "status": "failed"}), false),
+        ("turn_result", json!({"trigger": true, "status": "completed"}), true),
+    ] {
+        let (hub, session) = hub_with_chat(false).await;
+        let last = session.seq.load(Ordering::SeqCst);
+        let records = json!([
+            {"seq": last + 1, "at": 100, "dir": "mux", "kind": "turn_result",
+             "msg": {"turnId": "failed-turn", "status": "failed", "error": "API error"}},
+            {"seq": last + 2, "at": 200, "dir": "mux", "kind": kind, "msg": result},
+        ]);
+        hub.journal_restore(&restore_params(&session, records)).await.unwrap();
+        let meta = session.meta();
+        let turn = meta.last_turn.as_ref().unwrap();
+        assert_eq!(turn.get("status"), Some(&json!("failed")), "{result}");
+        assert_eq!(turn.get("recoveredAt"), recovered.then_some(&json!(200)), "{result}");
+    }
 }

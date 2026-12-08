@@ -1,21 +1,9 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextOnboarding
 import Foundation
 import UniformTypeIdentifiers
-
-/// The native steps of the guided CSV import. The live presenter shows cmux
-/// dialogs and the open panel; tests answer with a script.
-@MainActor
-protocol PasswordCSVGuidePresenting {
-    /// The source picker; nil when the person cancels.
-    func chooseSource() async -> PasswordCSVSource?
-    /// The export steps of `source`.
-    func showSteps(_ source: PasswordCSVSource) async -> PasswordCSVStepAnswer
-    /// Opens the app that exports `source` (Passwords, or Safari before macOS 15).
-    func openApp(_ source: PasswordCSVSource)
-    /// The open panel; nil when the person cancels.
-    func chooseFile(_ source: PasswordCSVSource) async -> URL?
-}
 
 /// The live steps: cmux dialogs in the key window, then the open panel.
 @MainActor
@@ -26,7 +14,7 @@ struct LivePasswordCSVGuidePresenter: PasswordCSVGuidePresenting {
 
     func chooseSource() async -> PasswordCSVSource? {
         let options = PasswordCSVSource.allCases.map { CmuxDialogOption(label: PasswordCSVGuideStrings.name($0), value: $0.rawValue) }
-        let spec = CmuxDialogSpec(
+        let spec = CmuxDialogSpec(usesTransientMaterial: true,
             title: PasswordCSVGuideStrings.sourceTitle, lines: [PasswordCSVGuideStrings.sourceMessage],
             fields: [.choice(id: Self.sourceField, label: PasswordCSVGuideStrings.sourceLabel, options: options,
                              selected: PasswordCSVSource.apple.rawValue)],
@@ -42,7 +30,7 @@ struct LivePasswordCSVGuidePresenter: PasswordCSVGuidePresenting {
         var buttons = [CmuxDialogButton(id: "cancel", title: PasswordCSVGuideStrings.cancel, role: .cancel)]
         if source == .apple { buttons.append(CmuxDialogButton(id: "open", title: PasswordCSVGuideStrings.openPasswords, role: .normal)) }
         buttons.append(CmuxDialogButton(id: "choose", title: PasswordCSVGuideStrings.chooseFile, role: .default))
-        let spec = CmuxDialogSpec(title: PasswordCSVGuideStrings.stepsTitle(source), lines: PasswordCSVGuideStrings.steps(source),
+        let spec = CmuxDialogSpec(usesTransientMaterial: true, title: PasswordCSVGuideStrings.stepsTitle(source), lines: PasswordCSVGuideStrings.steps(source),
                                   buttons: buttons, identifier: "cmux.dialog.passwordCSV.steps")
         let answer = await CmuxDialogCenter.shared.present(spec, in: scope)
         switch answer.isDismissal ? "cancel" : answer.button {
@@ -57,7 +45,7 @@ struct LivePasswordCSVGuidePresenter: PasswordCSVGuidePresenting {
         guard source == .apple else { return }
         let app = ["com.apple.Passwords", "com.apple.Safari"].lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
         guard let app else { return }
-        NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.openApplicationInBackground(at: app)
     }
 
     func chooseFile(_ source: PasswordCSVSource) async -> URL? {

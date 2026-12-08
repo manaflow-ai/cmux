@@ -5,13 +5,13 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// Leo 2026-11-10: "our f***ing thing is too slow to scroll through the side bar / where's our performance / where's
+/// Leo 2026-11-10: "our thing is too slow to scroll through the side bar / where's our performance / where's
 /// our infinite scroll"; 2026-11-04: interaction cost stays constant as workspaces grow ("never ... acceptable ...
 /// linear time growth degradation"). The detector for unvirtualized long lists (cmuxterm-hq
 /// docs/patterns/unvirtualized-long-lists.md): the same scroll over 50, 500 and 2,000 workspaces holds the same views
 /// and does the same work per frame. A list that makes a view per item, or a scroll that visits every item, grows
 /// with the count and fails here by name. Prints one `SIDEBAR-LONG-LIST` line per size, the before/after numbers.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(4)))
+@MainActor @Suite(.serialized, .timeLimit(.minutes(4)), .closesItsWindows)
 struct SidebarLongListScaleTests {
     static let sizes = [50, 500, 2_000]
 

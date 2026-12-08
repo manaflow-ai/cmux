@@ -86,6 +86,42 @@ fn named_deadline_ms(
         })
 }
 
+/// Antigravity's quota errors name the wait, not the clock: "Individual quota reached. ... Resets
+/// in 11m24s." or "Third-party quota reached. Please switch to Gemini models ... Resets in
+/// 4h25m5s." Unread, a rate-limited Antigravity chat retried on its 60 s backoff long before
+/// its reset and struck out (2026-12-02: 15 chats, each 2-6 strikes in minutes).
+fn resets_in(error: &str, now_ms: u64) -> Option<u64> {
+    let lower = error.to_ascii_lowercase();
+    let at = lower.find("resets in ")? + "resets in ".len();
+    let mut rest = lower.get(at..)?.trim_start();
+    let mut total = 0u64;
+    let mut any = false;
+    loop {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            break;
+        }
+        let (number, after) = rest.split_at_checked(digits)?;
+        let after = after.trim_start();
+        let letters = after.bytes().take_while(u8::is_ascii_alphabetic).count();
+        let (unit, next) = after.split_at_checked(letters)?;
+        let unit_ms: u64 = match unit {
+            "ms" => 1,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1_000,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60_000,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000,
+            "d" | "day" | "days" => 86_400_000,
+            _ => break,
+        };
+        total = total.checked_add(number.parse::<u64>().ok()?.checked_mul(unit_ms)?)?;
+        any = true;
+        rest = next.trim_start_matches([' ', ',']);
+        rest = rest.strip_prefix("and ").unwrap_or(rest);
+    }
+    (any && total > 0).then_some(())?;
+    bounded_deadline(now_ms.checked_add(total)?, now_ms)
+}
+
 fn clock_reset(error: &str, now_ms: u64) -> Option<u64> {
     let lower = error.to_ascii_lowercase();
     let at = lower.find("resets ")? + "resets ".len();
@@ -212,6 +248,11 @@ fn http_date_ms(s: &str) -> Option<u64> {
     })
 }
 
+/// The wait, in ms, an error's own `retry after Ss` (or `Retry-After`) names, as [`reset_at`] reads it.
+pub fn retry_after_ms(text: &str) -> Option<u64> {
+    retry_after(text, 0)
+}
+
 fn retry_after(text: &str, now_ms: u64) -> Option<u64> {
     let lower = text.to_ascii_lowercase();
     for marker in ["retry after", "retry-after", "retry_after"] {
@@ -240,7 +281,11 @@ fn retry_after(text: &str, now_ms: u64) -> Option<u64> {
 }
 
 /// Finds an absolute reset deadline in an agent error or saved Claude usage windows.
-pub(super) fn reset_at(error: &str, usage_limits: Option<&Value>, now_ms: u64) -> Option<u64> {
+pub(in crate::hub) fn reset_at(
+    error: &str,
+    usage_limits: Option<&Value>,
+    now_ms: u64,
+) -> Option<u64> {
     retry_after(error, now_ms)
         .or_else(|| {
             let lower = error.to_ascii_lowercase();
@@ -250,6 +295,7 @@ pub(super) fn reset_at(error: &str, usage_limits: Option<&Value>, now_ms: u64) -
                 seconds(&n).and_then(|v| as_deadline(v, now_ms))
             })
         })
+        .or_else(|| resets_in(error, now_ms))
         .or_else(|| clock_reset(error, now_ms))
         .or_else(|| {
             // Saved Claude usage windows only describe a usage-limit failure.  A later
@@ -309,123 +355,6 @@ pub(in crate::hub) fn error_reset_at(data: Option<&Value>, now_ms: u64) -> Optio
     data.and_then(|v| walk(v, now_ms))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn parses_router_claude_and_http_hints() {
-        assert_eq!(reset_at("503 retry after 2401s", None, 1000), Some(2_402_000));
-        assert_eq!(
-            reset_at("usage limit|1760000000", None, 1_759_999_500_000),
-            Some(1_760_000_000_000)
-        );
-        assert_eq!(reset_at("Retry-After: 2m", None, 1000), Some(121_000));
-        assert_eq!(reset_at("Retry-After: 500 milliseconds", None, 1000), Some(1500));
-        assert_eq!(reset_at("Retry-After: 999999999999999999d", None, 1000), None);
-        assert_eq!(reset_at("Retry-After: 999999999999", None, 1000), None);
-        assert_eq!(
-            reset_at("You've hit your limit · resets 3pm", None, 12 * 3_600_000),
-            Some(15 * 3_600_000)
-        );
-        assert_eq!(
-            reset_at("You've hit your limit · resets 3pm", None, 16 * 3_600_000),
-            Some(39 * 3_600_000)
-        );
-        let now = time::PrimitiveDateTime::new(
-            time::Date::from_calendar_date(2026, time::Month::October, 30).unwrap(),
-            time::Time::from_hms(12, 0, 0).unwrap(),
-        )
-        .assume_utc()
-        .unix_timestamp_nanos() as u64
-            / 1_000_000;
-        assert_eq!(
-            reset_at("You've hit your limit · resets 3pm (America/Los_Angeles)", None, now,),
-            Some(now + 10 * 3_600_000)
-        );
-        assert_eq!(
-            reset_at("You've hit your limit · resets 3pm (Europe/London)", None, now,),
-            Some(now + 3 * 3_600_000)
-        );
-        let spring = time::PrimitiveDateTime::new(
-            time::Date::from_calendar_date(2026, time::Month::March, 8).unwrap(),
-            time::Time::from_hms(7, 30, 0).unwrap(),
-        )
-        .assume_utc()
-        .unix_timestamp_nanos() as u64
-            / 1_000_000;
-        assert_eq!(
-            reset_at("You've hit your limit · resets 12am (America/Los_Angeles)", None, spring,),
-            Some(spring + 30 * 60_000)
-        );
-        let fall = time::PrimitiveDateTime::new(
-            time::Date::from_calendar_date(2026, time::Month::November, 1).unwrap(),
-            time::Time::from_hms(6, 30, 0).unwrap(),
-        )
-        .assume_utc()
-        .unix_timestamp_nanos() as u64
-            / 1_000_000;
-        assert_eq!(
-            reset_at("You've hit your limit · resets 3am (America/New_York)", None, fall,),
-            Some(fall + 90 * 60_000)
-        );
-        let fall_back = time::PrimitiveDateTime::new(
-            time::Date::from_calendar_date(2026, time::Month::November, 1).unwrap(),
-            time::Time::from_hms(5, 45, 0).unwrap(),
-        )
-        .assume_utc()
-        .unix_timestamp_nanos() as u64
-            / 1_000_000;
-        assert_eq!(
-            reset_at("You've hit your limit · resets 1:30am (America/New_York)", None, fall_back,),
-            Some(fall_back + 45 * 60_000)
-        );
-        assert_eq!(
-            reset_at("You've hit your limit · resets 3pm (Europe/Berlin)", None, now,),
-            Some(now + 2 * 3_600_000)
-        );
-        assert_eq!(reset_at("You've hit your limit · resets 3pm (€a)", None, now), None);
-        let usage = serde_json::json!({
-            "windows": [
-                {"usedPercent": 100, "resetsAt": 1},
-                {"usedPercent": 100, "resetsAt": 200},
-                {"usedPercent": 100, "resetsAt": 300}
-            ]
-        });
-        assert_eq!(reset_at("usage limit", Some(&usage), 150_000), Some(300_000));
-        let far_usage = serde_json::json!({
-            "windows": [{"usedPercent": 100, "resetsAt": 9_999_999_999u64}]
-        });
-        assert_eq!(reset_at("usage limit", Some(&far_usage), 0), None);
-        assert_eq!(
-            error_reset_at(Some(&serde_json::json!({"Retry-After":"2m"})), 1000),
-            Some(121_000)
-        );
-        assert_eq!(
-            error_reset_at(Some(&serde_json::json!({"Retry-After":"500ms"})), 1000),
-            Some(1500)
-        );
-        assert_eq!(
-            error_reset_at(Some(&serde_json::json!({"Retry-After":999999999999u64})), 1000),
-            None
-        );
-        assert_eq!(
-            error_reset_at(Some(&serde_json::json!({"details":{"Retry-After":"120"}})), 1000),
-            Some(121_000)
-        );
-        assert_eq!(
-            error_reset_at(
-                Some(&serde_json::json!({"Retry-After":"Sun, 06 Nov 1994 08:49:37 GMT"})),
-                784111000000
-            ),
-            Some(784111777000)
-        );
-        assert_eq!(
-            reset_at(
-                "limit",
-                Some(&serde_json::json!({"windows":[{"usedPercent":100,"resetsAt":200}]})),
-                0
-            ),
-            Some(200_000)
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "reset_hint_tests.rs"]
+mod tests;

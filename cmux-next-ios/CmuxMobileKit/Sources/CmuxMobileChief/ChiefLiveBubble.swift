@@ -140,7 +140,8 @@ struct ChiefLiveStatusLine: View {
         Button(action: toggle) {
             HStack(spacing: 8) {
                 ChiefTypingDots()
-                TimelineView(.periodic(from: .now, by: 1)) { context in
+                // One TimelineView either way: the shimmer keeps its sweep when a time starts.
+                TimelineView(ChiefStatusSchedule(ticks: Self.redrawSchedule(since: live.since, now: .now))) { context in
                     ChiefShimmerText(text: ChiefLiveBubble.activityLine(ChiefLiveBubble.statusText(live), since: live.since, now: context.date))
                 }
                 if canExpand {
@@ -152,11 +153,28 @@ struct ChiefLiveStatusLine: View {
             .padding(.leading, 4)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .disabled(!canExpand)
         .accessibilityLabel(Text(ChiefLiveBubble.statusText(live)))
         .accessibilityHint(canExpand ? Text(expanded ? "Hides the details" : "Shows the details") : Text(""))
         .accessibilityIdentifier("chief.live.status")
+    }
+
+    /// When the line redraws for its elapsed time: once a second from `now` while it has
+    /// one, never without (`since` nil: "Thinking…" or the step alone, which never change).
+    static func redrawSchedule(since: Date?, now: Date) -> PeriodicTimelineSchedule? {
+        since == nil ? nil : .periodic(from: now, by: 1)
+    }
+}
+
+/// The status line's schedule: `ticks`' entries, or with none only the moment it
+/// appears (a line without a time draws once, then again only when it changes).
+struct ChiefStatusSchedule: TimelineSchedule {
+    let ticks: PeriodicTimelineSchedule?
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
+        guard let ticks else { return AnySequence(CollectionOfOne(startDate)) }
+        return AnySequence(ticks.entries(from: startDate, mode: mode))
     }
 }
 
@@ -207,7 +225,7 @@ struct ChiefLiveDetailRow: View {
                 }
             }
             if detail.isRunning {
-                CmuxSpinner().controlSize(.mini)
+                CmuxSpinner(role: .thinking).controlSize(.mini)
             }
         }
     }
@@ -265,47 +283,18 @@ struct ChiefShimmerText: View {
     }
 }
 
-/// The three-dot typing indicator of the status line: a wave through the dots (each one's
-/// opacity follows `sin(4t)`, a beat later than the one before), from a repeating keyframe
-/// clock that starts over whenever the line appears. Still with Reduce Motion.
+/// The status line's typing indicator: the app's thinking spinner (`CmuxSpinnerRole.thinking`, the
+/// three dots unless its DEV switch picks another), in its grey capsule. The spinner runs on the
+/// render server, so the line costs no per-frame work; Reduce Motion fades it instead.
 struct ChiefTypingDots: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// One period of `sin(4t)`.
-    static let period = Double.pi / 2
-
     var body: some View {
-        Group {
-            if reduceMotion {
-                ChiefTypingDotsRow(t: nil)
-            } else {
-                ChiefTypingDotsRow(t: 0).keyframeAnimator(initialValue: 0.0, repeating: true) { _, t in
-                    ChiefTypingDotsRow(t: t)
-                } keyframes: { _ in
-                    LinearKeyframe(Self.period, duration: Self.period)
-                }
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 22)
-        .background(Color(uiColor: .systemGray5), in: .capsule)
-        .accessibilityHidden(true)
-        .accessibilityIdentifier("chief.live.typing")
-    }
-}
-
-/// The three dots at clock `t` (nil: still, Reduce Motion).
-struct ChiefTypingDotsRow: View {
-    let t: Double?
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<3) { index in
-                Circle()
-                    .fill(Color.secondary)
-                    .frame(width: 6, height: 6)
-                    .opacity(t.map { 0.35 + 0.65 * max(0, sin($0 * 4 - Double(index) * 0.8)) } ?? 0.7)
-            }
-        }
+        CmuxSpinner(size: 28, role: .thinking)
+            .frame(width: 28, height: 22)
+            .padding(.horizontal, 4)
+            .frame(height: 22)
+            .background(Color(uiColor: .systemGray5), in: .capsule)
+            .accessibilityHidden(true)
+            .accessibilityIdentifier("chief.live.typing")
     }
 }
 

@@ -133,9 +133,9 @@ fn run(
     };
     // The origin gate before any validation, as for catalog operations.
     let origin = {
-        let now_ms = mux.control_clients.origin_clock.monotonic_ms();
+        let now_ms = mux.control_clients().origin_clock.monotonic_ms();
         let mut state =
-            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(record) = state.clients.get_mut(&client) else {
             return Err(forbidden(
                 "the connection is not registered",
@@ -164,7 +164,7 @@ fn run(
             ));
         }
     }
-    if !mux.control_clients.is_owner_client(client) {
+    if !mux.control_clients().is_owner_client(client) {
         return Err(ResourceError::operation_failed(
             operation,
             "operation requires a local or authenticated connection",
@@ -196,10 +196,23 @@ fn run(
     }
     match route.owner {
         "apps.store" => {
-            Ok(Answer::Now(apps_store(mux, client, operation, Value::Object(params), origin)))
+            let params = Value::Object(params);
+            // A git install or its consent card fetches from the network:
+            // answered off this connection's thread.
+            #[cfg(unix)]
+            if crate::apps::store_op_fetches(operation, &params) {
+                let (mux, operation) = (mux.clone(), operation.to_owned());
+                return Ok(Answer::Later(Box::new(move || {
+                    apps_store(&mux, client, &operation, params, origin)
+                })));
+            }
+            Ok(Answer::Now(apps_store(mux, client, operation, params, origin)))
         }
         super::bookmarks_routed::OWNER => {
             Ok(Answer::Now(super::bookmarks_routed::routed(mux, client, operation, params)))
+        }
+        super::app_features::OWNER => {
+            Ok(Answer::Now(super::app_features::routed(mux, operation, params)))
         }
         "tasks.local" => Ok(Answer::Now(crate::tasks_link::call(mux, operation, params))),
         #[cfg(unix)]
@@ -207,6 +220,10 @@ fn run(
             mux, client, operation, params,
         ))),
         "feed" => Ok(super::feed_client_ops::routed(mux, client, operation, Value::Object(params))),
+        #[cfg(unix)]
+        super::forum_routed::OWNER => {
+            Ok(super::forum_routed::routed(mux, client, operation, Value::Object(params)))
+        }
         owner => Err(ResourceError::operation_failed(
             operation,
             "this daemon has no owner for the routed namespace",
@@ -231,7 +248,18 @@ fn apps_store(
             json!({"code": "apps.unavailable"}),
         ));
     }
-    let supervisor = mux.control_clients.apps.get_or_init(mux);
+    let supervisor = mux.apps.get_or_init(mux);
+    // The page offers the SDK examples to developers (apps/store.rs `Shelf`):
+    // the settings owner says whether developer mode is on.
+    let mut params = params;
+    if operation.ends_with("apps.catalog.list")
+        && let Value::Object(map) = &mut params
+    {
+        let developer = mux.with_settings(|state| {
+            state.effective().root.pointer("/app/internalDeveloperMode") == Some(&Value::Bool(true))
+        });
+        map.insert("developer".into(), Value::Bool(developer));
+    }
     let origin = if origin == RequestOrigin::User {
         crate::apps::Origin::User
     } else {

@@ -21,12 +21,19 @@
 # persisted copy. The persisted file always mirrors the newest boot env.
 
 # The edge terminates the coderouter session with the platform CA it
-# installs at boot. curl, python, bun, and codex trust the system store;
-# Node (Claude Code, pi) does not, so point it at the CA when present. A
-# user-set NODE_EXTRA_CA_CERTS wins.
-if [ -z "${NODE_EXTRA_CA_CERTS-}" ] && [ -f /usr/local/share/ca-certificates/freestyle-tls.crt ]; then
-  NODE_EXTRA_CA_CERTS=/usr/local/share/ca-certificates/freestyle-tls.crt
-  export NODE_EXTRA_CA_CERTS
+# installs at boot (Freestyle's freestyle-tls.crt, or the second file below on
+# other hosts). curl, python, bun, and codex
+# trust the system store; Node (Claude Code, pi) does not, so point it at the
+# CA when present. A user-set NODE_EXTRA_CA_CERTS wins.
+if [ -z "${NODE_EXTRA_CA_CERTS-}" ]; then
+  for cmux_edge_ca in /usr/local/share/ca-certificates/freestyle-tls.crt /usr/local/share/ca-certificates/cmux-vmd-edge.crt; do
+    if [ -f "$cmux_edge_ca" ]; then
+      NODE_EXTRA_CA_CERTS=$cmux_edge_ca
+      export NODE_EXTRA_CA_CERTS
+      break
+    fi
+  done
+  unset cmux_edge_ca
 fi
 
 # Sets cmux_claude_plane_base/key to Claude's CodeRouter pair: the one this
@@ -41,6 +48,26 @@ cmux_claude_plane_pair() {
   fi
 }
 
+# A shell that carries the image's OPENAI_BASE_URL but not CMUX_CODEROUTER_URL
+# (or a per-home model-plane.env that kept only the OpenAI pair) is still on
+# the image's plane: take the origin from the image's file. Without it the
+# per-home file was rewritten with no origin, hid the image's, and every agent
+# with no sign-in had no model route ("Not logged in", the 2026-11-25
+# cloud-claude-matrix sr2 rows). Any other base URL is the person's: no origin.
+cmux_heal_model_plane_origin() {
+  [ -z "${CMUX_CODEROUTER_URL-}" ] && [ -n "${OPENAI_BASE_URL-}" ] && [ -f /etc/cmux/model-plane.env ] || return 0
+  cmux_heal_base=${OPENAI_BASE_URL%/}
+  cmux_heal_origin=$(
+    OPENAI_BASE_URL= CMUX_CODEROUTER_URL=
+    . /etc/cmux/model-plane.env >/dev/null 2>&1
+    [ -n "$OPENAI_BASE_URL" ] && [ "${OPENAI_BASE_URL%/}" = "$cmux_heal_base" ] && printf '%s' "$CMUX_CODEROUTER_URL"
+  )
+  case "$cmux_heal_origin" in
+    https://*) CMUX_CODEROUTER_URL=$cmux_heal_origin; export CMUX_CODEROUTER_URL ;;
+  esac
+  unset cmux_heal_base cmux_heal_origin
+}
+
 cmux_write_agent_configs() {
   # Every model-plane var, persisted generically; OPENAI_BASE_URL is the
   # anchor: its presence means a boot env is present. Claude's pair is the
@@ -49,6 +76,7 @@ cmux_write_agent_configs() {
   # user's own key or endpoint (a one-off `ANTHROPIC_API_KEY=... claude`
   # passes through here via the launcher).
   cmux_model_plane_vars="OPENAI_BASE_URL OPENAI_API_KEY CMUX_CODEROUTER_URL ANTHROPIC_BASE_URL ANTHROPIC_API_KEY CMUX_VM_ID"
+  cmux_heal_model_plane_origin
   cmux_claude_plane_pair
   if [ -n "${OPENAI_BASE_URL-}" ]; then
     mkdir -p "$HOME/.config/cmux" 2>/dev/null && (
@@ -69,6 +97,7 @@ cmux_write_agent_configs() {
     ) || true
   elif [ "${cmux_shared_machine-0}" != 1 ] && [ -f "$HOME/.config/cmux/model-plane.env" ]; then
     . "$HOME/.config/cmux/model-plane.env" 2>/dev/null || true
+    cmux_heal_model_plane_origin
   elif [ -f /etc/cmux/model-plane.env ]; then
     # Baked into the image: the same alias origin for every machine; the
     # machine's TLS edge rule routes it and adds the credential.
@@ -686,5 +715,5 @@ cmux_prepare_shared_machine_model_env
 cmux_write_agent_configs
 cmux_write_cua_mcp_config
 cmux_claude_set_team_env_aside
-unset -f cmux_prepare_shared_machine_model_env cmux_write_agent_configs cmux_claude_set_team_env_aside cmux_claude_plane_pair
+unset -f cmux_prepare_shared_machine_model_env cmux_write_agent_configs cmux_claude_set_team_env_aside cmux_claude_plane_pair cmux_heal_model_plane_origin
 unset cmux_claude_plane_base cmux_claude_plane_key cmux_kind cmux_shared_machine

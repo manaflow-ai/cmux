@@ -40,8 +40,11 @@ public struct ListApplyPlan: Equatable, Sendable {
 
     public var isEmpty: Bool { !orderChanged && reconfigure.isEmpty }
 
+    /// `same`: whether an item shown with one value need not be drawn again for the other (the
+    /// default: the values are equal).
     public static func make<Item: Equatable>(old: [ListSectionIDs], oldItems: [String: Item],
-                                             new: [ListSectionIDs], newItems: [String: Item]) -> ListApplyPlan {
+                                             new: [ListSectionIDs], newItems: [String: Item],
+                                             same: (Item, Item) -> Bool = { $0 == $1 }) -> ListApplyPlan {
         let orderChanged = old != new
         var membershipChanged = false
         if orderChanged {
@@ -53,7 +56,7 @@ public struct ListApplyPlan: Equatable, Sendable {
         var reconfigure: [String] = []
         for section in new {
             for id in section.items {
-                guard let before = oldItems[id], let after = newItems[id], before != after else { continue }
+                guard let before = oldItems[id], let after = newItems[id], !same(before, after) else { continue }
                 reconfigure.append(id)
             }
         }

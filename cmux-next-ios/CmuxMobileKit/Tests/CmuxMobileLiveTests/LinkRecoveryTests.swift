@@ -31,7 +31,7 @@ private final class RecoveryLink: MacLink, @unchecked Sendable {
     func ping() async throws -> UInt32 { 1 }
     func probe(timeout: Duration) async throws -> UInt32? {
         let isSilent = lock.withLock { probes += 1; return silent }
-        if isSilent { try await Task.sleep(for: .seconds(60)) }
+        if isSilent { try await Task.sleep(for: .seconds(60)) } // test: a silent peer that never answers within the test
         return 1
     }
     func close() async {
@@ -44,20 +44,29 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
     let first: RecoveryLink
     private let lock = NSLock()
     private var count = 0
+    private var redialSaw: Bool?
     var dials: Int { lock.withLock { count } }
+    /// Read on the main actor as the second dial begins (the controller's state at the redial).
+    var atRedial: (@MainActor @Sendable () -> Bool)?
+    /// What ``atRedial`` returned when the second dial began.
+    var sawAtRedial: Bool? { lock.withLock { redialSaw } }
     init(immediatelyConnected: Bool = true) {
         first = RecoveryLink(immediatelyConnected: immediatelyConnected)
     }
     func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {
         let number = lock.withLock { count += 1; return count }
+        if number == 2, let atRedial {
+            let saw = await atRedial()
+            lock.withLock { redialSaw = saw }
+        }
         return number == 1 ? first : RecoveryLink(immediatelyConnected: true)
     }
 }
 
 @MainActor
 @Suite struct LinkRecoveryTests {
-    private func controller(_ dialer: RecoveryDialer, clock: any Clock<Duration> = ContinuousClock()) -> LinkController {
-        let controller = LinkController(transport: .wireGuard, dialer: dialer, clock: clock) { _ in "token" }
+    private func controller(_ dialer: RecoveryDialer, clock: LinkTestClock) -> LinkController {
+        let controller = LinkController(transport: .wireGuard, dialer: dialer, clock: clock, beat: .off) { _ in "token" }
         controller.endpoint = {
             LinkEndpoint(baseURL: URL(string: "https://example.invalid")!, teamID: "t", deviceID: "d", macDeviceID: $0)
         }
@@ -65,11 +74,9 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         return controller
     }
 
-    private func eventually(_ condition: () -> Bool, within: Duration = .seconds(20),
+    private func eventually(_ condition: @MainActor () -> Bool,
                             sourceLocation: SourceLocation = #_sourceLocation) async throws {
-        let deadline = ContinuousClock.now + within
-        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(condition(), "Timed out waiting for test setup or transition", sourceLocation: sourceLocation)
+        try await waitUntil("test setup or transition", sourceLocation: sourceLocation, condition)
     }
 
     @Test(arguments: [true, false]) func firstProbeWaitsForConnectedState(immediate: Bool) async throws {
@@ -95,13 +102,46 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         controller.send(.background)
         dialer.first.dropSilently()
         let oldGeneration = controller.dialGeneration
-        let start = ContinuousClock.now
         controller.send(.resume)
         #expect(controller.phase == .connecting(.wireGuard, attempt: 1))
         #expect(controller.dialGeneration > oldGeneration)
         try await eventually { dialer.dials == 2 && dialer.first.isClosed }
-        print("LINK_RECOVERY foreground_redial_ms=\(milliseconds(ContinuousClock.now - start))")
         #expect(dialer.first.probeCount == 1, "No probe of the stale link before redial")
+    }
+
+    /// A short resume on a link that died meanwhile: the quick probe's bound redials, with the
+    /// silent link kept beside the redial. The foreground heartbeat restart must not cancel the
+    /// quick probe the resume started (#51007 review), or the dead link waits for the next beat.
+    @Test func shortResumeOnADeadLinkKeepsItBesideARedialWithinTheQuickProbe() async throws {
+        let dialer = RecoveryDialer()
+        let clock = LinkTestClock()
+        let controller = controller(dialer, clock: clock)
+        defer { controller.send(.target(nil)); clock.stop() }
+        // Probes answer until the link goes silent, a millisecond in.
+        let silentFrom = clock.now.advanced(by: .milliseconds(1))
+        let driver = LinkClockDriver(clock: clock, controller: controller, probeAnswers: { $0 < silentFrom })
+        dialer.atRedial = { [weak controller] in controller?.standbyLink != nil }
+        try await eventually { dialer.first.probeCount == 1 }
+        try await driver.settle()
+        controller.send(.background)
+        try await driver.settle()
+        dialer.first.dropSilently()
+        try await driver.advance(by: .milliseconds(1))
+        controller.send(.resumed(after: .seconds(1)))
+        #expect(controller.phase.isConnected)
+        #expect(controller.lastProbeTimeout == LinkController.presenceProbeTimeout)
+        #expect(dialer.dials == 1)
+        // The probe's bound goes on the clock when its task runs: settle first, or the advance
+        // lands before that sleep starts and its deadline moves past the advance.
+        try await driver.settle()
+        try await driver.advance(by: LinkController.presenceProbeTimeout + LinkController.probeGrace + .milliseconds(100),
+                                 until: { dialer.dials == 2 })
+        try await eventually { dialer.dials == 2 }
+        // The dial counts before it reads the controller on the main actor: wait for that read.
+        try await eventually { dialer.sawAtRedial != nil }
+        // The redial connects at once here, which then closes the kept link: what holds is that the
+        // silent link is kept as the standby when the redial begins, not that it stays afterwards.
+        #expect(dialer.sawAtRedial == true, "The silent link stays beside the redial")
     }
 
     @Test func backgroundBacksOffHeartbeatAndCloseStopsIt() async throws {
@@ -109,11 +149,15 @@ private final class RecoveryDialer: MacLinkDialer, @unchecked Sendable {
         let clock = LinkTestClock()
         let controller = controller(dialer, clock: clock)
         defer { controller.send(.target(nil)); clock.stop() }
+        let driver = LinkClockDriver(clock: clock, controller: controller)
         try await eventually { dialer.first.probeCount == 1 }
+        try await driver.settle()
         controller.send(.background)
         let backgroundDeadline = clock.now.advanced(by: .seconds(15))
-        try await eventually { clock.isSleeping(until: backgroundDeadline) }
-        clock.advance(by: LinkController.heartbeat + .milliseconds(100))
+        try await driver.settle()
+        #expect(clock.isSleeping(until: backgroundDeadline))
+        // Past the foreground beat, with every timer due by then run: no probe.
+        try await driver.advance(by: LinkController.heartbeat + .milliseconds(100))
         #expect(dialer.first.probeCount == 1)
         #expect(clock.isSleeping(until: backgroundDeadline))
         controller.send(.target(nil))

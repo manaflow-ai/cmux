@@ -9,13 +9,18 @@ extension UpdaterService: UpdateActionDelegate {
     /// survive the relaunch. Sparkle's terminate goes through the normal
     /// `applicationShouldTerminate` path.
     public func updaterWillRelaunchApplication() {
+        stopPrewarmForInstall()
         let waited = installStartedAt.map { " after \(Int(now().timeIntervalSince($0))) s of install" } ?? ""
-        log.append("relaunching for update\(waited)")
+        log.append("relaunching for update\(waited) (\(updateClicks) update click\(updateClicks == 1 ? "" : "s"))")
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarness.mark("will_relaunch")
+        UpdateHarness.mark("update_clicks_\(updateClicks)")
         #endif
+        relaunchingForUpdate = true
         recordRelaunchFocus()
-        UpdateInstallCheck.write(installingBuild.map { .init(fromBuild: identity.build, targetBuild: $0, recordedAt: now()) }, defaults: defaults)
+        let clicks = updateClicks
+        UpdateInstallCheck.write(installingBuild.map { .init(fromBuild: identity.build, targetBuild: $0, recordedAt: now(), clicks: clicks) },
+                                 defaults: defaults)
         willRelaunch?()
         // Only a relaunch the person asked for (a click, or a click that took an automatic install
         // over) takes the windows off the screen; its failure and stall paths bring them back. An
@@ -25,14 +30,17 @@ extension UpdaterService: UpdateActionDelegate {
 
     /// An install nobody clicked, in an app the user was not in when it started (and is not in now),
     /// relaunches behind the app they are in (``UpdateRelaunchFocus``); every other relaunch clears
-    /// the record and activates as before.
+    /// the stay-behind record and records ``UpdateRelaunchFront`` so the updated build activates and
+    /// focuses its front window when it reopens.
     func recordRelaunchFocus() {
         let front = frontmost()
         let wasFrontmost = (automaticInstallFrontmost?.isThisApp ?? false) || front.isThisApp
         guard UpdateRelaunchFocus.staysBehind(automatic: automaticInstallInFlight, appIsFrontmost: wasFrontmost) else {
             UpdateRelaunchFocus.write(nil, defaults: defaults)
+            UpdateRelaunchFront.write(UpdateRelaunchFront(targetBuild: installingBuild, recordedAt: now()), defaults: defaults)
             return
         }
+        UpdateRelaunchFront.write(nil, defaults: defaults)
         let record = UpdateRelaunchFocus(targetBuild: installingBuild, recordedAt: now(),
                                          frontmostPID: front.pid, frontmostBundleID: front.bundleID)
         UpdateRelaunchFocus.write(record, defaults: defaults)
@@ -45,6 +53,10 @@ extension UpdaterService: UpdateActionDelegate {
     public func updaterDefersAutomaticInstall(until ready: @escaping @MainActor () -> Void) -> Bool {
         relaunchMomentHold.hold(ready)
     }
+
+    /// The automatic install the moment holds, with its reason and age, or nil (observable): the
+    /// staged update card, the Settings Updates card and `updates.status` read it.
+    public var relaunchHold: UpdateRelaunchHoldState? { relaunchMomentHold.state }
 
     /// A click, a cancel or the end of the update session took over: the hold goes, with its observers and timer.
     public func updaterEndsAutomaticInstallHold() {

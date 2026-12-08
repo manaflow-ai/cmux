@@ -72,10 +72,21 @@ Fallbacks:
 - that bound gives no edge either, or the walk still reaches a shallow root: own_range raises ValueError (the
   caller refuses the push and says to fetch or unshallow). It never judges HEAD~1 alone.
 
-Limit: a branch stacked on another pushed topic that it does not track counts that topic's commits as its own
-(only the fallback bounds by every remote ref); the gate prints the own-commit count, and the integration ref
-the branch was cut from when that is not origin/feat-cmux-next, so a wide range shows. A base named on the
-command line (`--base A`) is used as given (given_range), whatever the branch tracks.
+Stacked branches (stacked_parents, 2026-12-07: #77041, stacked on #77011, was refused for #77011's
+ImmersiveStageHandoff.swift growth, a file byte-identical in #77011's head). GitHub says, in one GraphQL call per
+push (cached for its checks), what the pushed branch's PR is stacked on:
+- a PR whose base is another lane (a PR into lane/parent): that branch is a cut-from ref like the upstream, so the
+  push is measured from where HEAD meets it;
+- a PR into feat-cmux-next whose branch merged or was cut from an older open PR's branch: the commits that PR also
+  holds bound the walk, and what the parent adds over its own upstream (merge-base(P, base)..P) is a range the push
+  does not own (OwnRange.before, and OwnRange.stacked for the arch ratchet, which counts base..head alone). A file
+  the branch left as the parent's head has it counts zero; the branch's own change to it, or to any other file,
+  still counts. Only a lower-numbered open PR of this repository is a parent, never a later copy or child of the
+  branch, so no push takes off its own growth.
+Nothing is taken off when the remote is not on github.com, `gh` is missing or the call fails or passes
+STACKED_LOOKUP_SECONDS (as before: the parent's commits count, and the own-commit count in the report shows it), or
+when the branch is not known (a manual run on a detached sha without `local_ref`). A base named on the command line
+(`--base A`) is used as given (given_range), whatever the branch tracks or is stacked on.
 """
 from __future__ import annotations
 
@@ -84,17 +95,26 @@ import dataclasses
 import fcntl
 import hashlib
 import io
+import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-UPSTREAM = "origin/feat-cmux-next"
+# Every remote-tracking ref is handed to git by its full name (refs/remotes/<remote>/<name>), never the short
+# `origin/feat-cmux-next`: in a clone with a local branch literally named `origin/feat-cmux-next`
+# (refs/heads/origin/feat-cmux-next, which some tool creates) git reads the short name as that local branch
+# ("refname is ambiguous"). 2026-11-20: a stale local twin turned a plain base merge (merged parent 7209f01, the
+# remote tip) into a push "over e8c36a3", and the gate refused it for the crash ratchet and string tables in files
+# only the base changed. full_ref() maps a short name for git; short_ref() is what reports print.
+UPSTREAM = "refs/remotes/origin/feat-cmux-next"
 # Long-lived integration branches with their own merge trains (see the module docstring): a branch cut from one
 # is judged over where it left it, even with no upstream configured. Add a new one here.
-INTEGRATION_REFS = ("origin/perf/chrome-parity", "origin/main")
+INTEGRATION_REFS = ("refs/remotes/origin/perf/chrome-parity", "refs/remotes/origin/main")
 DEFAULT_REMOTE = "origin"
 ZERO_SHA = "0" * 40
 
@@ -111,6 +131,9 @@ class OwnRange:
     before: tuple[tuple[str, str], ...] = ()
     commits: int = 0  # how many commits are the push's own (0 when nothing is new)
     note: str = ""  # how the base was chosen, for the report
+    # The BEFORE ranges that are a stacked parent PR's (stacked_parents): the arch ratchet, which counts base..head
+    # alone, takes off what these add; every other reader already takes off all of BEFORE.
+    stacked: tuple[tuple[str, str], ...] = ()
 
     def ranges(self) -> list[tuple[str, str]]:
         """(base, head) first, then every range the push does not own."""
@@ -150,6 +173,11 @@ def _git(repo: Path, *args: str) -> tuple[int, str]:
     # A hook runs with git's GIT_INDEX_FILE / GIT_WORK_TREE for the pushing checkout: never let them reach a
     # read of another tree.
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    # Every read here is of refs and commits. In a worktree of a blobless mirror, a ref whose commit the mirror lacks
+    # made git lazy-fetch that commit's whole history (noop negotiation, GBs), and the push sat in the hook for
+    # 526 to 1436 s (hq handbook blobless-mirror-hangs-in-a-lazy-fetch-of-history, 2026-11-18). With lazy fetch
+    # off such a ref reads as absent, which every caller already handles. A full clone ignores the variable.
+    env["GIT_NO_LAZY_FETCH"] = "1"
     result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env)
     return result.returncode, result.stdout.strip()
 
@@ -236,9 +264,20 @@ def upstream_of(repo: Path, local_ref: str | None, remote: str | None) -> str | 
     return upstream if upstream.startswith(f"refs/remotes/{remote}/") else None
 
 
-def _full_ref(ref: str) -> str:
-    """REF as a full ref name: `origin/x` -> `refs/remotes/origin/x`."""
-    return ref if ref.startswith("refs/") else f"refs/remotes/{ref}"
+def full_ref(ref: str) -> str:
+    """Remote-tracking ref REF as a full ref name: `origin/x` -> `refs/remotes/origin/x` (a full name stays). Git
+    reads a short `origin/x` as the local branch refs/heads/origin/x when one exists (see UPSTREAM). A bare name with
+    no `<remote>/` (`upstream`) is no remote-tracking ref: it stays as given, so a caller (the ratchet and layer gate
+    tests) can name a local branch as the upstream."""
+    return ref if ref.startswith("refs/") or "/" not in ref else f"refs/remotes/{ref}"
+
+
+_full_ref = full_ref
+
+
+def short_ref(ref: str) -> str:
+    """REF as reports print it: `refs/remotes/origin/x` -> `origin/x`."""
+    return ref.removeprefix("refs/remotes/")
 
 
 def _cut_from_note(repo: Path, base: str, upstream_ref: str, cut_from: list[str], branch_upstream: str | None) -> str:
@@ -317,6 +356,204 @@ def _walk(repo: Path, tip: str, negatives: list[str], bound: str | None) -> tupl
     return own, edge
 
 
+STACKED_LOOKUP_SECONDS = 10
+STACKED_MAX_COMMITS = 8
+STACKED_CACHE_SECONDS = 600
+STACKED_CACHE_VERSION = "1"
+
+
+@dataclasses.dataclass(frozen=True)
+class Stacked:
+    """What GitHub says the pushed branch is stacked on (stacked_parents)."""
+
+    shas: tuple[str, ...] = ()  # own commits an older open PR also holds: the parent's, not this push's
+    base_ref: str | None = None  # the PR's base branch's remote-tracking ref, when it is not an integration branch
+    note: str = ""
+
+
+def github_slug(repo: Path, remote: str) -> str | None:
+    """`owner/name` of REMOTE's github.com URL (https or ssh), else None."""
+    code, url = _git(repo, "config", "--get", f"remote.{remote}.url")
+    match = re.fullmatch(r"(?:https://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])([\w.-]+)/([\w.-]+?)"
+                         r"(?:\.git)?/?", url.strip()) if code == 0 else None
+    return f"{match.group(1)}/{match.group(2)}" if match else None
+
+
+_STACKED_QUERY = """query($owner: String!, $name: String!, $head: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $head, states: [OPEN], first: 5) { nodes { number baseRefName isCrossRepository } }
+%s  }
+}"""
+_STACKED_COMMIT = ("    c%d: object(oid: \"%s\") { ... on Commit { associatedPullRequests(first: 20) { nodes "
+                   "{ number state headRefName headRefOid baseRefName isCrossRepository } } } }\n")
+
+
+def _github_answer(repo: Path, remote: str, branch: str, shas: list[str]) -> dict | None:
+    """GitHub's answer for stacked_parents: the open PR headed by BRANCH and the PRs each of SHAS is in, in one
+    GraphQL call through `gh` (STACKED_LOOKUP_SECONDS, never a prompt); None when REMOTE is not on github.com or the
+    call fails (the push is then judged as before: nothing is taken off)."""
+    slug = github_slug(repo, remote)
+    if slug is None or os.environ.get("GITHUB_ACTIONS"):
+        return None
+    owner, name = slug.split("/", 1)
+    query = _STACKED_QUERY % "".join(_STACKED_COMMIT % (i, sha) for i, sha in enumerate(shas))
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    env.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
+    try:
+        proc = subprocess.Popen(["gh", "api", "graphql", "-f", f"query={query}", "-F", f"owner={owner}",
+                                 "-F", f"name={name}", "-f", f"head={branch}"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env,
+                                start_new_session=True)
+    except OSError:
+        return None
+    try:
+        out, _ = proc.communicate(timeout=STACKED_LOOKUP_SECONDS)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        proc.communicate()
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        data = json.loads(out)["data"]["repository"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _stacked_cache(repo: Path, key: str) -> Path | None:
+    code, out = _git(repo, "rev-parse", "--git-common-dir")
+    if code != 0 or not out:
+        return None
+    common = Path(out) if os.path.isabs(out) else Path(repo) / out
+    return common / "cmux-guardrails" / f"stacked-{STACKED_CACHE_VERSION}" / key
+
+
+def _cached_answer(repo: Path, remote: str, branch: str, shas: list[str]) -> dict | None:
+    """_github_answer, kept STACKED_CACHE_SECONDS by (branch, commits): every check of one push (the gate, the
+    guardrails, the arch ratchet, the web lint, the Swift scope) reads one answer, under a lock so checks that start
+    together make one call. A failed call is not kept."""
+    key = hashlib.sha256("\n".join([remote, branch, *shas]).encode()).hexdigest()
+    entry = _stacked_cache(repo, key)
+    lock = None
+    if entry is not None:
+        try:
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            lock = os.open(entry.with_name(entry.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError:
+            lock = None
+    try:
+        if entry is not None:
+            try:
+                if entry.is_file() and os.path.getmtime(entry) > time.time() - STACKED_CACHE_SECONDS:
+                    return json.loads(entry.read_text())
+            except (OSError, ValueError):
+                pass
+        answer = _github_answer(repo, remote, branch, shas)
+        if answer is not None and entry is not None:
+            try:
+                tmp = entry.with_name(f"{entry.name}.{os.getpid()}.tmp")
+                tmp.write_text(json.dumps(answer))
+                os.replace(tmp, entry)
+            except OSError:
+                pass
+        return answer
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def _lookup_shas(repo: Path, tip: str, own: list[str], negatives: list[str]) -> list[str]:
+    """The few commits of OWN to ask GitHub about (associatedPullRequests is slow: 19 commits in one query ran past
+    GitHub's limit, HTTP 502, 2026-12-07): every own commit an own merge brought in as a second parent (the head of a
+    merged parent), then the bottom of HEAD's first-parent line and the oldest own commit (a parent the branch was
+    cut from). At most STACKED_MAX_COMMITS."""
+    mine = set(own)
+    picked: list[str] = []
+    code, out = _git(repo, "rev-list", "--min-parents=2", "--parents", tip, "--not", *negatives)
+    if code == 0:
+        for line in out.splitlines():
+            picked += [sha for sha in line.split()[2:] if sha in mine]
+    code, out = _git(repo, "rev-list", "--first-parent", tip, "--not", *negatives)
+    line = out.split() if code == 0 else []
+    picked += line[-1:] + own[-1:]
+    return [sha for sha in dict.fromkeys(picked)][:STACKED_MAX_COMMITS]
+
+
+def stacked_parents(repo: Path, remote: str, branch: str, tip: str, own: list[str], negatives: list[str],
+                    integration: list[str]) -> Stacked:
+    """What the pushed BRANCH is stacked on, by its PR on GitHub (one GraphQL call, _cached_answer):
+
+    - its open PR's base, when that is not an integration branch (a PR into lane/parent): the base's remote-tracking
+      ref, so growth is measured from where HEAD meets the parent's branch, as from origin/feat-cmux-next;
+    - the commits of OWN that an older PR also holds (a PR into feat-cmux-next whose branch merged or was cut from
+      another lane: #77041 on #77011, 2026-12-07): that PR's, so files the parent changed and this branch left as
+      the parent has them count zero. Only an open PR: a merged parent is in origin/feat-cmux-next, and once the
+      branch merges that in, the base holds it (a squash-merged parent's old commits taken off as well would take
+      its change off twice). Older is a lower PR number than this branch's own open PR (any PR when it has
+      none yet), and only a PR from this repository: a later copy or child of this branch (it holds this branch's
+      commits too) never takes them off, so this branch's own growth always counts.
+    Nothing is taken off when the remote is not on github.com, `gh` is missing, or the call fails or runs past
+    STACKED_LOOKUP_SECONDS: the push is then judged as before."""
+    shas = _lookup_shas(repo, tip, own, negatives)
+    answer = _cached_answer(repo, remote, branch, shas)
+    if not answer:
+        return Stacked()
+    mine = [pr for pr in ((answer.get("pullRequests") or {}).get("nodes") or [])
+            if pr and not pr.get("isCrossRepository")]
+    number = min((int(pr["number"]) for pr in mine), default=None)
+    base_ref = None
+    names = {short_ref(ref).split("/", 1)[-1] for ref in integration}
+    for pr in mine:
+        if int(pr["number"]) == number and pr.get("baseRefName") and pr["baseRefName"] not in names:
+            base_ref = f"refs/remotes/{remote}/{pr['baseRefName']}"
+    taken: list[str] = []
+    parents: dict[int, str] = {}
+    mine_own = set(own)
+    for i, sha in enumerate(shas):
+        node = answer.get(f"c{i}") or {}
+        for pr in ((node.get("associatedPullRequests") or {}).get("nodes") or []):
+            if (not pr or pr.get("isCrossRepository") or pr.get("state") != "OPEN"
+                    or pr.get("headRefName") == branch or pr.get("headRefName") in names):
+                continue
+            if number is not None and int(pr["number"]) >= number:
+                continue
+            taken.append(sha)
+            head = pr.get("headRefName") or ""
+            if int(pr["number"]) not in parents and head:
+                # The parent's newest commit this branch holds: where HEAD meets the parent's head (fetched when
+                # this clone lacks it), so the parent's commits above SHA are taken off too.
+                if commit_of(repo, pr.get("headRefOid")) is None:
+                    _ensure_ref(repo, remote, f"refs/remotes/{remote}/{head}", fetch=True)
+                code, meet = _git(repo, "merge-base", tip, pr.get("headRefOid") or "")
+                if code == 0 and meet in mine_own:
+                    taken.append(meet)
+            parents[int(pr["number"])] = head
+            break
+    note = ""
+    if parents:
+        named = ", ".join(f"#{n} ({head})" for n, head in sorted(parents.items()))
+        note = f"; stacked on {named}: its {len(taken)} commit(s) here are not this push's own"
+    if base_ref:
+        note += f"; its PR's base is {short_ref(base_ref)}"
+    return Stacked(tuple(dict.fromkeys(taken)), base_ref, note)
+
+
+def _ensure_ref(repo: Path, remote: str, ref: str, fetch: bool = False) -> str | None:
+    """The commit of remote-tracking REF, fetched first (bounded, never a prompt) when this clone lacks it or FETCH."""
+    sha = commit_of(repo, ref)
+    if sha is None or fetch:
+        branch = ref.removeprefix(f"refs/remotes/{remote}/")
+        if tracking_ref(repo, remote, f"refs/heads/{branch}") == ref:
+            _fetch_upstream(repo, remote, branch, ref)
+            sha = commit_of(repo, ref)
+    return sha
+
+
 def own_range(repo: Path, head: str, known: list[str] | tuple[str, ...] = (), upstream_ref: str = UPSTREAM,
               remote: str | None = DEFAULT_REMOTE, remote_ref: str | None = None,
               local_ref: str | None = None) -> OwnRange:
@@ -329,6 +566,7 @@ def own_range(repo: Path, head: str, known: list[str] | tuple[str, ...] = (), up
     (the caller leaves out a remote head it does not have), and when nothing the remote has bounds the pushed
     commits.
     """
+    upstream_ref = _full_ref(upstream_ref)  # a caller's `origin/x` too: never a local branch of that name
     name = remote_name(repo, remote)
     shown = name or remote or DEFAULT_REMOTE
     tracked_ref = tracking_ref(repo, name, remote_ref) if name and remote_ref else None
@@ -337,7 +575,7 @@ def own_range(repo: Path, head: str, known: list[str] | tuple[str, ...] = (), up
     # A push onto an integration branch itself is judged over that branch alone (see the module docstring).
     # The pushed ref names one (the hook), or, with no pushed ref (a manual run, the guardrails, the web lint), the
     # local branch does, so a manual run on feat-cmux-next reads what its push will.
-    branches = {f"refs/heads/{ref.split('/', 1)[-1]}" for ref in integration}
+    branches = {f"refs/heads/{short_ref(ref).split('/', 1)[-1]}" for ref in integration}
     landing = (remote_ref in branches if remote_ref else local_branch(repo, local_ref or head) in branches) or (
         tracked_ref is not None and _full_ref(tracked_ref) in {_full_ref(ref) for ref in integration})
     known_refs = {_full_ref(ref) for ref in (upstream_ref, remote_head, tracked_ref) if ref}
@@ -349,7 +587,8 @@ def own_range(repo: Path, head: str, known: list[str] | tuple[str, ...] = (), up
     extra = [_full_ref(ref) for ref in (configured.split() if code == 0 else [])]
     extra = [ref for ref in extra if name and ref.startswith(f"refs/remotes/{name}/")]
     cut_from = [] if landing else list(dict.fromkeys(
-        ref for ref in (branch_upstream, *INTEGRATION_REFS, *extra) if ref and _full_ref(ref) not in known_refs))
+        _full_ref(ref) for ref in (branch_upstream, *INTEGRATION_REFS, *extra)
+        if ref and _full_ref(ref) not in known_refs))
     # Every revision in one rev-parse (it was one each: 4 or more git processes per push).
     resolved = commits_of(repo, [head, *known, tracked_ref, upstream_ref, remote_head, *cut_from])
     tip, known_shas = resolved[0], resolved[1:1 + len(known)]
@@ -375,9 +614,28 @@ def own_range(repo: Path, head: str, known: list[str] | tuple[str, ...] = (), up
         # Cut at a shallow root, or no history in common with the named refs: every ref of the remote bounds it.
         bound = every_ref
         own, edge = _walk(repo, tip, negatives, bound)
-    how = ""
+    # A stacked branch (stacked_parents): the parent PR's commits, and the PR's base branch when that is a lane, bound
+    # the walk too, so what the parent changed is not this push's own (it was judged on the parent's push).
+    stacked = Stacked()
+    parent_tips: list[str] = []
+    pushed_branch = remote_ref if (remote_ref or "").startswith("refs/heads/") else local_branch(repo, local_ref or head)
+    if own and bound is None and not landing and name and pushed_branch:
+        stacked = stacked_parents(repo, name, pushed_branch.removeprefix("refs/heads/"), tip, own, negatives,
+                                  integration)
+        base_sha = _ensure_ref(repo, name, stacked.base_ref) if stacked.base_ref else None
+        if base_sha is not None:
+            shared.append(base_sha)  # a cut-from ref like the upstream: the base side of a merge
+            code, meet = _git(repo, "merge-base", tip, base_sha)
+            if code == 0 and meet:
+                parent_tips.append(meet)
+        parent_tips += stacked.shas
+        extra = [sha for sha in (*stacked.shas, base_sha) if sha and sha not in negatives]
+        if extra:
+            negatives += extra
+            own, edge = _walk(repo, tip, negatives, None)
+    how = stacked.note
     if bound:
-        why = (f"no remote head, tracking ref, {upstream_ref} or remote HEAD in this clone" if not negatives
+        why = (f"no remote head, tracking ref, {short_ref(upstream_ref)} or remote HEAD in this clone" if not negatives
                else "the walk did not meet those refs")
         how += f"; bounded by every {shown} ref ({why})"
     if not own:
@@ -395,7 +653,8 @@ def own_range(repo: Path, head: str, known: list[str] | tuple[str, ...] = (), up
         edge = [sha for sha in edge if sha in independent]
     if len(edge) == 1:
         how = _cut_from_note(repo, edge[0], upstream_ref, present, branch_upstream) + how
-        return OwnRange(tip, edge[0], (), len(own), f"{len(own)} own commit(s){how}")
+        parents = _parent_ranges(repo, edge[0], parent_tips)
+        return OwnRange(tip, edge[0], tuple(parents), len(own), f"{len(own)} own commit(s){how}", tuple(parents))
 
     def side(sha: str) -> tuple[bool, ...]:
         # The base is on the shared side: upstream's first, then the remote HEAD's, then any side not pushed before.
@@ -412,9 +671,31 @@ def own_range(repo: Path, head: str, known: list[str] | tuple[str, ...] = (), up
         # A side with no history in common with the base is not taken off: all of it counts (fails closed).
         if code == 0 and start:
             before.append((start, other))
+    parents = _parent_ranges(repo, base, parent_tips)
+    # A parent range another side already covers is not taken off twice (less() is a multiset: a second copy would
+    # take off one of this push's own findings with the same key).
+    before += [pair for pair in parents if not any(_is_ancestor(repo, pair[1], other) for _, other in before)]
     return OwnRange(tip, base, tuple(before), len(own),
                     f"{len(own)} own commit(s), a merge: what HEAD adds over the upstream it merged, less what the "
-                    f"other side already had{how}")
+                    f"other side already had{how}", tuple(parents))
+
+
+def _parent_ranges(repo: Path, base: str, tips: list[str]) -> list[tuple[str, str]]:
+    """(merge-base(P, BASE), P) for each newest stacked-parent commit P (TIPS) that BASE does not hold: what the
+    parent PR adds over the upstream it started from, the range a reader that counts BASE..HEAD alone (the arch
+    ratchet) takes off. None when BASE already holds every tip (the base is the parent's head itself)."""
+    tips = [sha for sha in dict.fromkeys(tips) if not _is_ancestor(repo, sha, base)]
+    if len(tips) > 1:
+        code, out = _git(repo, "merge-base", "--independent", *tips)
+        if code == 0 and out:
+            keep = set(out.split())
+            tips = [sha for sha in tips if sha in keep]
+    out_ranges = []
+    for tip in tips:
+        code, start = _git(repo, "merge-base", tip, base)
+        if code == 0 and start:
+            out_ranges.append((start, tip))
+    return out_ranges
 
 
 def given_range(repo: Path, base: str, head: str) -> OwnRange:
@@ -510,6 +791,7 @@ def refresh_upstream(repo: Path, remote: str | None, upstream_ref: str = UPSTREA
     when it is fresh, or was left alone (a push to a URL, a remote whose refspecs do not map the branch there, a clone
     without the ref: the fallbacks), else the report's note on why the stale copy bounds the walk (see the module
     docstring)."""
+    upstream_ref = short_ref(upstream_ref)  # `origin/x` for the note; git is handed TRACKED, the full name
     name = remote_name(repo, remote)
     if not name or not upstream_ref.startswith(f"{name}/"):
         return ""
@@ -631,8 +913,10 @@ if os.fork() == 0:
         null = os.open(os.devnull, os.O_RDWR)
         os.dup2(null, 1)
         os.dup2(null, 2)
+        stdin_poll = select.poll()  # poll(), not select.select(): an fd at or above 1024 is refused there
+        stdin_poll.register(0, select.POLLIN)
         while time.monotonic() < deadline:
-            if select.select([0], [], [], min(deadline - time.monotonic(), 0.2))[0] and not os.read(0, 1):
+            if stdin_poll.poll(max(0.0, min(deadline - time.monotonic(), 0.2)) * 1000) and not os.read(0, 1):
                 break
             try:
                 os.killpg(fetch.pid, 0)
@@ -681,11 +965,12 @@ _REFRESHED: dict[tuple[str, str | None, str], str] = {}
 
 
 def manual_range(repo: Path, head: str = "HEAD", upstream_ref: str = UPSTREAM,
-                 remote: str | None = DEFAULT_REMOTE) -> OwnRange:
+                 remote: str | None = DEFAULT_REMOTE, local_ref: str | None = None) -> OwnRange:
     """own_range for a run outside a push (no pre-push stdin): the shared base is fetched first (refresh_base), as
-    pushed_ranges does for a push, and a fetch that fails is said in the note."""
+    pushed_ranges does for a push, and a fetch that fails is said in the note. LOCAL_REF names the branch (`HEAD`,
+    `lane/x`) when HEAD is a sha, so its upstream and its stacked parent (stacked_parents) are read as a push's are."""
     stale = refresh_base(repo, upstream_ref, remote)
-    own = own_range(repo, head, [], upstream_ref, remote)
+    own = own_range(repo, head, [], upstream_ref, remote, local_ref=local_ref)
     return dataclasses.replace(own, note=own.note + stale) if stale else own
 
 
@@ -701,7 +986,7 @@ def pushed_ranges(repo: Path, lines: list[str], remote: str | None = DEFAULT_REM
     remote head bounds the walk) or deletes.
     """
     ranges, errors = [], []
-    branch = upstream_ref.split("/", 1)[-1]
+    branch = short_ref(upstream_ref).split("/", 1)[-1]
     rows = [line.split() for line in lines]
     pushing = [parts for parts in rows if len(parts) == 4 and parts[1] != ZERO_SHA]
     stale = ""
@@ -740,3 +1025,37 @@ def as_own_ranges(repo: Path, items, upstream_ref: str = UPSTREAM) -> list[OwnRa
             base, head = item
             out.append(own_range(repo, head, [base], upstream_ref))
     return out
+
+
+def swift_paths(repo: Path, own: OwnRange) -> list[bytes]:
+    """Changed Swift paths for typecheck, excluding identical blobs carried in by an existing side."""
+    def changed_blobs(base: str, head: str) -> list[tuple[bytes, bytes]]:
+        result = subprocess.check_output([
+            "git", "-C", str(repo), "diff", "--raw", "--no-abbrev", "--no-renames", "-z",
+            "--diff-filter=AM", base, head, "--", "*.swift",
+        ])
+        entries = iter(result.split(b"\0")[:-1])
+        return [(path, metadata.split()[3]) for metadata, path in zip(entries, entries)]
+
+    changed = changed_blobs(own.base, own.head)
+    return [path for path, _blob in less(changed, (changed_blobs(base, head) for base, head in own.before))]
+
+
+def main() -> int:
+    """Write the pre-push typecheck's changed Swift paths as NUL-delimited filenames."""
+    repo, remote = Path(sys.argv[1]), sys.argv[2]
+    ranges, errors = pushed_ranges(repo, sys.stdin.read().splitlines(), remote)
+    if errors:
+        for error in errors:
+            print(f"could not scope Swift typecheck: {error}", file=sys.stderr)
+        return 2  # this clone cannot bound the push; the hook defers to CI
+    paths = set()
+    for own in ranges:
+        paths.update(swift_paths(repo, own))
+    for path in sorted(paths):
+        sys.stdout.buffer.write(path + b"\0")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

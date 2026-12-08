@@ -1,0 +1,7 @@
+{
+  "description": "iPhone용 cmux는 Mac의 cmux와 함께 작동합니다. 같은 계정으로 로그인하면 Mac이 자동으로 나타납니다.\n\n• Mac의 워크스페이스를 열고 터미널과 브라우저 탭을 사용하세요.\n• 코딩 에이전트의 채팅을 확인하고 iPhone에서 답하세요.\n• Mac에서 다른 에이전트들을 움직이는 에이전트, Chief에게 메시지를 보내세요.\n• 에이전트가 질문하거나, 권한이 필요하거나, 작업을 마치면 알림을 받으세요.\n\ncmux를 열 때 Face ID를 요구할 수 있고, 설정에서 언제든지 계정을 삭제할 수 있습니다.\n\niPhone용 cmux를 사용하려면 cmux 계정과 Mac의 cmux가 필요합니다.\n\n이용 약관: https://cmux.com/terms-of-service\n개인정보 처리방침: https://cmux.com/privacy-policy",
+  "keywords": "터미널,AI,개발자,프로그래밍,워크스페이스,원격,셸,코드,Mac",
+  "promotionalText": "Mac의 터미널, 브라우저 탭, 코딩 에이전트를 iPhone에서.",
+  "marketingUrl": "https://cmux.com",
+  "supportUrl": "https://cmux.com/support"
+}

@@ -5,6 +5,8 @@
 //! `7b675f42af35508eab66ac42fe1598628597a893` (Apache-2.0), modified by
 //! manaflow for cmux's shared rail metrics and narrow terminals.
 
+use std::ops::Range;
+
 use cmux_tui_core::Rect;
 use ratatui::Frame;
 use ratatui::style::{Color, Modifier, Style};
@@ -48,9 +50,40 @@ pub struct Viewport {
     pub footer_offset: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Body rows a draw asked about on this thread (`Viewport::body_y`
+    /// calls): a frame that walks every item asks once per item.
+    static BODY_ROW_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Body-row probes on this thread since the last call, then reset.
+#[cfg(test)]
+pub(crate) fn take_body_row_probes() -> usize {
+    BODY_ROW_PROBES.with(|probes| probes.replace(0))
+}
+
 impl Viewport {
     pub fn body_y(self, span: RowSpan) -> Option<u16> {
+        #[cfg(test)]
+        BODY_ROW_PROBES.with(|probes| probes.set(probes.get() + 1));
         visible_y(self.body, self.body_offset, span)
+    }
+
+    /// The items of a list laid out from body row `first_row`, one item
+    /// every `stride` rows, that can be in view: a draw visits these and not
+    /// the whole list, so its cost follows the rail's height. Each index
+    /// still goes through `body_y`, which drops a partly visible item.
+    pub fn body_items(self, first_row: usize, len: usize, stride: usize) -> Range<usize> {
+        let stride = stride.max(1);
+        let top = self.body_offset;
+        let bottom = top.saturating_add(usize::from(self.body.height));
+        if len == 0 || bottom <= first_row {
+            return 0..0;
+        }
+        let start = top.saturating_sub(first_row).div_ceil(stride).min(len);
+        let end = ((bottom - first_row - 1) / stride + 1).min(len);
+        start..end.max(start)
     }
 
     pub fn footer_y(self, span: RowSpan) -> Option<u16> {
@@ -409,99 +442,5 @@ pub fn divider(area: Rect) -> Rect {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ratatui::Terminal;
-    use ratatui::backend::TestBackend;
-
-    #[test]
-    fn active_entry_keeps_the_shared_rail_when_it_has_a_status_indicator() {
-        let mut terminal = Terminal::new(TestBackend::new(16, 3)).unwrap();
-        let palette = RailPalette {
-            base: Style::default(),
-            dim: Style::default(),
-            active: Style::default().add_modifier(Modifier::BOLD),
-            border: Style::default(),
-            border_symbol: "│",
-            rail: Color::Cyan,
-            rail_glyph: Some('▎'),
-        };
-        terminal
-            .draw(|frame| {
-                entry(
-                    frame,
-                    Rect { x: 0, y: 0, width: 16, height: 3 },
-                    0,
-                    Entry {
-                        name: "machine",
-                        subtitle: "running",
-                        highlighted: true,
-                        active: true,
-                        indicator: Some(Indicator::dot(Color::Green)),
-                        dimmed: false,
-                    },
-                    palette,
-                    RailMetrics { height: 2, stride: 3 },
-                );
-            })
-            .unwrap();
-
-        let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(0, 0)].symbol(), "▎");
-        assert_eq!(buffer[(0, 1)].symbol(), "▎");
-        assert_eq!(buffer[(1, 0)].symbol(), "•");
-        assert_eq!(buffer[(3, 0)].symbol(), "m");
-        assert_eq!(buffer[(1, 1)].symbol(), "r");
-    }
-
-    #[test]
-    fn short_viewport_pins_footer_and_keeps_selected_action_visible() {
-        let area = Rect { x: 2, y: 3, width: 20, height: 3 };
-        let mut body_offset = 0;
-        let mut footer_offset = 0;
-        let viewport = viewport(
-            area,
-            30,
-            4,
-            &mut body_offset,
-            &mut footer_offset,
-            None,
-            Some(RowSpan::new(3, 1)),
-        );
-
-        assert_eq!(viewport.body.height, 0);
-        assert_eq!(viewport.footer.height, 2);
-        assert_eq!(viewport.footer.y, 4);
-        assert_eq!(viewport.footer_offset, 2);
-        assert_eq!(viewport.footer_y(RowSpan::new(3, 1)), Some(5));
-    }
-
-    #[test]
-    fn resizing_clamps_scroll_without_forgetting_a_visible_selection() {
-        let mut body_offset = 12;
-        let mut footer_offset = 0;
-        let selected = RowSpan::new(15, 2);
-        let small = viewport(
-            Rect { x: 0, y: 0, width: 20, height: 8 },
-            30,
-            2,
-            &mut body_offset,
-            &mut footer_offset,
-            Some(selected),
-            None,
-        );
-        assert!(small.body_y(selected).is_some());
-
-        let large = viewport(
-            Rect { x: 0, y: 0, width: 20, height: 20 },
-            30,
-            2,
-            &mut body_offset,
-            &mut footer_offset,
-            Some(selected),
-            None,
-        );
-        assert!(large.body_y(selected).is_some());
-        assert_eq!(body_offset, 12);
-    }
-}
+#[path = "rail_tests.rs"]
+mod tests;

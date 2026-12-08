@@ -89,10 +89,13 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 }
 
 /// `Some(args after "billing")` when `args` (after the global options) start
-/// with `billing`.
+/// with `billing` and the command is this file's. `billing usage` is not: it
+/// is billing_usage.rs's, which runs later in the chain (with the VM usage
+/// commands). Taken here it answered "unknown billing verb usage", and the
+/// Settings billing card, which runs it, never showed.
 pub(super) fn split(command_args: &[String]) -> Option<&[String]> {
     let (first, rest) = command_args.split_first()?;
-    (first == "billing").then_some(rest)
+    (first == "billing" && rest.first().is_none_or(|verb| verb != "usage")).then_some(rest)
 }
 
 pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
@@ -182,7 +185,15 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     };
     let (method, params) = request(&verb);
     match super::app::request(&mut stream, method, Value::Object(params), BILLING_TIMEOUT) {
-        Ok(Ok(value)) => {
+        Ok(Ok(mut value)) => {
+            // `billing.status` reads the Stripe plan only; the Cloud grant (cmux NEXT, company)
+            // lives in `cloud.plan.get`, so read it too or the team looks free and limited.
+            if matches!(verb, Verb::Status { .. })
+                && let (Some(object), Some(cloud)) =
+                    (value.as_object_mut(), super::chat_start::hybrid_start::read_plan_answer())
+            {
+                object.insert("cloudPlan".into(), cloud);
+            }
             let shown = match (global.output, &verb) {
                 (OutputMode::Human, Verb::Checkout { .. }) => {
                     json!(checkout_text(&value, messages))
@@ -205,8 +216,13 @@ pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     }
 }
 
-fn plan_name(id: &str) -> String {
+/// A plan id's name in the CLI's text and the Settings Billing card. NEXT plans use their product
+/// names, the same as the app's `BillingStrings.planName` and web `NEXT_PLAN_NAMES` ("cmux NEXT Pro").
+pub(super) fn plan_name(id: &str) -> String {
     match id {
+        "next_plus" => "cmux NEXT Plus".into(),
+        "next_pro" => "cmux NEXT Pro".into(),
+        "next_max" => "cmux NEXT Max".into(),
         "pro" => "Pro".into(),
         "max" => "Max".into(),
         "team" => "Team".into(),
@@ -261,7 +277,26 @@ fn status_text(value: &Value, messages: &BillingMessages) -> String {
         text.push('\n');
         text.push_str(&messages.status_team.replace("{plan}", &plan_name(team)));
     }
+    if let Some(cloud) = value.get("cloudPlan").and_then(|cloud| cloud_text(cloud, messages)) {
+        text.push('\n');
+        text.push_str(&cloud);
+    }
     text
+}
+
+/// The `cloud.plan.get` line: the plan the current team's Cloud machines are billed on and its
+/// machine limit (`max_machines` null or absent means no limit).
+fn cloud_text(answer: &Value, messages: &BillingMessages) -> Option<String> {
+    let plan = super::chat_start::hybrid_start::plan_of(answer)?;
+    let body = answer.get("value").filter(|value| value.is_object()).unwrap_or(answer);
+    let body = body.get("plan").filter(|plan| plan.is_object()).unwrap_or(body);
+    let limit = match body.get("max_machines").and_then(Value::as_u64) {
+        Some(count) if count < 1 << 50 => {
+            messages.status_cloud_limit.replace("{count}", &count.to_string())
+        }
+        _ => messages.status_cloud_unlimited.to_owned(),
+    };
+    Some(messages.status_cloud.replace("{plan}", &plan_name(&plan)).replace("{limit}", &limit))
 }
 
 /// `--plan`, `--team`, `--open` (`--name value` or `--name=value`) and

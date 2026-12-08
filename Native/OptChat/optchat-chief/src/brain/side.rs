@@ -11,7 +11,7 @@
 //! message body names what the brain reads.
 
 use cmux_chief::rules::{PAGE, message_text};
-use cmux_conversation::{Change, Message, Part, Summary};
+use cmux_conversation::{Change, Message, Summary};
 
 use super::{Brain, Source, now_ms};
 use crate::daemon::{MuxWake, OpError};
@@ -202,9 +202,8 @@ impl Brain {
         self.side_handled
             .insert(conversation.to_owned(), message.seq);
         let text = message_text(&message);
-        let has_images = message.parts.iter().any(|part| {
-            matches!(part, Part::Attachment { mime_type, .. } if mime_type.starts_with("image/"))
-        });
+        // Images, and videos by their poster frame.
+        let has_images = message.parts.iter().any(super::images::is_image_part);
         let has_files = message.parts.iter().any(super::files::is_file_part);
         if self.try_command(summary, &message, &text, Some(conversation)) {
             let waiting = self.queued_messages_of(Some(conversation));
@@ -279,9 +278,11 @@ impl Brain {
                 .filter(|p| p.kind == cmux_conversation::ParticipantKind::Human)
                 .and_then(|p| p.person.as_deref())
                 .filter(|id| *id != cmux_chief::rules::USER_LOCAL);
+            let from = super::inbox::message_from(summary, &message);
             self.trace.emit(
                 "usage.message",
-                serde_json::json!({"id": message.id, "person": person}),
+                serde_json::json!({"id": message.id, "person": person, "from": from,
+                    "images": has_images, "files": has_files, "remote": false, "side": true}),
             );
             let sender = self.settings.membership.agent_sender(summary, &message);
             let relay = sender

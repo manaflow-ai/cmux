@@ -34,14 +34,16 @@ struct SidebarCardTransition {
     /// How far the card rises on its way in.
     static let travel: CGFloat = 8
 
-    /// Plays the entrance on `view`'s layer.
+    /// Plays the entrance on `view`'s layer. A card faded out (Minimal Mode with the pointer away,
+    /// ``SidebarChromeReveal/rest``) plays none: the entrance would draw it over its 0 opacity.
     func enter(_ view: NSView) {
-        guard let layer = view.layer, Motion.canAnimate(in: view) else { return }
+        guard let layer = view.layer, Motion.canAnimate(in: view), view.alphaValue > 0 else { return }
+        let sampled = Self.sampledState(layer)
         clear(layer)
         let fade = policy.duration(.fadeIn)
         if fade > 0 {
             let animation = CABasicAnimation(keyPath: "opacity") // motion-allow: policy tokens (type doc)
-            animation.fromValue = 0
+            animation.fromValue = sampled.active ? sampled.opacity : 0
             animation.toValue = 1
             animation.duration = fade
             animation.timingFunction = CAMediaTimingFunction(name: .easeOut) // motion-allow: policy tokens (type doc)
@@ -54,7 +56,7 @@ struct SidebarCardTransition {
         animation.stiffness = spring.stiffness
         animation.damping = spring.damping
         animation.duration = spring.settlingTime(within: 0.002) // motion-allow: policy tokens (type doc)
-        animation.fromValue = Self.down(in: view) * Self.travel
+        animation.fromValue = sampled.active ? sampled.travel : Self.down(in: view) * Self.travel
         animation.toValue = 0
         layer.add(animation, forKey: Self.travelKey)
     }
@@ -68,13 +70,13 @@ struct SidebarCardTransition {
             completion()
             return
         }
-        let from = layer.presentation()?.opacity ?? layer.opacity
+        let sampled = Self.sampledState(layer)
         clear(layer)
         let curve = CAMediaTimingFunction(name: .easeIn) // motion-allow: policy tokens (type doc)
         CATransaction.begin()
         CATransaction.setCompletionBlock { MainActor.assumeIsolated { completion() } } // main-proof: committed on main
         let opacity = CABasicAnimation(keyPath: "opacity") // motion-allow: policy tokens (type doc)
-        opacity.fromValue = from
+        opacity.fromValue = sampled.opacity
         opacity.toValue = 0
         opacity.duration = fade
         opacity.timingFunction = curve
@@ -83,7 +85,7 @@ struct SidebarCardTransition {
         layer.add(opacity, forKey: Self.opacityKey)
         if policy.animatesMovement {
             let drop = CABasicAnimation(keyPath: "transform.translation.y") // motion-allow: policy tokens (type doc)
-            drop.fromValue = 0
+            drop.fromValue = sampled.active ? sampled.travel : 0
             drop.toValue = Self.down(in: view) * Self.travel / 2
             drop.duration = fade
             drop.timingFunction = curve
@@ -109,6 +111,20 @@ struct SidebarCardTransition {
     func clear(_ layer: CALayer?) {
         layer?.removeAnimation(forKey: Self.opacityKey)
         layer?.removeAnimation(forKey: Self.travelKey)
+    }
+
+    private static func sampledState(_ layer: CALayer) -> (active: Bool, opacity: Float, travel: CGFloat) {
+        let opacityAnim = layer.animation(forKey: opacityKey)
+        let travelAnim = layer.animation(forKey: travelKey)
+        let presentation = layer.presentation()
+        let opacity = presentation?.opacity
+            ?? ((opacityAnim as? CABasicAnimation)?.fromValue as? NSNumber)?.floatValue
+            ?? layer.opacity
+        let travelValue = presentation != nil
+            ? Motion.presentationValue(layer, "transform.translation.y")
+            : (travelAnim as? CABasicAnimation)?.fromValue ?? Motion.presentationValue(layer, "transform.translation.y")
+        let travel = (travelValue as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+        return (opacityAnim != nil || travelAnim != nil, opacity, travel)
     }
 
     /// +1 when a positive y moves `view` down on screen: its layer lives in

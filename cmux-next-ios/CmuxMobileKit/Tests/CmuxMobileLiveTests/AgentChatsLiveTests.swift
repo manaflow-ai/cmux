@@ -111,7 +111,7 @@ import Testing
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let hub = AcpmuxHub()
         await hub.bind(try await Self.acpmux(seen).openChannel(service: "acpmux", args: [:]))
         hold.hub = hub

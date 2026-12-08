@@ -23,7 +23,26 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         presentAppsMenu()
     }
 
+    /// Whether ``sendGate`` lets a send go now.
+    func sendGateAllows(retry: @escaping () -> Void) -> Bool {
+        sendGate?(retry) ?? true
+    }
+
     func composerDidTapSend(_ composer: ConversationComposerView) {
+        // A video still preparing holds every send (Send stays gray until it is ready).
+        guard !composer.isPreparingAttachments else { return }
+        // Every typed send comes here (Send, Return, the effect picker): the gate sees each.
+        let heldEffect = effects.pendingSendEffect
+        guard sendGateAllows(retry: { [weak self, weak composer] in
+            guard let self, let composer else { return }
+            self.effects.pendingSendEffect = heldEffect
+            self.composerDidTapSend(composer)
+            self.effects.pendingSendEffect = nil
+        }) else {
+            // Held: a later plain send must not carry this one's effect (the retry restores it).
+            effects.pendingSendEffect = nil
+            return
+        }
         if sendLaterIfNeeded(composer) { return }
         let effect = effects.pendingSendEffect
         effects.pendingSendEffect = nil
@@ -41,11 +60,14 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         }
         let files = attachments.compactMap(\.file)
         // Create the flight before the row exists so the row inserts hidden.
-        let flight = SendFlight(text: text, attachments: photos.map(\.image), fieldFrame: fieldFrame, textFrame: textFrame)
+        // The bubble stacks photos, then videos by their posters (the store's order).
+        let media = photos + attachments.filter { $0.video != nil }
+        let flight = SendFlight(text: text, attachments: media.map(\.image), fieldFrame: fieldFrame, textFrame: textFrame)
         // A bubble effect replaces the flight: the bubble makes its entrance in
         // place. A reply joins the open thread instead (`refreshReplyThread`).
+        // Reduce Motion: no flight; the row lands in its slot at once.
         let replying = replyTarget != nil
-        let flies = effect?.kind != .bubble && !replying
+        let flies = effect?.kind != .bubble && !replying && !UIView.reducesMotion
         pendingFlight = flies ? flight : nil
         composer.clearAfterSend()
         photoDrawer?.clearSelection()
@@ -73,7 +95,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             flyingRowIDs.remove(rowID)
             return
         }
-        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin)
+        let cellLayout = layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins)
         // Final position uses the model (post-animation) scroll offset.
         let cellOrigin = CGPoint(x: cellFrame.minX, y: cellFrame.minY - collectionView.bounds.minY + collectionView.frame.minY)
         let container = UIView(frame: view.bounds)
@@ -94,7 +116,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             imageView.contentMode = .scaleAspectFill
             let to = imageFrame.offsetBy(dx: cellOrigin.x, dy: cellOrigin.y)
             imageView.frame = to
-            let tailed = model.showsTail && offset == cellLayout.imageFrames.count - 1 && model.message.text.isEmpty
+            let tailed = model.showsTail && offset == cellLayout.imageFrames.count - 1 && cellLayout.lastPiece == .image
             var maskRect = imageView.bounds
             if tailed { maskRect.size.height -= ConversationTheme.tailDrop }
             let mask = CAShapeLayer()
@@ -116,7 +138,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             let textTo = textFrame.offsetBy(dx: cellOrigin.x, dy: cellOrigin.y)
             let bubble = BubbleBackgroundView()
             bubble.side = .trailing
-            bubble.hasTail = model.showsTail
+            bubble.hasTail = model.showsTail && cellLayout.lastPiece == .bubble
             bubble.fillColor = ConversationTheme.sentFill
             // The landed bubble's screen-fixed gradient, sampled where it lands,
             // so the color doesn't change at the hand-off to the cell.
@@ -134,7 +156,8 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             mover.isUserInteractionEnabled = false
             mover.addSubview(bubble)
             mover.addSubview(clip)
-            container.addSubview(mover)
+            // The photos land under the text (ConversationMessage.bubbleParts): the text flies beneath them, never over.
+            if let photo = imageFlights.first { container.insertSubview(mover, belowSubview: photo) } else { container.addSubview(mover) }
             // Start at the field's width, trailing edge at the bubble's and
             // bottom-aligned with the field, but already the bubble's full
             // height: ChatKit's throw balloon never changes height, so a
@@ -200,9 +223,10 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         // Frame fit of Messages' 2-photo send: residual offset follows
         // (1 + wt)e^-wt with w ~ 23/s (0.27 s response, no overshoot); opacity
         // reaches ~0.4 by 67 ms and ~0.9 by 200 ms.
-        UIView.animate(springDuration: 0.27, bounce: 0, options: [.allowUserInteraction]) {
+        UIView.animateUnlessReduceMotion(springDuration: 0.27, bounce: 0, options: [.allowUserInteraction]) {
             for image in imageFlights { image.transform = .identity }
         }
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
             for image in imageFlights { image.alpha = 1 }
         }
@@ -327,7 +351,22 @@ struct SendFlightMotion {
         CGAffineTransform(translationX: mover.bounds.width * (1 - scale) / 2, y: 0).scaledBy(x: scale, y: scale)
     }
 
+    /// Reduce Motion: the flight lands in its end state at once (no rise,
+    /// collapse or dip); the caller's transaction completion still lands it.
     func animate() {
+        guard !UIView.reducesMotion else {
+            UIView.performWithoutAnimation {
+                mover.center.y = endCenterY
+                for view in body {
+                    view.frame = bodyTo
+                    view.layoutIfNeeded()
+                }
+                label?.frame = labelTo
+                fill?.alpha = 1
+                mover.alpha = 1
+            }
+            return
+        }
         let rise = UIViewPropertyAnimator(duration: 0, timingParameters: UISpringTimingParameters(mass: 1, stiffness: 141.759, damping: 17.35, initialVelocity: .zero))
         rise.addAnimations { mover.center.y = endCenterY }
         rise.isUserInteractionEnabled = true

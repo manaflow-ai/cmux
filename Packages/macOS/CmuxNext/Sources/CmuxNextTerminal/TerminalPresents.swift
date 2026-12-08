@@ -36,12 +36,19 @@ nonisolated final class TerminalPresents: Sendable {
     private let prediction: TerminalEchoPrediction?
     /// The layer the frames go to (the typing probe's and the trace's source), set once its surface exists.
     private let layer = Mutex<ObjectIdentifier?>(nil)
+    private struct PresentObserver: Sendable {
+        var handler: (@Sendable () -> Void)?
+    }
+
     private let lastPresent = Mutex<Present?>(nil)
     private let presented = Atomic<UInt64>(0)
+    private let onPresent = Mutex(PresentObserver())
 
     init(prediction: TerminalEchoPrediction?) {
         self.prediction = prediction
     }
+
+    func setOnPresent(_ handler: (@Sendable () -> Void)?) { onPresent.withLock { $0.handler = handler } }
 
     /// The last frame Ghostty showed on the layer; nil before the first.
     var last: Present? { lastPresent.withLock { $0 } }
@@ -60,6 +67,7 @@ nonisolated final class TerminalPresents: Sendable {
     func record(_ present: Present) {
         lastPresent.withLock { $0 = present }
         presented.add(1, ordering: .relaxed)
+        onPresent.withLock { $0.handler }?()
         prediction?.presentedFrame()
         let layer = self.layer.withLock { $0 }
         guard let layer else { return }

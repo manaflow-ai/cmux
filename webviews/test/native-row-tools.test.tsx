@@ -6,11 +6,20 @@ import { readFileSync } from "node:fs";
 import type { HeaderPullRequest } from "../src/agent-session/acpmux/header/headerState";
 import type { NativeRowMenuItem } from "../src/agent-session/acpmux/header/nativeRowTools";
 import { createRoot, type Root } from "react-dom/client";
-import { ChatHeaderTools } from "../src/agent-session/acpmux/header/ChatHeaderTools";
-import { HEADER_ACTIONS } from "../src/agent-session/acpmux/header/headerActions";
-import { headerQuickTools, type HeaderQuickToolsInput } from "../src/agent-session/acpmux/header/headerQuickTools";
-import { headerState, setHeaderState } from "../src/agent-session/acpmux/header/headerState";
-import {
+import type { HeaderQuickToolsInput } from "../src/agent-session/acpmux/header/headerQuickTools";
+import type { NativeRowTool } from "../src/agent-session/acpmux/header/nativeRowTools";
+import type { TabRow } from "../src/agent-session/acpmux/header/tabRow";
+import { until } from "./support/until";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
+const { HEADER_ACTIONS } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerActions"));
+const { headerQuickTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerQuickTools"));
+const { headerState, setHeaderState } = await importWithDom(
+  () => import("../src/agent-session/acpmux/header/headerState"),
+);
+const {
   boundedNativeText,
   dispatchNativeRowTool,
   fitNativeRowMenus,
@@ -25,18 +34,20 @@ import {
   NATIVE_MAX_DEPTH,
   NATIVE_MAX_TEXT_BYTES,
   NATIVE_MAX_TEXT_GRAPHEMES,
-  type NativeRowTool,
-} from "../src/agent-session/acpmux/header/nativeRowTools";
-import { configureQuickActions, quickActions } from "../src/agent-session/acpmux/header/quickActions";
-import { setTabRow, useTabRow, type TabRow } from "../src/agent-session/acpmux/header/tabRow";
-import { useNativeRowTools } from "../src/agent-session/acpmux/header/useNativeRowTools";
-import { NeedsYouButton } from "../src/agent-session/acpmux/needsYou/NeedsYou";
-import { applyHostEvent } from "../src/agent-session/acpmux/pageHost";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { openPicker } from "../src/agent-session/acpmux/pickerOpeners";
-import { SummaryButton } from "../src/agent-session/acpmux/summary/SummaryButton";
-import { until } from "./support/until";
-import { settleReact } from "./support/domTeardown";
+} = await importWithDom(() => import("../src/agent-session/acpmux/header/nativeRowTools"));
+const { configureQuickActions, quickActions } = await importWithDom(
+  () => import("../src/agent-session/acpmux/header/quickActions"),
+);
+const { setTabRow, useTabRow } = await importWithDom(() => import("../src/agent-session/acpmux/header/tabRow"));
+const { useNativeRowTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/useNativeRowTools"));
+const { NeedsYouButton } = await importWithDom(() => import("../src/agent-session/acpmux/needsYou/NeedsYou"));
+const { applyHostEvent } = await importWithDom(() => import("../src/agent-session/acpmux/pageHost"));
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { openPicker } = await importWithDom(() => import("../src/agent-session/acpmux/pickerOpeners"));
+const { SummaryButton } = await importWithDom(() => import("../src/agent-session/acpmux/summary/SummaryButton"));
+const { SEARCH_CHATS_ACTION } = await importWithDom(
+  () => import("../src/agent-session/acpmux/header/glassToolbar.experiment"),
+);
 
 function deferred<T = unknown>() {
   let resolve!: (value: T) => void;
@@ -115,34 +126,11 @@ function nativeHarness() {
   return { container, render, tool, row, invoke, click, sent };
 }
 
-test("a native worktree without mutation handlers opens its informational menu", async () => {
-  const h = nativeHarness();
-  await h.render({
-    folder: "/worktrees/new-chat",
-    readStatus: async () => ({ branch: "feature", base: "main", worktree: { main_root: "/repo" } }),
-  });
-  const tool = h.tool("worktree");
-  expect(tool.enabled).toBe(true);
-  expect(tool.menu).toContainEqual(expect.objectContaining({ label: "feature", enabled: false }));
-  expect(tool.menu).toContainEqual(
-    expect.objectContaining({
-      label: translate("header.worktreeFrom", { main: "/repo", base: "main" }),
-      enabled: false,
-    }),
-  );
-  expect(tool.menu!.every((item) => !item.enabled)).toBe(true);
-});
-
-test("native worktree and PR visible text use the text track, leaving count badges free", async () => {
+test("native PR visible text uses the text track, leaving count badges free", async () => {
   const h = nativeHarness();
   await act(async () => setHeaderState({ pullRequest: request(7) }));
-  await h.render({
-    folder: "/worktrees/text",
-    readStatus: async () => ({ branch: "feature/login", worktree: { main_root: "/repo" } }),
-  });
-  expect(h.tool("worktree").text).toBe("feature/login");
+  await h.render({});
   expect(h.tool("pullRequest").text).toBe("#7 ✓2/2");
-  expect(h.tool("worktree").badge).toBeUndefined();
   expect(h.tool("pullRequest").badge).toBeUndefined();
   const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   for (const input of [
@@ -231,114 +219,21 @@ test("native and DOM PR labels retain aggregate failure and pending state withou
   }
 });
 
-test("native worktree uses the DOM refusal, retry, exclusion and removed state machine", async () => {
+test("glass toolbar keeps quick tools and search in the native tab row", async () => {
   const h = nativeHarness();
-  const removes: { key: string; discard: boolean; reply: ReturnType<typeof deferred> }[] = [];
-  const applies: { key: string; reply: ReturnType<typeof deferred> }[] = [];
-  const props = {
-    folder: "/worktrees/ops",
-    readStatus: async () => ({ branch: "feature", base: "main", worktree: { main_root: "/repo" } }),
-    onRemoveWorktree: (key: string, discard: boolean) => {
-      const reply = deferred();
-      removes.push({ key, discard, reply });
-      return reply.promise;
-    },
-    onApplyWorktree: (key: string) => {
-      const reply = deferred();
-      applies.push({ key, reply });
-      return reply.promise;
-    },
-  };
-  await h.render(props);
-  expect(h.tool("worktree").text).toBe("feature");
-  const applyId = h.row("worktree", "worktree.apply:").id;
-  await act(async () => {
-    h.invoke("worktree", h.row("worktree", "worktree.remove:").id);
-    h.invoke("worktree", applyId);
-  });
-  expect(removes).toHaveLength(1);
-  expect(applies).toHaveLength(0);
-  expect(h.row("worktree", "worktree.apply:").enabled).toBe(false);
-  await act(async () => removes[0]!.reply.reject({ details: { reason: "uncommitted_changes" } }));
-  expect(h.row("worktree", "worktree.removeAnyway:").label).toBe(translate("header.worktreeRemoveAnyway"));
-  expect(h.tool("worktree").menu).toContainEqual(
-    expect.objectContaining({ label: translate("header.worktreeRemoveUncommittedAny"), enabled: false }),
-  );
-  await h.click("worktree", "worktree.removeAnyway:");
-  expect(removes[1]!.discard).toBe(true);
-  expect(removes[1]!.key).not.toBe(removes[0]!.key);
-  await act(async () => removes[1]!.reply.reject(new Error("network")));
-  await h.click("worktree", "worktree.removeAnyway:");
-  expect(removes[2]!.key).toBe(removes[1]!.key);
-  await act(async () => removes[2]!.reply.resolve({ value: { root: "/worktrees/ops" } }));
-  expect(flatten(h.tool("worktree").menu ?? []).filter((item) => item.enabled)).toEqual([]);
+  const searches: string[] = [];
+  await h.render({ glass: "keycaps", onSearch: () => searches.push("search") });
 
-  await h.render({ ...props, folder: "/worktrees/new" });
-  await h.click("worktree", "worktree.remove:");
-  await act(async () => removes[3]!.reply.reject(new Error("network")));
-  expect(h.tool("worktree").menu?.some((item) => item.id.startsWith("worktree.removeAnyway:"))).toBe(false);
-  expect(h.tool("worktree").menu).toContainEqual(
-    expect.objectContaining({ label: translate("header.worktreeRemoveFailed"), enabled: false }),
-  );
-  await h.click("worktree", "worktree.remove:");
-  expect(removes[4]!.key).toBe(removes[3]!.key);
-  await act(async () => removes[4]!.reply.reject(new Error("network")));
-  await h.click("worktree", "worktree.apply:");
-  expect(h.row("worktree", "worktree.remove:").enabled).toBe(false);
-  const removeCount = removes.length;
-  await h.click("worktree", "worktree.remove:");
-  expect(removes).toHaveLength(removeCount);
-  await act(async () => applies[0]!.reply.reject(new Error("network")));
-  expect(h.tool("worktree").menu).toContainEqual(
-    expect.objectContaining({ label: translate("header.worktreeApplyFailed"), enabled: false }),
-  );
-  await h.click("worktree", "worktree.apply:");
-  expect(applies[1]!.key).toBe(applies[0]!.key);
-  await act(async () => applies[1]!.reply.resolve({ value: { files: ["file"] } }));
-});
+  // The experiment changes the host row's treatment, not its owner. No duplicate web controls
+  // may appear beside the native buttons while the flag is on.
+  expect(h.tool("terminal")).toBeDefined();
+  expect(h.tool(SEARCH_CHATS_ACTION)).toEqual(expect.objectContaining({ symbol: "magnifyingglass", enabled: true }));
+  expect(h.container.querySelector("[data-quick-action]")).toBeNull();
+  expect(h.container.querySelector(".acpmux-glass-search")).toBeNull();
+  expect(h.container.querySelector(".acpmux-header-more")).toBeNull();
 
-test("switching native tools off keeps the pending worktree operation in its DOM popover", async () => {
-  const h = nativeHarness(),
-    reply = deferred();
-  const props = {
-    folder: "/worktrees/toggle",
-    readStatus: async () => ({ branch: "feature", worktree: { main_root: "/repo" } }),
-    onApplyWorktree: () => reply.promise,
-    onRemoveWorktree: async () => ({ value: { root: "/worktrees/toggle" } }),
-  };
-  await h.render(props);
-  await h.click("worktree", "worktree.apply:");
-  await h.render({ ...props, nativeRowTools: undefined });
-  await act(async () => h.container.querySelector<HTMLButtonElement>(".acpmux-header-worktree")!.click());
-  const apply = document.querySelector<HTMLButtonElement>(".acpmux-worktree-apply button")!;
-  const remove = document.querySelector<HTMLButtonElement>(".acpmux-worktree-remove button")!;
-  expect(apply.disabled).toBe(true);
-  expect(remove.disabled).toBe(true);
-  await act(async () => reply.reject(new Error("network")));
-  expect(document.querySelector(".acpmux-worktree-apply [role=alert]")?.textContent).toBe(
-    translate("header.worktreeApplyFailed"),
-  );
-});
-
-test("worktree target switches reject stale menu ids and late unsaved authorization", async () => {
-  const h = nativeHarness(),
-    pending = deferred();
-  let calls = 0;
-  const props = {
-    readStatus: async () => ({ branch: "same", worktree: { main_root: "/repo" } }),
-    onRemoveWorktree: async () => {
-      calls++;
-      return pending.promise;
-    },
-  };
-  await h.render({ ...props, folder: "/worktrees/A" });
-  const oldId = await h.click("worktree", "worktree.remove:");
-  await h.render({ ...props, folder: "/worktrees/B" });
-  await act(async () => h.invoke("worktree", oldId));
-  expect(calls).toBe(1);
-  await act(async () => pending.reject({ details: { reason: "unpushed_commits" } }));
-  expect(h.tool("worktree").menu?.some((item) => item.id.startsWith("worktree.removeAnyway:"))).toBe(false);
-  expect(h.row("worktree", "worktree.remove:").enabled).toBe(true);
+  act(() => applyHostEvent({ kind: "tabRowToolInvoked", value: { id: SEARCH_CHATS_ACTION } }));
+  expect(searches).toEqual(["search"]);
 });
 
 test("native PR confirmation and completion stay scoped to the PR and share failure text", async () => {
@@ -601,10 +496,6 @@ test("component descriptors meet the Swift decoder's text and global menu limits
     }),
   );
   await h.render({
-    folder: "/worktrees/budget",
-    readStatus: async () => ({ branch: emoji, worktree: { main_root: "/repo" } }),
-    onApplyWorktree: async () => ({ value: { files: [] } }),
-    onRemoveWorktree: async () => ({ value: { root: "/worktrees/budget" } }),
     onMergePullRequest: async () => ({ queued: false }),
     nativeNeedsYou: { items, mode: "pinned", actions: { answer: async () => {}, ask: async () => {}, goTo: () => {} } },
   });
@@ -625,7 +516,7 @@ test("component descriptors meet the Swift decoder's text and global menu limits
       if (row.children) checkMenu(row.children, depth + 1);
     }
   };
-  for (const id of ["worktree", "pullRequest", "needsYou"]) {
+  for (const id of ["pullRequest", "needsYou"]) {
     const tool = h.tool(id);
     for (const value of [tool.id, tool.symbol, tool.label, ...(tool.badge ? [tool.badge] : [])]) checkText(value);
     if (tool.text) {
@@ -743,7 +634,7 @@ test("every native id dispatches the shared handler; invalid, disabled and menu 
   expect(calls.at(-1)).toBe("inspector");
 });
 
-test("conditional quick actions and Browser's preview delegation keep the web behavior", () => {
+test("conditional quick actions keep the web behavior, and Browser never opens the chat's page (issue 49623)", () => {
   const calls: string[] = [];
   const input = quickInput(calls);
   expect(headerQuickTools({ ...input, tabTools: false })).toEqual([]);
@@ -762,9 +653,10 @@ test("conditional quick actions and Browser's preview delegation keep the web be
     actions: [{ id: "browser", mode: "toggle" }],
     lit: [HEADER_ACTIONS.preview],
   });
-  expect(nativeRowToolBindings(browser)[0]!.tool.toggled).toBe(true);
+  // An open preview does not light the globe, and the globe opens a blank browser, not the page.
+  expect(nativeRowToolBindings(browser)[0]!.tool.toggled).toBe(false);
   dispatchNativeRowTool({ id: "browser" }, nativeRowToolBindings(browser));
-  expect(calls).toEqual(["preview:toggle:http://localhost:5173/"]);
+  expect(calls).toEqual(["browser:toggle"]);
 });
 
 test("native row menus normalize labels and share one aggregate budget", () => {

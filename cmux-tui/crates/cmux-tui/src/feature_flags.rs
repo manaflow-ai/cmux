@@ -27,20 +27,48 @@ use serde_json::Value;
 const PUBLIC_KEY: &str = "AnrDI4vqN4lFGX2IpzeWPZsa/Hk7yQMkVIKppFwAst4=";
 /// Where the nightly publishes the document.
 pub(crate) const FLAGS_URL: &str = "https://files-next.cmux.com/nightly-next/next/notes/flags.json";
+/// Where the nightly publishes the hybrid `cmux-signed-envelope` sibling.
+pub(crate) const FLAGS_ENVELOPE_URL: &str =
+    "https://files-next.cmux.com/nightly-next/next/notes/flags.envelope.json";
+pub(crate) const ENVELOPE_PURPOSE: &str = "cmux-feature-flags";
 const CACHE_NAME: &str = "flags.json";
+const ENVELOPE_CACHE_NAME: &str = "flags.envelope.json";
+const UPGRADE_RATCHET_NAME: &str = "flags-envelope-ratchet.json";
+const PQ_RATCHET_NAME: &str = "pq-ratchet.json";
+const UPGRADE_SCOPE: &str = "feature-flags";
 const DEFAULT_COHORT: &str = "default";
 #[cfg(debug_assertions)]
 pub(crate) const TEST_URL_ENV: &str = "CMUX_TUI_TEST_FLAGS_URL";
 #[cfg(debug_assertions)]
 const TEST_PUBLIC_KEY_ENV: &str = "CMUX_TUI_TEST_CONTENT_PUBLIC_KEY";
 
-/// Whether `signature` (base64 text) is an Ed25519 signature of `data` by `public_key` (raw, base64).
+/// Maximum size accepted for a flags document.
+pub(crate) const MAX_FLAGS_BYTES: usize = 256 * 1024;
+const MAX_SIG_BYTES: usize = 1024;
+const ED25519_SIG_LEN: usize = 64;
+const ED25519_KEY_LEN: usize = 32;
+
+/// Whether `signature` (canonical base64 text, 64 bytes) is an Ed25519 signature of `data` by
+/// `public_key` (canonical raw base64, 32 bytes).
 pub(crate) fn verify(data: &[u8], signature: &[u8], public_key: &str) -> bool {
+    if signature.len() > MAX_SIG_BYTES {
+        return false;
+    }
     let engine = &base64::engine::general_purpose::STANDARD;
-    let Ok(signature) = engine.decode(String::from_utf8_lossy(signature).trim()) else {
+    let Ok(sig_text) = std::str::from_utf8(signature) else {
         return false;
     };
+    let sig_trimmed = sig_text.trim();
+    let Ok(signature) = engine.decode(sig_trimmed) else {
+        return false;
+    };
+    if signature.len() != ED25519_SIG_LEN || engine.encode(&signature) != sig_trimmed {
+        return false;
+    }
     let Ok(key) = engine.decode(public_key) else { return false };
+    if key.len() != ED25519_KEY_LEN || engine.encode(&key) != public_key {
+        return false;
+    }
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(data, &signature)
         .is_ok()
@@ -88,8 +116,159 @@ fn cache_paths(root: &Path) -> (PathBuf, PathBuf) {
     (root.join(CACHE_NAME), root.join(format!("{CACHE_NAME}.sig")))
 }
 
-/// Caches a fetched document when its signature verifies. Err names why not.
+/// The sibling `flags.envelope.json` URL for `flags_url`.
+pub(crate) fn envelope_url(flags_url: &str) -> String {
+    if let Some(prefix) = flags_url.strip_suffix("/flags.json") {
+        format!("{prefix}/flags.envelope.json")
+    } else if flags_url == FLAGS_URL {
+        FLAGS_ENVELOPE_URL.to_owned()
+    } else {
+        format!("{flags_url}.envelope.json")
+    }
+}
+
+fn content_keys(public_key: &str) -> Result<Vec<cmux_signed_envelope::Key>, String> {
+    let engine = &base64::engine::general_purpose::STANDARD;
+    let raw = engine.decode(public_key).map_err(|_| "invalid content public key".to_owned())?;
+    if raw.len() != ED25519_KEY_LEN || engine.encode(&raw) != public_key {
+        return Err("invalid content public key".to_owned());
+    }
+    let raw: [u8; 32] = raw.try_into().map_err(|_| "invalid content public key".to_owned())?;
+    Ok(vec![(cmux_signed_envelope::key_id(&raw), raw)])
+}
+
+fn open_envelope_doc(
+    root: &Path,
+    envelope: &[u8],
+    key: &str,
+    partners: &[cmux_signed_envelope::hybrid::Partner],
+    now: u64,
+) -> Result<Value, String> {
+    if envelope.len() > MAX_FLAGS_BYTES {
+        return Err(format!("flags envelope exceeds {MAX_FLAGS_BYTES} bytes"));
+    }
+    let keys = content_keys(key)?;
+    let payload = cmux_signed_envelope::open_with_partners_and_ratchet(
+        envelope,
+        &keys,
+        partners,
+        Some(&root.join(PQ_RATCHET_NAME)),
+    )?;
+    if payload.len() > MAX_FLAGS_BYTES {
+        return Err(format!("flags document exceeds {MAX_FLAGS_BYTES} bytes"));
+    }
+    let document: Value =
+        serde_json::from_slice(&payload).map_err(|error| format!("not JSON: {error}"))?;
+    if document.get("schema").and_then(Value::as_u64) != Some(1) {
+        return Err("unknown flags envelope payload schema".into());
+    }
+    if document.get("purpose").and_then(Value::as_str) != Some(ENVELOPE_PURPOSE) {
+        return Err("flags envelope has wrong purpose".into());
+    }
+    if resolve(&document, DEFAULT_COHORT).is_none() {
+        return Err("not a version 1 document".into());
+    }
+    check_freshness(&document, now)?;
+    Ok(document)
+}
+
+fn check_seq_not_rolled_back(existing: Option<&Value>, document: &Value) -> Result<(), String> {
+    let next_seq = match document.get("seq") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| "malformed seq".to_owned())?),
+    };
+    if let Some(prev_seq) = existing.and_then(|doc| doc.get("seq").and_then(Value::as_u64)) {
+        match next_seq {
+            Some(next_seq) if next_seq >= prev_seq => {}
+            Some(next_seq) => {
+                return Err(format!(
+                    "replayed sequence {next_seq} is older than cached {prev_seq}"
+                ));
+            }
+            None => {
+                return Err(format!("missing sequence after cached seq {prev_seq}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn check_freshness(document: &Value, now: u64) -> Result<(), String> {
+    let issued_at = match document.get("issued_at") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| "malformed issued_at".to_owned())?),
+    };
+    let Some(expires_at) = document.get("expires_at") else {
+        return Ok(());
+    };
+    let Some(expires_at) = expires_at.as_u64() else {
+        return Err("malformed expires_at".into());
+    };
+    if let Some(issued_at) = issued_at
+        && expires_at < issued_at
+    {
+        return Err("document expires before it was issued".into());
+    }
+    if now > 0 && now >= expires_at {
+        return Err(format!("document expired at {expires_at}"));
+    }
+    Ok(())
+}
+
+/// Caches a fetched hybrid signed envelope (`notes/flags.envelope.json`), arming the one-way
+/// upgrade ratchet so later fetches never downgrade back to legacy detached `flags.json` + `.sig`.
+pub(crate) fn store_envelope(root: &Path, envelope: &[u8], key: &str) -> Result<(), String> {
+    store_envelope_with_partners_at(root, envelope, key, &[], now_secs())
+}
+
+pub(crate) fn store_envelope_with_partners_at(
+    root: &Path,
+    envelope: &[u8],
+    key: &str,
+    partners: &[cmux_signed_envelope::hybrid::Partner],
+    now: u64,
+) -> Result<(), String> {
+    let ratchet = root.join(UPGRADE_RATCHET_NAME);
+    // Validate ratchet health and read the cached seq floor BEFORE opening the candidate
+    // envelope (so arming pq-ratchet.json cannot invalidate a classical-only cached seq floor).
+    let _ = cmux_signed_envelope::upgrade_ratchet::is_armed(&ratchet, UPGRADE_SCOPE)?;
+    let existing = cached_with_partners_at(root, key, partners, 0);
+    let document = open_envelope_doc(root, envelope, key, partners, now)?;
+    check_seq_not_rolled_back(existing.as_ref(), &document)?;
+    cmux_signed_envelope::upgrade_ratchet::arm(&ratchet, UPGRADE_SCOPE)?;
+    write_atomic(&root.join(ENVELOPE_CACHE_NAME), envelope)
+}
+
+/// Caches a fetched document when its signature verifies, it is bounded, unexpired, and does not
+/// roll back an already-cached `seq`. Refused once the signed-envelope upgrade ratchet is armed.
 pub(crate) fn store(root: &Path, data: &[u8], signature: &[u8], key: &str) -> Result<(), String> {
+    store_at(root, data, signature, key, now_secs())
+}
+
+pub(crate) fn store_at(
+    root: &Path,
+    data: &[u8],
+    signature: &[u8],
+    key: &str,
+    now: u64,
+) -> Result<(), String> {
+    if cmux_signed_envelope::upgrade_ratchet::is_armed(
+        &root.join(UPGRADE_RATCHET_NAME),
+        UPGRADE_SCOPE,
+    )? {
+        return Err(
+            "signed flags envelope ratchet is armed; refusing legacy detached flags.json".into()
+        );
+    }
+    if data.len() > MAX_FLAGS_BYTES {
+        return Err(format!("flags document exceeds {MAX_FLAGS_BYTES} bytes"));
+    }
     if !verify(data, signature, key) {
         return Err("bad signature".into());
     }
@@ -98,6 +277,9 @@ pub(crate) fn store(root: &Path, data: &[u8], signature: &[u8], key: &str) -> Re
     if resolve(&document, DEFAULT_COHORT).is_none() {
         return Err("not a version 1 document".into());
     }
+    check_freshness(&document, now)?;
+    let existing = cached_at(root, key, 0);
+    check_seq_not_rolled_back(existing.as_ref(), &document)?;
     let (data_path, signature_path) = cache_paths(root);
     // The signature first: a crash between the two leaves a pair that fails
     // verification, never an old signature that vouches for nothing new.
@@ -105,15 +287,45 @@ pub(crate) fn store(root: &Path, data: &[u8], signature: &[u8], key: &str) -> Re
     write_atomic(&data_path, data)
 }
 
-/// The cached document, when its signature verifies.
+/// The cached document, when its signature verifies and it has not expired.
 pub(crate) fn cached(root: &Path, key: &str) -> Option<Value> {
+    cached_at(root, key, now_secs())
+}
+
+pub(crate) fn cached_at(root: &Path, key: &str, now: u64) -> Option<Value> {
+    cached_with_partners_at(root, key, &[], now)
+}
+
+pub(crate) fn cached_with_partners_at(
+    root: &Path,
+    key: &str,
+    partners: &[cmux_signed_envelope::hybrid::Partner],
+    now: u64,
+) -> Option<Value> {
+    let armed = cmux_signed_envelope::upgrade_ratchet::is_armed(
+        &root.join(UPGRADE_RATCHET_NAME),
+        UPGRADE_SCOPE,
+    )
+    .ok()?;
+    let env_path = root.join(ENVELOPE_CACHE_NAME);
+    if let Ok(envelope) = std::fs::read(&env_path) {
+        return open_envelope_doc(root, &envelope, key, partners, now).ok();
+    }
+    if armed {
+        return None;
+    }
     let (data_path, signature_path) = cache_paths(root);
     let data = std::fs::read(data_path).ok()?;
     let signature = std::fs::read(signature_path).ok()?;
+    if data.len() > MAX_FLAGS_BYTES || signature.len() > MAX_SIG_BYTES {
+        return None;
+    }
     if !verify(&data, &signature, key) {
         return None;
     }
-    serde_json::from_slice(&data).ok()
+    let document: Value = serde_json::from_slice(&data).ok()?;
+    check_freshness(&document, now).ok()?;
+    Some(document)
 }
 
 /// This tester's cohort: `CMUX_TUI_COHORT`, else cmux.json `tester.cohort`, else `default`.
@@ -169,6 +381,64 @@ pub(crate) fn docked_workspaces_enabled(
     requested && !disables(DOCKED_WORKSPACES)
 }
 
+/// The `DisabledFeatures` name of `cmux tmux attach`.
+pub(crate) const TMUX_CONTROL_MODE: &str = "tmux-control-mode";
+/// Turns `cmux tmux attach` on.
+pub(crate) const TMUX_CONTROL_MODE_ENV: &str = "CMUX_TUI_TMUX_CONTROL_MODE";
+
+/// Whether `cmux tmux attach` (plans/feat-control-mode-terminals/DESIGN.md)
+/// is on. The experiment is off by default: `CMUX_TUI_TMUX_CONTROL_MODE=1`
+/// turns it on, and the managed policy or this tester's wave can still turn
+/// it off.
+pub(crate) fn tmux_control_mode_enabled(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env(TMUX_CONTROL_MODE_ENV)
+        .is_some_and(|value| matches!(value.trim(), "1" | "true" | "on" | "yes"))
+        && !disables(TMUX_CONTROL_MODE)
+}
+
+/// The `DisabledFeatures` name of the hybrid chat start (cmux-cloud-start-core `hybrid`): a
+/// `cmux chat --on cloud` that answers here at once and moves to its Cloud machine once it is up.
+pub(crate) const HYBRID_CHAT_START: &str = "hybrid-chat-start";
+/// Turns the hybrid chat start on (`1`, `true`, `on`, `yes`) or off (`0`, `false`, `off`, `no`)
+/// whatever the plan.
+pub(crate) const HYBRID_CHAT_START_ENV: &str = "CMUX_HYBRID_START";
+
+/// The `DisabledFeatures` name of a hybrid start that takes `--attach` files.
+pub(crate) const HYBRID_ATTACH: &str = "hybrid-attach";
+/// Lets a hybrid start take `--attach` (`1`, `true`, `on`, `yes`). Off by default: with it off, a
+/// Cloud start with `--attach` stays the Cloud one, which refuses the files, as before.
+pub(crate) const HYBRID_ATTACH_ENV: &str = "CMUX_HYBRID_ATTACH";
+
+/// Whether a hybrid start takes `--attach`: [`HYBRID_ATTACH_ENV`] turns it on, and the managed
+/// policy or this tester's wave can still turn it off (`disabled`).
+pub(crate) fn hybrid_attach_enabled(
+    env: &dyn Fn(&str) -> Option<String>,
+    disabled: &dyn Fn(&str) -> bool,
+) -> bool {
+    env(HYBRID_ATTACH_ENV).is_some_and(|value| matches!(value.trim(), "1" | "true" | "on" | "yes"))
+        && !disabled(HYBRID_ATTACH)
+}
+
+/// The hybrid start's flag (`hybrid::Account::flag`), which wins over the plan: `CMUX_HYBRID_START`
+/// when it says on or off, else off when the managed policy or this tester's wave disables
+/// [`HYBRID_CHAT_START`] (`disabled`), else on when cmux-next.json's `cloud.autoCloud` is `true`
+/// (`auto_cloud`, read only then; Leo, 2026-11-24: "austin was also really wanting to have a demo
+/// of the auto/hybrid cloud thing"), else none (the plan decides). A `false` or absent key is none,
+/// never off: it leaves the plan's default as it was.
+pub(crate) fn hybrid_chat_start_flag(
+    env: &dyn Fn(&str) -> Option<String>,
+    disabled: &dyn Fn(&str) -> bool,
+    auto_cloud: &dyn Fn() -> Option<bool>,
+) -> Option<bool> {
+    match env(HYBRID_CHAT_START_ENV).as_deref().map(str::trim) {
+        Some("1" | "true" | "on" | "yes") => Some(true),
+        Some("0" | "false" | "off" | "no") => Some(false),
+        _ if disabled(HYBRID_CHAT_START) => Some(false),
+        _ if auto_cloud() == Some(true) => Some(true),
+        _ => None,
+    }
+}
+
 /// Whether the managed policy or this tester's wave turns `feature` off.
 pub(crate) fn disables(feature: &str) -> bool {
     let env = |name: &str| std::env::var(name).ok();
@@ -183,95 +453,16 @@ pub(crate) fn disables(feature: &str) -> bool {
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
-    let mut temp_name = path.file_name().unwrap_or_default().to_os_string();
-    temp_name.push(".tmp");
-    let temp = path.with_file_name(temp_name);
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let mut file =
-        options.open(&temp).map_err(|error| format!("write {}: {error}", temp.display()))?;
-    file.write_all(bytes).map_err(|error| format!("write {}: {error}", temp.display()))?;
-    std::fs::rename(&temp, path).map_err(|error| format!("write {}: {error}", path.display()))
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(dir)
+        .map_err(|error| format!("write {}: {error}", path.display()))?;
+    temp.write_all(bytes).map_err(|error| format!("write {}: {error}", path.display()))?;
+    temp.as_file().sync_all().map_err(|error| format!("sync {}: {error}", path.display()))?;
+    temp.persist(path)
+        .map(|_| ())
+        .map_err(|error| format!("write {}: {}", path.display(), error.error))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use ring::signature::{Ed25519KeyPair, KeyPair};
-
-    fn key_pair() -> Ed25519KeyPair {
-        Ed25519KeyPair::from_seed_unchecked(&[3u8; 32]).unwrap()
-    }
-
-    fn encode(bytes: &[u8]) -> String {
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    }
-
-    #[test]
-    fn only_the_key_holder_signs_a_document() {
-        let pair = key_pair();
-        let key = encode(pair.public_key().as_ref());
-        let data = br#"{"version":1}"#;
-        let signature = format!("{}\n", encode(pair.sign(data).as_ref()));
-        assert!(verify(data, signature.as_bytes(), &key));
-        assert!(!verify(br#"{"version":2}"#, signature.as_bytes(), &key));
-        assert!(!verify(data, signature.as_bytes(), PUBLIC_KEY));
-        assert!(!verify(data, b"not base64!", &key));
-    }
-
-    #[test]
-    fn a_cohort_replaces_the_default_keys() {
-        let document = serde_json::json!({
-            "version": 1,
-            "default": {"DisabledFeatures": ["a"], "MinimumVersion": "1.0.0"},
-            "cohorts": {"wave-1": {"DisabledFeatures": ["b"]}},
-        });
-        let wave = resolve(&document, "wave-1").unwrap();
-        assert_eq!(disabled_features(&wave), ["b"]);
-        assert_eq!(wave["MinimumVersion"], "1.0.0");
-        assert_eq!(disabled_features(&resolve(&document, "other").unwrap()), ["a"]);
-        assert!(resolve(&serde_json::json!({"version": 2}), "wave-1").is_none());
-    }
-
-    #[test]
-    fn the_cohort_comes_from_the_environment_then_the_settings() {
-        let settings = serde_json::json!({"tester": {"cohort": "mac-wave-2"}});
-        let none = |_: &str| -> Option<String> { None };
-        let set = |name: &str| (name == "CMUX_TUI_COHORT").then(|| "linux-wave-1".to_string());
-        assert_eq!(cohort(&set, Some(&settings)), "linux-wave-1");
-        assert_eq!(cohort(&none, Some(&settings)), "mac-wave-2");
-        assert_eq!(cohort(&none, None), "default");
-    }
-
-    #[test]
-    fn docked_workspaces_stay_off_unless_requested() {
-        let none = |_: &str| -> Option<String> { None };
-        let on = |name: &str| (name == DOCKED_WORKSPACES_ENV).then(|| "1".to_string());
-        let off = |name: &str| (name == DOCKED_WORKSPACES_ENV).then(|| "0".to_string());
-        assert!(!docked_workspaces_enabled(false, &none));
-        assert!(!docked_workspaces_enabled(false, &off));
-        assert_eq!(docked_workspaces_enabled(false, &on), !disables(DOCKED_WORKSPACES));
-        assert_eq!(docked_workspaces_enabled(true, &none), !disables(DOCKED_WORKSPACES));
-    }
-
-    #[test]
-    fn only_a_verified_document_is_cached() {
-        let root = tempfile::tempdir().unwrap();
-        let pair = key_pair();
-        let key = encode(pair.public_key().as_ref());
-        let data = br#"{"version":1,"default":{"DisabledFeatures":["x"]}}"#;
-        let signature = encode(pair.sign(data).as_ref());
-        assert!(store(root.path(), b"{}", signature.as_bytes(), &key).is_err());
-        assert!(cached(root.path(), &key).is_none());
-        store(root.path(), data, signature.as_bytes(), &key).unwrap();
-        assert!(cached(root.path(), &key).is_some());
-        // An edit on disk voids the cache.
-        std::fs::write(root.path().join(CACHE_NAME), br#"{"version":1}"#).unwrap();
-        assert!(cached(root.path(), &key).is_none());
-    }
-}
+#[path = "feature_flags_tests.rs"]
+mod tests;

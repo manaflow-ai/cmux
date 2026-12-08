@@ -2,13 +2,18 @@ import CmuxNextSettings
 import Foundation
 
 extension AgentPaneModel {
-    /// The summary panel's Attach files or folders (`chat.attach.choose`): the open panel only
-    /// after a real gesture (it spends the gesture's grant credit). It answers
-    /// `{items: [{path, folder}]}`; a cancelled pick answers no value. The caller refuses a chat
-    /// on another machine first.
+    /// The summary panel's Attach files or folders (`chat.attach.choose`): macOS's native Open
+    /// panel is the user confirmation, guarded against hidden background tabs and re-entrant dialog
+    /// spam. It answers `{items: [{path, folder}]}`; a cancelled pick answers no value. The caller
+    /// refuses a chat on another machine first.
     func chooseAttachments() async -> [String: Any] {
         guard let onChooseAttachments else { return Self.unsupported("chat.attach.choose") }
-        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        if let shown = modalHost.isShownForModal, !shown() {
+            return AgentPaneReply.failure(code: "unavailable", message: "This pane is not visible.")
+        }
+        guard !modalHost.pickerInFlight else { return AgentPaneReply.success() }
+        modalHost.pickerInFlight = true
+        defer { modalHost.pickerInFlight = false }
         let picks = await onChooseAttachments()
         guard !picks.isEmpty else { return AgentPaneReply.success() }
         let items = await Self.attachItems(picks)
@@ -21,15 +26,15 @@ extension AgentPaneModel {
     /// `names`, or no items when the page's files are not that drop's or paste's
     /// (``AgentPaneDroppedPaths``). It uses no gesture: only the person's own drop or paste fills
     /// the record. The caller refuses a chat on another machine first.
-    func attachDropped(_ kind: AgentPaneDroppedPaths.Kind, names: [String]) async -> [String: Any] {
+    func attachDropped(_ kind: AgentPaneDroppedPaths.Kind, names: [String], gestureAt: TimeInterval? = nil) async -> [String: Any] {
         guard onLocalPaths?() == true else { return Self.unsupported("chat.attach.dropped") }
         let generation = droppedPaths.generation
-        guard let items = droppedPaths.takeItems(kind, names: names),
-              let urls = await retainedDropURLs(items, generation: generation) else { return AgentPaneReply.success(["items": [Any]()]) }
+        guard let taken = droppedPaths.takeItemsWithID(kind, names: names, gestureAt: gestureAt),
+              let urls = await retainedDropURLs(taken.items, generation: generation) else { return AgentPaneReply.success(["items": [Any]()]) }
         let links = await Self.attachItems(urls)
         guard generation == droppedPaths.generation else { return AgentPaneReply.success(["items": [Any]()]) }
         droppedPaths.linked(Self.paths(of: links))
-        return AgentPaneReply.success(["items": links])
+        return AgentPaneReply.success(["items": links, "dropId": taken.id.uuidString])
     }
 
     /// A macOS screenshot or recording preview may disappear as soon as its drag ends. Its

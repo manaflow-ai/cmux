@@ -293,3 +293,25 @@ class EveryReaderAgrees(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RealManifest(unittest.TestCase):
+    """The repository's own Package.swift and pin pass the reader: on 2026-11-26 the Linux shape (#59026) added
+    appFFIDependency and linuxAppFFI lines the reader did not know, and every re-pin was refused until they were listed."""
+
+    def test_the_checked_in_manifest_is_canonical(self):
+        package = ROOT / "Packages/macOS/CmuxNext"
+        _, checksum = app_ffi_pin.read((package / "app-ffi-pin.json").read_text())
+        app_ffi_pin.check_manifest((package / "Package.swift").read_text(), checksum)
+
+    def test_the_target_list_end_with_a_build_tool_plugin_appended_is_accepted(self):
+        package = ROOT / "Packages/macOS/CmuxNext"
+        _, checksum = app_ffi_pin.read((package / "app-ffi-pin.json").read_text())
+        text = (package / "Package.swift").read_text()
+        plugin = '] + [appFFI, .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin")]'
+        self.assertIn(plugin, text)
+        app_ffi_pin.check_manifest(text, checksum)
+        # a plugin line that names the loader in any other shape is still refused
+        bad = text.replace(plugin, '] + [appFFI, .plugin(name: "X", capability: .buildTool(), path: "a b")]')
+        with self.assertRaises(app_ffi_pin.NotCanonical):
+            app_ffi_pin.check_manifest(bad, checksum)

@@ -49,6 +49,12 @@ impl Surface {
             .prompt_since()
     }
 
+    /// What the daemon last saw of the terminal's foreground job, for a
+    /// hookless agent CLI (`Mux::probe_hookless_agent`); none for a browser.
+    pub(crate) fn hookless_probe(&self) -> Option<&Mutex<crate::mux::HooklessProbe>> {
+        Some(&self.as_pty()?.hookless_probe)
+    }
+
     /// The last command the terminal's shell finished (OSC 133 `D`):
     /// `extra.last_command` (`terminal-exit-status-v1`).
     pub(crate) fn terminal_last_command(&self) -> Option<crate::terminal_activity::LastCommand> {
@@ -58,6 +64,23 @@ impl Surface {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .activity
             .last_command()
+    }
+
+    /// The newest command the terminal's shell finished, read from its screen
+    /// now (`terminal-command-context`); `None` without one to read.
+    pub(crate) fn terminal_command_context(
+        &self,
+    ) -> Option<crate::command_context::CommandContext> {
+        // The status is read under the terminal lock too: the output thread
+        // writes a command's screen and its `D` mark under that lock, so all
+        // three belong to the same command.
+        let (read, exit_code, cwd) = self.with_terminal(|term| {
+            let read = term.last_command_output(crate::command_context::MAX_OUTPUT_ROWS)?;
+            let exit_code = self.terminal_last_command().and_then(|last| last.exit_code);
+            let cwd = term.pwd().as_deref().and_then(crate::shell_history::command_cwd);
+            Some((read, exit_code, cwd))
+        })??;
+        Some(crate::command_context::CommandContext::new(read, exit_code, cwd))
     }
 
     /// When a client last wrote input: `extra.last_input`
@@ -151,7 +174,8 @@ impl Surface {
     }
 
     /// The alerts this terminal's OSC 7501 records raised since the last
-    /// take, as the notifications that pass its rate limit now.
+    /// take, as the notifications that pass its rate limit now (a finish is
+    /// counted when the mux posts it: `Mux::post_terminal_notifications`).
     fn take_program_status_alerts(&self) -> Vec<crate::terminal_metadata::TerminalNotification> {
         let Some(pty) = self.as_pty() else { return Vec::new() };
         let records = pty.program_status_records();
@@ -245,6 +269,19 @@ impl Surface {
                 mux.post_terminal_notifications(self.id, notifications);
             }
         }
+    }
+
+    /// Whether an OSC 7501 finish the mux posts now passes this terminal's
+    /// rate limit (`TerminalMetadata::admit_program_finish`).
+    pub(crate) fn admit_program_finish(
+        &self,
+        notification: &crate::terminal_metadata::TerminalNotification,
+    ) -> bool {
+        let Some(pty) = self.as_pty() else { return true };
+        pty.terminal_metadata
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .admit_program_finish(notification, Instant::now())
     }
 
     /// Raw VT state is only a candidate. Public state changes after its ordered commit.

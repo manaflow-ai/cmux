@@ -1,6 +1,7 @@
 // Settings > Devices: the page draws the host's state (every text localized by the host) and sends
-// each gesture as one `cmux.settings.devices.run`. Removal and relay deletion ask first; a relay
-// secret is typed into a password field, sent once with Save, cleared, and never drawn back.
+// each gesture as one `cmux.settings.devices.run`. Secondary actions (Copy fingerprint, Rename,
+// Remove) live in the native row overflow menu, Cloud VMs are excluded from Other Devices, and
+// relays are omitted.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -20,34 +21,90 @@ async function open() {
   return page;
 }
 
-test("the card shows this Mac with its badge and fingerprint and reads again when it opens", async () => {
+async function openDeviceMenu(row: HTMLElement) {
+  await click(row.querySelector<HTMLButtonElement>("[data-menu]")!);
+}
+
+test("the card shows this Mac cleanly with no Connected badge and reads again when it opens", async () => {
   const page = await open();
   const element = card(page.container);
   expect(page.provider.deviceRuns[0]).toEqual({ action: "refresh" });
-  expect(element.querySelector("[data-devices-status]")!.textContent).toBe("Connected");
+  // No redundant "Connected" pill badge when healthy.
+  expect(element.querySelector("[data-devices-header]")).toBeNull();
   const self = element.querySelector<HTMLElement>('[data-devices-group="this"] [data-device="dev-mac-studio"]')!;
   expect(self.querySelector("[data-device-name]")!.textContent).toBe("Studio Mac");
-  expect(self.querySelector("[data-device-badge]")!.textContent).toBe("This Mac");
-  expect(self.querySelector("[data-device-fingerprint]")!.textContent).toContain("1A2B 3C4D 5E6F 7081 92A3 B4C5");
+  expect(self.querySelector("[data-device-badge]")).toBeNull();
   expect(self.textContent).toContain("Mac");
   // This Mac has no access picker of its own.
   expect(self.querySelector("[data-device-access]")).toBeNull();
-  // No sign-in button while signed in.
+  // No sign-in button while signed in, and no relays group.
   expect(element.querySelector('[data-devices-action="signIn"]')).toBeNull();
+  expect(element.querySelector('[data-devices-group="relays"]')).toBeNull();
   page.unmount();
 });
 
-test("other devices show presence and an access picker that sends setAccess", async () => {
+test("Mac rows expose Share or active View screen and omit disabled View screen on offline Macs", async () => {
   const page = await open();
+  const self = card(page.container).querySelector<HTMLElement>('[data-device="dev-mac-studio"]')!;
+  const share = self.querySelector<HTMLButtonElement>('[data-device-action="shareScreen"]')!;
+  expect(share.getAttribute("aria-label")).toBe("Share");
+  expect(share.textContent).toContain("Share");
+  await click(share);
+  const offline = card(page.container).querySelector<HTMLElement>('[data-device="dev-macbook"]')!;
+  expect(offline.querySelector('[data-device-action="viewScreen"]')).toBeNull();
+  expect(offline.querySelector('[data-device-action="shareScreen"]')).toBeNull();
+  expect(offline.querySelector("[data-device-name]")!.textContent).toBe("MacBook Pro");
+  // Online Mac exposes View screen.
+  const state = mockDevicesState();
+  await act(async () =>
+    page.provider.setDevices({
+      ...state,
+      others: state.others.map((device) =>
+        device.id === "dev-macbook"
+          ? {
+              ...device,
+              online: true,
+              presence: "Online",
+              screenAction: { kind: "view", title: "View screen", disabled: false },
+            }
+          : device,
+      ),
+    }),
+  );
+  await settle();
+  const onlineMac = card(page.container).querySelector<HTMLElement>('[data-device="dev-macbook"]')!;
+  const view = onlineMac.querySelector<HTMLButtonElement>('[data-device-action="viewScreen"]')!;
+  expect(view.textContent).toContain("View screen");
+  page.unmount();
+});
+
+test("other devices show inline presence, exclude Cloud VMs, and send setAccess", async () => {
+  const page = await open();
+  const state = mockDevicesState();
+  await act(async () =>
+    page.provider.setDevices({
+      ...state,
+      others: [
+        ...state.others,
+        {
+          ...state.others[1]!,
+          id: "cloud-vm-1",
+          name: "cmux-cloud-us-west",
+          kind: "cloud",
+        },
+      ],
+    }),
+  );
+  await settle();
   const element = card(page.container);
   const others = element.querySelector<HTMLElement>('[data-devices-group="others"]')!;
+  // Cloud VMs are excluded from Settings > Devices.
+  expect(others.querySelector('[data-device="cloud-vm-1"]')).toBeNull();
   const phone = others.querySelector<HTMLElement>('[data-device="dev-iphone"]')!;
   const laptop = others.querySelector<HTMLElement>('[data-device="dev-macbook"]')!;
   expect(phone.querySelector('[data-device-presence="online"]')!.textContent).toBe("Online");
   expect(laptop.querySelector('[data-device-presence="offline"]')!.textContent).toBe("Offline · seen 5 minutes ago");
   expect(laptop.querySelector("[data-device-shares]")!.textContent).toBe("Shares Mac Screen");
-  expect(laptop.querySelector("[data-device-fingerprint]")).toBeNull();
-  expect(phone.querySelector("[data-device-badge]")).toBeNull();
   const select = phone.querySelector<HTMLSelectElement>("[data-device-access] select")!;
   expect(select.value).toBe("full");
   expect([...select.options].map((option) => option.textContent)).toEqual([
@@ -65,43 +122,53 @@ test("other devices show presence and an access picker that sends setAccess", as
   page.unmount();
 });
 
-test("Rename… opens a form that sends rename with the new name", async () => {
+test("overflow menu Copy fingerprint, Rename, and Remove work with no trailing ellipses", async () => {
   const page = await open();
-  const row = () => card(page.container).querySelector<HTMLElement>('[data-device="dev-iphone"]')!;
-  await click(row().querySelector('[data-device-action="rename"]')!);
-  const field = row().querySelector<HTMLInputElement>("[data-device-rename] input")!;
+  const self = card(page.container).querySelector<HTMLElement>('[data-device="dev-mac-studio"]')!;
+  await openDeviceMenu(self);
+  const copyItem = document.querySelector<HTMLElement>('[data-value="copyFingerprint"]')!;
+  expect(copyItem.textContent).toBe("Copy fingerprint");
+  const renameItem = document.querySelector<HTMLElement>('[data-value="rename"]')!;
+  const removeItem = document.querySelector<HTMLElement>('[data-value="remove"]')!;
+  expect(renameItem.textContent).toBe("Rename");
+  expect(removeItem.textContent).toBe("Remove");
+  await click(copyItem);
+  expect(page.provider.clipboard).toBe("1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809");
+
+  const phone = () => card(page.container).querySelector<HTMLElement>('[data-device="dev-iphone"]')!;
+  await openDeviceMenu(phone());
+  await click(document.querySelector<HTMLElement>('[role="menuitem"][data-value="rename"]')!);
+  const field = phone().querySelector<HTMLInputElement>("[data-device-rename] input")!;
   expect(field.value).toBe("Aziz's iPhone");
   await changeValue(field, "  Pocket  ");
-  await click(row().querySelector('[data-device-action="saveName"]')!);
+  await click(phone().querySelector('[data-device-action="saveName"]')!);
   expect(nonRefresh(page.provider.deviceRuns)).toEqual([{ action: "rename", id: "dev-iphone", name: "Pocket" }]);
-  expect(row().querySelector("[data-device-name]")!.textContent).toBe("Pocket");
-  expect(row().querySelector("[data-device-rename]")).toBeNull();
-  page.unmount();
-});
+  expect(phone().querySelector("[data-device-name]")!.textContent).toBe("Pocket");
+  expect(phone().querySelector("[data-device-rename]")).toBeNull();
 
-test("Remove… asks for confirmation before it sends remove", async () => {
-  const page = await open();
-  const row = () => card(page.container).querySelector<HTMLElement>('[data-device="dev-macbook"]');
-  await click(row()!.querySelector('[data-device-action="remove"]')!);
-  const confirm = row()!.querySelector<HTMLElement>("[data-devices-confirm]")!;
+  const laptop = () => card(page.container).querySelector<HTMLElement>('[data-device="dev-macbook"]');
+  await openDeviceMenu(laptop()!);
+  await click(document.querySelector<HTMLElement>('[role="menuitem"][data-value="remove"]')!);
+  const confirm = laptop()!.querySelector<HTMLElement>("[data-devices-confirm]")!;
   expect(confirm.textContent).toContain("Remove MacBook Pro?");
-  expect(nonRefresh(page.provider.deviceRuns)).toEqual([]);
-  // Cancel sends nothing.
   await click(confirm.querySelector('[data-devices-confirm-action="cancel"]')!);
-  expect(row()!.querySelector("[data-devices-confirm]")).toBeNull();
-  expect(nonRefresh(page.provider.deviceRuns)).toEqual([]);
-  await click(row()!.querySelector('[data-device-action="remove"]')!);
-  await click(row()!.querySelector('[data-devices-confirm-action="confirm"]')!);
-  expect(nonRefresh(page.provider.deviceRuns)).toEqual([{ action: "remove", id: "dev-macbook" }]);
-  expect(row()).toBeNull();
+  expect(laptop()!.querySelector("[data-devices-confirm]")).toBeNull();
+  await openDeviceMenu(laptop()!);
+  await click(document.querySelector<HTMLElement>('[role="menuitem"][data-value="remove"]')!);
+  await click(laptop()!.querySelector('[data-devices-confirm-action="confirm"]')!);
+  expect(nonRefresh(page.provider.deviceRuns).at(-1)).toEqual({ action: "remove", id: "dev-macbook" });
+  expect(laptop()).toBeNull();
   page.unmount();
 });
 
-test("the sharing switch sends setSharing; a permission's button sends openPermission", async () => {
+test("the sharing switch sends setSharing and Allowed matches Computer Use checkmark style", async () => {
   const page = await open();
   const group = () => card(page.container).querySelector<HTMLElement>('[data-devices-group="sharing"]')!;
-  expect(group().querySelector('[data-devices-permission="screenRecording"]')!.textContent).toContain("Allowed");
-  expect(group().querySelector('[data-devices-permission="screenRecording"] button')).toBeNull();
+  const granted = group().querySelector<HTMLElement>('[data-devices-permission="screenRecording"]')!;
+  expect(granted.textContent).toContain("Allowed");
+  expect(granted.querySelector('.computer-use-status-text[data-granted="true"]')).not.toBeNull();
+  expect(granted.querySelector(".devices-status-pill")).toBeNull();
+  expect(granted.querySelector("button")).toBeNull();
   await click(
     group().querySelector('[data-devices-permission="accessibility"] [data-devices-action="openPermission"]')!,
   );
@@ -110,150 +177,32 @@ test("the sharing switch sends setSharing; a permission's button sends openPermi
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   await click(toggle);
   expect(nonRefresh(page.provider.deviceRuns).at(-1)).toEqual({ action: "setSharing", on: false });
-  // Off: the permission rows go away.
   expect(group().querySelector("[data-devices-permission]")).toBeNull();
   expect(group().querySelector('[role="switch"]')!.getAttribute("aria-checked")).toBe("false");
   page.unmount();
 });
 
-test("Add Relay… switches its secret fields by mode, sends saveRelay once and clears the secret", async () => {
+test("the agents switch is off by default and sends setAgentsMayShare", async () => {
   const page = await open();
-  const group = () => card(page.container).querySelector<HTMLElement>('[data-devices-group="relays"]')!;
-  const form = () => group().querySelector<HTMLElement>('[data-relay-editor="new"]');
-  const field = (name: string) => form()!.querySelector<HTMLInputElement>(`[data-relay-field="${name}"]`);
-  expect(group().textContent).toContain("Used when your devices cannot connect directly.");
-  await click(group().querySelector('[data-devices-action="addRelay"]')!);
-  // Shared secret first: one password field, no username or password.
-  expect(field("secret")!.type).toBe("password");
-  expect(field("username")).toBeNull();
-  expect(field("password")).toBeNull();
-  await changeValue(form()!.querySelector<HTMLSelectElement>('[data-relay-field="mode"] select')!, "static");
-  expect(field("secret")).toBeNull();
-  expect(field("username")).not.toBeNull();
-  expect(field("password")!.type).toBe("password");
-  await changeValue(form()!.querySelector<HTMLSelectElement>('[data-relay-field="mode"] select')!, "shared_secret");
-  await changeValue(field("name")!, " Home TURN ");
-  await changeValue(
-    form()!.querySelector<HTMLTextAreaElement>('[data-relay-field="urls"]') as unknown as HTMLInputElement,
-    " turn:a.example:3478 \nturns:b.example:443, turn:c.example:3478 ,\n",
-  );
-  await changeValue(field("priority")!, "5");
-  await changeValue(field("secret")!, "s3cret-value");
-  await click(form()!.querySelector('[data-relay-action="save"]')!);
-  const saves = page.provider.deviceRuns.filter((run) => run.action === "saveRelay");
-  expect(saves).toEqual([
-    {
-      action: "saveRelay",
-      relay: {
-        name: "Home TURN",
-        urls: ["turn:a.example:3478", "turns:b.example:443", "turn:c.example:3478"],
-        mode: "shared_secret",
-        secret: "s3cret-value",
-        enabled: true,
-        priority: 5,
-      },
-    },
-  ]);
-  // Saved: the form closes, the relay is listed, and the secret appears nowhere on the page.
-  expect(form()).toBeNull();
-  expect(group().querySelector('[data-relay="relay-3"]')!.textContent).toContain("Home TURN");
-  expect(page.container.innerHTML).not.toContain("s3cret-value");
+  const row = () =>
+    card(page.container).querySelector<HTMLElement>('[data-devices-group="sharing"] [data-devices-agents]')!;
+  expect(row().textContent).toContain("My agents can turn screen sharing and control on my machines");
+  const toggle = () => row().querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  await click(toggle());
+  expect(nonRefresh(page.provider.deviceRuns).at(-1)).toEqual({ action: "setAgentsMayShare", on: true });
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
   page.unmount();
 });
 
-test("a refused save keeps the form, shows the host's error and clears the secret", async () => {
+test("recent activity renders cleanly in a card when history entries exist", async () => {
   const page = await open();
-  const group = () => card(page.container).querySelector<HTMLElement>('[data-devices-group="relays"]')!;
-  await click(group().querySelector('[data-devices-action="addRelay"]')!);
-  const form = () => group().querySelector<HTMLElement>('[data-relay-editor="new"]')!;
-  await changeValue(form().querySelector<HTMLInputElement>('[data-relay-field="name"]')!, "No secret");
-  await changeValue(
-    form().querySelector<HTMLTextAreaElement>('[data-relay-field="urls"]') as unknown as HTMLInputElement,
-    "turn:x.example:3478",
-  );
-  await click(form().querySelector('[data-relay-action="save"]')!);
-  expect(form().querySelector("[data-devices-error]")!.textContent).toBe("Enter the relay's secret.");
-  expect(form().querySelector<HTMLInputElement>('[data-relay-field="secret"]')!.value).toBe("");
-  page.unmount();
-});
-
-test("Edit… with an empty secret keeps the saved one (the draft leaves it out)", async () => {
-  const page = await open();
-  const row = () => card(page.container).querySelector<HTMLElement>('[data-relay="relay-1"]')!;
-  await click(row().querySelector('[data-relay-action="edit"]')!);
-  const form = () => row().querySelector<HTMLElement>('[data-relay-editor="relay-1"]')!;
-  const secret = form().querySelector<HTMLInputElement>('[data-relay-field="secret"]')!;
-  expect(secret.value).toBe("");
-  expect(secret.placeholder).toBe("Leave empty to keep the saved secret");
-  await changeValue(form().querySelector<HTMLInputElement>('[data-relay-field="name"]')!, "cmux TURN 2");
-  await click(form().querySelector('[data-relay-action="save"]')!);
-  const save = page.provider.deviceRuns.filter((run) => run.action === "saveRelay").at(-1) as {
-    relay: Record<string, unknown>;
-  };
-  expect(save.relay).toEqual({
-    id: "relay-1",
-    name: "cmux TURN 2",
-    urls: ["turns:turn.example.com:443?transport=tcp", "turn:turn.example.com:3478"],
-    mode: "shared_secret",
-    enabled: true,
-    priority: 0,
-  });
-  expect("secret" in save.relay).toBe(false);
-  page.unmount();
-});
-
-test("Check Relay sends checkRelay and shows the returned text; a relay without a secret cannot be checked", async () => {
-  const page = await open();
-  const row = (id: string) => card(page.container).querySelector<HTMLElement>(`[data-relay="${id}"]`)!;
-  expect(row("relay-2").querySelector("[data-relay-off]")!.textContent).toBe("Off");
-  expect(row("relay-2").querySelector<HTMLButtonElement>('[data-relay-action="check"]')!.disabled).toBe(true);
-  expect(row("relay-1").querySelector("[data-relay-off]")).toBeNull();
-  expect(row("relay-1").textContent).toContain("Shared secret");
-  await click(row("relay-1").querySelector('[data-relay-action="check"]')!);
-  expect(nonRefresh(page.provider.deviceRuns)).toEqual([{ action: "checkRelay", id: "relay-1" }]);
-  expect(row("relay-1").querySelector("[data-relay-check]")!.textContent).toBe(
-    "Reached turns:turn.example.com:443?transport=tcp in 38 ms (TURN allocation succeeded).",
-  );
-  page.unmount();
-});
-
-test("Delete asks for confirmation before it sends deleteRelay", async () => {
-  const page = await open();
-  const row = () => card(page.container).querySelector<HTMLElement>('[data-relay="relay-2"]');
-  await click(row()!.querySelector('[data-relay-action="delete"]')!);
-  expect(row()!.querySelector("[data-devices-confirm]")!.textContent).toContain("Delete this relay?");
-  expect(nonRefresh(page.provider.deviceRuns)).toEqual([]);
-  await click(row()!.querySelector('[data-devices-confirm-action="confirm"]')!);
-  expect(nonRefresh(page.provider.deviceRuns)).toEqual([{ action: "deleteRelay", id: "relay-2" }]);
-  expect(row()).toBeNull();
-  page.unmount();
-});
-
-test("the history table has the seven columns and a pill per event, colored by tone", async () => {
-  const page = await open();
-  const table = card(page.container).querySelector<HTMLTableElement>('[data-devices-group="history"] table')!;
-  expect([...table.querySelectorAll("th")].map((th) => th.textContent)).toEqual([
-    "Time",
-    "Event",
-    "Device",
-    "Host",
-    "Access",
-    "Detail",
-    "Duration",
-  ]);
-  const ended = table.querySelector<HTMLElement>('[data-history="h3"]')!;
-  expect([...ended.querySelectorAll("td")].map((td) => td.textContent)).toEqual([
-    "Oct 19, 2026 at 4:12 PM",
-    "Ended",
-    "Aziz's iPhone",
-    "Studio Mac",
-    "Full control",
-    "",
-    "22m 27s",
-  ]);
-  const pill = table.querySelector<HTMLElement>('[data-history="h1"] .devices-pill')!;
-  expect(pill.dataset.tone).toBe("danger");
-  expect(pill.dataset.event).toBe("denied");
+  const history = card(page.container).querySelector<HTMLElement>('[data-devices-group="history"]')!;
+  expect(history).not.toBeNull();
+  const ended = history.querySelector<HTMLElement>('[data-history="h3"]')!;
+  expect(ended.textContent).toContain("Ended");
+  expect(ended.textContent).toContain("Aziz's iPhone");
+  expect(ended.textContent).toContain("Oct 19, 2026 at 4:12 PM");
   page.unmount();
 });
 
@@ -281,7 +230,7 @@ test("a change from the host shows without a reload; Sign In shows when the host
   expect(element.querySelector('[data-devices-group="this"]')).toBeNull();
   expect(element.querySelector('[data-devices-group="sharing"]')).toBeNull();
   expect(element.querySelector('[data-devices-empty="others"]')!.textContent).toContain("No other devices yet");
-  expect(element.querySelector('[data-devices-empty="history"]')!.textContent).toBe("No Mac Screen activity yet.");
+  expect(element.querySelector('[data-devices-group="history"]')).toBeNull();
   await click(element.querySelector('[data-devices-action="signIn"]')!);
   expect(nonRefresh(page.provider.deviceRuns)).toEqual([{ action: "signIn" }]);
   expect(card(page.container).querySelector('[data-devices-action="signIn"]')).toBeNull();
@@ -311,42 +260,30 @@ test("a host without a devices provider draws nothing", async () => {
   page.unmount();
 });
 
-test("a fingerprint shows the whole key on hover and Copy writes it", async () => {
+test("each device draws its Settings outline glyph and dims when offline", async () => {
   const page = await open();
-  const self = card(page.container).querySelector<HTMLElement>(
-    '[data-devices-group="this"] [data-device="dev-mac-studio"]',
-  )!;
-  const full = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809";
-  expect(self.querySelector("[data-device-fingerprint] code")!.getAttribute("title")).toBe(full);
-  await click(self.querySelector("[data-device-copy-fingerprint]")!);
-  expect(page.provider.clipboard).toBe(full);
-  page.unmount();
-});
-
-test("history fits its card: fixed columns, names wrap at word boundaries, full text on hover", async () => {
-  const page = await open();
-  const table = card(page.container).querySelector<HTMLElement>(".devices-history")!;
-  expect(table.classList.contains("devices-history-fixed")).toBe(true);
-  expect(table.querySelectorAll("colgroup col").length).toBe(7);
-  const first = table.querySelector("tbody tr")!;
-  for (const cell of first.querySelectorAll("td.devices-wrap"))
-    expect(cell.getAttribute("title")).toBe(cell.textContent);
-  page.unmount();
-});
-
-test("history cells wrap instead of widening the table", async () => {
-  const page = await open();
-  const table = card(page.container).querySelector<HTMLElement>(".devices-history")!;
-  const first = table.querySelector("tbody tr")!;
-  expect(first.querySelectorAll("td.devices-wrap").length).toBe(3);
-  expect(first.querySelector("td.devices-time")).not.toBeNull();
-  page.unmount();
-});
-
-test("device rows keep their status and Copy at a narrow width: their lines wrap", async () => {
-  const page = await open();
-  const rows = card(page.container).querySelectorAll<HTMLElement>("[data-device]");
-  expect(rows.length).toBeGreaterThan(1);
-  for (const row of rows) expect(row.classList.contains("devices-device")).toBe(true);
+  const state = mockDevicesState();
+  await act(async () =>
+    page.provider.setDevices({
+      ...state,
+      others: [
+        ...state.others,
+        { ...state.others[1]!, id: "dev-mini", name: "Mac mini", kind: "mac-mini" },
+        { ...state.others[1]!, id: "dev-old", name: "Old Mac", kind: null },
+        { ...state.others[1]!, id: "dev-new", name: "New Mac", kind: "vision-pro" },
+      ],
+    }),
+  );
+  await settle();
+  const element = card(page.container);
+  const glyphHost = (id: string) => element.querySelector<HTMLElement>(`[data-device="${id}"] .devices-glyph-host`);
+  expect(glyphHost("dev-mac-studio")!.getAttribute("data-symbol")).toBe("macstudio");
+  expect(glyphHost("dev-iphone")!.getAttribute("data-symbol")).toBe("iphone");
+  expect(glyphHost("dev-macbook")!.getAttribute("data-symbol")).toBe("macbook.gen2");
+  expect(glyphHost("dev-mini")!.getAttribute("data-symbol")).toBe("macmini");
+  expect(glyphHost("dev-old")!.getAttribute("data-device")).toBe("generic");
+  expect(glyphHost("dev-new")!.getAttribute("data-device")).toBe("generic");
+  expect(glyphHost("dev-macbook")!.hasAttribute("data-offline")).toBe(true);
+  expect(glyphHost("dev-iphone")!.hasAttribute("data-offline")).toBe(false);
   page.unmount();
 });

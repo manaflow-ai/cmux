@@ -24,24 +24,33 @@ public struct AccountCloud: Sendable {
         }
     }
 
+    /// The call never reached cmux Cloud (no answer, no network): a state that ends on its own, so a
+    /// page that keeps its cached rows says nothing about it until it has lasted
+    /// ``QuietStatusGate/threshold`` (hq docs/handbook/connection-state-with-no-action-or-bound.md).
+    public static func isUnreachable(_ error: any Error) -> Bool {
+        guard let failure = error as? Failure else { return true }
+        return failure == .unreachable
+    }
+
     let http: ChiefCloudHTTP
 
-    /// `/v1/read {op, params}`: the reply's `value` as JSON bytes.
-    public func read(_ op: String, params: [String: any Sendable] = [:]) async throws -> Data {
-        try await call("/v1/read", ["op": op, "params": params])
+    /// `/v1/read {op, params}`: the reply's `value` as JSON bytes. `team` is the Cloud team id the
+    /// read acts in (``ChiefSources/cloudTeamID(stackTeamID:)``); nil reads the personal team.
+    public func read(_ op: String, params: [String: any Sendable] = [:], team: String? = nil) async throws -> Data {
+        try await call("/v1/read", ["op": op, "params": params], team: team)
     }
 
     /// `/v1/ops {op, params, idempotency_key, origin: user}`: a write the person made; a retry
     /// with the same key applies once.
-    public func mutate(_ op: String, params: [String: any Sendable], key: String) async throws -> Data {
-        try await call("/v1/ops", ["op": op, "params": params, "idempotency_key": key, "origin": "user"])
+    public func mutate(_ op: String, params: [String: any Sendable], key: String, team: String? = nil) async throws -> Data {
+        try await call("/v1/ops", ["op": op, "params": params, "idempotency_key": key, "origin": "user"], team: team)
     }
 
-    private func call(_ path: String, _ object: [String: any Sendable]) async throws -> Data {
+    private func call(_ path: String, _ object: [String: any Sendable], team: String?) async throws -> Data {
         let body: Data
         do { body = try JSONSerialization.data(withJSONObject: object) } catch { throw Failure.badReply }
         let reply: ChiefCloudHTTP.Reply
-        do { reply = try await http.send("POST", path, body: body) } catch {
+        do { reply = try await http.send("POST", path, body: body, team: team) } catch {
             throw Self.cancellation(error) ?? Failure.unreachable
         }
         let value: Any?

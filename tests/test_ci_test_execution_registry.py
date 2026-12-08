@@ -12,6 +12,7 @@ import importlib.util
 import io
 import os
 import shutil
+import time
 import subprocess
 import sys
 import tempfile
@@ -218,26 +219,26 @@ class RegistryBlastRadiusTests(unittest.TestCase):
         root = self.recipe_root("- run: python3 scripts/verify-local.py")
         errors, warnings, _ = validator.validate(root, added=set())
         self.assertEqual(errors, [])
-        self.assertNotIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+        self.assertNotIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
 
     def test_a_commented_out_recipe_run_does_not_make_its_tests_live(self) -> None:
         root = self.recipe_root("# - run: python3 scripts/verify-local.py")
         errors, warnings, _ = validator.validate(root, added=set())
-        self.assertIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+        self.assertIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
 
     def test_a_step_that_only_names_the_recipe_does_not_make_its_tests_live(self) -> None:
         root = self.recipe_root("- name: Document scripts/verify-local.py")
         errors, warnings, _ = validator.validate(root, added=set())
-        self.assertIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+        self.assertIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
 
     def test_an_only_selection_credits_just_the_selected_checks(self) -> None:
         root = self.recipe_root("- run: python3 scripts/verify-local.py --only other")
         errors, warnings, _ = validator.validate(root, added=set())
-        self.assertIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+        self.assertIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
         root = self.recipe_root("- run: python3 scripts/verify-local.py --only recipe")
         errors, warnings, _ = validator.validate(root, added=set())
         self.assertEqual(errors, [])
-        self.assertNotIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+        self.assertNotIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
 
     def test_an_invocation_that_may_skip_checks_does_not_make_its_tests_live(self) -> None:
         for args in ("--affected", "--affected=origin/main", "--list", "--only recipe --list",
@@ -245,7 +246,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
             with self.subTest(args=args):
                 root = self.recipe_root(f"- run: python3 scripts/verify-local.py {args}")
                 errors, warnings, _ = validator.validate(root, added=set())
-                self.assertIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+                self.assertIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
 
     def test_full_recipe_options_keep_its_tests_live(self) -> None:
         for args in ("--all", "--timeout 120", "--receipt out.json", "--only=recipe", "&& echo done"):
@@ -253,7 +254,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
                 root = self.recipe_root(f"- run: python3 scripts/verify-local.py {args}")
                 errors, warnings, _ = validator.validate(root, added=set())
                 self.assertEqual(errors, [])
-                self.assertNotIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+                self.assertNotIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
 
     def test_a_commented_out_recipe_check_is_not_live(self) -> None:
         root = self.recipe_root("- run: python3 scripts/verify-local.py")
@@ -262,7 +263,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
             encoding="utf-8",
         )
         errors, warnings, _ = validator.validate(root, added=set())
-        self.assertIn("tests/test_recipe.py: linux-guard lane is not run by any workflow", warnings)
+        self.assertIn(validator.unrun_linux_guard("tests/test_recipe.py"), errors)
 
     def test_write_registers_a_test_a_workflow_already_runs(self) -> None:
         root = self.make_root(tests=["test_kept.py", "test_new.py"], registry=self.kept_registry())
@@ -460,7 +461,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
         )
         self.assertNotIn("github.event.pull_request.base.sha", step)
         self.assertIn(
-            'git fetch --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"',
+            'git fetch --no-recurse-submodules --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"',
             step,
         )
         self.assertIn('CMUX_TEST_REGISTRY_BASE_SHA="$(git rev-parse FETCH_HEAD)"', step)
@@ -547,13 +548,119 @@ class RegistryBlastRadiusTests(unittest.TestCase):
 NEXT_GUARDS_PATH = ROOT / ".github" / "workflows" / "cmux-next-guards.yml"
 
 
+
+class RegistryAttributionBoundTests(unittest.TestCase):
+    """Optional history must not hold validation after its findings are ready."""
+
+    def fake_git(self, body: str):
+        root = Path(tempfile.mkdtemp(prefix="cmux-registry-history-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        git = root / "git"
+        git.write_text(f"#!{sys.executable}\nimport os, sys, time\n" + body, encoding="utf-8")
+        git.chmod(0o755)
+        return root, mock.patch.dict(os.environ, {"PATH": str(root) + os.pathsep + os.environ["PATH"]})
+
+    def timed_history(self, body: str, paths: set[str], boundary: set[str] = frozenset()):
+        root, environment = self.fake_git(body)
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+            start = time.monotonic()
+            result = validator.added_by_each(paths, root, boundary)
+            elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 0.7, "optional history waited for the producer to finish")
+        if (root / "pid").exists():
+            with self.assertRaises(ProcessLookupError, msg="history child was not reaped"):
+                os.kill(int((root / "pid").read_text()), 0)
+        return result
+
+    def test_resolved_paths_return_without_reading_the_rest_of_history(self):
+        found = self.timed_history(
+            "open('pid', 'w').write(str(os.getpid()))\n"
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\tnewest addition\\0\\ntests/test_one.py\\0')\n"
+            "time.sleep(1)\n", {"tests/test_one.py"})
+        self.assertEqual(found, {"tests/test_one.py": "aaaaaaaaaaaa (newest addition)"})
+
+    def test_no_output_stops_at_the_optional_history_deadline(self):
+        self.assertEqual(self.timed_history(
+            "open('pid', 'w').write(str(os.getpid()))\ntime.sleep(1)\n",
+            {"tests/test_missing.py"}), {})
+
+    def test_deadline_preserves_complete_partial_attribution(self):
+        found = self.timed_history(
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\taddition\\0\\ntests/test_one.py\\0')\n"
+            "time.sleep(1)\n", {"tests/test_one.py", "tests/test_missing.py"})
+        self.assertEqual(found, {"tests/test_one.py": "aaaaaaaaaaaa (addition)"})
+
+    def test_shallow_boundary_is_not_attributed_and_still_resolves_the_path(self):
+        self.assertEqual(self.timed_history(
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\tcut history\\0\\ntests/test_one.py\\0')\n"
+            "time.sleep(1)\n", {"tests/test_one.py"}, {"a" * 40}), {})
+
+    def test_noisy_history_and_oversized_header_do_not_attribute_the_wrong_commit(self):
+        found = self.timed_history(
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\tgood\\0')\n"
+            "os.write(1, b'\\x01' + b'b' * 40 + b'\\t' + b'x' * 200000 + b'\\0\\ntests/test_one.py\\0')\n"
+            "os.write(1, b'\\x01' + b'c' * 40 + b'\\tavailable\\0\\ntests/test_two.py\\0')\n",
+            {"tests/test_one.py", "tests/test_two.py"})
+        self.assertEqual(found, {"tests/test_two.py": "cccccccccccc (available)"})
+
+    def test_unavailable_history_leaves_warning_text_and_details_intact(self):
+        root, environment = self.fake_git("time.sleep(1)\n")
+        warnings = ["tests/test_one.py: missing execution path\n  registration details", "other warning"]
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+            start = time.monotonic()
+            self.assertEqual(validator.attribute(warnings, root), warnings)
+            self.assertLess(time.monotonic() - start, 0.7)
+
+    def test_git_helper_retaining_stdout_cannot_extend_the_shared_deadline(self):
+        helper = "import time; from pathlib import Path; time.sleep(0.3); Path('survived').write_text('alive')"
+        root, environment = self.fake_git(
+            f"import subprocess\nsubprocess.Popen([sys.executable, '-c', {helper!r}])\n")
+        warnings = ["tests/test_one.py: missing execution path\n  registration details"]
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+            start = time.monotonic()
+            self.assertEqual(validator.attribute(warnings, root), warnings)
+            self.assertLess(time.monotonic() - start, 0.7)
+            time.sleep(0.4)  # The helper would write this even after only its parent was killed.
+            self.assertFalse((root / "survived").exists(), "optional Git left a running helper")
+
+    def test_early_completion_stops_the_history_helper_group(self):
+        helper = "import time; from pathlib import Path; time.sleep(0.3); Path('survived').write_text('alive')"
+        root, environment = self.fake_git(
+            f"import subprocess\nsubprocess.Popen([sys.executable, '-c', {helper!r}])\n"
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\taddition\\0\\ntests/test_one.py\\0')\n")
+        with environment, mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True):
+            self.assertEqual(validator.added_by_each({"tests/test_one.py"}, root, set()),
+                             {"tests/test_one.py": "aaaaaaaaaaaa (addition)"})
+            time.sleep(0.4)
+            self.assertFalse((root / "survived").exists(), "early completion left a running helper")
+
+    def test_optional_history_failure_preserves_findings_and_validation_exit_code(self):
+        warnings = ["tests/test_one.py: missing execution path\n  registration details"]
+        for producer in ("time.sleep(1)\n", "sys.exit(128)\n"):
+            root, environment = self.fake_git(producer)
+            for expected_code in (0, 1):
+                errors = ["invalid registration"] if expected_code else []
+                with self.subTest(producer=producer, expected_code=expected_code), environment, \
+                        mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True), \
+                        mock.patch.object(validator, "registry_findings", return_value=(errors, warnings, {})), \
+                        mock.patch.object(validator, "report_warnings") as report, \
+                        mock.patch("sys.stdout", new_callable=io.StringIO), \
+                        mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(validator.main(["--repo-root", str(root)]), expected_code)
+                    report.assert_called_once_with(warnings)
+                    if errors:
+                        self.assertIn("invalid registration", stderr.getvalue())
+
+
 class RegistryFindingsJudgedAgainstTheBase(unittest.TestCase):
     """Leo, 2026-11-05, after one direct push's unregistered test reddened every pull request:
     "There is no way that, like, the notion of not adding tests should block CI."
 
     A test that does not run warns, whoever added it. Any other registry finding the base already
     has warns, naming the file and the commit that added it; only one this change adds fails.
-    With --warn-only (a push) nothing fails.
+    A linux-guard lane the workflows contradict is such a finding: the lane is derived from the
+    workflows, and --write fixes it without making any test run. With --warn-only (a push)
+    nothing fails.
     """
 
     def setUp(self) -> None:
@@ -614,15 +721,59 @@ class RegistryFindingsJudgedAgainstTheBase(unittest.TestCase):
         self.assertIn("linux-guard lane is not run by any workflow", warning, result.stdout)
         self.assertIn(added_by[:12], warning)
 
-    def test_a_dead_registration_this_branch_adds_only_warns(self) -> None:
+    def test_a_dead_registration_this_branch_adds_fails_and_write_fixes_it(self) -> None:
+        """#30360: registered linux-guard, no step runs it. The lane is derived from the workflows
+        (Leo, 2026-11-16: "fewer sources of truth for individual things"), so the change that makes
+        the two disagree fails, and --write fixes it without making any test run."""
         base = self.git("rev-parse", "HEAD")
         self.git("checkout", "-b", "feature")
         self.direct_push_of_a_dead_registration()
 
         result = self.run_validator(base)
 
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("tests/test_direct.py: linux-guard lane is not run by any workflow", result.stdout)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(validator.unrun_linux_guard("tests/test_direct.py"), result.stderr)
+
+        fixed = self.run_validator(base, "--write")
+        self.assertEqual(fixed.returncode, 0, fixed.stdout + fixed.stderr)
+        self.assertIn("moved tests/test_direct.py to lane manual", fixed.stdout)
+        entry = next(e for e in validator.load_tree(self.repo) if e["path"] == "tests/test_direct.py")
+        self.assertEqual(entry, {"path": "tests/test_direct.py", "lane": "manual",
+                                 "reason": validator.derived_reason("tests/test_direct.py")})
+
+    def test_removing_a_step_fails_until_write_follows_and_restoring_it_moves_back(self) -> None:
+        """The step is the only edit: --write (the pre-commit hook runs it) keeps the entry in step."""
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-b", "feature")
+        self.write(".github/workflows/ci-guards.yml", "name: guards\njobs:\n  guard:\n    steps: []\n")
+        self.commit("remove the step")
+
+        result = self.run_validator(base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(validator.unrun_linux_guard("tests/test_base.py"), result.stderr)
+
+        self.assertEqual(validator.rederive_lanes(self.repo, only=set()), [])  # the hook's scope holds
+        self.assertEqual(validator.rederive_lanes(self.repo), [("tests/test_base.py", "manual")])
+        self.commit("derive the lane")
+        self.assertEqual(self.run_validator(base).returncode, 0)
+
+        self.write(".github/workflows/ci-guards.yml",
+                   "name: guards\njobs:\n  guard:\n    steps:\n      - run: python3 tests/test_base.py\n")
+        result = self.run_validator(base)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(validator.stale_derived_manual("tests/test_base.py"), result.stderr)
+        self.assertEqual(validator.rederive_lanes(self.repo), [("tests/test_base.py", "linux-guard")])
+        entry = next(e for e in validator.load_tree(self.repo) if e["path"] == "tests/test_base.py")
+        self.assertEqual(entry, {"path": "tests/test_base.py", "lane": "linux-guard"})
+        self.assertEqual(self.run_validator(base).returncode, 0)
+
+    def test_a_persons_manual_reason_is_never_rederived(self) -> None:
+        self.write("tests/test-execution.toml",
+                   'version = 1\n\n[[test]]\npath = "tests/test_base.py"\nlane = "manual"\n'
+                   'reason = "needs a signed-in Mac"\n')
+        self.assertEqual(validator.rederive_lanes(self.repo), [])
+        errors, _, _ = validator.validate(self.repo, added=set())
+        self.assertEqual(errors, [])
 
     def test_a_stale_entry_this_branch_adds_still_fails(self) -> None:
         base = self.git("rev-parse", "HEAD")
@@ -678,10 +829,11 @@ class RegistryFindingsJudgedAgainstTheBase(unittest.TestCase):
         self.assertIn(added_by[:12], warning)
 
     def test_the_feat_cmux_next_step_warns_only_on_a_push(self) -> None:
-        text = NEXT_GUARDS_PATH.read_text(encoding="utf-8")
-        line = next(line for line in text.splitlines()
-                    if "validate_test_execution_registry.py --pr-lanes feat-cmux-next" in line)
-        self.assertIn("github.event_name == 'push' && '--warn-only'", line)
+        import yaml
+        steps = yaml.safe_load(NEXT_GUARDS_PATH.read_text(encoding="utf-8"))["jobs"]["tooling-tests"]["steps"]
+        step = next(s for s in steps if "validate_test_execution_registry.py --pr-lanes feat-cmux-next" in s.get("run", ""))
+        self.assertIn("$WARN_ONLY", step["run"])
+        self.assertEqual(step["env"]["WARN_ONLY"], "${{ github.event_name == 'push' && '--warn-only' || '' }}")
 
 
 LANE_TEST = """\

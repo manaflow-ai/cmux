@@ -42,6 +42,15 @@ public enum ConversationReplyMotion {
         return confirmThreshold * (1 + 0.7 * log10(translation / confirmThreshold))
     }
 
+    /// How far a bubble that takes no reply moves under a reply swipe: a resistive pull that
+    /// never reaches the arrow (`showIndicatorThreshold`), so it reads as "not here" and settles back.
+    public static let rubberBandLimit: CGFloat = 14
+
+    public static func rubberBandOffset(forTranslation translation: CGFloat) -> CGFloat {
+        let t = max(0, translation)
+        return rubberBandLimit * (1 - exp(-t / 80))
+    }
+
     /// The arrow's growth for a bubble `offset`: 0 until 22 pt, 1 at 40 pt.
     public static func indicatorProgress(forOffset offset: CGFloat) -> CGFloat {
         min(1, max(0, (offset - showIndicatorThreshold) / (confirmThreshold - showIndicatorThreshold)))

@@ -167,7 +167,7 @@ for key in "$v2" "$legacy"; do
   [[ ! -e "$cdn/tree/$key/completion-windows.json" ]] || fail "$key: completion-windows.json without a Windows build"
   for n in "${windows_names[@]}"; do [[ ! -e "$cdn/tree/$key/$n" ]] || fail "$key: $n without a Windows build"; done
 done
-grep -q "published without the Windows daemon" <<<"$out" || fail "no warning for a tree without Windows:" "$out"
+grep -q "published without the Windows daemon" < <(printf '%s\n' "$out") || fail "no warning for a tree without Windows:" "$out"
 
 # Two passes (cmux-tui-artifacts.yml builds Windows in its own call): the
 # first (publish-tree) runs before cmux-tui-windows/<sha>/ exists and
@@ -187,8 +187,8 @@ for key in "$v2" "$legacy"; do
   [[ ! -e "$cdn/tree/$key/completion-windows.json" ]] || fail "$key: completion-windows.json before the Windows pass"
   cp "$cdn/tree/$key/completion.json" "$TMP/completion-$key.json"
 done
-grep -q "::notice title=Windows publishes later::" <<<"$out" || fail "the first pass did not say Windows publishes later:" "$out"
-! grep -q "::warning title=tree without Windows::" <<<"$out" || fail "the first pass warned about a Windows build still running:" "$out"
+grep -q "::notice title=Windows publishes later::" < <(printf '%s\n' "$out") || fail "the first pass did not say Windows publishes later:" "$out"
+! grep -q "::warning title=tree without Windows::" < <(printf '%s\n' "$out") || fail "the first pass warned about a Windows build still running:" "$out"
 # publish-windows has written this commit's Windows prefix by now.
 for n in "${windows_names[@]}"; do echo "run build $n" > "$src/assets/run/$n"; done
 mkdir -p "$cdn/windows/$run_sha"

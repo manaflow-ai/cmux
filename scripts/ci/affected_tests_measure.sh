@@ -23,7 +23,7 @@ cp scripts/ci/run_python_test_lane.py "$work/run_python_test_lane.py"
 cp scripts/cmux-next/cargo-locks.py "$work/cargo-locks.py"
 depth=()  # --depth only in a checkout that is already shallow, so a full clone stays full
 [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=2)
-git fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$sha" || { echo "error: cannot fetch $sha" >&2; exit 3; }
+git fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$sha" || { echo "error: cannot fetch $sha" >&2; exit 3; }
 git checkout --quiet --force "$sha"
 cp "$work/run_python_test_lane.py" scripts/ci/run_python_test_lane.py
 bash scripts/ci/init-submodule.sh ghostty >/dev/null
@@ -31,7 +31,9 @@ base="$(git rev-parse "$sha^")"
 # Some linux-guard tests need fish; the lane runner refuses to start without it.
 command -v fish >/dev/null || sudo apt-get install -y -qq fish >/dev/null 2>&1 || echo "measure: fish not installed"
 if [[ "$python_only" == 0 ]] && ! command -v cargo-nextest >/dev/null; then
-  curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$HOME/.cargo/bin"
+  # the gates' pinned build, not get.nexte.st/latest: a measurement runs the nextest CI runs
+  PATH="$(bash scripts/ci/install-nextest.sh):$PATH"
+  export PATH
 fi
 scope=""
 [[ "$python_only" == 1 ]] || scope="$(python3 scripts/ci/cargo_affected.py --root . --base "$base")"

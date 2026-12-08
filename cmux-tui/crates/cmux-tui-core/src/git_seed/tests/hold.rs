@@ -43,6 +43,19 @@ fn settles(folder: &Path, want: &str) -> &'static str {
     }
 }
 
+/// `job`'s status once it no longer reads running, or its last status after 30 s. The hold
+/// has ended by then, so these reads renew nothing.
+fn ended(service: &GitSeedService, job: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let answer = status(service, job);
+        if answer["state"] != "running" || Instant::now() >= deadline {
+            return answer;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn a_held_copy_opens_at_its_head_and_reads_ready_only_once_it_ends() {
     let home = Home::new("hold-whole");
@@ -68,8 +81,10 @@ fn a_held_copy_opens_at_its_head_and_reads_ready_only_once_it_ends() {
 }
 
 #[test]
-fn a_head_that_would_start_mcp_servers_or_hooks_is_never_marked() {
-    for settings in [".mcp.json", ".claude/settings.json", "app/.mcp.json"] {
+fn a_head_that_would_start_hooks_is_never_marked() {
+    for settings in
+        [".claude/settings.local.json", ".claude/settings.json", "app/.claude/settings.json"]
+    {
         let home = Home::new("hold-settings");
         let service = service(&home);
         let folder = home.join("work/notes");
@@ -128,7 +143,10 @@ fn a_hold_whose_copy_goes_quiet_expires_failed_and_a_status_read_keeps_it() {
     service.lease_tick(&gone);
     service.lease_tick(&gone);
     assert_eq!(settles(&quiet, "incomplete"), "incomplete");
-    let answer = status(&service, &gone);
+    // The expired hold releases its barrier before its job reads failed (a retry that reads
+    // failed may begin the folder again), so the folder can read incomplete a moment before
+    // the job does: wait for the job, as `settles` does for the folder.
+    let answer = ended(&service, &gone);
     assert_eq!(answer["state"], "failed", "{answer}");
     assert_eq!(answer["error_code"], "seed.hold_expired");
     let late = service.call("git.seed.hold.head", &json!({ "job": gone })).unwrap_err();

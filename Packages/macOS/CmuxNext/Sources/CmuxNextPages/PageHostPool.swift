@@ -38,7 +38,8 @@ public final class PageHostPool {
     var claimed: [ObjectIdentifier: WeakHost] = [:]
     var building = false
     var activityMark: UInt64 = 0
-    /// The app's memory pressure events; a warning or critical level drops the spare.
+    /// The app's memory pressure events: a warning or critical level drops the spare, and no spare is built or kept
+    /// while they do not allow warming (``MemoryPressureEvents/allowsWarming()``).
     let memoryPressure: MemoryPressureEvents
     var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
     var windowObservers: [any NSObjectProtocol] = []
@@ -61,7 +62,7 @@ public final class PageHostPool {
     }
 
     /// - Parameter memoryPressure: the app's one memory pressure service (a test passes events from a
-    ///   source it drives); a warning or critical level drops the parked spare.
+    ///   source it drives); a warning or critical level drops the parked spare, and none is made until normal.
     public init(memoryPressure: MemoryPressureEvents, policy: Policy = Policy(), options: PageEngineOptions = .standard,
                 clock: any Clock<Duration> = ContinuousClock(),
                 activity: @escaping () -> UInt64 = { ExpectedActivity.shared.total },
@@ -96,15 +97,13 @@ public final class PageHostPool {
                       focus: Bool = true) -> PageWebView? {
         guard PageServedHosts.pooledDescriptors.contains(descriptor) else { return nil }
         guard !projectionIsOpen() else { dropSpare(); return nil }
-        // Spares are WebKit views: a page that shows in Chromium is made fresh (PageWebView+Chromium).
-        latestClaimOptions = options
+        // Spares are WebKit views: a page that shows in Chromium is made fresh (PageWebView+Chromium). Its
+        // claim leaves the spare and its options alone: the spare still serves the WebKit page it was
+        // built for (Settings, ``PageWebKitReason/pooledInstantOpen``), and dropping it on every
+        // Chromium History or Cloud open made the next Settings open build its page cold.
         let decision = engineDecision(descriptor, options)
-        guard decision.engine == .webKit else {
-            // A Chromium claim cannot use the parked WebKit view. Cancel any queued/building
-            // WebKit warmup too; the next WebKit claim will arm it with its own options.
-            dropSpare()
-            return nil
-        }
+        guard decision.engine == .webKit else { return nil }
+        latestClaimOptions = options
         isLikely = true
         if target == nil, let window { follow(window) }
         guard let host = spare, spareReady, host.isPooled else {
@@ -136,7 +135,9 @@ public final class PageHostPool {
             host.close()
             return
         }
-        if !host.touched, spare == nil, !projectionIsOpen(), let content = target?.contentView, canUseSpare {
+        // Memory pressure last: under it the question reads the level, once per release (a refusal for it alone arms no build).
+        let keeps = !host.touched && spare == nil && !projectionIsOpen() && target?.contentView != nil && canUseSpare
+        if keeps, let content = target?.contentView, memoryPressure.allowsWarming() {
             host.countsTouches = false
             park(host, in: content)
             spare = host
@@ -151,7 +152,7 @@ public final class PageHostPool {
             return
         }
         host.close()
-        scheduleBuild()
+        if keeps { watchMemoryPressure() } else { scheduleBuild() } // held by the level: its normal reading's delivery asks for the build
     }
 
     /// Marks one of the bundled page surfaces as likely to open soon.
@@ -178,5 +179,16 @@ public final class PageHostPool {
     static func milliseconds(since start: ContinuousClock.Instant) -> Double {
         let (seconds, attoseconds) = (ContinuousClock.now - start).components
         return Double(seconds) * 1_000 + Double(attoseconds) / 1e15
+    }
+}
+
+extension PageHostPool {
+    /// `debug.page_host_pool {action}`: `drop` drops the parked spare; in DEBUG and bench builds `reload_spare`
+    /// reloads it in place as a web update does (`WebUpdates.look()`, cmux#73974).
+    public func debugAction(_ action: String?) {
+        if action == "drop" { dropSpare() }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        if action == "reload_spare", let spare { WebBundleServedViews.swapReload([spare.webKitView]) }
+        #endif
     }
 }

@@ -13,6 +13,7 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
     private let saveButton = UIButton(type: .system)
     private let original: String
     private var heightConstraint: NSLayoutConstraint?
+    // motion: allow static blur, a paused animator that only holds the blur amount and never runs
     private var blurAnimator: UIViewPropertyAnimator?
     var onSave: ((String) -> Void)?
     var onCancel: (() -> Void)?
@@ -80,7 +81,11 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
         host.addSubview(self)
         let gap: CGFloat = 8
         let side: CGFloat = 15
-        let height = textView.heightAnchor.constraint(equalToConstant: fieldHeight(width: host.bounds.width - 2 * (side + Self.buttonSize + gap)))
+        // The buttons and field stay inside each side's safe area (an iPhone
+        // Duo's vertical system bar is on one side only; 0 on an iPhone in
+        // portrait); the blur covers the whole host.
+        let safeWidth = host.bounds.width - host.safeAreaInsets.left - host.safeAreaInsets.right
+        let height = textView.heightAnchor.constraint(equalToConstant: fieldHeight(width: safeWidth - 2 * (side + Self.buttonSize + gap)))
         heightConstraint = height
         let atBubble = field.bottomAnchor.constraint(equalTo: topAnchor, constant: sourceFrame.maxY)
         atBubble.priority = .defaultHigh
@@ -93,12 +98,12 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
             blur.trailingAnchor.constraint(equalTo: trailingAnchor),
             blur.topAnchor.constraint(equalTo: topAnchor),
             blur.bottomAnchor.constraint(equalTo: bottomAnchor),
-            cancelButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: side),
+            cancelButton.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: side),
             cancelButton.widthAnchor.constraint(equalToConstant: Self.buttonSize),
             cancelButton.heightAnchor.constraint(equalToConstant: Self.buttonSize),
             field.leadingAnchor.constraint(equalTo: cancelButton.trailingAnchor, constant: gap),
             field.trailingAnchor.constraint(equalTo: saveButton.leadingAnchor, constant: -gap),
-            saveButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -side),
+            saveButton.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -side),
             saveButton.widthAnchor.constraint(equalToConstant: Self.buttonSize),
             saveButton.heightAnchor.constraint(equalToConstant: Self.buttonSize),
             // Buttons sit on the field's last line, like the composer's send button.
@@ -118,6 +123,7 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
         cancelButton.alpha = 0
         saveButton.alpha = 0
         // The long-press menu's partial blur: the transcript stays faintly legible.
+        // motion: allow static blur, a paused animator that only holds the blur amount and never runs
         let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) {
             self.blur.effect = UIBlurEffect(style: .systemUltraThinMaterial)
         }
@@ -125,6 +131,7 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
         animator.fractionComplete = 0.28
         blurAnimator = animator
         blur.alpha = 0
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut]) {
             self.blur.alpha = 1
             self.field.alpha = 1
@@ -138,6 +145,7 @@ final class MessageEditOverlay: UIView, UITextViewDelegate {
 
     func dismiss(completion: @escaping () -> Void) {
         textView.resignFirstResponder()
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn]) {
             self.blur.alpha = 0
             self.field.alpha = 0

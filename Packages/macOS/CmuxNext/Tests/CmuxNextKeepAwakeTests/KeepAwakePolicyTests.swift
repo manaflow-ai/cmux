@@ -39,20 +39,7 @@ struct KeepAwakePolicyTests {
         (.always, true, true),
     ])
     func phoneAccessHoldsAsItsOwnChoiceAllows(choice: PhoneKeepAwakeSetting, onBattery: Bool, holds: Bool) {
-        #expect(KeepAwakePolicy(phoneServing: true, phone: choice, onBattery: onBattery).holds == holds)
-    }
-
-    @Test(arguments: [false, true])
-    func eitherPhoneHostHoldsIndependently(onBattery: Bool) {
-        var policy = KeepAwakePolicy(phoneServing: true, iPhoneServing: true, phone: .always, onBattery: onBattery)
-        #expect(policy.holds)
-        policy.phoneServing = false
-        #expect(policy.holds)
-        policy.phoneServing = true
-        policy.iPhoneServing = false
-        #expect(policy.holds)
-        policy.phoneServing = false
-        #expect(!policy.holds)
+        #expect(KeepAwakePolicy(iPhoneServing: true, phone: choice, onBattery: onBattery).holds == holds)
     }
 
     @Test func nextPhoneRespectsPowerChoice() {
@@ -62,7 +49,7 @@ struct KeepAwakePolicyTests {
     }
 
     @Test func phoneAccessOffNeverHolds() {
-        #expect(!KeepAwakePolicy(phoneServing: false, phone: .always).holds)
+        #expect(!KeepAwakePolicy(iPhoneServing: false, phone: .always).holds)
     }
 
     /// The setting the menu bar's Keeping Mac awake line opens is the one behind the hold: agents
@@ -111,5 +98,45 @@ struct KeepAwakePolicyTests {
         ])
         #expect(commands.plan(now: now) == .init(running: 1, quiet: [], recheckMs: 40_000))
         #expect(KeepAwakeCommands().plan(now: now) == .init())
+    }
+}
+
+/// `phone.keepAwakeWhileConnected`: a linked phone holds the Mac awake on battery too, only with
+/// iPhone connections serving, and the menu bar line names that setting when it alone holds.
+struct PhoneLinkKeepAwakeTests {
+    @Test func aLinkedPhoneHoldsOnBatteryOnlyWithTheSettingOn() {
+        #expect(!KeepAwakePolicy(iPhoneServing: true, phone: .pluggedIn, onBattery: true, phoneLinked: true).holds)
+        #expect(KeepAwakePolicy(iPhoneServing: true, phone: .pluggedIn, onBattery: true, phoneLinked: true,
+                                phoneWhileConnected: true).holds)
+        #expect(KeepAwakePolicy(iPhoneServing: true, phone: .off, onBattery: true, phoneLinked: true,
+                                phoneWhileConnected: true).holds)
+    }
+
+    @Test func noLinkOrNoServingNeverHolds() {
+        #expect(!KeepAwakePolicy(iPhoneServing: true, phone: .off, onBattery: true, phoneLinked: false,
+                                 phoneWhileConnected: true).holds)
+        #expect(!KeepAwakePolicy(iPhoneServing: false, phone: .off, phoneLinked: true, phoneWhileConnected: true).holds)
+    }
+
+    @Test func theSettingIsOffByDefault() {
+        #expect(!KeepAwakePolicy().phoneWhileConnected)
+        #expect(!SessionSettings().phoneKeepsAwakeWhileConnected)
+    }
+
+    @Test func theHoldNamesTheSettingBehindIt() {
+        #expect(KeepAwakePolicy(iPhoneServing: true, phone: .pluggedIn, onBattery: false, phoneLinked: true,
+                                phoneWhileConnected: true).setting == "phone.keepAwake")
+        #expect(KeepAwakePolicy(iPhoneServing: true, phone: .pluggedIn, onBattery: true, phoneLinked: true,
+                                phoneWhileConnected: true).setting == "phone.keepAwakeWhileConnected")
+    }
+}
+
+/// The Wake for network access line reads the setting of the power source in use.
+struct WakeForNetworkAccessTests {
+    @Test func readsThePowerSourceInUse() {
+        let preferences: [String: Any] = ["AC Power": ["Wake On LAN": 1], "Battery Power": ["Wake On LAN": 0]]
+        #expect(WakeForNetworkAccess.value(in: preferences, onBattery: false) == true)
+        #expect(WakeForNetworkAccess.value(in: preferences, onBattery: true) == false)
+        #expect(WakeForNetworkAccess.value(in: [:], onBattery: false) == nil)
     }
 }

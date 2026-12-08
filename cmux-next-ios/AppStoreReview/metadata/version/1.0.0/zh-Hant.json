@@ -1,0 +1,7 @@
+{
+  "description": "iPhone 版 cmux 需搭配 Mac 上的 cmux 使用。使用同一個帳號登入，你的 Mac 就會自動出現。\n\n• 開啟 Mac 的工作區，使用其中的終端機和瀏覽器標籤頁。\n• 查看程式設計代理的聊天，並在 iPhone 上回覆它們。\n• 傳訊息給 Chief，它是你 Mac 上負責調度其他代理的代理。\n• 代理提出問題、需要權限或完成任務時，你會收到通知。\n\n可以要求以 Face ID 開啟 cmux，也可以隨時在設定中刪除你的帳號。\n\niPhone 版 cmux 需要 cmux 帳號和 Mac 上的 cmux。\n\n使用條款：https://cmux.com/terms-of-service\n隱私權政策：https://cmux.com/privacy-policy",
+  "keywords": "終端機,程式設計,人工智慧,代理,開發者,程式碼,工作區,遠端,Mac",
+  "promotionalText": "把 Mac 上的終端機、瀏覽器標籤頁和程式設計代理帶到 iPhone 上。",
+  "marketingUrl": "https://cmux.com",
+  "supportUrl": "https://cmux.com/support"
+}

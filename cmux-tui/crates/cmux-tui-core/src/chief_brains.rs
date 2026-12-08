@@ -238,7 +238,6 @@ pub fn brain_environment(
     // socket from the home); shared: the brain never shuts it down.
     put("ACPMUX_HOME", config.home.join("acpmux").display().to_string());
     put("OPTCHAT_ACPMUX_SHARED", "1".into());
-    put("ACPMUX_LOCAL_ROUTER", "1".into());
     put("ACPMUX_SECRET_TOOLS", "1".into());
     put("OPTCHAT_CHIEF_PARTICIPANT", chief.to_owned());
     // Lawrence 2026-10-13: Chiefs act on their own; the loop guard stops loops.
@@ -261,7 +260,10 @@ pub fn brain_environment(
             put(key, value);
         }
     }
-    for key in ["USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL"] {
+    // CMUX_BUILD_SPACE: the owner's cloud build space (cmux-build-space), as the app passed it,
+    // `unusable` included: the brain, its acpmux and the `cmux` its turns run then call cmux
+    // Cloud only in this build's space, never nightly's.
+    for key in ["USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "CMUX_BUILD_SPACE"] {
         if let Some(value) = inherited(key) {
             put(key, value);
         }
@@ -797,7 +799,7 @@ impl Supervisor {
             slot.handled();
         }
         if slot.kept() != before {
-            mux.control_clients.notify_client_presence();
+            mux.clients.notify_client_presence();
         }
     }
 
@@ -1521,3 +1523,7 @@ mod lock_probe_tests {
         assert!(free, "the look left the brain lock held");
     }
 }
+
+#[cfg(test)]
+#[path = "chief_brains_brain_environment_tests.rs"]
+mod brain_environment_tests;

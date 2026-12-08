@@ -2,6 +2,7 @@
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -39,7 +40,9 @@ public struct LiveCallScreen: View {
         return nil
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 0) {
             topBar
             header
@@ -103,7 +106,7 @@ public struct LiveCallScreen: View {
                 LiveCallAvatar(text: avatarText, speaking: session.chiefSpeaking, listening: session.userSpeaking,
                                reduceMotion: reduceMotion)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .disabled(!session.chiefSpeaking)
             .accessibilityLabel(chiefName)
             .accessibilityHint(session.chiefSpeaking ? LiveCallText.interruptHint : "")
@@ -398,7 +401,7 @@ private struct LiveCallControl: View {
             .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .accessibilityLabel(title)
         .accessibilityValue(tint == nil ? (on ? Text(LiveCallText.on) : Text(LiveCallText.off)) : Text(verbatim: ""))
         .accessibilityIdentifier(identifier)
@@ -426,7 +429,9 @@ public struct LiveCallPill: View {
         self.session = session
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         Button {
             call.isMinimized = false
         } label: {
@@ -443,10 +448,10 @@ public struct LiveCallPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
-            .background(Color.green, in: .capsule)
+            .cmuxMobilePressBackground(Color.green, in: .capsule)
             .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFillInLabel)
         .accessibilityLabel(LiveCallText.pillAccessibility)
         .accessibilityIdentifier("chief.call.pill")
     }
@@ -482,8 +487,8 @@ extension VoiceCallFailure {
         case .keyMissing, .keyRejected: LiveCallText.failKeyDetail
         case let .quota(message), let .modelUnavailable(message), let .refused(message), let .network(message): message
         case .dropped: LiveCallText.failDroppedDetail
-        case let .server(status, requestID):
-            [LiveCallText.failServerDetail(status: status), requestID.map(LiveCallText.requestID)]
+        case let .server(_, requestID):
+            [LiveCallText.failServerDetail, requestID.map(LiveCallText.requestID)]
                 .compactMap { $0 }.joined(separator: "\n")
         }
     }

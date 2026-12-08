@@ -10,12 +10,10 @@ import Testing
 /// claims its size again; stopped, it releases before its channel closes; and
 /// while it claims, it refreshes the Mac's size lease (`size-lease-v1`).
 @MainActor @Suite struct DaemonTerminalSizeClaimTests {
-    private func session(_ daemon: FakeTerminalDaemon, channels: ChannelLog? = nil) -> DaemonTerminalSession {
+    private func session(_ daemon: FakeTerminalDaemon, channels: ChannelLog = ChannelLog()) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels?.append(channel)
-            return DaemonClient(channel: channel)
+        return DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+            DaemonClient(channel: try await channels.open(on: link))
         }
     }
 
@@ -95,8 +93,8 @@ import Testing
         session.setClaimsSize(false)
         try await waitUntil { commands(daemon, "release-surface-size").count == 1 }
 
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "link dropped")
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         let reattach = try #require(commands(daemon, "attach-surface").last)
@@ -119,7 +117,7 @@ import Testing
             }
             return daemon.respond(service, line)
         }
-        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         hide = { session.setClaimsSize(false) }
@@ -155,7 +153,7 @@ import Testing
         session.setClaimsSize(false)
         try await waitUntil { commands(daemon, "release-surface-size").count == 1 }
         let hidden = commands(daemon, "resize-surface").count
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for a request that must not come; load only shortens it
         #expect(commands(daemon, "resize-surface").count == hidden, "a hidden terminal refreshed its size")
     }
 
@@ -166,18 +164,11 @@ import Testing
         session.start { _ in }
         session.resize(columns: 54, rows: 42)
         try await waitUntil { commands(daemon, "resize-surface").count == 1 }
-        try await Task.sleep(for: .milliseconds(200))
+        try await Task.sleep(for: .milliseconds(200)) // test: a window for a request that must not come; load only shortens it
         #expect(commands(daemon, "resize-surface").count == 1)
     }
 
     private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(100))
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
+        try await Task.sleep(for: .milliseconds(100)) // test: a window for a request that must not come; load only shortens it
     }
 }

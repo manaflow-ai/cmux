@@ -122,6 +122,22 @@ test("the folder lists keep their input while no folder, place or activity chang
   expect(runs).toBe(2);
 });
 
+test("a projection first reads fields when it has different entries to compare", () => {
+  const projected: string[] = [];
+  const by = new SessionsBy((entry) => {
+    projected.push(entry.sessionId);
+    return [entry.formerNames];
+  });
+  const first = [{ sessionId: "one", formerNames: ["First"] }, { sessionId: "two" }];
+  expect(by.of(first)).toBe(first);
+  expect(projected).toEqual([]);
+  const refreshed = [{ sessionId: "one", formerNames: ["First"] }, first[1]!];
+  expect(by.of(refreshed)).toBe(first);
+  expect(projected).toEqual(["one", "one"]);
+  const renamed = [{ sessionId: "one", formerNames: ["First", "Second"] }, first[1]!];
+  expect(by.of(renamed)).toBe(renamed);
+});
+
 test("a session added or removed is still seen", () => {
   const by = new SessionsBy(folderFields);
   const one = [counted(1), counted(2)];
@@ -192,9 +208,14 @@ test("the folder lists follow a recorded in-place change without walking the lis
   const renamed = one.slice();
   renamed[5] = counted(5, { title: "Renamed" });
   noteReplaced(one, renamed, [5]);
+  // One entry's fields read on each side of the change: what the folder lists read of a chat grew
+  // (placeFields' startedByPerson), so the bound is that, not a fixed count; a walk is 300 times it.
+  reads = 0;
+  folderFields(one[5]!);
+  const oneEntry = reads;
   reads = 0;
   expect(by.of(renamed)).toBe(one);
-  expect(reads).toBeLessThan(20);
+  expect(reads).toBeLessThanOrEqual(2 * oneEntry);
   const moved = renamed.slice();
   moved[6] = counted(6, { cwd: "/Users/me/code/elsewhere" });
   noteReplaced(renamed, moved, [6]);

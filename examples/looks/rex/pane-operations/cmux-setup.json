@@ -1,0 +1,11 @@
+{
+  "cmuxSetup": 1,
+  "id": "manaflow-ai/rex-pane-operations",
+  "name": "Pane Operations",
+  "tagline": "Close, move, and identify the focused pane.",
+  "description": "Close, move and identify the focused pane.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "cmuxProfile": 1,
+  "settings": {}
+}

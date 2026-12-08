@@ -258,14 +258,119 @@ fn most_recent_without_history_focuses_the_closed_panes_sibling() {
     };
     assert_eq!(pick(&["2"], MostRecent), some("3"));
     assert_eq!(pick(&[], MostRecent), some("3"));
-    // A surviving pane in the history wins over the sibling.
+    // A surviving pane in the same column's history wins over the sibling under MostRecent.
     assert_eq!(pick(&["2", "1"], MostRecent), some("1"));
-    // previousNeighbor keeps its own rule.
-    assert_eq!(pick(&["2"], PreviousNeighbor), some("1"));
-    // A sibling that did not survive is not picked.
+    // previousNeighbor also prefers the direct split sibling before layout-order neighbor.
+    assert_eq!(pick(&["2"], PreviousNeighbor), some("3"));
+    assert_eq!(pick(&["2", "1"], PreviousNeighbor), some("3"));
+    // A sibling that did not survive is not picked; falls back to same-column neighbor.
     let gone = "9".to_owned();
     assert_eq!(
         pane_or_sibling(Some(&two), &before, &after, &s(&["2"]), Some(&gone), MostRecent),
+        some("1")
+    );
+    assert_eq!(
+        pane_or_sibling(Some(&two), &before, &after, &s(&["2"]), Some(&gone), PreviousNeighbor),
+        some("1")
+    );
+}
+
+#[test]
+fn most_recent_keeps_local_continuity_inside_a_split_column_before_crossing_columns() {
+    use cmux_focus_core::close_focus::pane_or_sibling;
+    use cmux_focus_core::state::CloseFocusPolicy::{MostRecent, PreviousNeighbor};
+    // c0: ["1"], c1: H("2", V("3", "4")), c2: ["5"]. Closing "3" (direct sibling "4").
+    let before = vec![s(&["1"]), s(&["2", "3", "4"]), s(&["5"])];
+    let after = vec![s(&["1"]), s(&["2", "4"]), s(&["5"])];
+    let three = "3".to_owned();
+    let four = "4".to_owned();
+
+    // Cross-column recent ("5") never steals focus while c1 still has panes:
+    // 1) same-column recent ("2") wins over cross-column recent ("5") and sibling ("4");
+    assert_eq!(
+        pane_or_sibling(
+            Some(&three),
+            &before,
+            &after,
+            &s(&["3", "5", "2"]),
+            Some(&four),
+            MostRecent
+        ),
+        some("2")
+    );
+    // 2) with only cross-column history ("5"), split sibling ("4") wins over neighbor ("2");
+    assert_eq!(
+        pane_or_sibling(Some(&three), &before, &after, &s(&["3", "5"]), Some(&four), MostRecent),
+        some("4")
+    );
+    // 3) with only cross-column history ("5") and no sibling, same-column neighbor ("2") wins;
+    assert_eq!(
+        pane_or_sibling(Some(&three), &before, &after, &s(&["3", "5"]), None, MostRecent),
+        some("2")
+    );
+    // previousNeighbor picks split sibling ("4") even when "2" is in history.
+    assert_eq!(
+        pane_or_sibling(
+            Some(&three),
+            &before,
+            &after,
+            &s(&["3", "2", "5"]),
+            Some(&four),
+            PreviousNeighbor,
+        ),
+        some("4")
+    );
+
+    // Once c1 empties completely, MostRecent uses cross-column history ("5") and
+    // PreviousNeighbor enters the nearest column to the left ("1").
+    let single_before = vec![s(&["1"]), s(&["3"]), s(&["5"])];
+    let single_after = vec![s(&["1"]), vec![], s(&["5"])];
+    assert_eq!(
+        pane_or_sibling(
+            Some(&three),
+            &single_before,
+            &single_after,
+            &s(&["3", "5"]),
+            None,
+            MostRecent
+        ),
+        some("5")
+    );
+    assert_eq!(
+        pane_or_sibling(
+            Some(&three),
+            &single_before,
+            &single_after,
+            &s(&["3", "5"]),
+            None,
+            PreviousNeighbor,
+        ),
+        some("1")
+    );
+
+    // A split sibling that moved to another column in the same snapshot is not in-column.
+    let moved_before = vec![s(&["1"]), s(&["3", "4"]), s(&["5"])];
+    let moved_after = vec![s(&["1"]), vec![], s(&["5", "4"])];
+    assert_eq!(
+        pane_or_sibling(
+            Some(&three),
+            &moved_before,
+            &moved_after,
+            &s(&["3", "1"]),
+            Some(&four),
+            MostRecent,
+        ),
+        some("1")
+    );
+    assert_eq!(
+        pane_or_sibling(
+            Some(&three),
+            &moved_before,
+            &moved_after,
+            &s(&["3"]),
+            Some(&four),
+            PreviousNeighbor,
+        ),
         some("1")
     );
 }

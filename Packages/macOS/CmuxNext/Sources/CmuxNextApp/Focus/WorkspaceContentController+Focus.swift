@@ -12,8 +12,8 @@ extension WorkspaceContentController {
     func sendTopology(_ file: StaticString = #fileID, _ line: UInt = #line) {
         guard !isParked, !isApplying else { return }
         focus.topologySent(by: self)
+        DebugLayoutCounters.topologySends &+= 1 // counted in every build (one add): `perf.layout_counters` reads it in Release
         #if DEBUG
-        DebugLayoutCounters.topologySends &+= 1
         debugTopologySends &+= 1
         DebugLayoutCounters.note("topology", file, line)
         #endif
@@ -39,8 +39,8 @@ extension WorkspaceContentController {
         guard !isParked, !isApplying else { return }
         focus.setNeedsTopology(owner: self) { [weak self] in
             guard let self, !self.isParked, !self.isApplying else { return nil }
+            DebugLayoutCounters.topologySends &+= 1 // counted in every build (one add): `perf.layout_counters` reads it in Release
             #if DEBUG
-            DebugLayoutCounters.topologySends &+= 1
             self.debugTopologySends &+= 1
             DebugLayoutCounters.note("topology", file, line)
             #endif
@@ -54,7 +54,7 @@ extension WorkspaceContentController {
     /// and the remembered selection.
     func focusTopology() -> FocusTopology {
         var panes: [FocusTopology.Pane] = []
-        for id in layoutModel.screens.flatMap(\.layout.panes) {
+        for id in layoutModel.screens.flatMap(\.panes) {
             if let controller = self.panes[id] {
                 panes.append(controller.focusPane)
                 continue
@@ -67,12 +67,40 @@ extension WorkspaceContentController {
         }
         let screens = layoutModel.screens.map { screen -> [FocusTopology.Column] in
             switch screen.layout {
-            case .splits(let root): [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue))]
+            case .splits(let root):
+                [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue),
+                                      siblings: Self.closeSiblings(of: [root]))]
             case .columns:
-                screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue)) }
+                screen.layout.visualColumns.map {
+                    FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue),
+                                         siblings: Self.closeSiblings(of: $0.trees))
+                }
             }
         }
         return FocusTopology(workspace: workspace.id, panes: panes, screens: screens)
+    }
+
+    /// Maps each pane leaf in `trees` to the first leaf of its direct split sibling subtree,
+    /// matching `cmux-tui-core` `sibling_of` and `cmux-layout-reducer` `pane_close::parent`.
+    private static func closeSiblings(of trees: [SplitNode]) -> [String: String] {
+        var result: [String: String] = [:]
+        for tree in trees { collectCloseSiblings(of: tree, into: &result) }
+        return result
+    }
+
+    private static func collectCloseSiblings(of node: SplitNode, into result: inout [String: String]) {
+        guard case let .split(_, _, _, a, b) = node else { return }
+        if case let .leaf(pane) = a { result[pane.rawValue] = firstPane(of: b) }
+        else { collectCloseSiblings(of: a, into: &result) }
+        if case let .leaf(pane) = b { result[pane.rawValue] = firstPane(of: a) }
+        else { collectCloseSiblings(of: b, into: &result) }
+    }
+
+    private static func firstPane(of node: SplitNode) -> String {
+        switch node {
+        case let .leaf(pane): pane.rawValue
+        case let .split(_, _, _, a, _): firstPane(of: a)
+        }
     }
 
     /// The shown workspace's focus history, newest first (focus.md 4a).
@@ -89,7 +117,7 @@ extension WorkspaceContentController {
 
     /// Focuses the most recently focused pane of `screen`, else its first.
     func focusRememberedPane(on screen: LayoutScreenID) {
-        guard let panes = layoutModel.screens.first(where: { $0.id == screen })?.layout.panes,
+        guard let panes = layoutModel.screens.first(where: { $0.id == screen })?.panes,
               let pane = FocusNavigation.mostRecent(panes, recency: recentPanes) ?? panes.first else { return }
         // Keep the layout model's shown screen and pane in sync immediately.
         // The focus coordinator may not have this newly mirrored pane in its
@@ -106,6 +134,7 @@ extension WorkspaceContentController {
     /// shows that now, not at its store observation a turn later, and the focus reducer gives the stand-in's successor
     /// (the pane it was split from) the focus at once: the next key never acts on the closed stand-in (P0 STATUS 1584).
     func showCancelledCreation() {
+        LayoutSizingBatch.cancelPendingSplitSizing(in: layoutModel)
         if panes.values.contains(where: { daemon.store.pane($0.pane.handle) == nil }) { applyCurrent() }
     }
 

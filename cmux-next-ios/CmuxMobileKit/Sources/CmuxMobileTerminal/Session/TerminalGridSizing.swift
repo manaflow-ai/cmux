@@ -1,26 +1,36 @@
 import CoreGraphics
 
 /// The grid the phone claims, and how the page shows it while the soft
-/// keyboard is up (Leo, 2026-11-12: "the resizing is so wack when j tap the
-/// thijg").
+/// keyboard is up.
 ///
-/// - The rows are those of the keyboard-down layout, the toolbar's bottom to
-///   the composer stack's resting top, for a shell and a full-screen TUI
-///   alike. The soft keyboard never resizes the remote PTY: a resize makes the
-///   Mac reset the mirror and the TUI redraw, which read as the content
-///   jumping each time the key bar's keyboard button was tapped. Only the
-///   page's own size (rotation, split view, window size), the chrome (Hide
-///   Toolbar, the composer) and the font change the rows, and
-///   `TerminalResizeSettle` debounces and deduplicates what reaches the Mac.
-/// - With the keyboard up, a TUI's grid keeps its rows and is inset instead:
-///   its bottom rides the composer stack inside the keyboard's own animation
-///   (Auto Layout on the keyboard layout guide), its top is clipped under the
-///   toolbar, and `keyboardLift` moves it down only as far as the cursor's row
-///   needs to stay on screen.
-public enum TerminalGridSizing {
-    /// The rows for the PTY: keyboard-down geometry only.
-    public static func rows(restingStackTop: CGFloat, chromeTop: CGFloat, cellHeight: CGFloat) -> Int {
-        max(1, Int(floor((restingStackTop - chromeTop) / max(1, cellHeight))))
+/// - A shell's rows are those of the keyboard-down layout, the toolbar's
+///   bottom to the composer stack's resting top: the keyboard covers the
+///   bottom of its document, which scrolls, and never resizes the PTY.
+/// - A full-screen app (Claude Code, Codex, vim, htop) gets the rows above
+///   the stack as it is now: with the soft keyboard up, the rows above the
+///   keyboard. That is a real resize (Aziz, 2026-12-04, reversing the
+///   2026-11-15 no-resize call: "never do anything artificial like this since
+///   TUI programs constantly change"): the app redraws its own screen, its
+///   header included, for the rows it has. Until that redraw arrives, the page
+///   shows the grid it has, as it is: bottom-pinned to the composer stack (it
+///   rides the keyboard's animation), its top clipped under the toolbar, and
+///   `keyboardLift` moves it down only as far as the cursor's row needs. What
+///   is on screen is always one contiguous slice of the real grid; nothing is
+///   pinned, composed from other rows or predicted.
+/// - `TerminalResizeSettle` debounces and deduplicates what reaches the Mac:
+///   a keyboard shown and hidden inside the settle sends nothing.
+public struct TerminalGridSizing: Equatable, Sendable {
+    public var cellHeight: CGFloat
+
+    public init(cellHeight: CGFloat) {
+        self.cellHeight = cellHeight
+    }
+
+    /// The rows for the PTY: the content's top to `stackTop`, the composer
+    /// stack's top (its resting top for a shell, its top now for a
+    /// full-screen app).
+    public func rows(stackTop: CGFloat, chromeTop: CGFloat) -> Int {
+        max(1, Int(floor((stackTop - chromeTop) / max(1, cellHeight))))
     }
 
     /// How far a TUI's grid (bottom-pinned to the composer stack's top) moves
@@ -33,7 +43,7 @@ public enum TerminalGridSizing {
     ///   - gridRows: rows of the grid (the claimed rows).
     ///   - visibleHeight: the TUI area's height now (toolbar to stack top).
     ///   - cursorRow: the cursor's row from the grid's top (nil: unknown).
-    public static func keyboardLift(gridRows: Int, visibleHeight: CGFloat, cursorRow: Int?, cellHeight: CGFloat) -> CGFloat {
+    public func keyboardLift(gridRows: Int, visibleHeight: CGFloat, cursorRow: Int?) -> CGFloat {
         guard cellHeight > 0, gridRows > 0 else { return 0 }
         let clipped = CGFloat(gridRows) * cellHeight - max(0, visibleHeight)
         guard clipped > 0.5, let cursorRow, cursorRow >= 0 else { return 0 }
@@ -51,8 +61,7 @@ public enum TerminalGridSizing {
 /// keyboard insets in flux) and sent 53x39 then 53x42 40 ms apart: two resets
 /// and two full redraws for nothing. A size goes to the Mac only once it has
 /// held for `settle`; one that reverts before then is dropped. The first size
-/// goes at once (the attach needs it). The soft keyboard never measures a
-/// new size (`TerminalGridSizing`), so it never reaches here.
+/// goes at once (the attach needs it).
 public struct TerminalResizeSettle: Equatable, Sendable {
     public struct Size: Equatable, Sendable {
         public var columns: Int

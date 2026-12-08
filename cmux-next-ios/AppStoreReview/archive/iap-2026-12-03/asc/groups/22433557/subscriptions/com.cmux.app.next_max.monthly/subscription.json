@@ -1,0 +1,120 @@
+{
+  "type": "subscriptions",
+  "id": "6838160761",
+  "attributes": {
+    "name": "cmux Max monthly",
+    "productId": "com.cmux.app.next_max.monthly",
+    "familySharable": false,
+    "state": "READY_TO_SUBMIT",
+    "subscriptionPeriod": "ONE_MONTH",
+    "reviewNote": null,
+    "groupLevel": 1,
+    "multiSeatStatus": "ENABLED",
+    "marketSettings": [
+      "APP_STORE",
+      "APPLE_BUSINESS",
+      "APPLE_SCHOOL"
+    ]
+  },
+  "relationships": {
+    "subscriptionLocalizations": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/subscriptionLocalizations",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/subscriptionLocalizations"
+      }
+    },
+    "appStoreReviewScreenshot": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/appStoreReviewScreenshot",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/appStoreReviewScreenshot"
+      }
+    },
+    "introductoryOffers": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/introductoryOffers",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/introductoryOffers"
+      }
+    },
+    "promotionalOffers": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/promotionalOffers",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/promotionalOffers"
+      }
+    },
+    "offerCodes": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/offerCodes",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/offerCodes"
+      }
+    },
+    "prices": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/prices",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/prices"
+      }
+    },
+    "pricePoints": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/pricePoints",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/pricePoints"
+      }
+    },
+    "promotedPurchase": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/promotedPurchase",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/promotedPurchase"
+      }
+    },
+    "subscriptionAvailability": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/subscriptionAvailability",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/subscriptionAvailability"
+      }
+    },
+    "winBackOffers": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/winBackOffers",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/winBackOffers"
+      }
+    },
+    "images": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/images",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/images"
+      }
+    },
+    "planAvailabilities": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/planAvailabilities",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/planAvailabilities"
+      }
+    },
+    "versions": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/versions",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/versions"
+      }
+    },
+    "retentionOffers": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/retentionOffers",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/retentionOffers"
+      }
+    },
+    "retentionMessage": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/retentionMessage",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/retentionMessage"
+      }
+    },
+    "retentionMessageOffers": {
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/relationships/retentionMessageOffers",
+        "related": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761/retentionMessageOffers"
+      }
+    }
+  },
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160761"
+  }
+}

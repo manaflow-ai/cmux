@@ -8,11 +8,14 @@ import { apnsTopics, sendCloudAttention } from "../src/push.ts"
 import type { PushRegistration } from "../src/store.ts"
 import { call, register, token } from "./helpers.ts"
 
-// The App Store app (com.cmux.app) and the TestFlight app (cmux INTERNAL, dev.cmux.app.internal) share one
+// The AppStore-configuration app (com.cmux.app), cmux INTERNAL (dev.cmux.app.internal, the TestFlight and
+// App Store submission app) and cmux β (com.cmux.app.beta, the public TestFlight beta) share one
 // Worker. Each phone registers its own bundle id; every push to it carries that topic, on the APNs host of
 // the environment it registered with.
 const APP_STORE = "com.cmux.app"
 const INTERNAL = "dev.cmux.app.internal"
+const BETA = "com.cmux.app.beta"
+const APPS = [APP_STORE, INTERNAL, BETA]
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -22,15 +25,14 @@ const deployed = (): { dev: string; prod: string } => JSON.parse((env as unknown
 const topicsOf = (list: string) => apnsTopics({ APNS_TOPICS: list } as Env)
 
 describe("APNs topics per app bundle", () => {
-  it("dev and prod accept both the App Store and the TestFlight bundle", () => {
+  it("dev and prod accept the App Store, the TestFlight and the public beta bundle", () => {
     for (const [name, list] of Object.entries(deployed())) {
       const topics = topicsOf(list)
-      expect(topics.has(APP_STORE), `${name} APNS_TOPICS`).toBe(true)
-      expect(topics.has(INTERNAL), `${name} APNS_TOPICS`).toBe(true)
-      // Extensions never register a token: APNs topics are the app's own bundle id.
-      for (const ext of ["notification-content", "notification-service"]) {
-        expect(topics.has(`${APP_STORE}.${ext}`), `${name} APNS_TOPICS`).toBe(false)
-        expect(topics.has(`${INTERNAL}.${ext}`), `${name} APNS_TOPICS`).toBe(false)
+      for (const app of APPS) {
+        expect(topics.has(app), `${name} APNS_TOPICS ${app}`).toBe(true)
+        // Extensions never register a token: APNs topics are the app's own bundle id.
+        for (const ext of ["notification-content", "notification-service"])
+          expect(topics.has(`${app}.${ext}`), `${name} APNS_TOPICS ${app}.${ext}`).toBe(false)
       }
     }
     expect(Object.keys(deployed()).sort()).toEqual(["dev", "prod"])
@@ -39,7 +41,7 @@ describe("APNs topics per app bundle", () => {
   it("refuses a bundle that is not one of the Worker's apps", async () => {
     const t = await token("topic-rhea")
     const phone = await register(t, "phone", "personal-topic-rhea")
-    for (const topic of ["com.cmux.app.evil", "com.cmux", "COM.CMUX.APP", `${APP_STORE}.notification-service`, "dev.cmux.app", "", 7])
+    for (const topic of ["com.cmux.app.evil", "com.cmux.app.beta2", "com.cmux", "COM.CMUX.APP", "COM.CMUX.APP.BETA", `${APP_STORE}.notification-service`, `${BETA}.notification-content`, "dev.cmux.app", "", 7])
       expect((await call("PUT", `/v1/devices/${phone}/push`, t, { token: "ab".repeat(32), environment: "production", topic })).status, String(topic)).toBe(400)
     expect((await call("GET", "/v1/me/devices", t)).json.devices.find((d: any) => d.deviceId === phone).push).toBe(false)
   })
@@ -51,7 +53,9 @@ describe("APNs topics per app bundle", () => {
       { id: await register(t, "phone", "personal-topic-sol"), token: "c1".repeat(32), environment: "production", topic: APP_STORE },
       { id: await register(t, "phone", "personal-topic-sol"), token: "c2".repeat(32), environment: "production", topic: INTERNAL },
       // An App Store bundle build installed from Xcode registers sandbox.
-      { id: await register(t, "phone", "personal-topic-sol"), token: "c3".repeat(32), environment: "sandbox", topic: APP_STORE }
+      { id: await register(t, "phone", "personal-topic-sol"), token: "c3".repeat(32), environment: "sandbox", topic: APP_STORE },
+      // cmux β from TestFlight: production APNs, its own topic.
+      { id: await register(t, "phone", "personal-topic-sol"), token: "c4".repeat(32), environment: "production", topic: BETA }
     ] as const
     for (const p of phones) {
       const r = await call("PUT", `/v1/devices/${p.id}/push`, t, { token: p.token, environment: p.environment, topic: p.topic, kinds: ["question"] })
@@ -81,11 +85,12 @@ describe("APNs topics per app bundle", () => {
     )
     await waitOnExecutionContext(ctx)
     expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ configured: true, sent: 3, failed: 0, dropped: 0 })
+    expect(await res.json()).toMatchObject({ configured: true, sent: 4, failed: 0, dropped: 0 })
     expect(sent.sort((a, b) => a.token.localeCompare(b.token))).toEqual([
       { host: "api.push.apple.com", token: phones[0].token, topic: APP_STORE, kid: "KEYTOPIC1" },
       { host: "api.push.apple.com", token: phones[1].token, topic: INTERNAL, kid: "KEYTOPIC1" },
-      { host: "api.sandbox.push.apple.com", token: phones[2].token, topic: APP_STORE, kid: "KEYTOPIC1" }
+      { host: "api.sandbox.push.apple.com", token: phones[2].token, topic: APP_STORE, kid: "KEYTOPIC1" },
+      { host: "api.push.apple.com", token: phones[3].token, topic: BETA, kid: "KEYTOPIC1" }
     ])
   })
 
@@ -94,6 +99,7 @@ describe("APNs topics per app bundle", () => {
     const config = { keyP8: await exportPKCS8(privateKey), keyId: "KEYTOPIC2", teamId: "TEAMTOPIC" }
     const target = (tok: string, topic: string): PushRegistration => ({
       deviceId: crypto.randomUUID(),
+      space: "",
       ownerUserId: "owner",
       token: tok,
       environment: "production",
@@ -117,11 +123,18 @@ describe("APNs topics per app bundle", () => {
       session_id: "session-1",
       deep_link: "cmux://cloud/chat/vm_abcdefghijklmnopqrst/session-1"
     }
-    const result = await sendCloudAttention(config, [target("d1".repeat(32), APP_STORE), target("d2".repeat(32), INTERNAL)], event, Date.now(), fetcher)
-    expect(result.map((r) => r.outcome)).toEqual(["sent", "sent"])
+    const result = await sendCloudAttention(
+      config,
+      [target("d1".repeat(32), APP_STORE), target("d2".repeat(32), INTERNAL), target("d3".repeat(32), BETA)],
+      event,
+      Date.now(),
+      fetcher
+    )
+    expect(result.map((r) => r.outcome)).toEqual(["sent", "sent", "sent"])
     expect(seen.map((r) => [new URL(r.url).pathname, r.headers.get("apns-topic")])).toEqual([
       [`/3/device/${"d1".repeat(32)}`, APP_STORE],
-      [`/3/device/${"d2".repeat(32)}`, INTERNAL]
+      [`/3/device/${"d2".repeat(32)}`, INTERNAL],
+      [`/3/device/${"d3".repeat(32)}`, BETA]
     ])
   })
 })

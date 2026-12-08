@@ -264,7 +264,9 @@ const openAnyRun = async (ctx: PlayContext) => {
   await ctx.waitFor(() => ctx.document.querySelector("button.cv-tool.is-run[aria-expanded]"));
   while (ctx.document.querySelector(closed)) await ctx.click({ selector: closed });
   await ctx.waitFor(
-    () => ctx.document.querySelectorAll(".cv-steps .cv-tool__failed, .cv-steps .cv-command__failed").length >= 2,
+    // A failed read is its own row (reads never group since 2026-11-17, readPath.ts); the command's
+    // failure is a step of its opened run.
+    () => ctx.document.querySelectorAll(".acpmux-row .cv-tool__failed, .acpmux-row .cv-command__failed").length >= 2,
   );
 };
 
@@ -276,6 +278,38 @@ const openRun = async (ctx: PlayContext) => {
   const run = ctx.find({ role: "button", name: /Ran 4 commands/ });
   if (run.getAttribute("aria-expanded") !== "true") await ctx.click({ role: "button", name: /Ran 4 commands/ });
   await ctx.waitFor(() => Boolean(ctx.document.querySelector(".cv-steps .cv-command__failed")));
+};
+
+const failedInputOpened = calls("List workspaces, terminals, and machine tools", [
+  [
+    tool("Run mcp_cmux_cmux_exec", "other", "failed", {
+      inputSummary: JSON.stringify({
+        script: [
+          "const [workspaces, terminals, machineDocs] = await Promise.all([",
+          "  cmux.workspace_list({}).catch(e => ({error: e.message})),",
+          "  cmux.terminal_list({}).catch(e => ({error: e.message})),",
+          '  cmux.docs("machine").catch(e => ({error: e.message}))',
+          "]);",
+          "return {",
+          "  workspaces: workspaces.items ? workspaces.items.map(w => ({id: w.id, name: w.name, machine_id: w.machine_id})) : workspaces,",
+          "  terminals: terminals.items ? terminals.items.map(t => ({id: t.id, name: t.name, workspace_id: t.workspace_id})) : terminals,",
+          "  machineTools: machineDocs.tools ? machineDocs.tools.map(t => t.name) : machineDocs",
+          "};",
+        ].join("\n"),
+        toolSummary: "List cmux workspaces, terminals, and machine tools",
+      }),
+      output: "Error: workspace_list timed out",
+      ...times(5.8),
+    }),
+    "The cmux_exec call failed; retrying with a narrower query.",
+  ],
+]);
+
+/// Opens the failed generic tool call to show its expanded header ("Failed" + chevron) and Input fields.
+const openFailedInput = async (ctx: PlayContext) => {
+  await openEndedStretch(ctx);
+  await ctx.click({ selector: "button.cv-tool.is-whole-open" });
+  await ctx.waitFor(() => Boolean(ctx.document.querySelector(".cv-tool-detail__field")));
 };
 
 /// Opens the traceback's call, to show its raw output under it. The call failed, so its row never
@@ -324,9 +358,14 @@ export default agentPaneEntry({
       play: openEndedStretch,
     },
     "failed-step-mixed": {
-      note: 'A run where a Read and a command failed, opened: both steps say "Failed" to a screen reader and draw no word (Codex parity).',
+      note: 'A failed Read (its own row) and a run with a failed command, opened: both say "Failed" to a screen reader and draw no word (Codex parity).',
       snapshot: mixedFailedStep,
       play: openAnyRun,
+    },
+    "failed-input-opened": {
+      note: 'A failed tool call opened to its Input fields: "Failed" sits on the title baseline, centred with the title and chevron, and the script key label stays clear of its first line (cmux#69025).',
+      snapshot: failedInputOpened,
+      play: openFailedInput,
     },
     "exit-opened": {
       note: "The traceback's call opened: the Shell block says Exit code 1 once, under the output.",

@@ -4,6 +4,9 @@ use super::*;
 
 pub(super) type ClientSurfaceSizes = HashMap<SurfaceId, HashMap<u64, (u16, u16)>>;
 
+/// Size-report update payload: (changed, name, kind, previous size).
+pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
+
 pub(super) type SurfaceResizeAcceptance = (bool, Option<u64>);
 
 pub(super) type AppliedClientSize =
@@ -23,7 +26,7 @@ pub(super) struct ClientResizeRequest {
 
 pub(super) struct PreparedControlClientResize {
     pub(super) request: ClientResizeRequest,
-    pub(super) attached: Option<crate::server::ClientSizeUpdate>,
+    pub(super) attached: Option<ClientSizeUpdate>,
 }
 
 pub(super) enum SurfaceResizeRestore {
@@ -51,7 +54,7 @@ pub(crate) struct ControlClientResize {
     pub accepted: bool,
     pub reservation_id: Option<u64>,
     pub effective_size: Option<(u16, u16)>,
-    pub attached: Option<crate::server::ClientSizeUpdate>,
+    pub attached: Option<ClientSizeUpdate>,
     pub rollback: ClientSizeRollback,
 }
 
@@ -84,6 +87,14 @@ pub(super) struct TerminalSizingEntry {
     /// After a phone or tablet departs, the grid does not grow past this size until the
     /// instant passes (`DEPARTED_GRID_HOLD`); it may shrink.
     pub(super) hold: std::cell::Cell<Option<((u16, u16), Instant)>>,
+    /// This Mac's views whose smaller report after an agent's layout change
+    /// does not count yet, each with the size it counts at instead, by
+    /// participant id (`terminal_sizing/agent_layout_hold.rs`).
+    pub(super) agent_layout_holds: HashMap<String, TerminalGridSize>,
+    /// Phone views that gave their claim back to this Mac's person, each with
+    /// the size they yielded; they count again on their own use or a new size
+    /// (`terminal_sizing/handheld_yield.rs`).
+    pub(super) handheld_yields: HashMap<String, TerminalGridSize>,
     /// Where this terminal's runtime publishes the view a key may skip its sizing note for (stage S1); `None` when
     /// no surface of the runtime was found when the entry was made (its keys always take the slow path).
     pub(super) fast_path_slot: Option<sizing_fast_path::SizingFastPathSlot>,
@@ -144,6 +155,11 @@ pub(super) struct ClientSizingState {
     pub(super) host_policy: Option<host_policy::HostSizePolicy>,
     /// The settings revision `host_policy` was read at.
     pub(super) host_policy_revision: Option<u64>,
+    /// Placements an agent's layout change may have just shrunk, with when
+    /// and the change's number (`terminal_sizing/agent_layout_hold.rs`).
+    pub(super) agent_layout_marks: HashMap<SurfaceId, (Instant, u64)>,
+    /// The number of the last agent layout change that set marks.
+    pub(super) agent_layout_changes: u64,
 }
 
 /// Host participant id of one client's view of one terminal placement. The

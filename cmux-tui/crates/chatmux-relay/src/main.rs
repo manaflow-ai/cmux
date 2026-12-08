@@ -43,7 +43,7 @@ fn trust_description(trust: Trust) -> &'static str {
         Trust::Autonomous => {
             "YOLO (autonomous / unattended): approved agents may run ordinary file and command \
              actions without per-command approval. The machine owner must confirm it at the \
-             keyboard; secrets, billing, identity, trust changes, Coderouter grants, destructive \
+             keyboard; secrets, billing, identity, trust changes, destructive \
              environment deletion, and unsupported relay actions keep their own authority."
         }
     }
@@ -51,6 +51,16 @@ fn trust_description(trust: Trust) -> &'static str {
 
 fn env_string(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+/// The worker origin: `--backend`, else `CHATMUX_BACKEND_URL`, else `CMUX_RELAY_BACKEND_URL`, else
+/// the default.
+fn backend_url(flag: Option<String>, env: impl Fn(&str) -> Option<String>) -> String {
+    let named =
+        flag.or_else(|| env("CHATMUX_BACKEND_URL")).or_else(|| env("CMUX_RELAY_BACKEND_URL"));
+    // The person named this host (--backend or its env); a redirect off it is still checked.
+    named.as_deref().into_iter().for_each(cmux_egress::allow_named);
+    named.unwrap_or_else(|| DEFAULT_BACKEND.to_owned()).trim_end_matches('/').to_owned()
 }
 
 fn node_platform() -> &'static str {
@@ -537,8 +547,6 @@ Environment:
   CHATMUX_RELAY_AUTOSTART      1 installs autostart, 0 skips the offer
   CHATMUX_RELAY_SAS_APPROVE    1 auto-approves the --code pairing (scripted
                                setup only; you skip the mutual verification)
-
-Coderouter commands are not available in this version.
 ",
         config_path = config_path.display(),
     );
@@ -586,14 +594,7 @@ async fn main() {
         }
     };
 
-    let backend = parsed
-        .backend
-        .clone()
-        .or_else(|| env_string("CHATMUX_BACKEND_URL"))
-        .or_else(|| env_string("CMUX_RELAY_BACKEND_URL"))
-        .unwrap_or_else(|| DEFAULT_BACKEND.to_owned())
-        .trim_end_matches('/')
-        .to_owned();
+    let backend = backend_url(parsed.backend.clone(), env_string);
     let web_base = env_string("CHATMUX_WEB_URL")
         .unwrap_or_else(|| "https://chatmux.dev".to_owned())
         .trim_end_matches('/')
@@ -652,8 +653,14 @@ async fn main() {
         Some(Command::Pair) | None => {}
     }
 
-    let runtime =
-        Runtime { backend, web_base, config_path, interactive, http: reqwest::Client::new() };
+    let http = match cmux_egress::client("chatmux_relay") {
+        Ok(http) => http,
+        Err(error) => {
+            eprintln!("could not build the HTTP client: {error}");
+            return;
+        }
+    };
+    let runtime = Runtime { backend, web_base, config_path, interactive, http };
 
     if parsed.managed_mode {
         let now = std::time::SystemTime::now()
@@ -714,4 +721,19 @@ async fn main() {
         SessionState { first_connect: true, first_run, managed: false },
     )
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_named_backend_passes_the_egress_gate_and_nothing_else_does() {
+        cmux_egress::set_mode(cmux_egress::Mode::Enforce);
+        let named = "https://relay-main-named-test.org/";
+        let env = |name: &str| (name == "CMUX_RELAY_BACKEND_URL").then(|| named.to_owned());
+        assert_eq!(backend_url(None, env), "https://relay-main-named-test.org");
+        assert!(cmux_egress::check("relay-main-named-test.org", "test").is_ok());
+        assert!(cmux_egress::check("unrelated-relay-main-test.org", "test").is_err());
+    }
 }

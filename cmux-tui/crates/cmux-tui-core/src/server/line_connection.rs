@@ -24,11 +24,14 @@ pub(super) fn handle_connection_with_permit(
 /// read will not block ([`transport::Stream::wait_readable`]).
 pub(super) struct LineSocket {
     stream: Box<dyn transport::Stream>,
+    /// What the waits keep between reads (a kqueue on macOS), closed with
+    /// the reader.
+    waiter: transport::ReadWaiter,
 }
 
 impl LineSocket {
     pub(super) fn new(stream: Box<dyn transport::Stream>) -> Self {
-        Self { stream }
+        Self { stream, waiter: transport::ReadWaiter::new() }
     }
 
     pub(super) fn stream(&self) -> &dyn transport::Stream {
@@ -38,7 +41,7 @@ impl LineSocket {
 
 impl Read for LineSocket {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        self.stream.wait_readable()?;
+        self.stream.wait_readable(&mut self.waiter)?;
         self.stream.read(buffer)
     }
 }
@@ -97,7 +100,7 @@ pub(super) fn serve_line_connection(
     // Before it registers, so the orphan exit never sees the owner's own
     // plugin as a client (orphan_shutdown.rs).
     let owner_plugin = orphan_shutdown::is_owner_plugin_peer(&mux, peer_key.as_deref());
-    let client = mux.control_clients.register_classified(transport, writer.clone(), owner_plugin);
+    let client = mux.control_clients().register_classified(transport, writer.clone(), owner_plugin);
     let peer_kind = origin_gate::set_peer_identity_at_accept(&mux, client, peer_key, peer_token);
     // The connection is accepted: counted under what the daemon knows of its peer now
     // (`server-stats` section `commands`); `set-client-info` can say more later.
@@ -152,9 +155,43 @@ pub(super) fn serve_line_connection(
             #[cfg(unix)]
             if !first_line_done {
                 first_line_done = true;
-                mux.control_clients.agent_sessions.first_line_done(client);
+                mux.control_clients().agent_sessions.first_line_done(client);
             }
             continue;
+        }
+        // A projection's dial carried here by the Cloud carrier: the rest of the stream is its
+        // manifest and the Mac's answers, raw (fs_wire.rs `serve_local_projection`).
+        #[cfg(unix)]
+        if matches!(transport, ClientTransport::Unix)
+            && crate::projection::frame_command(&line).is_some()
+        {
+            let leftover = reader.buffer().to_vec();
+            let socket = reader.into_inner();
+            fs_wire::serve_local_projection(&mux, client, line.trim_end(), leftover, socket.stream);
+            let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
+            mux.control_clients().git_lane.abandon(client);
+            disconnect_client(&mux, client, false);
+            let _ = writer_thread.join();
+            control.close();
+            drop(connection_permit);
+            return;
+        }
+        // A live folder sync's dial (fs_wire.rs `serve_local_sync_live`): its answer, then the
+        // cmux-live-sync frames both ways, raw.
+        #[cfg(unix)]
+        if matches!(transport, ClientTransport::Unix)
+            && crate::live_sync::frame_command(&line).is_some()
+        {
+            let leftover = reader.buffer().to_vec();
+            let socket = reader.into_inner();
+            fs_wire::serve_local_sync_live(&mux, client, line.trim_end(), leftover, socket.stream);
+            let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
+            mux.control_clients().git_lane.abandon(client);
+            disconnect_client(&mux, client, false);
+            let _ = writer_thread.join();
+            control.close();
+            drop(connection_permit);
+            return;
         }
         writer.input_lane.raise_this_thread_if_marked();
         input_qos::note_thread_qos("mux-conn");
@@ -211,7 +248,7 @@ pub(super) fn serve_line_connection(
         #[cfg(unix)]
         if !first_line_done {
             first_line_done = true;
-            mux.control_clients.agent_sessions.first_line_done(client);
+            mux.control_clients().agent_sessions.first_line_done(client);
         }
         if !keep_open {
             drain_accepted = false;
@@ -230,7 +267,7 @@ pub(super) fn serve_line_connection(
         let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
     }
     // Nobody reads a reply now: the reads that still wait start no git.
-    mux.control_clients.git_lane.abandon(client);
+    mux.control_clients().git_lane.abandon(client);
     disconnect_client(&mux, client, false);
     let _ = writer_thread.join();
     control.close();

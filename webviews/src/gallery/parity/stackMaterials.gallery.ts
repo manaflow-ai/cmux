@@ -4,6 +4,7 @@ import { GALLERY_NOW, minutesAgo } from "../clock";
 import { activity, assistant, chat, row, session, SESSION_ID, summary, tool, user } from "../fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../../agent-session/acpmux/model";
 import { SUBAGENTS, type Subagent } from "../../agent-session/acpmux/subagents/subagentFold";
+import { RUNNING_TRAY_LINE } from "../../agent-session/acpmux/subagents/subagentSelectors";
 
 export const STACK_QUESTION =
   'Your "Yes": reply `I restarted it` or `I did not restart it` if my reading (you restarted the laptop) is wrong.';
@@ -81,20 +82,19 @@ export default agentPaneEntry({
   covers: ["agent-session/acpmux/composerStates.css", "agent-session/acpmux/bottomStack.css"],
   variants: {
     screenshot: {
-      note: "The screenshot's pinned restart ask, running goal, duplicate question hat, two running sessions, three done agents, and composer together. The gallery uses a bundled backdrop.",
+      note: "The screenshot's pinned restart ask, running goal, two running sessions, three done agents, and composer together. The gallery uses a bundled backdrop.",
       snapshot: stackMaterialsSnapshot,
       play: async ({ document, waitFor, click }) => {
         for (const selector of [
           ".acpmux-pending-ask .acpmux-next-step",
           ".acpmux-goal[data-look]",
-          ".acpmux-hat-questions__body",
           ".acpmux-running-tray__head",
           ".acpmux-composer-box",
         ])
           await waitFor(() => document.querySelector(selector));
         const head = document.querySelector(".acpmux-running-tray__head")!;
         if (head.getAttribute("aria-expanded") !== "true") await click({ selector: ".acpmux-running-tray__head" });
-        await waitFor(() => document.querySelectorAll(".acpmux-running-tray .acpmux-agent-line").length === 5);
+        await waitFor(() => document.querySelectorAll(RUNNING_TRAY_LINE).length === 5);
       },
     },
   },

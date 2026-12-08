@@ -5,6 +5,12 @@ use super::*;
 use crate::config::folder_profiles::{self, FolderProfile};
 use cmux_json::JsonSet as _;
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread walked every chat in a daemon for a harness's `reported` row.
+    pub(super) static SESSION_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Hub {
     /// Every configured harness: its profile, family, defaults, launcher and
     /// probe problems, and a profile file's display, capability, auth and
@@ -13,6 +19,7 @@ impl Hub {
         // Before the config lock: the table reads it with `try_read`.
         let web_modes = self.web_modes();
         let cfg = self.config.read().await;
+        let chats = self.sessions_by_harness();
         let mut agents = serde_json::Map::new();
         for (name, p) in &cfg.harnesses {
             let mut v = serde_json::to_value(p).unwrap_or(Value::Null);
@@ -29,6 +36,9 @@ impl Hub {
                 );
                 o.insert("iconSpec".into(), json!(icon));
                 o.insert("family".into(), json!(family));
+                if crate::byo_endpoint::Kind::of_env(&p.env).is_some() {
+                    o.insert("endpoint".into(), json!(true));
+                }
                 // What a remote device (a phone) may start with it: the modes
                 // a session it starts runs in, the start mode first, or why
                 // not (`web_modes::remote_start`, the remote guard's rules).
@@ -37,9 +47,6 @@ impl Hub {
                     Err(reason) => json!({"startable": false, "reason": reason}),
                 };
                 o.insert("remote".into(), remote);
-                if super::models_view::picker_hidden(&cfg, name) {
-                    o.insert("pickerHidden".into(), json!(true));
-                }
                 if let Some(r) = cfg.unavailable.get(name) {
                     o.insert("unavailable".into(), json!(r));
                 }
@@ -53,6 +60,13 @@ impl Hub {
                 // What a new chat here starts on (start_defaults.rs), for the composer's chip.
                 if let Some(start) = self.start_view(&cfg, name, p) {
                     o.insert("start".into(), start);
+                }
+                // The modes and options its chats report (`start_mode.rs` `reported_options`):
+                // a new chat's Mode and option pickers before any chat of it is open.
+                if let Some(reported) =
+                    self.reported_options(chats.get(name).map_or(&[], Vec::as_slice), name, p)
+                {
+                    o.insert("reported".into(), reported);
                 }
                 // A profile file's display, capability, auth and sessions data.
                 if let Some(Value::Object(meta)) =
@@ -94,6 +108,15 @@ impl Hub {
         // the catalog lacks every harness installed under the person's home. Not
         // the rest of startup: launcher checks can take seconds each.
         let _ = self.catalog_ready.subscribe().wait_for(|ready| *ready).await;
+        // A start's own read (`forStart`, cmux-tui's `ready_catalog`) resolves the harness it will
+        // start as `session/new` does (`rediscover.rs`): the start refuses `harness_missing` from
+        // this reply before `session/new` runs, so a Claude the bare startup PATH missed (the 3 s
+        // login shell read failed on a just-created Cloud machine) refused the chat although
+        // `session/new` would have found it (prod app-chat probe, 5 starts in 24 h, 11-24).
+        if params.get("forStart").and_then(Value::as_bool) == Some(true) {
+            let harness = params.get("harness").and_then(Value::as_str).filter(|h| !h.is_empty());
+            self.rediscover_head(harness, None).await;
+        }
         let mut view = self.harnesses_view().await;
         let Some(cwd) = cwd.filter(|_| !remote) else { return Ok(view) };
         let cfg = self.config.read().await.clone();
@@ -136,3 +159,7 @@ fn folder_profile_row(fp: &FolderProfile) -> Value {
     }
     row
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_view_tests.rs"]
+mod tests;

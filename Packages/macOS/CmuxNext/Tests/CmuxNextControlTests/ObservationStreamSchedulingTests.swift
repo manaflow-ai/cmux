@@ -102,10 +102,177 @@ import Testing
         #expect(work.budget.stats.maxFrameNanos[0] == 3_000_000,
                 "two evaluations 20 ms apart are two frames' work, not one frame of 6 ms")
     }
+
+    @Test func liveMotionHoldHelpersResolveThroughInstalledRunnerWeakly() {
+        ObservationSite.evaluations = nil
+        defer { ObservationSite.evaluations = nil }
+        #expect(MainFrameBudget.live == nil)
+        #expect(MainFrameBudget.beginLiveMotionHold(reason: "none") == nil)
+        MainFrameBudget.endLiveMotionHold(nil)
+
+        let clock = SchedulingClock()
+        var work: MainWorkScheduler? = MainWorkScheduler.testing(budget: MainFrameBudget(uptimeNanos: clock.read)) { _ in
+            SchedulingFakeLink()
+        }
+        work?.runsObservationEvaluations()
+        #expect(MainFrameBudget.live === work?.budget)
+        let token = MainFrameBudget.beginLiveMotionHold(reason: "split")
+        #expect(token != nil)
+        #expect(work?.budget.isMotionHeld == true)
+        MainFrameBudget.endLiveMotionHold(token)
+        #expect(work?.budget.isMotionHeld == false)
+
+        work = nil
+        #expect(MainFrameBudget.live == nil, "live budget reference is weak")
+    }
+
+    @Test func motionHoldDefersAndCoalescesReEvaluationsIntoOneRun() async {
+        let clock = SchedulingClock()
+        let budget = MainFrameBudget(uptimeNanos: clock.read)
+        let work = MainWorkScheduler.testing(budget: budget) { _ in SchedulingFakeLink() }
+        work.runsObservationEvaluations()
+        defer { ObservationSite.evaluations = nil }
+
+        let model = SchedulingModel()
+        let recorder = MotionRecorder()
+        let stream = ObservationStream { () -> Int in
+            recorder.evalCount += 1
+            return model.value
+        }
+        let consumer = Task { @MainActor in
+            for await value in stream {
+                recorder.received.append(value)
+                if value == 5 { break }
+            }
+        }
+        for _ in 0..<10 where recorder.received.isEmpty { await Task.yield() }
+        #expect(recorder.received == [0])
+        #expect(recorder.evalCount == 1)
+
+        let hold = budget.beginMotionHold(reason: "pane-split")
+        // Synchronous ObservationStream.current remains untouched during an active hold.
+        let (primedValue, _) = ObservationStream<Int>.current { model.value }
+        #expect(primedValue == 0)
+
+        for next in 1...5 {
+            model.value = next
+            await Task.yield()
+        }
+        #expect(recorder.evalCount == 1, "re-evaluations must stay deferred during a motion hold")
+        #expect(recorder.received == [0])
+
+        budget.endMotionHold(hold)
+        await consumer.value
+        #expect(recorder.received == [0, 5])
+        #expect(recorder.evalCount == 2, "five mutations during the hold coalesce into one evaluation")
+    }
+
+    @Test func motionHoldEquatableRoundTripSkipsConsumerWake() async {
+        let clock = SchedulingClock()
+        let budget = MainFrameBudget(uptimeNanos: clock.read)
+        let work = MainWorkScheduler.testing(budget: budget) { _ in SchedulingFakeLink() }
+        work.runsObservationEvaluations()
+        defer { ObservationSite.evaluations = nil }
+
+        let model = SchedulingModel()
+        let recorder = MotionRecorder()
+        let consumer = Task { @MainActor in
+            for await value in ObservationStream({ () -> Int in
+                recorder.evalCount += 1
+                return model.value
+            }) {
+                recorder.received.append(value)
+                if value == 7 { break }
+            }
+        }
+        for _ in 0..<10 where recorder.received.isEmpty { await Task.yield() }
+        let hold = budget.beginMotionHold(reason: "zoom")
+        model.value = 1
+        await Task.yield()
+        model.value = 0
+        await Task.yield()
+        #expect(recorder.evalCount == 1)
+
+        budget.endMotionHold(hold)
+        for _ in 0..<10 where recorder.evalCount < 2 { await Task.yield() }
+        #expect(recorder.evalCount == 2)
+        #expect(recorder.received == [0], "equal value after hold ends does not wake the consumer")
+
+        model.value = 7
+        await consumer.value
+        #expect(recorder.received == [0, 7])
+    }
+
+    @Test func cancellingStreamDuringMotionHoldExitsWithoutEvaluating() async {
+        let clock = SchedulingClock()
+        let budget = MainFrameBudget(uptimeNanos: clock.read)
+        let work = MainWorkScheduler.testing(budget: budget) { _ in SchedulingFakeLink() }
+        work.runsObservationEvaluations()
+        defer { ObservationSite.evaluations = nil }
+
+        let model = SchedulingModel()
+        let recorder = MotionRecorder()
+        let stream = ObservationStream { () -> Int in
+            recorder.evalCount += 1
+            return model.value
+        }
+        let waiter = Task<Int?, Never> { @MainActor in
+            var iterator = stream.makeAsyncIterator()
+            _ = await iterator.next()
+            return await iterator.next()
+        }
+        for _ in 0..<10 where recorder.evalCount == 0 { await Task.yield() }
+        #expect(recorder.evalCount == 1)
+
+        let hold = budget.beginMotionHold(reason: "close")
+        model.value = 42
+        for _ in 0..<5 { await Task.yield() }
+        #expect(recorder.evalCount == 1)
+
+        waiter.cancel()
+        let result = await waiter.value
+        #expect(result == nil)
+        #expect(recorder.evalCount == 1, "cancelled stream never evaluates after cancellation")
+        budget.endMotionHold(hold)
+    }
+
+    @Test func droppingBudgetMidMotionHoldResumesSuspendedStream() async {
+        defer { ObservationSite.evaluations = nil }
+        let clock = SchedulingClock()
+        var budget: MainFrameBudget? = MainFrameBudget(uptimeNanos: clock.read)
+        MainFrameBudget.live = budget
+        let model = SchedulingModel()
+        let recorder = MotionRecorder()
+        let stream = ObservationStream { () -> Int in
+            recorder.evalCount += 1
+            return model.value
+        }
+        let waiter = Task<Int?, Never> { @MainActor in
+            var iterator = stream.makeAsyncIterator()
+            _ = await iterator.next()
+            return await iterator.next()
+        }
+        for _ in 0..<10 where recorder.evalCount == 0 { await Task.yield() }
+        #expect(recorder.evalCount == 1)
+
+        _ = budget?.beginMotionHold(reason: "dropped-budget")
+        model.value = 9
+        for _ in 0..<5 { await Task.yield() }
+        #expect(recorder.evalCount == 1)
+
+        budget = nil
+        let value = await waiter.value
+        #expect(value == 9, "releasing the budget wakes waiting continuations without leaking")
+    }
 }
 
 @MainActor @Observable private final class SchedulingModel {
     var value = 0
+}
+
+@MainActor private final class MotionRecorder {
+    var evalCount = 0
+    var received: [Int] = []
 }
 
 /// What the board showed at each evaluation.

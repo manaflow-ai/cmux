@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 public import AppKit
 
 /// Holds the keys typed right after a menu item was picked, until the item's action ran.
@@ -20,7 +21,8 @@ public import AppKit
 public final class MenuPickKeyHold {
     private let replay: @MainActor (NSEvent) -> Void
     private let afterMenuAction: @MainActor (@escaping @MainActor () -> Void) -> Void
-    private let tracking: MenuTracking
+    /// The app's menu tracking this hold follows; other app-wide menu followers subscribe here, not with an observer of their own.
+    public let tracking: MenuTracking
     /// Menus tracking now (a pick's blink comes before its menu's end).
     private var openMenus = 0
     private var held: [NSEvent] = []
@@ -44,8 +46,13 @@ public final class MenuPickKeyHold {
 
     /// Takes `event` (a key-down) when a menu tracks, to send it on after the picked item's action; false when it
     /// goes on now. Costs one comparison when no menu tracks (it runs for every key-down).
-    public func capture(_ event: NSEvent) -> Bool {
+    /// An edit shortcut (⌘A, ⌘V, …) typed into a text field of the open menu (its name field) is no pick's
+    /// blink: it runs in that field now (`NSWindow.performMenuEditShortcut(_:)`), not after the menu closed,
+    /// in another view. Only with nothing held yet: behind held keys it waits too, so keys keep typing order.
+    public func capture(_ event: NSEvent, in window: NSWindow? = nil) -> Bool {
         guard openMenus > 0, event.type == .keyDown else { return false }
+        // `NSApp?`: no application object yet (a test process) is no key window, not a trap (9944228d, #71504).
+        if held.isEmpty, (window ?? event.window ?? NSApp?.keyWindow)?.performMenuEditShortcut(event) == true { return true }
         held.append(event)
         return true
     }
@@ -63,3 +70,4 @@ public final class MenuPickKeyHold {
         }
     }
 }
+#endif

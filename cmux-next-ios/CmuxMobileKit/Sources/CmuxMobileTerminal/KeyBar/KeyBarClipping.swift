@@ -1,46 +1,5 @@
 import CoreGraphics
 
-/// Which keys of the key row's scroller are really on screen.
-///
-/// The scroller passes under the pinned keyboard key, joystick and compose
-/// key. A key scrolled under them is clipped from view, but its
-/// accessibility frame stays where it was: activating "Left Arrow" by its
-/// frame landed on ctrl. An activation lands on the frame's center, so a key
-/// whose center is outside the row's visible bounds is hidden from
-/// accessibility and offered as an action on the row instead. A key cut at
-/// an edge but with its center showing stays (tapping its center hits it).
-public struct KeyBarClipping: Sendable {
-    public init() {}
-
-    /// Whether `key`'s activation point (its center) is inside `visible`,
-    /// the scroll view's visible bounds in the same coordinate space.
-    public func isActivatable(_ key: CGRect, in visible: CGRect?) -> Bool {
-        guard let visible else { return true }
-        guard visible.width > 0, key.width > 0 else { return false }
-        return key.midX > visible.minX && key.midX < visible.maxX
-    }
-
-    /// Whether all of `key` is inside `visible`. At rest the row shows only
-    /// whole keys: a key the edge cuts is not drawn (no sliver, R2-4).
-    public func isWhole(_ key: CGRect, in visible: CGRect?) -> Bool {
-        guard let visible else { return true }
-        return key.minX >= visible.minX - 0.5 && key.maxX <= visible.maxX + 0.5
-    }
-}
-
-/// The key row's leading fade (classic cmux iOS's edge fade): keys dissolve
-/// over `width` points as they reach the pinned keys. At rest nothing fades;
-/// the edge's alpha falls to 0 as the row scrolls its first `width` points.
-public struct KeyRowFade: Sendable {
-    public static let width: CGFloat = 24
-
-    public init() {}
-
-    public func leadingEdgeAlpha(scrolled: CGFloat) -> Double {
-        Double(1 - min(1, max(0, scrolled / Self.width)))
-    }
-}
-
 /// What the bottom dock shows (classic cmux iOS's dock): the key row is
 /// always there, keyboard up or down; the composer is open by default and can
 /// be closed with the compose key; Hide Toolbar takes both away (and the
@@ -118,9 +77,9 @@ public struct ComposerDockState: Equatable, Sendable {
 
 /// The dock's metrics (classic cmux iOS): a 28 pt key row of keys that hug
 /// their labels (glyph keys exactly 32 pt) 4 pt apart, 8 pt above the
-/// composer; the composer is one full-width field whose one line is 40 pt
-/// tall, with its 28 pt paperclip, voice and send circles inside it; 12 pt
-/// side insets. The stack rests 8 pt above the keyboard or the safe area.
+/// composer; the composer's controls are 40 pt circles beside a field whose
+/// one line is 40 pt tall, with a 28 pt send circle inside it; 12 pt side
+/// insets. The stack rests 8 pt above the keyboard or the safe area.
 public struct TerminalDockMetrics: Sendable {
     public static let keyRowHeight: CGFloat = 28
     public static let keySpacing: CGFloat = 4
@@ -131,10 +90,16 @@ public struct TerminalDockMetrics: Sendable {
     public static let control: CGFloat = 40
     public static let sendDiameter: CGFloat = 28
     public static let fieldCornerRadius: CGFloat = 20
-    /// The field container's padding around the text (and the send circle).
+    /// The field container's padding around the send circle, and beside the text.
     public static let fieldPadding: CGFloat = 6
-    /// The text view's own vertical inset inside that padding.
+    /// The text's distance from the text view's top and bottom inside the field
+    /// at rest (3 pt below the field's 6 pt padding).
     public static let textInset: CGFloat = 3
+    /// The text view's own top and bottom inset. The text view runs the
+    /// field's whole height, so a draft that scrolls is cut at the field's
+    /// edge, not 6 pt inside it (user report 2026-11-13: a strip of empty
+    /// glass above the cut line); one line still sits where it did.
+    public static let textVerticalInset: CGFloat = textInset + fieldPadding
 
     public init() {}
 

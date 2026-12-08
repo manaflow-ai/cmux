@@ -104,6 +104,16 @@ extension AgentPaneView {
     /// Whether the document has painted, independently of the loading cover's give-up deadline.
     public var debugPageHasPainted: Bool { model.hasPainted && (page?.hasPainted ?? true) }
 
+    /// Whether the page's own pixels are on screen: it painted, it is in a window, no view over it keeps it hidden or
+    /// clear (the loading state, a move cover), and a Chromium page lies in its window's content (not held away until
+    /// it drew there). A Chromium page's own alpha does not hide its window (``PageWebView/setChromiumVisibility(_:)``).
+    public var debugPageOnScreen: Bool {
+        guard debugPageHasPainted, let content = window?.contentView, !pageContent.isHiddenOrHasHiddenAncestor,
+              !sequence(first: pageContent, next: \.superview).dropFirst(pageDrawsOverCovers ? 1 : 0).contains(where: { $0.alphaValue < 0.01 })
+        else { return false }
+        return !pageDrawsOverCovers || debugShowsChromium && pageContent.convert(pageContent.bounds, to: nil).intersects(content.convert(content.bounds, to: nil))
+    }
+
     /// Whether the chat's Chromium page is one a window snapshot draws: in this window, not parked,
     /// hidden or under a clear (alpha 0) ancestor, and with a size.
     public var debugChromiumPageShown: Bool {
@@ -113,28 +123,38 @@ extension AgentPaneView {
 
     /// The paint and engine state a scene capture must wait for before drawing the agent pane.
     public var debugCaptureState: AgentPaneCaptureState {
-        AgentPaneCaptureState(attached: webView.window != nil, loading: webView.isLoading,
-                              chromium: debugShowsChromium, chromiumStarting: debugChromiumStarting,
-                              chromiumShown: debugChromiumPageShown, painted: debugPageHasPainted)
+        let attached = page.map { $0.window != nil } ?? (webKitViewIfLoaded?.window != nil)
+        let loading = webKitViewIfLoaded?.isLoading ?? false
+        return AgentPaneCaptureState(attached: attached, loading: loading,
+                                     chromium: debugShowsChromium, chromiumStarting: debugChromiumStarting,
+                                     chromiumShown: debugChromiumPageShown, painted: debugPageHasPainted)
     }
 
     /// The zoom the chat shows at: view points per page CSS pixel.
     public var debugPageZoom: Double {
         guard let page else { return webView.pageZoom * webView.magnification }
-        return page.showsChromium ? page.debugPageZoom : page.webKitView.pageZoom * page.webKitView.magnification
+        return page.showsChromium || page.webKitViewIfLoaded == nil
+            ? page.debugPageZoom
+            : (page.webKitViewIfLoaded.map { $0.pageZoom * $0.magnification } ?? page.debugPageZoom)
     }
 
     /// The WebKit view that shows the chat (the page host's or the pane's own), which AppKit
     /// clicks go to; nil when the chat shows in Chromium.
     public var debugPageWebView: WKWebView? {
         guard let page else { return webView }
-        return page.showsChromium ? nil : page.webKitView
+        return page.showsChromium ? nil : page.webKitViewIfLoaded
     }
 
     /// A trusted DevTools left click at `x`,`y` (CSS pixels) on a chat shown in Chromium; false
     /// otherwise (``PageWebView/debugPress(x:y:)``).
     public func debugPress(x: Double, y: Double, beforeRelease: (() -> Void)? = nil) async -> Bool {
         await page?.debugPress(x: x, y: y, beforeRelease: beforeRelease) ?? false
+    }
+
+    /// Trusted DevTools key events into the chat shown in Chromium (``PageWebView/debugDevToolsKeys(_:)``); false otherwise.
+    /// - Parameter events: Each `Input.dispatchKeyEvent` call's parameters, in order.
+    public func debugDevToolsKeys(_ events: [[String: any Sendable]]) async -> Bool {
+        await page?.debugDevToolsKeys(events) ?? false
     }
 
     /// The chat's file input `selector` takes the files at `paths`, as a pick in Chromium's open panel
