@@ -74,6 +74,9 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     /// changes a second a cold relay read re-read renamed rows for 139 s and 13.4 MB, against the
     /// paged read's 44 s and 4.3 MB (the bench, 2026-12-08).
     private var readThisRead: Set<Int> = []
+    /// This read stopped chasing (``WorkspaceSync/syncChaseRounds``): a rows reply's newer order is
+    /// not taken, so the order the read ends on is the last `since`'s and no new id joins it.
+    var orderFrozen = false
     /// Ids the Mac said it no longer has, at the `seq` it said so: an order read before that does
     /// not bring them back.
     private var closed: [Int: Int] = [:]
@@ -92,6 +95,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     mutating func markClean() {
         dirty = false
         readThisRead = []
+        orderFrozen = false
     }
 
     /// The load to start the next read from when this one stopped midway (the link dropped): the
@@ -228,7 +232,8 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     /// Applies one reply (`ids`: what its request asked for, nil for a `since`).
     @discardableResult
     mutating func apply(_ reply: Data, asked ids: [Int]? = nil) throws -> Outcome {
-        if let ids { release(ids) }
+        // Answered: no longer out, and still read this read (``release`` is for a read that failed).
+        if let ids { asked.subtract(ids) }
         guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { throw Malformed() }
         if object["ok"] as? Bool == false {
             let error = object["error"] as? [String: Any]
@@ -250,7 +255,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         // A rows reply's order only when it is newer: one at the same seq may be the order the Mac
         // kept with an earlier read, older than a `since` at that seq (re-review of 60febcee: the
         // top would flicker back once).
-        if seq > orderSeq || (ids == nil && seq == orderSeq) {
+        if (seq > orderSeq && !(orderFrozen && ids != nil)) || (ids == nil && seq == orderSeq) {
             orderSeq = seq
             let order = order.filter { id in closed[id].map { $0 < seq } ?? true }
             if order != self.order { dirty = true }
@@ -288,7 +293,18 @@ public struct WorkspaceListLoad: @unchecked Sendable {
             // Read before the cursor's `since`: a change between its read and the cursor is in no
             // `since` still to come, so the row is read again (replies come in the order the Mac
             // answered them, but a task group may hand them over out of it).
-            guard cursor.map({ seq >= $0.seq }) ?? true else {
+            if let cursor, seq < cursor.seq {
+                // Its rows may miss a change the cursor's `since` named before them: each is held
+                // stale at the cursor (drawn, read again by the next read), never asked again in this
+                // one. Dropping them asked them again each time a `since` passed the rows in flight,
+                // and a read under churn never ended (kit 48171807755: 4,096 replies, then Malformed).
+                for case let row as [String: Any] in data["rows"] as? [Any] ?? [] {
+                    guard let id = (row["id"] as? NSNumber)?.intValue, rows[id] == nil else { continue }
+                    if let gone = closed[id], gone >= seq { continue }
+                    rows[id] = (seq, row)
+                    stale[id] = max(stale[id] ?? cursor.seq, cursor.seq)
+                    dirty = true
+                }
                 settled = false
                 return .applied
             }
@@ -327,6 +343,11 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         if rows.removeValue(forKey: id) != nil { dirty = true }
         stale[id] = nil
         closed[id] = max(closed[id] ?? seq, seq)
+        // A frozen order takes no newer one, so the close leaves it here (else it stays a hole).
+        if orderFrozen, let index = order.firstIndex(of: id) {
+            order.remove(at: index)
+            dirty = true
+        }
     }
 
     // MARK: Kept across launches
@@ -601,7 +622,10 @@ extension WorkspaceSync {
                     case .tooOld where held: group.cancelAll(); return .needsPages
                     case .tooOld, .applied: break
                     }
-                    if last, !load.isComplete { rounds += 1 }
+                    if last, !load.isComplete {
+                        rounds += 1
+                        if rounds >= syncChaseRounds { load.orderFrozen = true }
+                    }
                 }
                 await show()
                 // What is held so far, kept after every reply (holding is a copy under a lock; the

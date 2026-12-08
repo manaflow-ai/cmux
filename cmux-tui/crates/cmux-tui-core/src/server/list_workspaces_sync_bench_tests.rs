@@ -232,6 +232,8 @@ struct Load {
     asked: HashSet<u64>,
     /// Ids this read asked for: each row read at most once a read (the phone's `readThisRead`).
     read: HashSet<u64>,
+    /// Past the chase rounds: a rows reply's newer order is not taken (the phone's `orderFrozen`).
+    frozen: bool,
     settled: bool,
 }
 
@@ -312,6 +314,9 @@ impl Load {
         self.stale.remove(&id);
         let gone = self.closed.entry(id).or_insert(seq);
         *gone = (*gone).max(seq);
+        if self.frozen {
+            self.order.retain(|held| *held != id);
+        }
     }
 
     fn ints(value: &Value) -> Vec<u64> {
@@ -329,7 +334,9 @@ impl Load {
         if self.epoch.as_ref() != Some(&epoch) {
             *self = Load { epoch: Some(epoch.clone()), ..Load::default() };
         }
-        if self.order_seq.is_none_or(|at| seq > at || (asked.is_none() && seq == at)) {
+        if self.order_seq.is_none_or(|at| {
+            (seq > at && !(self.frozen && asked.is_some())) || (asked.is_none() && seq == at)
+        }) {
             self.order_seq = Some(seq);
             self.order = Self::ints(&reply["sidebar_order"])
                 .into_iter()
@@ -440,6 +447,7 @@ const CHASE_ROUNDS: usize = 2;
 fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Load) {
     let mut load = seed;
     load.read.clear();
+    load.frozen = false;
     let (at, reply) = link.send(churn, start, load.since());
     let mut now = at;
     if reply["too_old"] == json!(true) {
@@ -499,6 +507,7 @@ fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Loa
                 load.apply(&reply, None);
                 if last && !load.complete() {
                     rounds += 1;
+                    load.frozen = rounds >= CHASE_ROUNDS;
                 }
             }
         }

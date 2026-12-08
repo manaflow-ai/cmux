@@ -878,12 +878,14 @@ extension LiveCoordinator {
                 do { try await clock.sleep(for: after) } catch { return }
                 guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
                 let now = await Self.workspacesProgress(session)
-                // A window in which the link itself was redialing (a missed probe, its standby
-                // kept with the list's channel on it) is the link's silence, not cmux's: the link's
-                // outcome decides (promoted: the read goes on; lost: the channel's loss rebinds).
+                // A window in which the link itself was redialing under the list's first read (a
+                // missed probe, its standby kept with the list's channel on it) is the link's
+                // silence, not cmux's: the link's outcome decides (promoted: the read goes on; lost: the channel's loss rebinds).
                 // Failing it said "did not arrive" over a list still coming, four times in one
                 // slow cold run, each while the link redialed (the rig, 2026-12-08).
-                guard now.isProgress(since: heard) || !session.link.phase.isConnected else { break }
+                // A rebind's try is cut at its bound as before, the link down or not: the loop
+                // decides what that try counts for (`aLastTryTheLinkDropsUnder…`).
+                guard now.isProgress(since: heard) || (session.workspacesRebind == nil && !session.link.phase.isConnected) else { break }
                 heard = now
             }
             guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }

@@ -500,17 +500,22 @@ import Testing
         #expect((data["groups"] as? [[String: Any]])?.first?["name"] as? String == "Renamed")
     }
 
-    /// N8: a rows reply read before the cursor's `since` (handed over out of order) is not held.
-    @Test func rowsReadBeforeTheCursorAreReadAgain() throws {
+    /// N8: a rows reply read before the cursor's `since` (handed over out of order) may miss a change
+    /// that `since` named: its row is never held as current. It is held stale (the row drawn, not
+    /// a gap) and the next read reads it again, not this one: dropping it and asking again in the
+    /// same read chased every `since` past the rows in flight, and a read under churn never ended
+    /// (kit 48171807755).
+    @Test func rowsReadBeforeTheCursorAreHeldStaleForTheNextRead() async throws {
         let daemon = SyncDaemon(count: 10, perReply: 3)
         var load = WorkspaceListLoad()
         try load.apply(daemon.answer(Self.body(load.sinceParams)))
         let early = daemon.answer(Self.body(load.rowsParams([5])))
-        daemon.rename(6, "later")
+        daemon.rename(5, "later")
         try load.apply(daemon.answer(Self.body(load.sinceParams)))
-        let held = load.heldIDs
         try load.apply(early, asked: [5])
-        #expect(load.heldIDs == held && !held.contains(5), "the early read of 5 is not held over the cursor")
+        #expect(load.heldIDs.contains(5) && load.staleIDs.contains(5), "the early read of 5 is held stale")
+        let (list, _) = try await Self.read(daemon, from: load)
+        #expect(Self.rows(list).first { $0.id == 5 }?.name == "later", "the next read reads 5 again")
     }
 
     static func body(_ params: [String: Any]) -> Data {
