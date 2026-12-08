@@ -10,10 +10,16 @@ import Foundation
 /// catalog action (`BrowserToolbarHandlers` in the App), so the palette,
 /// the CLI, the socket and the menus share it.
 ///
-/// Only pinned buttons show (cx-d0d.81, `browser.toolbarButtons`): by default
-/// the media hub, zoom and Downloads, each only while it has something to
-/// show, and the profile, so a page shows Back, Forward, Reload, the address bar,
-/// its profile and More.
+/// A pinned button always shows (cx-d0d.81, `browser.toolbarButtons`, the Settings switches): Leo
+/// 2026-12-07, "these buttons dont seem to work", "the functional buttons/displays of the buttons
+/// are not there", because a switched-on media hub, zoom or Downloads showed only while it had
+/// something to show. Now a switch that is on puts the button there, idle or not (the media hub
+/// says Nothing Playing, Downloads No Downloads). Unpinned, the media hub and Downloads still show
+/// while they have something (as Chrome's), and zoom is never a switch: it shows while the page is
+/// zoomed (as Edge's and Chrome's). Design mode (the omnibar's pointer) and the page theme (a More
+/// menu row) are not toolbar buttons any more (Leo: "it's also a bit weird to have some of those
+/// options actually"). By default only the profile is pinned, so a page shows Back, Forward,
+/// Reload, the address bar, its profile and More.
 /// The rest are rows of the More menu, whose Show in Toolbar items pin them.
 public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Sendable {
     /// The media hub (`browser.media.show`): what every tab plays, with
@@ -71,9 +77,9 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         }
     }
 
-    /// How early the button hides as the pane narrows (`BrowserToolbarButtonsView.collapse`):
+    /// How early the button hides as the pane narrows (`BrowserToolbarButtonsView.collapse`), unpinned:
     /// design mode and DevTools at level 1, the rest at level 2; More always
-    /// stays and lists the hidden ones.
+    /// stays and lists the hidden ones. A pinned button hides only at ``pinnedCollapseLevel``.
     public var collapseLevel: Int? {
         switch self {
         case .designMode, .devTools: 1
@@ -82,14 +88,43 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         }
     }
 
-    /// Whether the button is hidden at collapse `level`.
-    public func isCollapsed(at level: Int) -> Bool { collapseLevel.map { $0 <= level } ?? false }
+    /// The level at which a pinned button folds into More, the toolbar's last: a pin is a person's
+    /// explicit choice, so it is the last thing to go as the pane narrows. Before, every button but
+    /// More hid at level 2, pinned or not (Leo saw his switched-on buttons disappear in a narrow pane
+    /// and took it for a broken setting; on keeping pins longest: "idk maybe? im not sure if we really
+    /// care that much about this behaviour... you can argue for it if you want/").
+    public static let pinnedCollapseLevel = 3
 
-    /// Whether a person can pin or unpin it (More always shows).
-    public var isPinnable: Bool { self != .overflow }
+    /// The deepest collapse level: every button but More hidden.
+    public static let maxCollapseLevel = pinnedCollapseLevel
+
+    /// Whether the button is hidden at collapse `level`, `pinned` or not.
+    public func isCollapsed(at level: Int, pinned: Bool = false) -> Bool {
+        guard let unpinned = collapseLevel else { return false }
+        return (pinned ? Self.pinnedCollapseLevel : unpinned) <= level
+    }
+
+    /// Whether a person can pin or unpin it (a Settings switch, a Show in Toolbar row): the media
+    /// hub, Favorites, Downloads, the profile and DevTools. More always shows; zoom shows by itself;
+    /// design mode and the theme are not toolbar buttons.
+    public var isPinnable: Bool {
+        switch self {
+        case .media, .favorites, .downloads, .profile, .devTools: true
+        case .zoom, .designMode, .theme, .overflow: false
+        }
+    }
 
     /// The buttons a person can pin, in toolbar order.
     public static var pinnable: [BrowserToolbarButton] { allCases.filter(\.isPinnable) }
+
+    /// Whether the button shows by itself, unpinned, while it has something to show
+    /// (``hasContent(_:)``): the media hub, zoom and Downloads.
+    public var showsByItself: Bool {
+        switch self {
+        case .media, .zoom, .downloads: true
+        case .favorites, .designMode, .theme, .devTools, .profile, .overflow: false
+        }
+    }
 
     /// Whether the button has something to show: the media hub only while a
     /// tab has media, zoom only while the page is zoomed, Downloads only once
@@ -103,11 +138,15 @@ public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Se
         }
     }
 
-    /// Whether the button shows at collapse `level`: pinned (More always),
-    /// not collapsed, and with something to show.
+    /// Whether the button shows at collapse `level`: More always, a pinned button until level 3
+    /// (idle or not), and, until its own level, an unpinned media hub, zoom or Downloads while it has
+    /// something to show.
     public func isShown(at level: Int, _ facts: BrowserToolbarFacts, pinned: Set<BrowserToolbarButton>) -> Bool {
-        guard !isPinnable || pinned.contains(self) else { return false }
-        return !isCollapsed(at: level) && hasContent(facts)
+        if self == .overflow { return true }
+        let isPinned = isPinnable && pinned.contains(self)
+        guard !isCollapsed(at: level, pinned: isPinned) else { return false }
+        if isPinned { return true }
+        return showsByItself && hasContent(facts)
     }
 
     /// The Show in Toolbar item's title.

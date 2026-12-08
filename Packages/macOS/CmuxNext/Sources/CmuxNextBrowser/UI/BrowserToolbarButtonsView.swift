@@ -67,9 +67,9 @@ public final class BrowserToolbarButtonsView: NSStackView {
     public let mediaRows = BrowserMediaRows()
     /// Design mode and color scheme of the bound tab.
     public private(set) var modes = BrowserPageModes()
-    /// 0 shows every button; 1 hides design mode and DevTools; 2 also
-    /// media, zoom, Favorites, Downloads, profile and theme (`BrowserToolbarButton.collapseLevel`).
-    /// More lists the hidden ones.
+    /// 0 shows every button; 1 hides unpinned design mode and DevTools; 2 also unpinned
+    /// media, zoom, Favorites, Downloads, profile and theme (`BrowserToolbarButton.collapseLevel`);
+    /// 3 the pinned ones too (`BrowserToolbarButton.pinnedCollapseLevel`). More lists the hidden ones.
     public private(set) var collapse = 0
 
     /// The buttons a person pinned (`browser.toolbarButtons`, set by the App);
@@ -81,10 +81,10 @@ public final class BrowserToolbarButtonsView: NSStackView {
         }
     }
 
-    /// The buttons not in the toolbar now, unpinned or collapsed (the More
-    /// menu offers their actions).
+    /// The buttons not in the toolbar now: unpinned with nothing to show, collapsed, or never a
+    /// toolbar button (the theme). The More menu offers their actions.
     public var menuButtons: [BrowserToolbarButton] {
-        BrowserToolbarButton.pinnable.filter { !pinned.contains($0) || $0.isCollapsed(at: collapse) }
+        BrowserToolbarButton.allCases.filter { $0 != .overflow && !$0.isShown(at: collapse, facts, pinned: pinned) }
     }
 
     /// The buttons made so far: each is made the first time it shows (a new pane shows More
