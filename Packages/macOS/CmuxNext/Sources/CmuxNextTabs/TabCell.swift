@@ -90,6 +90,19 @@ final class TabCell {
     }
     /// The selected tab runs into the card (``cornerFoot``); a lifted (dragged) tab is a pill again.
     var runsIntoCard: Bool { cornerFoot > 0 && isSelected && !isLifted }
+    /// The active website's chrome color (0xAARRGGBB), applied while this tab connects into the card.
+    var siteChromeARGB: UInt32? {
+        didSet { if oldValue != siteChromeARGB, isSelected { updateColors(animated: false) } }
+    }
+    /// Resolved fill and contrasting ink matching the active website when this tab connects into the card.
+    /// Nil for Shell, inactive tabs, lifted/dragged tabs, and non-website tabs.
+    var activeSiteChrome: (fill: CGColor, ink: NSColor, isDark: Bool)? {
+        guard runsIntoCard, let argb = siteChromeARGB else { return nil }
+        let bg = ThemeRGB(hex: argb & 0x00FF_FFFF)
+        let isDark = bg.relativeLuminance < 0.179
+        let ink = (isDark ? ThemeRGB(hex: 0xF2F3F5) : ThemeRGB(hex: 0x1D1F23)).nsColor
+        return (bg.nsColor.cgColor, ink, isDark)
+    }
     /// The share of the selected fill's alpha a background window's active tab keeps.
     static let backgroundWindowSelectionShare = PaneTabRowFieldRow.backgroundWindowFillShare
     /// Hover may start the title marquee (off while a drag or rename runs).
@@ -249,7 +262,8 @@ final class TabCell {
             root.addSublayer(sublayer)
         }
         // Fills fade; geometry never implicitly animates.
-        backgroundLayer.actions = ["backgroundColor": Self.fade, "shadowOpacity": Self.fade, "bounds": NSNull(), "position": NSNull()]
+        backgroundLayer.actions = ["backgroundColor": Self.fade, "shadowOpacity": Self.fade, "bounds": NSNull(), "position": NSNull(),
+                                   "borderWidth": NSNull(), "borderColor": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull()]
     }
 
     static let noActions: [String: any CAAction] = [
@@ -378,13 +392,52 @@ final class TabCell {
             let fill: NSColor? = fillsSelection ? selection : multi ? (onFrame?.hover ?? Palette.secondarySelectionFill)
                 : (isHovered && DesignSettings.shared.showsHoverFills ? hover : nil)
             backgroundLayer.backgroundColor = fill?.cgColor
+            let shellActivePill = CornerFlush.isShellActive && TabLayoutStyle.current == .shell
+                && fillsSelection && !runsIntoCard
+            let floatingHoverPill = CornerFlush.isShellActive && !fillsSelection && !multi && !isLifted
+                && isHovered && DesignSettings.shared.showsHoverFills
+            if shellActivePill {
+                let tokens = themeScope.tokens
+                let dark = tokens.isDark
+                let frosted = !WindowBackdrop.current(tokens, reduceTransparency: ReduceTransparency.shared.isEnabled).panesPaintBackground
+                    && !ReduceTransparency.shared.isEnabled
+                let highlighted = isWindowMain || isLifted
+                let fg = tokens.textPrimary.withAlpha(1).nsColor
+                let pillFill = Palette.shellActiveTabFill(highlighted: highlighted)
+                let pillBorder: NSColor = dark
+                    ? fg.withAlphaComponent(highlighted ? (frosted ? 0.12 : 0.09) : 0.05)
+                    : fg.withAlphaComponent(highlighted ? 0.08 : 0.05)
+                backgroundLayer.backgroundColor = pillFill.cgColor
+                backgroundLayer.borderWidth = Metrics.lineWidth(0.5)
+                backgroundLayer.borderColor = pillBorder.cgColor
+                if !isLifted {
+                    backgroundLayer.shadowRadius = dark ? 2 : 1.5
+                    backgroundLayer.shadowOffset = CGSize(width: 0, height: 1)
+                    backgroundLayer.shadowOpacity = Float(dark ? (isWindowMain ? 0.24 : 0.10) : (isWindowMain ? 0.07 : 0.035))
+                }
+            } else if floatingHoverPill {
+                let tokens = themeScope.tokens
+                let dark = tokens.isDark
+                let fg = tokens.textPrimary.withAlpha(1).nsColor
+                let hoverFill = fg.withAlphaComponent(dark ? 0.055 : 0.045)
+                let hoverBorder = fg.withAlphaComponent(dark ? 0.05 : 0.04)
+                backgroundLayer.backgroundColor = hoverFill.cgColor
+                backgroundLayer.borderWidth = Metrics.lineWidth(0.5)
+                backgroundLayer.borderColor = hoverBorder.cgColor
+                backgroundLayer.shadowOpacity = 0
+            } else {
+                backgroundLayer.borderWidth = 0
+                backgroundLayer.borderColor = nil
+                if !isLifted { backgroundLayer.shadowOpacity = 0 }
+            }
             // The flush corner: the content's own glass (`Palette.folderTabFill`: what the content paints, with the
-            // chrome's shade cut away under the tab), so the tab and the card read as one shape and the same
-            // transparency. Where that would not stand out of the chrome, the selection fill.
-            let folder = Palette.folderTabFill ?? selection
-            if runsIntoCard { backgroundLayer.backgroundColor = gooFill == nil ? folder.cgColor : nil }
-            for feet in [cornerFeetLayer, gooFill] { feet?.fillColor = folder.cgColor }
-            if isLifted {
+            // chrome's shade cut away under the tab), or the active website's chrome color in Connected Tab Sheet,
+            // so the tab, its concave fillets, and the omnibar read as one continuous surface.
+            let site = activeSiteChrome
+            let folderCGColor = site?.fill ?? (Palette.folderTabFill ?? selection).cgColor
+            if runsIntoCard { backgroundLayer.backgroundColor = gooFill == nil ? folderCGColor : nil }
+            for feet in [cornerFeetLayer, gooFill] { feet?.fillColor = folderCGColor }
+            if isLifted && !shellActivePill {
                 // The floating-card token (`Palette.elevatedBackground`, the window a step toward the text) keeps the
                 // tabs sliding under it quiet: solid when opaque, thicker glass when translucent.
                 // glass-opaque-allow: `dragLiftFill` keeps it translucent over glass; solid only in an opaque window.
@@ -393,7 +446,7 @@ final class TabCell {
                 backgroundLayer.backgroundColor = WindowBackdrop.dragPreview(themeScope).dragLiftFill(lift).cgColor
             }
             // A hibernated tab keeps its title color (Chrome's discarded tabs do too); the ring marks it.
-            let text = isSelected ? Palette.textPrimary : Palette.textSecondary
+            let text = site?.ink ?? (isSelected ? Palette.textPrimary : Palette.textSecondary)
             hibernationRingLayer?.strokeColor = Self.hibernationRingColor.cgColor
             applyNeedsYouGlowColor()
             titleLayer.foregroundColor = text.cgColor
@@ -512,11 +565,16 @@ final class TabCell {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        backgroundLayer.frame = bounds
-        layoutNeedsYouGlow(pill: bounds, onPath: onPath)
+        // In Connected Tab Sheet, unselected and hovered tabs float as detached pills (matching Shell)
+        // with clean breathing room above the card rim and beside the selected tab's concave fillets.
+        let floatsInConnectedSheet = CornerFlush.isShellActive && TabLayoutStyle.current == .connectedSheet
+            && !runsIntoCard && !isLifted && bounds.width > 12 && bounds.height > 12
+        let pillFrame = floatsInConnectedSheet ? bounds.insetBy(dx: 1.5, dy: 1) : bounds
+        backgroundLayer.frame = pillFrame
+        layoutNeedsYouGlow(pill: pillFrame, onPath: onPath)
         layoutSeparator(slot: slot, pill: bounds)
         // At most half the pill's height: a capsule (`appearance.tabShape` rounded) on a pill shorter than the tab.
-        backgroundLayer.cornerRadius = min(m.cornerRadius, bounds.height / 2)
+        backgroundLayer.cornerRadius = min(m.cornerRadius, pillFrame.height / 2)
         // A folder tab takes the circular curve of its shade cut-out and fillets (``folderPath()``, ``feetPath``), so a
         // squircle `tabs.cornerCurve` leaves no halo of shade at its top corners.
         backgroundLayer.cornerCurve = runsIntoCard ? .circular : Metrics.tabCornerCurve
