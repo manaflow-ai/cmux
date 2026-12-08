@@ -35,6 +35,10 @@ path = "tests/test_advisory_job_names.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_allowlist_json.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_agent_bridge_contract_ops.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_agent_bridge_contract_ops.py"
@@ -348,6 +352,10 @@ path = "tests/test_ensure_ghosttykit_zig.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ensure_openssl_pq.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ensure_setup_node.py"
 lane = "linux-guard"
 
@@ -436,6 +444,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_gallery_select.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_gate_read_errors.py"
 lane = "linux-guard"
 
 [[test]]

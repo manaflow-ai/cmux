@@ -143,6 +143,7 @@ describe("editors", () => {
             continue;
           if (cards.includes("computerUse") && COMPUTER_USE_ROWS.has(row.key)) continue;
           if (cards.includes("cloudCompute") && row.key === "cloud.defaultMachineSize") continue;
+          if (cards.includes("cloudModels") && row.key === "cloud.useMyGitHubLogin") continue;
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: cut row drawn on ${category.id}`);
         }
