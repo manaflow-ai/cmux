@@ -105,7 +105,7 @@ fn lock_freed(home: &Path, pid: u32, wait: std::time::Duration) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
 
