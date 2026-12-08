@@ -1436,6 +1436,15 @@ fn send_through_store(
                 Some(sent.written),
             )
         }
+        // The person's store is full: this push copies over the link, said once.
+        Err(error) if error.downcast_ref::<store::QuotaExceeded>().is_some() => {
+            let message = format!("{error:#}; this copy goes over the link");
+            eprintln!(
+                "{}",
+                json!({"store": {"used": false, "code": "sync.quota_exceeded", "error": message}})
+            );
+            (json!({"used": false, "code": "sync.quota_exceeded", "error": message}), None)
+        }
         Err(error) => (json!({"used": false, "error": format!("{error:#}")}), None),
     })
 }
