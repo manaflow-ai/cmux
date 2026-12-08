@@ -1443,6 +1443,10 @@ if [[ -n "$TAG" ]]; then
     exec python3 "$SCRIPT_DIR/lib/tagged-reload-lock.py" \
       "$TAG_SLUG" "$0" "${RELOAD_ORIGINAL_ARGS[@]}"
   fi
+  # The lock's pids are new on every reload, and nothing this script starts reads them. Left exported,
+  # they reached xcodebuild, which hands its whole environment to SwiftPM, which keys its manifest cache
+  # by it: every reload re-evaluated every package manifest and planned a new build description.
+  unset CMUX_RELOAD_TAG_LOCK_OWNER CMUX_RELOAD_TAG_LOCK_WATCHER
   if [[ "$NAME_SET" -eq 0 ]]; then
     APP_NAME="cmux DEV ${TAG_SLUG}"
   fi
@@ -1836,6 +1840,25 @@ fi
 if [[ "${CMUX_DISABLE_AUTOMATIC_PACKAGE_RESOLUTION:-}" == "1" ]]; then
   XCODEBUILD_ARGS+=(-disableAutomaticPackageResolution)
 fi
+# A Debug reload skips SwiftPM's resolve and fetch when nothing it reads changed since the last
+# build that resolved here: every Package.swift and Package.resolved, the project's package
+# references and the Xcode version, keyed by content (scripts/lib/package-resolution-key.sh).
+# Any change, missing checkouts or CMUX_PACKAGE_RESOLUTION_ALWAYS=1 resolves as before.
+PACKAGE_RESOLUTION_STAMP=""
+PACKAGE_RESOLUTION_KEY=""
+if [[ "$BUILD_CONFIGURATION" == Debug && -n "$DERIVED_DATA" && "${CMUX_PACKAGE_RESOLUTION_ALWAYS:-0}" != 1 ]]; then
+  # shellcheck source=scripts/lib/package-resolution-key.sh
+  source "$SCRIPT_DIR/lib/package-resolution-key.sh"
+  PACKAGE_RESOLUTION_STAMP="$DERIVED_DATA/.cmux-package-resolution.key"
+  PACKAGE_RESOLUTION_KEY="$(cmux_package_resolution_key "$SCRIPT_DIR/..")" || PACKAGE_RESOLUTION_KEY=""
+  if cmux_package_resolution_current "$PACKAGE_RESOLUTION_STAMP" "$PACKAGE_RESOLUTION_KEY" \
+      "${CMUX_SOURCE_PACKAGES_DIR:-$DERIVED_DATA/SourcePackages}"; then
+    echo "==> Package graph unchanged since the last resolve (${PACKAGE_RESOLUTION_KEY:0:12}); skipping package resolution"
+    XCODEBUILD_ARGS+=(-disableAutomaticPackageResolution -skipPackageUpdates)
+  else
+    rm -f "$PACKAGE_RESOLUTION_STAMP"
+  fi
+fi
 if [[ -z "$TAG" ]]; then
   XCODEBUILD_ARGS+=(
     INFOPLIST_KEY_CFBundleName="$APP_NAME"
@@ -1942,6 +1965,7 @@ if [[ "${CMUX_SWIFT_INCREMENTAL_DIAGNOSTICS:-0}" == "1" ]]; then
 else
   SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE=0
 fi
+[[ "${CMUX_BUILD_TIMING_SUMMARY:-0}" == 1 ]] && XCODEBUILD_ARGS+=(-showBuildTimingSummary)
 if reload_skips_app_module_emission "$(selected_xcode_version)"; then
   # A dev build runs the app; nothing imports its Swift module (only cmuxTests,
   # which reload never builds) and no Objective-C includes its generated header.
@@ -1981,10 +2005,12 @@ if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
 fi
 XCODEBUILD_ARGS+=(build)
 
+# The last build's app stays in place: Xcode updates it incrementally. Removing it before every
+# build made a one-line Swift edit recopy every resource and framework, re-run every script
+# phase and re-sign (137 s against 71 s on a no-change reload). A failed build still removes it
+# (reload_finalize), so a stale app never outlives one.
 if [[ -n "$BUILD_PRODUCTS_DEBUG_DIR" ]]; then
   mkdir -p "$BUILD_PRODUCTS_DEBUG_DIR"
-  cleanup_incomplete_xcodebuild_outputs
-  XCODEBUILD_CLEANED_OUTPUTS=0
 fi
 
 # One lock dir per user whatever the caller's environment: an ssh session has no
@@ -2272,6 +2298,9 @@ if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == "1" ]]; then
 fi
 validate_app_bundle "$APP_PATH" "$APP_EXECUTABLE_NAME"
 XCODEBUILD_OUTPUT_VALID=1
+if [[ -n "$PACKAGE_RESOLUTION_STAMP" && -n "$PACKAGE_RESOLUTION_KEY" ]]; then
+  printf '%s\n' "$PACKAGE_RESOLUTION_KEY" > "$PACKAGE_RESOLUTION_STAMP"
+fi
 
 if [[ "${SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE:-0}" -eq 1 ]]; then
   incremental_receipt="${RELOAD_LOG}.incremental.json"
