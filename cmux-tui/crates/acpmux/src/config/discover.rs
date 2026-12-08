@@ -7,7 +7,7 @@ use super::{HarnessKind, HarnessProfile, which};
 /// The agents cmux knows by name: the table this discovery and `cmux setup mcp` read.
 #[path = "known_harnesses.rs"]
 pub mod known_harnesses;
-pub use known_harnesses::{KNOWN_HARNESSES, KnownHarness, known_harness};
+use known_harnesses::KNOWN_HARNESSES;
 
 /// Look for agent adapters in the acpx config and on PATH.
 pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
