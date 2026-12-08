@@ -1,0 +1,52 @@
+{
+  "title": "Settings > Models with one ChatGPT account added twice (\"ChatGPT 2\" and \"ChatGPT 3\", demo tokens): the page lists it once, as \"ChatGPT\" (PR 77249). Light and dark. The seed writes only its own /tmp folders and two new route files; it never touches an existing login.",
+  "settings": {},
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "Seed one ChatGPT account from two added logins (demo tokens)",
+      "daemon": true,
+      "cmux": [
+        "workspace",
+        "current",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "echo IyBDYXB0dXJlLW9ubHkgZGVtbyBzZWVkICh0b3VyIG1vZGVscy1vbmUtcm93LXBlci1hY2NvdW50KTogb25lIENoYXRHUFQgYWNjb3VudCBzaWduZWQgaW4gdGhyb3VnaAojIHR3byBhZGRlZCBsb2dpbnMuIE5ldmVyIHRvdWNoZXMgYW4gZXhpc3RpbmcgbG9naW46IGl0IHdyaXRlcyBvbmx5IGl0cyBvd24gZm9sZGVycyB1bmRlciAvdG1wIGFuZAojIHR3byByb3V0ZSBmaWxlcyB0aGF0IGRvIG5vdCBleGlzdCB5ZXQuCmltcG9ydCBiYXNlNjQsIGpzb24sIG9zLCBzeXMKZGVmIGI2NChkKTogcmV0dXJuIGJhc2U2NC51cmxzYWZlX2I2NGVuY29kZShqc29uLmR1bXBzKGQpLmVuY29kZSgpKS5kZWNvZGUoKS5yc3RyaXAoIj0iKQpjbGFpbXMgPSB7InN1YiI6ICJ1c2VyLWRlbW8iLCAiZW1haWwiOiAiZGVtb0BleGFtcGxlLmNvbSIsCiAgICAgICAgICAiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjogeyJjaGF0Z3B0X2FjY291bnRfaWQiOiAiYWNjdC1kZW1vIiwgImNoYXRncHRfcGxhbl90eXBlIjogInBsdXMifX0KYXV0aCA9IHsidG9rZW5zIjogeyJpZF90b2tlbiI6IGI2NCh7ImFsZyI6ICJub25lIn0pICsgIi4iICsgYjY0KGNsYWltcykgKyAiLnNpZyIsCiAgICAgICAgICAgICAgICAgICAiYWNjZXNzX3Rva2VuIjogImRlbW8iLCAicmVmcmVzaF90b2tlbiI6ICJkZW1vIiwgImFjY291bnRfaWQiOiAiYWNjdC1kZW1vIn19CmhvbWUgPSBvcy5wYXRoLmV4cGFuZHVzZXIoIn4iKQpjZmcgPSBvcy5lbnZpcm9uLmdldCgiQ01VWF9ORVhUX0NPTkZJR19GSUxFIikgb3Igb3MucGF0aC5qb2luKGhvbWUsICIuY29uZmlnL2NtdXgtbmV4dC9jbXV4LW5leHQuanNvbiIpCmlmIGNmZy5zdGFydHN3aXRoKCJ+Iik6IGNmZyA9IGhvbWUgKyBjZmdbMTpdCnJvdXRlcyA9IG9zLnBhdGguam9pbihvcy5wYXRoLmRpcm5hbWUoY2ZnKSwgInJvdXRlcyIpCm9zLm1ha2VkaXJzKHJvdXRlcywgZXhpc3Rfb2s9VHJ1ZSkKZm9yIHJpZCwgbmFtZSBpbiAoKCJkZW1vLWNoYXRncHQtYSIsICJDaGF0R1BUIDIiKSwgKCJkZW1vLWNoYXRncHQtYiIsICJDaGF0R1BUIDMiKSk6CiAgICByb3V0ZSA9IG9zLnBhdGguam9pbihyb3V0ZXMsIHJpZCArICIudG9tbCIpCiAgICBpZiBvcy5wYXRoLmV4aXN0cyhyb3V0ZSk6IHN5cy5leGl0KCJyZWZ1c2luZzogIiArIHJvdXRlICsgIiBleGlzdHMiKQogICAgZm9sZGVyID0gIi90bXAvY211eC1tb2RlbHMtZGVtby8iICsgcmlkCiAgICBvcy5tYWtlZGlycyhmb2xkZXIsIGV4aXN0X29rPVRydWUpCiAgICB3aXRoIG9wZW4ob3MucGF0aC5qb2luKGZvbGRlciwgImF1dGguanNvbiIpLCAidyIpIGFzIGY6IGpzb24uZHVtcChhdXRoLCBmKQogICAgd2l0aCBvcGVuKHJvdXRlLCAidyIpIGFzIGY6CiAgICAgICAgZi53cml0ZSgnbmFtZSA9ICIlcyJcbmtpbmQgPSAiZGlyZWN0LXN1YnNjcmlwdGlvbiJcbmZhbWlsaWVzID0gWyJjb2RleCJdXG5hY2NvdW50X2hvbWUgPSAiJXMiXG4nICUgKG5hbWUsIGZvbGRlcikpCnByaW50KCJzZWVkZWQiLCByb3V0ZXMpCg== | base64 -d | python3 -I -; clear\r"
+      ],
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "Settings > Models, light",
+      "cmux": [
+        "action",
+        "run",
+        "palette.addHarness"
+      ],
+      "wait": 5
+    },
+    {
+      "title": "Settings > Models, dark",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "dark"
+        }
+      },
+      "wait": 2,
+      "optional": "debug.appearance is DEBUG only"
+    }
+  ]
+}
