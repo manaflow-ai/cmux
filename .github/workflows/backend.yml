@@ -428,7 +428,7 @@ jobs:
     # 2026-11-20 LINUX_RUNNER was blacksmith-4vcpu (serving) while linux_8 was blacksmith-8vcpu, and this job alone
     # skipped LINUX_RUNNER: staging's test sat queued 25+ min (run 44637914493 attempt 3) with no 8 vCPU job running.
     # Why: needs Docker (services); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'nscloud-ubuntu-24.04-amd64-8x32' }}
     # 55 for its own steps, plus up to 40 to rerun API Worker shards whose runner died (see that step).
     timeout-minutes: 95
     services:
@@ -782,7 +782,7 @@ jobs:
     needs: migrations-development
     if: ${{ !cancelled() && !failure() && needs.migrations-development.result == 'success' && ((vars.CMUX_NEXT_PREVIEW_BROKER_ENABLED == '1' && github.event_name == 'pull_request' && github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'codex/vm-api-cloud-')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
     # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (docker (buildx, wrangler container builds): cmux-has-netem keeps it on a pool VM, off lane-host runners, which have no docker)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-8x32' }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 30
     concurrency:
       group: backend-preview-${{ github.event.pull_request.number }}
