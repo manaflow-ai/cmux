@@ -289,8 +289,10 @@ final class HomeService {
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
                 reloadList(connection)
                 // Home opened before the owner answered, or the owner came back
-                // after a stop: start the host now if it does not run.
-                if homeWasOpened { homeDidOpen(asked: false) }
+                // after a stop: start the host now if it does not run. Without Home, a
+                // host that runs or ran here is adopted and watched, so one an update
+                // hands off is started again (2026-12-07: dead until a message).
+                if homeWasOpened { homeDidOpen(asked: false) } else { brain.ownerConnected(homeOpened: false) }
                 // The Chief tab may wait on this owner (a local Chief with history
                 // takes it back from a placed chief): check it again now, unless the running ensure waits for this owner (CMUX-571).
                 if let local = services.machines.local.connection, !ensureOwner.follows(current: ensure.generation, connected: connection),
