@@ -92,7 +92,7 @@ struct PersonalChoiceReadersWakeTests {
         let coordinator = services.themes
         let shown = Array(store.workspaces.prefix(tabItems))
         var now: [(String, @MainActor () -> Void)] = [("theme", {
-            _ = ThemeCoordinator.themeInputs(store, coordinator.terminalThemes, coordinator.workspaceBackgrounds,
+            _ = ThemeCoordinator.themeInputs(store, coordinator.workspaceBackgrounds,
                                              coordinator.workspaceOpacities, coordinator.appearanceScopes)
         })]
         var old: [(String, @MainActor () -> Void)] = [("theme", { _ = store.personal.workspaces.map(\.theme) })]

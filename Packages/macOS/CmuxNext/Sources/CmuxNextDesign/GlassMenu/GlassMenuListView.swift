@@ -85,22 +85,34 @@ final class GlassMenuListView: NSView {
         }
         var subtitle: String?
         if #available(macOS 14.4, *) { subtitle = item.subtitle }
-        let row = PopupRowView(leading: iconColumn ? icon(item.image) : nil, title: item.title, subtitle: subtitle,
-                               trailing: trailing(item), layout: layout)
-        row.isEnabled = item.isEnabled
+        let isHeader = !item.isEnabled && item.action == nil && item.submenu == nil
+            && (subtitle != nil || item.image != nil || item.identifier?.rawValue.hasSuffix(".header") == true)
+        let destructive = look.destructiveInk == .standard && item.isEnabled && Self.isDestructive(item)
+        let row = PopupRowView(leading: iconColumn ? icon(item.image, destructive: destructive) : nil, title: item.title, subtitle: subtitle,
+                               trailing: trailing(item), layout: layout, interactive: !isHeader)
+        if !isHeader { row.isEnabled = item.isEnabled }
+        if destructive { row.titleLabel.ink = .danger }
         if look.subtitle == .muted { row.subtitleLabel.ink = .tertiary }
         if let identifier = item.identifier { row.setAccessibilityIdentifier(identifier.rawValue) }
-        row.setAccessibilityRole(.menuItem)
+        if !isHeader { row.setAccessibilityRole(.menuItem) }
         return row
     }
 
-    private func icon(_ image: NSImage?) -> NSView {
+    private static func isDestructive(_ item: NSMenuItem) -> Bool {
+        guard let attributed = item.attributedTitle, attributed.length > 0,
+              let color = attributed.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        else { return false }
+        return color == .systemRed
+    }
+
+    private func icon(_ image: NSImage?, destructive: Bool = false) -> NSView {
         let view = ThemedImageView()
-        view.image = image?.fittedToMenuIconBox()
+        let isTemplate = image?.isTemplate ?? true
+        view.image = isTemplate ? image?.fittedToMenuIconBox() : image
         view.imageScaling = .scaleProportionallyDown
         // A symbol in the secondary ink, as the Codex menu's light icons: the text leads the row. The glass's veil
         // holds that ink at 3:1 or more in every theme (``GlassMenuMaterial/veil(for:)``). An avatar keeps its colors.
-        if image?.isTemplate ?? true { view.ink = .secondary }
+        if isTemplate { view.ink = destructive ? .danger : .secondary }
         NSLayoutConstraint.activate([
             view.widthAnchor.constraint(equalToConstant: MenuMetrics.iconSize),
             view.heightAnchor.constraint(equalToConstant: MenuMetrics.iconSize),

@@ -116,9 +116,9 @@ public final class AppStore {
     }
     public var feed: [FeedEvent]
     /// The last tab the user had open per workspace on this device,
-    /// persisted across launches through `tabMemory`.
-    public private(set) var lastTabByWorkspace: [String: String] = [:]
-    @ObservationIgnored private let tabMemory: TabMemory
+    /// persisted across launches through `tabMemory` (a row a workspace, never the whole map).
+    public internal(set) var lastTabByWorkspace: [String: String] = [:]
+    @ObservationIgnored let tabMemory: TabMemory
     /// Load state of the active team's live data (skeletons until the first
     /// `hello` frame; a failure shows the list-level error state).
     public var teamDataState: LoadState = .loaded
@@ -520,7 +520,7 @@ public final class AppStore {
         lastActiveTabByWorkspace[workspaceID] = tabID
         guard lastTabByWorkspace[workspaceID] != tabID else { return }
         lastTabByWorkspace[workspaceID] = tabID
-        tabMemory.save(lastTabByWorkspace)
+        tabMemory.set(tabID, for: workspaceID)
     }
 
     /// The workspace `id`. One id can be listed under two of the team's Macs: a Mac that
@@ -624,7 +624,7 @@ public final class AppStore {
     public func removePending(_ placeholderID: String) {
         pendingWorkspaceIDs.remove(placeholderID)
         workspaces.removeAll { $0.id == placeholderID }
-        if lastTabByWorkspace.removeValue(forKey: placeholderID) != nil { tabMemory.save(lastTabByWorkspace) }
+        if lastTabByWorkspace.removeValue(forKey: placeholderID) != nil { tabMemory.set(nil, for: placeholderID) }
         lastActiveTabByWorkspace[placeholderID] = nil
         if requestedTabByWorkspace[placeholderID] != nil { requestedTabByWorkspace[placeholderID] = nil }
     }
@@ -647,7 +647,7 @@ public final class AppStore {
         let workspaceID = resolvedWorkspaceID(workspaceID)
         guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return nil }
         let removed = workspaces.remove(at: index)
-        if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
+        if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.set(nil, for: workspaceID) }
         lastActiveTabByWorkspace[workspaceID] = nil
         return (removed, index)
     }
@@ -722,7 +722,7 @@ public final class AppStore {
                 noteOpened(tabID: next.id, in: workspaceID)
             } else {
                 lastActiveTabByWorkspace[workspaceID] = nil
-                if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
+                if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.set(nil, for: workspaceID) }
             }
         }
         return next

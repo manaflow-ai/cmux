@@ -32,7 +32,7 @@ import {
 import { MODEL_ROUTE_ACCOUNT_HEADER } from "@cloud-ts/protocol/ext/model-route";
 import type { InferenceRetention, InferenceRetentionChange, InferenceStatus } from "@cloud-ts/protocol/ext/model-route";
 import { OTHER_PLAN_UPGRADE_TO, PLAN_PRICING } from "@cloud-ts/protocol/ext/pricing";
-import type { AccountUsage, CreditBalance, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
+import type { AccountUsage, CreditBalance, CreditPack, LimitDetails, PricedPlanId, UsageBar } from "@cloud-ts/protocol/ext/pricing";
 import { CREDIT_PACKS, PRICING_VERSION, packCredits } from "@cloud-ts/protocol/ext/pricing";
 import { INFERENCE_CONSENT_CODE, INFERENCE_SPEND_CAP_CODE, INFERENCE_UNAVAILABLE_CODE } from "@cloud-ts/protocol/ext/model-route";
 import type { PlanResponse } from "@cloud-ts/protocol/ext/plan";
@@ -81,7 +81,28 @@ export function includedOffers(
 }
 
 /** The cmux model router's `GET /v1/inference/credits`. */
-type RouterCredits = { enabled: boolean; can_grant: boolean; can_buy?: boolean; balance?: CreditBalance };
+type RouterCredits = {
+  enabled: boolean;
+  can_grant: boolean;
+  can_buy?: boolean;
+  balance?: CreditBalance;
+  /** The machine minutes balance, where the router keeps it apart from model usage. */
+  machine_minutes?: { minutes?: number; can_buy?: boolean; expires_at?: number | null };
+  /** The packs the router sells, of either kind; absent on a router with one balance. */
+  packs?: { id?: unknown; kind?: unknown; price_usd?: unknown; credits?: unknown; minutes?: unknown }[];
+};
+/** The packs a billing page offers: the router's own list where it says one (two kinds), else the one balance's. */
+export function packsOffered(credits: RouterCredits | null | undefined): CreditPack[] {
+  if (!credits?.enabled) return [];
+  if (!Array.isArray(credits.packs)) return CREDIT_PACKS.map((p) => ({ ...p, grants: packCredits(p), inference_credits: packCredits(p) }));
+  return credits.packs.flatMap((p) => {
+    if (typeof p.id !== "string" || typeof p.price_usd !== "number" || typeof p.credits !== "number") return [];
+    const minutes = p.kind === "machine_minutes";
+    if (minutes && typeof p.minutes !== "number") return [];
+    // `credits` is the cents paid, as the one balance's packs say it; what the pack grants is `grants`.
+    return [{ id: p.id, price_usd: p.price_usd, credits: Math.round(p.price_usd * 100), grants: p.credits, kind: minutes ? ("machine_minutes" as const) : ("inference" as const), ...(minutes ? { minutes: p.minutes as number } : { inference_credits: p.credits }) }];
+  });
+}
 import { MODEL_DIRECT_ENV, MODEL_ROUTE_THREAD_ENV } from "@cloud-ts/protocol/ext/model-route";
 import { visibleTo } from "../control.ts";
 import { plansFor } from "./plans.ts";
@@ -1037,7 +1058,7 @@ export function modelRoute(): ModelRouteFeature {
           const r = await router(req, rc.principal?.userId, "/retention", change);
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
         },
-        // Prepaid credits, one balance, as the router keeps it for the person's team.
+        // Prepaid credits as the router keeps them for the person's team (model usage, and machine minutes apart).
         "GET /v1/model-route/credits": async (req, rc) => {
           const r = await router(req, rc.principal?.userId, "/credits");
           return "reason" in r ? json({ state: "unavailable", reason: r.reason }, r.reason === "upstream" ? 502 : 409) : json(r.body, r.status);
@@ -1052,6 +1073,7 @@ export function modelRoute(): ModelRouteFeature {
         },
         // The payment page of one pack (the router's `credits/checkout`): its URL, or the router's refusal as it is
         // ("purchases are not available here" wherever no payment is taken). The credits come from the paid event.
+        // The pack's id says what it is of (`pack_25` model usage, `pack_minutes_25` machine minutes).
         "POST /v1/model-route/credits/checkout": async (req, rc) => {
           const b = (await req.json().catch(() => null)) as { kind?: unknown; pack?: unknown; success_url?: unknown; cancel_url?: unknown } | null;
           if (!b || typeof b.pack !== "string" || typeof b.success_url !== "string" || typeof b.cancel_url !== "string") return json({ error: "name pack, success_url and cancel_url" }, 400);
@@ -1124,6 +1146,9 @@ export function modelRoute(): ModelRouteFeature {
             plan: { id: planId, label: priced?.label ?? (inc && "plan_label" in inc ? inc.plan_label : null), price_usd: priced?.price_usd ?? null, upgrade_to: upgradeOf(planId) },
             bars,
             credits: { balance: credits?.balance?.balance ?? 0, can_buy: credits?.can_buy === true, expires_at: credits?.balance?.expires_at ?? null },
+            ...(credits?.machine_minutes && typeof credits.machine_minutes.minutes === "number"
+              ? { machine_credits: { minutes: credits.machine_minutes.minutes, can_buy: credits.machine_minutes.can_buy === true, expires_at: credits.machine_minutes.expires_at ?? null } }
+              : {}),
             retained: {
               available: !!ret?.available,
               providers: ret?.providers ?? [],
@@ -1139,7 +1164,7 @@ export function modelRoute(): ModelRouteFeature {
             // the day it is).
             auto_top_up: { available: false, enabled: false, cap_usd: o?.cap_usd ?? 0, default_cap_usd: o?.default_cap_usd ?? 0, max_cap_usd: o?.max_cap_usd ?? 0, used_usd: o?.used_usd ?? 0 },
             // Buying is the billing area's: packs are offered where credits are spent.
-            packs: credits?.enabled ? CREDIT_PACKS.map((p) => ({ ...p, grants: packCredits(p), inference_credits: packCredits(p) })) : [],
+            packs: packsOffered(credits),
             can_buy: credits?.can_buy === true,
             can_grant: !!credits?.can_grant,
           } satisfies AccountUsage);

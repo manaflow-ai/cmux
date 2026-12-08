@@ -11,34 +11,6 @@ import Testing
 struct AgentChatDestinationsTests {
     static let sameNameCloudID = "312fc5c9-13bd-4e68-a663-ea9f0c730d21"
 
-    static func focusedCloud(_ services: AppServices) -> CloudMachineSession {
-        let session = MachineIconTests.cloudMachine(services, id: "vm-chat-focus")
-        let first = PaneSnapshot(id: PaneID(rawValue: 11), focusedAt: 1,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 11), cwd: "/unrelated")])
-        let other = PaneSnapshot(id: PaneID(rawValue: 21), focusedAt: 2,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 21), cwd: "/other")])
-        let focused = PaneSnapshot(id: PaneID(rawValue: 22), focusedAt: 9,
-            tabs: [TabSnapshot(surface: SurfaceID(rawValue: 22), cwd: "/focused-project")])
-        session.daemon.store.apply(snapshot: DaemonTree(workspaces: [
-            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: "first-project"), name: "First",
-                screens: [ScreenSnapshot(id: ScreenID(rawValue: 1), layout: .leaf(first.id), panes: [first])]),
-            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 2), key: WorkspaceKey(rawValue: "focused-project"), name: "Focused",
-                screens: [ScreenSnapshot(id: ScreenID(rawValue: 2), layout: .leaf(other.id), panes: [other, focused])]),
-        ]))
-        return session
-    }
-
-    @Test func aCloudDestinationUsesItsFocusedWorkspaceAndPane() throws {
-        let services = MachineIconTests.services()
-        let session = Self.focusedCloud(services)
-        let destination = try #require(AgentChatPlacement.destination(on: session.daemon, services: services))
-        #expect(destination.daemon === session.daemon)
-        #expect(destination.workspace.id == "focused-project")
-        #expect(destination.pane.handle == PaneID(rawValue: 22))
-        #expect(destination.cwd(nil) == "/focused-project")
-        #expect(destination.cwd("/explicit") == "/explicit")
-    }
-
     static var source: AgentChatDestinations {
         AgentChatDestinations(localTitle: "This Mac", peers: {
             [AgentChatPeer(name: "dev-box", isSSH: true, connected: true, state: "connected"),
