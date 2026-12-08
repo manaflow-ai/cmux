@@ -77,7 +77,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
   /// observers (a probe resized in each frame's callbacks, as composer-smooth-grow.test.ts reads).
   const sampler = ({ COMPOSER_MD_FIELD }: { COMPOSER_MD_FIELD: string }) => {
     const w = window as unknown as {
-      __sel: { frames: Frame[]; costs: unknown; start(): void; stop(): void };
+      __sel: { frames: Frame[]; costs: unknown; marks: Record<string, number>; start(): void; stop(): void };
     };
     // A scroller's thumb is drawn while it overflows with ink up: the stylesheet's ink (none at rest
     // under the app's fade, full while marked scrolling) or the fade's script-stepped one, both read
@@ -235,7 +235,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     await page.evaluate(() => window.cmuxPaintFrame());
   };
 
-  const measure = async (name: string, engine: BrowserType, throttle: number, prefill: number) => {
+  const measure = async (name: string, engine: BrowserType, throttle: number, prefill: number, hash: string) => {
     if (!(await probeEngineOrSkip(`composer-shift-enter-load ${name}`, name, engine))) return undefined;
     const browser: Browser = await engine.launch({ headless: true });
     try {
@@ -250,10 +250,18 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       const page = await context.newPage();
       await page.emulateMedia({ reducedMotion: "no-preference" });
       const { port } = vite!.httpServer!.address() as { port: number };
-      await page.goto(`http://127.0.0.1:${port}/?mock`);
-      await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, {
-        timeout: 90_000,
-      });
+      // A page that does not come up (the dev server busy compiling on a loaded host) is loaded again, up
+      // to three times: what is measured is the growth, not the first load.
+      for (let attempt = 1; ; attempt++) {
+        await page.goto(`http://127.0.0.1:${port}/?mock${hash}`);
+        try {
+          await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 90_000 });
+          break;
+        } catch (error) {
+          if (attempt >= 3) throw error;
+          console.log(`SHIFT-ENTER-LOAD-RETRY ${name} attempt ${attempt}`);
+        }
+      }
       const seeded = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug.loadSeed(60))) as Record<string, any>;
       expect(seeded.error).toBeUndefined();
       // The app's pane theme fades the agent chat's thumbs at rest (paneTheme.ts); the mock page may not.
@@ -453,19 +461,15 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       fieldMarksSet: marks.field,
       viewScrollEvents: marks.viewScrolls,
       fieldScrollEvents: marks.fieldScrolls,
-      viewScrollHeights: [...new Set(frames.map((frame) => frame.viewScrollHeight))].length,
+      viewScrollHeights: new Set(frames.map((frame) => frame.viewScrollHeight)).size,
       // The thumb jumps: a frame where the followed transcript is off its end (the thumb drawn short of
       // the bottom), and the thumb's length changing from frame to frame.
       viewOffEndFrames: frames.filter(
         (frame) => frame.viewScrollHeight - frame.viewScrollTop - frame.viewClientHeight > 0.5,
       ).length,
-      viewThumbLengths: [
-        ...new Set(
-          frames.map(
-            (frame) => Math.round((frame.viewClientHeight ** 2 / Math.max(1, frame.viewScrollHeight)) * 2) / 2,
-          ),
-        ),
-      ].length,
+      viewThumbLengths: new Set(
+        frames.map((frame) => Math.round((frame.viewClientHeight ** 2 / Math.max(1, frame.viewScrollHeight)) * 2) / 2),
+      ).size,
       framesRead: frames.length,
     };
     console.log(`SHIFT-ENTER-LOAD ${JSON.stringify(result)}`);
@@ -476,14 +480,17 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     ["chromium", chromium, 4],
     ["webkit", webkit, 1],
   ] as const)
-    for (const [draft, prefill] of [
-      ["one line", 0],
-      ["past the cap", 24],
+    // The default list (TanStackTranscript, list/listDockMotion.ts), and VirtualTranscript's own
+    // TranscriptView (`#anchoredList=0`, listFlag.ts), which takes the growth's room on its own.
+    for (const [draft, prefill, hash] of [
+      ["one line", 0, ""],
+      ["past the cap", 24, ""],
+      ["one line, TranscriptView", 0, "#anchoredList=0"],
     ] as const)
       test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): frames in budget, no thumb flashes, one transcript render a key`, async () => {
         const results: ReturnType<typeof report>[] = [];
         for (let index = 0; index < RUNS; index++) {
-          const run = await measure(name, engine, throttle, prefill);
+          const run = await measure(name, engine, throttle, prefill, hash);
           if (!run) return;
           results.push(report(`${name} ${draft}`, run));
         }

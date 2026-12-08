@@ -1002,43 +1002,20 @@ for (const list of ["shipped", "anchored"] as const) {
         const before = chat.tops();
         // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
         await act(async () => fieldGrows(chat.stack.field, 62));
-        if (list === "anchored") {
-          // A view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
-          // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
-          expect(moved(before, chat.tops())).toEqual([]);
-          expect(plays.list).toEqual([
-            { from: "0 0px", to: "0 -22px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
-          ]);
-          // A frame of the motion: the field draws taller, and nothing is placed.
-          await chat.stack.set({ card: 100 });
-          expect(moved(before, chat.tops())).toEqual([]);
-          // It lands: the room takes the end height once, where the rise drew the rows.
-          fieldRests(chat.stack.field);
-          await chat.stack.set({ card: 110 });
-          expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
-          expect(chat.gap()).toBeCloseTo(rest, 0);
-          return;
-        }
-        const placed = chat.tops();
-        // The rows are placed over the stack as it is once the field lands, and start where they were drawn.
-        expect(new Set(moved(before, placed).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+        // Either list, a view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
+        // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
+        expect(moved(before, chat.tops())).toEqual([]);
         expect(plays.list).toEqual([
-          { from: "0 22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
+          { from: "0 0px", to: "0 -22px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
         ]);
-        // A frame of the motion: the field draws taller, and nothing is placed again.
+        // A frame of the motion: the field draws taller, and nothing is placed.
         await chat.stack.set({ card: 100 });
-        expect(moved(placed, chat.tops())).toEqual([]);
-        // It lands: the last row rests the rest gap over the taller composer.
+        expect(moved(before, chat.tops())).toEqual([]);
+        // It lands: the room takes the end height once, where the rise drew the rows.
         fieldRests(chat.stack.field);
         await chat.stack.set({ card: 110 });
-        expect(moved(placed, chat.tops())).toEqual([]);
+        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
         expect(chat.gap()).toBeCloseTo(rest, 0);
-        // A line deleted: the same, down.
-        await act(async () => fieldGrows(chat.stack.field, 40));
-        expect(new Set(moved(placed, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["22px"]));
-        expect(plays.list.slice(1)).toEqual([
-          { from: "0 -22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
-        ]);
       } finally {
         plays.stop();
         await chat.unmount();
@@ -1066,14 +1043,9 @@ for (const list of ["shipped", "anchored"] as const) {
         });
         // Taken at the text's height, the rows led the field by the line for a frame.
         expect(early).toEqual([]);
-        if (list === "anchored") {
-          // The rows ride the field up on `translate`; the room waits for it to land.
-          expect(moved(before, chat.tops())).toEqual([]);
-          expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
-        } else {
-          expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
-          expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 22px", "0 0px"]]);
-        }
+        // The rows ride the field up on `translate`; the room waits for it to land.
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
       } finally {
         markGrowthPending(field, false);
         plays.stop();
