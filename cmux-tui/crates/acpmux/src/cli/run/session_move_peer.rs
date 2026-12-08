@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 const ENV: &str = "ACPMUX_MOVE_PEERS";
 
 #[derive(Debug, Deserialize)]
+// skew: strict local ACPMUX_MOVE_PEERS config must reject misspelled selectors.
 #[serde(deny_unknown_fields)]
 struct Selector {
     binary: Option<String>,
