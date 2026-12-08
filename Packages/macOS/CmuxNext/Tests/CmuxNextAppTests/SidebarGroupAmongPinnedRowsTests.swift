@@ -213,4 +213,27 @@ import Testing
         #expect(rig.list.blocks?.sections[run]?.items.map(\.id.rawValue) == ["itm_pin_b", "itm_pin_c"])
         #expect(rig.list.settling == nil && rig.list.landing == nil, "the drop still settles")
     }
+
+    /// The rule the list draws by while a group is dragged: each run of two items or more keeps its first item in its
+    /// own block and gives every later one a block of its own, in order, under a key no group's run has. A run of
+    /// one item and the section's order stay as they are, and cutting twice changes nothing more.
+    @Test func aRunIsCutIntoItsFirstItemAndOneLinePerLaterItem() {
+        let band = SidebarBandRuns(section: "s", items: ["a", "b", "c", "d", "e"], groups: ["g", "h"], order: ["a", "b", "g", "c", "d", "h", "e"])
+        #expect(band.runs.map(\.items) == [["a", "b"], ["c", "d"], ["e"]])
+        let lines = band.lined
+        #expect(lines.runs.map(\.items) == [["a"], ["b"], ["c"], ["d"], ["e"]])
+        #expect(lines.runs.map(\.key) == [
+            "s", SidebarBandRuns.lineKey(section: "s", item: "b"),
+            SidebarBandRuns.key(section: "s", after: "g"), SidebarBandRuns.lineKey(section: "s", item: "d"),
+            SidebarBandRuns.key(section: "s", after: "h"),
+        ])
+        #expect(lines.runs.map { SidebarBandRuns.isLine($0.key) } == [false, true, false, true, false])
+        #expect(lines.runs.allSatisfy { SidebarBandRuns.section(ofKey: $0.key) == "s" })
+        #expect(lines.run(of: "d")?.key == SidebarBandRuns.lineKey(section: "s", item: "d"))
+        #expect(lines.sequence == band.sequence)
+        #expect(lines.lined == lines)
+        // The layout puts a run whose key names no group of the section under the run before it: a line's key
+        // names none, whatever the groups are called.
+        #expect(SidebarBandRuns.group(ofKey: SidebarBandRuns.lineKey(section: "s", item: "b")) != "b")
+    }
 }

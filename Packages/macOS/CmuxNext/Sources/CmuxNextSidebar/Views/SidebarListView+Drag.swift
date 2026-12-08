@@ -9,6 +9,7 @@ extension SidebarListViewComponents {
         hoverCards.dismiss(.click)
         abandonSettle()
         endLanding()
+        releaseLines() // lines an ended group drag left (`SidebarListView+LineBlocks`)
         guard let pressed = displayed.row(for: press.key) else { return }
         let payload: DragPayload
         var hidden: Set<SidebarRowKey>
@@ -93,6 +94,9 @@ extension SidebarListViewComponents {
         drag.restFrame.size.width += stepIn
         drag.morphs = rows.count == 1 && !stacked // a stack keeps its shape, as a group's block does
         drag.liftBlock = content as? SidebarLiftBlockView
+        // A group has a place between any two rows of a run of item rows: the runs draw in lines while it is dragged
+        // (`SidebarListView+LineBlocks`). In place, before the drag reads the list: the lifted rows keep their frames.
+        if case .group = payload { holdLines() }
         self.drag = drag
         // The document's acceptance table: the drag's one reducer call before its drop.
         if let doc = model.docDrag, let items = doc.items(payload) {
@@ -419,6 +423,8 @@ extension SidebarListViewComponents {
             // hidden. It shows with its rows, in this transaction (u2455: it came back only at the next click).
             groupLineViews.showMissing(groupLines(displayed), in: self, above: decorations)
         }
+        // A group's card is gone: the runs it stood between draw in their own blocks again (`SidebarListView+LineBlocks`).
+        releaseLines()
         updateHover()
         if let anchor = drag.renameOnLand { inlineRename.beginGroup(of: anchor) }
     }
