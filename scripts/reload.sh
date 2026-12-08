@@ -937,14 +937,20 @@ measurement_derived_data_path() {
   echo "$(cd "$SCRIPT_DIR/.." && pwd -P)/.build/DerivedData/cmux-measure"
 }
 
-# The command that builds: xcodebuild. A measurement step's kept DerivedData can hold a module of the app
-# FFI that is older than its header, and that build fails with exit 65 ("has been modified since the module
-# file ... was built"), so its xcodebuild runs through stale-module-second-build.sh: after that failure it
-# clears the folder's build state and builds one more time. The helper runs inside the xcodebuild lock.
+# The command that builds: xcodebuild. CI builds also go through the diagnostics wrapper so a transient Xcode
+# build-service crash gets the one retry that the log explicitly requests. A measurement step's kept DerivedData
+# can hold a module of the app FFI that is older than its header, and that build fails with exit 65 ("has been
+# modified since the module file ... was built"), so its xcodebuild runs through stale-module-second-build.sh:
+# after that failure it clears the folder's build state and builds one more time. The helper runs inside the
+# xcodebuild lock and wraps the diagnostics command, so either retry still owns the same slot.
 set_xcodebuild_command() {
-  XCODEBUILD_COMMAND=(xcodebuild)
+  local build_command=(xcodebuild)
+  if [[ -n "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
+    build_command=("$SCRIPT_DIR/ci/run-xcodebuild-with-diagnostics.sh" -- xcodebuild)
+  fi
+  XCODEBUILD_COMMAND=("${build_command[@]}")
   if reload_is_measurement_step && [[ "$DERIVED_DATA" == "$(measurement_derived_data_path)" ]]; then
-    XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" xcodebuild)
+    XCODEBUILD_COMMAND=("$SCRIPT_DIR/cmux-next/stale-module-second-build.sh" "$DERIVED_DATA" "$RELOAD_LOG" "${build_command[@]}")
   fi
 }
 
