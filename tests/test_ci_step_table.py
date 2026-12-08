@@ -2719,7 +2719,10 @@ class PipelineTest(unittest.TestCase):
         # The job's base-red skip comes with them: while tooling-tests is red on the base, the linux job leaves
         # tooling-tests-N out of its run (not passed, so no skip is stored as a pass), and fails open.
         linux = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]["linux"]
+        restore = next(s for s in linux["steps"] if s.get("id") == "tooling-tests-base-red-cache")
         decide = next(s for s in linux["steps"] if s.get("id") == "tooling-tests-base-red")
+        self.assertEqual(restore["if"], decide["if"])
+        self.assertTrue(decide["if"].startswith("${{ inputs.only == '' && "))
         self.assertIn('scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests"',
                       decide["run"])
         self.assertIs(decide["continue-on-error"], True)
