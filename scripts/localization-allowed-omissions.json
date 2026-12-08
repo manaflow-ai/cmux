@@ -8727,5 +8727,26 @@
   "pageTab.title.disambiguated": {
     "class": "format",
     "source": "%1$@ — %2$@"
+  },
+  "settingsPage.github.grant.cli": {
+    "class": "brand",
+    "source": "GitHub CLI"
+  },
+  "settingsPage.github.grant.app": {
+    "source": "GitHub App: %@",
+    "identityLocales": {
+      "de": {
+        "reason": "GitHub App is a product name and the colon-then-status shape reads natively; the status is translated separately.",
+        "values": [
+          "GitHub App: %@"
+        ]
+      },
+      "pl": {
+        "reason": "GitHub App is a product name and the colon-then-status shape reads natively; the status is translated separately.",
+        "values": [
+          "GitHub App: %@"
+        ]
+      }
+    }
   }
 }
