@@ -72,32 +72,27 @@ function rowPackedToEnd(chip: HTMLElement): boolean {
 
 /// Builds a pinned Floating UI virtual anchor outside the React hook so React Compiler never sees
 /// getter literals or ref reads inside `useMemo`.
-function createPinnedAnchor(
-  chipRef: React.RefObject<HTMLButtonElement | null>,
-  triggerRef: React.RefObject<HTMLButtonElement | null>,
-): UiVirtualAnchor {
+function createPinnedAnchor(chipElement: HTMLButtonElement | null): UiVirtualAnchor {
   let pin: { rect: DOMRect; width: number; height: number } | undefined;
   const anchor: UiVirtualAnchor = {
     getBoundingClientRect: () => {
-      const chip = chipRef.current ?? triggerRef.current;
-      const view = chip?.ownerDocument.defaultView;
+      const view = chipElement?.ownerDocument.defaultView;
       const size = { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 };
       if (pin && pin.width === size.width && pin.height === size.height) return pin.rect;
-      const rect = chip?.getBoundingClientRect() ?? new DOMRect();
+      const rect = chipElement?.getBoundingClientRect() ?? new DOMRect();
       pin = rect.width > 0 ? { rect, ...size } : undefined;
       return rect;
     },
   };
   Object.defineProperty(anchor, "contextElement", {
     enumerable: true,
-    get: () => chipRef.current ?? triggerRef.current ?? undefined,
+    get: () => chipElement ?? undefined,
   });
   return anchor;
 }
 
 export function usePickerLayout(params: {
-  chipRef: React.RefObject<HTMLButtonElement | null>;
-  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  chipElement: HTMLButtonElement | null;
   modelsListElement: HTMLDivElement | null;
   side: "top" | "bottom";
   list: readonly QuickFamily[];
@@ -106,28 +101,27 @@ export function usePickerLayout(params: {
   tuneHasLevels: boolean;
   t: Translate;
 }) {
-  const { chipRef, triggerRef, modelsListElement, side, list, effort, fast, tuneHasLevels, t } = params;
+  const { chipElement, modelsListElement, side, list, effort, fast, tuneHasLevels, t } = params;
 
   // The chip's edge that stays put as its name changes.
   const [align, setAlign] = useState<"start" | "end">("start");
   useLayoutEffect(() => {
-    const chip = chipRef.current ?? triggerRef.current;
-    if (!chip) return;
-    const box = chip.getBoundingClientRect();
-    const column = chip.ownerDocument.querySelector(CHAT_COLUMN)?.getBoundingClientRect();
+    if (!chipElement) return;
+    const box = chipElement.getBoundingClientRect();
+    const column = chipElement.ownerDocument.querySelector(CHAT_COLUMN)?.getBoundingClientRect();
     const left = column?.left ?? 0;
-    const right = column?.right ?? chip.ownerDocument.defaultView?.innerWidth ?? box.right;
+    const right = column?.right ?? chipElement.ownerDocument.defaultView?.innerWidth ?? box.right;
     const endHalf = box.left + box.width / 2 > (left + right) / 2;
-    setAlign(rowPackedToEnd(chip) || endHalf ? "end" : "start");
-  }, [chipRef, triggerRef]);
+    setAlign(rowPackedToEnd(chipElement) || endHalf ? "end" : "start");
+  }, [chipElement]);
 
   // The menu stays where it opened: a pick renames the chip, and a changed name never moves the menu
   // under the pointer. A resized window places it again.
-  const anchor = useMemo<UiVirtualAnchor>(() => createPinnedAnchor(chipRef, triggerRef), [chipRef, triggerRef]);
+  const anchor = useMemo<UiVirtualAnchor>(() => createPinnedAnchor(chipElement), [chipElement]);
 
   // Column fades follow scroll, size, and row changes; observers tear down on unmount.
   const fadeWatch = useRef<(() => void) | null>(null);
-  const bodyRef = useCallback((body: HTMLDivElement | null) => {
+  const setBodyNode = useCallback((body: HTMLDivElement | null) => {
     fadeWatch.current?.();
     fadeWatch.current = null;
     if (!body || typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") return;
@@ -149,7 +143,7 @@ export function usePickerLayout(params: {
   const sizeHold = useRef<ResizeObserver | null>(null);
   const popupRef = useRef<HTMLElement | null>(null);
   const [popupNode, setPopupNode] = useState<HTMLElement | null>(null);
-  const frameRef = useCallback((frame: HTMLDivElement | null) => {
+  const setFrameNode = useCallback((frame: HTMLDivElement | null) => {
     sizeHold.current?.disconnect();
     sizeHold.current = null;
     const popup = frame?.parentElement;
@@ -353,8 +347,8 @@ export function usePickerLayout(params: {
   return {
     align,
     anchor,
-    bodyRef,
-    frameRef,
+    setBodyNode,
+    setFrameNode,
     natural,
     startResize,
     resetWidth: () => setModelMenuWidth(undefined),

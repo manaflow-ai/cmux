@@ -98,8 +98,12 @@ export function QuickModelColumns(props: QuickSurfaceProps) {
   return <ColumnsShell {...props} menu={{ ...props.menu, families }} />;
 }
 
-/// Always-mounted outer shell: owns only the trigger chip, focus-return on close, and AddAccountDialog
-/// (which stays open after the popover closes). Does zero catalog/layout/observer work while closed.
+function setRefCurrent<T>(ref: React.RefObject<T>, value: T) {
+  ref.current = value;
+}
+
+/// Always-mounted outer shell: owns only the trigger chip, focus-return on close, and cached accounts.
+/// Does zero catalog/layout/observer work while closed.
 function ColumnsShell({
   open,
   onOpenChange,
@@ -113,6 +117,7 @@ function ColumnsShell({
   if (sideOpen !== open) setSideOpen(open);
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const [chipElement, setChipElement] = useState<HTMLButtonElement | null>(null);
   const hasPendingPickRef = useRef(false);
   const opensRef = useRef(0);
   useLayoutEffect(() => {
@@ -155,16 +160,21 @@ function ColumnsShell({
   // Kept in the always-mounted shell so cached accounts, `picked`, and `switchFailed` survive close/reopen.
   // Does zero work while `open === false` (quickModelMenuModel.ts).
   const accounts = useAccountList(open, account);
+  const setButtonNode = useCallback(
+    (node: HTMLButtonElement | HTMLAnchorElement | null) => {
+      const el = node && node.tagName === "BUTTON" ? (node as HTMLButtonElement) : null;
+      buttonRef.current = el;
+      setChipElement(el);
+      setRefCurrent(trigger, el);
+    },
+    [trigger],
+  );
 
   return (
     <>
       <Button
         bare
-        ref={(node) => {
-          const el = node && node.tagName === "BUTTON" ? (node as HTMLButtonElement) : null;
-          buttonRef.current = el;
-          trigger.current = el;
-        }}
+        ref={setButtonNode}
         type="button"
         className="ui-button acpmux-picker-button"
         data-menu={chip["data-menu"]}
@@ -190,8 +200,7 @@ function ColumnsShell({
         <ColumnsPopoverSession
           id={press["aria-controls"]}
           side={side}
-          chipRef={buttonRef}
-          triggerRef={trigger}
+          chipElement={chipElement}
           menu={menu}
           accounts={accounts}
           onPendingChange={(hasPending) => {
@@ -213,8 +222,7 @@ function ColumnsShell({
 function ColumnsPopoverSession({
   id,
   side,
-  chipRef,
-  triggerRef,
+  chipElement,
   menu,
   accounts,
   onPendingChange,
@@ -224,8 +232,7 @@ function ColumnsPopoverSession({
 }: {
   id: string | undefined;
   side: "top" | "bottom";
-  chipRef: React.RefObject<HTMLButtonElement | null>;
-  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  chipElement: HTMLButtonElement | null;
   menu: ColumnsMenu;
   accounts: AccountListHandle;
   onPendingChange(hasPending: boolean): void;
@@ -381,8 +388,7 @@ function ColumnsPopoverSession({
 
   const ladder = focus ? levelsOf(focus) : [];
   const layout = usePickerLayout({
-    chipRef,
-    triggerRef,
+    chipElement,
     modelsListElement,
     side,
     list,
@@ -721,7 +727,7 @@ function ColumnsPopoverSession({
       {/* ui-allow: Up, Down, Left, Right and Return move through the columns, as in a column browser. */}
       {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the field's keys bubble here: arrows move the columns */}
       <div
-        ref={layout.frameRef}
+        ref={layout.setFrameNode}
         className="acpmux-cols-frame"
         onKeyDown={keyDown}
         onPointerDown={(event) => {
@@ -739,7 +745,7 @@ function ColumnsPopoverSession({
         }}
       >
         <div
-          ref={layout.bodyRef}
+          ref={layout.setBodyNode}
           className="acpmux-cols-body"
           style={
             layout.natural?.effort
