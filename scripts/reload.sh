@@ -39,6 +39,9 @@ NATIVE_ARCH=""
 TAG=""
 LAUNCH=0
 BUILD_ONLY=0
+# 1: a tagged Debug --launch loads its web UI from this checkout's dev server (--no-live-web: 0).
+LIVE_WEB="${CMUX_RELOAD_LIVE_WEB:-1}"
+LIVE_WEB_URL=""
 KEEP_APP=""
 CMUX_DEBUG_LOG=""
 CMUX_DEV_PORT=""
@@ -738,6 +741,14 @@ Options:
                          so macOS launches the freshly-built binary on cmd-click or --launch.
   --launch               Launch the app after building. Without this flag, the script
                          builds and prints the app path but does not open it.
+  --no-live-web          Launch on the bundled web UI. By default a tagged Debug
+                         --launch starts this checkout's webviews dev server in the
+                         background while it builds (scripts/cmux-next/dev-live-web.sh,
+                         one per checkout) and launches the app pointed at it
+                         (CMUX_NEXT_PAGES_DEV_URL, CMUX_NEXT_AGENT_PANE_DEV_URL):
+                         a save under webviews/src/ shows in the running app in
+                         about a second, no rebuild. Off in fleet steps and CI;
+                         CMUX_RELOAD_LIVE_WEB=0 turns it off too.
   --build-only           Build and validate a tagged app without replacing or
                          stopping the running tagged app, daemon, or tag state.
                          Cannot be combined with --launch.
@@ -1211,6 +1222,14 @@ while [[ $# -gt 0 ]]; do
       LAUNCH=1
       shift
       ;;
+    --live-web)
+      LIVE_WEB=1
+      shift
+      ;;
+    --no-live-web)
+      LIVE_WEB=0
+      shift
+      ;;
     --build-only)
       BUILD_ONLY=1
       shift
@@ -1632,6 +1651,21 @@ if [[ -x "$PWD/scripts/cmux-next/build-web-bundles.sh" ]]; then
   "$PWD/scripts/cmux-next/build-web-bundles.sh" || exit 1
 fi
 
+# The live web UI of a tagged Debug launch (--no-live-web turns it off): this checkout's webviews
+# dev server starts now, beside the compile, and the app launches pointed at it. After the bundle
+# build, so the two never install webviews/node_modules at once. A server the caller named
+# (CMUX_NEXT_PAGES_DEV_URL) wins; Release builds never read the variables (PageDevServer).
+if [[ "$LIVE_WEB" == 1 && "$LAUNCH" -eq 1 && -n "${TAG_SLUG:-}" && "$BUILD_CONFIGURATION" == Debug \
+      && -z "${CMUX_NEXT_PAGES_DEV_URL:-}" && -z "${CMUX_CI_STEP_CLASS:-}" && -z "${CI:-}" && -z "${NX_REMOTE:-}" \
+      && -x "$PWD/scripts/cmux-next/dev-live-web.sh" ]] && command -v bun >/dev/null 2>&1; then
+  if LIVE_WEB_PORT="$("$PWD/scripts/cmux-next/dev-live-web.sh" port 2>/dev/null)"; then
+    LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
+    LIVE_WEB_LOG="${TMPDIR:-/tmp}/cmux-dev-live-web-${TAG_SLUG}.log"
+    echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
+    nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+  fi
+fi
+
 CMUX_DEV_PORT="$(choose_cmux_dev_port)"
 CMUX_DEV_PORT_RANGE="$(choose_cmux_dev_port_range)"
 CMUX_DEV_PORT_END="$(choose_cmux_dev_port_end "$CMUX_DEV_PORT" "$CMUX_DEV_PORT_RANGE")"
@@ -1717,6 +1751,11 @@ reload_finalize() {
     # Sharing a build means a line, not a zipped bundle (docs/cmux-next/hot-reload.md, "Share your build").
     echo "Share it with a teammate (one line to send; a SHA when the commit is merged):"
     echo "  cmux app share --app $(printf '%q' "$APP_PATH")"
+  fi
+  if [[ -n "${LIVE_WEB_URL:-}" ]]; then
+    echo
+    echo "Live web UI (edits under webviews/src/ show in this app in about a second, no rebuild):"
+    echo "  $LIVE_WEB_URL   status: scripts/cmux-next/dev-live-web.sh status   off: --no-live-web"
   fi
   if [[ -n "${CMUX_DEV_ORIGIN:-}" ]]; then
     echo
@@ -2704,6 +2743,11 @@ if [[ "$LAUNCH" -eq 1 ]]; then
   # ... and every other page from the `bun run dev:pages` server (PageDevServer).
   if [[ -n "${CMUX_NEXT_PAGES_DEV_URL:-}" ]]; then
     TAG_LAUNCH_ENV+=(CMUX_NEXT_PAGES_DEV_URL="$CMUX_NEXT_PAGES_DEV_URL")
+  elif [[ -n "$LIVE_WEB_URL" ]]; then
+    # The live web UI above: one server for the pages and the agent chat. A page or chat opened
+    # before it answers gets its bundled files, and the next open gets the server's.
+    TAG_LAUNCH_ENV+=(CMUX_NEXT_PAGES_DEV_URL="$LIVE_WEB_URL")
+    [[ -n "${CMUX_NEXT_AGENT_PANE_DEV_URL:-}" ]] || TAG_LAUNCH_ENV+=(CMUX_NEXT_AGENT_PANE_DEV_URL="$LIVE_WEB_URL")
   fi
   if [[ -n "$AUTH_CREDENTIALS_FILE" ]]; then
     TAG_LAUNCH_ENV+=(CMUX_AUTH_CREDENTIALS_FILE="$AUTH_CREDENTIALS_FILE")

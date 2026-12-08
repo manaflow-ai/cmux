@@ -855,6 +855,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_dev_sign_identity.sh
 
+      - name: Validate a tagged Debug reload --launch starts the live web UI, and nothing else does
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: ./tests/test_reload_live_web.sh
+
       - name: Validate docs deployment authentication guard
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_docs_deploy_auth_guard.py
