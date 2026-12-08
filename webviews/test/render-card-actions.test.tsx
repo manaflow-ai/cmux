@@ -134,6 +134,22 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
   });
   expect(received).toEqual([]);
 
+  // Zero-size / hidden iframe in a non-zero viewport is rejected (blocks offscreen/hidden iframe spoofing)
+  act(() => {
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "echo hidden-frame-blocked" },
+        source: target,
+        origin: "null",
+      }),
+    );
+  });
+  expect(received).toEqual([]);
+
+  // Make the iframe visible in the viewport for normal action delivery
+  iframe.getBoundingClientRect = () =>
+    ({ top: 10, left: 10, bottom: 130, right: 410, width: 400, height: 120, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+
   // Opaque origin WITH valid capability token forwards once, blocks concurrent second action, and freezes resize while pending
   act(() => {
     dom.window.dispatchEvent(
