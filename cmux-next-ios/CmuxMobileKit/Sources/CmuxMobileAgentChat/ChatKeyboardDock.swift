@@ -223,6 +223,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         shownIdentity = ObjectIdentifier(store)
         super.init(nibName: nil, bundle: nil)
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
+        list.onReopen = { [weak self] in
+            guard let self else { return }
+            self.endFoldHold(force: true)
+            self.stopChase()
+            self.heldRoomRelease?.cancel()
+            self.heldRoomRelease = nil
+            self.slack = .zero
+            self.positionedInitially = false
+        }
         list.collectionView.willResizeContent = { [weak self] height in self?.transcriptWillResize(to: height) }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(

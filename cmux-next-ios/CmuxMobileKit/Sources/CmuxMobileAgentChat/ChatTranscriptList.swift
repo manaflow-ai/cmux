@@ -868,6 +868,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         source = .chat(store)
         lookup.context = ChatRowContext(store: store, surface: surface, turns: source.turns)
         builder = ChatTranscriptBuilder(diffs: store.diffs, mode: source.mode)
+        forgetRows()
+        observe()
+        reload()
+    }
+
+    /// The list shows nothing it showed: the next reload opens the chat (the newest screens are
+    /// measured before they go in, the rest ahead of the reader).
+    private func forgetRows() {
         rows = [:]
         revisions.removeAll()
         lookup.layouts.reset()
@@ -883,8 +891,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         fadeIn = []
         heldOnce = []
         loaded = false
-        observe()
-        reload()
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -1302,7 +1308,21 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let began = CACurrentMediaTime()
         showingAfterOffScreen = true
         defer { showingAfterOffScreen = false }
+        // Whole turns came while it was away, and the reader follows the newest: the list opens on
+        // them as a chat opened now does, its newest screens measured before they go in. Put in
+        // beside the rows it had, a long absence's rows went in past what one update measures
+        // (2 minutes of a fast stream: 791 rows in at estimated heights, resized on screen after).
+        let reopens = source.pagesHistory && steady != nil && loaded && surface.following
+            && store.turns.last.map { !committedTurns.contains($0.id) } == true
         UIView.performWithoutAnimation {
+            if reopens {
+                ChatPerfSignal.count("chat.offScreenReopened")
+                topJump = nil
+                seekLands = false
+                layout.room = (0, 0)
+                forgetRows()
+                onReopen?()
+            }
             reload()
             collectionView.layoutIfNeeded()
         }
@@ -1324,6 +1344,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     private var restsOffScreen = false
+    /// The list opens again on the newest turns (`showAfterOffScreen`): its controller places it anew.
+    var onReopen: (() -> Void)?
 
     /// On screen again: this list keeps the store's window, as before it rested.
     private func wakeFromOffScreen() {
