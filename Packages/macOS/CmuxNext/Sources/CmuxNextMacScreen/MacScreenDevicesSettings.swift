@@ -120,7 +120,7 @@ public final class MacScreenDevicesSettings {
             /// What kind of device it is (`macbook`, `iphone`), as its hub record says; null when it never said.
             var kind: String?
             /// Unlocalized hub platform (`macos`, `ios`, `linux`, `windows`), or null when absent.
-            var platformKey: String? = nil
+            var platformKey: String?
 
             enum CodingKeys: String, CodingKey {
                 case id, name, platform, fingerprint, fingerprintFull, online, presence, thisDevice, sharesText, access, screenAction, removeConfirm, kind, platformKey

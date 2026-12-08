@@ -5,6 +5,7 @@
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
+import type { CloudMachine } from "../cloud/ops";
 import { mockDevicesState } from "./mockProvider";
 import { cloudMachinesQuery } from "./sectionQueries";
 
@@ -289,14 +290,32 @@ test("each device draws its Settings outline glyph and dims when offline", async
   page.unmount();
 });
 
+function mockCloudMachine(id: string, name: string, status: CloudMachine["status"]): CloudMachine {
+  return {
+    id,
+    team: "team_test",
+    creator: "user_test",
+    name,
+    size: { cpu: 4, memory_mb: 8192, disk_mb: 32768 },
+    status,
+    image: { id: "cmux-ubuntu-latest", daemon_version: null },
+    host: null,
+    classic: false,
+    created_at: 1_700_000_000_000,
+    last_active_at: null,
+    idle_policy: { idle_seconds: 1800 },
+    error: null,
+  };
+}
+
 test("Other Devices excludes cmux Cloud VMs by kind, cloud machine metadata, and legacy lease records while keeping personal devices", async () => {
   const page = await open();
   const state = mockDevicesState();
   await act(async () => {
     page.store.queryClient.setQueryData(cloudMachinesQuery(page.store).queryKey, [
-      { id: "vm_chats_7", name: "cloud-chats-7", status: "running" },
-      { id: "vm_chats_8", name: "cloud-chats-8", status: "paused" },
-      { id: "vm_auto_demo", name: "auto-demo", status: "paused" },
+      mockCloudMachine("vm_chats_7", "cloud-chats-7", "running"),
+      mockCloudMachine("vm_chats_8", "cloud-chats-8", "paused"),
+      mockCloudMachine("vm_auto_demo", "auto-demo", "paused"),
     ]);
     page.provider.setDevices({
       ...state,
