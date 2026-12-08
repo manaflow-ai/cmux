@@ -436,6 +436,18 @@ fn internal() { let surface_id: u64 = 4; }
                 [(1, "boundary.surface"), (5, "boundary.surface")] * 2,
             )
 
+    def test_theme_css_variable_is_not_resource_vocabulary(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            source = 'const HELP: &str = "colors --cmux-bg, --cmux-surface; attach cmux-surface";\n'
+            write(tui / "crates/cmux-tui/src/cli/mcp/render_tool.rs", source)
+
+            findings, _ = CHECKER.scan_public_boundaries(tui)
+            self.assertEqual(
+                [(item.column, item.code) for item in findings],
+                [(source.index("cmux-surface\"") + 1, "boundary.surface")],
+            )
+
     def test_customization_topics_and_resource_selectors_in_one_help_literal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)

@@ -3560,6 +3560,11 @@ def _scan_region(
             # browser; only the dash-prefixed compatibility flag is exempt.
             if match.group(0) == "surface" and region[max(0, match.start() - 2):match.start()] == "--":
                 continue
+            # A cmux theme CSS custom property (`--cmux-surface`, named in the
+            # render tool's description for HTML pages) is a color token, not
+            # the resource vocabulary.
+            if match.group(0).startswith("cmux-") and region[max(0, match.start() - 2):match.start()] == "--":
+                continue
             # A terminal identity variable's name (`CMUX_SURFACE_ID`) is a
             # process-environment key the terminal carries, not vocabulary.
             if match.group(0) in terminal_env_names:
