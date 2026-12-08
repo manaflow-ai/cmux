@@ -85,6 +85,7 @@ public final class PaletteController {
         // and the palette comes back on the same page.
         model.performer = { [registry] handler in registry.reportingRefusal(handler) }
         model.onRefusal = { [weak self] _ in self?.presentAgain() }
+        model.onEditShortcut = { [weak self] id in self?.shortcutRecorder.begin(id) ?? false }
         model.onDropShortcutRecorder = { [weak self] in self?.shortcutRecorder.abandon() }
         model.scopePage = { [weak self] scope, context in self?.page(forScope: scope, context: context) }
         model.onAnnounce = { [weak self] text in
@@ -524,16 +525,14 @@ public final class PaletteController {
         if moved != panel.frame { panel.setFrame(moved, display: true) }
     }
 
-    /// Top-centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, at about a
-    /// sixth of its height, clamped to the visible screen.
+    /// Centered over the anchor view (``show(page:relativeTo:anchor:)``) or else the parent window, the card's top where
+    /// Yab's field puts it (``PaletteLayout/cardTop(in:card:)``), clamped to the visible screen.
     private func frame(for parent: NSWindow?, size: CGSize) -> NSRect {
         let screen = parent?.screen ?? NSScreen.main
         let visible = screen?.visibleFrame ?? NSRect(origin: .zero, size: size)
         let anchor = anchorRect(in: parent) ?? parent?.frame ?? visible
-        var origin = NSPoint(
-            x: anchor.midX - size.width / 2,
-            y: anchor.maxY - anchor.height / 6 - size.height + PaletteLayout.shadowMargin
-        )
+        let top = PaletteLayout.cardTop(in: anchor.height, card: size.height - 2 * PaletteLayout.shadowMargin)
+        var origin = NSPoint(x: anchor.midX - size.width / 2, y: anchor.maxY - top - size.height + PaletteLayout.shadowMargin)
         origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
         origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
         return NSRect(origin: origin, size: size)

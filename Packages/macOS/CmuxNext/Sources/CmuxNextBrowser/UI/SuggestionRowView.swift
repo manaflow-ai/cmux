@@ -8,7 +8,7 @@ import CmuxNextIcons
 /// (keyboard or mouse, the state machine decides) gets a rounded gray fill
 /// concentric with the card (`OmnibarStyle.rowCornerRadius`). The row itself only reports the pointer and clicks.
 final class SuggestionRowView: NSView {
-    var onClick: ((NSEvent.ModifierFlags) -> Void)?
+    var onClick: ((OmnibarInput.Disposition) -> Void)?
     /// Pointer inside (true) or leaving (false), at a screen point.
     var onPointer: ((Bool, CGPoint) -> Void)?
     var isHighlighted = false {
@@ -204,9 +204,23 @@ final class SuggestionRowView: NSView {
     override func mouseEntered(with event: NSEvent) { onPointer?(true, screenPoint(event)) }
     override func mouseMoved(with event: NSEvent) { onPointer?(true, screenPoint(event)) }
     override func mouseExited(with event: NSEvent) { onPointer?(false, screenPoint(event)) }
-    override func mouseUp(with event: NSEvent) { onClick?(event.modifierFlags) }
+    override func mouseUp(with event: NSEvent) {
+        if let disposition = clickDisposition(atWindowPoint: event.locationInWindow, flags: event.modifierFlags, button: 0) { onClick?(disposition) }
+    }
     override func mouseDown(with event: NSEvent) {}
-    override func accessibilityPerformPress() -> Bool { onClick?([]); return true }
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        if let disposition = clickDisposition(atWindowPoint: event.locationInWindow, flags: event.modifierFlags, button: event.buttonNumber) { onClick?(disposition) }
+    }
+    func clickDisposition(atWindowPoint point: NSPoint, flags: NSEvent.ModifierFlags, button: Int) -> OmnibarInput.Disposition? {
+        guard bounds.contains(convert(point, from: nil)) else { return nil }
+        if button == 2 { return flags.contains(.shift) ? .newForegroundTab : .newBackgroundTab }
+        return button == 0 ? OmnibarInput.Disposition(flags) : nil
+    }
+    override func accessibilityPerformPress() -> Bool { onClick?(.currentTab); return true }
 
     /// The event's location on screen. A tracking event is delivered to this
     /// row's window, so convert through it; `event.window` is nil when the

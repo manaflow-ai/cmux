@@ -42,9 +42,8 @@ extension PaletteModel {
             runCommand = command
             send(.activate(nil))
         case .toggleActions:
-            // Cmd-K and the footer pill's Actions open the Actions menu in every look, at the
-            // panel's bottom right over the pill (Lawrence 2026-12-06: "cmd k needs to be fixed,
-            // such that it is the thing on the bottom right"); Edit Keyboard Shortcut… is one row of it.
+            // Cmd-K and the foot's Actions always open the Actions panel, as Raycast's do (Lucas 2026-12-07);
+            // Edit Keyboard Shortcut… is one of its rows.
             _ = openActionsMenu()
         case .openActions:
             // Tab: a tree page enters the selected row; a keyword, a scope
