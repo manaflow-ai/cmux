@@ -409,4 +409,25 @@ import Testing
         let front = UpdateRelaunchFront.consume(defaults: defaults, build: updater.identity.build, now: Self.start.addingTimeInterval(2))
         #expect(front?.targetBuild == updater.identity.build)
     }
+
+    /// Restart to Update on a simulation's pretend stage simulates the relaunch; a `.ready` phase set
+    /// any other way (Sparkle's, a screenshot's, a test's) is a real install click, never a silent
+    /// pretend relaunch (#77305 sent every such click there, and ~45 update-click tests went red).
+    @Test func onlyASimulatedStageSimulatesTheRelaunchOnRestartToUpdate() {
+        let updater = Self.updater(defaults: Self.defaults(), front: Self.nightly)
+        var relaunched = 0
+        updater.relaunchInstalledBuild = { relaunched += 1 }
+        updater.preflightOverride = { nil }
+        updater.installStaged = {}
+        updater.debugIndicatorPhase = .ready(version: "9.9.9")
+        updater.installClicked()
+        #expect(relaunched == 0, "a .ready phase with no simulation took the pretend relaunch")
+        #expect(updater.updateClicks == 1, "the click never reached the install flow")
+
+        updater.debugStage(version: "9.9.9", notes: nil)
+        updater.installClicked()
+        #expect(relaunched == 1, "the simulation's Restart to Update did not simulate the relaunch")
+        updater.debugStage(version: nil, notes: nil)
+        #expect(updater.debugStagedVersion == nil)
+    }
 }

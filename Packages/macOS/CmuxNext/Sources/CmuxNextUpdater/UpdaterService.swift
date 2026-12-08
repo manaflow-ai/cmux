@@ -51,6 +51,10 @@ public final class UpdaterService {
     public var debugIndicatorPhase: UpdateIndicatorPhase? {
         didSet { syncFlowPhase() }
     }
+    /// The version a DEV/NIGHTLY simulation staged (``debugStage(version:notes:)``), or nil. Restart to
+    /// Update on that pretend stage simulates the relaunch (``installClicked()``); a `.ready` phase set
+    /// any other way (screenshots, tests driving the circle) goes through the real install flow.
+    @ObservationIgnored var debugStagedVersion: String?
     /// A newer build already installed in this app's bundle on disk (``checkInstalledBuild()``).
     public internal(set) var installedNewerBuild: InstalledBuild?
     /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again

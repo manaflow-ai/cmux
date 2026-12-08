@@ -68,7 +68,10 @@ extension UpdaterService {
     /// or when the download finishes. `willRelaunch` records keep sessions.
     public func installClicked() {
         if relaunchIntoInstalledBuild() { return }
-        if case .ready = debugIndicatorPhase, controller?.stagedUpdate == nil {
+        // Only a simulation's pretend stage (``debugStage(version:notes:)``) simulates the relaunch: a
+        // `.ready` phase alone (Sparkle's own, a screenshot's, a test's) is a real install click.
+        if let simulated = debugStagedVersion, case .ready(let version) = debugIndicatorPhase, version == simulated,
+           controller?.stagedUpdate == nil {
             simulateUpdateRelaunch()
             return
         }
