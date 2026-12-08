@@ -105,8 +105,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(
             runs_on,
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
-            "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
             "startsWith(needs.pick-nightly-next-signer.outputs.pin, '[\"glaeda-trusted-next-signing\",') && "
+            "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
+            "needs.pick-nightly-next-signer.outputs.pin && "
             "fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}",
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
