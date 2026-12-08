@@ -125,6 +125,21 @@ export function IncludedModelsView({
   const offer = [...(tiers.offer ?? [])].sort((left, right) => left.rank - right.rank);
   const r = tiers.retention;
   if (offer.length === 0 && !r?.available) return null;
+  // One row per provider (e.g. "Particle" covering all of Particle's models) rather than one row per model.
+  const providers: { id: string; name: string; tier: "zdr" | "retained" }[] = [];
+  const seenProviders = new Map<string, number>();
+  for (const entry of offer) {
+    const key = entry.provider.toLowerCase();
+    const rowTier: "zdr" | "retained" =
+      r?.available && r.active && r.models.some((model) => model.id === entry.model) ? "retained" : entry.tier;
+    const existing = seenProviders.get(key);
+    if (existing === undefined) {
+      seenProviders.set(key, providers.length);
+      providers.push({ id: key, name: entry.provider, tier: rowTier });
+    } else if (rowTier === "retained") {
+      providers[existing] = { ...providers[existing]!, tier: "retained" };
+    }
+  }
   const tier = tiers.tier ?? tiers.default?.tier ?? "zdr";
   const times =
     r && typeof r.retained_multiplier === "number" && r.retained_multiplier > 1
@@ -141,7 +156,7 @@ export function IncludedModelsView({
         help={t(r?.free ? "cloudIncluded.settings.helpFree" : "cloudIncluded.settings.help")}
       />
       <div className="rows">
-        {offer.map((entry) => (
+        {providers.map((entry) => (
           <div className="row" key={entry.id} data-included-model={entry.id}>
             <div className="flex items-center justify-between gap-4">
               <div className="flex min-w-0 items-center gap-2.5">
