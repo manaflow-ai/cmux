@@ -427,7 +427,7 @@ start_front() {
     CMUX_NEXT_CONFIG_FILE="$WORK/front/cmux-next.json" \
     CMUX_TAILNET_CONTROL_URL="$CONTROL" \
     CMUX_TAILNET_AUTHKEY_FILE="$WORK/keys/front" \
-    CMUX_TAILNET_HOSTNAME=cmux \
+    CMUX_TAILNET_HOSTNAME=cmux CMUX_LIVE_TSNET_LOG=1 \
     "$ACPMUX" daemon run --log info >>"$WORK/front/out.log" 2>&1 &
   FRONT_PID=$!
 }
@@ -503,6 +503,9 @@ else
   # Run 48079801481: headscale lists cmux offline and DERP does not know it ~35 s after Running;
   # headscale's side of the node's map session says why.
   hs nodes list -o json 2>/dev/null | jq -c '.[]? | select(.given_name == "cmux") | {online, last_seen, expiry}' | sed 's/^/    hs node: /' || true
+  # tsnet's own log (CMUX_LIVE_TSNET_LOG): its control map poll, DERP home and key state.
+  front_log | redact | grep -iE 'control:|map|poll|netmap|derp|magicsock|expir|logout|ephemeral|wgengine|health|LinkChange|NetInfo' \
+    | grep -vE 'tailnet front' | tail -60 | sed 's/^/    tsnet: /' || true
   redact <"$WORK/hs/log" 2>/dev/null | grep -iE 'cmux[^-]|node=4|node_id=4|id=4|poll|stream|map|closed|cancel|expire|logout|err' | grep -v cmux-client | tail -30 | sed 's/^/    headscale: /' || true
   result FAIL reach "cmux:22 did not reach backend A"
 fi

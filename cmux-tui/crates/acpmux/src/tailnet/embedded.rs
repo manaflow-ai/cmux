@@ -1593,8 +1593,9 @@ pub(crate) fn node_config(
         config.ephemeral = profile.ephemeral;
     }
     config.auth_key = auth_key.map(|key| key.expose().to_owned());
-    // The live test (`testing/live-embedded-join.sh`) reads tsnet's own log on stderr.
-    #[cfg(test)]
+    // Tests only: the live test (`testing/live-embedded-join.sh`) and the stable-node move job
+    // (`cmux-tailnet-front/testing/stable-node-vm-move.sh`, a release-shaped daemon) read tsnet's
+    // own log on stderr. Unset, tsnet logs nothing.
     if std::env::var_os("CMUX_LIVE_TSNET_LOG").is_some() {
         config.log_fd = Some(2);
     }
