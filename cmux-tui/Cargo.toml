@@ -255,6 +255,7 @@ members = [
     "crates/cmux-redact",
     "crates/cmux-repro",
     "crates/cmux-rollout",
+    "crates/cmux-voice",
 ]
 default-members = [
     "crates/acpmux",
@@ -505,6 +506,7 @@ cmux-tag-cache = { path = "crates/cmux-tag-cache" }
 cmux-install-check = { path = "crates/cmux-install-check" }
 cmux-signed-envelope = { path = "crates/cmux-signed-envelope" }
 cmux-rollout = { path = "crates/cmux-rollout" }
+cmux-voice = { path = "crates/cmux-voice" }
 cmux-cas = { path = "crates/cmux-cas" }
 cmux-web-pieces = { path = "crates/cmux-web-pieces" }
 cmux-web-route = { path = "crates/cmux-web-route" }
