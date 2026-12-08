@@ -7,7 +7,8 @@
 # build state depends on shows as a slower seeded build. result.txt in OUT has the seconds of each.
 #   scripts/measure/live-code-seed-delta.sh OUT
 set -uo pipefail
-out="$(mkdir -p "${1:?usage: live-code-seed-delta.sh OUT}" && cd "$1" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir live-code-seed-delta.sh "${1:-}")" || exit 2
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 source scripts/measure/build-progress.sh  # measure_quiet: a quiet build still prints every 5 min (45-min silent stop)
 for sub in ghostty ghostty-next; do

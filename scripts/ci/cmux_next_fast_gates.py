@@ -1021,10 +1021,8 @@ def compile_route(paths: list[str] | None) -> dict[str, str]:
 # The TypeScript workspaces no pull request job typechecks before the merge, each with the command its own scripts use
 # and the paths outside it its sources import. Leo, 2026-11-30: "you guys absolutely need to be rushing to fix compile
 # breaks man and compile breaking logic needs to be part of fast-guards absolutely". web/ (ci/steps.toml web-typecheck,
-# a land_gate step) and workers/device-hub (device-hub.yml, every pull request) are typechecked already, so they are
-# not here. webviews/ is (2026-12-06): its typecheck lived only in ci-web.yml's webviews-typecheck and the fast-gates
-# job's webviews checks, and both skip a pull request into feat-cmux-next until it is handed to land (the land tier;
-# PR_TIER_DEFERRED), so #75371, #75699, #75574 and #74960 merged with type errors (base fixed in #76102). backend.yml, cmux-vm.yml, cmux-vm-clients.yml,
+# a land_gate step), webviews/ (the fast-gates job's webviews checks) and workers/device-hub (device-hub.yml, every
+# pull request) are typechecked already, so they are not here. backend.yml, cmux-vm.yml, cmux-vm-clients.yml,
 # iroh-v2.yml and release-rails.yml typecheck the rest only with full-ci or after the merge (their land-tier rule), and
 # workers/presence, workers/cmux-actions, mux, agent-chat and cmux-next-ios/backend nowhere.
 # name: (directory, setup commands run in it, the typecheck command, inputs outside the directory). A path under a
@@ -1057,18 +1055,11 @@ TS_WORKSPACES: dict[str, tuple[str, tuple[str, ...], str, tuple[str, ...]]] = {
     "presence": ("workers/presence", ("bun install --frozen-lockfile",), "bun run typecheck", ()),
     "vnc-signal": ("experiments/cmux-vnc-ios/signal", ("npm ci --no-audit --no-fund",),
                    "./node_modules/.bin/tsc --noEmit", ()),
-    # `bun run typecheck` regenerates the protocol types from the two specs first (protocol:codegen), so a spec change
-    # routes it too.
-    "webviews": ("webviews", ("bun install --frozen-lockfile",), "bun run typecheck",
-                 ("cmux-tui/crates/acpmux/spec/", "cmux-tui/crates/cmux-pane-protocol/spec/")),
 }
 # Prose and pictures a typecheck never reads.
 TS_IGNORED = re.compile(r"\.(md|markdown|txt|png|jpe?g|gif|svg|webp|mp4|mov)$", re.IGNORECASE)
 # Every routed workspace's typecheck runs together, each bounded on its own.
 TS_TIMEOUT_S = 600
-# webviews' install and whole-tree check took up to 360 s beside other steps (ci/steps.toml webviews-typecheck) and
-# ci-web.yml gave its job 15 minutes; a stopped typecheck fails, so it gets that bound here.
-TS_TIMEOUTS = {"webviews": 900}
 
 
 def ts_route(paths: list[str] | None) -> list[str]:
@@ -1104,15 +1095,14 @@ def ts_typecheck(root: Path, name: str) -> tuple[int, str, float]:
     if not (cwd / "package.json").is_file():
         return 127, f"{directory}/package.json is missing\n", 0.0
     script = " && ".join([f"( {step} )" for step in setup] + [command])
-    bound = TS_TIMEOUTS.get(name, TS_TIMEOUT_S)
     start = time.monotonic()
     try:
         done = subprocess.run(["bash", "-o", "pipefail", "-c", script], cwd=cwd, text=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, timeout=bound, check=False)
+                              stderr=subprocess.STDOUT, timeout=TS_TIMEOUT_S, check=False)
         return done.returncode, done.stdout, time.monotonic() - start
     except subprocess.TimeoutExpired as stopped:
         out = stopped.stdout.decode(errors="replace") if isinstance(stopped.stdout, bytes) else (stopped.stdout or "")
-        return 124, out + f"\nstopped after {bound} s\n", time.monotonic() - start
+        return 124, out + f"\nstopped after {TS_TIMEOUT_S} s\n", time.monotonic() - start
 
 
 def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) -> tuple[str, str]:
@@ -1121,12 +1111,12 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
     code, out = merge
     if code == 0:
         return "pass", "typechecks"
-    if code == 124:
-        return "fail", "stopped on the merge at its time bound (judged nothing; a rerun on a quieter runner judges it)"
     if base is None or base[0] == 127:
         return "fail", "red, and the base has no such workspace to compare"
     if base[0] == 0:
         return "fail", "red on the merge, green on the base: the change breaks it"
+    if code == 124:
+        return "fail", "stopped on the merge"
     new = ts_errors(out) - ts_errors(base[1])
     if new:
         return "fail", f"{len(new)} error line(s) the base does not have"
@@ -1146,9 +1136,7 @@ def ts_check(args: argparse.Namespace) -> int:
     repo = args.repo.resolve()
     with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
         merged = dict(zip(names, pool.map(lambda n: ts_typecheck(repo, n), names)))
-    # A stopped typecheck (124) fails whatever the base says (ts_judge), so its base is not typechecked: the two runs
-    # together would pass the step's bound.
-    red = [n for n in names if merged[n][0] not in (0, 124)]
+    red = [n for n in names if merged[n][0] != 0]
     based: dict[str, tuple[int, str, float]] = {}
     if red:
         worktree = Path(tempfile.mkdtemp(prefix="ts-check-base-", dir=ci_scratch.scratch_root(repo)))

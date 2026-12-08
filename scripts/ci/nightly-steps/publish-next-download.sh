@@ -11,9 +11,23 @@ for feed in $NIGHTLY_FEEDS; do feeds+=(--feed "nightly-out/$feed"); done
 python3 "$r2" signature "${feeds[@]}" --name "$dmg" \
   --archive "nightly-out/$dmg" \
   --out "nightly-out/$dmg.signature.json"
-# This build's deltas are optional. The batch keeps a delta only after its upload verifies.
-batch_args=("${feeds[@]}" --dmg "nightly-out/$dmg" --signature "nightly-out/$dmg.signature.json")
-for delta in nightly-out/"${CHANNEL_DMG_PREFIX}"-arm64-"${NIGHTLY_BUILD}"-*.delta; do
-  if [ -f "$delta" ]; then batch_args+=(--delta "$delta"); fi
+python3 "$r2" upload --file "nightly-out/$dmg" --file "nightly-out/$dmg.signature.json"
+for feed in $NIGHTLY_FEEDS; do
+  python3 "$r2" rewrite --feed "nightly-out/$feed" --name "$dmg"
 done
-python3 "$r2" download-batch "${batch_args[@]}"
+# This build's deltas (appcast-with-nearest-deltas.sh, hq#13299), beside the DMG. Optional: a failed
+# upload leaves that delta's GitHub URL, which prune drops, and the feed offers the rest; no delta at all
+# still publishes the build, the full DMG for every Mac.
+deltas=()
+for delta in nightly-out/"${CHANNEL_DMG_PREFIX}"-arm64-"${NIGHTLY_BUILD}"-*.delta; do
+  if [ -f "$delta" ]; then deltas+=(--file "$delta"); fi
+done
+if [ "${#deltas[@]}" -gt 0 ]; then
+  python3 "$r2" upload "${deltas[@]}" || echo "::warning::Some deltas did not reach R2; the feed offers the ones that did"
+fi
+if [ -f "$PUBLISH_TOOLING/ci/nightly_next_delta_check.py" ]; then
+  for feed in $NIGHTLY_FEEDS; do
+    python3 "$r2" rewrite --feed "nightly-out/$feed" --if-public
+    python3 "$PUBLISH_TOOLING/ci/nightly_next_delta_check.py" prune "nightly-out/$feed" --base "${NIGHTLY_NEXT_FEED_BASE%/}/"
+  done
+fi
