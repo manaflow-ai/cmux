@@ -1032,8 +1032,9 @@ function Columns({
       viaSearch: !!query,
     };
     setPending(pick);
-    if (pick.viaSearch && menu.search) menu.search.pick(pick.model);
-    else menu.families.onPick(pick.model);
+    const result = pick.viaSearch && menu.search ? menu.search.pick(pick.model) : menu.families.onPick(pick.model);
+    // A pick that took no effect (the picker said why) checks nothing: the check stays on what runs.
+    if (result === "refused") setPending(undefined);
   };
   /// Lands `row` as the settings column shows it (`next`): nothing when that is what already runs or is
   /// held. A settings click (`byHand`) on the running model goes through the session's level and Fast;

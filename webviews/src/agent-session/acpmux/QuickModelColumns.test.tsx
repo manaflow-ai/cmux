@@ -262,6 +262,7 @@ function Harness({
           current: own,
           onPick(row) {
             calls.picks.push(row);
+            if (session.refusesPicks) return "refused";
             if (session.landsPicks) setLanded(row);
           },
           stars: { has: () => false, toggle() {} },
@@ -285,6 +286,8 @@ type Session = {
   accounts?: ChatAccountList;
   signIn?: string;
   landsPicks?: boolean;
+  /// Every pick takes no effect and the picker says why (ModelPicker `refuse`).
+  refusesPicks?: boolean;
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
@@ -839,6 +842,20 @@ test("a pick of another harness's model that never switches leaves the check on 
   // Nothing switched: Sol is not what the chat runs, so it is not checked.
   expect(row("Sol").getAttribute("aria-selected")).toBe("false");
   await click(tab("Claude"));
+  expect(row(runningName!).getAttribute("aria-selected")).toBe("true");
+});
+
+// Leo's rule: a pick either takes effect or says why it didn't. A refused pick (the picker's toast says why)
+// checks nothing, even on the running harness, so the menu never shows a pick that did not happen.
+test("a refused pick checks nothing: the check stays on the running model", async () => {
+  const calls = await openMenu(undefined, undefined, undefined, { refusesPicks: true });
+  const runningName = rows()
+    .find((node) => node.getAttribute("aria-selected") === "true")
+    ?.querySelector(".acpmux-cols-name")?.textContent;
+  // Another model of the running harness: only the refusal keeps its check off.
+  await click(row("Haiku"));
+  expect(calls.picks.map((pick) => pick.id)).toEqual(["claude-Haiku"]);
+  expect(row("Haiku").getAttribute("aria-selected")).toBe("false");
   expect(row(runningName!).getAttribute("aria-selected")).toBe("true");
 });
 

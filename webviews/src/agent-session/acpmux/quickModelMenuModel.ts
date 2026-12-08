@@ -83,7 +83,7 @@ export type QuickMenu = {
     find(query: string): QuickModel[];
     /// Lands `model`; true when the pick instead sets its harness up (installs it or signs it in), whose
     /// progress the columns menu shows, so it stays open (QuickModelColumns.tsx).
-    pick(model: QuickModel): boolean | void;
+    pick(model: QuickModel): PickResult;
   };
   /// When the search field shows (gallery versions): `always` (the default), `typed` (only once
   /// a key is typed), or `long` (when the list holds more than LONG_LIST models, or once typed).
@@ -410,12 +410,16 @@ export function otherTabRoutes(tab: QuickTab | undefined, ownerId: string | unde
 /// (UsedMark): `glyph` ships; `dot` and `caption` are the gallery's other versions.
 export type UsedLook = "glyph" | "dot" | "caption";
 
+/// What a pick did: landed (void or false), set its harness up (true), or took no effect and said why ("refused").
+export type PickResult = boolean | "refused" | void;
+
 export type QuickFamilies = {
   list: QuickFamily[];
   /// The chat's harness: its tab opens first, and only it shows Effort and Account.
   current?: string;
-  /// Lands `model`; true when the pick instead sets its harness up, as `search.pick`.
-  onPick(model: QuickModel): boolean | void;
+  /// Lands `model`; true when the pick instead sets its harness up, as `search.pick`; "refused" when it took
+  /// no effect (the picker said why): the menu then checks nothing for it.
+  onPick(model: QuickModel): PickResult;
   /// Add harness…, the last item in the harness strip.
   onAddHarness?(): void;
   onLaunch?(id: string): void;
