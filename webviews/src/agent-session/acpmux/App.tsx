@@ -1546,7 +1546,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The chat's folder on this Mac, whose harness profiles the catalog also lists; while a folder harness awaits Enable/Trust (new chat), that folder.
   // A GitHub repo picked for a Cloud chat (githubRepos.ts) is no folder here.
   const catalogFolder =
-    clientSnapshot.summary?.hostKind !== "cloud" && !clientSnapshot.summary?.host
+    !clientSnapshot.pendingPeerStart &&
+    !clientSnapshot.summary?.peer &&
+    clientSnapshot.summary?.hostKind !== "cloud" &&
+    !clientSnapshot.summary?.host
       ? (clientSnapshot.summary?.cwd ?? projectDraft ?? blockedHarness?.folder) || undefined
       : undefined;
   const catalogCwd = isCloneFolder(catalogFolder) ? undefined : catalogFolder;
@@ -2033,10 +2036,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Log In works before the first send. Before acpmux lists harnesses, the catalog's first is read.
   const harnessesListed = useHarnessesListed();
   const healthHarness = composerHealthHarness(snapshot, pickerCatalog, harnessesListed);
-  const healthLocal =
-    !snapshot.summary?.peer &&
-    snapshot.summary?.hostKind !== "cloud" &&
-    (snapshot.sessionId !== undefined || !directClient.current?.newChatPeer());
+  const healthLocal = !snapshot.summary?.peer && snapshot.summary?.hostKind !== "cloud" && !snapshot.pendingPeerStart;
   /// The composer's agent runs on this Mac (composerAgentLocal), not with Cloud picked for a new chat.
   /// Health and sign-in are read only then; the folder's trust, rules and accounts stay `healthLocal`'s.
   /// An empty chat opened local still starts on Cloud when picked (`emptyLocalChat`).
@@ -2048,9 +2048,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A new chat starting on another of the person's machines: whether the composer's agent is set up
   // there (machineHarnesses.ts; Austin, 2026-11-12: "ideally we should check if the
   // model that is selected is supported on that machine as well but this should just work").
-  const machinePeer = snapshot.sessionId
-    ? undefined
-    : snapshot.summary?.peer || directClient.current?.newChatPeer() || undefined;
+  const machinePeer = snapshot.sessionId ? undefined : (snapshot.pendingPeerStart?.peer ?? snapshot.summary?.peer);
   const machineReady =
     machinePeer !== undefined &&
     environmentReady({
@@ -2504,8 +2502,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     trustSource,
     {
       sessionId: snapshot.sessionId,
-      cwd: snapshot.summary?.cwd ?? (snapshot.sessionId ? undefined : projectDraft),
-      family: snapshot.summary?.family || snapshot.summary?.harness,
+      cwd: snapshot.pendingPeerStart
+        ? snapshot.pendingPeerStart.cwd
+        : (snapshot.summary?.cwd ?? (snapshot.sessionId ? undefined : projectDraft)),
+      family: snapshot.pendingPeerStart?.harness ?? (snapshot.summary?.family || snapshot.summary?.harness),
       prompts: promptCount,
       authority: trustAuthority,
       visit: trustVisit,
@@ -4905,11 +4905,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot.summary?.machine,
   ]);
   /// The page's chat runs on another machine (cloudRun.ts): Cloud is never this new chat's choice (cmux#47679).
-  const onOtherMachinePage = pageOnOtherMachine({
-    cloudMachineID,
-    origin: snapshot.origin,
-    summary: snapshot.summary,
-  });
+  const onOtherMachinePage =
+    Boolean(snapshot.pendingPeerStart) ||
+    pageOnOtherMachine({
+      cloudMachineID,
+      origin: snapshot.origin,
+      summary: snapshot.summary,
+    });
   /// Run as is a new chat's choice, in a tab pane (not the floating chat).
   /// Not once a chat is starting here (harness pick, deferred start): its session would replace the sandbox result; the host refuses `sandbox.run` then too (AcpmuxPaneReplacements). Not before the host reports what this tab already sent (`sandbox.checked`): a held run takes the chat view, so an earlier send would be refused with its prompt.
   /// Excludes the host check: the New Tab project pick goes to the host under this, so a pick before `sandbox.checked` still goes with a Cloud start (newTabProjectPick).
@@ -7643,7 +7645,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const sendTrustHeld = useRef<(entry: TrustHeldPrompt) => Promise<string | undefined>>(() =>
     Promise.resolve(undefined),
   );
-  const trustHeldCwd = snapshot.summary?.cwd ?? (snapshot.sessionId ? undefined : projectDraft);
+  const trustHeldCwd = snapshot.pendingPeerStart
+    ? snapshot.pendingPeerStart.cwd
+    : (snapshot.summary?.cwd ?? (snapshot.sessionId ? undefined : projectDraft));
   // A worktree this pane made for the chat's folder, whose recipe's setup the line follows. Before
   // the first send the folder is the draft New Worktree set, as the folder chip shows: the summary
   // can still name the original checkout.
@@ -8680,7 +8684,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (startsChat) {
       claimShellRuns.current = true;
       const pick = heldPick(snapshot);
-      if (projectDraft && pick.harness) {
+      // The linked client already owns a peer's first start and Trust continuation.
+      if (!snapshot.pendingPeerStart && projectDraft && pick.harness) {
         // A held pick's deferred start waits for a prompt: it queues in the same turn, and the switch
         // owns the start's failure and trust (pane/firstSend.ts).
         void callNative<unknown>("chat.new", {
@@ -8688,7 +8693,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           peer: directClient.current?.newChatPeer(),
           ...pick,
         }).catch(() => undefined);
-      } else if (projectDraft) {
+      } else if (!snapshot.pendingPeerStart && projectDraft) {
         const started = await callNative<unknown>("chat.new", {
           cwd: projectDraft,
           peer: directClient.current?.newChatPeer(),
@@ -8822,6 +8827,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     else if (shownQueue !== snapshot.queue) withCommands.queue = [...shownQueue];
     // While a Cloud start shows in place of the chat, the chip names the folder it copies (cmux#46023),
     // unless a folder was picked here since: the next send copies that pick.
+    if (snapshot.pendingPeerStart) {
+      return { ...withCommands, summary: { sessionId: "", ...snapshot.pendingPeerStart } };
+    }
     const withPick = withCloudStartPick(withCommands, cloudStartPickShown);
     return projectDraft !== undefined
       ? withDraftFolder(withPick, projectDraft)
@@ -8872,7 +8880,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// (`agentPane.newChatsIn`) = Cloud forces Cloud (newChatRunLocation); This Mac in the picker
   /// still wins. Never in a tab on another machine (SSH, Cloud): the host refuses `cloud.startChat`
   /// there. A fresh connection has its origin before any summary.
-  const onOtherMachine = remoteChat || snapshot.origin === "remote" || snapshot.origin === "peer";
+  const onOtherMachine =
+    Boolean(snapshot.pendingPeerStart) || remoteChat || snapshot.origin === "remote" || snapshot.origin === "peer";
   /// The person's last pick of where a new chat starts (lastNewChatPlace.ts), re-read per new chat:
   /// a pick on another workspace's page counts, including when a prewarmed spare is adopted without remounting.
   const lastPlace = useMemo(
@@ -10884,7 +10893,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       const sent = postNewChatDraft();
       if (cloudV2DraftTarget.current) cloudV2Prewarm.typed(text, cloudV2DraftTarget.current);
       const { harness } = freshPick.current;
-      const cwd = freshPick.current.cwd ?? directClient.current?.newChatCwd();
+      const client = directClient.current;
+      const cwd = client?.newChatPeer() ? undefined : (freshPick.current.cwd ?? client?.newChatCwd());
       const target: PrewarmTarget | undefined = cwd ? { ...(harness ? { harness } : {}), cwd } : undefined;
       newChatPrewarm.typed(text, target);
       return sent;
@@ -11730,15 +11740,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       onCancel={cancelPendingFolder}
     />
   ) : null;
+  const trustTarget = snapshot.pendingPeerStart ?? snapshot.summary;
+  const trustAgent = trustTarget?.harness
+    ? chatAgentName({ harness: trustTarget.harness, model: trustTarget.model })
+    : t("trust.agent");
   const trustQuestion =
     trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted") ? (
       <TrustAsk
         ask={trustAsk.ask}
-        agent={
-          snapshot.summary?.harness
-            ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
-            : t("trust.agent")
-        }
+        agent={trustAgent}
         onTrust={trustAsk.trust}
         onTrustRepo={trustAsk.trustRepo}
         onDistrust={trustAsk.distrust}
@@ -11777,11 +11787,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         >
           <TrustAsk
             ask={trustShown}
-            agent={
-              snapshot.summary?.harness
-                ? chatAgentName({ harness: snapshot.summary.harness, model: snapshot.summary.model })
-                : t("trust.agent")
-            }
+            agent={trustAgent}
             onTrust={trustAsk.trust}
             onTrustRepo={trustAsk.trustRepo}
             onDistrust={trustAsk.distrust}

@@ -136,17 +136,21 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
   });
 
   describe("a chat on an SSH machine", () => {
-    for (const rejected of ["folder", "model", "start"] as const) {
-      const name =
-        rejected === "start"
+    for (const rejected of ["folder", "model", "start", "seeded trust", "manual trust"] as const) {
+      const asksTrust = rejected === "seeded trust" || rejected === "manual trust";
+      const manual = rejected === "manual trust";
+      const name = asksTrust
+        ? `${rejected} keeps the SSH destination and Codex visible and starts there after the answer`
+        : rejected === "start"
           ? "composer Send after a rejected seeded peer start runs the prompt only on that peer"
           : `a rejected seeded peer ${rejected} keeps its connection for an explicit corrected retry`;
       test(name, async () => {
         const cwd = "/home/dev/project";
         const model = "fixture-model";
+        const harness = asksTrust ? "codex" : "fake";
         const seed = {
           peer: PEER,
-          harness: "fake",
+          harness,
           cwd: rejected === "folder" ? "/missing/project" : cwd,
           model: rejected === "model" ? "missing-model" : model,
         };
@@ -156,7 +160,12 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
             : rejected === "model"
               ? "Peer model is unavailable"
               : "Peer could not start the chat";
-        type Start = { cwd?: string; _meta?: { acpmux?: { peer?: string; harness?: string; model?: string } } };
+        type Start = {
+          cwd?: string;
+          peer?: string;
+          level?: string;
+          _meta?: { acpmux?: { peer?: string; harness?: string; model?: string } };
+        };
         type Prompt = { sessionId?: string; prompt?: { type: string; text?: string }[] };
         type Fixture = { ready: number; persisted: string[] };
         type Pane = {
@@ -166,6 +175,9 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
         };
         const starts: Start[] = [];
         const prewarms: Start[] = [];
+        const folderProbes: string[] = [];
+        const trustReads: Start[] = [];
+        const trustWrites: Start[] = [];
         const prompts: Prompt[] = [];
         const prompted = Promise.withResolvers<void>();
         const connections = { opened: 0, initialized: 0, closed: 0 };
@@ -177,7 +189,7 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
           sessionId: created ?? SESSION,
           peer: created === SESSION ? PEER : undefined,
           cwd,
-          harness: "fake",
+          harness,
           model,
           status: "idle",
         });
@@ -200,7 +212,10 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
             message(ws, raw) {
               const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: Start & Prompt };
               if (message.id === undefined) return;
+              const params = message.params ?? {};
               if (message.method === "initialize") connections.initialized += 1;
+              if (params.cwd === cwd && ["_acpmux/harnesses", "_acpmux/start_mode"].includes(message.method))
+                folderProbes.push(message.method);
               let result: unknown;
               if (message.method === "initialize") {
                 result = {
@@ -208,15 +223,39 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
                   _meta: { acpmux: { origin: "local", extensions: ["_acpmux/prewarm"] } },
                 };
               } else if (message.method === "_acpmux/prewarm") {
-                prewarms.push(message.params ?? {});
+                prewarms.push(params);
                 result = null;
+              } else if (message.method === "acp.trust.get") {
+                trustReads.push(params);
+                result = { cwd: params.cwd, level: "unknown" };
+              } else if (message.method === "acp.trust.set") {
+                trustWrites.push(params);
+                result = { cwd: params.cwd, level: params.level };
               } else if (message.method === "session/new") {
-                const params = message.params ?? {};
                 starts.push(params);
                 if (
-                  rejected === "start"
+                  asksTrust &&
+                  params._meta?.acpmux?.peer === PEER &&
+                  !trustWrites.some((write) => write.peer === PEER && write.cwd === cwd && write.level === "trusted")
+                ) {
+                  ws.send(
+                    JSON.stringify({
+                      jsonrpc: "2.0",
+                      id: message.id,
+                      error: {
+                        code: -32602,
+                        message: "Trust this folder first",
+                        data: { reason: "trust.pending", cwd },
+                      },
+                    }),
+                  );
+                  return;
+                }
+                if (
+                  !asksTrust &&
+                  (rejected === "start"
                     ? starts.length === 1
-                    : params.cwd !== cwd || params._meta?.acpmux?.model !== model
+                    : params.cwd !== cwd || params._meta?.acpmux?.model !== model)
                 ) {
                   // A normal RPC refusal leaves the established transport healthy.
                   ws.send(
@@ -274,10 +313,54 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
                 },
               };
             },
-            { endpoint: `ws://127.0.0.1:${peerDaemon.port}/`, seed },
+            { endpoint: `ws://127.0.0.1:${peerDaemon.port}/`, seed: manual ? {} : seed },
           );
           const { port } = vite!.httpServer!.address() as { port: number };
           await page.goto(`http://127.0.0.1:${port}/`);
+          if (asksTrust) {
+            if (manual) {
+              await page.waitForFunction(() => Boolean((window as unknown as Pane).cmuxAcpmuxActions?.["chat.new"]));
+              await page.evaluate((args) => {
+                const w = window as unknown as Pane;
+                // The Environment picker uses this mounted action after the folder pick.
+                w.seededPeerAction = w.cmuxAcpmuxActions["chat.new"]!(args);
+              }, seed);
+            }
+            const question = page.locator(".acpmux-trust-ask[data-asking]").first();
+            await question.waitFor();
+            expect(await question.textContent()).toContain("Codex");
+            expect(await page.getByText(PEER, { exact: true }).first().isVisible()).toBe(true);
+            expect(
+              await page.locator(".acpmux-composer-strip").getByText("project", { exact: true }).first().isVisible(),
+            ).toBe(true);
+            expect(await page.getByText("This Mac", { exact: true }).count()).toBe(0);
+            expect(await page.getByText("Couldn't start the chat. Try again.", { exact: true }).count()).toBe(0);
+            const editor = page.locator(".acpmux-composer-prompt .ProseMirror");
+            await editor.fill("Keep this draft on the peer");
+            expect(starts).toHaveLength(1);
+            expect(prompts).toEqual([]);
+            await question.locator(".acpmux-trust-ask-primary").click();
+            await page.waitForFunction(
+              (sessionId) => (window as unknown as Pane).peerStartupFixture.persisted.includes(sessionId),
+              SESSION,
+            );
+            expect(await editor.textContent()).toBe("Keep this draft on the peer");
+            await editor.press("Enter");
+            await prompted.promise;
+            const start = expect.objectContaining({ cwd, _meta: { acpmux: { peer: PEER, harness, model } } });
+            expect(starts).toEqual([start, start]);
+            expect(prompts).toEqual([
+              expect.objectContaining({
+                sessionId: SESSION,
+                prompt: [{ type: "text", text: "Keep this draft on the peer" }],
+              }),
+            ]);
+            expect(trustReads).toContainEqual({ cwd, peer: PEER });
+            expect(trustWrites).toEqual([{ cwd, peer: PEER, level: "trusted" }]);
+            expect(folderProbes).toEqual([]);
+            expect(prewarms).toEqual([]);
+            return;
+          }
           // The pane says it plainly; the peer's own words (`failure`) go to the log, never the chat.
           await page.getByText("Couldn't start the chat. Try again.", { exact: true }).first().waitFor();
           expect(await page.getByText(failure, { exact: true }).count()).toBe(0);
