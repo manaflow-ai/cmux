@@ -100,7 +100,7 @@ OUTPUTS: tuple[tuple[tuple[str, ...], str, str], ...] = (
       "plans/cmux-next/actions.md", "plans/cmux-next/links.json"),
      ACTIONS_INPUTS, "scripts/cmux-next/regenerate-action-exports.sh (a Mac; the autofix)"),
     (SETTINGS_EXPORTS,
-     SETTINGS_INPUTS, "scripts/cmux-next/regenerate-settings-exports.sh (a Mac; the autofix)"),
+     SETTINGS_INPUTS, "bash scripts/cmux-next/export-settings-linux.sh (python3, any host; the autofix)"),
     # Bot-only (RFD 0045). Nothing at a pull request head reads the defaults snapshot, and CI
     # never runs check-fresh. A copy a pull request carried went stale as
     # soon as the base changed a default. The base autofix regenerates it after each merge.
