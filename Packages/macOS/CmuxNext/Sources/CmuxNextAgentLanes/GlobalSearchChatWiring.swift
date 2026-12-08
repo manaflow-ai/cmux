@@ -6,9 +6,9 @@ import Foundation
 /// cross-session search (`_acpmux/session_search`), and Home conversations.
 @MainActor
 public struct GlobalSearchChatWiring {
-    public static let windowID = "globalSearch.chats"
-    public static let chatLimit = 50
-    public static let sessionTimeoutMs = 3_000
+    public nonisolated static let windowID = "globalSearch.chats"
+    public nonisolated static let chatLimit = 50
+    public nonisolated static let sessionTimeoutMs = 3_000
 
     /// Inverts `AgentTabStore.adoptions` (`"<harness>:<agentSessionId>" -> tabID`) into `[tabID: agentSessionId]`.
     public nonisolated static func adoptedSessionByTab(_ adoptions: [String: String]?) -> [String: String] {

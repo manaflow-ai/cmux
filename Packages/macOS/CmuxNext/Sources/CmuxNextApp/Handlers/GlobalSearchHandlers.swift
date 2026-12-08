@@ -1,5 +1,6 @@
 import CmuxHomeCore
 import CmuxNextActions
+import CmuxNextAgentActivity
 import CmuxNextAgentLanes
 import CmuxNextDaemon
 import CmuxNextPalette
@@ -33,8 +34,7 @@ enum GlobalSearchHandlers {
                     return await searchHome(query: query, services: services)
                 },
                 open: { [weak services = ctx.services] target in
-                    guard let services else { return }
-                    openChatTarget(target, services: services)
+                    if let services { openChatTarget(target, services: services) }
                 }
             ).makeSource()
             let page = GlobalSearchPage.page(

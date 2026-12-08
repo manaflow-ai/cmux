@@ -291,6 +291,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "history_search_tests.rs"]
 mod tests;

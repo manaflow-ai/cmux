@@ -66,7 +66,7 @@ public nonisolated struct GlobalSearchChatHit: Equatable, Sendable {
 /// Domain logic lives here in `CmuxNextPalette` (`architecture-refactor-DESIGN.md` §4).
 @MainActor
 public struct GlobalSearchChatSource {
-    public static let homeFallbackTitle = "Home"
+    public nonisolated static let homeFallbackTitle = "Home"
 
     public struct Labels: Sendable {
         public let prompt: String
