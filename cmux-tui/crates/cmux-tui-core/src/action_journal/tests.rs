@@ -439,3 +439,35 @@ fn user_closed_snapshot_and_newest_first_early_stop_query_work() {
     );
     assert_eq!(resp.entries.last().and_then(|e| e.pane_id.as_deref()), Some("pane_40"));
 }
+
+#[test]
+fn scrub_command_redacts_secrets_and_clips_safely_on_utf8_boundaries() {
+    let scrubbed = scrub_command_for_journal(
+        "OPENAI_API_KEY=sk-secret-123 curl -H Authorization: Bearer topsecret --token tok_abc git status",
+    );
+    assert!(scrubbed.contains("OPENAI_API_KEY=[REDACTED]"), "got: {scrubbed}");
+    assert!(scrubbed.contains("Bearer [REDACTED]"), "got: {scrubbed}");
+    assert!(scrubbed.contains("--token [REDACTED]"), "got: {scrubbed}");
+    assert!(!scrubbed.contains("sk-secret-123"));
+    assert!(!scrubbed.contains("topsecret"));
+    assert!(!scrubbed.contains("tok_abc"));
+    assert!(scrubbed.contains("git status"));
+
+    // Multi-byte UTF-8 clipping must never panic and stays bounded.
+    let long_utf8 = format!("echo {}", "あ".repeat(120));
+    let clipped = scrub_command_for_journal(&long_utf8);
+    assert!(clipped.ends_with("..."));
+    assert!(clipped.len() <= 203);
+}
+
+#[test]
+fn kill_switch_disables_recording_cleanly() {
+    let dir = TestTempDir::new("kill-switch");
+    let journal = ActionJournal::open(Some(dir.path()));
+    journal.set_enabled(false);
+    assert!(!journal.is_enabled());
+    let rec = sample_record(ActionKind::Close, "workspace", "user", ActorKind::User);
+    assert!(!journal.record(rec));
+    let resp = journal.query(&ActionQuery::default());
+    assert!(resp.entries.is_empty());
+}

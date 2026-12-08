@@ -59,7 +59,7 @@ final class ActionJournalService {
     /// Never inspects or stores typed text, and skips immediately when secure input or
     /// a password field (`NSSecureTextField`) is active.
     func noteTyping(in window: NSWindow?, services: AppServices) {
-        guard let window else { return }
+        guard journal.isEnabled, let window else { return }
         if (NSApp as? CmuxApplication)?.currentEventIsSynthetic == true { return }
 
         let nowNs = DispatchTime.now().uptimeNanoseconds
@@ -112,6 +112,7 @@ final class ActionJournalService {
     /// Zero view-tree `hitTest`, skips 120 Hz scroller/slider drags and private `_` selectors,
     /// and never reads control text values.
     func noteSendAction(action: Selector, sender: Any?, services: AppServices) {
+        guard journal.isEnabled else { return }
         if NSApp.currentEvent?.type == .leftMouseDragged { return }
         let selectorName = NSStringFromSelector(action)
         if selectorName.hasPrefix("_") { return }
@@ -171,6 +172,7 @@ final class ActionJournalService {
         title: String? = nil,
         entrypoint: String = "pointer"
     ) {
+        guard journal.isEnabled else { return }
         let (actorKind, actorName) = Self.classifyCurrentScope()
         journal.record(ActionJournalRecord(
             kind: kind,
@@ -193,6 +195,7 @@ final class ActionJournalService {
     /// `notifications.*`, etc.) called by agents, MCP, CLI, or scripts. Adds 0 ns to MainActor
     /// and never records typed text or form values.
     nonisolated static func recordControlMethod(_ event: ControlMethodEvent, into journal: ActionJournal) {
+        guard journal.isEnabled else { return }
         let (actorKind, actorName) = classifyControlCaller(event)
         let (kind, targetKind) = classifyControlMethod(event.method)
         journal.record(ActionJournalRecord(
@@ -216,6 +219,7 @@ final class ActionJournalService {
     }
 
     private func recordActionRun(id: ActionID, invocation: ActionInvocation, services: AppServices) {
+        guard journal.isEnabled else { return }
         let canonicalID = services.registry.canonicalID(for: id)
         let canonical = canonicalID.rawValue
         let (actorKind, actorName) = Self.classifyActor(invocation: invocation)

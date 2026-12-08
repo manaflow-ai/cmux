@@ -1,7 +1,8 @@
-//! `cmux history [--since 1h] [--kind close] [--actor user] [--limit N] [--json]`:
-//! reads the user & agent action journal. Queries the running macOS app first
-//! (`action_history.list`, flushing its lock-free ring buffer off-main) and falls
-//! back to the session daemon (`action-history`) when the app is not running.
+//! `cmux history [--since 1h] [--kind close] [--actor user|all|agent|chief] [--all] [--limit N] [--json]`:
+//! reads the user & agent action journal (defaulting to `--actor user` so queries
+//! show only the user's own actions inside cmux unless `--all` or `--actor` is given).
+//! Queries the running macOS app first (`action_history.list`, flushing its lock-free
+//! ring buffer off-main) and falls back to the session daemon (`action-history`).
 
 use std::io::{BufRead, BufReader, Write};
 
@@ -77,7 +78,7 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
             "tab",
             "limit",
         ],
-        &[],
+        &["all"],
     )?;
     if let Some(since) = options.value("since") {
         cmux_tui_core::action_journal::parse_since_ms(
@@ -98,10 +99,21 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
     };
     let target_kind =
         options.value("target-kind").or_else(|| options.value("target")).map(str::to_owned);
+    // Default to actor="user" so `cmux history` shows only the user's own actions
+    // inside cmux unless `--all` or `--actor all|<actor>` is explicitly requested.
+    let actor = if options.flag("all") {
+        None
+    } else {
+        match options.value("actor") {
+            Some(raw) if raw.eq_ignore_ascii_case("all") => None,
+            Some(raw) => Some(raw.to_owned()),
+            None => Some("user".to_owned()),
+        }
+    };
     Ok(AppCommand::ActionHistory(Request {
         since: options.value("since").map(str::to_owned),
         kind: options.value("kind").map(str::to_owned),
-        actor: options.value("actor").map(str::to_owned),
+        actor,
         target_kind,
         workspace: options.value("workspace").map(str::to_owned),
         workspace_key: options.value("workspace-key").map(str::to_owned),
@@ -235,6 +247,11 @@ pub(super) fn format_text(result: &Value) -> String {
         {
             extras.push(format!("title={title:?}"));
         }
+        if let Some(detail) = entry.get("detail").and_then(Value::as_str)
+            && !detail.is_empty()
+        {
+            extras.push(detail.to_owned());
+        }
         if extras.is_empty() {
             lines.push(format!("{at}\t{actor}\t{kind}\t{target_kind}\t{action_id}"));
         } else {
@@ -280,7 +297,20 @@ mod tests {
         let subverb = parse(&["actions".into(), "--kind".into(), "typing".into()]);
         assert!(matches!(
             subverb,
-            Ok(AppCommand::ActionHistory(Request { kind: Some(k), .. })) if k == "typing"
+            Ok(AppCommand::ActionHistory(Request { kind: Some(k), actor: Some(a), .. }))
+                if k == "typing" && a == "user"
+        ));
+
+        let all_flag = parse(&["--all".into()]);
+        assert!(matches!(all_flag, Ok(AppCommand::ActionHistory(Request { actor: None, .. }))));
+
+        let actor_all = parse(&["--actor".into(), "all".into()]);
+        assert!(matches!(actor_all, Ok(AppCommand::ActionHistory(Request { actor: None, .. }))));
+
+        let actor_agent = parse(&["--actor".into(), "agent".into()]);
+        assert!(matches!(
+            actor_agent,
+            Ok(AppCommand::ActionHistory(Request { actor: Some(a), .. })) if a == "agent"
         ));
     }
 
@@ -296,14 +326,16 @@ mod tests {
             "entries": [{
                 "at": "2026-12-08T08:00:00.000Z",
                 "actor": "user",
-                "kind": "close",
-                "target_kind": "workspace",
-                "action_id": "closeWorkspace",
-                "workspace_id": "ws_abc",
-                "title": "Auth Fix"
+                "kind": "command",
+                "target_kind": "terminal",
+                "action_id": "terminal.command",
+                "surface_id": "term_1",
+                "title": "cargo test",
+                "detail": "cwd=/repo exit=0"
             }]
         }));
-        assert!(text.contains("user\tclose\tworkspace\tcloseWorkspace"));
-        assert!(text.contains("workspace=ws_abc"));
+        assert!(text.contains("user\tcommand\tterminal\tterminal.command"));
+        assert!(text.contains("surface=term_1"));
+        assert!(text.contains("cwd=/repo exit=0"));
     }
 }

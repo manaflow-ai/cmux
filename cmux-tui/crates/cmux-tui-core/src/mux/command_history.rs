@@ -174,6 +174,7 @@ impl Mux {
             return;
         };
         for command in commands {
+            record_shell_command_in_action_journal(self, &terminal, &command);
             match sender.try_send(CommandHistoryMessage::Append(terminal.clone(), command)) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => self.report_internal_diagnostic(
@@ -380,6 +381,50 @@ impl Worker {
         }
         next
     }
+}
+
+fn record_shell_command_in_action_journal(
+    mux: &Mux,
+    terminal: &TerminalPublicId,
+    command: &FinishedCommand,
+) {
+    let raw = command.command.as_deref().unwrap_or("").trim_end();
+    // Respect HIST_IGNORE_SPACE convention: leading whitespace commands are never logged.
+    if raw.is_empty() || raw.starts_with(' ') || raw.starts_with('\t') {
+        return;
+    }
+    let scrubbed = crate::action_journal::scrub_command_for_journal(raw);
+    let mut parts = Vec::new();
+    if let Some(cwd) = command.cwd.as_deref()
+        && !cwd.is_empty()
+    {
+        parts.push(format!("cwd={cwd}"));
+    }
+    if let Some(code) = command.exit_code {
+        parts.push(format!("exit={code}"));
+    }
+    let detail = if parts.is_empty() { None } else { Some(parts.join(" ")) };
+    let _ = mux.action_journal.record(crate::action_journal::ActionRecord {
+        seq: 0,
+        at_ms: command.started_at_ms,
+        at: String::new(),
+        kind: crate::action_journal::ActionKind::Command.as_str().to_owned(),
+        target_kind: "terminal".to_owned(),
+        action_id: "terminal.command".to_owned(),
+        actor: "user".to_owned(),
+        actor_kind: crate::action_journal::ActorKind::User.as_str().to_owned(),
+        source: Some("daemon".to_owned()),
+        entrypoint: Some("shell".to_owned()),
+        workspace_id: None,
+        workspace_key: None,
+        tab_id: None,
+        pane_id: None,
+        window_id: None,
+        surface_id: Some(terminal.as_str().to_owned()),
+        surface_kind: Some("terminal".to_owned()),
+        title: Some(scrubbed),
+        detail,
+    });
 }
 
 fn command_row_json(row: &CommandHistoryRow) -> Value {

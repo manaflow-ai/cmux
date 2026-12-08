@@ -25,6 +25,7 @@ pub(super) struct TrackedV2Op {
     pane_id: Option<String>,
     surface_id: Option<String>,
     title: Option<String>,
+    detail: Option<String>,
 }
 
 pub(super) fn begin(mux: &Mux, request: &ParsedResourceRequest) -> Option<TrackedV2Op> {
@@ -109,6 +110,7 @@ pub(super) fn begin(mux: &Mux, request: &ParsedResourceRequest) -> Option<Tracke
         | ResourceOperation::ChiefContinue
         | ResourceOperation::ChiefRetry => (ActionKind::Command, "chief"),
         ResourceOperation::AgentMessageSend => (ActionKind::Command, "agent"),
+        ResourceOperation::ConversationSend => (ActionKind::Command, "chat"),
         _ => return None,
     };
 
@@ -162,6 +164,16 @@ pub(super) fn begin(mux: &Mux, request: &ParsedResourceRequest) -> Option<Tracke
         .map(|claim| claim.claim.wire_name().to_owned())
         .unwrap_or_default();
 
+    let detail = if op == ResourceOperation::ConversationSend {
+        params
+            .get("conversation")
+            .or_else(|| params.get("conversation_id"))
+            .and_then(Value::as_str)
+            .map(|id| format!("conversation={id}"))
+    } else {
+        None
+    };
+
     Some(TrackedV2Op {
         kind,
         target_kind,
@@ -174,6 +186,7 @@ pub(super) fn begin(mux: &Mux, request: &ParsedResourceRequest) -> Option<Tracke
         pane_id,
         surface_id,
         title,
+        detail,
     })
 }
 
@@ -218,6 +231,6 @@ pub(super) fn finish(mux: &Mux, mut tracked: TrackedV2Op, outcome: &Value) {
         tracked.pane_id,
         tracked.surface_id,
         tracked.title,
-        None,
+        tracked.detail,
     );
 }

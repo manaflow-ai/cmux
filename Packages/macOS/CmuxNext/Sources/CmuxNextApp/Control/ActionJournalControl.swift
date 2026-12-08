@@ -59,10 +59,12 @@ struct ActionJournalControl: Sendable {
             sinceMs = UInt64(cutoff)
         }
         let limit = params["limit"]?.intValue ?? 200
+        let rawActor = params["actor"]?.stringValue
+        let actor = rawActor?.lowercased() == "all" ? nil : rawActor
         return ActionJournalQuery(
             sinceMs: sinceMs,
             kind: params["kind"]?.stringValue,
-            actor: params["actor"]?.stringValue,
+            actor: actor,
             targetKind: params["target_kind"]?.stringValue,
             workspaceID: params["workspace"]?.stringValue,
             workspaceKey: params["workspace_key"]?.stringValue,

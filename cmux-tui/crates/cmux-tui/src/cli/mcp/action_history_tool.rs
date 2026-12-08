@@ -14,7 +14,7 @@ pub(super) fn descriptor() -> Value {
     json!({
         "name": NAME,
         "title": "Read recent user and agent cmux actions",
-        "description": "Read the append-only user and agent action journal (workspace/tab/pane open, close, rename, move, focus, split, pin; window close; menu/shortcut commands; UI control clicks; and privacy-safe typing presence without typed text). Always call this before reopening or recreating a workspace or tab to check whether the user explicitly closed it.",
+        "description": "Read the append-only cmux action journal (workspace/tab/pane/screen open, close, rename, move, focus, split, pin; window close; menu/shortcut commands; UI control clicks; secret-scrubbed shell commands (`terminal.command`); chat message sends (`conversation.send`); and privacy-safe typing presence without typed text). Defaults to `actor: \"user\"` (only the user's own actions inside cmux); pass `actor: \"all\"` or `actor: \"agent\"` to inspect agent/CLI/MCP actions too. Always call this before reopening or recreating a workspace or tab to check whether the user explicitly closed it.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -28,11 +28,11 @@ pub(super) fn descriptor() -> Value {
                 },
                 "actor": {
                     "type": "string",
-                    "description": "Filter by actor or actor_kind: user, agent, chief, cli, mcp, daemon."
+                    "description": "Filter by actor or actor_kind: user (default), all, agent, chief, cli, mcp, daemon."
                 },
                 "target_kind": {
                     "type": "string",
-                    "description": "Filter by target_kind: workspace, tab, pane, window, surface, control, menu, shortcut, action."
+                    "description": "Filter by target_kind: workspace, tab, pane, screen, window, terminal, chat, browser, surface, control, menu, shortcut, action."
                 },
                 "workspace": {
                     "type": "string",
@@ -87,8 +87,16 @@ pub(super) fn call(
             {
                 return Some(tool_error(envelope(v2_tools::invalid(err), "not_run", None)));
             }
+            if key == "actor" && text.eq_ignore_ascii_case("all") {
+                continue;
+            }
             params.insert(key.to_owned(), json!(text));
         }
+    }
+    // Default to actor="user" when omitted so agents see only the user's own
+    // actions inside cmux unless they explicitly request actor="all" or another actor.
+    if !arguments.contains_key("actor") || arguments.get("actor").is_some_and(Value::is_null) {
+        params.insert("actor".to_owned(), json!("user"));
     }
     if let Some(limit_val) = arguments.get("limit")
         && !limit_val.is_null()
@@ -131,6 +139,13 @@ mod tests {
     struct StubBackend {
         app_response: Option<Value>,
         daemon_response: Option<Value>,
+        last_app_params: std::sync::Mutex<Option<Value>>,
+    }
+
+    impl StubBackend {
+        fn new(app_response: Option<Value>, daemon_response: Option<Value>) -> Self {
+            Self { app_response, daemon_response, last_app_params: std::sync::Mutex::new(None) }
+        }
     }
 
     impl Backend for StubBackend {
@@ -160,11 +175,14 @@ mod tests {
         fn app(
             &self,
             _method: &str,
-            _params: Value,
+            params: Value,
             _timeout: std::time::Duration,
             _idempotency_key: Option<&str>,
             _mutation: bool,
         ) -> Result<Value, super::super::CallFailure> {
+            if let Ok(mut slot) = self.last_app_params.lock() {
+                *slot = Some(params);
+            }
             self.app_response.clone().ok_or_else(|| {
                 super::super::CallFailure::local(
                     super::super::FailureKind::NotRun,
@@ -204,13 +222,13 @@ mod tests {
 
     #[test]
     fn falls_back_to_daemon_when_app_unavailable() {
-        let backend = StubBackend {
-            app_response: None,
-            daemon_response: Some(json!({
+        let backend = StubBackend::new(
+            None,
+            Some(json!({
                 "total": 1,
                 "entries": [{"kind": "close", "actor": "user", "workspace_id": "ws_1"}]
             })),
-        };
+        );
         let mut args = Map::new();
         args.insert("since".into(), json!("1h"));
         args.insert("kind".into(), json!("close"));
@@ -222,8 +240,32 @@ mod tests {
     }
 
     #[test]
+    fn defaults_to_user_actor_and_supports_all_override() {
+        let backend = StubBackend::new(Some(json!({ "total": 0, "entries": [] })), None);
+        let _ = call(&backend, NAME, &Map::new());
+        let first_actor = backend
+            .last_app_params
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .and_then(|v| v.get("actor").and_then(Value::as_str).map(str::to_owned));
+        assert_eq!(first_actor.as_deref(), Some("user"));
+
+        let mut all_args = Map::new();
+        all_args.insert("actor".into(), json!("all"));
+        let _ = call(&backend, NAME, &all_args);
+        let second_actor = backend
+            .last_app_params
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .and_then(|v| v.get("actor").cloned());
+        assert!(second_actor.is_none(), "actor=all must omit actor filter");
+    }
+
+    #[test]
     fn rejects_invalid_since() {
-        let backend = StubBackend { app_response: None, daemon_response: None };
+        let backend = StubBackend::new(None, None);
         let mut args = Map::new();
         args.insert("since".into(), json!("nope"));
         let res = call(&backend, NAME, &args);

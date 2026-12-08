@@ -178,7 +178,9 @@ impl ActionQuery {
         {
             return false;
         }
-        if let Some(actor) = self.actor.as_deref() {
+        if let Some(actor) = self.actor.as_deref()
+            && !actor.eq_ignore_ascii_case("all")
+        {
             let matches_kind = record.actor_kind.eq_ignore_ascii_case(actor);
             let matches_name = record.actor.eq_ignore_ascii_case(actor)
                 || record
@@ -287,6 +289,7 @@ struct WakeState {
 }
 
 struct Shared {
+    pub enabled: AtomicBool,
     ring: LockFreeRing<ActionRecord>,
     flush_pending: AtomicBool,
     wake_lock: Mutex<WakeState>,
@@ -339,7 +342,10 @@ impl ActionJournal {
                 app_tail = store::init_app_tail_to_current(journal_dir);
             }
         }
+        let enabled =
+            !matches!(std::env::var("CMUX_ACTION_JOURNAL").as_deref(), Ok("0" | "false" | "off"));
         let shared = Arc::new(Shared {
+            enabled: AtomicBool::new(enabled),
             ring: LockFreeRing::new(),
             flush_pending: AtomicBool::new(false),
             wake_lock: Mutex::new(WakeState {
@@ -368,9 +374,20 @@ impl ActionJournal {
         Self { shared, next_seq: AtomicU64::new(next_seq), writer: Mutex::new(writer) }
     }
 
+    pub fn is_enabled(&self) -> bool {
+        self.shared.enabled.load(Ordering::Relaxed)
+    }
+
+    pub fn set_enabled(&self, enabled: bool) {
+        self.shared.enabled.store(enabled, Ordering::Relaxed);
+    }
+
     /// Non-blocking enqueue into the lock-free ring buffer. Never performs file I/O
     /// and defers ISO-8601 string formatting to the background writer thread.
     pub fn record(&self, mut record: ActionRecord) -> bool {
+        if !self.shared.enabled.load(Ordering::Relaxed) {
+            return false;
+        }
         record = record.sanitized();
         if record.seq == 0 {
             record.seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
@@ -802,6 +819,57 @@ pub fn parse_since_ms(text: &str, now_ms: u64) -> Result<u64, String> {
         .map_err(|_| format!("invalid since duration `{text}` (expected e.g. 90s, 15m, 1h, 2d)"))?;
     let delta_ms = amount.saturating_mul(multiplier_ms);
     Ok(now_ms.saturating_sub(delta_ms))
+}
+
+/// Redacts likely secret assignments (`TOKEN=...`, `KEY=...`, `SECRET=...`,
+/// `PASSWORD=...`, `AUTH=...`, Bearer tokens) and clips long shell command lines
+/// before storing them in the action journal.
+pub fn scrub_command_for_journal(raw: &str) -> String {
+    const MAX_LEN: usize = 200;
+    let mut tokens = Vec::new();
+    let mut redact_next = false;
+    for part in raw.split_whitespace() {
+        if redact_next {
+            tokens.push("[REDACTED]".to_owned());
+            redact_next = false;
+            continue;
+        }
+        let upper = part.to_ascii_uppercase();
+        if upper == "BEARER" || upper == "--TOKEN" || upper == "--PASSWORD" || upper == "--API-KEY"
+        {
+            tokens.push(part.to_owned());
+            redact_next = true;
+            continue;
+        }
+        if let Some((lhs, _)) = part.split_once('=') {
+            let lhs_up = lhs.to_ascii_uppercase();
+            if lhs_up.contains("TOKEN")
+                || lhs_up.contains("SECRET")
+                || lhs_up.contains("PASSWORD")
+                || lhs_up.contains("PASSWD")
+                || lhs_up.contains("API_KEY")
+                || lhs_up.contains("APIKEY")
+                || lhs_up.ends_with("_KEY")
+                || lhs_up == "KEY"
+                || lhs_up.contains("AUTH")
+            {
+                tokens.push(format!("{lhs}=[REDACTED]"));
+                continue;
+            }
+        }
+        tokens.push(part.to_owned());
+    }
+    let joined = tokens.join(" ");
+    if joined.len() <= MAX_LEN {
+        joined
+    } else {
+        let mut end = MAX_LEN;
+        while end > 0 && !joined.is_char_boundary(end) {
+            end -= 1;
+        }
+        let prefix = joined.get(..end).unwrap_or("");
+        format!("{prefix}...")
+    }
 }
 
 pub fn now_unix_ms() -> u64 {

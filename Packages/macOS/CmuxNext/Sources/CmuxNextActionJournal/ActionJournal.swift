@@ -42,6 +42,7 @@ private struct UserClosedState: Sendable {
 public final class ActionJournal: Sendable {
     private static let coalesceFlushMs = 250
 
+    public let isEnabled: Bool
     public let store: ActionJournalStore?
     private let ring: LockFreeActionRing<ActionJournalRecord>
     private let flushScheduled = Atomic<Bool>(false)
@@ -60,8 +61,15 @@ public final class ActionJournal: Sendable {
         directory: URL?,
         rotation: ActionJournalRotation = ActionJournalRotation(),
         ringCapacity: Int = 4096,
-        typingCoalesceInterval: TimeInterval = 1.0
+        typingCoalesceInterval: TimeInterval = 1.0,
+        enabled: Bool? = nil
     ) {
+        if let enabled {
+            self.isEnabled = enabled
+        } else {
+            let env = ProcessInfo.processInfo.environment["CMUX_ACTION_JOURNAL"]?.lowercased()
+            self.isEnabled = !(env == "0" || env == "false" || env == "off")
+        }
         self.store = directory.map { ActionJournalStore(directory: $0, rotation: rotation) }
         self.ring = LockFreeActionRing(capacity: ringCapacity)
         self.typingCoalesceNs = UInt64(max(0, typingCoalesceInterval) * 1_000_000_000)
@@ -70,7 +78,7 @@ public final class ActionJournal: Sendable {
     /// Hydrates the user-closed set and sequence counter off-main after launch settles.
     /// Reads only the compact `user-closed.json` snapshot (< 4 KiB) when present.
     public func startHydration() {
-        guard let store else { return }
+        guard isEnabled, let store else { return }
         let (exchanged, _) = hydrated.compareExchange(
             expected: false,
             desired: true,
@@ -119,6 +127,7 @@ public final class ActionJournal: Sendable {
     /// and defers ISO-8601 string formatting to the background flush queue.
     @discardableResult
     public func record(_ input: ActionJournalRecord) -> Bool {
+        guard isEnabled else { return false }
         var record = input.sanitized()
         if record.seq == 0 {
             record.seq = nextSeq.wrappingAdd(1, ordering: .relaxed).oldValue
@@ -168,7 +177,7 @@ public final class ActionJournal: Sendable {
         windowID: String? = nil,
         isSecureInput: Bool
     ) -> Bool {
-        if isSecureInput { return false }
+        if !isEnabled || isSecureInput { return false }
         let nowNs = DispatchTime.now().uptimeNanoseconds
         let surfaceHash = Self.fnv1a64(surfaceID ?? tabID ?? paneID ?? surfaceKind)
         let prevNs = lastTypingNs.load(ordering: .relaxed)
