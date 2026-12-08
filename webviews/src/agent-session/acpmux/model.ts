@@ -1660,6 +1660,9 @@ export type AcpmuxSnapshot = {
   /// Chat's own machine (Cloud or SSH) opens its side chats there: New side chat and `/side`
   /// (direct.ts `sideChatOnMachine`).
   sideChatOnMachine?: true;
+  /// acpmux cleans and fits a prompt's pictures itself (initialize `fitsImages`, direct.ts
+  /// FITS_IMAGES_FEATURE): the composer sends a pasted PNG or JPEG as it is (composer/imageWork.ts).
+  daemonFitsImages?: true;
   /// acpmux serves the owner's Approve/Decline of a guest's prompt (initialize `queueApproval`).
   queueApproval?: boolean;
   canHandoff?: boolean;
