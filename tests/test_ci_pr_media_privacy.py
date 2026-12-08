@@ -2,6 +2,7 @@
 """PR media privacy gate: what counts as a private name, what gets removed, and how CI publishes."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import importlib.util
 import io
@@ -858,6 +859,28 @@ class TesseractToolTests(unittest.TestCase):
                          ["label A", "label B", "label C"])
         # The privacy module drops the markers.
         self.assertTrue(all(privacy.FRAME_SEPARATOR.match(line) for line in frames))
+
+    def test_a_gif_reads_all_frames_within_the_runners_cpu_quota(self) -> None:
+        tool = load_script("pr_media_ocr_tesseract_quota_test", TESSERACT_TOOL)
+        gif = self.root / "tour.gif"
+        gif.write_bytes(b"gif")
+        output = io.StringIO()
+
+        def open_pool(*, max_workers: int) -> ThreadPoolExecutor:
+            self.assertEqual(max_workers, 4, "OCR must size its pool for the runner's CPU quota")
+            return ThreadPoolExecutor(max_workers=max_workers)
+
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(tool, "TOOL_ENV", self.env), \
+                mock.patch.object(tool.os, "cpu_count", return_value=192), \
+                mock.patch.object(tool.os, "sched_getaffinity", return_value=set(range(192)), create=True), \
+                mock.patch.object(tool, "cgroup_cpu_limit", return_value=4.0, create=True), \
+                mock.patch.object(tool, "ThreadPoolExecutor", side_effect=open_pool), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(tool.main([str(gif)]), 0)
+
+        labels = [line for line in output.getvalue().splitlines() if line.startswith("label ")]
+        self.assertEqual(labels, ["label A", "label B", "label C"])
 
     def test_an_unreadable_picture_exits_2_so_the_gate_holds_it(self) -> None:
         shot = self.root / "shot.png"
