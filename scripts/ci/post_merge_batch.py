@@ -889,6 +889,63 @@ def every_merges(value: str | None) -> int:
     return max(count, 0)
 
 
+# Land, then batch (cmuxterm-hq RFD 0217 part 7, RFD 0200 tier 3): a pull request lands on its fast, selected tier,
+# and the landed tip runs the batch table at most LAND_BATCH_MERGES landings or LAND_BATCH_MINUTES after the newest
+# batch run STARTED, not after it finished: batch runs overlap, up to LAND_BATCH_INFLIGHT at once, so a 2 h batch no
+# longer sets the cadence (on 12-08 the two newest batch runs started 4 h apart and took 2.2 and 2.5 h). A red is then
+# bisected over at most 8 commits, three probes. vars.NEXT_POST_MERGE_LAND_BATCH: "shadow" (the default) prints what
+# this rule would do beside the 100-merge/240-min rule that still decides, as a `land-batch` notice
+# (land_batch_row) the measurement reads back; "on" lets it decide; "off" prints nothing.
+LAND_BATCH_ENV = "NEXT_POST_MERGE_LAND_BATCH"
+LAND_BATCH_MERGES = 8
+LAND_BATCH_MINUTES = 10
+LAND_BATCH_INFLIGHT = 3
+LAND_BATCH_MODES = ("off", "shadow", "on")
+
+
+def land_batch_mode(value: str | None = None) -> str:
+    """NEXT_POST_MERGE_LAND_BATCH: off, shadow or on; unset or unreadable is shadow."""
+    raw = (os.environ.get(LAND_BATCH_ENV, "") if value is None else value).strip().lower()
+    return raw if raw in LAND_BATCH_MODES else "shadow"
+
+
+def land_batch_decision(tip: str, runs: list[dict], now: datetime, judged=lambda run_id: True, ahead=lambda base: None,
+                        self_run_id: int = 0, merges: int = LAND_BATCH_MERGES, minutes: int = LAND_BATCH_MINUTES,
+                        inflight: int = LAND_BATCH_INFLIGHT) -> tuple[str, str]:
+    """(action, reason) under the land-then-batch rule: dispatch once the tip is `merges` commits past the newest batch
+    run's commit, or `minutes` after that run started with the tip moved, whether or not that run has finished, while
+    fewer than `inflight` batch runs are live. A tested tip, and a tip batch with no verdict, read as in tick_decision."""
+    batches = [r for r in runs if is_batch(r)]
+    if not batches:
+        return "dispatch", "no batch run yet"
+    live = [r for r in batches if r.get("status") != "completed" and r.get("id") != self_run_id]
+    newest = batches[0]
+    if newest.get("head_sha") == tip:
+        on_tip = [r for r in batches if r.get("head_sha") == tip]
+        if (newest.get("status") == "completed" and newest.get("id") != self_run_id and len(on_tip) < MAX_TIP_BATCHES
+                and not judged(newest["id"])):
+            return "dispatch", f"batch run {newest.get('id')} on tip {tip[:11]} gave no verdict"
+        return "skip", f"tip {tip[:11]} is tested or being tested (run {newest.get('id')})"
+    if len(live) >= inflight:
+        return "skip", f"{len(live)} batch runs live (at most {inflight})"
+    count = ahead(newest.get("head_sha"))
+    if count is not None and count >= merges:
+        return "dispatch", f"tip {tip[:11]} is {count} landings past batch run {newest.get('id')} (every {merges})"
+    age = (now - parse_time(newest["created_at"])).total_seconds() / 60
+    if age >= minutes:
+        return "dispatch", f"batch run {newest.get('id')} started {age:.0f} min ago (every {minutes} min); tip {tip[:11]} moved"
+    piled = f"{count} of {merges} landings" if count is not None else "landings unknown"
+    return "skip", f"batch run {newest.get('id')} started {age:.0f} min ago, {piled}"
+
+
+def land_batch_row(mode: str, tip: str, action: str, reason: str, decided: str, now: datetime) -> str:
+    """One `land-batch` notice: what the land-then-batch rule says at this tick and what decided. Its JSON is what
+    the before/after measurement reads from the tick runs' annotations, so its keys stay stable."""
+    row = {"v": 1, "mode": mode, "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "tip": tip, "would": action,
+           "reason": reason, "decided": decided}
+    return f"::notice title=land-batch {mode}::{json.dumps(row, sort_keys=True)}"
+
+
 def ahead_by(repo: str, base: str, tip: str, api=None) -> int | None:
     """Commits tip has that base has not (one compare call, one commit listed); None when GitHub cannot say."""
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
@@ -1032,10 +1089,23 @@ def tick(args: argparse.Namespace) -> int:
                     raise
     runs = superseded(runs, stalled)
     runs = rerun_deferred_judges(args, runs, now, jobs_of, self_run_id)
+    counts: dict[str, int | None] = {}
+
+    def ahead(base: str) -> int | None:  # one compare call per base, shared by both rules
+        if base not in counts:
+            counts[base] = ahead_by(args.repo, base, tip)
+        return counts[base]
+
     action, reason = tick_decision(
         tip, runs, now, window_minutes(args.window_minutes), judged,
-        every_merges(getattr(args, "every_merges", None)), lambda base: ahead_by(args.repo, base, tip), self_run_id,
+        every_merges(getattr(args, "every_merges", None)), ahead, self_run_id,
     )
+    mode = land_batch_mode(getattr(args, "land_batch", None))
+    if mode != "off":
+        would, why = land_batch_decision(tip, runs, now, judged, ahead, self_run_id)
+        if mode == "on":
+            action, reason = would, f"land-batch: {why}"
+        print(land_batch_row(mode, tip, would, why, action, now))
     print(f"{action}: {reason}")
     if action == "dispatch" and not args.dry_run:
         gh_api(
@@ -2853,6 +2923,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--every-merges", default=os.environ.get("NEXT_POST_MERGE_EVERY_MERGES"),
                    help=f"dispatch once the tip is this many commits past the last batch (default {DEFAULT_EVERY_MERGES}; 0: the window alone)")
     p.add_argument("--self-run-id", type=int, default=0, help="the batch run whose judge job ticks (its own run)")
+    p.add_argument("--land-batch", default=os.environ.get(LAND_BATCH_ENV),
+                   help="land-then-batch cadence: off, shadow (default: print what it would do) or on (it decides)")
     p.add_argument("--stall-minutes", default=os.environ.get("NEXT_POST_MERGE_STALL_MINUTES"),
                    help=f"cancel and replace a live batch this old whose judge has not started (default {DEFAULT_STALL_MINUTES}; 0: off)")
     p.set_defaults(func=cmd_tick)
