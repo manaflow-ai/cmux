@@ -624,6 +624,11 @@ class Compare(unittest.TestCase):
         # key-resize and divider-drag have the program cases, as column and zoom have.
         self.assertEqual([TOOL.case_of({"scenario": scenario, "program": "altscreen", "repaint_ms": ms, "runs": []})[1]
                           for scenario, ms in (("key-resize", 200.0), ("divider-drag", 40))], ["alt screen 200 ms", "alt screen"])
+        # A real editor and a real pager are cases of their own, after the fixture's alternate screen; no repaint ms is theirs.
+        real = sorted((TOOL.case_of({"scenario": "key-resize", "program": program, "repaint_ms": None, "runs": []}) for program in ("pager", "eraser", "editor", "altscreen")),
+                      key=lambda found: found[0])
+        self.assertEqual([words for _, words, _ in real], ["alt screen", "editor (vim)", "pager (less)", "eraser"])
+        self.assertEqual((sorted(TOOL.REAL_PROGRAMS), all(name in TOOL.PROGRAMS for name in TOOL.REAL_PROGRAMS)), (["editor", "pager"], True))
         self.assertEqual((TOOL.act_kind("key-resize", {"label": "grow 1", "change": 0}), "divider-drag" in TOOL.ZOOMS), ("", False))
         kinds = [TOOL.act_kind("zoom", {"label": "unzoom 2", "change": 0}), TOOL.act_kind("zoom", {"label": "zoom"}), TOOL.act_kind("column", {"change": -1}),
                  TOOL.act_kind("column", {"label": "split 3"}), TOOL.act_kind("column", {"label": "a key"}), TOOL.act_kind("zoom-stream", {"label": "zoom 1"})]
