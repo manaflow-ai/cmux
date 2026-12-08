@@ -197,9 +197,7 @@ final class AppControl {
                 return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(["changes": entries]))) ?? .null) // main-actor-ok: at most FocusLog.recentLimit (200) entries, a debug call only.
             },
             // Launch, palette-open and terminal-creation spans (bench-stalls.py).
-            // What a live code patch changes, read back by scripts/measure/live-probe.py: the app answers with the
-            // result of the function the harness patched, so a patch is seen running, not only found in a dylib.
-            .mainActor("debug.live_probe") { _ in .value(.string(liveCodeProbe())) },
+            LiveCodeProbeControl.method,  // debug.live_probe
             .mainActor("debug.timings") { call in .value(DebugTimings.handle(call.params)) },
             // Each tab switch's own time: intent to shown, and to the next frame (perf-gate.py).
             .mainActor("debug.tab_switch") { call in .value(DebugTabSwitch.timer.handle(call.params, key: "switches")) },
@@ -736,6 +734,3 @@ final class AppControl {
 extension IconPickerService: OverlayBenchPage {}
 extension GroupEditorService: OverlayBenchPage {}
 #endif
-
-/// The value `debug.live_probe` answers (scripts/measure/live-probe.py patches this function and reads it back).
-func liveCodeProbe() -> String { "built" }
