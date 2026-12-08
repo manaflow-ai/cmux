@@ -9,12 +9,23 @@ that order with the scroll-frames lane's own functions, and puts the same one-ro
 
   fresh                    before anything
   (the stressed block)     the lane's scenarios under its load, the filmed one included, then the load ended
-  after_load               right after the load ended; then the same again with a `sample` of the app
+  after_load               right after the load ended, the hover cards as the lane's scenarios left them
+  after_load_card_closed   the same with the hover cards' pointer off the rows and any shown card closed; every step
+                           after it runs that way, and the next one is this one again with a `sample` of the app
   (collapse and expand)    every group collapsed, the lane's flick over the collapsed list, every group expanded
   after_fold               one second after the expand; then the same sampled
   pinned                   five workspaces pinned, one second after the last pin, as `pinned_flick`; then sampled
   unpinned                 the five unpinned again
   unpinned_rested          the same after twenty more seconds
+  card_open                the pointer back over the rows, a card shown: what a card left open costs a flick
+
+The hover card: the lane's pointer scenario (`debug.mouse` `hover`) leaves the hover cards with its POINT as the pointer
+for the rest of the run (the Mac's own pointer never moves, and `leave` moves only the layout's pointer), and a debug
+scroll never dismisses a shown card as a real wheel event does (it is handed to the view, past the app's event
+monitors). A card that opens at a rest is then re-targeted and laid out on every tick: run 20261208T055428Z-54457 had
+363 card window passes in the 480 events of `after_load`, 10.55 ms an event against 1.51 ms fresh. Every row says
+whether a card was shown before and after it (`hover_card_before`, `hover_card_after`) and how many layout passes the
+card's window took (`hover_card_passes`): a row with passes measured the card, not the scroll.
 
 Each flick is the lane's `measured` row (frames, dropped refreshes, main ms per frame, stalls and their owners), with
 every counter of the sidebar that is not zero, the event times' medians by eighth of the travel, and the rows that are
@@ -41,6 +52,7 @@ from __future__ import annotations
 import importlib.util, json, os, signal, subprocess, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+OFF = (820, 400)  # window points from the top left: right of the sidebar's list at the lane's POINT height, over no row
 
 
 def sibling(name: str):
@@ -84,6 +96,9 @@ def laid_out(row: dict, stats: dict, classes, pct) -> None:
     class (pure). A count the app did not give stays None: never a zero."""
     for key in ("view_layouts", "view_layouts_max", "window_layouts", "window_passes", "window_passes_no_slot"):
         row[key] = stats.get(key)
+    roles = stats.get("window_passes")
+    if isinstance(roles, dict):  # by window role; absent in an app without the bench hooks: None, not zero
+        row["hover_card_passes"] = sum(int(v.get("passes") or 0) for k, v in roles.items() if str(k).startswith("HoverCard") and isinstance(v, dict))
     views = [v for v in stats.get("view_layouts_per_frame") or [] if isinstance(v, (int, float))]
     passes = [v for v in stats.get("window_layouts_per_frame") or [] if isinstance(v, (int, float))]
     total, windows, events = stats.get("view_layouts"), stats.get("window_layouts"), row.get("events") or 0
@@ -123,10 +138,33 @@ def run(arm) -> dict:
                 f"counts {json.dumps(row.get('all_counts'))[:300]}")
         arm.say(f"scroll_after {name}: laid out {row.get('view_layouts')} views in {row.get('window_layouts')} window passes "
                 f"({row.get('view_layouts_per_event')} an event, {row.get('view_layouts_per_s')} a second, most in a frame "
-                f"{row.get('view_layouts_max')}), by class {json.dumps(row.get('layout_classes'))[:400]}")
+                f"{row.get('view_layouts_max')}), hover card passes {row.get('hover_card_passes')} "
+                f"(shown before {(row.get('hover_card_before') or {}).get('card_showing')}, after "
+                f"{(row.get('hover_card_after') or {}).get('card_showing')}), by class {json.dumps(row.get('layout_classes'))[:400]}")
         with open(os.path.join(arm.out, "scroll-after.json"), "w") as handle:  # each step as it ends: a run cut short keeps them
             json.dump(out, handle, indent=1)
         return row
+
+    def card() -> dict:
+        """The hover cards now (`debug.hover_cards`): the fields that say whether a card is shown or on its way."""
+        report = arm.call("debug.hover_cards", timeout=60) or {}
+        return {key: str(report.get(key))[:80] for key in ("phase", "card_showing", "shown_target", "last_hit", "quiet")}
+
+    def pointer_off() -> dict:
+        """The hover cards' pointer off the rows, and a shown card closed as an app action closes one. The pointer's
+        event goes to a point right of the list (`hover`: the list gets its exit and hands the hover cards that
+        point), so a later rest opens no card and a tick has none to re-target."""
+        reply = arm.call("debug.mouse", {"action": "hover", "x": OFF[0], "y": OFF[1]}, timeout=60) or {}
+        arm.call("debug.mouse", {"action": "leave"}, timeout=60)
+        closed = arm.call("debug.hover_cards", {"dismiss": True}, timeout=60) or {}
+        time.sleep(1.0)  # the card's own way out
+        return {"crossings": reply.get("crossings"), "error": reply.get("error") or closed.get("error"), "card": card()}
+
+    def pointer_on() -> dict:
+        """The pointer back over the rows at the lane's POINT, and the card's own delay: a card is shown."""
+        reply = arm.call("debug.mouse", {"action": "hover", "x": lane.POINT[0], "y": lane.POINT[1]}, timeout=60) or {}
+        time.sleep(3.0)  # the hover card's delay, and its way in
+        return {"crossings": reply.get("crossings"), "error": reply.get("error"), "card": card()}
 
     def measure(name, body, points=None, sample=False):
         """One row of the lane's `measured` over `body(times, delivered)`, with what was laid out in its window.
@@ -147,8 +185,10 @@ def run(arm) -> dict:
                 if sampler is not None and sampler.poll() is None:
                     sampler.send_signal(signal.SIGINT)  # the sampler this lane started: the body's end is the sample's
         tap.frames = {}
+        shown = card()
         cleared = arm.call("debug.layers", {"reset_layout_passes": True})
         row = lane.measured(tap, name, wrapped, points)
+        row["hover_card_before"], row["hover_card_after"] = shown, card()
         if cleared.get("error"):
             classes = cleared["error"]
         else:
@@ -233,6 +273,8 @@ def run(arm) -> dict:
     else:
         out["load"] = "no mock chat in this arm: no stressed block"
     flick_step("after_load")
+    out["pointer_off"] = pointer_off()
+    flick_step("after_load_card_closed")
     flick_step("after_load_sampled", sample=True)
 
     arm.ensure_targets("scroll_after collapsed")
@@ -259,6 +301,10 @@ def run(arm) -> dict:
     flick_step("unpinned")
     time.sleep(20)
     flick_step("unpinned_rested")
+    lane.to_top(arm)
+    out["pointer_on"] = pointer_on()
+    flick_step("card_open")
+    out["pointer_off_at_end"] = pointer_off()
 
     lane.to_top(arm)
     arm.ensure_targets("the end of scroll_after")
