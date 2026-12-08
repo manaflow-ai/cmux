@@ -27,7 +27,7 @@ export function cloudStartOpened(
   now: number = Date.now(),
 ): CloudStartProgress | undefined {
   if (current?.key !== key || current.state !== "starting") return current;
-  const { ask: _ask, signingIn: _signingIn, stalled: _stalled, ...rest } = current;
+  const { signingIn: _signingIn, stalled: _stalled, ...rest } = current;
   return { ...rest, opened: true, advancedAt: now };
 }
 
@@ -87,8 +87,25 @@ export function cloudChatNotShown(
   };
 }
 
+/// The page as the show timer reads it: whether it is hidden, and a call when that changes (returns its removal).
+export type CloudChatShowPage = { hidden(): boolean; onChange(run: () => void): () => void };
+const documentPage: CloudChatShowPage = {
+  hidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",
+  onChange: (run) => {
+    if (typeof document === "undefined") return () => undefined;
+    document.addEventListener("visibilitychange", run);
+    return () => document.removeEventListener("visibilitychange", run);
+  },
+};
+
 /// Arms the show timer for an opened start: `fire(key)` runs CLOUD_CHAT_SHOW_MS after the open (`advancedAt`). Any
 /// other start arms nothing. Returns the disarm; the caller re-arms on each new `start`.
+///
+/// A hidden page is never timed: it draws nothing until it is shown again (direct.ts `waitForShow`: the first
+/// snapshot waits for the show), so a start sent from a tab the person then left (another tab, another app over
+/// the window) had its chat open and answered on the machine while this card said it "didn't open in this tab"
+/// (seen on a dev build, 2026-12-07: reply in 17.6 s, card a minute after Send, Retry showed the whole chat). The
+/// minute is counted from the open or from the page's last show, whichever is later.
 export function watchCloudChatShow(
   start: CloudStartProgress | undefined,
   fire: (key: string) => void,
@@ -98,11 +115,28 @@ export function watchCloudChatShow(
     return () => clearTimeout(timer);
   },
   now: number = Date.now(),
+  page: CloudChatShowPage = documentPage,
 ): () => void {
   if (!start?.opened || start.state !== "starting") return () => undefined;
   const key = start.key;
-  const left = start.advancedAt === undefined ? ms : Math.max(0, start.advancedAt + ms - now);
-  return schedule(() => fire(key), left);
+  let disarm: (() => void) | undefined;
+  const arm = (left: number) => {
+    disarm?.();
+    disarm = page.hidden()
+      ? undefined
+      : schedule(() => {
+          disarm = undefined;
+          // Hidden without a word of it (a throttled timer run late): the next show starts the minute.
+          if (!page.hidden()) fire(key);
+        }, left);
+  };
+  arm(start.advancedAt === undefined ? ms : Math.max(0, start.advancedAt + ms - now));
+  const unwatch = page.onChange(() => arm(ms));
+  return () => {
+    disarm?.();
+    disarm = undefined;
+    unwatch();
+  };
 }
 
 /// The start's clock, carried into the Cloud chat it opened. The card counts from Send across its stages ("Starting

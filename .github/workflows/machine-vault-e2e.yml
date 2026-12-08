@@ -432,7 +432,7 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 60
     env:
       E2E_STRIPE_TEST_KEY: ${{ secrets.E2E_STRIPE_TEST_KEY }}
@@ -504,10 +504,9 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    # Blacksmith only (16 vCPU; 32 while the overflow switch's record exists): a VM that runs
-    # this one job and is destroyed. Never LINUX_RUNNER, which may name a persistent host, since
-    # this job adds an OS user and holds the stack secrets.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds account secrets; frozen to the linux_8 label it read (tests/test_machine_join_e2e_workflow.py)
+    # A one-job owned runner is minted for this job and destroyed afterward. Never LINUX_RUNNER,
+    # which may name a persistent host, since this job adds an OS user and holds the stack secrets.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds account secrets; the pool maps this provider-agnostic label
     timeout-minutes: 90
     env:
       HUB_ORIGIN: https://cmux-platform-development.debussy.workers.dev
