@@ -142,6 +142,16 @@ extension LiveCoordinator {
             }
             ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
         }
+        // A cold load waiting for the Mac's sidebar document before its first rows: the loading line
+        // and "reading" say so, never a bare skeleton (the rig, 2026-12-08: 14 s with no indicator
+        // on a 128 kbit relay).
+        session.workspaces.onAwaitingArrangement = { [weak self, weak session] in
+            guard let self, let session, self.sessions[session.macID] === session else { return }
+            let macID = session.macID
+            guard !self.store.workspaces.contains(where: { $0.macID == macID }) else { return }
+            if !self.store.listsLoadingMore.contains(macID) { self.store.listsLoadingMore.insert(macID) }
+            self.noteListReading(session, true)
+        }
         session.workspaces.movesFast = { [weak self] in
             self?.store.listMotion.holdsTrees(now: ProcessInfo.processInfo.systemUptime) ?? false
         }

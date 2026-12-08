@@ -97,6 +97,36 @@ import Testing
     }
 }
 
+extension DaemonClientSlowReplyTests {
+    /// The 2026-12-08 rig (relay at 128 kbit/s): the daemon writes a reply's keys sorted, `data`
+    /// before `id`, so a reply under the event bound named no request until its line ended. A 20 KB
+    /// reply arriving for longer than the stall must count as it comes and outlive it.
+    @Test(.timeLimit(.minutes(1))) func aSmallReplyWithItsIdLastCountsAsItArrives() async throws {
+        let channel = ManualDaemonChannel()
+        let client = DaemonClient(channel: channel, orderedEvents: true)
+        let request = Task {
+            try await client.requestReceiving("list-workspaces", params: [:], stall: .seconds(1), ceiling: .seconds(20))
+        }
+        let id = try await channel.waitForRequest("list-workspaces")
+        let rows = String(repeating: #"{"name":"workspace"},"#, count: 1_000)
+        let line = Data(#"{"data":{"workspaces":[\#(rows){}]},"id":"\#(id)","ok":true}"#.utf8) + Data([0x0A])
+        #expect(line.count < DaemonClient.eventSizeBound)
+        // Thirty chunks 50 ms apart: 1.5 s in all, past the 1 s stall, while no gap comes near it.
+        let chunk = line.count / 30 + 1
+        var mid: UInt64 = 0
+        for (index, start) in stride(from: 0, to: line.count, by: chunk).enumerated() {
+            channel.push(line.subdata(in: start..<min(start + chunk, line.count)))
+            try await Task.sleep(for: .milliseconds(50))
+            if index == 10 { mid = await client.replyBytes }
+        }
+        let reply = try await request.value
+        #expect(reply.data == line.dropLast())
+        #expect(mid > 0, "the reply counted nothing while it arrived")
+        #expect(await client.replyBytes == UInt64(line.count))
+        await client.close()
+    }
+}
+
 /// A daemon channel the test answers by hand: it records each request's id by command.
 final class ManualDaemonChannel: LinkChannel, @unchecked Sendable {
     let id: UInt32 = 1

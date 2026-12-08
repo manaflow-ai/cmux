@@ -48,6 +48,9 @@ public final class WorkspaceSync {
     /// A consumer may draw them where it draws nothing for this Mac, so a long list shows its
     /// first screen after one page instead of after every page.
     @ObservationIgnored public var onFirstRows: (@MainActor (DaemonTree) -> Void)?
+    /// A line with nothing of this Mac to draw waits for the Mac's sidebar document before its first
+    /// rows (they draw in their groups and pins, never flat first): the list says it is loading.
+    @ObservationIgnored public var onAwaitingArrangement: (@MainActor () -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
@@ -552,6 +555,7 @@ public final class WorkspaceSync {
                 // into the Mac's a round trip later. The rest (personal rows, rooms; `list-personal`
                 // can be megabytes) is read right after the list, as on every bind. A Mac without
                 // the document answers at once, and its first list is the daemon's order.
+                onAwaitingArrangement?()
                 let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)

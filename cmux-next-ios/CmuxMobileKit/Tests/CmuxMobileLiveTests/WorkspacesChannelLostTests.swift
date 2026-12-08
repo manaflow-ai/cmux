@@ -1554,6 +1554,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         try await letWokenTasksRun()
         #expect(rig.store.workspaces.filter { $0.macID == "m1" }.isEmpty, "rows drawn before their arrangement")
+        // While the document comes, the list says it is loading: never a bare skeleton.
+        try await eventually("the loading line while the document comes") {
+            rig.store.listsLoadingMore.contains("m1") && rig.store.macListReading.contains("m1")
+        }
         // The sidebar document: the first rows show now, before any more rows come.
         try await eventually("the sidebar document's answer") { channel.heldBytes > 0 }
         channel.deliverLine()
