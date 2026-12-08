@@ -192,6 +192,27 @@ class Numbers(unittest.TestCase):
         del made["samples"][22]
         self.assertEqual(TOOL.analyze(made, take())["acts"][0]["dropped_frames"], 1)
 
+    def test_a_resize_that_moves_a_pane_in_each_frame(self):
+        # key-resize, divider-drag: no pane is made or closed. Two presses; after each the pane grows 10 points a
+        # frame for 4 frames. In the first press the terminal waits 2 frames for a frame of its new size.
+        samples = []
+        for index in range(60):
+            grown = 10 * (min(max(index - 20, 0), 4) + min(max(index - 40, 0), 4))
+            waits = 21 <= index < 23
+            samples.append({"t": round(index * FRAME, 2), "panes": [pane("a", 0, 300 + grown), pane("b", 300 + grown, 300 - grown)],
+                            "terminal": [terminal(0, 300 + grown, (800, 270 + (0 if waits else grown)), "request" if waits else "-"),
+                                         terminal(300 + grown, 300 - grown, (800, 270 - grown))]})
+        acts = [{"label": f"grow {n + 1}", "chord": "ctrl+shift+l", "change": 0, "sent_s": 100.0 + at * FRAME / 1000, "motion_ms": None}
+                for n, at in enumerate((19.5, 39.5))]
+        acts[1].update(label="drag out 1", by="debug.mouse", stroke_ms=500.0)
+        report = TOOL.analyze({"t0_s": 100.0, "refresh_ms": FRAME, "samples": samples}, {"acts": acts, "scale": 1})
+        self.assertEqual(report["failures"], [])
+        first, second = report["acts"]
+        self.assertEqual((first["panes"], first["size_mismatch_frames"], first["request_frames"], first["lag_frames"]), ("2 -> 2", 2, 2, 2))
+        self.assertEqual((second["size_mismatch_frames"], second["stroke_ms"], "reply_ms" in second), (0, 500.0, False))
+        # The pane moves in the frames 21 to 24: the act is settled in the frame after its last move, 4 after its change.
+        self.assertAlmostEqual(first["key_to_settled_ms"] - first["key_to_change_ms"], 4 * FRAME, delta=0.1)
+
     def test_a_terminal_goes_to_the_pane_with_the_nearest_corner(self):
         panes, _, loose = TOOL.frame_state({"panes": [pane("a", 0, 300), pane("b", 300, 300)],
                                             "terminal": [terminal(300, 300, (800, 270)), terminal(0, 600, (800, 570))]}, 1.0, 1.0, (0, 30, 0, 30))
@@ -584,6 +605,10 @@ class Compare(unittest.TestCase):
         self.assertEqual([words for _, words, _ in sorted(made, key=lambda found: found[0])],
                          ["shell", "shell stress", "alt screen", "alt screen 200 ms", "eraser 40 ms", "eraser 120 ms", "eraser 200 ms", "eraser", "stream"])
         self.assertEqual(TOOL.case_of({"scenario": "zoom-type", "program": "shell", "runs": [], "stress": {"workspaces": 1500}})[1], "zoom-type stress")
+        # key-resize and divider-drag have the program cases, as column and zoom have.
+        self.assertEqual([TOOL.case_of({"scenario": scenario, "program": "altscreen", "repaint_ms": ms, "runs": []})[1]
+                          for scenario, ms in (("key-resize", 200.0), ("divider-drag", 40))], ["alt screen 200 ms", "alt screen"])
+        self.assertEqual((TOOL.act_kind("key-resize", {"label": "grow 1", "change": 0}), "divider-drag" in TOOL.ZOOMS), ("", False))
         kinds = [TOOL.act_kind("zoom", {"label": "unzoom 2", "change": 0}), TOOL.act_kind("zoom", {"label": "zoom"}), TOOL.act_kind("column", {"change": -1}),
                  TOOL.act_kind("column", {"label": "split 3"}), TOOL.act_kind("column", {"label": "a key"}), TOOL.act_kind("zoom-stream", {"label": "zoom 1"})]
         self.assertEqual(kinds, ["unzoom", "zoom", "close", "split", None, ""])

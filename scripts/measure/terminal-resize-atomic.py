@@ -12,6 +12,7 @@ What it runs (one launch, each run in a workspace of its own, closed at the run'
           is left. Each key is one act.
   zoom    two terminals, one above the other; Shift-Cmd-Enter (zoom), a settle, Shift-Cmd-Enter (unzoom). If the key
           changes nothing the act is made by `action.run toggleSplitZoom`, and its row says so (`by`).
+          --split-verb splitRight puts the second terminal beside the first: then a zoom changes the first one's width.
   zoom-type    (by name only) two terminals, a shell at a cleared prompt above; --repeats times: one printable key
           (`x`) at rest, then the zoom key and the same key 60 ms after it, a settle, the unzoom key and the key 60 ms
           after it, a settle. Before the take the script checks that `debug.key` types into the terminal (the shell
@@ -28,8 +29,17 @@ What it runs (one launch, each run in a workspace of its own, closed at the run'
           report: the longest time with no new picture of the stream in each act (key to final frame) and at rest, by
           the movie (`movie_gap_ms`: rows of the middle of the stream's rect that changed; a motion that moves the
           picture changes them too) and by the trace (`trace_gap_ms`: the terminal's Ghostty frame counter went up).
+  key-resize   (by name only) two terminals side by side, --program on the left with the focus; --repeats presses
+          of Ctrl-Shift-L (--gap-ms from key to key), a settle, then as many of Ctrl-Shift-H. Each press is one act.
+  divider-drag (by name only) the same two terminals; --repeats times the divider between them is dragged 160 points
+          to the right in 0.5 s and, a settle later, back (`debug.mouse`, one request for each step, at the films
+          script's rate; the button stays down until the last step). Each stroke is one act, from its first step:
+          it has `stroke_ms` and no `reply_ms` (no own turn).
+          In both a pane's rect changes in each frame of its move (the app lays it out at each tick), so each frame
+          is judged as a frame of its own, and `blank_frames` says what the program showed while it had not redrawn.
 The terminals that exist before the acts run --program:
-  shell      the person's shell at its prompt, with about 12 lines above it (`ls`, `pwd`, a line that wraps);
+  shell      the person's shell at its prompt, with about 12 lines above it (`ls`, `pwd`, a line that wraps;
+             --wrapped-lines N: N numbered lines of 321 characters, for a film of the reflow);
   eraser     a program on the PRIMARY screen that, at each SIGWINCH, writes ESC[2J ESC[3J ESC[H and paints its whole
              screen --repaint-ms later (as Claude Code does);
   altscreen  the same program on the alternate screen (ESC[?1049h);
@@ -159,6 +169,8 @@ shows in the window of the next key (it came while the motion before it ran) has
   terminal-resize-atomic.py --app "<cmux DEV tag.app>" [--scenario column|zoom|all] [--program shell|eraser|altscreen|stream]
       [--repaint-ms 40] [--gap-ms 200] [--splits 7] [--runs N] [--host-sample-s 3] [--app-env KEY=VALUE ...] --out DIR
   terminal-resize-atomic.py --app APP --scenario zoom-type|zoom-stream [--repeats 5] [--settle-ms 700] --out DIR
+  terminal-resize-atomic.py --app APP --scenario key-resize|divider-drag [--program altscreen] [--repaint-ms 0|40|200]
+      [--repeats 5] --out DIR
   terminal-resize-atomic.py --app APP --stress [N] [--stress-agents 200] [--mock PATH] --scenario ... --out DIR
   terminal-resize-atomic.py --attach TAG_OR_SOCKET ...   an app that already runs (BenchApp has no attach: this is
       the socket alone; the script launches nothing, quits nothing, and closes only the workspace that it made)
@@ -177,6 +189,7 @@ same text and --compare-out the same cells as numbers.
            it, with ` stress` after its name. `column` has a row for the splits and a row for the closes of each
            case, `zoom` a row for the zooms and a row for the unzooms (by each act's `change` and label; acts
            that say neither are a row `other acts`). `zoom-type` and `zoom-stream` have one row for each case.
+           `key-resize` and `divider-drag` have one row for each program case, its acts together.
   columns  one group for each label, in the order given: runs, acts, frames, wrong-size frames
            (size_mismatch_frames) and their mean and max per act, covered frames, wrong-picture frames, lag frames
            p50 / max, wait taken (the acts with `wait_taken` of the acts whose trace has the counter, as `3/14`),
@@ -218,8 +231,11 @@ import argparse, collections, csv, importlib.util, json, os, plistlib, shutil, s
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROGRAMS, SCENARIOS = ("shell", "eraser", "altscreen", "stream"), ("column", "zoom")
-MORE_SCENARIOS = ("zoom-type", "zoom-stream")  # asked for by name only: `all` is column and zoom
+RESIZE_SCENARIOS = ("key-resize", "divider-drag")  # two terminals side by side whose sizes change; no pane is made or closed
+MORE_SCENARIOS = ("zoom-type", "zoom-stream") + RESIZE_SCENARIOS  # asked for by name only: `all` is column and zoom
 SPLIT_CHORD, CLOSE_CHORD = "cmd+shift+d", "cmd+w"
+GROW_CHORD, SHRINK_CHORD = "ctrl+shift+l", "ctrl+shift+h"  # key-resize: the keys of the films script's P11
+DRAG_PX, DRAG_STROKE_S = 160, 0.5  # divider-drag: how far a stroke takes the divider, and in how long
 LEAD_S, TAIL_S = 0.6, 0.5
 TYPE_AFTER_S, TYPED_KEY = 0.060, "x"  # zoom-type: the printable key, and how long after the zoom key it is sent
 MOCK_PATHS = ("~/large-session/cache/large-session-mock-target/release/cmux-mock-codex",)  # a built mock of --stress, if --mock is not given
@@ -545,7 +561,7 @@ def analyze(trace, take, ink=None):
         return now[0] / now[1] < 0.25 * before[0] / before[1]
 
     for index, (act, key) in enumerate(zip(acts, keys)):
-        row = {k: act.get(k) for k in ("label", "chord", "by", "change", "reply_ms", "app_said") if act.get(k) is not None}
+        row = {k: act.get(k) for k in ("label", "chord", "by", "change", "reply_ms", "stroke_ms", "app_said") if act.get(k) is not None}
         row["at_ms"] = round(key, 1)
         start = next((i for i, t in enumerate(times) if t > key - interval), None)
         end_ms = min(keys[index + 1] if index + 1 < len(keys) else times[-1], key + window_cap, times[-1])
@@ -1113,7 +1129,8 @@ class Take:
             raise RunFailed(f"the pane {pane} has no terminal tab")
         self.serial += 1
         ready = os.path.join(self.scratch, f"ready-{os.getpid()}-{self.name}-{self.serial}")
-        lines = f"ls -la /usr/lib | head -8; pwd; echo {'terminal-resize-atomic ' * 14}"
+        long = "terminal-resize-atomic " * 14
+        lines = "ls -la /usr/lib | head -8; pwd; " + (f"echo {long}" if self.opts.wrapped_lines <= 1 else f"yes '{long.strip()}' | head -{self.opts.wrapped_lines} | cat -n")
         if program == "shell":
             text = f"{lines}; touch '{ready}'\r"
         else:
@@ -1309,6 +1326,32 @@ class Take:
                     time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the action, in the trace
                     self.expect(f"the zoomed panes after the {label} by the key and by the action", lambda: self.panes()[1], want)
 
+    def divider_drag(self):
+        """--repeats times: the first divider out DRAG_PX to the right and, a settle later, back. One `debug.mouse`
+        request for each step, sent at the films script's rate from the stroke's first step; the button goes down
+        before the first stroke and up with the last step. Each stroke is one act."""
+        rate, found = self.films.DRAG_RATE, self.rpc("debug.mouse", {"action": "move", "divider": "first"})
+        if not isinstance(found, dict) or "x" not in found:
+            raise RunFailed(f"debug.mouse found no divider: {str(found)[:300]}")
+        home, steps = (found["x"], found["y"]), max(2, int(rate * DRAG_STROKE_S))
+        far, last = (home[0] + DRAG_PX, home[1]), home
+        self.rpc("debug.mouse", {"action": "drag", "x": home[0], "y": home[1], "to_x": home[0], "to_y": home[1], "steps": 1, "release": False})
+        strokes = [stroke for index in range(self.opts.repeats) for stroke in ((f"drag out {index + 1}", home, far), (f"drag back {index + 1}", far, home))]
+        for index, (label, start, goal) in enumerate(strokes):
+            sent = time.monotonic()
+            act = {"label": label, "chord": "divider", "by": "debug.mouse", "change": 0, "sent_s": sent, "steps": steps, "rate_asked": rate}
+            self.acts.append(act)
+            for step in range(1, steps + 1):
+                wait_until(sent + (step - 1) / rate)  # the pointer's pace, not a wait for a result
+                point = (start[0] + (goal[0] - start[0]) * step / steps, start[1])
+                reply = self.rpc("debug.mouse", {"action": "drag", "x": last[0], "y": last[1], "to_x": point[0], "to_y": point[1], "steps": 1,
+                                                 "press": False, "release": index == len(strokes) - 1 and step == steps})
+                last = point
+                if isinstance(reply, dict) and reply.get("error"):
+                    raise RunFailed(f"the app refused a step of the drag ({label}, step {step}): {str(reply['error'])[:300]}")
+            act["stroke_ms"] = round((time.monotonic() - sent) * 1000, 1)
+            time.sleep(self.opts.settle_ms / 1000)  # sleep-ok: the settle after the stroke, in the trace
+
     def host_end(self, take):
         """Stops the host's watch, once, and gives the take what it saw: the samples, the wall clock and the load."""
         watch, self.watch = self.watch, None
@@ -1328,7 +1371,7 @@ class Take:
         act did not happen; the workspace is closed in each case."""
         rpc, st, opts, out = self.rpc, self.st, self.opts, self.opts.out
         take = {"scenario": self.scenario, "program": program, "repaint_ms": opts.repaint_ms, "gap_ms": opts.gap_ms, "name": self.name,
-                "act_window_ms": opts.act_window_ms, "tolerance_px": opts.tolerance_px}
+                "act_window_ms": opts.act_window_ms, "tolerance_px": opts.tolerance_px, "split_verb": opts.split_verb, "wrapped_lines": opts.wrapped_lines}
         self.workspace = st.new_workspace()
         if not self.workspace:
             raise RunFailed(f"no new workspace: {st.refusals[-1:]}")
@@ -1341,9 +1384,10 @@ class Take:
             take["program_pane"] = first
             tab = self.start_program(first, program)
             if self.scenario != "column":
-                second = st.split(self.workspace, first, "splitDown")
+                verb = opts.split_verb or ("splitRight" if self.scenario in RESIZE_SCENARIOS else "splitDown")
+                second = st.split(self.workspace, first, verb)
                 if not second:
-                    raise RunFailed(f"splitDown made no second pane: {st.refusals[-1:]}")
+                    raise RunFailed(f"{verb} made no second pane: {st.refusals[-1:]}")
                 self.start_program(second, program if self.scenario == "zoom" else "shell")
             st.focus_pane(first)
             if self.scenario == "zoom-type":
@@ -1379,6 +1423,11 @@ class Take:
             self.trace_start()
             if self.scenario == "column":
                 self.column(first)
+            elif self.scenario == "key-resize":
+                self.burst(GROW_CHORD, "grow", opts.repeats, 0)
+                self.burst(SHRINK_CHORD, "shrink", opts.repeats, 0)
+            elif self.scenario == "divider-drag":
+                self.divider_drag()
             else:
                 self.zoom(first, repeats=1 if self.scenario == "zoom" else opts.repeats, typed=self.scenario == "zoom-type")
             time.sleep(TAIL_S)  # sleep-ok: the still tail of the trace after the last settle
@@ -1659,7 +1708,7 @@ CASE_PROGRAMS = ("shell", "altscreen", "eraser", "stream")  # the cases' order
 CASE_WORDS = {"shell": "shell", "altscreen": "alt screen", "eraser": "eraser", "stream": "stream"}
 KINDS = {"column": ("split", "close", None), "zoom": ("zoom", "unzoom", None)}  # the rows of a case; None: acts that say neither
 KIND_WORDS = {"split": "splits", "close": "closes", "zoom": "zoom", "unzoom": "unzoom", None: "other acts"}
-ZOOMS = ("zoom",) + MORE_SCENARIOS  # the scenarios with unzooms
+ZOOMS = ("zoom", "zoom-type", "zoom-stream")  # the scenarios with unzooms
 # (the cell's key, the column's heading, the scenarios whose table has it: None for each, what a build beside a run
 # does to it: `T` a timing, which is then left out; `C` a count, which is kept and marked; None for neither).
 COMPARE_COLUMNS = (
@@ -1731,7 +1780,7 @@ def case_of(document):
     """The case of a report: (its place in the table, its words, its facts). The place: the program (shell, alt
     screen, eraser, stream), then the repaint ms (none last), then a stress run after the same case without it."""
     scenario, program, stress, repaint = document.get("scenario"), document.get("program"), bool(document.get("stress")), None
-    if scenario in MORE_SCENARIOS:
+    if scenario in MORE_SCENARIOS and scenario not in RESIZE_SCENARIOS:
         words, place = scenario, 0
     else:
         if program in ("eraser", "altscreen"):
@@ -2097,7 +2146,8 @@ def main():
     parser.add_argument("--compare-out", metavar="FILE.json", help="--compare: the cells as numbers")
     parser.add_argument("--compare-md", metavar="FILE.md", help="--compare: the tables as printed")
     parser.add_argument("--scenario", default="column", choices=SCENARIOS + MORE_SCENARIOS + ("all",))
-    parser.add_argument("--repeats", type=int, default=5, help="zoom-type, zoom-stream: zooms (each with its unzoom) in one run")
+    parser.add_argument("--repeats", type=int, default=5,
+                        help="zoom-type, zoom-stream: zooms (each with its unzoom) in one run; key-resize: presses each way; divider-drag: strokes out and back")
     parser.add_argument("--stress", type=int, nargs="?", const=1500, default=0, metavar="N",
                         help="load the app with N workspaces of mock agents first, as large-session-bench.py does (1500 with no N); needs --app")
     parser.add_argument("--stress-agents", type=int, default=200, help="--stress: mock Codex chats (large-session-bench.py --large-agents)")
@@ -2109,6 +2159,9 @@ def main():
     parser.add_argument("--app-env", action="append", default=[], metavar="KEY=VALUE",
                         help="one more environment value of the launched app (repeat it), in each run's facts as `app_env`; not with --stress")
     parser.add_argument("--program", default="shell", choices=PROGRAMS)
+    parser.add_argument("--split-verb", choices=("splitDown", "splitRight"),
+                        help="how the second terminal is made (not column): splitRight puts it beside the first, so a zoom changes the first one's width and its wrapped lines reflow")
+    parser.add_argument("--wrapped-lines", type=int, default=1, help="how many lines of 321 characters the set-up of each terminal prints (numbered when more than 1)")
     parser.add_argument("--repaint-ms", type=float, default=40)
     parser.add_argument("--gap-ms", type=float, default=200)
     parser.add_argument("--settle-ms", type=float, default=1200)
@@ -2223,7 +2276,8 @@ def main():
             document = {"tool": "scripts/measure/terminal-resize-atomic.py", "scenario": scenario, "program": program,
                         "repaint_ms": opts.repaint_ms if program in ("eraser", "altscreen") else None, "gap_ms": opts.gap_ms,
                         "splits": opts.splits if scenario == "column" else None,
-                        "repeats": opts.repeats if scenario in MORE_SCENARIOS else None, **facts, "host": launcher.host_facts(),
+                        "repeats": opts.repeats if scenario in MORE_SCENARIOS else None, "split_verb": opts.split_verb,
+                        "wrapped_lines": opts.wrapped_lines, **facts, "host": launcher.host_facts(),
                         "ffmpeg": ffmpeg or "none", "totals": all_totals(runs), "runs": runs}
             with open(os.path.join(opts.out, base + ".json"), "w") as f:
                 json.dump(document, f, indent=1)
