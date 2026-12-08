@@ -154,6 +154,299 @@
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
     },
+    "chief_brain::host::BundleRequest": {
+      "swift": "HomeRules.HostBundleRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::BundleReply": {
+      "swift": "HomeRules.HostBundleReply",
+      "access": "internal"
+    },
+    "chief_brain::host::EnvRequest": {
+      "swift": "HomeRules.HostEnvRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::AgentsDisabledReply": {
+      "swift": "HomeRules.HostAgentsDisabledReply",
+      "access": "internal"
+    },
+    "chief_brain::host::ResolvePlanRequest": {
+      "swift": "HomeRules.HostResolvePlanRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::ResolvePlanReply": {
+      "swift": "HomeRules.HostResolvePlan",
+      "access": "internal"
+    },
+    "chief_brain::host::ArgumentsRequest": {
+      "swift": "HomeRules.HostArgumentsRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::ArgumentsReply": {
+      "swift": "HomeRules.HostArgumentsReply",
+      "access": "internal"
+    },
+    "chief_brain::host::SearchPathRequest": {
+      "swift": "HomeRules.HostSearchPathRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::SearchPathReply": {
+      "swift": "HomeRules.HostSearchPathReply",
+      "access": "internal"
+    },
+    "chief_brain::host::EnvironmentRequest": {
+      "swift": "HomeRules.HostEnvironmentRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::EnvironmentReply": {
+      "swift": "HomeRules.HostEnvironmentReply",
+      "access": "internal"
+    },
+    "chief_brain::host::StartPhase": {
+      "swift": "HomeRules.HostStartPhase",
+      "access": "internal"
+    },
+    "chief_brain::host::OutcomeKind": {
+      "swift": "HomeRules.HostOutcomeKind",
+      "access": "internal"
+    },
+    "chief_brain::host::StartOutcome": {
+      "swift": "HomeRules.HostStartOutcome",
+      "access": "internal",
+      "fields": {
+        "pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_brain::host::StartState": {
+      "swift": "HomeRules.HostStartState",
+      "access": "internal",
+      "fields": {
+        "launched_pid": {
+          "type": "Int32?"
+        }
+      }
+    },
+    "chief_brain::host::StartEvent": {
+      "swift": "HomeRules.HostStartEvent",
+      "access": "internal",
+      "cases": {
+        "Stopped": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "Launched": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        },
+        "LockRead": {
+          "fields": {
+            "pid": {
+              "type": "Int32?"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::host::StartEffect": {
+      "swift": "HomeRules.HostStartEffect",
+      "access": "internal",
+      "cases": {
+        "WaitForExit": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        },
+        "MarkPid": {
+          "fields": {
+            "pid": {
+              "type": "Int32"
+            }
+          }
+        }
+      }
+    },
+    "chief_brain::host::StartStepRequest": {
+      "swift": "HomeRules.HostStartStepRequest",
+      "access": "internal"
+    },
+    "chief_brain::host::StartStepReply": {
+      "swift": "HomeRules.HostStartStepReply",
+      "access": "internal"
+    },
+    "chief_home::migration::Old": {
+      "swift": "HomeRules.MigrationOld",
+      "access": "internal"
+    },
+    "chief_home::migration::Message": {
+      "swift": "HomeRules.MigrationMessage",
+      "access": "internal",
+      "fields": {
+        "parts": {
+          "type": "[JSONValue]"
+        }
+      }
+    },
+    "chief_home::migration::LogEntry": {
+      "swift": "HomeRules.MigrationLogEntry",
+      "access": "internal"
+    },
+    "chief_home::migration::Source": {
+      "swift": "HomeRules.MigrationSource",
+      "access": "internal"
+    },
+    "chief_home::migration::Memory": {
+      "swift": "HomeRules.MigrationMemory",
+      "access": "internal"
+    },
+    "chief_home::migration::Item": {
+      "swift": "HomeRules.MigrationItem",
+      "access": "internal"
+    },
+    "chief_home::migration::Plan": {
+      "swift": "HomeRules.MigrationPlanReply",
+      "access": "internal"
+    },
+    "chief_home::migration::Append": {
+      "swift": "HomeRules.MigrationAppend",
+      "access": "internal"
+    },
+    "chief_home::migration::MemoryLines": {
+      "swift": "HomeRules.MigrationMemoryLines",
+      "access": "internal"
+    },
+    "chief_home::migration::Cursor": {
+      "swift": "HomeRules.MigrationCursor",
+      "access": "internal"
+    },
+    "chief_home::migration::Conversation": {
+      "swift": "HomeRules.MigrationConversation",
+      "access": "internal"
+    },
+    "chief_home::calls::OldChiefsRequest": {
+      "swift": "HomeRules.MigrationOldChiefsRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::OldChiefsReply": {
+      "swift": "HomeRules.MigrationOldChiefsReply",
+      "access": "internal",
+      "fields": {
+        "olds": {
+          "type": "[HomeRules.MigrationOld]"
+        }
+      }
+    },
+    "chief_home::calls::RunStepRequest": {
+      "swift": "HomeRules.MigrationRunStepRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::RunStepReply": {
+      "swift": "HomeRules.MigrationRunStepReply",
+      "access": "internal"
+    },
+    "chief_home::calls::SourcesRequest": {
+      "swift": "HomeRules.MigrationSourcesRequest",
+      "access": "internal",
+      "fields": {
+        "sources": {
+          "type": "[HomeRules.MigrationSource]"
+        }
+      }
+    },
+    "chief_home::calls::HasMemoryRequest": {
+      "swift": "HomeRules.MigrationHasMemoryRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::HasMemoryReply": {
+      "swift": "HomeRules.MigrationHasMemoryReply",
+      "access": "internal"
+    },
+    "chief_home::calls::HostStateRequest": {
+      "swift": "HomeRules.MigrationHostStateRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::MigrationRecordRequest": {
+      "swift": "HomeRules.MigrationRecordRequest",
+      "access": "internal",
+      "fields": {
+        "olds": {
+          "type": "[HomeRules.MigrationOld]"
+        }
+      }
+    },
+    "chief_home::calls::JsonTextReply": {
+      "swift": "HomeRules.MigrationJsonTextReply",
+      "access": "internal"
+    },
+    "chief_home::calls::TextRequest": {
+      "swift": "HomeRules.ChiefHomeTextRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::TimeReply": {
+      "swift": "HomeRules.MigrationTimeReply",
+      "access": "internal"
+    },
+    "chief_home::calls::MessageReply": {
+      "swift": "HomeRules.MigrationMessageReply",
+      "access": "internal",
+      "fields": {
+        "message": {
+          "type": "HomeRules.MigrationMessage?"
+        }
+      }
+    },
+    "chief_home::calls::FilesRequest": {
+      "swift": "HomeRules.MigrationFilesRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::ReadLogReply": {
+      "swift": "HomeRules.MigrationReadLogReply",
+      "access": "internal",
+      "fields": {
+        "entries": {
+          "type": "[HomeRules.MigrationLogEntry]"
+        }
+      }
+    },
+    "chief_home::calls::CursorRequest": {
+      "swift": "HomeRules.MigrationCursorRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::ConversationsRequest": {
+      "swift": "HomeRules.MigrationConversationsRequest",
+      "access": "internal",
+      "fields": {
+        "conversations": {
+          "type": "[HomeRules.MigrationConversation]"
+        }
+      }
+    },
+    "chief_home::calls::PickChiefReply": {
+      "swift": "HomeRules.MigrationPickChiefReply",
+      "access": "internal",
+      "fields": {
+        "chief": {
+          "type": "HomeRules.MigrationConversation?"
+        }
+      }
+    },
+    "chief_home::calls::NameRequest": {
+      "swift": "HomeRules.ChiefHomeNameRequest",
+      "access": "internal"
+    },
+    "chief_home::calls::CopySkipsReply": {
+      "swift": "HomeRules.MigrationCopySkipsReply",
+      "access": "internal"
+    },
     "cloud::edit_echo::Hold": {
       "swift": "HomeRules.EchoHold",
       "access": "internal"
@@ -407,11 +700,6 @@
       }
     }
   },
-  "names": {
-    "Workspace": "DockWorkspace",
-    "Strings": "HomeChiefRuleStrings",
-    "Value": "JSONValue"
-  },
   "codable": {
     "chief_home::records::Record": {
       "swift": "HomeChiefRecord"
@@ -419,5 +707,10 @@
     "compose::directory_flow::Invited": {
       "swift": "HomeChannelCreation.Invited"
     }
+  },
+  "names": {
+    "Workspace": "DockWorkspace",
+    "Strings": "HomeChiefRuleStrings",
+    "Value": "JSONValue"
   }
 }

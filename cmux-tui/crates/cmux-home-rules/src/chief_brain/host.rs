@@ -106,6 +106,13 @@ pub struct AgentsDisabledReply {
     pub notice: Option<&'static str>,
 }
 
+/// `chief_brain.bundled_chief_allowed`'s reply.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleReply {
+    pub allowed: bool,
+}
+
 pub fn agents_disabled(r: EnvRequest) -> AgentsDisabledReply {
     let disabled = agent_launch_disabled(&r.environment);
     AgentsDisabledReply { disabled, notice: disabled.then_some("chiefAgentsDisabled") }
@@ -165,6 +172,14 @@ pub struct ArgumentsRequest {
     pub mux_home: String,
 }
 
+/// `chief_brain.host_arguments`'s reply: `/bin/sh` and its argv.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArgumentsReply {
+    pub launch_path: &'static str,
+    pub arguments: Vec<String>,
+}
+
 /// `HomeBrainHost.arguments` (for `/bin/sh`).
 pub fn arguments(r: &ArgumentsRequest) -> Vec<String> {
     let mut out: Vec<String> = vec![
@@ -203,6 +218,20 @@ pub fn search_path(bundled_bin_directory: Option<&str>, home: &str) -> String {
 pub struct SearchPathRequest {
     pub bundled_bin_directory: Option<String>,
     pub home: String,
+}
+
+/// `chief_brain.search_path`'s reply.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPathReply {
+    pub path: String,
+}
+
+/// `chief_brain.host_environment`'s reply.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentReply {
+    pub environment: BTreeMap<String, String>,
 }
 
 /// The variables `childEnvironment(process:)` copies from the app's own environment.

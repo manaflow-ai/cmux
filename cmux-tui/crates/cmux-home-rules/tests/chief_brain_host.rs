@@ -385,3 +385,13 @@ fn the_heal_waits_for_the_turn_then_hands_off() {
     assert_eq!(op("heal_plan", json!({"action": "handOff"}))["healed"], json!(true));
     assert_eq!(op("heal_plan", json!({"action": "waitForHost"}))["healed"], json!(false));
 }
+
+#[test]
+fn the_search_path_reply_names_the_path_bundled_bin_first() {
+    let r = op("search_path", json!({"bundledBinDirectory": "/App/bin", "home": "/Users/u"}));
+    let path = r["path"].as_str().unwrap();
+    assert!(path.starts_with("/App/bin:/Users/u/bin:"));
+    assert!(path.ends_with("/usr/sbin:/sbin"));
+    let r = op("search_path", json!({"home": "/Users/u"}));
+    assert!(r["path"].as_str().unwrap().starts_with("/Users/u/bin:"));
+}
