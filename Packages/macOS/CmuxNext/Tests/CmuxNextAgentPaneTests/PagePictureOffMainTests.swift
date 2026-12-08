@@ -22,8 +22,9 @@ struct PagePictureOffMainTests {
         let terminations = AgentPageTerminations()
         terminations.afterTurn = { _ in }
         terminations.writeMarker = { _, _, _ in }
+        let root = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s-picture"),
-                                              source: .bundled(try #require(AgentPageTestRoot.page)), pageHost: true, testRoot: true,
+                                              source: .bundled(root), pageHost: true, testRoot: true,
                                               chromium: nil, terminations: terminations))
         view.snapshotPage = { snapshot }
         return view
@@ -35,7 +36,8 @@ struct PagePictureOffMainTests {
                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
         context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.6, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let jpeg = try #require(NSBitmapImageRep(cgImage: try #require(context.makeImage())).representation(using: .jpeg, properties: [:]))
+        let filled = try #require(context.makeImage())
+        let jpeg = try #require(NSBitmapImageRep(cgImage: filled).representation(using: .jpeg, properties: [:]))
         let image = try #require(NSImage(data: jpeg))
         image.size = NSSize(width: width / 2, height: height / 2)
         return image

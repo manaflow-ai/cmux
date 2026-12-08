@@ -63,7 +63,8 @@ struct PageImageBackgroundTests {
     @Test func aPictureWithNoAlphaStillCoversAnOpaquePage() async throws {
         let opaque = AgentPaneTheme.underPageColor(ThemeTokens.unresolved, surface: .newTabPage).withAlpha(1)
         let cover = await PageImageBackground.cover(try Self.page(), color: opaque, pageIsOpaque: true, keepsClearAreas: false)
-        #expect(try Self.alpha(try #require(cover).image, x: 2, y: 2) == 1)
+        let drawn = try #require(cover)
+        #expect(try Self.alpha(drawn.image, x: 2, y: 2) == 1)
     }
 
     /// A surface background (`appearance.surfaces`) leaves the pane's under-page color clear, while
@@ -91,7 +92,8 @@ struct PageImageBackgroundTests {
         let here = PageImageBackground.drawn(try #require(try Self.page().cgImage(forProposedRect: nil, context: nil, hints: nil)), over: opaque)
         #expect(here.onMain, "a draw on the main thread was not told apart")
         let cover = await PageImageBackground.cover(try Self.page(), color: opaque, pageIsOpaque: true, keepsClearAreas: true)
-        #expect(try #require(cover).drawnOnMain == false)
+        let drawn = try #require(cover)
+        #expect(drawn.drawnOnMain == false)
     }
 
     /// The page background the host reads is the one the page paints (`WebTheme`): a New Tab page
@@ -103,7 +105,8 @@ struct PageImageBackgroundTests {
     @Test func aPictureThatKeepsClearPixelsCoversATransparentPage() async throws {
         let clear = AgentPaneTheme.underPageColor(ThemeTokens.unresolved, surface: .newTabPage)
         let cover = await PageImageBackground.cover(try Self.page(), color: clear, pageIsOpaque: false, keepsClearAreas: true)
-        #expect(try Self.alpha(try #require(cover).image, x: 2, y: 2) == 0)
+        let drawn = try #require(cover)
+        #expect(try Self.alpha(drawn.image, x: 2, y: 2) == 0)
     }
 
     @Test func noPictureIsNoCover() async {
