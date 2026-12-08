@@ -221,7 +221,7 @@ export function calYear(year: number, today: [number, number]): Line[] {
         if (i) plain += "  ";
         for (const [t, hi] of mm[r]) {
           if (hi) {
-            segs.push({ t: plain }, { t, c: "#0d1116", bg: "#e6edf3" });
+            segs.push({ t: plain }, { t, c: "#0d1116", bg: "#eef2f7" });
             plain = "";
           } else plain += t;
         }
@@ -270,6 +270,9 @@ export const GIT_HELP: Line[] = [
   "         the preceding -C <path>. If <path> is present but empty,",
   '         e.g.  -C "", then the current working directory is left',
   "         unchanged.",
+  "",
+  "         This option affects options that expect path name like",
+  "         --git-dir and --work-tree in that their interpretations of",
 ];
 
 export const DEV_OUTPUT: Line[] = [

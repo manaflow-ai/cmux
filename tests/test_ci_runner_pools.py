@@ -1381,8 +1381,7 @@ exit 0
             fake_git.chmod(0o755)
             output = Path(tmp) / "github-output"
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", BEFORE="before", SHA="after",
-                       RUNNER_POOLS="{}",
-                       GITHUB_OUTPUT=str(output))
+                       RUNNER_POOLS="{}", GITHUB_OUTPUT=str(output))
             result = subprocess.run(["bash", str(script)], env=env, text=True,
                                     capture_output=True, check=False)
             self.assertNotEqual(result.returncode, 0)
