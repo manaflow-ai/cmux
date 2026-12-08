@@ -1,6 +1,6 @@
 // The agents step with the providers' readiness (logins done right): one list, each provider once.
 // The host sends `signInReadiness` and `signInAccounts`; Claude Code and Codex take their
-// provider's state and one action in place, GitHub is one more row of the same list, and a sign-in
+// provider's state and one action in place, the list is harnesses only (no GitHub row), and a sign-in
 // runs over `cmux.onboarding.accounts.run` through the controller Settings uses. Without the keys
 // the list is exactly as before.
 import { afterAll, expect, test } from "bun:test";
@@ -74,27 +74,39 @@ async function mount(readiness: ReadinessFixture, setup?: (mock: MockOnboardingP
   };
 }
 
-test("one list: each provider once, GitHub as one more row", () => {
+// Leo: "let's take out the cloud v2 thing from onboarding and likewise the github. it's the agent harnesses
+// section, so there's no need to add friction there."
+test("one list of harnesses: each agent once, no GitHub row", () => {
   for (const fixture of Object.keys(READINESS) as ReadinessFixture[]) {
     const html = render(fixture);
     expect(count(html, 'class="onb-agent-list"')).toBe(1);
-    for (const agent of ["claude", "codex", "gemini", "opencode", "github"])
+    for (const agent of ["claude", "codex", "gemini", "opencode"])
       expect(count(html, `class="onb-agent" data-agent="${agent}"`)).toBe(1);
+    expect(html).not.toContain('data-agent="github"');
+    expect(html).not.toContain('data-ready-family="github"');
   }
+});
+
+// Leo: "i saw "install" for claude and codex and it was a bit weird since they were already installed".
+test("installed is the agents list's: a listed agent the daemon calls not installed offers Sign In, not Install", () => {
+  const html = render("fresh");
+  expect(row(html, "codex")).toContain('data-ready-state="signInRequired"');
+  expect(row(html, "codex")).toContain('data-ready-action="signIn"');
+  expect(html).not.toContain('data-ready-action="install"');
+  // An agent the list does not have (its row offers Install) keeps Install.
+  const missing = withReadiness(agentsState("install"), READINESS.fresh);
+  const store = new OnboardingStore(null, missing);
+  const page = renderToStaticMarkup(<OnboardingPage store={store} strings={strings} />);
+  expect(row(page, "codex")).toContain('data-ready-action="install"');
 });
 
 test("each row shows the daemon's state; installing comes from the agents rows", () => {
   const html = render("mixed");
-  expect(row(html, "github")).toContain('data-ready-action="addAccount"');
-  expect(row(html, "github")).toContain("Signed in as octocat");
   expect(row(html, "codex")).toContain('data-ready-state="installing"');
   expect(row(html, "codex")).not.toContain("data-ready-action=");
   expect(row(html, "claude")).toContain('data-ready-action="signIn"');
   // Agents with no provider keep their own rows.
   expect(row(html, "gemini")).toContain('data-trailing="signIn"');
-  const fresh = render("fresh");
-  expect(row(fresh, "codex")).toContain('data-ready-action="install"');
-  expect(row(fresh, "github")).toContain('data-ready-action="signIn"');
 });
 
 test("without the keys the list is as before", () => {

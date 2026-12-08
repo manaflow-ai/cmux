@@ -10,29 +10,28 @@ import Foundation
 /// (`_acpmux/harnesses`) with the `auth` their health check reports (`_acpmux/harness/health`),
 /// and its Sign In gesture. No credential is read; acpmux reports only the state.
 extension SettingsHarnesses: AgentSignInSource {
-    /// The harnesses a person can sign in to: listed, not a terminal profile, with no launch
-    /// problem, an agent of its own (``OnboardingAgent/listsAsAgent(_:among:)``: not Chief, not a second
-    /// profile such as claude-blank), and found on this Mac by the health check (a path or a version; a check that
-    /// answered with no row for it did not find it). A daemon that answered no health lists them
-    /// all, their sign-in unknown. Named by the profile's display name, else the name cmux lists
-    /// for the id ("Claude Code"), else the id. A harness the check did not find that cmux can
-    /// install (Claude Code, Codex) is listed as not installed, for the step's Install; one with no
-    /// row only when the daemon answered the list.
+    /// The harnesses a person can sign in to: listed (acpmux's discovery, the list the model picker
+    /// and Settings > Harnesses show: listed is installed), not a terminal profile, not cmux's Cloud
+    /// bridge, and an agent of its own (``OnboardingAgent/listsAsAgent(_:among:)``: not Chief, not a
+    /// second profile such as claude-blank). Its `auth` and any problem come from the health check.
+    /// Named by the profile's display name, else the name cmux lists for the id ("Claude Code"),
+    /// else the id. Claude Code or Codex with no row in an answered list is listed as not installed,
+    /// for the step's Install.
     var signInRows: [OnboardingAgent] {
         let ids = Set(rows.filter { $0.kind != "terminal" && !$0.isCloudBridge }.map { $0.id.lowercased() })
         let listed: [OnboardingAgent] = rows.compactMap { row in
             // A row with a problem (a failed `--version` probe, a launcher error) stays: it is installed, its
             // status is the problem, and its Sign In stays (it never vanishes from onboarding).
             guard row.kind != "terminal", !row.isCloudBridge, OnboardingAgent.listsAsAgent(row.id, among: ids) else { return nil }
+            // Listed is installed: the model picker and Settings > Harnesses offer exactly what acpmux's discovery
+            // lists (its login-shell PATH), so the step never probes on its own (Leo: "i saw "install" for claude
+            // and codex and it was a bit weird since they were already installed"). The health check adds only auth.
             let health = health[row.id]
-            // Missing only by a current answer: rows and health kept from before a failed read prove nothing now.
-            let missing = listAnswered && healthAnswered && health?["path"]?.stringValue == nil && health?["version"]?.stringValue == nil
-            if missing, OnboardingAgent.installPages[row.id] == nil { return nil }
             let known = AgentBrandCatalog.agents.first { $0.id == row.id.lowercased() }
             return OnboardingAgent(id: row.id, name: row.name ?? known?.name ?? row.id,
                                    brand: AgentBrandCatalog.brand(for: row.id)?.rawValue,
                                    auth: health?["auth"]?.stringValue.flatMap(OnboardingAgent.Auth.init(rawValue:)) ?? .unknown,
-                                   installed: !missing, problem: missing ? nil : Self.problem(row, health))
+                                   installed: true, problem: Self.problem(row, health))
         }
         // acpmux lists Claude Code or Codex only once it finds them: one its answer has no row for is not
         // here, and the step offers to install it. With no answer, nothing is known to be missing.

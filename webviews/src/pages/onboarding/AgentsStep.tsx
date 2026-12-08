@@ -6,7 +6,9 @@
 // swap in place and a signed-in row keeps the room its button had.
 // When the host sends the providers' readiness (logins done right), the same list signs them in in
 // place: Claude Code and Codex take their provider's state, status and one action (the device card,
-// with the code, opens inside the row), and GitHub is one more row. Without it the list is as before.
+// with the code, opens inside the row). Without it the list is as before. The list is coding-agent
+// harnesses only: no GitHub row, no Cloud bridge (Leo: "let's take out the cloud v2 thing from
+// onboarding and likewise the github. it's the agent harnesses section").
 import type { ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { StableLabel } from "../../ui/StableLabel";
@@ -18,8 +20,7 @@ import type { AgentRow, AgentsState } from "./ops";
 import { OPS } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import { agentDetail, agentsStatus } from "./text";
-import { FAMILY_BRAND } from "../shared/signIn/accountSignIn";
-import { DeviceSignInCard, ProviderMark } from "../shared/signIn/DeviceSignInCard";
+import { DeviceSignInCard } from "../shared/signIn/DeviceSignInCard";
 import {
   READINESS_ACTION_KEY,
   agentFamily,
@@ -104,7 +105,7 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
   );
 }
 
-/** A row the provider's readiness draws: Claude Code or Codex in place, or GitHub as one more row. */
+/** A row the provider's readiness draws: Claude Code or Codex in place. */
 function ReadinessListRow({
   ready,
   look,
@@ -261,7 +262,7 @@ export function AgentsStep({
   agents: AgentsState | null;
   look: AgentsLook;
   /** The providers' readiness (logins done right, onboarding/signInReadiness.ts): signs Claude
-   * Code, Codex and GitHub in in place in this list when the host sends `signInReadiness`. */
+   * Code and Codex in in place in this list when the host sends `signInReadiness`. */
   readiness?: ProviderReadinessProps;
 }) {
   const { strings } = useOnboarding();
@@ -269,12 +270,10 @@ export function AgentsStep({
   const rows = agents?.rows ?? [];
   const readyFor = (family: string | null) =>
     family == null ? undefined : readiness?.rows.find((ready) => ready.family === family);
-  // A provider no agent row stands for (GitHub, or an agent this Mac does not list) is one more row.
-  const extra = (readiness?.rows ?? []).filter((ready) => !rows.some((row) => agentFamily(row.id) === ready.family));
   return (
     <div className="onb-agents">
       <div className="onb-scroll">
-        <ul className="onb-agent-list" data-look={look} hidden={rows.length + extra.length === 0}>
+        <ul className="onb-agent-list" data-look={look} hidden={rows.length === 0}>
           {rows.map((row) => {
             // A row acpmux could not check shows its problem and its own Sign In, not the provider's state.
             const ready = readiness && !row.problem ? readyFor(agentFamily(row.id)) : undefined;
@@ -298,18 +297,6 @@ export function AgentsStep({
               <AgentListRow key={row.id} row={row} look={look} />
             );
           })}
-          {readiness &&
-            extra.map((ready) => (
-              <ReadinessListRow
-                key={ready.family}
-                ready={ready}
-                look={look}
-                readiness={readiness}
-                name={FAMILY_BRAND[ready.family]}
-                agentId={ready.family}
-                mark={<ProviderMark family={ready.family} size={24} />}
-              />
-            ))}
         </ul>
       </div>
       <output className="onb-status" aria-live="polite">
