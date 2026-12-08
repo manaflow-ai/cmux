@@ -41,7 +41,7 @@ import Testing
         let declared = (json["declared"] as? [[String: Any]] ?? []).map {
             LayoutMotionDeclaration(key: $0["key"] as? Int ?? 0, event: $0["event"] as? String ?? "",
                                     scope: LayoutMotionDeclaration.Scope(rawValue: $0["scope"] as? String ?? "all") ?? .all,
-                                    once: $0["once"] as? Bool ?? false)
+                                    once: $0["once"] as? Bool ?? false, strict: $0["strict"] as? Bool ?? false)
         }
         return LayoutMotionFrame(samples: samples, declared: declared)
     }
