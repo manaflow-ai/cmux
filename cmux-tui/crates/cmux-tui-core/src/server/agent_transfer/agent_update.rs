@@ -56,7 +56,7 @@ use serde_json::{Value, json};
 pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
-use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
+use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError, mac_rules};
 use crate::server::agent_session_attach::agent_session_start;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::responses::send_response;
@@ -193,8 +193,12 @@ pub(in crate::server) fn try_handle(
         _ => return None,
     };
     let id = object.remove("id");
-    // Trust first: an untrusted client gets one answer whatever it sent.
-    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
+    // Trust first: an untrusted client, or a phone's lane acpmux holds to the Web's rules (an
+    // update restarts chats on the unix socket's own link), gets one answer whatever it sent.
+    if !mux.control_clients().is_unix(client)
+        || mux.is_remote_client(client)
+        || !mac_rules(mux, client)
+    {
         return Some(reply(writer, id, Err(Failure::NotTrusted)));
     }
     let expected_machine = object.remove("expected_machine_id");

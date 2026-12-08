@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
-use crate::server::agent_session_attach::agent_session_link::AcpmuxLink;
+use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, mac_rules};
 use crate::server::agent_transfer::MuxAgentTransferExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::gate::COMMAND_PARAMS;
@@ -161,7 +161,11 @@ pub(super) fn try_handle(
         _ => return None,
     }
     let id = object.remove("id");
-    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
+    // A phone's lane acpmux holds to the Web's rules adds no folder on the unix socket's own link.
+    if !mux.control_clients().is_unix(client)
+        || mux.is_remote_client(client)
+        || !mac_rules(mux, client)
+    {
         return Some(reply(writer, id, Err(Refusal::NotTrusted)));
     }
     if !mux.on_cloud_host() {

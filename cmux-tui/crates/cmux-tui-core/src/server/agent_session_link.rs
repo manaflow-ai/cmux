@@ -122,6 +122,16 @@ impl AcpmuxSocket {
     }
 }
 
+/// Whether `client`'s acpmux links are served as the Mac app: any connection but a phone's lane,
+/// and a phone's while acpmux serves it with Full access ([`AcpmuxSocket::served_as_the_mac`]).
+/// What the daemon does for a client on its own link, not the client's (a Drive grant, an agent
+/// transfer or update, a chat's added folder), reads it: a phone's lane held to the Web's rules,
+/// or a removed phone's, is refused there as any client acpmux does not serve as the Mac is.
+pub(crate) fn mac_rules(mux: &crate::mux::Mux, client: u64) -> bool {
+    mux.control_clients().phone_lane_device(client).is_none()
+        || AcpmuxSocket::of_client(mux, client).is_some_and(|socket| socket.served_as_the_mac())
+}
+
 /// Largest acpmux line the daemon reads: an attach or events page of
 /// records with big tool outputs stays under it (the daemon then trims the
 /// page to `MAX_PAGE_BYTES` for its client); a longer line ends the link.

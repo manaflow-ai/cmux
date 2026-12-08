@@ -178,6 +178,20 @@ pub enum PhoneLane {
     Unpaired,
 }
 
+impl PhoneLane {
+    /// Whether a lane served as `self` is served the same as `other`: the same Full access, or
+    /// both removed, or both without a record. The record's id alone is no change: the Mac app
+    /// issues the phone a new credential at each launch and reconnect, which keeps its setting
+    /// ([`Pairing::issue_phone`]), so an open lane outlives it.
+    pub fn served_as(&self, other: &PhoneLane) -> bool {
+        match (self, other) {
+            (Self::Phone { full_access: a, .. }, Self::Phone { full_access: b, .. }) => a == b,
+            (Self::Removed, Self::Removed) | (Self::Unpaired, Self::Unpaired) => true,
+            _ => false,
+        }
+    }
+}
+
 /// What the Full-access setting lets a machine do, shown where it is turned on.
 pub fn full_access_allows(name: &str) -> String {
     format!(
@@ -518,7 +532,8 @@ impl Pairing {
             self.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(old);
         }
         // Every issue counts, a first one too: a phone's daemon lane served before the phone had
-        // a record ([`PhoneLane::Unpaired`]) ends, so the next is served by the record.
+        // a record ([`PhoneLane::Unpaired`]) ends, so the next is served by the record. A lane
+        // served by the replaced record is served the same ([`PhoneLane::served_as`]) and stays.
         self.revoked.send_modify(|n| *n += 1);
         Ok((device, token))
     }
@@ -585,10 +600,10 @@ impl Pairing {
         if named.next().is_some() { PhoneLane::Removed } else { PhoneLane::Unpaired }
     }
 
-    /// Resolves once phone `name` is no longer what a daemon lane was served as (`served`, read
-    /// by [`Pairing::phone_lane`]): its setting changed, it was removed, or it got a record or a
-    /// new one (at once when that holds already). Subscribed before it reads the store, so no
-    /// change falls between.
+    /// Resolves once phone `name` is no longer served as a daemon lane was (`served`, read by
+    /// [`Pairing::phone_lane`], compared by [`PhoneLane::served_as`]): its setting changed, it was
+    /// removed, or it got its first record (at once when that holds already); a new credential
+    /// alone is no change. Subscribed before it reads the store, so no change falls between.
     pub fn lane_ended(
         self: &Arc<Self>,
         name: &str,
@@ -598,7 +613,7 @@ impl Pairing {
         let pairing = self.clone();
         let name = name.to_owned();
         async move {
-            while pairing.phone_lane(&name) == served {
+            while pairing.phone_lane(&name).served_as(&served) {
                 if rx.changed().await.is_err() {
                     return;
                 }

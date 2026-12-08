@@ -588,3 +588,52 @@ fn an_outdated_acpmux_refuses_a_phones_lane_with_its_reason() {
         assert!(named(&frames, method).is_empty(), "{method}: {frames:?}");
     }
 }
+
+/// An agent transfer, an agent update and a chat's added folder run on the daemon's own link (the
+/// unix socket's rights in acpmux; acpmux refuses `_acpmux/transfer_*` to the Web): a phone's lane
+/// gets them while acpmux serves it as the Mac app, and an off or removed phone's is refused as
+/// any client acpmux does not serve as the Mac is (`*.not_trusted`), before acpmux runs anything.
+#[test]
+fn a_phones_agent_transfer_update_and_added_folder_need_its_full_access() {
+    let off = Served::Off { roots: vec!["/".into()] };
+    // Each request is one its verb itself refuses: a lane served as the Mac gets that refusal.
+    let requests = [
+        (json!({"cmd": "agent-transfer-info", "sessionId": SESSION}), "agent_transfer"),
+        (json!({"cmd": "agent-update-apply", "ids": "claude"}), "agent_update"),
+        (json!({"cmd": "chat-folder-add", "session": SESSION, "path": "/tmp"}), "chat_folder"),
+    ];
+    let as_the_mac =
+        ["agent_transfer.bad_request", "agent_update.bad_request", "chat_folder.unavailable"];
+    for (served, on) in [(Served::On, true), (off, false), (Served::Removed, false)] {
+        let mut mac = mac("lane-transfer", served);
+        mac.mark_phone(PHONE);
+        for ((request, verb), mac_code) in requests.iter().zip(as_the_mac) {
+            let reply = mac.answered_promptly(request.clone());
+            let refused = format!("{verb}.not_trusted");
+            assert_code(&reply, if on { mac_code } else { &refused });
+        }
+        let frames = mac.sent();
+        let lanes = lanes(&frames);
+        assert!(!lanes.is_empty() && lanes.iter().all(|d| d == PHONE), "{lanes:?}");
+        let asked = frames.iter().all(|f| f["method"] == "_acpmux/phone_lane");
+        assert!(asked, "only the lane's own question reached acpmux: {frames:?}");
+    }
+}
+
+/// The daemon says back the phone a lane serves (`data.phone_lane`), so the Mac's mobile host
+/// knows this daemon serves the lane (cmux-mobile-host `lane_mark.rs`; an older daemon drops the
+/// capability): the phone the lane was first marked with, whatever a later declaration names; a
+/// connection never marked a phone's lane gets none.
+#[test]
+fn the_daemon_says_back_the_phone_its_lane_serves() {
+    let mut mac = mac("lane-echo", Served::On);
+    let plain = mac.client.request(json!({"cmd": "set-client-info", "remote": true,
+        "device_id": "machine-1"}));
+    assert_eq!(plain["ok"], json!(true), "{plain}");
+    assert!(plain["data"].get("phone_lane").is_none(), "no lane: {plain}");
+    for device in [PHONE, "another-phone"] {
+        let marked = mac.client.request(json!({"cmd": "set-client-info", "remote": true,
+            "device_id": device, "capabilities": ["phone-lane-v1"]}));
+        assert_eq!(marked["data"]["phone_lane"], json!(PHONE), "{marked}");
+    }
+}

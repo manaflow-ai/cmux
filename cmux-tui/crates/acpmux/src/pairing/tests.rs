@@ -416,6 +416,11 @@ fn a_phones_record_name_is_the_one_the_mac_app_issues_it_under() {
     assert_eq!(phone_record_name("\u{e9}X-\u{2028}1"), "phone-x-1");
 }
 
+/// A lane served by phone `id` with Full access on.
+fn on_lane(id: &str) -> PhoneLane {
+    PhoneLane::Phone { id: id.to_owned(), full_access: true }
+}
+
 /// What a phone's daemon lane is served by: its live record and setting, a removal, or no record.
 #[tokio::test]
 async fn a_phones_lane_reads_its_record_and_ends_on_each_change() {
@@ -438,11 +443,20 @@ async fn a_phones_lane_reads_its_record_and_ends_on_each_change() {
     let off = PhoneLane::Phone { id: device.id.clone(), full_access: false };
     assert_eq!(pairing.phone_lane(&name), off);
     assert!(ended(on).await.is_ok());
-    // A new credential (the app's next launch) is a new record: its lane is served again.
+    // A new credential (the app's next launch) keeps the setting: a lane served by the old one is
+    // served the same, and stays, whether its Full access is on or off.
     let (again, _) = pairing.issue_phone(&name).unwrap();
-    assert!(ended(off).await.is_ok());
-    pairing.revoke(&again.id).unwrap();
+    assert_ne!(again.id, device.id);
+    assert!(ended(off.clone()).await.is_err(), "a new credential ended an off lane");
+    pairing.set_full_access(&again.id, true).unwrap();
+    let (third, _) = pairing.issue_phone(&name).unwrap();
+    assert!(ended(on_lane(&device.id)).await.is_err(), "a new credential ended an on lane");
+    assert!(ended(off).await.is_ok(), "an off lane outlived its Full access turned on");
+    pairing.set_full_access(&third.id, false).unwrap();
+    assert!(ended(on_lane(&again.id)).await.is_ok(), "an on lane outlived its Full access off");
+    pairing.revoke(&third.id).unwrap();
     assert_eq!(pairing.phone_lane(&name), PhoneLane::Removed);
+    assert!(ended(PhoneLane::Phone { id: third.id, full_access: false }).await.is_ok());
     // Another role's record is not a phone's.
     pairing.issue(&phone_record_name("laptop"), Role::Client).unwrap();
     assert_eq!(pairing.phone_lane(&phone_record_name("laptop")), PhoneLane::Unpaired);

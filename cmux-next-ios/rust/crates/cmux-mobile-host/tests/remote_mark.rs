@@ -36,9 +36,14 @@ type Seen = Arc<Mutex<Vec<Arc<Mutex<Connection>>>>>;
 const AFTER_MARK_EVENT: &str = "t45-after-mark";
 
 /// A daemon that answers every request, holds the mark's answer for [`MARK_HELD`], and answers
-/// the mark with `ok: mark_ok`. Its reader records each line as it arrives, apart from the task
-/// that answers, so a line hostd sends before the mark's answer is seen before it.
-fn fake_daemon(listener: tokio::net::UnixListener, mark_ok: bool) -> (Seen, tokio::task::JoinHandle<()>) {
+/// the mark with `ok: mark_ok`, saying the phone back (`data.phone_lane`) when it `serves_lane`
+/// (one older than the lane does not). Its reader records each line as it arrives, apart from
+/// the task that answers, so a line hostd sends before the mark's answer is seen before it.
+fn fake_daemon(
+    listener: tokio::net::UnixListener,
+    mark_ok: bool,
+    serves_lane: bool,
+) -> (Seen, tokio::task::JoinHandle<()>) {
     let seen: Seen = Arc::default();
     let recorded = Arc::clone(&seen);
     let task = tokio::spawn(async move {
@@ -69,6 +74,10 @@ fn fake_daemon(listener: tokio::net::UnixListener, mark_ok: bool) -> (Seen, toki
                             if request["id"] == REMOTE_MARK_ID {
                                 tokio::time::sleep(MARK_HELD).await;
                                 answer["ok"] = json!(mark_ok);
+                                answer["data"] = match serves_lane {
+                                    true => json!({"phone_lane": request["device_id"]}),
+                                    false => json!({}),
+                                };
                                 connection.lock().unwrap().mark_answered = Some(Instant::now());
                                 out = format!("{answer}\n{}\n", json!({"event": AFTER_MARK_EVENT}));
                             }
@@ -105,13 +114,19 @@ struct Host {
 }
 
 async fn host(mark_ok: bool) -> Host {
+    host_with(mark_ok, true).await
+}
+
+/// [`host`], its daemons serving a phone's lane or older than it (`serves_lane`).
+async fn host_with(mark_ok: bool, serves_lane: bool) -> Host {
     let sockets = tempfile::tempdir().unwrap();
     let listener = tokio::net::UnixListener::bind(sockets.path().join("main.sock")).unwrap();
-    let (seen, daemon) = fake_daemon(listener, mark_ok);
+    let (seen, daemon) = fake_daemon(listener, mark_ok, serves_lane);
     // The Chief's owner is a daemon of its own, on its own socket (`daemon` refuses that path).
     let chief_socket = sockets.path().join("chief").join("owner.sock");
     std::fs::create_dir_all(chief_socket.parent().unwrap()).unwrap();
-    let (chief_seen, chief) = fake_daemon(tokio::net::UnixListener::bind(&chief_socket).unwrap(), mark_ok);
+    let chief_listener = tokio::net::UnixListener::bind(&chief_socket).unwrap();
+    let (chief_seen, chief) = fake_daemon(chief_listener, mark_ok, serves_lane);
     let config = Arc::new(ServiceConfig {
         tui_socket_dir: sockets.path().to_owned(),
         default_session: "main".into(),
@@ -286,4 +301,56 @@ async fn the_chief_lane_is_marked_the_phones_lane_before_its_first_line() {
     assert!(*phone_arrived >= answered.expect("the mark was answered"));
     channel.close("eof", "").await;
     host.stop().await;
+}
+
+/// Reads the channel's daemon lines until each of `ids` was answered: the answers by id.
+async fn answers(channel: &mut Channel, ids: &[&str]) -> std::collections::HashMap<String, Value> {
+    let mut buffer = Vec::new();
+    let mut answered = std::collections::HashMap::new();
+    while !ids.iter().all(|id| answered.contains_key(*id)) {
+        if let Some(end) = buffer.iter().position(|&b| b == b'\n') {
+            let line: Vec<u8> = buffer.drain(..=end).collect();
+            let line: Value = serde_json::from_slice(&line).unwrap();
+            if let Some(id) = line["id"].as_str() {
+                answered.insert(id.to_owned(), line);
+            }
+            continue;
+        }
+        match next_event(channel).await {
+            Some(ChannelEvent::Data(data)) => buffer.extend_from_slice(&data),
+            other => panic!("the channel ended before {ids:?} were answered: {other:?} {answered:?}"),
+        }
+    }
+    answered
+}
+
+/// T45: a daemon (or a Chief owner) older than the phone's lane drops `phone-lane-v1` and does not
+/// say the phone back, so its links for the lane's agent verbs would be its own, the Mac app's.
+/// hostd refuses those verbs itself (`daemon.outdated`, which the phone says as a Mac to update),
+/// and they never reach that daemon; the rest of the lane (here `conversation-list`) goes on. A
+/// daemon that says the phone back gets them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
+    for (serves_lane, service) in [(false, "daemon"), (false, "chief"), (true, "daemon"), (true, "chief")] {
+        let host = host_with(true, serves_lane).await;
+        let mut channel = host.phone.open(service, json!({})).await.unwrap();
+        let lines = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"surface\":3}\n{\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
+        channel.send(Bytes::from_static(lines)).await.unwrap();
+        let answered = answers(&mut channel, &["a1", "p1"]).await;
+        let carried = |id| match service {
+            "chief" => host.chief_connection_with(id),
+            _ => host.connection_with(id),
+        };
+        assert!(carried("p1").is_some(), "{service}: the rest of the lane goes on");
+        if serves_lane {
+            assert!(carried("a1").is_some(), "{service}: a daemon that serves the lane gets the start");
+            assert_eq!(answered["a1"]["ok"], json!(true), "{service}: {}", answered["a1"]);
+        } else {
+            assert!(carried("a1").is_none(), "{service}: the start reached a daemon older than the lane");
+            assert_eq!(answered["a1"]["ok"], json!(false), "{service}: {}", answered["a1"]);
+            assert_eq!(answered["a1"]["data"]["reason"], json!("daemon.outdated"), "{service}");
+        }
+        channel.close("eof", "").await;
+        host.stop().await;
+    }
 }

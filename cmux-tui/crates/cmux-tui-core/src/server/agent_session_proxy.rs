@@ -95,13 +95,8 @@ pub(super) fn scope(
     None
 }
 
-/// Whether `client`'s acpmux links are served as the Mac app: any connection but a phone's lane,
-/// and a phone's while acpmux serves it with Full access ([`AcpmuxSocket::served_as_the_mac`]).
-/// The shares' owner check reads it for a Drive grant (agent_session_shares.rs `handle`).
-fn mac_rules(mux: &Mux, client: u64) -> bool {
-    mux.control_clients().phone_lane_device(client).is_none()
-        || AcpmuxSocket::of_client(mux, client).is_some_and(|socket| socket.served_as_the_mac())
-}
+// The shares' owner check reads it for a Drive grant (agent_session_shares.rs `handle`).
+use super::agent_session_link::mac_rules;
 
 pub(super) fn author(mux: &Mux, client: u64) -> Option<Value> {
     let authors = &mux.control_clients().agent_sessions.proxy_authors;

@@ -1,0 +1,181 @@
+//! hostd's mark on a paired phone's (or a machine peer's) daemon connection, before any line of
+//! its own (T45), and what the daemon's answer says of the phone's lane: a daemon that serves the
+//! lane says the phone back (`data.phone_lane`, cmux-tui `cmd_server.rs`); one older than the lane
+//! drops the capability and says nothing, and hostd then refuses the lane's agent verbs itself
+//! ([`Marked::Outdated`]), since that daemon would run them on its own link, as the Mac app's.
+//! Everything else on the lane (terminals, workspaces) goes on as before.
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::time::{Duration, timeout};
+
+use crate::services::Refusal;
+
+/// The id of hostd's own `set-client-info` that marks a phone's or a machine's daemon
+/// connection as a remote device's lane ([`mark_remote`]).
+pub const REMOTE_MARK_ID: &str = "cmux-mobile-host-remote-mark";
+
+/// How long the daemon may take to answer the remote mark before the channel is refused.
+const REMOTE_MARK_WAIT: Duration = Duration::from_secs(10);
+
+/// Marks a phone's (or a machine peer's) daemon connection as a remote device's lane before any
+/// of its own lines: `set-client-info` with `remote: true` and the link's device id, answered
+/// before hostd writes the first phone line. The daemon judges whether a line may reach an
+/// incognito workspace when it reads the line (cmux-tui `incognito_remote.rs`) and runs
+/// `set-client-info` later, on the connection's queue, so the phone's own `set-client-info`
+/// (rewritten the same way by the lane's policy) can come too late, or never. The answer is
+/// hostd's, never the phone's. A refused or missing answer refuses the channel: without the mark
+/// the phone would see what the Mac keeps off remote devices.
+///
+/// A phone's lane (`lane: Lane::Phone`) also declares [`PHONE_LANE_CAPABILITY`]: the daemon then
+/// names this phone on each link it opens to acpmux for the lane's agent verbs, and acpmux serves
+/// those by the phone's own Full access on this Mac (T45; cmux-tui `agent_session_link.rs`). A
+/// machine peer's lane does not: it is not a phone, and acpmux has no phone record for it. The
+/// answer says whether the daemon serves the phone's lane ([`Marked`]).
+pub(crate) async fn mark_remote<R, W>(
+    reader: &mut R,
+    write: &mut W,
+    device: &str,
+    lane: Lane,
+    label: &str,
+) -> Result<Marked, Refusal>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    mark_remote_within(reader, write, device, lane, label, REMOTE_MARK_WAIT).await
+}
+
+/// The capability hostd's mark declares on a paired phone's daemon lane (cmux-tui
+/// `agent_session_link::PHONE_LANE_CAPABILITY`).
+pub const PHONE_LANE_CAPABILITY: &str = "phone-lane-v1";
+
+/// Whose daemon lane hostd marks ([`mark_remote`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lane {
+    /// A paired phone's.
+    Phone,
+    /// A paired machine peer's.
+    Machine,
+    /// A paired phone's Chief lane: [`PHONE_LANE_CAPABILITY`] and the phone's id, without
+    /// `remote` (the Chief's owner keeps no incognito workspace, and its conversations stay as
+    /// the phone sees them today). The owner's agent verbs (`agent-session-*`, `mobile-chat-*`,
+    /// an agent message or a review) then reach acpmux as the phone, by its own Full access.
+    Chief,
+}
+
+/// [`mark_remote`], waiting at most `wait` for the daemon's answer (tests shorten it).
+async fn mark_remote_within<R, W>(
+    reader: &mut R,
+    write: &mut W,
+    device: &str,
+    lane: Lane,
+    label: &str,
+    wait: Duration,
+) -> Result<Marked, Refusal>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let unavailable = |why: &str| Refusal::new("unavailable", format!("cmux-tui session {label}: {why}"));
+    let mut request = serde_json::json!({
+        "cmd": "set-client-info",
+        "id": REMOTE_MARK_ID,
+        "device_id": device,
+    });
+    if lane != Lane::Chief {
+        request["remote"] = Value::Bool(true);
+    }
+    if lane != Lane::Machine {
+        request["capabilities"] = serde_json::json!([PHONE_LANE_CAPABILITY]);
+    }
+    let mut request = request.to_string();
+    request.push('\n');
+    write.write_all(request.as_bytes()).await.map_err(|e| unavailable(&e.to_string()))?;
+    timeout(wait, async {
+        loop {
+            let mut line = Vec::new();
+            match reader.read_until(b'\n', &mut line).await {
+                Ok(0) | Err(_) => return Err(unavailable("closed before it marked this connection remote")),
+                Ok(_) => {}
+            }
+            // Nothing else is asked on this connection yet; any other line is not the phone's.
+            let Ok(answer) = serde_json::from_slice::<Value>(&line) else { continue };
+            if answer.get("id").and_then(Value::as_str) != Some(REMOTE_MARK_ID) {
+                continue;
+            }
+            if answer.get("ok").and_then(Value::as_bool) != Some(true) {
+                return Err(unavailable("refused to mark this connection remote"));
+            }
+            // A daemon that serves a phone's lane says the phone back; one older than the lane
+            // drops the capability, and its links for the lane's agent verbs are its own.
+            let echoed = answer.pointer("/data/phone_lane").and_then(Value::as_str) == Some(device);
+            return Ok(if lane == Lane::Machine || echoed { Marked::Served } else { Marked::Outdated });
+        }
+    })
+    .await
+    .map_err(|_| unavailable("did not answer the remote mark"))?
+}
+
+/// What the daemon's answer to the mark says of the lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Marked {
+    /// The daemon serves the lane: it said the phone back, or the lane is a machine peer's (no
+    /// phone's lane).
+    Served,
+    /// A daemon older than the phone's lane: it dropped [`PHONE_LANE_CAPABILITY`], so its links for
+    /// the lane's agent verbs would be its own, the Mac app's rights whatever the phone's Full
+    /// access says. hostd refuses those verbs itself ([`Marked::refusal`]) until the daemon updates.
+    Outdated,
+}
+
+/// The reason a refusal of [`Marked::Outdated`] carries (`data.reason`), which the phone says in
+/// its own words (`AgentStartCopy.outdatedReasons`).
+pub const DAEMON_OUTDATED: &str = "daemon.outdated";
+
+const OUTDATED_MESSAGE: &str =
+    "this Mac's cmux daemon is from an older cmux and takes this phone's chats once it updates";
+
+/// The daemon commands that reach acpmux for the lane (cmux-tui `agent_session_link.rs`
+/// `AcpmuxSocket::for_client` and the daemon's own links of the agent transfer family).
+const AGENT_COMMANDS: &[&str] = &["agent-session-", "mobile-chat-", "agent-transfer-", "agent-update-"];
+
+/// The `cmux.protocol/2` operations that reach acpmux for the lane.
+const AGENT_OPERATIONS: &[&str] = &["agent.message.send", "diff.comments.send"];
+
+impl Marked {
+    /// hostd's answer to `line` (a newline-stripped request) on a lane whose daemon is older than
+    /// it, with its newline: an agent verb is refused with [`DAEMON_OUTDATED`]; anything else,
+    /// and every line on a lane the daemon serves, is `None`.
+    pub(crate) fn refusal(self, line: &[u8]) -> Option<Vec<u8>> {
+        if self == Self::Served {
+            return None;
+        }
+        let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(line) else { return None };
+        let id = object.get("id").cloned().unwrap_or(Value::Null);
+        let mut answer = if object.contains_key("protocol") {
+            let operation = object.get("operation").and_then(Value::as_str)?;
+            if !AGENT_OPERATIONS.contains(&operation) {
+                return None;
+            }
+            json!({"error": {"code": "origin.forbidden", "details": {"reason": DAEMON_OUTDATED},
+                "message": OUTDATED_MESSAGE, "retryable": false},
+                "id": id, "ok": false, "protocol": "cmux.protocol/2", "type": "response"})
+        } else {
+            let command = object.get("cmd").and_then(Value::as_str)?;
+            if command != "chat-folder-add" && !AGENT_COMMANDS.iter().any(|verb| command.starts_with(verb)) {
+                return None;
+            }
+            json!({"data": {"reason": DAEMON_OUTDATED}, "error": OUTDATED_MESSAGE,
+                "error_code": "not_trusted", "id": id, "ok": false})
+        }
+        .to_string()
+        .into_bytes();
+        answer.push(b'\n');
+        Some(answer)
+    }
+}
+
+#[cfg(test)]
+#[path = "lane_mark_tests.rs"]
+mod tests;

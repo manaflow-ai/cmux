@@ -150,14 +150,15 @@ pub(super) async fn serve_device_as(
 /// machine's (`server/mod.rs`, `Pairing::ended`), so it connects again served as the Web. A
 /// read-only machine reads, nothing else.
 pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
-    // A phone's daemon lane (`phone_lane.rs`) runs only while its record still says what it was
-    // served as; the change also ends the connection, and cmux-tui connects again.
+    // A phone's daemon lane (`phone_lane.rs`) runs only while its record still serves it as it
+    // was served (a new credential alone is no change); the change also ends the connection, and
+    // cmux-tui connects again.
     if let super::Transport::PhoneLane { name, served } = &conn.transport {
         let now = hub.pairing.phone_lane(name);
         if now == crate::pairing::PhoneLane::Removed {
             return Err(removed_phone());
         }
-        if &now != served {
+        if !now.served_as(served) {
             return Err(RpcError::new(
                 -32003,
                 "this phone's access on this Mac changed: connect again",

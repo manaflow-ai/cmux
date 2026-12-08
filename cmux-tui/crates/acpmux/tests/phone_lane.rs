@@ -403,3 +403,41 @@ async fn turning_full_access_off_or_removing_the_phone_ends_its_lanes_running_tu
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+/// The Mac app issues the phone a new credential at each launch and reconnect, which keeps its
+/// Full-access setting: an open lane is served the same, so it stays open and its next request
+/// runs, with Full access on or off. Turning the switch off, or removing the phone, still ends it.
+#[tokio::test]
+async fn a_new_credential_for_the_phone_leaves_its_open_lane_open() {
+    for (tag, full_access) in [("reissue-on", true), ("reissue-off", false)] {
+        let d = dir(tag);
+        let hub = hub(&d);
+        let path = socket(&hub, &d);
+        let mut mac = Local::new(&hub);
+        let s = mac.mac_chat(&d).await;
+        let before = paired(&hub, full_access);
+        let (mut lane, answer) = Link::phone(&path, PHONE).await;
+        assert_eq!(answer["result"]["fullAccess"], full_access, "{tag}: {answer}");
+        let (now, _) = hub.pairing.issue_phone(RECORD).unwrap();
+        assert_ne!(now.id, before, "{tag}: a new credential");
+        assert_eq!(hub.pairing.full_access(&now.id), full_access, "{tag}: the setting stays");
+        assert!(!lane.ends_within(Duration::from_millis(300)).await, "{tag}: the lane ended");
+        if full_access {
+            let r = lane.prompt(&s, "after the new credential").await;
+            assert_eq!(r["result"]["stopReason"], "end_turn", "{tag}: {r}");
+            hub.pairing.set_full_access(&now.id, false).unwrap();
+        } else {
+            let trust = json!({"cwd": d.join("work"), "level": "trusted"});
+            let r = lane.call("acp.trust.set", trust).await;
+            assert_eq!(reason(&r), "trust.remote", "{tag}: still the Web's rules: {r}");
+            let r = lane.call("session/new", app_tab_new(&d, "ftarget")).await;
+            assert!(r["result"]["sessionId"].is_string(), "{tag}: {r}");
+            hub.pairing.revoke(&now.id).unwrap();
+        }
+        assert!(
+            lane.ends_within(Duration::from_secs(5)).await,
+            "{tag}: the lane outlived the change"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

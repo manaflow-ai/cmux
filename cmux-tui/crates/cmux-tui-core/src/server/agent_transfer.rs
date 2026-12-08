@@ -96,7 +96,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
+use super::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError, mac_rules};
 use super::agent_session_attach::agent_session_start::{self, vm_word};
 use super::agent_session_attach::{
     TRANSFER_FIELD, abort_transferred_chat_shares, detach_transferred_chat_shares,
@@ -727,8 +727,8 @@ pub(super) fn try_handle(
         _ => return None,
     };
     let id = object.remove("id");
-    // Trust first: an untrusted client gets one answer whatever it sent.
-    if !mux.agent_carrier_allowed(client) {
+    // Trust first: an untrusted client, or a phone's lane on the Web's rules, gets one answer.
+    if !mux.agent_carrier_allowed(client) || !mac_rules(mux, client) {
         return Some(reply(writer, id, Err(Refusal::NotTrusted.into())));
     }
     let Some(verb) = Verb::parse(&cmd, object) else {

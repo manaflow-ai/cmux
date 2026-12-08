@@ -267,8 +267,13 @@ pub(super) fn set_client_info(
     if identity_changed {
         mux.control_clients().set_sizing_identity(client, identity);
     }
-    // A paired phone's daemon lane (the mobile host's mark): the phone it serves, kept from now.
+    // A paired phone's daemon lane (the mobile host's mark): the phone it serves, kept from now,
+    // and said back, so the mobile host knows this daemon serves the lane (an older one drops the
+    // capability, and its links would be its own: the mobile host then refuses the agent verbs).
     mux.control_clients().note_phone_lane(client);
+    if let Some(phone) = mux.control_clients().phone_lane_device(client) {
+        reply["phone_lane"] = json!(phone);
+    }
     // A phone's carrier channel (`cloud-mobile-chat-v1` on a unix connection, phone_carrier.rs)
     // is a remote device whether or not it says `remote`: incognito workspaces stay off it
     // (incognito_remote.rs). Both marks are sticky, and this one is made before the
