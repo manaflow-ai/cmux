@@ -5,10 +5,12 @@
     build_result.py pack   --dir D --key K PATH...       # copy PATH (files or directories) into D with a manifest
     build_result.py unpack --dir D --key K [--root R]    # verify D against its manifest, then put every file back
 
-cmux-tui-build-package.yml's `build` job looks up its key right after checkout. A hit puts back the exact bytes a
-green run of the same key uploaded and skips every build step; the upload steps then publish those bytes.
+cmux-tui-build-package.yml's `build` and `cross-build-windows` jobs look up their key right after checkout. A hit puts
+back the exact bytes a green run of the same key uploaded and skips every build step; the upload steps then publish
+those bytes.
 
 The key is a hash of everything the leg's output depends on:
+- the job (BUILD_RESULT_JOB, github.job): two jobs never share a result, even with no matrix to tell them apart;
 - the checked-out commit (BUILD_RESULT_COMMIT): the binaries stamp it as their build identity
   (CMUX_TUI_BUILD_COMMIT), so two commits never share a key even when their trees match;
 - the workflow's own commit (BUILD_RESULT_WORKFLOW_SHA): the steps that build are part of the definition;
@@ -40,7 +42,7 @@ VERSION = 1
 # Inputs that name or keep the uploaded artifacts but never change their bytes.
 NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days"})
 KEY_ENV = (
-    "BUILD_RESULT_COMMIT", "BUILD_RESULT_WORKFLOW_SHA", "BUILD_RESULT_INPUTS", "BUILD_RESULT_MATRIX",
+    "BUILD_RESULT_JOB", "BUILD_RESULT_COMMIT", "BUILD_RESULT_WORKFLOW_SHA", "BUILD_RESULT_INPUTS", "BUILD_RESULT_MATRIX",
     "BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion",
 )
 

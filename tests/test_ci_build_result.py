@@ -26,6 +26,7 @@ SPEC.loader.exec_module(build_result)
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 BASE_ENV = {
+    "BUILD_RESULT_JOB": "build",
     "BUILD_RESULT_COMMIT": COMMIT,
     "BUILD_RESULT_WORKFLOW_SHA": "f" * 40,
     "BUILD_RESULT_INPUTS": json.dumps({"lto": "fat", "artifact_prefix": "a", "retention_days": 3}),
@@ -53,6 +54,7 @@ class KeyTests(unittest.TestCase):
 
     def test_every_byte_input_changes_the_key(self):
         changes = {
+            "BUILD_RESULT_JOB": "cross-build-windows",
             "BUILD_RESULT_COMMIT": "1" * 40,
             "BUILD_RESULT_WORKFLOW_SHA": "e" * 40,
             "BUILD_RESULT_INPUTS": json.dumps({"lto": "thin"}),
@@ -136,47 +138,80 @@ class PackUnpackTests(unittest.TestCase):
             build_result.pack(self.store, self.key, ["dist"], self.src, BASE_ENV)
 
 
+# Steps after the lookup that run on a hit too, per job: they verify or publish the restored bytes.
+JOBS = {
+    "build": RUN_ON_HIT,
+    "cross-build-windows": {
+        "Reuse the stored build result",
+        "Upload binary artifact",
+        "Upload the Windows test binary",
+    },
+}
+
+
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]["steps"]
-        self.names = [step.get("name") for step in self.steps]
+        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+
+    def each_job(self):
+        for job, run_on_hit in JOBS.items():
+            steps = self.jobs[job]["steps"]
+            with self.subTest(job=job):
+                yield job, steps, [step.get("name") for step in steps], run_on_hit
 
     def test_the_lookup_follows_checkout_and_precedes_every_build_step(self):
-        lookup = self.names.index("Key the stored build result")
-        self.assertEqual(self.names[lookup - 1], "Retry checkout caller or requested ref after a stalled fetch")
-        self.assertEqual(self.names[lookup + 1:lookup + 4], [
-            "Restore the stored build result", "Check the stored build result", "Reuse the stored build result"])
+        for _, steps, names, _ in self.each_job():
+            lookup = names.index("Key the stored build result")
+            self.assertEqual(names[lookup - 1], "Retry checkout caller or requested ref after a stalled fetch")
+            self.assertEqual(names[lookup + 1:lookup + 4], [
+                "Restore the stored build result", "Check the stored build result", "Reuse the stored build result"])
+
+    def test_the_key_names_its_job(self):
+        for job, steps, names, _ in self.each_job():
+            env = steps[names.index("Key the stored build result")]["env"]
+            self.assertEqual(env["BUILD_RESULT_JOB"], "${{ github.job }}")
 
     def test_every_build_step_after_the_lookup_is_skipped_on_a_hit(self):
-        start = self.names.index("Reuse the stored build result")
         stores = {"Pack the build result for the store", "Save the build result to the store"}
-        for step in self.steps[start:]:
-            name = step.get("name")
-            if name in RUN_ON_HIT or name in stores:
-                continue
-            with self.subTest(step=name):
-                self.assertIn("steps.stored.outputs.hit != 'true'", str(step.get("if", "")))
+        for _, steps, names, run_on_hit in self.each_job():
+            for step in steps[names.index("Reuse the stored build result"):]:
+                name = step.get("name")
+                if name in run_on_hit or name in stores:
+                    continue
+                with self.subTest(step=name):
+                    self.assertIn("steps.stored.outputs.hit != 'true'", str(step.get("if", "")))
 
     def test_publish_steps_run_on_a_hit(self):
-        for step in self.steps:
-            if step.get("name") in RUN_ON_HIT - {"Reuse the stored build result"}:
-                with self.subTest(step=step["name"]):
-                    self.assertNotIn("steps.stored.outputs", str(step.get("if", "")))
+        for _, steps, _, run_on_hit in self.each_job():
+            for step in steps:
+                if step.get("name") in run_on_hit - {"Reuse the stored build result"}:
+                    with self.subTest(step=step["name"]):
+                        self.assertNotIn("steps.stored.outputs", str(step.get("if", "")))
 
-    def test_only_a_green_leg_of_the_base_stores_its_result(self):
-        pack = self.steps[self.names.index("Pack the build result for the store")]
-        save = self.steps[self.names.index("Save the build result to the store")]
-        condition = pack["if"]
-        for part in ("success()", "steps.stored.outputs.hit != 'true'", "refs/heads/feat-cmux-next",
-                     "github.event_name != 'pull_request'"):
-            self.assertIn(part, condition)
-        self.assertIn("steps.stored-pack.outcome == 'success'", save["if"])
-        restore = self.steps[self.names.index("Restore the stored build result")]
-        self.assertEqual(save["with"]["key"], restore["with"]["key"])
-        self.assertEqual(save["with"]["path"], restore["with"]["path"])
-        # The store comes after every upload, so it holds exactly what the leg published.
-        last_upload = max(i for i, n in enumerate(self.names) if str(n).startswith("Upload "))
-        self.assertGreater(self.names.index("Pack the build result for the store"), last_upload)
+    def test_only_a_green_run_of_the_base_stores_its_result(self):
+        for _, steps, names, _ in self.each_job():
+            pack = steps[names.index("Pack the build result for the store")]
+            save = steps[names.index("Save the build result to the store")]
+            for part in ("success()", "steps.stored.outputs.hit != 'true'", "refs/heads/feat-cmux-next",
+                         "github.event_name != 'pull_request'"):
+                self.assertIn(part, pack["if"])
+            self.assertIn("steps.stored-pack.outcome == 'success'", save["if"])
+            restore = steps[names.index("Restore the stored build result")]
+            self.assertEqual(save["with"]["key"], restore["with"]["key"])
+            self.assertEqual(save["with"]["path"], restore["with"]["path"])
+            # The store comes after every upload, so it holds exactly what the job published.
+            last_upload = max(i for i, n in enumerate(names) if str(n).startswith("Upload "))
+            self.assertGreater(names.index("Pack the build result for the store"), last_upload)
+
+    def test_the_windows_store_holds_exactly_what_it_uploads(self):
+        steps = self.jobs["cross-build-windows"]["steps"]
+        names = [step.get("name") for step in steps]
+        uploaded = set()
+        for step in steps:
+            if str(step.get("name")).startswith("Upload "):
+                uploaded |= {p.strip() for p in step["with"]["path"].split() if p.strip()}
+        packed = steps[names.index("Pack the build result for the store")]["run"]
+        self.assertEqual({p for p in packed.replace("\\", " ").split() if p.startswith(("dist/", "dist-tests/"))}, uploaded)
 
 
 if __name__ == "__main__":
