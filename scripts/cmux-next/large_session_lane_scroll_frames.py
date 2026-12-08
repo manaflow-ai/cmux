@@ -348,16 +348,20 @@ def run(arm) -> dict:
     rows = out["scenarios"]
     arm.ensure_targets("scroll_frames")
     to_top(arm)
-    # Does the gesture move this list at all: thirty events down, the first rows read, and back.
+    # Does the gesture move this list at all: thirty events down, the first rows read, and back. Told, not judged:
+    # each scenario fails by itself when its events never moved the clip view.
     before = top_rows(arm)
-    gesture(arm, 30, -FLICK[1], [], set())
+    arm.call("debug.sidebar_perf", {"reset": True})
+    reached: set = set()
+    gesture(arm, 30, -FLICK[1], [], reached)
     time.sleep(0.5)
     moved = top_rows(arm)
+    counted = arm.call("debug.sidebar_perf", {"reset": False}) or {}
     to_top(arm)
-    out["moves_the_list"] = {"top_before": before, "top_after_30_events": moved, "moved": bool(before and moved and before != moved)}
-    if not out["moves_the_list"]["moved"]:
-        out["error"] = f"thirty scroll events at {POINT} did not move the sidebar's list: nothing was measured"
-        return out
+    out["moves_the_list"] = {"top_before": before, "top_after_30_events": moved, "moved": bool(before and moved and before != moved),
+                             "delivered_to": sorted(reached), "clip_moves": number(counted.get("scroll_realizes"))}
+    arm.say(f"scroll_frames: thirty events moved the first rows: {out['moves_the_list']['moved']}, clip moves "
+            f"{out['moves_the_list']['clip_moves']}, delivered to {sorted(reached)}")
 
     def scenario(name, body, points=None):
         to_top(arm)
