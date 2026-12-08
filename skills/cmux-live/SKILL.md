@@ -18,7 +18,7 @@ need one, take the first row that covers the change:
 | Your edits to the daemon's Rust (`cmux-tui/`, acpmux) | `cmux live start --rust --build-host HOST` |
 | Someone's pull request | `scripts/cmux-next/try-pr.sh N`: its web UI is served and a daemon PR's daemon is swapped in, in a side copy of the app (`--here` for the person's own app); it requests a dev build only when the PR needs one, and says why |
 | A merged commit, before the nightly | `scripts/cmux-next/hot-apply.py apply SHA` (its web and daemon parts) |
-| Swift edits inside function bodies | a live code build (`cmux live start --swift`, docs/cmux-next/live-code.md) |
+| Swift edits inside function bodies | a tagged DEV build is live from launch (`./scripts/reload.sh --tag T --launch`, then save); any other build: `cmux live start --swift` (docs/cmux-next/live-code.md) |
 
 Only a change none of these takes (a new stored property or type in existing Swift, a resource, a
 manifest, Rust the app links through FFI) needs the dev build. `scripts/cmux-next/live_apply.py
