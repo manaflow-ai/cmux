@@ -80,6 +80,7 @@ final class SpaceComposerController {
         view.onPickIcon = { [weak self] slot in self?.pickIcon(at: slot) }
         view.onPickTheme = { [weak self] _ in self?.pickTheme() }
         view.browserProfileMenu = { [weak self] in self?.browserProfileMenu() }
+        view.onPickBackground = { [weak self] _ in self?.pickBackground() }
     }
 
     // MARK: State
@@ -91,13 +92,14 @@ final class SpaceComposerController {
         var icon: String?
         var theme: String?
         var browserProfile: String?
+        var background: String?
         var profileIDs: [String]
     }
 
     private func shown() -> Shown {
         let room = room
         return Shown(exists: room != nil, shownSpace: bridge?.state?.profileID, workspace: bridge?.state?.workspaceID, icon: room?.icon,
-                     theme: room?.theme, browserProfile: room?.browserProfileID?.rawValue,
+                     theme: room?.theme, browserProfile: room?.browserProfileID?.rawValue, background: services.themes.ownValue(.background, of: .window(space)),
                      profileIDs: services.browserProfiles.ordered.map(\.id))
     }
 
@@ -118,6 +120,7 @@ final class SpaceComposerController {
         if created, !state.exists || state.shownSpace != space { return dismiss() }
         view.icon = SpaceComposerView.iconImage(state.icon)
         view.themeTitle = state.theme
+        view.backgroundTitle = SpaceComposerBackgroundStep.title(state.background)
         view.browserProfileTitle = services.browserProfiles.displayName(state.browserProfile)
         // The new space's first page takes the keyboard when it opens; the name field takes it back once.
         if !sawFirst {
@@ -159,6 +162,19 @@ final class SpaceComposerController {
         return profileMenu.menu(services.browserProfiles.ordered.map { record in
             SpaceComposerProfileMenu.Profile(id: record.id, name: record.name, isCurrent: current.map { $0 == record.id } ?? record.isDefault)
         })
+    }
+
+    /// Set Space Background: the space's own window background (`appearance.set` at the window level), with a live
+    /// preview on its window while the selection moves.
+    private func pickBackground() {
+        let space = space, themes = services.themes, window = services.windows.controllers.first { $0.state.profileID == space }
+        services.palette.show(page: SpaceComposerBackgroundStep.page(
+            catalog: services.backdropCatalog.catalog.choices, current: themes.ownValue(.background, of: .window(space)),
+            choose: { themes.setOwnValue($0, .background, of: .window(space)) },
+            preview: { [weak window] value in
+                guard let window else { return }
+                if let value { window.themeScope.pinBackdrop(WorkspaceBackgroundStore.pin(value, now: Date())) } else { themes.applyWindowBackground(window) }
+            }), relativeTo: window?.window)
     }
 
     private lazy var profileMenu = SpaceComposerProfileMenu(
