@@ -12,6 +12,7 @@ import { archivedQuery, channelsQuery } from "../sectionQueries";
 import { t } from "../strings";
 import { ActionRow } from "./ActionRow";
 import { Card } from "./cardModules";
+import { CloudGitHubAppRow } from "./CloudGitHubRows";
 import { SettingRow } from "./SettingRow";
 
 const WORKTREE_STORAGE_KEYS = [
@@ -41,6 +42,8 @@ export function Phase1CustomRow({ rowKey }: { rowKey: Phase1CustomRowKey }) {
       return <ResetAllSettingsRow />;
     case "updates.changelog":
       return <ChangelogRow />;
+    case "cloud.githubApp":
+      return <CloudGitHubAppRow />;
   }
 }
 

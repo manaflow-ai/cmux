@@ -1596,58 +1596,37 @@
     "cloud": {
       "sections": [
         {
-          "id": "cloud-workspaces",
-          "title": "Cloud Workspaces",
+          "id": "github",
+          "title": "GitHub",
           "rows": [
             {
-              "key": "cloud.newWorkspacesInCloud",
-              "title": "Run new workspaces in Cloud",
-              "summary": "Give each new workspace its own Cloud machine where its chats run."
+              "key": "cloud.githubAuthMode",
+              "title": "GitHub access",
+              "summary": "Choose whether Cloud machines use the cmux GitHub App or proxy this Mac's gh login."
             },
             {
-              "key": "cloud.autoCloud",
-              "title": "Auto-place chats in Cloud",
-              "summary": "Run new chats locally when room is available, otherwise on a Cloud machine."
+              "key": "cloud.githubApp",
+              "title": "cmux GitHub App",
+              "summary": "Install or configure repo-scoped GitHub App access for Cloud machines."
             },
             {
               "key": "cloud.useMyGitHubLogin",
               "title": "Proxy GitHub login from this Mac",
               "summary": "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
-            },
-            {
-              "key": "cloud.defaultImage",
-              "title": "Default image",
-              "summary": "Base Cloud environment used for new Cloud chats; Auto matches the repository."
-            },
-            {
-              "key": "cloud.agentsStartWithoutAsking",
-              "title": "Let agents start Cloud machines",
-              "summary": "Allow agents, CLI commands, and scripts to create Cloud machines without prompting."
-            },
-            {
-              "key": "cloud.turnCheckpoints",
-              "title": "Save turn checkpoints",
-              "summary": "Snapshot the Cloud machine before each turn so you can revert in seconds."
-            },
-            {
-              "key": "cloud.addFolderLive",
-              "title": "Add folders to running chats",
-              "summary": "Allow adding read-only local folders to active Cloud chats."
-            },
-            {
-              "key": "cloud.agentMemory.follow",
-              "title": "Sync agent memory to Cloud",
-              "summary": "Carry CLAUDE.md, AGENTS.md, skills, and memory notes to Cloud machines."
-            },
-            {
-              "key": "cloud.newWorkspaceFolder",
-              "title": "New Cloud Workspaces Start In",
-              "summary": "Current Folder copies your git working copy to the new machine."
             }
           ]
         }
       ],
-      "cut": []
+      "cut": [
+        "cloud.newWorkspacesInCloud",
+        "cloud.autoCloud",
+        "cloud.defaultImage",
+        "cloud.agentsStartWithoutAsking",
+        "cloud.turnCheckpoints",
+        "cloud.addFolderLive",
+        "cloud.agentMemory.follow",
+        "cloud.newWorkspaceFolder"
+      ]
     },
     "models": {
       "sections": [],

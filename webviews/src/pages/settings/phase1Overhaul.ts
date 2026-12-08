@@ -5,7 +5,7 @@ import type { CategoryCard } from "./categories";
 import rawLayout from "./phase1Layout.json";
 
 export type Phase1LeadWidget = "updateHero" | "textSize" | "backgroundShelf";
-export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog";
+export type Phase1CustomRowKey = "general.storage" | "general.resetAll" | "updates.changelog" | "cloud.githubApp";
 
 export type Phase1ConditionalSpec = {
   parent: string;
@@ -45,6 +45,7 @@ export const PHASE1_CUSTOM_ROW_KEYS: ReadonlySet<string> = new Set<Phase1CustomR
   "general.storage",
   "general.resetAll",
   "updates.changelog",
+  "cloud.githubApp",
 ]);
 
 export function isPhase1CustomRowKey(key: string): key is Phase1CustomRowKey {

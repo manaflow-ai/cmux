@@ -256,7 +256,7 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
   // stay fresh until the host pushes a change; the per-section host reads refresh when stale.
   for (const id of actions) reads.push({ options: sectionActionsQuery(store, id), revalidate: true });
   if (cards.has("themeStudio")) reads.push({ options: { queryKey: settingsKeys.themeColors }, revalidate: false });
-  if (cards.has("accounts") || cards.has("integrationsHub") || cards.has("models"))
+  if (cards.has("accounts") || cards.has("integrationsHub") || cards.has("models") || category.id === "cloud")
     reads.push({ options: { queryKey: settingsKeys.accounts }, revalidate: false });
   if (cards.has("harnesses") || cards.has("models"))
     reads.push({ options: { queryKey: settingsKeys.harnesses }, revalidate: false });

@@ -15,6 +15,7 @@ import { locale, t, text } from "../strings";
 import { isExperimentalRow, useBetaChips } from "../betaChips";
 import { PHASE1_CONDITIONAL, PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
 import { BetaChip } from "./BetaChip";
+import { CLOUD_USE_MY_GITHUB_LOGIN_KEY, CloudGitHubLocalBadge } from "./CloudGitHubRows";
 import { Highlight } from "./Highlight";
 import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
@@ -106,6 +107,7 @@ const SettingRowBody = memo(function SettingRowBody({
           <div className="row-title" id={labelId}>
             <Highlight text={titleText} />
             {beta && <BetaChip />}
+            {row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY && <CloudGitHubLocalBadge />}
           </div>
           {summaryText && (
             <div className="row-help">
