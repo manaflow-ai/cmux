@@ -308,6 +308,11 @@ function reaches(input: UserInput, element: Element): boolean {
  * Whether a scroll on `element` is the user's. Within `SCROLLING_HIDE_MS` of a wheel, key or button: when that input could have scrolled it (`reaches`); a send's scroll after Enter or a click on Send is the page's and must not flash the thumb (Leo 2026-11-07: "the thumb scroll sidebar thing, like, kind of flashes for a second"). Otherwise: yes on an ordinary scroller, never on one whose thumb is shown or fades by script (`SHOWN_SCROLLER_ATTRIBUTE`, `MINIMAL_SCROLLER_ATTRIBUTE`), where it is the page following rows or the caret (Leo 2026-10-21: it never flashes as rows arrive).
  */
 export function isUserScroll(element: Element, lastInput: UserInput | undefined, now: number): boolean {
+  // A box moving to a height its content fits scrolls only to hold its text in place (composer/fieldGrowth.ts
+  // `holdBottom`): the motion's, never the reader's, though the key that grew it was aimed inside it. Marked, it
+  // outlived the motion by SCROLLING_HIDE_MS and the thumb faded in on a field a rounding pixel over its box (Leo,
+  // 2026-12-08: "the scroll thumb flickers intermittently").
+  if (element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)) return false;
   if (lastInput !== undefined && now - lastInput.at <= SCROLLING_HIDE_MS) return reaches(lastInput, element);
   return !element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) && !element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE);
 }
