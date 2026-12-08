@@ -985,7 +985,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                     onClick={() => void pickFolderFromDisk().catch(() => undefined)}
                   >
                     <span className="project-setup-badge project-setup-badge--menu" aria-hidden="true">
-                      <Icon name="folder" className="project-setup-menu-icon" />
+                      <Icon name="plus" className="project-setup-menu-icon" />
                     </span>
                     <span className="project-setup-menu-name">Add folder…</span>
                   </button>
@@ -1823,9 +1823,6 @@ function ProjectSecretsCard({
                         <Icon name="xmark" />
                       </Button>
                     </div>
-                    {routes && (
-                      <ProjectSecretRouteRow row={row} stored={stored} onChange={(patch) => editRow(row.id, patch)} />
-                    )}
                   </div>
                 );
               })}
@@ -1841,6 +1838,23 @@ function ProjectSecretsCard({
           <Icon name="plus" className="project-setup-kv-footer-icon" />
           <span>{t(L.envAdd)}</span>
         </button>
+        {routes && rows.length > 0 && (
+          <div className="project-setup-secret-routes">
+            {/* visible-only-ok: one Cloud environment's secret delivery routes (small bounded table) */}
+            {rows.map((row, index) => {
+              const stored = existing.find((item) => item.name === row.name);
+              return (
+                <ProjectSecretRouteRow
+                  key={row.id ?? index}
+                  row={row}
+                  stored={stored}
+                  secretLabel={rows.length > 1 ? row.name || undefined : undefined}
+                  onChange={(patch) => editRow(row.id, patch)}
+                />
+              );
+            })}
+          </div>
+        )}
       </div>
     </SettingsCardPart>
   );
@@ -1849,10 +1863,12 @@ function ProjectSecretsCard({
 function ProjectSecretRouteRow({
   row,
   stored,
+  secretLabel,
   onChange,
 }: {
   row: SecretDraft;
   stored?: EnvironmentSecret;
+  secretLabel?: string;
   onChange(patch: Partial<SecretDraft>): void;
 }) {
   const [editingHosts, setEditingHosts] = useState(false);
@@ -1881,6 +1897,7 @@ function ProjectSecretRouteRow({
   return (
     <div className="project-setup-secret-route">
       <div className="project-setup-secret-hosts">
+        {secretLabel && <span className="project-setup-secret-key project-setup-mono">{secretLabel}</span>}
         <span className="project-setup-secret-label">{t(L.envSecretHosts)}</span>
         <input
           type="text"

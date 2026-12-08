@@ -4038,7 +4038,13 @@ button.menu-disclosure {
   height: 14px;
 }
 
-/* Secret delivery sub-row (Sent to hosts + collapsible custom header) grouped clearly under its secret. */
+/* Secret delivery sub-rows (Sent to hosts + collapsible custom header) placed below the Key/Value rows and `+ Add`. */
+.project-setup-secret-routes {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
 .project-setup-secret-route {
   display: flex;
   flex-direction: column;
@@ -4047,11 +4053,22 @@ button.menu-disclosure {
   background: color-mix(in srgb, var(--input-bg) 32%, transparent);
 }
 
+.project-setup-secret-route + .project-setup-secret-route {
+  border-top: 1px solid var(--border);
+}
+
 .project-setup-secret-hosts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ds-space-2);
+}
+
+.project-setup-secret-key {
+  flex: none;
+  color: var(--text);
+  font-size: var(--text-caption);
+  font-weight: 500;
 }
 
 .project-setup-secret-label {

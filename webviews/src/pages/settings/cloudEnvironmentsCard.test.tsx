@@ -380,6 +380,14 @@ test("opening a team environment subpage edits nested directory env vars and dou
     mockTeamEnvironment.setup_script ?? "",
   );
 
+  // Network secrets: `+ Add` appears directly below Key/Value rows and before the `Sent to ...` delivery routes.
+  const secretsPart = document.querySelector<HTMLElement>('[data-project-setup-part="secrets"]')!;
+  const secretRows = secretsPart.querySelector<HTMLElement>(".project-setup-kv-rows")!;
+  const secretAdd = secretsPart.querySelector<HTMLButtonElement>(".env-add")!;
+  const secretRoutes = secretsPart.querySelector<HTMLElement>(".project-setup-secret-routes")!;
+  expect(secretRows.compareDocumentPosition(secretAdd) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  expect(secretAdd.compareDocumentPosition(secretRoutes) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+
   // Add a nested directory tab (`apps/web`) and enter a scoped variable.
   await click(document.querySelector<HTMLButtonElement>("[data-project-setup-dir-add]")!);
   const dirInput = document.querySelector<HTMLInputElement>("[data-project-setup-dir-input]")!;
