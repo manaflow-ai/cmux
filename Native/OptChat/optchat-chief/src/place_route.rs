@@ -364,7 +364,7 @@ mod tests {
         }
     }
 
-    /// 12-06: auto-placement sent a claude-sr2-pipe spawn to cmux34, which
+    /// 12-06: auto-placement sent a claude-sr2-pipe spawn to a paired peer, which
     /// has a Claude login but no claude-sr2-pipe harness. A peer is a
     /// candidate only when its catalog admits the spawn's harness.
     #[test]
@@ -382,7 +382,7 @@ mod tests {
         };
         let claude = json!({"kind": "claude-stdio", "family": "claude",
             "hasArgs": true, "hasEnv": false, "hasModelsCommand": false, "hasSessions": false});
-        let without = peer("cmux34", json!({"claude": claude.clone()}));
+        let without = peer("peer-a", json!({"claude": claude.clone()}));
         let mut with = peer(
             "mini",
             json!({"claude": claude.clone(), "claude-sr2-pipe": claude.clone()}),
