@@ -280,6 +280,7 @@ pub(crate) mod tailnet_service;
 mod team;
 mod team_directory;
 mod team_settings;
+mod transport;
 mod trigger_authority;
 mod trigger_chat;
 pub(crate) mod trust_gate;
@@ -469,31 +470,6 @@ impl MessageNoticeBook {
     /// The connection no longer hears raw id `id` from any owner but `keep`.
     pub(super) fn forget_others(&mut self, keep: Option<&str>, id: &str) {
         self.chats.retain(|(o, i), _| i != id || o.as_deref() == keep);
-    }
-}
-
-/// Only the local byte stream can switch from JSON-RPC to a pipe on its first line.
-enum Transport {
-    Messages,
-    LocalStream {
-        /// The verified root peer of a Cloud VM's non-root daemon (daemon/provision.rs).
-        provisioner: bool,
-        /// What a take-over needs to capture this connection (`conn_capture.rs`).
-        movable: Option<Arc<conn_handover::Movable>>,
-    },
-    /// A paired phone's daemon lane on the unix socket (`phone_lane.rs`): served by the phone's
-    /// own pairing record as `served` read it, and only while the store still says so
-    /// (`pairing::gate`).
-    PhoneLane {
-        name: String,
-        served: crate::pairing::PhoneLane,
-    },
-}
-
-impl Transport {
-    /// The verified root peer of a Cloud VM's non-root daemon (`daemon/provision.rs`).
-    fn provisioner(&self) -> bool {
-        matches!(self, Transport::LocalStream { provisioner: true, .. })
     }
 }
 
@@ -2224,6 +2200,7 @@ fn origin_usage_key(origin: Origin) -> &'static str {
 }
 
 use connection_loop::serve_connection_from;
+use transport::Transport;
 
 use delivery::deliver;
 

@@ -465,7 +465,7 @@ fn a_teammate_request_uses_the_validated_pin() {
         &mux,
         client,
         Some(json!(1)),
-        agent_session_link::AcpmuxSocket::local(socket),
+        AcpmuxSocket::local(socket),
         params,
         false,
         Some(author),

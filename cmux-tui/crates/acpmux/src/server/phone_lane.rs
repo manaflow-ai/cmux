@@ -38,6 +38,9 @@ pub(super) const METHOD: &str = "_acpmux/phone_lane";
 /// The longest phone id a lane may name.
 const MAX_DEVICE_BYTES: usize = 256;
 
+/// How long the lane's end waits for its own tasks (each already aborted or done).
+const CLOSE_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The socket's other end (cmux-tui), as the socket read it: a lane served as the socket keeps it.
 #[derive(Clone, Copy)]
 pub(super) struct Caller {
@@ -110,13 +113,16 @@ pub(super) async fn serve<R, W>(
     let (out_tx, out_rx) = mpsc::channel::<String>(4096);
     let (last_tx, last_rx) = oneshot::channel();
     let limits = Limits { line: MAX_LINE_BYTES, small: SMALL_LINE_BYTES };
+    // The lane's own tasks, ended with it and, at the latest, with the hub.
+    let scope = hub.scope.child("phone-lane");
     // No first-line take here: the lane is not a v2 upgrade or a pipe.
-    let reader = tokio::spawn(async move {
+    let reader = scope.spawn_named("phone-lane-reader", async move {
         let piped = std::sync::atomic::AtomicBool::new(false);
         read_lines_inner(reader, in_tx, last_tx, limits, None, &piped, None, false).await;
     });
-    let writer =
-        tokio::spawn(async move { write_lines_fenced(writer, out_rx, last_rx, None).await });
+    let writer = scope.spawn_named("phone-lane-writer", async move {
+        write_lines_fenced(writer, out_rx, last_rx, None).await;
+    });
     let _open = match &lane {
         PhoneLane::Phone { id, .. } => Some(hub.pairing.opened(id)),
         _ => None,
@@ -129,7 +135,7 @@ pub(super) async fn serve<R, W>(
         Origin::Local => (caller.peer, caller.socket_peer),
         _ => (None, crate::sender_harness::SocketPeer::Unknown),
     };
-    let watcher = tokio::spawn(async move {
+    let watcher = scope.spawn_named("phone-lane-watcher", async move {
         ended.await;
         tracing::info!("closing a phone's daemon lane: its access on this Mac changed");
         read_half.abort();
@@ -154,4 +160,5 @@ pub(super) async fn serve<R, W>(
     watcher.abort();
     reader.abort();
     let _ = writer.await;
+    let _ = scope.close(CLOSE_WITHIN).await;
 }

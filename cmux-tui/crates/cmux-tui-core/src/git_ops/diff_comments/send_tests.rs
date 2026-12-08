@@ -70,7 +70,7 @@ fn send(
     answer: Handover,
     handed: &RefCell<Vec<(String, String)>>,
 ) -> Result<Value, crate::resource::ResourceError> {
-    send_with(&session.mux, &session.store, request, ROOT, |_, prompt_id, text, meta| {
+    send_with(&session.mux, &session.store, request, ROOT, |_, _, prompt_id, text, meta| {
         assert_eq!(meta["promptId"], prompt_id);
         handed.borrow_mut().push((prompt_id.to_owned(), text));
         answer
@@ -125,6 +125,24 @@ fn a_refused_send_frees_its_key() {
     // acpmux took nothing, so the key may carry a corrected review.
     let sent = send(&session, &request("Review B", KEY), Handover::Delivered, &handed).unwrap();
     assert_eq!(sent["value"]["cleared"], json!(["a", "b"]), "{sent}");
+}
+
+/// T45: a review a paired phone's daemon lane sends is handed over as that phone (acpmux then
+/// applies the phone's own Full access to it); anyone else's names no phone.
+#[test]
+fn a_phones_review_is_handed_over_as_the_phone() {
+    let session = session("phone");
+    for (phone, key) in [(None, "mac-key"), (Some("phone-1"), "phone-key")] {
+        let mut request = request("Review", key);
+        request.phone_lane = phone.map(str::to_owned);
+        let named = RefCell::new(None);
+        let sent = send_with(&session.mux, &session.store, &request, ROOT, |lane, _, _, _, _| {
+            *named.borrow_mut() = Some(lane.map(str::to_owned));
+            Handover::Unreachable
+        });
+        assert!(sent.is_err(), "{sent:?}");
+        assert_eq!(named.into_inner(), Some(phone.map(str::to_owned)));
+    }
 }
 
 #[test]

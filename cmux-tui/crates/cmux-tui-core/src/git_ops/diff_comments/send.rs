@@ -58,22 +58,24 @@ pub(super) fn send(
     request: &ParsedResourceRequest,
     root: &str,
 ) -> Result<Value, ResourceError> {
-    send_with(mux, store, request, root, |session, prompt_id, text, meta| {
+    send_with(mux, store, request, root, |phone, session, prompt_id, text, meta| {
         (crate::server_hooks::server_hooks().acp_prompt_diff_comments)(
-            mux, session, prompt_id, text, meta,
+            mux, phone, session, prompt_id, text, meta,
         )
     })
 }
 
 /// Hands `text` to the acpmux session `acp_session` through `hand_over` as
 /// one queued prompt, then removes the sent comments, as a delete with the
-/// same `ids` and `versions` does. Returns `{sent, cleared}`.
+/// same `ids` and `versions` does. Returns `{sent, cleared}`. `hand_over`'s
+/// first argument is the paired phone whose daemon lane sent the review
+/// (`ParsedResourceRequest::phone_lane`): the prompt goes as that phone (T45).
 pub(super) fn send_with(
     mux: &Arc<Mux>,
     store: &Store,
     request: &ParsedResourceRequest,
     root: &str,
-    hand_over: impl FnOnce(&str, &str, String, Value) -> Handover,
+    hand_over: impl FnOnce(Option<&str>, &str, &str, String, Value) -> Handover,
 ) -> Result<Value, ResourceError> {
     let acp_session = acp_session(&request.fields)?;
     let threads = threaded(&request.fields)?;
@@ -115,7 +117,7 @@ pub(super) fn send_with(
         // resend so acpmux answers a prompt id it already took, even from
         // its log, without running it again.
         let meta = json!({"steer": false, "promptId": prompt_id, "resend": true});
-        match hand_over(acp_session, &prompt_id, text, meta) {
+        match hand_over(request.phone_lane.as_deref(), acp_session, &prompt_id, text, meta) {
             Handover::Delivered => {}
             Handover::Unreachable => {
                 release(&reservation);

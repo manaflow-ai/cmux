@@ -168,9 +168,14 @@ every resource operation, on any of the person's machines and sessions.
   the link and refuses requests read before it ended. A phone with no record
   yet gets the dashboard token's rules, as the `acpmux` service gives it
   before its credential comes. The Cloud mobile marker (`via: cloud-mobile`)
-  gives such a link nothing. Daemon work that is not the phone's chat stays
-  on the daemon's own link: agent updates and moves, the agent inventory,
-  chat marks, the Feed mailbox and projection notices.
+  gives such a link nothing. An agent message (`agent.message.send`) or a
+  review (`diff.comments.send`) the phone sends on this lane is queued with
+  the phone's device id (from the mark, never the request), and the daemon
+  hands it to the chat on a link that names that phone, under the same three
+  answers; a removed phone's message fails and never runs on the daemon's
+  own link. Daemon work that is not the phone's chat stays on the daemon's
+  own link: agent updates and moves, the agent inventory, chat marks, the
+  Feed mailbox, taking back a queued message, and projection notices.
 - The daemon keeps incognito workspaces from a remote device
   (`incognito_remote.rs`): a request that names one, or its sidebar item,
   gets the unknown-object answer; replies leave them out (session snapshot,
@@ -210,6 +215,8 @@ every resource operation, on any of the person's machines and sessions.
   link that names no phone), cmux-tui-core `agent_session_phone_lane_tests.rs`
   (start, trust, attach and prompt on the phone's link; removed refused; an
   unmarked or machine connection unchanged; the first mark's phone kept),
+  cmux-tui `tests/agent_message_phone_lane.rs` (a message on, off and
+  removed; the Mac's own unchanged), cmux-tui-core `send_tests.rs` (a review),
   hostd `services.rs` and `tests/remote_mark.rs` (the mark), and
   `host.rs` (a removal closes the phone's link).
 

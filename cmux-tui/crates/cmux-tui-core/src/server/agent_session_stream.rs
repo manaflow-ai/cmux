@@ -11,7 +11,7 @@ pub(super) fn connect_and_attach(
     mux: Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: agent_session_link::AcpmuxSocket,
+    socket: AcpmuxSocket,
     surface: SurfaceId,
     record_session: String,
     params: Value,

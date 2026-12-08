@@ -4,14 +4,19 @@
 //! phone on its first line (`_acpmux/phone_lane {device}`), so acpmux serves it by that phone's
 //! own Full access (acpmux `tests/phone_lane.rs`). Every other connection's links are unchanged.
 
-use super::agent_session_attach_tests::{
-    Client, FakeAcpmux, Fixture, SESSION, agent_tab, assert_code, mux_with, run, terminal_pane,
-};
-use super::*;
 use crate::server::AgentStartHost;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_session_attach_tests::{
+    Client, FakeAcpmux, Fixture, SESSION, agent_tab, assert_code, run, terminal_pane,
+};
+use crate::server::*;
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Write};
+use std::net::Shutdown;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 const APP: &str = "install:mac-app-1";
@@ -19,19 +24,100 @@ const PHONE: &str = "4F1C2B7A-90D3-4E65-8C21-A1B2C3D4E5F6";
 
 struct Mac {
     mux: Arc<Mux>,
-    fake: FakeAcpmux,
+    door: LaneDoor,
     client: Client,
+    _fake: FakeAcpmux,
 }
 
-/// A Mac daemon whose acpmux answers a start and folder trust, `fixture` added; only the phone's
-/// connection (the mobile host's splice) talks to it.
-fn mac(label: &str, fixture: Fixture) -> Mac {
-    let fake =
-        FakeAcpmux::start_with(label, Fixture { start_folder_trusted: Some(true), ..fixture });
-    let mux = mux_with(&fake, label);
+/// A Mac daemon whose acpmux answers a start and folder trust, behind a [`LaneDoor`] that
+/// refuses a phone's lane with `refusal` (the phone was removed); only the phone's connection
+/// (the mobile host's splice) talks to it.
+fn mac(label: &str, refusal: Option<&'static str>) -> Mac {
+    let fake = FakeAcpmux::start_with(
+        label,
+        Fixture { start_folder_trusted: Some(true), ..Fixture::default() },
+    );
+    let door = LaneDoor::open(&fake, label, refusal);
+    let mux = Mux::new_for_test(label, crate::SurfaceOptions::default());
+    mux.set_acpmux_socket(Some(door.socket.clone()));
     mux.set_agent_start_host(Arc::new(|| AgentStartHost::Allowed));
     let client = Client::connect(&mux, label);
-    Mac { mux, fake, client }
+    Mac { mux, door, client, _fake: fake }
+}
+
+/// acpmux's side of the lane (acpmux `server/phone_lane.rs`), in front of the fake: a link whose
+/// first line is `_acpmux/phone_lane` is answered here, served as the Mac app (or refused with
+/// `refusal`), then passed through. Every frame read is recorded, those on a phone's lane with
+/// the phone as `_lane`, so a test sees which link a request came on.
+struct LaneDoor {
+    socket: PathBuf,
+    frames: Receiver<Value>,
+}
+
+impl LaneDoor {
+    fn open(fake: &FakeAcpmux, label: &str, refusal: Option<&'static str>) -> Self {
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+        let directory = PathBuf::from(format!(
+            "/tmp/cmux-lane-{label}-{}-{}",
+            std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let socket = directory.join("l.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let (frames_tx, frames) = channel();
+        let upstream = fake.socket.clone();
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let Ok(client) = client else { return };
+                let (upstream, frames_tx) = (upstream.clone(), frames_tx.clone());
+                std::thread::spawn(move || pass(client, &upstream, refusal, &frames_tx));
+            }
+        });
+        Self { socket, frames }
+    }
+}
+
+/// One link through the door: a phone lane's first line answered here, every other line passed
+/// to the fake and its answers passed back.
+fn pass(client: UnixStream, upstream: &Path, refusal: Option<&str>, frames: &Sender<Value>) {
+    let mut back = client.try_clone().unwrap();
+    let mut lines = BufReader::new(client.try_clone().unwrap()).lines().map_while(Result::ok);
+    let Some(first) = lines.next() else { return };
+    let opening: Value = serde_json::from_str(&first).unwrap();
+    let lane =
+        (opening["method"] == "_acpmux/phone_lane").then(|| opening["params"]["device"].clone());
+    if lane.is_some() {
+        let _ = frames.send(opening.clone());
+        let id = &opening["id"];
+        let answer = match refusal {
+            Some(reason) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32003,
+                "message":"refused","data":{"reason":reason}}}),
+            None => json!({"jsonrpc":"2.0","id":id,"result":{"origin":"local","fullAccess":true}}),
+        };
+        writeln!(back, "{answer}").unwrap();
+        if refusal.is_some() {
+            let _ = client.shutdown(Shutdown::Both);
+            return;
+        }
+    }
+    let mut fake = UnixStream::connect(upstream).unwrap();
+    let mut answers = fake.try_clone().unwrap();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut answers, &mut back);
+        let _ = back.shutdown(Shutdown::Both);
+    });
+    for line in lane.is_none().then_some(first).into_iter().chain(lines) {
+        let mut frame: Value = serde_json::from_str(&line).unwrap();
+        if let Some(phone) = &lane {
+            frame["_lane"] = phone.clone();
+        }
+        let _ = frames.send(frame);
+        if writeln!(fake, "{line}").is_err() {
+            break;
+        }
+    }
+    let _ = fake.shutdown(Shutdown::Both);
 }
 
 /// A fresh canonical folder (macOS's `/tmp` is a symlink).
@@ -81,7 +167,7 @@ impl Mac {
     /// on a phone's lane carries the phone it named (`_lane`).
     fn sent(&self) -> Vec<Value> {
         let mut frames = Vec::new();
-        while let Ok(frame) = self.fake.frames.recv_timeout(Duration::from_millis(300)) {
+        while let Ok(frame) = self.door.frames.recv_timeout(Duration::from_millis(300)) {
             if frame["method"].is_string() && frame["method"] != "_acpmux/watch" {
                 frames.push(frame);
             }
@@ -103,7 +189,7 @@ fn lanes(frames: &[Value]) -> Vec<Value> {
 /// access to it (on: the Mac app's rules; off: the Web's asking rules).
 #[test]
 fn a_phones_app_tab_start_names_the_phone_to_acpmux() {
-    let mut mac = mac("lane-start", Fixture::default());
+    let mut mac = mac("lane-start", None);
     mac.mark_phone(PHONE);
     let surface = mac.tab();
     let cwd = folder("start");
@@ -126,7 +212,7 @@ fn a_phones_app_tab_start_names_the_phone_to_acpmux() {
 /// The app's Trust Folder answer from a phone's lane reads and records on the phone's link.
 #[test]
 fn a_phones_trust_answer_goes_on_its_lane() {
-    let mut mac = mac("lane-trust", Fixture::default());
+    let mut mac = mac("lane-trust", None);
     mac.mark_phone(PHONE);
     let surface = mac.tab();
     let cwd = folder("trust");
@@ -150,10 +236,7 @@ fn a_phones_trust_answer_goes_on_its_lane() {
 /// never run on the daemon's own link instead, and the tab stays unbound.
 #[test]
 fn a_removed_phones_start_and_trust_are_refused_and_reach_nothing() {
-    let mut mac = mac(
-        "lane-removed",
-        Fixture { phone_lane_refusal: Some("device.revoked"), ..Fixture::default() },
-    );
+    let mut mac = mac("lane-removed", Some("device.revoked"));
     mac.mark_phone(PHONE);
     let surface = mac.tab();
     let cwd = folder("removed");
@@ -171,7 +254,7 @@ fn a_removed_phones_start_and_trust_are_refused_and_reach_nothing() {
 #[test]
 fn a_connection_never_marked_a_phones_lane_names_no_phone() {
     for remote in [false, true] {
-        let mut mac = mac("lane-none", Fixture::default());
+        let mut mac = mac("lane-none", None);
         if remote {
             let marked = mac.client.request(
                 json!({"cmd": "set-client-info", "remote": true, "device_id": "machine-1"}),
@@ -192,7 +275,7 @@ fn a_connection_never_marked_a_phones_lane_names_no_phone() {
 /// connection (another device id, the capability again) names no other phone.
 #[test]
 fn a_later_declaration_names_no_other_phone() {
-    let mut mac = mac("lane-sticky", Fixture::default());
+    let mut mac = mac("lane-sticky", None);
     mac.mark_phone(PHONE);
     mac.mark_phone("another-phone");
     let undeclared = mac.client.request(json!({"cmd": "set-client-info", "capabilities": []}));
@@ -209,7 +292,7 @@ fn a_later_declaration_names_no_other_phone() {
 /// `agent-session-prompt` on the attachment) goes on the phone's link too.
 #[test]
 fn a_phones_attach_and_prompt_go_on_its_lane() {
-    let mut mac = mac("lane-attach", Fixture::default());
+    let mut mac = mac("lane-attach", None);
     mac.mark_phone(PHONE);
     let surface = agent_tab(&mac.mux, Some(SESSION));
     let attached = mac.client.request(json!({"cmd":"agent-session-attach","surface":surface,

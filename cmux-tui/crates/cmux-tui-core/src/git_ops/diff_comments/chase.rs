@@ -258,9 +258,10 @@ pub(super) fn arm(mux: &Arc<Mux>, directory: PathBuf, root: String) {
                 let now = super::now_ms();
                 let next = {
                     let Some(mux) = mux.upgrade() else { break };
+                    // The daemon's own reminder of threads the chat already took.
                     pass(&store, &root, now, bound, |session, prompt_id, text, meta| {
                         (crate::server_hooks::server_hooks().acp_prompt_diff_comments)(
-                            &mux, session, prompt_id, text, meta,
+                            &mux, None, session, prompt_id, text, meta,
                         )
                     })
                 };

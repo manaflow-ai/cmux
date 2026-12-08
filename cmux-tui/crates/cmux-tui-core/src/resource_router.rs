@@ -19,6 +19,7 @@ mod mouse;
 mod open_url;
 mod owner;
 pub(crate) mod palette_rank;
+mod request;
 mod revision_conflict;
 mod session;
 pub(crate) mod theme_scheme;
@@ -31,6 +32,7 @@ pub(crate) use open_url::is_web_url;
 pub(crate) use open_url::right_pane_beside_focused_dock;
 pub(crate) use owner::requires_connection_context;
 use owner::{OperationOwner, operation_owner};
+pub(crate) use request::ParsedResourceRequest;
 pub(crate) use revision_conflict::is_revision_conflict;
 use revision_conflict::revision_conflict_values;
 
@@ -94,15 +96,6 @@ pub(crate) fn resolve_terminal_wait_exit_id(
             Ok(terminal_id)
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct ParsedResourceRequest {
-    pub envelope: RequestEnvelope,
-    pub selectors: ResourceSelectors,
-    pub fields: Map<String, Value>,
-    /// Who sends it, set by the daemon (never from the envelope).
-    pub actor: crate::workspace_registry::Actor,
 }
 
 /// The one parse of a connection line (decisions: the origin gate). `None`
@@ -213,15 +206,6 @@ pub(crate) fn malformed_resource_response(message: &str, error: ResourceError) -
     response
 }
 
-impl ParsedResourceRequest {
-    /// The durable mutation of this catalog-validated request, caused by its actor.
-    pub(crate) fn mutation(&self) -> anyhow::Result<crate::WorkspaceMutation> {
-        let key = self.envelope.idempotency_key.clone();
-        let key = key.expect("catalog-validated mutations have an idempotency key");
-        crate::WorkspaceMutation::new(key, "resource-api", self.actor.clone())
-    }
-}
-
 /// One request of `actor`, parsed and validated.
 pub(crate) fn parse_resource_request_as(
     message: &str,
@@ -261,7 +245,7 @@ pub(crate) fn validate_resource_envelope(
 ) -> Result<ParsedResourceRequest, ResourceError> {
     envelope.validate()?;
     let (selectors, fields) = validate_catalog_params(envelope.operation, &mut envelope.params)?;
-    Ok(ParsedResourceRequest { envelope, selectors, fields, actor })
+    Ok(ParsedResourceRequest { envelope, selectors, fields, actor, phone_lane: None })
 }
 
 fn dispatch_resource_request(

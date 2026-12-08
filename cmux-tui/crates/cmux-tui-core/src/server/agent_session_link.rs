@@ -40,6 +40,9 @@ pub(crate) mod list_source;
 #[cfg(test)]
 #[path = "agent_session_list_source_tests.rs"]
 mod list_source_tests;
+#[cfg(all(test, unix))]
+#[path = "agent_session_phone_lane_tests.rs"]
+mod phone_lane_tests;
 #[cfg(test)]
 #[path = "agent_session_link_tests.rs"]
 mod tests;
@@ -77,6 +80,24 @@ impl AcpmuxSocket {
     /// ([`PHONE_LANE_CAPABILITY`]) names its phone, any other client none.
     pub(crate) fn for_client(mux: &crate::mux::Mux, client: u64, path: PathBuf) -> Self {
         Self { path, phone: mux.control_clients().phone_lane_device(client) }
+    }
+
+    /// [`AcpmuxSocket::for_client`] on this machine's acpmux socket; `None` when it has none.
+    pub(crate) fn of_client(mux: &crate::mux::Mux, client: u64) -> Option<Self> {
+        let path = mux.control_clients().agent_sessions.socket()?;
+        Some(Self::for_client(mux, client, path))
+    }
+
+    /// The daemon's own link to this machine's acpmux socket (no client's agent verb: a credential
+    /// update only the owner's own app reaches); `None` when it has none.
+    pub(crate) fn own(mux: &crate::mux::Mux) -> Option<Self> {
+        mux.control_clients().agent_sessions.socket().map(Self::local)
+    }
+
+    /// The link for what a phone's daemon lane sent earlier (`phone`, as the daemon recorded it
+    /// then: an agent message, a review), or the daemon's own.
+    pub(crate) fn for_phone(path: PathBuf, phone: Option<String>) -> Self {
+        Self { path, phone }
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -155,6 +176,12 @@ fn sort_newest_first(rows: &mut [Value]) {
 
 /// JSON-RPC's method-not-found code (acpmux `RpcError::method_not_found`).
 const METHOD_NOT_FOUND: i64 = -32601;
+
+/// Whether acpmux refused a phone's lane ([`AcpmuxLink::open`]): the phone was removed, or this
+/// acpmux cannot serve the lane. Never answered by starting acpmux or by the daemon's own link.
+pub(crate) fn lane_refused(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported)
+}
 
 /// The phone lane's first line on `stream` and acpmux's answer, read before the link's reader
 /// starts (one short line, read byte by byte so nothing after it is taken).

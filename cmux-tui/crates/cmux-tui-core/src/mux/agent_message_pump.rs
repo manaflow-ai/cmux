@@ -51,6 +51,9 @@ const ERROR_MAX: usize = 1024;
 /// The most hand-overs out at once; more recipients wait for a later pass.
 const IN_FLIGHT_MAX: usize = 16;
 const HANDOVER_THREAD_STACK_BYTES: usize = 256 * 1024;
+/// The member of a queued message's hand-over snapshot that names the paired phone whose daemon
+/// lane sent it (T45, `agent_message_store::phone_lane_of`): never in a snapshot a client reads.
+pub(crate) const PHONE_LANE_FIELD: &str = "_phone_lane";
 
 /// The pump's wake and the delivery lock.
 #[derive(Default)]
@@ -206,7 +209,8 @@ impl Mux {
         Pumped::Waits
     }
 
-    /// `id`'s snapshot if its delivery to `recipient` is still queued.
+    /// `id`'s snapshot if its delivery to `recipient` is still queued; with the paired phone whose
+    /// daemon lane sent it as [`PHONE_LANE_FIELD`], for the hand-over only.
     fn queued_message(
         &self,
         session_id: &str,
@@ -215,7 +219,13 @@ impl Mux {
     ) -> anyhow::Result<Option<Value>> {
         let now = crate::state::agent_message_policy::now_ms();
         let message = self.read_registry_state(|connection| {
-            messages::snapshot(connection, session_id, id, now)
+            let mut message = messages::snapshot(connection, session_id, id, now)?;
+            if let Some(message) = message.as_mut()
+                && let Some(phone) = messages::phone_lane_of(connection, id)?
+            {
+                message[PHONE_LANE_FIELD] = Value::String(phone);
+            }
+            Ok(message)
         })?;
         Ok(message.filter(|message| {
             message["deliveries"]
@@ -403,6 +413,7 @@ impl Mux {
 
     pub(crate) fn acp_prompt_diff_comments(
         &self,
+        _phone: Option<&str>,
         _session: &str,
         _prompt_id: &str,
         _text: String,

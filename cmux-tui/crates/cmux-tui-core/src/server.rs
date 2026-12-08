@@ -3303,10 +3303,6 @@ mod agent_session_start_phone_tests;
 mod agent_session_start_app_tab_tests;
 
 #[cfg(all(test, unix))]
-#[path = "server/agent_session_phone_lane_tests.rs"]
-mod agent_session_phone_lane_tests;
-
-#[cfg(all(test, unix))]
 #[path = "server/agent_session_credentials_tests.rs"]
 mod agent_session_credentials_tests;
 
