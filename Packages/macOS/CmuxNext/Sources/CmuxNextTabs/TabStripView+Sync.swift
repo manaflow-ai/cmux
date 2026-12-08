@@ -138,12 +138,12 @@ extension TabStripView {
         let animated = hasSynced && !reduceMotion && animating && (structureAnimates || inGesture)
         // Added/closed cells move only outside a gesture; a sync that adds no tab never re-tokens the strip.
         let cellsAnimate = animated && structureAnimates && !inGesture
-        if MotionTrace.isEnabled {
-            MotionTrace.note("tabs.sync fromModel=\(fromModel) animating=\(animating) animated=\(animated)"
-                + " added=\(ordered.filter { cells[$0.id] == nil }.map(\.id.rawValue)) removed=\(cells.keys.filter { !ids.contains($0) }.map(\.rawValue))")
-        }
         // A tab taking another's place (`TabStripModel.successors`) gets its cell's place; that cell goes now.
         let handed = model.takeSuccessions(shown: Set(cells.keys), next: ids)
+        if MotionTrace.isEnabled {
+            MotionTrace.note("tabs.sync fromModel=\(fromModel) animating=\(animating) animated=\(animated) added=\(ordered.filter { cells[$0.id] == nil }.map(\.id.rawValue))"
+                + " removed=\(cells.keys.filter { !ids.contains($0) }.map(\.rawValue)) handed=\(handed.map { "\($0.value.rawValue)>\($0.key.rawValue)" })")
+        }
         // A cell handed to its successor stays on the strip as that successor.
         let successor = Dictionary(handed.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
         for (id, cell) in cells where !ids.contains(id) && !dying.contains(id) && !handed.values.contains(id) {
@@ -167,12 +167,8 @@ extension TabStripView {
                 cell.update(item: item)
                 // A torn-out tab dropped back here takes the drop gap's geometry.
                 if pendingDrop?.id == item.id { added.insert(item.id) }
-            } else if let from = handed[item.id], let place = placed[from], let shown = cells[from] {
-                _ = makeCell(item, animated: false)
-                placed[item.id] = place
-                // It shows where that cell shows now; `relayout` moves it on from there.
-                cells[item.id]?.frame = TabStripMove.shownFrame(shown.layer)
-                removeTab(from)
+            } else if let from = handed[item.id], TabCellHandOver.hand(from, to: item, in: self) {
+                continue // the same cell under its new id: its place, its frame and its moves in flight stay
             } else {
                 added.insert(makeCell(item, animated: cellsAnimate))
             }
@@ -249,10 +245,7 @@ extension TabStripView {
         frameFixture.outline(cell)
         let id = item.id
         cell.accessibility.setAccessibilityParent(self)
-        cell.accessibility.onPress = { [weak self] in self?.model.send(.select(id)) }
-        cell.accessibility.onClose = { [weak self] in self?.close(id, source: .accessibility) }
-        cell.accessibilityToggleAudio = { [weak self] in self?.model.send(.toggleAudioMute(id)) }
-        cell.accessibilityToggleZoom = { [weak self] in self?.model.send(.toggleZoom(id)) }
+        TabCellHandOver.wire(cell, as: id, in: self)
         let element = ObjectIdentifier(cell.accessibility)
         cell.accessibility.onFocus = { [weak self] focused in self?.noteAccessibilityFocus(element, focused) }
         tabsLayer(isPinned: item.isPinned)?.addSublayer(cell.layer)
