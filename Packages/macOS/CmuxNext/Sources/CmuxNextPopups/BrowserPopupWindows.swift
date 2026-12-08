@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextBrowser
 public import CmuxNextDesign
+import Observation
 
 /// The open popup windows: sized `window.open` popups (OAuth, payment) and
 /// extension popup windows, each a `BrowserPopupWindow` of its own, like
@@ -10,17 +11,18 @@ public import CmuxNextDesign
 /// the keyboard, and with its close button; closing it closes the page. It
 /// stays open when its opener's window closes (Chrome closes no popup with
 /// its opener), and Escape never closes it.
+@Observable
 public final class BrowserPopupWindows {
     private let contextMenus: BrowserContextMenuBuilder
     /// The app's ``ActiveLookScope``, for every popup's backdrop.
     private let activeLook: ActiveLookScope?
     /// The link, image and selection rows for a right-click, by the
     /// opener's tab (`BrowserPageRequests.hitItems`).
-    public var hitItems: ((BrowserContextMenuTarget, String) -> [NSMenuItem])?
+    @ObservationIgnored public var hitItems: ((BrowserContextMenuTarget, String) -> [NSMenuItem])?
 
     /// The omnibar suggestion engine for a popup page (its profile's, as a
     /// tab's omnibar has); nil gives the popup a fresh engine.
-    public var suggestionEngine: ((any BrowserTab) -> OmniboxSuggestionEngine?)?
+    @ObservationIgnored public var suggestionEngine: ((any BrowserTab) -> OmniboxSuggestionEngine?)?
 
     public init(contextMenus: BrowserContextMenuBuilder = .shared, activeLook: ActiveLookScope?) {
         self.contextMenus = contextMenus
@@ -37,7 +39,8 @@ public final class BrowserPopupWindows {
     }
 
     /// False in tests: windows are created but never ordered on screen.
-    public var ordersWindowsIn = true
+    @ObservationIgnored public var ordersWindowsIn = true
+    /// Observable: the agent that drives an opener tab watches its popups' prompts (`prompts(openedBy:)`).
     private var entries: [ObjectIdentifier: Entry] = [:]
 
     // MARK: Queries
@@ -50,6 +53,13 @@ public final class BrowserPopupWindows {
 
     /// The popup pages tab `key` opened, at any depth (a popup's popups keep its opener key).
     public func pages(openedBy key: String) -> [any BrowserTab] { entries.values.filter { $0.openerKey == key }.map(\.window.page) }
+
+    /// What the popup pages tab `key` opened ask now, read inside Observation tracking (a popup opening or closing,
+    /// a page's prompt): the agent that drives tab `key` is told of them, a popup being no tab it can drive. An
+    /// extension's own window is left out: the extension made it, not the tab's page, so its questions stay the person's.
+    public func prompts(openedBy key: String) -> [BrowserPrompt] {
+        pages(openedBy: key).filter { !$0.isExtensionWindow }.flatMap(\.pendingPrompts)
+    }
 
     public var windows: [BrowserPopupWindow] { entries.values.map(\.window) }
 

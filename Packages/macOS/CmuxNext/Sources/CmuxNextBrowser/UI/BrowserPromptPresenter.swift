@@ -36,7 +36,7 @@ public final class BrowserPromptPresenter {
     }
 
     private func render() {
-        let first = tab.pendingPrompts.first
+        let first = BrowserPrompt.shown(in: tab.pendingPrompts)
         guard let container else { return }
         dialogs.render(first, in: container, shownBar: bar) { makeBar(in: container) }
         syncOcclusion()

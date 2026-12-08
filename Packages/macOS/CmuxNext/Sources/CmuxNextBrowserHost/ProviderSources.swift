@@ -1,3 +1,4 @@
+public import CmuxNextBrowser
 import Foundation
 
 /// The provider endpoint, from the daemon. Nil until the daemon offers it;
@@ -22,6 +23,13 @@ public protocol ProviderTabSource: AnyObject {
     /// does not hold it. One tab's read, with no read of another tab: the provider asks it for the tabs of a pushed
     /// change (`refreshTabs(_:)`). Called outside Observation tracking.
     func providerTab(_ targetID: String) -> ProviderTab?
+    /// The questions tab `targetID`'s page asks now (`BrowserTab.pendingPrompts`) and those of the popup windows its
+    /// pages opened, read inside Observation tracking: the provider tells the agent that drives the tab
+    /// (`BrowserHostProvider+Prompts`). The read must also observe the page's coming and going (a Chromium page is
+    /// made asynchronously; an agent-driven tab's page is rebuilt), else a page made after the watch started is never
+    /// seen (the app reads its page install counter, only while the tab exists, so a closed tab leaves no counter
+    /// slot behind), and the popup windows' opening and closing.
+    func prompts(ofTab targetID: String) -> ProviderTabPrompts
 }
 
 extension ProviderTabSource {
@@ -29,6 +37,8 @@ extension ProviderTabSource {
     public func isDrivable(_ targetID: String) -> Bool { providerTabs.contains { $0.targetID == targetID } }
     /// A source that keeps no table by id: the tab's entry of the list.
     public func providerTab(_ targetID: String) -> ProviderTab? { providerTabs.first { $0.targetID == targetID } }
+    /// A source with no pages: no prompts.
+    public func prompts(ofTab targetID: String) -> ProviderTabPrompts { ProviderTabPrompts() }
 }
 
 /// The extension access of a CEF tab, read inside Observation tracking
@@ -36,4 +46,17 @@ extension ProviderTabSource {
 @MainActor
 public protocol ProviderAccessSource: AnyObject {
     func access(forTab targetID: String) -> ProviderTabAccess
+}
+
+/// What tab `targetID`'s pages ask now (`ProviderTabSource.prompts(ofTab:)`): its own page's prompts, and those of the
+/// popup windows its pages opened (a sign-in popup is no tab an agent can drive, so the agent that drives its opener
+/// is told).
+public struct ProviderTabPrompts {
+    public var page: [BrowserPrompt]
+    public var popups: [BrowserPrompt]
+
+    public init(page: [BrowserPrompt] = [], popups: [BrowserPrompt] = []) {
+        self.page = page
+        self.popups = popups
+    }
 }

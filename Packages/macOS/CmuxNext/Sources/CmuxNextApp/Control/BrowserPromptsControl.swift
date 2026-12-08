@@ -33,7 +33,7 @@ enum BrowserPromptsControl {
     static func prompts(_ params: [String: JSONValue], services: AppServices) -> JSONValue {
         guard let tab = entry(params, services: services)?.tab else { return .object(["error": .string("no browser tab")]) }
         return .object(["prompts": .array(tab.pendingPrompts.map { prompt in
-            .object(["kind": .string(String(describing: prompt.kind)), "origin": .string(prompt.origin)])
+            .object(["kind": .string(String(describing: prompt.kind)), "origin": .string(prompt.origin), "held_for_agent": .bool(prompt.heldForAgent)])
         })])
     }
 

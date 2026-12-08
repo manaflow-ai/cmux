@@ -55,6 +55,7 @@ pub mod protocol;
 pub mod provider;
 #[cfg(unix)]
 pub mod provider_downloads;
+pub mod provider_prompts;
 // Drives the app's provider link, which is unix-only.
 #[cfg(unix)]
 pub mod provider_engine;

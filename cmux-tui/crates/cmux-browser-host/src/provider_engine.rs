@@ -723,3 +723,7 @@ mod reaper_tests;
 #[cfg(test)]
 #[path = "provider_engine_incognito_tests.rs"]
 mod incognito_tests;
+
+#[cfg(test)]
+#[path = "provider_engine_prompts_tests.rs"]
+mod prompts_tests;

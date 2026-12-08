@@ -48,6 +48,12 @@ extension BrowserHostProvider {
         }
         if let targetID, calledTargets.insert(targetID).inserted {
             marking?.agentWillDrive(targetID: targetID)
+            watchPrompts(targetID)
+        }
+        if method == "prompt.respond", let targetID {
+            let error = answerPrompt(targetID: targetID, params: params)
+            send(.result(id: id, result: error == nil ? .null : nil, error: error?.json))
+            return
         }
         // An agent session's incognito tab, of either engine: in the session's own store, through the app's opener.
         if method == "tabs.open", case .object(let fields) = params, fields["incognito"] == .bool(true) {
@@ -161,5 +167,7 @@ extension BrowserHostProvider {
         leases[targetID] = lease
         if lease != nil, old == nil { marking?.agentWillDrive(targetID: targetID) }
         if old != lease { notifyLease(targetID, lease) }
+        // The agent holds the tab's prompts while it drives; a person who takes over, or the lease's end, shows them.
+        if lease != nil { watchPrompts(targetID) } else { syncPrompts(targetID) }
     }
 }
