@@ -13,7 +13,7 @@ import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
-import { folderDisplayName, matchingFolderEnvironment, quickEnvironment } from "./envQuick";
+import { folderDisplayName, matchingFolderEnvironment, publishCloudEnvironments, quickEnvironment } from "./envQuick";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
@@ -124,6 +124,7 @@ export function CloudOptionsMenu({
       .then((list) => {
         if (mine !== envReadSeq.current) return;
         const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
+        publishCloudEnvironments(environments);
         const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
         const active = quickEnvironment(environments, value.environment, cwd, repo) ?? null;
         setEnvLookup({ key: scopeKey, matched, active });

@@ -74,6 +74,7 @@ import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPort
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
 import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
 import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
+import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
 import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
 import { pageHostClient } from "./pageHost";
@@ -5480,6 +5481,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     document.addEventListener("click", pressed, true);
     return () => document.removeEventListener("click", pressed, true);
   }, [cloudV2Asks]);
+  useEffect(() => {
+    if (!cloudV2Picked) return;
+    void refreshCloudEnvironments(postNative, 10_000);
+    const onFocus = () => void refreshCloudEnvironments(postNative, 0);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refreshCloudEnvironments(postNative, 0);
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [cloudV2Picked]);
   /// A Cloud start (cloudV2.ts): it opens a chat on the bridge harness through the harness switch and sends the
   /// prompt there. A build whose acpmux lists no bridge has no Cloud, and the start says so.
   const [startCloud] = useState(() =>
@@ -5489,6 +5504,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       on: () => cloudV2On(catalogRef.current),
       family: (harness) => catalogRef.current.find((entry) => entry.id === harness)?.family,
       admitted: (sessionId) => directClient.current?.cloudV2Admitted(sessionId) ?? Promise.resolve(undefined),
+      resolveEnvironment: (cwd, repo) => cachedCloudEnvironmentForStart(cwd, repo),
       open: async (harness, folder, picks, prompt) => {
         // This start takes the draft's standby: the next draft asks for its own.
         cloudV2Prewarm.sent();

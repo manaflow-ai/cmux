@@ -106,12 +106,17 @@ export function folderDisplayName(cwd: string | undefined): string | undefined {
   return last || undefined;
 }
 
-/// The Cloud environment whose name matches the selected folder or repo (case-insensitive; personal first).
+/// The Cloud environment whose repo or name matches the selected folder or repo (case-insensitive; personal first).
 export function matchingFolderEnvironment(
   environments: readonly CloudEnvironment[],
   cwd: string | undefined,
   repo?: string,
 ): CloudEnvironment | undefined {
+  const repoLower = repo?.trim().toLowerCase();
+  if (repoLower) {
+    const byRepo = environments.filter((environment) => environment.repo?.trim().toLowerCase() === repoLower);
+    if (byRepo.length > 0) return byRepo.find((environment) => environment.scope === "personal") ?? byRepo[0];
+  }
   const candidates = [folderDisplayName(cwd), repo, repo?.split("/").at(-1)]
     .map((item) => item?.trim().toLowerCase())
     .filter((item): item is string => !!item);
@@ -120,6 +125,71 @@ export function matchingFolderEnvironment(
     if (matches.length > 0) return matches.find((environment) => environment.scope === "personal") ?? matches[0];
   }
   return undefined;
+}
+
+/// True when an environment carries any non-default configuration that a Cloud v2 machine should apply.
+export function environmentHasConfiguration(environment: CloudEnvironment): boolean {
+  return (
+    environment.env_vars.length > 0 ||
+    environment.secrets.length > 0 ||
+    (environment.files?.length ?? 0) > 0 ||
+    Boolean(environment.setup_script?.trim()) ||
+    environment.network.mode !== "full"
+  );
+}
+
+/// Resolves the Cloud environment id to pass on a Cloud v2 chat start when none was explicitly overridden:
+/// the matching project/folder/repo environment when one exists, else the Default environment only when it
+/// carries variables, secrets, files, a setup script, or limited network access.
+export function resolveCloudEnvironmentForStart(
+  environments: readonly CloudEnvironment[],
+  cwd: string | undefined,
+  repo?: string,
+): string | undefined {
+  const matched = matchingFolderEnvironment(environments, cwd, repo);
+  if (matched) return matched.id;
+  const fallback = quickEnvironment(environments, undefined, cwd, repo);
+  return fallback && environmentHasConfiguration(fallback) ? fallback.id : undefined;
+}
+
+let cachedEnvironments: CloudEnvironment[] = [];
+let cachedEnvironmentsAt = 0;
+let environmentsInFlight: Promise<CloudEnvironment[]> | null = null;
+
+export function publishCloudEnvironments(environments: readonly CloudEnvironment[]): void {
+  cachedEnvironments = [...environments];
+  cachedEnvironmentsAt = Date.now();
+}
+
+export function cachedCloudEnvironmentForStart(cwd: string | undefined, repo?: string): string | undefined {
+  return resolveCloudEnvironmentForStart(cachedEnvironments, cwd, repo);
+}
+
+export function refreshCloudEnvironments(
+  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
+  maxAgeMs = 10_000,
+): Promise<CloudEnvironment[]> {
+  if (cachedEnvironmentsAt > 0 && Date.now() - cachedEnvironmentsAt < maxAgeMs) {
+    return Promise.resolve(cachedEnvironments);
+  }
+  if (environmentsInFlight) return environmentsInFlight;
+  const req = call("cloud.environment.list", {})
+    .then((list) => {
+      if (Array.isArray(list)) publishCloudEnvironments(list as CloudEnvironment[]);
+      return cachedEnvironments;
+    })
+    .catch(() => cachedEnvironments)
+    .finally(() => {
+      if (environmentsInFlight === req) environmentsInFlight = null;
+    });
+  environmentsInFlight = req;
+  return req;
+}
+
+export function resetCloudEnvironmentCacheForTest(): void {
+  cachedEnvironments = [];
+  cachedEnvironmentsAt = 0;
+  environmentsInFlight = null;
 }
 
 /// The environment the chat starts in: its own pick when the account still has it, else an environment matching
