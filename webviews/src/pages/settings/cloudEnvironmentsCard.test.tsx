@@ -29,12 +29,20 @@ async function openPicker(container: HTMLElement) {
   return Array.from(document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'));
 }
 
-async function open(setup?: (provider: MockSettingsProvider) => void) {
-  const page = await renderPage({ path: "/settings/projects", setup });
+async function open(setup?: (provider: MockSettingsProvider) => void, path = "/settings/cloud") {
+  const page = await renderPage({ path, setup });
   // The account row is read first; then the list, then the Default.
   for (let index = 0; index < 3; index += 1) await settle();
   return page;
 }
+
+test("legacy /settings/projects route redirects to Settings > Cloud with Cloud environments below Cloud Workspaces", async () => {
+  const page = await open(undefined, `/settings/projects?focus=${mockTeamEnvironment.id}`);
+  expect(page.container.querySelector('[data-section="cloud"]')).not.toBeNull();
+  expect(page.container.querySelector('[data-card="environmentVault"]')).toBeNull();
+  expect(pickerButton(page.container).textContent).toBe("web · Team");
+  page.unmount();
+});
 
 test("the page picks the Default first in the dropdown (team scope only) and opens it flat with auto-save", async () => {
   const page = await open();

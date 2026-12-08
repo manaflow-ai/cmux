@@ -82,7 +82,7 @@ type ProjectPart = "variables" | "script" | "secrets" | "network";
 const PROJECT_PARTS = new Set<ProjectPart>(["variables", "script", "secrets", "network"]);
 
 function parseProjectFocus(focus: string | null): { envId: string | null; section: ProjectPart | null } {
-  if (!focus) return { envId: null, section: null };
+  if (!focus || focus.includes(".")) return { envId: null, section: null };
   if (PROJECT_PARTS.has(focus as ProjectPart)) return { envId: null, section: focus as ProjectPart };
   const dash = focus.lastIndexOf("-");
   if (dash > 0) {

@@ -68,9 +68,16 @@ function ownsBareFocus(category: string): boolean {
   return [...lead, ...trail].some((card) => BARE_FOCUS_CARDS.includes(card));
 }
 
+/** Cards whose Phase 1 home moved to another category (Projects & Setup consolidated into Cloud). */
+const CARD_HOME_OVERRIDES: Readonly<Partial<Record<CategoryCard, string>>> = {
+  cloudEnvironments: "cloud",
+};
+
 /** The category a placed card is drawn in, preferring `category` when it draws it too. */
 export function cardHome(card: string, category?: string | null): string | null {
   if (!isCard(card)) return null;
+  const override = CARD_HOME_OVERRIDES[card];
+  if (override) return override;
   const draws = (id: string) => {
     const { lead, trail } = categoryById(id);
     return lead.includes(card) || trail.includes(card);
@@ -177,6 +184,31 @@ export function resolveSettingsLink(section: string | undefined, rawFocus: strin
     const card = legacy.focus?.startsWith("card.") ? (legacy.focus.slice(5) as CategoryCard) : null;
     return { section: legacy.section, focus: legacy.focus, card, target: null, targetRequired: false, missing: null };
   }
+  // Projects & Setup consolidated into Settings > Cloud (below Cloud models and Cloud Workspaces).
+  // Keep `projects` and `projects/<envId>[-section]` links landing on Cloud's `cloudEnvironments` card.
+  if (section === "projects") {
+    const focus = rawFocus ?? null;
+    if (!focus || focus === "cloudEnvironments" || focus === "card.cloudEnvironments") {
+      return {
+        section: "cloud",
+        focus: "card.cloudEnvironments",
+        card: "cloudEnvironments",
+        target: cardTarget("cloudEnvironments"),
+        targetRequired: false,
+        missing: null,
+      };
+    }
+    if (!focus.includes(".")) {
+      return {
+        section: "cloud",
+        focus,
+        card: "cloudEnvironments",
+        target: cardTarget("cloudEnvironments"),
+        targetRequired: false,
+        missing: null,
+      };
+    }
+  }
   let category: string | null = null;
   let focus = rawFocus ?? null;
   let missing: string | null = null;
@@ -216,29 +248,43 @@ export type SettingsLinkId = { id: string; section: string; target: string | nul
 /** Every registered id (see the header), each with the category and element it must land on. */
 export function settingsLinkIds(): SettingsLinkId[] {
   const out: SettingsLinkId[] = [];
+  const seen = new Set<string>();
+  const push = (entry: SettingsLinkId) => {
+    if (seen.has(entry.id)) return;
+    seen.add(entry.id);
+    out.push(entry);
+  };
   for (const category of categories) {
-    out.push({ id: category.id, section: category.id, target: null });
+    if (category.id === "projects") {
+      push({ id: category.id, section: "cloud", target: cardTarget("cloudEnvironments") });
+    } else {
+      push({ id: category.id, section: category.id, target: null });
+    }
     for (const card of [...category.lead, ...category.trail]) {
-      out.push({ id: `${category.id}/${card}`, section: category.id, target: cardTarget(card) });
-      if (cardHome(card) === category.id && !categoryNamed(card)) {
-        out.push({ id: card, section: category.id, target: cardTarget(card) });
+      const home = cardHome(card) ?? category.id;
+      push({ id: `${category.id}/${card}`, section: home, target: cardTarget(card) });
+      if (home !== category.id) {
+        push({ id: `${home}/${card}`, section: home, target: cardTarget(card) });
+      }
+      if (!categoryNamed(card)) {
+        push({ id: card, section: home, target: cardTarget(card) });
       }
     }
   }
   for (const [alias, id] of [...schemaAliases, ...Object.entries(SECTION_ALIASES)]) {
-    if (!isCategory(alias)) out.push({ id: alias, section: id, target: null });
+    if (!isCategory(alias)) push({ id: alias, section: id, target: null });
   }
   for (const [key, home] of homes) {
-    out.push({ id: key, section: home.category, target: rowTarget(key) });
-    out.push({ id: `${home.category}/${key}`, section: home.category, target: rowTarget(key) });
+    push({ id: key, section: home.category, target: rowTarget(key) });
+    push({ id: `${home.category}/${key}`, section: home.category, target: rowTarget(key) });
   }
   for (const [name, connection] of Object.entries({
     ...SETTINGS_CONNECTIONS,
     ...Object.fromEntries(Object.entries(CONNECTION_ALIASES).map(([a, n]) => [a, SETTINGS_CONNECTIONS[n]!])),
   })) {
-    out.push({ id: `connections/${name}`, section: connection.section, target: connection.target });
-    out.push({ id: name, section: connection.section, target: connection.target });
-    out.push({ id: `${connection.section}/${name}`, section: connection.section, target: connection.target });
+    push({ id: `connections/${name}`, section: connection.section, target: connection.target });
+    push({ id: name, section: connection.section, target: connection.target });
+    push({ id: `${connection.section}/${name}`, section: connection.section, target: connection.target });
   }
   return out;
 }

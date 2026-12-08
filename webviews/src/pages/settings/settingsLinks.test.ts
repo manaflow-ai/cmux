@@ -127,30 +127,38 @@ test("duress: every id resolves, 20 passes, in bounded time", () => {
   expect(ms).toBeLessThan(5_000);
 });
 
-test("Open Projects & Setup's link opens the page on the chat's Cloud environment, and says nothing is missing", () => {
+test("Open Projects & Setup's link opens Settings > Cloud on the chat's Cloud environment, and says nothing is missing", () => {
   // CloudOptionsMenu's fallback opens `<scheme>://settings/projects/<environment id>`; the app's own route is
-  // `#/settings/projects?focus=<id>` (AgentPaneModel `settingsRoute`). Projects & Setup picks it (EnvironmentsSetup).
+  // `#/settings/projects?focus=<id>` (AgentPaneModel `settingsRoute`). Projects & Setup is consolidated under
+  // Cloud (cloudEnvironments card at the bottom), so both land on Cloud with that focus intact.
   const { section, focus } = splitSettingsPath("projects/env_01JABC");
   expect(resolveSettingsLink(section, focus)).toMatchObject({
-    section: "projects",
+    section: "cloud",
     focus: "env_01JABC",
+    card: "cloudEnvironments",
+    target: '[data-card-slot="cloudEnvironments"]',
     missing: null,
   });
   expect(resolveSettingsLink("projects", "env_01JABC")).toMatchObject({
-    section: "projects",
+    section: "cloud",
     focus: "env_01JABC",
+    card: "cloudEnvironments",
+    target: '[data-card-slot="cloudEnvironments"]',
     missing: null,
   });
 });
 
-test("the composer's Environment variables link opens Projects & Setup; an old link follows the card there", () => {
-  // CloudOptionsMenu opens `<scheme>://settings/projects`; the app passes it through as `#/settings/projects`
-  // (DeepLink+AppLink.swift settingsPassThrough), with no route of its own.
-  expect(resolveSettingsLink("projects", undefined)).toMatchObject({ section: "projects", missing: null });
-  // The card's old home: `cloud/cloudEnvironments` now lands on the card on its own page.
+test("the composer's Environment variables link opens Settings > Cloud on Cloud environments", () => {
+  // CloudOptionsMenu opens `<scheme>://settings/projects`; Projects & Setup now lives inside Cloud.
+  expect(resolveSettingsLink("projects", undefined)).toMatchObject({
+    section: "cloud",
+    card: "cloudEnvironments",
+    target: '[data-card-slot="cloudEnvironments"]',
+    missing: null,
+  });
   const { section, focus } = splitSettingsPath("cloud/cloudEnvironments");
   expect(resolveSettingsLink(section, focus)).toMatchObject({
-    section: "projects",
+    section: "cloud",
     card: "cloudEnvironments",
     target: '[data-card-slot="cloudEnvironments"]',
     missing: null,

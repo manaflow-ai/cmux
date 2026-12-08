@@ -55,13 +55,21 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to Projects & Setup", async () => {
+test("Cloud models sits above Cloud Workspaces, with Cloud environments at the bottom replacing Environment vault", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
-  expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
+  expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
+  const modelsEl = rendered.container.querySelector('[data-card-slot="cloudModels"]')!;
+  const workspacesEl = rendered.container.querySelector('[data-group="cloud.cloud-workspaces"]')!;
+  const envsEl = rendered.container.querySelector('[data-card-slot="cloudEnvironments"]')!;
+  expect(modelsEl).not.toBeNull();
+  expect(workspacesEl).not.toBeNull();
+  expect(envsEl).not.toBeNull();
+  expect(Boolean(modelsEl.compareDocumentPosition(workspacesEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(Boolean(workspacesEl.compareDocumentPosition(envsEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(rendered.container.textContent).toContain("Cloud Workspaces");
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
@@ -1032,7 +1040,7 @@ test.each(["claude", "chatgpt", "openai"])("an explicit Models add focus opens %
 });
 
 test.each(["deepseek", "openrouter"])("Cloud Add links open the Cloud %s form", async (provider) => {
-  const rendered = await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
+  await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 

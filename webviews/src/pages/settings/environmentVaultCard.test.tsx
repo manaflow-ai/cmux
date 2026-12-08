@@ -13,12 +13,18 @@ const restore = installDom();
 afterAll(() => restore());
 // A delivery's rows are windowed (cardWindow.ts): give the page a viewport and its rows a height, as a browser would.
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
-const { renderPage, settle, changeValue, click } = await import("./testing");
+const { renderCard, settle, changeValue, click } = await import("./testing");
+const { EnvironmentVaultCard } = await import("./components/EnvironmentVaultCard");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="environmentVault"]');
 
 async function open(setup?: (provider: MockSettingsProvider) => void) {
-  const page = await renderPage({ path: "/settings/cloud", setup });
+  const page = await renderCard(
+    <main className="content">
+      <EnvironmentVaultCard />
+    </main>,
+    { setup },
+  );
   await settle();
   return page;
 }
