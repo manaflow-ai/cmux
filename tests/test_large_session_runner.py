@@ -612,6 +612,20 @@ class Bundles(unittest.TestCase):
             self.assertEqual(done.stdout.split("\n")[:-1], [two, one, "missing=1", two, ".read-lane"], done.stderr)
             self.assertIn("broken.bundle could not be read", done.stderr)
 
+    def test_the_clone_starts_no_maintenance_of_its_own_after_a_fetch(self):
+        """A fetch ends by starting git's maintenance, detached; it repacked the clone beside the side that followed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work, root = os.path.join(tmp, "work"), os.path.join(tmp, "root")
+            os.makedirs(work)
+            for args in (["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                                                         "commit", "-q", "--allow-empty", "--no-verify", "-m", "one"]):
+                subprocess.run(["git", "-C", work, *args], check=True, capture_output=True)
+            os.makedirs(os.path.join(root, "bundles"))
+            subprocess.run(["git", "clone", "-q", work, os.path.join(root, "src")], check=True, capture_output=True)
+            read = 'git -C "$LARGE_SESSION_ROOT/src" config --get maintenance.auto || true; git -C "$LARGE_SESSION_ROOT/src" config --get gc.auto || true\n'
+            done = shell("echo before; " + read + "resolve main >/dev/null; echo after; " + read, {"LARGE_SESSION_ROOT": root})
+            self.assertEqual(done.stdout.split(), ["before", "after", "false", "0"], done.stderr)
+
 
 class Pair(unittest.TestCase):
     """A switch pair: one app, two sides that differ only in the environment the app is started with."""

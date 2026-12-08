@@ -152,7 +152,7 @@ MEASURE_LOCK="${LARGE_SESSION_MEASURE_LOCK:-$HOME/measure.lock}"
 QUIET_WAIT="${LARGE_SESSION_QUIET_WAIT:-3600}"
 LOCK_WAIT="${LARGE_SESSION_LOCK_WAIT:-21600}"
 # The installed copy (~/large-session/run-here.sh) is replaced by a harness's only when that one is not older.
-RUNNER_VERSION=5
+RUNNER_VERSION=6
 # A side is void for timings when somebody's build was seen in VOID_LOOKS looks, LOOK_SECONDS apart, while it was
 # timed; such a side is stopped and run again at most VOID_RETRIES times.
 LOOK_SECONDS="${LARGE_SESSION_LOOK_SECONDS:-10}"
@@ -1038,12 +1038,23 @@ worktree() {
   printf '%s\n' "$path"
 }
 
+# calm_clone: no automatic git maintenance in the runner's clone. A fetch ends by starting it, detached (its parent is
+# pid 1, so no launchd job owns it): it repacked this clone, 1.3 GB, beside the first minute of the side that followed,
+# about 200 CPU-seconds on eight cores, on two sides in a row that had just read a new bundle. Nothing but this runner
+# reads the clone; `git -C ~/large-session/src gc` by hand, when the Mac times nothing, packs it.
+calm_clone() {
+  [[ -d "$ROOT/src" ]] || return 0
+  [[ "$(git -C "$ROOT/src" config --get maintenance.auto 2>/dev/null)" == false ]] && return 0
+  git -C "$ROOT/src" config maintenance.auto false && git -C "$ROOT/src" config gc.auto 0
+}
+
 # take_bundles: the commits of every git bundle in $ROOT/bundles (NAME.bundle) that was not read yet, or changed since,
 # into the clone, under refs/bundles/NAME/. A bundle is how a commit that is on no branch of the repository yet gets
 # here (`git bundle create NAME.bundle BASE..BRANCH`, BASE a commit the repository has): the commits it was cut from
 # are fetched from the repository first when the clone lacks them. A bundle that cannot be read is said and left.
 take_bundles() {
   local file name need
+  calm_clone
   for file in "$ROOT"/bundles/*.bundle; do
     [[ -f "$file" ]] || continue
     name="$(basename "$file" .bundle)"
