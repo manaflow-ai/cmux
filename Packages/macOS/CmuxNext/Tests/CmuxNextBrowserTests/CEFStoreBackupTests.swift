@@ -105,26 +105,30 @@ import Testing
         #expect(try Self.tags(cookies) == ["v10"])
     }
 
-    /// The newest copies stay; a folder this type did not name is never removed.
-    @Test func onlyTheNewestCopiesAreKept() throws {
+    /// A loss noticed days and several nightlies later still has its copy: every copy younger than two weeks stays.
+    /// Older ones go, except the newest 3 taken before an update; a folder this type did not name is never removed.
+    @Test func copiesStayTwoWeeksAndTheNewestThreeStayLonger() throws {
         let support = try Self.support()
         defer { try? FileManager.default.removeItem(at: support) }
         let root = support.appending(path: "Chromium")
         _ = try Self.cookieDatabase(in: root.appending(path: "Profile-1"))
         let mine = support.appending(path: "Chromium Backups/kept by hand")
         try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+        let day: TimeInterval = 24 * 3600
         let start = Date(timeIntervalSince1970: 1_800_000_000)
-        for index in 0 ..< 5 {
-            _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "v\(index)", now: start + Double(index) * 60)
+        // One nightly a day for 6 days: all stay.
+        for index in 0 ..< 6 {
+            _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "n\(index)", now: start + Double(index) * day)
         }
-        let copies = try Self.copies(support)
-        #expect(copies.count == CEFStoreBackup.keep)
-        #expect(copies.map { $0.split(separator: "-").last.map(String.init) } == ["v2", "v3", "v4"])
+        #expect(try Self.versions(support) == ["n0", "n1", "n2", "n3", "n4", "n5"])
+        // A month later: only the newest 3 are left of the old ones.
+        _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "n6", now: start + 40 * day)
+        #expect(try Self.versions(support) == ["n4", "n5", "n6"])
         #expect(FileManager.default.fileExists(atPath: mine.path))
     }
 
-    /// A "v11" value that never decrypts makes a key tag copy on every launch; those never push out the copy from
-    /// before the last update.
+    /// A "v11" value that never decrypts makes a key tag copy on every launch: those never push out a copy from
+    /// before an update, and they go after two weeks.
     @Test func keyTagCopiesNeverPushOutTheCopyFromBeforeAnUpdate() throws {
         let support = try Self.support()
         defer { try? FileManager.default.removeItem(at: support) }
@@ -133,13 +137,106 @@ import Testing
         try Self.set(cookies, host: "a.example", value: "a", tag: "v10", key: Self.v10)
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "9", now: start)
-        for index in 1 ... 5 {
+        for index in 1 ... 25 {
             _ = CEFStoreBackup.take(root: root, label: CEFStoreBackup.keyTagLabel, databases: [cookies],
                                     now: start + Double(index) * 60)
         }
-        let copies = try Self.copies(support)
+        var copies = try Self.copies(support)
         #expect(copies.filter { $0.hasSuffix("-before-9") }.count == 1)
-        #expect(copies.filter { $0.hasSuffix("-" + CEFStoreBackup.keyTagLabel) }.count == CEFStoreBackup.keep)
+        #expect(copies.filter { $0.hasSuffix("-" + CEFStoreBackup.keyTagLabel) }.count == CEFStoreBackup.keepAtMost)
+        _ = CEFStoreBackup.take(root: root, label: CEFStoreBackup.keyTagLabel, databases: [cookies],
+                                now: start + 30 * 24 * 3600)
+        copies = try Self.copies(support)
+        #expect(copies.filter { $0.hasSuffix("-before-9") }.count == 1)
+        #expect(copies.filter { $0.hasSuffix("-" + CEFStoreBackup.keyTagLabel) }.count == 1)
+    }
+
+    /// Two copies in one second are two folders: neither copy fails.
+    @Test func twoCopiesInOneSecondAreBothKept() throws {
+        let support = try Self.support()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = support.appending(path: "Chromium")
+        let cookies = try Self.cookieDatabase(in: root.appending(path: "Profile-1"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(CEFStoreBackup.take(root: root, label: CEFStoreBackup.keyTagLabel, databases: [cookies], now: now)?.files == 1)
+        #expect(CEFStoreBackup.take(root: root, label: CEFStoreBackup.keyTagLabel, databases: [cookies],
+                                    now: now + 0.25)?.files == 1)
+        #expect(try Self.copies(support).count == 2)
+    }
+
+    /// A copy that cannot finish leaves no folder, so failed launches never pile up or push out a good copy.
+    @Test func aFailedCopyLeavesNoFolder() throws {
+        let support = try Self.support()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = support.appending(path: "Chromium")
+        let cookies = try Self.cookieDatabase(in: root.appending(path: "Profile-1"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // The same database twice: the second copy of one file fails ("file exists").
+        #expect(CEFStoreBackup.take(root: root, label: "x", databases: [cookies, cookies], now: now) == nil)
+        #expect(try Self.copies(support).isEmpty)
+        #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "1", now: now) == .copied(
+            folder: CEFStoreBackup.timestamp(now) + "-before-1", files: 1))
+    }
+
+    /// The copies are 0700: another account on the Mac cannot list them.
+    @Test func theCopiesAreThisUsersOnly() throws {
+        let support = try Self.support()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = support.appending(path: "Chromium")
+        _ = try Self.cookieDatabase(in: root.appending(path: "Profile-1"))
+        _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "1")
+        let parent = support.appending(path: "Chromium Backups")
+        let copy = parent.appending(path: try Self.onlyCopy(support))
+        for folder in [parent, copy, copy.appending(path: "Profile-1")] {
+            let mode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+            #expect(mode == 0o700)
+        }
+    }
+
+    /// Clear Browsing Data's cookies reach the copies: the profile's cookie copies go, its other stores and other
+    /// profiles' copies stay.
+    @Test func clearedCookiesGoFromTheCopies() throws {
+        let support = try Self.support()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = support.appending(path: "Chromium")
+        _ = try Self.cookieDatabase(in: root.appending(path: "Profile-1"))
+        _ = try Self.cookieDatabase(in: root.appending(path: "Profile-2"))
+        try Self.exec(root.appending(path: "Profile-1/Login Data"), "CREATE TABLE logins (password_value BLOB)")
+        _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "1")
+        let copy = support.appending(path: "Chromium Backups").appending(path: try Self.onlyCopy(support))
+        CEFStoreBackup.forgetCookies(profileDirectory: "Profile-1", root: root)
+        #expect(!FileManager.default.fileExists(atPath: copy.appending(path: "Profile-1/Cookies").path))
+        #expect(FileManager.default.fileExists(atPath: copy.appending(path: "Profile-1/Login Data").path))
+        #expect(FileManager.default.fileExists(atPath: copy.appending(path: "Profile-2/Cookies").path))
+    }
+
+    /// A deleted profile's folders go from every copy, with its own store.
+    @Test func aDeletedProfileGoesFromTheCopies() throws {
+        let support = try Self.support()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = support.appending(path: "Chromium")
+        let id = UUID().uuidString.lowercased()
+        let directory = "Profile-" + id.uppercased()
+        _ = try Self.cookieDatabase(in: root.appending(path: directory))
+        _ = try Self.cookieDatabase(in: root.appending(path: "Profile-2"))
+        _ = CEFStoreBackup.takeOnVersionChange(root: root, version: "1")
+        let copy = support.appending(path: "Chromium Backups").appending(path: try Self.onlyCopy(support))
+        #expect(FileManager.default.fileExists(atPath: copy.appending(path: directory).path))
+        #expect(BrowserProfileStorageCleanup(chromiumRoot: root).removeChromiumData(for: [id]) == [id])
+        #expect(!FileManager.default.fileExists(atPath: root.appending(path: directory).path))
+        #expect(!FileManager.default.fileExists(atPath: copy.appending(path: directory).path))
+        #expect(FileManager.default.fileExists(atPath: copy.appending(path: "Profile-2/Cookies").path))
+    }
+
+    /// A root with no store yet takes no copy and makes no folder.
+    @Test func aRootWithNoStoreTakesNoCopy() throws {
+        let support = try Self.support()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = support.appending(path: "Chromium")
+        try FileManager.default.createDirectory(at: root.appending(path: "Profile-1"), withIntermediateDirectories: true)
+        #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "1") == .freshProfile)
+        #expect(try Self.copies(support).isEmpty)
+        #expect(CEFStoreBackup.takeOnVersionChange(root: root, version: "1") == .sameVersion)
     }
 
     /// The copies are outside the Chromium root, so the key tag move never reads them as a profile.
@@ -189,9 +286,14 @@ import Testing
     }
 
     private static func copies(_ support: URL) throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: support.appending(path: "Chromium Backups").path)
+        ((try? FileManager.default.contentsOfDirectory(atPath: support.appending(path: "Chromium Backups").path)) ?? [])
             .filter { $0.first?.isNumber == true }
             .sorted()
+    }
+
+    /// The version of each copy taken before an update, oldest first.
+    private static func versions(_ support: URL) throws -> [String] {
+        try copies(support).compactMap { $0.components(separatedBy: "-before-").last }
     }
 
     private static func onlyCopy(_ support: URL) throws -> String {
