@@ -123,6 +123,11 @@ int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string
   return TakeInsertedCreatedBy(pending_popups(), unmatched_tabs(), browser_id, opener, visible, NowMs(), features, url);
 }
 
+int PeekUnmatchedLinkOpenOpener(int browser_id, const std::string& url) {
+  if (!unmatched_tabs().count(browser_id)) return 0;
+  return pending_popups().PeekLinkOpenOpener(url, NowMs());
+}
+
 bool IsWindowCommand(int command_id) {
   switch (command_id) {
     case 34000:  // IDC_NEW_WINDOW
