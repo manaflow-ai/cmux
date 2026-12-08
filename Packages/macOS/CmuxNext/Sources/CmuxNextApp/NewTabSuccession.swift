@@ -125,9 +125,9 @@ struct NewTabSuccession {
         let handed = left.count == 1 && arrived.count == 1 ? pairs.first?.surface : nil
         for pair in pairs {
             pane.stripModel.successors[StripTabID(pair.tab)] = StripTabID(pair.standIn)
-            // The selection goes with the cell, in the same apply: a selected stand-in never
-            // hands the pane to a neighbor for the frames until its creator hears the reply.
-            if pane.stripModel.selectedID?.rawValue == pair.standIn, let surface = pair.surface { pane.pendingSelect.surface = surface }
+            // The selection goes with the cell, in the same apply: a selected stand-in never hands the pane to a neighbor for the frames until its creator hears the reply.
+            // Never from a tab made later that waits to be selected (a New Tab key in the step before this apply: its stand-in is listed beside this pair, and its open finds it by that wait).
+            if pane.stripModel.selectedID?.rawValue == pair.standIn, handed != nil || pane.pendingSelect.surface == nil, let surface = pair.surface { pane.pendingSelect.surface = surface }
         }
         let key = ObjectIdentifier(pane.pane), now = ContinuousClock.now, own = pane.stripModel.selectedID.flatMap { pane.daemon.store.creations.fate(ofStandIn: $0.rawValue, in: pane.pane).tab } // the tab the selected stand-in became: the store names its creation, so it is no other open's tab
         let opens = (active[key] ?? []).filter { now < $0.deadline || $0.createIsUnderway }.map { $0.resolving(pane.pane) }.filter { (open: NewTabSuccession) -> Bool in open.claimed.map { id in pane.pane.tabs.contains { $0.id == id.rawValue } || left.contains(id) || pane.daemon.store.creations.isUnderway(standIn: id.rawValue) } ?? true } // stand-ins the store replaced: the daemon's tabs. An open whose tab left the pane ended (2026-11-16: the tab closed, or its creation failed); a stand-in under way, or one that leaves in this apply (its tab can arrive in it), keeps its open
