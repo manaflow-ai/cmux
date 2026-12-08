@@ -281,6 +281,11 @@
 .cmux-demo .sel.on {
   opacity: 1;
 }
+/* In a group the selection starts right of the group's bar, which stays drawn beside it
+   (hero capture: bar at x 4-5, selection from x 7.6; rows start at x 2). */
+.cmux-demo .ws-row .sel {
+  left: 5.6px;
+}
 .cmux-demo .ws-label {
   font-weight: 500;
   position: relative;
@@ -486,6 +491,22 @@
   flex: 1;
   min-height: 0;
   animation: cmd-surface-in 220ms ease-out both;
+}
+.cmux-demo .chat-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  /* The page is the app's agent pane over a see-through window: it paints no background of its
+     own, and a frame whose scheme matches its page stays transparent. */
+  color-scheme: dark;
+  background: transparent;
+  visibility: hidden;
+  pointer-events: none;
+}
+.cmux-demo .chat-frame.on {
+  visibility: visible;
 }
 @keyframes cmd-surface-in {
   from {

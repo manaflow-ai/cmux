@@ -35,9 +35,21 @@ export type NewTab = {
   title: string;
   /** Text typed into the box. */
   typing: string;
+  /** What is typed is a question: the agent chat it starts loads behind the box while it is typed. */
+  chat?: boolean;
 };
 
-export type Tab = TerminalTab | BrowserTab | NewTab;
+/**
+ * An agent chat: cmux NEXT's own agent pane (feat-cmux-next's React pane, built into
+ * public/next/live/chat by scripts/next-live-chat), running one scripted turn.
+ */
+export type AgentTab = {
+  kind: "agent";
+  id: string;
+  title: string;
+};
+
+export type Tab = TerminalTab | BrowserTab | NewTab | AgentTab;
 
 /** A plain sidebar row (the New Tab capture's sidebar has no groups). */
 export type ListRow = {
@@ -319,6 +331,13 @@ export const AGENT_ASK: Line[] = box(B, [
   [{ t: "❯ 1. Yes", c: B }],
   [{ t: "  2. No, tell Claude what to do", c: M }],
 ]);
+
+/**
+ * The question typed into the New Tab, and the chat's title. The chat page sends the same prompt
+ * (scripts/next-live-chat/trajectory.ts PROMPT and TITLE).
+ */
+export const CHAT_PROMPT = "Add retries with backoff to the fetch helper";
+export const CHAT_TITLE = "Add retries to the fetch helper";
 
 export const AGENT_DONE: Line[] = [
   [{ t: "● ", c: G }, { t: "Bash", b: true }, { t: "(bun test server/limit.test.ts)" }],

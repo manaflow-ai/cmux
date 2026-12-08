@@ -2,10 +2,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppWindow } from "./app-window";
+import { chatDone } from "./chat-frame";
 import { Cursor } from "./cursor";
 import {
   AGENT_ASK,
   AGENT_DONE,
+  CHAT_PROMPT,
+  CHAT_TITLE,
   CONTENT_W,
   DEV_OUTPUT,
   DIVIDER,
@@ -27,7 +30,8 @@ class Stop extends Error {}
 /**
  * A live, animated cmux NEXT window for the /next hero: a pointer opens the
  * profile menu's Appearance submenu, opens a terminal tab and a dev server, opens a browser from the
- * New Tab box, then answers an agent in another workspace, and loops.
+ * New Tab box, answers an agent in another workspace, asks a new agent chat a question there (the
+ * chat is cmux NEXT's own agent pane, public/next/live/chat), and loops.
  *
  * It is drawn in HTML and CSS, matched pixel for pixel to the real NIGHTLY
  * captures in /public/next (the same window as the `hero` shot). The 1100x720
@@ -82,6 +86,8 @@ export function LiveDemo({ label }: { label: string }) {
     let alive = true;
     // The story's one pending timer, cleared when the demo unmounts.
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // The wait for the agent chat's turn, ended when the demo unmounts.
+    let chat: ReturnType<typeof chatDone> | undefined;
     const wait = (ms: number) =>
       new Promise<void>((res, rej) => {
         if (!alive) return rej(new Stop());
@@ -151,8 +157,8 @@ export function LiveDemo({ label }: { label: string }) {
         for (const t of p.tabs) if (t.id === id) return t as BrowserTab;
       throw new Error(id);
     };
-    const newTab = (d: State, id: string) => {
-      for (const p of d.workspaces.web.panes)
+    const newTab = (d: State, id: string, ws = "web") => {
+      for (const p of d.workspaces[ws].panes)
         for (const t of p.tabs) if (t.id === id) return t as NewTab;
       throw new Error(id);
     };
@@ -343,7 +349,36 @@ export function LiveDemo({ label }: { label: string }) {
       await stream("api", "t-agent", AGENT_DONE, 260);
       await wait(1300);
 
-      // 6. Back to the web app, then loop.
+      // 6. A question in a New Tab starts an agent chat: cmux NEXT's own agent pane runs the turn.
+      await move("plus-a1");
+      await click();
+      set((d) => {
+        const p = d.workspaces.api.panes[0];
+        p.tabs.push({ kind: "newtab", id: "c1", title: "New Tab", typing: "", chat: true });
+        p.active = p.tabs.length - 1;
+      });
+      await wait(700);
+      await move("nt-box-c1", 0.25, 0.3);
+      await click();
+      for (const ch of CHAT_PROMPT) {
+        set((d) => {
+          newTab(d, "c1", "api").typing += ch;
+        });
+        await wait(40 + Math.random() * 45);
+      }
+      await wait(350);
+      // Enter: the tab becomes the chat, which sends the question and works.
+      chat = chatDone(20000);
+      set((d) => {
+        const p = d.workspaces.api.panes[0];
+        p.tabs[p.active] = { kind: "agent", id: "c1", title: CHAT_TITLE };
+      });
+      await move({ x: 760, y: 640 });
+      await chat.promise;
+      chat = undefined;
+      await wait(2200);
+
+      // 7. Back to the web app, then loop.
       await move("ws-web", 0.35, 0.5);
       await click();
       set((d) => {
@@ -373,6 +408,7 @@ export function LiveDemo({ label }: { label: string }) {
     return () => {
       alive = false;
       clearTimeout(timer);
+      chat?.cancel();
     };
   }, []);
 
