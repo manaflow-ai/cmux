@@ -25,6 +25,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -192,6 +193,24 @@ class AddTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["method"], "checkout")
         self.assert_clean_fresh(dest)
         self.assertEqual((dest / "src" / "edit.txt").read_text(), "two\n")
+
+    def test_same_volume_rejects_cross_volume_seed(self) -> None:
+        tool_module = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "seed"
+            second = Path(tmp) / "checkout"
+            first.mkdir()
+            second.mkdir()
+            real_stat = tool_module.os.stat
+
+            def fake_stat(path):
+                stat = real_stat(path)
+                if Path(path) == second:
+                    return stat.__class__(*(tuple(stat)[:2] + (stat.st_dev + 1,) + tuple(stat)[3:]))
+                return stat
+
+            with mock.patch.object(tool_module.os, "stat", side_effect=fake_stat):
+                self.assertFalse(tool_module.same_volume(first, second))
 
     def test_cargo_target_is_seeded_from_a_sibling_less_incremental(self) -> None:
         (self.f.repo / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n')

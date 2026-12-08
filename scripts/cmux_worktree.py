@@ -170,6 +170,14 @@ def can_clone_cheaply() -> bool:
     return libc() is not None
 
 
+def same_volume(first: Path, second: Path) -> bool:
+    """Whether two paths can be passed to a same-volume clone operation."""
+    try:
+        return os.stat(first).st_dev == os.stat(second).st_dev
+    except OSError:
+        return False
+
+
 def clone_supported(src_dir: Path, dst_dir: Path) -> bool:
     """Whether a file in src_dir can be cloned into dst_dir: one volume that has clones
     (APFS; btrfs or XFS with reflink=1). A probe file is cloned and both are removed."""
@@ -653,7 +661,11 @@ def _fill_worktree(repo: Path, path: Path, seed_dir: Path, cargo_dirs: List[str]
     try:
         if os.environ.get("CMUX_WORKTREE_NO_CLONE") == "1":
             raise OSError(errno.ENOTSUP, "CMUX_WORKTREE_NO_CLONE=1")
-        if not (Seed(seed_dir).exists() and can_clone_cheaply()) and not clone_supported(seed_dir.parent, path):
+        seed_ready = Seed(seed_dir).exists()
+        cheap_clone = seed_ready and can_clone_cheaply()
+        if cheap_clone and not same_volume(seed_dir, path):
+            raise OSError(errno.EXDEV, f"{seed_dir} and {path} are on different volumes")
+        if not cheap_clone and not clone_supported(seed_dir.parent, path):
             raise OSError(errno.ENOTSUP, f"{path} and {seed_dir.parent} share no volume with clones")
         seed = ensure_seed(repo, seed_dir, target_commit)
         seed_commit, _ = clone_from_seed(seed, path, oid_size)
