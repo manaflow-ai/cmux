@@ -268,22 +268,16 @@ nonisolated extension SidebarLayoutOptions {
     }
 
     /// `rowContent` for the one row a splice adds (`SidebarLayout.insertLoose`), made from the row and not looked up:
-    /// a splice is no layout pass, and the cache learns of the row when a pass or a patch next asks (`RowContentCache`).
+    /// the cache's key is the whole workspace value, and one row's change must not hash one (`RowContentCache`).
     func splicedRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
         rowContent(ws, machine: machine, cached: false)
     }
 
     private func baseRowContent(_ ws: SidebarWorkspace, machine: String?, cached: Bool) -> WorkspaceRowContent {
         guard cached else { return makeBaseRowContent(ws, machine: machine) }
-        let look = RowContentCache.Look(asTabs: workspacesAsTabs, expanded: expanded, relative: relativeTimes, now: now, preferences: workspaceRow)
-        return rowContents.content(.init(workspace: ws, machine: machine, look: look)) { makeBaseRowContent(ws, machine: machine) }
-    }
-
-    /// A layout of the whole list ended with `rows` rows: counted, and the row content cache lets go of rows that left
-    /// the list (`RowContentCache.passEnded`).
-    func finishedPass(rows: Int) {
-        SidebarPerfCounters.add(.layoutRows, rows)
-        rowContents.passEnded()
+        let key = RowContentCache.Key(workspace: ws, machine: machine, asTabs: workspacesAsTabs, preferences: workspaceRow,
+                                      expanded: expanded, now: now, relative: relativeTimes)
+        return rowContents.content(key) { makeBaseRowContent(ws, machine: machine) }
     }
 
     private func makeBaseRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
