@@ -79,9 +79,15 @@ pub(super) fn save_merged(
     write: impl FnOnce(&Path, &[u8]) -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     let _lock = lock(path);
-    let current = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let raw = std::fs::read(path).ok();
+    let current = raw.as_deref().and_then(|b| serde_json::from_slice::<Value>(b).ok());
     let merged = merge(base.get().as_ref(), &ours, current.as_ref());
-    write(path, serde_json::to_string_pretty(&merged)?.as_bytes())?;
+    let bytes = serde_json::to_string_pretty(&merged)?;
+    // The file already holds these bytes: no rewrite and no fsync (Chief sets the same presets
+    // again about 24 times a minute, and each set saved the whole file).
+    if raw.as_deref() != Some(bytes.as_bytes()) {
+        write(path, bytes.as_bytes())?;
+    }
     base.set(ours);
     Ok(())
 }

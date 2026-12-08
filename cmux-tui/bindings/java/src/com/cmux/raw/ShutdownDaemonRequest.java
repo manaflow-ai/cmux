@@ -15,6 +15,7 @@ public final class ShutdownDaemonRequest implements WireValue {
     private final Field<Boolean> endTerminals;
     private final Field<Boolean> force;
     private final String generation;
+    private final Field<String> handListenerTo;
     private final Field<Boolean> ifIdle;
     private final Field<Boolean> keepLayout;
     private final long pid;
@@ -25,6 +26,7 @@ public final class ShutdownDaemonRequest implements WireValue {
         this.force = builder.force;
         if (!builder.generationSet) throw new IllegalArgumentException("generation is required");
         this.generation = Wire.nonNull(builder.generation, "generation");
+        this.handListenerTo = builder.handListenerTo;
         this.ifIdle = builder.ifIdle;
         this.keepLayout = builder.keepLayout;
         if (!builder.pidSet) throw new IllegalArgumentException("pid is required");
@@ -37,6 +39,7 @@ public final class ShutdownDaemonRequest implements WireValue {
     public Field<Boolean> endTerminals() { return endTerminals; }
     public Field<Boolean> force() { return force; }
     public String generation() { return generation; }
+    public Field<String> handListenerTo() { return handListenerTo; }
     public Field<Boolean> ifIdle() { return ifIdle; }
     public Field<Boolean> keepLayout() { return keepLayout; }
     public long pid() { return pid; }
@@ -55,6 +58,10 @@ public final class ShutdownDaemonRequest implements WireValue {
         }
         Object rawGeneration = Wire.required(object, "generation");
         builder.generation(Wire.string(rawGeneration, "ShutdownDaemonRequest.generation"));
+        Object rawHandListenerTo = Wire.optional(object, "hand_listener_to");
+        if (!Wire.isMissing(rawHandListenerTo)) {
+            builder.handListenerTo(rawHandListenerTo == null ? null : Wire.string(rawHandListenerTo, "ShutdownDaemonRequest.hand_listener_to"));
+        }
         Object rawIfIdle = Wire.optional(object, "if_idle");
         if (!Wire.isMissing(rawIfIdle)) {
             builder.ifIdle(Wire.bool(rawIfIdle, "ShutdownDaemonRequest.if_idle"));
@@ -78,6 +85,7 @@ public final class ShutdownDaemonRequest implements WireValue {
         Wire.put(object, "end_terminals", endTerminals);
         Wire.put(object, "force", force);
         Wire.put(object, "generation", generation);
+        Wire.put(object, "hand_listener_to", handListenerTo);
         Wire.put(object, "if_idle", ifIdle);
         Wire.put(object, "keep_layout", keepLayout);
         Wire.put(object, "pid", pid);
@@ -88,11 +96,11 @@ public final class ShutdownDaemonRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ShutdownDaemonRequest that)) return false;
-        return Objects.equals(endTerminals, that.endTerminals) && Objects.equals(force, that.force) && Objects.equals(generation, that.generation) && Objects.equals(ifIdle, that.ifIdle) && Objects.equals(keepLayout, that.keepLayout) && Objects.equals(pid, that.pid) && Objects.equals(restart, that.restart);
+        return Objects.equals(endTerminals, that.endTerminals) && Objects.equals(force, that.force) && Objects.equals(generation, that.generation) && Objects.equals(handListenerTo, that.handListenerTo) && Objects.equals(ifIdle, that.ifIdle) && Objects.equals(keepLayout, that.keepLayout) && Objects.equals(pid, that.pid) && Objects.equals(restart, that.restart);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(endTerminals, force, generation, ifIdle, keepLayout, pid, restart); }
+    public int hashCode() { return Objects.hash(endTerminals, force, generation, handListenerTo, ifIdle, keepLayout, pid, restart); }
 
     @Override
     public String toString() { return "ShutdownDaemonRequest" + toWire(); }
@@ -102,6 +110,7 @@ public final class ShutdownDaemonRequest implements WireValue {
         private Field<Boolean> force = Field.omitted();
         private String generation;
         private boolean generationSet;
+        private Field<String> handListenerTo = Field.omitted();
         private Field<Boolean> ifIdle = Field.omitted();
         private Field<Boolean> keepLayout = Field.omitted();
         private Long pid;
@@ -119,6 +128,10 @@ public final class ShutdownDaemonRequest implements WireValue {
         public Builder generation(String value) {
             this.generation = value;
             this.generationSet = true;
+            return this;
+        }
+        public Builder handListenerTo(String value) {
+            this.handListenerTo = Field.ofNullable(value);
             return this;
         }
         public Builder ifIdle(Boolean value) {

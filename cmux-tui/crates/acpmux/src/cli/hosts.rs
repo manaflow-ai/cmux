@@ -39,8 +39,8 @@ use host_migrate::{MIGRATING, REFUSED, UNIT_SHOW, migrate, migrate_back, unit_ba
 /// (cmux-tui `link/machine_update/apply.rs`, cmux#57192).
 pub use host_update::busy_sessions;
 pub(crate) use host_update::{
-    CLOUD_VM_MARK, Caller, Channel, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url,
-    cloud_vm_check, restart_window_check, self_update, stamp_restart, update, watch_channel,
+    CLOUD_VM_MARK, Caller, RESTART_WINDOW, ServiceEnv, UpdateOptions, channel_url, cloud_vm_check,
+    restart_window_check, self_update, signed_channel, stamp_restart, update, watch_channel,
 };
 
 /// Where `host setup` installs acpmux and what its daemon runs.
@@ -164,7 +164,11 @@ impl SshRemote<'_> {
             .spawn()
             .with_context(|| format!("ssh {}", self.0))?;
         if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(bytes).with_context(|| format!("ssh {}: stdin", self.0))?;
+            // In chunks, each counted in [`STDIN_SENT`]: a move shows how much of a pack went.
+            for chunk in bytes.chunks(STDIN_CHUNK) {
+                pipe.write_all(chunk).with_context(|| format!("ssh {}: stdin", self.0))?;
+                STDIN_SENT.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         let out = child.wait_with_output().with_context(|| format!("ssh {}", self.0))?;
         Ok(RemoteOut {
@@ -174,6 +178,11 @@ impl SshRemote<'_> {
         })
     }
 }
+
+/// Bytes of stdin every [`SshRemote`] exec has handed to ssh so far (for a move's sync progress).
+pub(crate) static STDIN_SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// What one write to ssh's stdin carries, so [`STDIN_SENT`] moves while a large pack goes.
+const STDIN_CHUNK: usize = 256 << 10;
 
 fn first_contact_argv(host: &str, accept_new_host_key: bool) -> Result<Vec<String>> {
     let mut argv = Vec::new();

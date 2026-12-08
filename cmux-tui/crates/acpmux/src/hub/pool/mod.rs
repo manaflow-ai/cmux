@@ -1314,6 +1314,8 @@ impl Hub {
             self.scope.spawn_named("end-pooled", end_pooled(p));
             return Err(e);
         }
+        // Its record is in the hosts directory now (`host_view.rs`).
+        self.hosts_changed(None);
         self.forget_adopted_caller(&session.id, &p.record.incarnation);
         self.record_preview_format(session, p.preview);
         let tap = self.session_tap(session);
