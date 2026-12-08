@@ -872,9 +872,14 @@ PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
 PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
+# Both are measured over the 8 GiB a bare CI_OVERFLOW_LINUX can name (linux 11.3 GiB p95, class l; web-browser 15 GiB),
+# so they take the L overflow label first (scripts/ci/overflow_memory_floor.py; linux's webviews typecheck was
+# SIGKILLed on a 4x8, cmux#77190).
 PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
                           + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
-PIPELINE_WEB_BROWSER_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
+                                + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
 # The linux job's heavy-at-land switch (CI_PR_LINUX_AT_LAND=1): a ready-to-land head runs it only on the event that
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.

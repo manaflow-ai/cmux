@@ -38,8 +38,9 @@ LINUX = re.compile(r"linux|ubuntu|cmux-gcp|cmux-need|blacksmith-\d+vcpu-ubuntu",
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 OVERFLOW_SWITCH = re.compile(
     r"(?:\|\||\${{)\s*(?:vars\.CI_GATE_LINUX\s*\|\|\s*)?"
-    # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
-    r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
+    # A job in the L or XL size class first takes the size-matched overflow label while the switch is on (on a
+    # pull_request only, for a job whose other events stay owned: pr-pipeline.yml linux, cmux#77190).
+    r"(?:(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
     # A job whose environment is empty on pull_request reads the switch there only (its protected-environment runs stay owned).
     r"(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?"
     # A secret-free job on the pr-control, gate JIT, or Docker-requiring pool label overflows the same way

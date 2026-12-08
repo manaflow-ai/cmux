@@ -1,5 +1,7 @@
 # A job's measured memory (with headroom) must fit the smallest runner its overflow variable can name: the acpmux
-# cargo build's rustc was SIGKILLed on an 8 GB overflow runner, run 48103587147, 2026-12-08.
+# cargo build's rustc was SIGKILLed on an 8 GB overflow runner, run 48103587147, 2026-12-08; so was pr pipeline / linux's
+# webviews typecheck (cmux#77190, jobs 147499068051 and 147687324002), which the guard missed: it is measured under its
+# caller pr-router.yml.
 [step.overflow-memory-floor]
 job = "linux"
 timeout = 120
@@ -10,7 +12,9 @@ inputs = [
   ".github/job-size-classes.json",
   ".github/runner-vocabulary.json",
   ".github/workflows/*.yml",
+  "tests/test_ci_overflow_memory_floor.py",
 ]
 run = '''
 python3 -I scripts/ci/overflow_memory_floor.py
+python3 -I tests/test_ci_overflow_memory_floor.py
 '''
