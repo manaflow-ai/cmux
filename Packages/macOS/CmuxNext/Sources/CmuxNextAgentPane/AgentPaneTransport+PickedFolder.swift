@@ -23,4 +23,22 @@ extension AgentPaneTransport {
         await trustPicked(picked)
         return path
     }
+
+    /// A page frame's folder check spent the person's gesture to make a folder it names a root (a typed folder, or one
+    /// of the New Tab page's scan): the gesture goes on to a Cloud start sent from it (``pickCredit``), as a folder
+    /// pick's does (``grantPicked(_:carryGesture:trust:)``). The New Tab page reads the Cloud folder's agents and start
+    /// mode (`_acpmux/harnesses`, `_acpmux/start_mode`) as the person sends, and that read took the Send's only gesture,
+    /// so the start, whose folder the tab's own roots do not hold, came back `transport.gesture_required` ("Click the
+    /// choice again to apply it.", cmux#74726). A local start carries it as its own (``startCredit``) instead.
+    func keepFolderGesture(for facts: Facts, connection id: Int) {
+        guard !facts.startsLocalSession else { return }
+        pickCredit.give(connection: id, at: gestures.uptime)
+    }
+
+    /// Folders of the New Tab page's scan a frame used, picked by the gesture it spent: roots from now on, and the
+    /// gesture goes on to a Cloud start (``keepFolderGesture(for:connection:)``).
+    func grantScanned(_ folders: [String], keepingGestureFor facts: Facts, connection id: Int) {
+        addedRoots += folders.filter { !addedRoots.contains($0) }
+        keepFolderGesture(for: facts, connection: id)
+    }
 }
