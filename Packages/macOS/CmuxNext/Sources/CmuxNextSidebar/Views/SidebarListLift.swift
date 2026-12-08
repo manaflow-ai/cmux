@@ -18,20 +18,20 @@ import AppKit
     }
 
     /// The frame that holds `rows` (list coordinates), and a lifted group's members' line: the line
-    /// runs inside the rows' pill edge (`SidebarStyle.groupRailOffset`), so the card holds it and the
-    /// line and rows stay where they were in the list when the group lifts.
+    /// runs in its lane beside the rows' pill edge (`SidebarStyle.groupRailOffset`), so the card grows over it
+    /// (``withLines(_:_:_:frame:)``) and the line and rows stay where they were in the list when the group lifts.
     static func blockFrame(_ list: SidebarListView, _ rows: [SidebarRow]) -> NSRect? {
         guard let first = rows.first, let last = rows.last else { return nil }
         return withLines(list, rows, list.frame(for: first).union(list.frame(for: last)))
     }
 
-    /// `block` grown over the members' lines of the open groups among `rows`, each row placed by `frame`
-    /// (default: its layout frame). The lift, the landing and a settled drop all use it, so a group's card
+    /// `block` grown over the members' lines of the open groups among `rows` (a rail, and a block's rail, which
+    /// runs beside the block), each row placed by `frame` (default: its layout frame). The lift, the landing and a settled drop all use it, so a group's card
     /// keeps one frame from lift to landing (#23975).
     static func withLines(_ list: SidebarListView, _ rows: [SidebarRow], _ block: NSRect,
                           frame: ((SidebarRow) -> CGRect)? = nil) -> NSRect {
         guard rows.count > 1 else { return block }
-        return lines(list, rows, frame: frame).reduce(block) { $0.union($1.frame) }
+        return lines(list, rows, frame: frame).reduce(block) { $0.union($1.frame).union($1.rail ?? $1.frame) }
     }
 
     /// The members' lines of the open groups among `rows` (list coordinates).
@@ -47,8 +47,8 @@ import AppKit
         guard rows.count > 1 else { return rows.first.map { rowView(list, $0) } }
         let container = SidebarLiftBlockView(frame: NSRect(origin: .zero, size: block.size))
         // The group's members' line rides on the card as in the list (cx-qno.17): the list's own line view, the same
-        // shape and color, painted in the scope the card lands in. A block goes under the rows, a rail (a block's too) over
-        // their fills, inside the pill edge they share with the header (`SidebarGroupLine.drawsOverRows`).
+        // shape and color, painted in the scope the card lands in. A block goes under the rows, a rail (a block's too) above
+        // them, in its lane beside the pill edge they share with the header (`SidebarGroupLine.drawsOverRows`).
         let shown = lines(list, rows).flatMap { [$0] + ($0.blockRailLine.map { [$0] } ?? []) }
         let lineViews = shown.map { line in
             let view = GroupLineView()

@@ -164,8 +164,8 @@ final class SidebarGroupLineViews {
         view.strength = SidebarGroupLine.opacity(level: line.level)
     }
 
-    /// A rail runs inside its members' pill edge (`SidebarStyle.groupRailOffset`), so it sits over the rows' fills
-    /// (cx-q5jw: no hover or selection fill covers it), under ``ceiling`` (the stuck header's veil), which every row view
+    /// A rail runs in its lane beside its members' pill edge (`SidebarStyle.groupRailOffset`), clear of every fill, and
+    /// sits above the rows (cx-q5jw: nothing a row draws covers it), under ``ceiling`` (the stuck header's veil), which every row view
     /// sits under, since a row always goes in right above `decorations`. A block or card goes under every row, below
     /// `decorations` (the list's lowest view), so the rows' own fills draw over it; a tree's guide among the rows.
     private func place(_ view: GroupLineView, _ line: SidebarGroupLine, in list: NSView, _ decorations: NSView) {

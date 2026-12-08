@@ -7,7 +7,7 @@ import Testing
 /// Lawrence 2026-11-17, on the "Chief's workspaces" rail zoomed in: "group left bar is not pixel perfect, it needs proper
 /// even roundness, and have slight padding on left as well, and identical color/texture to the workspace group". Every
 /// open group's rail (the colored one and the no-color one) is a capsule: both ends rounded by half its width, no tip;
-/// it sits a little inside the pill edge its header bar and members share, on the
+/// it runs in its lane a little left of the pill edge its header bar and members share, clear of their fills, on the
 /// 2x pixel grid; and a no-color group's rail is painted exactly as its header bar's pane is, light and dark.
 @MainActor @Suite(.serialized, .closesItsWindows) struct GroupRailPolishTests {
     static let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
@@ -43,12 +43,12 @@ import Testing
                 #expect(clip.cornerRadius == frame.width / 2, "\(id): corner \(clip.cornerRadius), width \(frame.width)")
                 let path = try #require(paint.path)
                 #expect(path.contains(CGPoint(x: frame.width - 0.05, y: 0.05)), "\(id): the bar's top right is cut away (a tip, not a cap)")
-                // A slight padding on the left, inside the pill edge the header bar and its members share.
+                // A slight gap from the pill edge the header bar and its members share: the rail runs in its lane beside it.
                 let header = try #require(list.rowViews[.group(id)]).frame
                 let row = try #require(list.rowViews[.workspace(member)]).frame
                 let left = frame.minX - header.minX
                 #expect(row.minX == header.minX, "\(id): the member starts at \(row.minX), its header at \(header.minX)")
-                #expect(left > 0, "\(id): the rail sits flush on the bar's left edge (\(left) pt)")
+                #expect(frame.maxX < header.minX, "\(id): the rail \(frame) runs over the bar and its members' fills from \(header.minX)")
                 #expect(left == SidebarStyle.groupRailOffset(), "\(id): \(left) pt left of the rail")
                 // Pixel perfect at 2x: on the rows' own half-point grid.
                 let grid = [frame.minX, frame.minY, frame.width, frame.maxY].allSatisfy { ($0 * 2).rounded() == $0 * 2 }
