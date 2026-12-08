@@ -301,17 +301,25 @@ def pending_picks(jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]], own: t
 # (07:08:56Z to 07:19:34Z), and cmux15's 04:09Z build waited 541 s the same way. Among free signers, a host with no
 # other busy runner now goes first; the order of step 1 is otherwise unchanged (sick last, then HOSTS order), and a
 # free signer that must drain still beats a host with a build on it.
-def drain_holders(runners: Sequence[Mapping[str, Any]],
+def busy_runner_names(runners: Sequence[Mapping[str, Any]],
+                      jobs: Sequence[Mapping[str, Any]]) -> set[str]:
+    """Use active jobs as well as the census, which may predate a job's start."""
+    names = {str(runner["name"]) for runner in runners if runner.get("busy") and runner.get("name")}
+    names.update(str(job["runner_name"]) for job in jobs
+                 if job.get("status") == "in_progress" and job.get("runner_name"))
+    return names
+
+
+def drain_holders(busy_names: set[str],
                   by_host: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, list[str]]:
-    """Every signer host -> the busy census runners on that Mac that are not its signer runners (sorted names): the
-    jobs a nightly-next-one picked there waits on before it starts."""
+    """Busy siblings outside the signer pool that a primary job would have to wait for."""
+    signer_names = {str(runner["name"]) for found in by_host.values() for runner in found}
     out: dict[str, list[str]] = {host: [] for host in by_host}
-    for runner in runners:
-        name = str(runner.get("name") or "")
+    for name in sorted(busy_names - signer_names):
         host = member(name)
-        if host in out and runner.get("busy") and not any(name == str(r.get("name")) for r in by_host[host]):
+        if host in out:
             out[host].append(name)
-    return {host: sorted(names) for host, names in out.items()}
+    return out
 
 
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
@@ -340,9 +348,10 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             claims[host].append(job)
     online = {host: sorted((r for r in found if r.get("status") == "online"), key=lambda r: str(r.get("name")))
               for host, found in by_host.items()}
-    idle = {host: [r for r in found if not r.get("busy")] for host, found in online.items()}
-    busy = {host: any(r.get("busy") for r in found) for host, found in by_host.items()}
-    others = drain_holders(runners, by_host)
+    busy_names = busy_runner_names(runners, holders)
+    idle = {host: [r for r in found if str(r["name"]) not in busy_names] for host, found in online.items()}
+    busy = {host: any(str(r["name"]) in busy_names for r in found) for host, found in by_host.items()}
+    others = drain_holders(busy_names, by_host)
     for host in sorted(order, key=lambda host: (host in sick, bool(others[host]))):
         if idle[host] and not busy[host] and not claims[host]:
             runner = str(idle[host][0].get("name"))
@@ -383,13 +392,15 @@ def hedge(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, A
     if primary not in by_host or not others:
         return "", "", f"no hedge: the primary pick {primary!r} is not one signer host, or no other signer has a runner"
     names = [str(r.get("name") or "") for r in runners]
-    free = [host for host in others if not any(r.get("busy") for r in by_host[host])
+    busy_names = busy_runner_names(runners, holders)
+    busy_hosts = {member(name) for name in busy_names}
+    free = [host for host in others if host not in busy_hosts
             and not any(job.get("name") == ONE_JOB and job.get("status") in (*WAITING, "in_progress")
                         and holder_host(job, names) == host for job in holders)
             and any(r.get("status") == "online" for r in by_host[host])]
     host = (free or others)[0]
     found = by_host[host]
-    if any(r.get("busy") for r in found):
+    if host in busy_hosts:
         return "", "", f"no hedge: {host} is busy (a tail job or a build holds it)"
     if any(job.get("name") == ONE_JOB and job.get("status") in (*WAITING, "in_progress") and holder_host(job, names) == host
            for job in holders):
