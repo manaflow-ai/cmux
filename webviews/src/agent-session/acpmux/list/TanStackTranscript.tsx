@@ -904,17 +904,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const host = thread.current;
       const row = host?.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${cssEscape(anchor.rowId)}"]`);
       // A prepend can leave TanStack's internal offset at the old tail while the browser clamps the
-      // native scroller to zero. Expose the saved index for one frame with the measured offset, then
-      // let the next retry use the mounted row's screen geometry for the exact correction. Calling
-      // `scrollToIndex` here starts TanStack's persistent retry command, which fights that correction.
+      // native scroller to zero. Use one offset command to rebuild its rendered range, then let the
+      // next retry cancel that command and use the mounted row's screen geometry for exact correction.
       if (!row) {
         const range = virtualApi.getOffsetForIndex(idx, "start");
         const rangeOffset = range?.[0];
         if (rangeOffset !== undefined) {
-          virtualApi.cancelScroll();
-          const landed = writeProgrammaticScrollTop(el, Math.max(0, rangeOffset), "anchor");
-          virtualApi.syncOffset(landed > 0 || rangeOffset === 0 ? landed : rangeOffset);
-          minimapPlaced.current?.(landed);
+          virtualApi.scrollToOffset(Math.max(0, rangeOffset), { align: "start", behavior: "auto" });
         }
         return false;
       }
