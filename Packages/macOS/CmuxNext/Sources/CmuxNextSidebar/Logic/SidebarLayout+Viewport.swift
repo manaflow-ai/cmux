@@ -128,13 +128,27 @@ private extension SidebarRowKey {
     var isBlock: Bool { if case .block = self { true } else { false } }
 }
 
+extension SidebarLayout {
+    /// Whether a scroll from `offset` to `target` in a viewport `height` tall slides there (`Motion.move`) or jumps.
+    /// A move shorter than the viewport keeps rows in view all the way, and they carry the eye. A longer one shows
+    /// only rows that were not in view and will not be: at `move`'s speed they pass as a blur, and every frame of
+    /// it realized the rows of the place it passed (a switch to a workspace 765 rows away set up 344 rows for about
+    /// 40 in view, the more the farther it went and the faster the display). It jumps, in the turn that asked: a
+    /// scroll sets up the rows of one place at most, at any distance and list length, and the frame that shows a new
+    /// selection shows its row.
+    static func slides(from offset: CGFloat, to target: CGFloat, height: CGFloat) -> Bool {
+        abs(target - offset) < height
+    }
+}
+
 extension NSScrollView {
-    /// Moves the content to `y`, animated with `Motion.move` (instant under
-    /// Reduce Motion or when not `animated`); `moved` runs after each change.
+    /// Moves the content to `y`, animated with `Motion.move` (instant under Reduce Motion, when not `animated`, or
+    /// when the move is too long to slide, `SidebarLayout.slides`); `moved` runs after each change.
     func scrollContent(toY y: CGFloat, animated: Bool, moved: @escaping @MainActor () -> Void) {
         let clip = contentView
         let origin = NSPoint(x: clip.bounds.minX, y: y)
-        if animated, Motion.sidebar.animatesMovement(in: window) {
+        if animated, SidebarLayout.slides(from: clip.bounds.minY, to: y, height: clip.bounds.height),
+           Motion.sidebar.animatesMovement(in: window) {
             Motion.sidebar.animate(.move, in: clip, { clip.animator().setBoundsOrigin(origin) }, completion: { [weak self] in
                 self?.reflectScrolledClipView(clip)
                 moved()
