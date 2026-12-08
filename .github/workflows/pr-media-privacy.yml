@@ -160,6 +160,7 @@ jobs:
           git push --force origin "$MARKER:refs/pr-media-privacy/scanned"
 
       # Keep scanner findings visible in the run summary; fail only when content remains or was unreadable.
+      # Keep scanner findings visible in the run summary; fail only when content remains or was unreadable.
       - name: Fail when private names were found
         if: ${{ steps.scan.outputs.blocking == 'true' }}
         run: |
