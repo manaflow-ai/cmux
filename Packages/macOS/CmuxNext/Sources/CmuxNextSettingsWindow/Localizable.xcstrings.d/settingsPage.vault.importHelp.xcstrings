@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.vault.importHelp" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الصق محتويات ملف ‎.env، أو اختر الملف. لا يُحفظ شيء حتى تضغط على حفظ."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zalijepite sadržaj .env datoteke ili odaberite datoteku. Ništa se ne čuva dok ne pritisnete Sačuvaj."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indsæt indholdet af en .env-fil, eller vælg filen. Intet gemmes, før du trykker på Gem."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge den Inhalt einer .env-Datei ein oder wähle die Datei aus. Erst wenn du auf „Sichern“ klickst, wird etwas gesichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste a .env file's contents, or choose the file. Nothing is saved until you press Save."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pega el contenido de un archivo .env o elige el archivo. No se guarda nada hasta que pulses Guardar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collez le contenu d'un fichier .env ou choisissez le fichier. Rien n'est enregistré tant que vous n'avez pas cliqué sur Enregistrer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla il contenuto di un file .env o scegli il file. Nulla viene salvato finché non premi Salva."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".env ファイルの内容を貼り付けるか、ファイルを選択します。「保存」を押すまで何も保存されません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បិទភ្ជាប់មាតិកាឯកសារ .env ឬជ្រើសរើសឯកសារ។ គ្មានអ្វីត្រូវបានរក្សាទុកទេ រហូតដល់អ្នកចុច រក្សាទុក។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".env 파일 내용을 붙여 넣거나 파일을 선택하세요. 저장을 누르기 전에는 아무것도 저장되지 않습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lim inn innholdet i en .env-fil, eller velg filen. Ingenting lagres før du trykker på Lagre."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wklej zawartość pliku .env lub wybierz plik. Nic nie zostanie zapisane, dopóki nie klikniesz Zapisz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cole o conteúdo de um arquivo .env ou escolha o arquivo. Nada é salvo até você clicar em Salvar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставьте содержимое файла .env или выберите файл. Ничего не сохранится, пока вы не нажмёте «Сохранить»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วางเนื้อหาของไฟล์ .env หรือเลือกไฟล์ จะไม่มีการบันทึกใดๆ จนกว่าคุณจะกด บันทึก"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir .env dosyasının içeriğini yapıştırın veya dosyayı seçin. Kaydet'e basana kadar hiçbir şey kaydedilmez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставте вміст файлу .env або виберіть файл. Нічого не збережеться, доки ви не натиснете «Зберегти»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dán nội dung tệp .env hoặc chọn tệp. Không có gì được lưu cho đến khi bạn nhấn Lưu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "粘贴 .env 文件的内容，或选择文件。在你按下“保存”之前不会保存任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "貼上 .env 檔案的內容，或選擇檔案。在你按下「儲存」之前不會儲存任何內容。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

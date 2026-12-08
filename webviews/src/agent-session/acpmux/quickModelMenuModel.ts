@@ -308,15 +308,22 @@ const CMUX_TAB = "cmux";
 const OPENCODE_TAB = "opencode";
 const CLAUDE_TAB = "claude";
 
-/// The cmux tab sits directly under OpenCode in the default rail (Austin 2026-12-07: "move the cmux thing under
-/// the opencode please"), else under Gemini, Codex, or Claude; with none of them, where the rail put it. A
-/// person's own drag order (modelPickerOrder.ts) still wins over this.
+/// The cmux tab sits directly under Gemini (Antigravity) and over OpenCode in the default rail (Austin 2026-12-08:
+/// "let's put it under antigravity harness but over opencode"). With no Gemini tab it goes directly over OpenCode,
+/// else under Codex or Claude; with none of them, where the rail put it. A person's own drag order
+/// (modelPickerOrder.ts) still wins over this.
 function cmuxUnderAgents(tabs: QuickTab[]): QuickTab[] {
   const cmux = tabs.findIndex((tab) => tab.key === CMUX_TAB);
-  const above = [OPENCODE_TAB, GEMINI_TAB, CODEX_TAB, CLAUDE_TAB].find((key) => tabs.some((tab) => tab.key === key));
-  if (cmux < 0 || !above) return tabs;
+  if (cmux < 0) return tabs;
+  const has = (key: string) => tabs.some((tab) => tab.key === key);
+  const at = has(GEMINI_TAB)
+    ? { key: GEMINI_TAB, after: true }
+    : has(OPENCODE_TAB)
+      ? { key: OPENCODE_TAB, after: false }
+      : [CODEX_TAB, CLAUDE_TAB].filter(has).map((key) => ({ key, after: true }))[0];
+  if (!at) return tabs;
   const [tab] = tabs.splice(cmux, 1);
-  tabs.splice(tabs.findIndex((other) => other.key === above) + 1, 0, tab!);
+  tabs.splice(tabs.findIndex((other) => other.key === at.key) + (at.after ? 1 : 0), 0, tab!);
   return tabs;
 }
 
