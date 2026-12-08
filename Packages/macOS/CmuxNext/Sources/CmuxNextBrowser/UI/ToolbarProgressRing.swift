@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextIcons
 
 /// The Downloads button's progress ring (`ChromeIconButton.progress`), sized from the toolbar's glyph box, not from
 /// the button's hover box, so the button reads as large as its neighbors at every density (Lawrence 2026-12-08:
@@ -13,6 +14,11 @@ import AppKit
     /// The running arrow's glyph side over the box while the ring shows. Its ink is half its side (fit 12 of 24), so
     /// it draws 8.4 of 24 units of arrow, 1.2 units clear of the ring's inside on each end.
     static let glyphRatio: CGFloat = 0.7
+
+    /// The box the ring is sized from: the glyph's, but never under the arrow's drawn box. Icons draw at least
+    /// `CGFloat.iconFloor` (12 pt), so under a 17.1 pt glyph box (a small custom density or Interface Size) the ring
+    /// follows the arrow's floor and stays clear of it.
+    static func ringBox(glyphBox: CGFloat) -> CGFloat { max(glyphBox, CGFloat.iconFloor / glyphRatio) }
 
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
@@ -46,8 +52,9 @@ import AppKit
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let bounds = layer.bounds
-        let line = glyphBox * Self.lineRatio
-        outerSide = min(glyphBox * Self.outerRatio, bounds.width, bounds.height)
+        let box = Self.ringBox(glyphBox: glyphBox)
+        let line = box * Self.lineRatio
+        outerSide = min(box * Self.outerRatio, bounds.width, bounds.height)
         let path = CGMutablePath()
         // From 12 o'clock, clockwise on screen: in a flipped view y grows down,
         // so the top is -90° and a growing angle turns clockwise.

@@ -11,11 +11,11 @@ import Testing
 @Suite(.serialized, .closesItsWindows)
 @MainActor
 struct DownloadsProgressRingSizeTests {
-    @Test(arguments: Density.allCases)
-    func theRingKeepsTheGlyphsSize(density: Density) {
-        let before = DesignSettings.shared.density
-        defer { DesignSettings.shared.density = before }
-        DesignSettings.shared.density = density
+    @Test(arguments: DensityPreset.allCases)
+    func theRingKeepsTheGlyphsSize(density: DensityPreset) {
+        let before = DesignSettings.shared.densityTokens
+        defer { DesignSettings.shared.densityTokens = before }
+        DesignSettings.shared.densityTokens = density.tokens
         let box = OmnibarStyle.toolbarIconSize
         let side = OmnibarStyle.buttonSize
         let button = ChromeIconButton(icon: .browserToolbarDownloadsActive, label: "Downloads", action: nil, target: nil, toolbar: true)
@@ -25,6 +25,7 @@ struct DownloadsProgressRingSizeTests {
 
         let ring = button.progressRing
         #expect(ring.isShown, "\(density): no ring while a download runs")
+        #expect(box * ToolbarProgressRing.glyphRatio >= 12, "\(density): the arrow (\(box * ToolbarProgressRing.glyphRatio) pt) is under the icon floor")
         #expect(abs(ring.outerSide - box * ToolbarProgressRing.outerRatio) < 0.01,
                 "\(density): the ring is \(ring.outerSide) pt, the idle glyph's ink \(box * ToolbarProgressRing.outerRatio) pt")
         #expect(ring.outerSide <= side - 4, "\(density): the ring (\(ring.outerSide) pt) fills the \(side) pt button")
