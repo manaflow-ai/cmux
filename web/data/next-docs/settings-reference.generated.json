@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 906,
+  "count": 905,
   "sections": [
     {
       "id": "general",
@@ -2843,19 +2843,6 @@
           ]
         },
         {
-          "key": "agentPane.display.layout.messages",
-          "title": "Message Layout",
-          "help": "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-          "kind": "choice",
-          "default": "bubbles",
-          "group": "Agent Chat",
-          "values": [
-            "bubbles",
-            "flat",
-            "card"
-          ]
-        },
-        {
           "key": "agentPane.display.liveLineTokens",
           "title": "Tokens on the Working Line",
           "help": "Show how many tokens a running turn has written so far, after its time.",
@@ -2877,7 +2864,6 @@
           "group": "Agent Chat",
           "values": [
             "compact",
-            "full",
             "off"
           ]
         },

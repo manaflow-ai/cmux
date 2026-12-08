@@ -71,5 +71,29 @@ def main():
     return 0
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case (a tmp_path test gets a fresh
+    directory): a direct run judges every one."""
+    import inspect
+    import tempfile
+    import unittest
+
+    def case(f):
+        if "tmp_path" not in inspect.signature(f).parameters:
+            return unittest.FunctionTestCase(f)
+        def run():
+            with tempfile.TemporaryDirectory() as d:
+                f(Path(d))
+        run.__name__ = f.__name__
+        return unittest.FunctionTestCase(run)
+    tests.addTests(case(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
+    import unittest
+
+    if not unittest.main(argv=sys.argv[:1], exit=False).result.wasSuccessful():
+        sys.exit(1)
     sys.exit(main())

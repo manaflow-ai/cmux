@@ -46,8 +46,6 @@ mod app_assets;
 mod app_reply;
 #[cfg(test)]
 mod attach_latency_bench;
-mod auto_gate;
-mod autocloud_enroll;
 pub(crate) mod bg_rearm;
 mod bg_tasks;
 pub(crate) mod browser_workspaces;
@@ -61,10 +59,12 @@ pub mod carrier;
 mod change_kind;
 /// Agent byte channels (design A1, RFD 0164 B9).
 pub(crate) mod channels;
-mod chat_place;
 #[cfg(test)]
 #[path = "chat_window_activity_tests.rs"]
 mod chat_window_activity_tests;
+#[cfg(test)]
+#[path = "chat_window_supersede_tests.rs"]
+mod chat_window_supersede_tests;
 mod chat_windows;
 #[cfg(test)]
 #[path = "chatgpt_import_tests.rs"]
@@ -227,6 +227,7 @@ pub(crate) mod remote_guard;
 mod reply_size_tests;
 #[cfg(test)]
 mod request_admission_tests;
+mod request_supersede;
 mod requests;
 mod review_queue;
 mod routes;
@@ -1316,12 +1317,6 @@ impl Conn {
             }
             _ => false,
         }
-    }
-    /// This daemon's own chats this connection is attached to.
-    #[allow(dead_code)]
-    fn local_attached_ids(&self) -> Vec<String> {
-        let subs = self.subs.lock_or_recover();
-        subs.iter().filter(|(_, opts)| !opts.remote).map(|(id, _)| id.clone()).collect()
     }
     pub(super) fn bind_mailbox_receipt(&self, receipt: SessionReceipt) {
         self.mailbox_bindings.lock_or_recover().insert(receipt.mux_session_id.clone(), receipt);
