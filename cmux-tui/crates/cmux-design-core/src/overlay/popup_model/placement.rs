@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 /// `PopupPlacement.sideGap`: a submenu's gap from the row it opens beside.
 pub const SIDE_GAP: f64 = crate::menu::look::SIDE_GAP;
-/// `frame(...)`'s default gap.
-pub const GAP: f64 = 4.0;
+/// `PopupPlacement.defaultGap`: `frame(...)`'s default vertical gap.
+pub const GAP: f64 = 1.0;
 /// `frame(...)`'s and `sideBySideFrame(...)`'s default margin.
 pub const MARGIN: f64 = 6.0;
 

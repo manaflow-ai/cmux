@@ -1266,6 +1266,29 @@ html.cmux-immersive cmux-live-note {
 .imm-perm-allow:active {
 }
 
+.imm-settings-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  text-align: center;
+}
+
+.imm-settings-wait-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.imm-settings-wait-detail {
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.62);
+}
+
 .imm-perms-actions {
   display: flex;
   flex-direction: column;
@@ -1273,45 +1296,53 @@ html.cmux-immersive cmux-live-note {
   gap: 8px;
 }
 
-/* Import Browser Data (Stage 5, wired 1:1 to real ImportStepModel) */
+/* Import Browser Data (Stage 5, wired 1:1 to real ImportStepModel via shared BrowserImportView) */
 .imm-import-card {
   width: min(520px, calc(100vw - 48px));
   gap: 16px;
 }
 
-.imm-import-icon-stack {
-  position: relative;
-  width: 156px;
-  height: 58px;
-  margin: 0 auto 10px;
+/* Studio dark-glass overrides for shared BrowserImportView inside ImmersiveOnboarding */
+.imm-import-card .bi-root {
+  --bi-ink: color-mix(in srgb, var(--cmux-tone-light) 94%, transparent);
+  --bi-ink-2: color-mix(in srgb, var(--cmux-tone-light) 56%, transparent);
+  --bi-ink-3: color-mix(in srgb, var(--cmux-tone-light) 40%, transparent);
+  --bi-row-bg: color-mix(in srgb, var(--cmux-tone-light) 5.5%, transparent);
+  --bi-row-hover: color-mix(in srgb, var(--cmux-tone-light) 8%, transparent);
+  --bi-row-border: color-mix(in srgb, var(--cmux-tone-light) 9%, transparent);
+  --bi-row-border-hover: color-mix(in srgb, var(--cmux-tone-light) 16%, transparent);
+  --bi-pill-bg: color-mix(in srgb, var(--cmux-tone-light) 2.8%, transparent);
+  --bi-pill-hover-bg: color-mix(in srgb, var(--cmux-tone-light) 6%, transparent);
+  --bi-pill-active-bg: color-mix(in srgb, var(--cmux-tone-light) 8.5%, transparent);
+  --bi-pill-active-border: color-mix(in srgb, var(--cmux-tone-light) 22%, transparent);
+  --bi-check-border: color-mix(in srgb, var(--cmux-tone-light) 26%, transparent);
+  --bi-check-bg: color-mix(in srgb, var(--cmux-tone-light) 4%, transparent);
+  --bi-check-on-bg: color-mix(in srgb, var(--cmux-tone-light) 94%, transparent);
+  --bi-check-on-border: color-mix(in srgb, var(--cmux-tone-light) 96%, transparent);
+  --bi-check-on-fg: var(--cmux-tone-dark);
+  --bi-switch-off: color-mix(in srgb, var(--cmux-tone-light) 18%, transparent);
+  --bi-switch-on: var(--cmux-accent);
+  --bi-switch-thumb: var(--cmux-tone-light);
+  --bi-capsule-bg: color-mix(in srgb, var(--cmux-tone-light) 12%, transparent);
+  --bi-capsule-hover: color-mix(in srgb, var(--cmux-tone-light) 20%, transparent);
+  --bi-capsule-border: color-mix(in srgb, var(--cmux-tone-light) 18%, transparent);
+  --bi-ok: var(--ds-color-success);
+  --bi-err: var(--ds-color-danger);
+  --bi-warn: var(--ds-color-warning);
+  --bi-folder-bg: color-mix(in srgb, var(--cmux-tone-dark) 34%, transparent);
+  --bi-template-bg: color-mix(in srgb, var(--cmux-tone-light) 8%, transparent);
+  --bi-template-ink: color-mix(in srgb, var(--cmux-tone-light) 78%, transparent);
+  --bi-avatar-ring: var(--cmux-tone-dark);
+  --bi-icon-drop: drop-shadow(0 8px 16px color-mix(in srgb, var(--cmux-tone-dark) 56%, transparent))
+    drop-shadow(0 2px 4px color-mix(in srgb, var(--cmux-tone-dark) 36%, transparent));
 }
 
-.imm-import-stack-icon {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 44px;
-  height: 44px;
-  margin-left: -22px;
-  margin-top: -22px;
-  border-radius: 11px;
-  object-fit: contain;
-  transform: translate(var(--fan-x, 0px), var(--fan-y, 0px)) rotate(var(--fan-rot, 0deg)) scale(var(--fan-scale, 1));
-  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.56)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.36));
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
+.imm-import-card .bi-title {
+  color: var(--cmux-tone-light);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .imm-import-icon-stack:hover .imm-import-stack-icon {
-    transform: translate(var(--fan-x-hover, 0px), var(--fan-y, 0px)) rotate(var(--fan-rot-hover, 0deg)) scale(var(--fan-scale, 1));
-  }
-}
-
-.imm-import-list {
-  min-height: 112px;
-  max-height: 236px;
-  overflow-y: auto;
+.imm-import-card .bi-fallback-icon {
+  box-shadow: var(--elevation-2);
 }
 
 .imm-classic-card {
@@ -1375,29 +1406,6 @@ html.cmux-immersive cmux-live-note {
   transition: width 180ms ease;
 }
 
-.imm-import-profile-row[data-interactive="true"] {
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.imm-import-profile-row[data-interactive="true"]:hover {
-  background: rgba(255, 255, 255, 0.055);
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
-.imm-import-profile-row[data-checked="false"][data-interactive="true"] {
-  opacity: 0.68;
-}
-
-.imm-import-icon-wrap {
-  position: relative;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .imm-import-browser-icon {
   width: 28px;
   height: 28px;
@@ -1406,190 +1414,10 @@ html.cmux-immersive cmux-live-note {
   flex-shrink: 0;
 }
 
-.imm-import-icon-ph {
-  background: rgba(255, 255, 255, 0.10);
-}
-
-.imm-import-icon-template-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  box-sizing: border-box;
-}
-
-.imm-import-icon-template {
-  width: 18px;
-  height: 18px;
-  display: block;
-  background-color: rgba(255, 255, 255, 0.78);
-  -webkit-mask-size: contain;
-  mask-size: contain;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
-  -webkit-mask-position: center;
-  mask-position: center;
-}
-
-.imm-import-avatar {
-  position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 14px;
-  height: 14px;
-  border-radius: 999px;
-  border: 1.5px solid #16181f;
-  object-fit: cover;
-}
-
 .imm-import-row-copy {
   min-width: 0;
 }
 
-.imm-import-check {
-  width: 20px;
-  height: 20px;
-  border-radius: 6px;
-  border: 1.5px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.04);
-  color: #111318;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  flex-shrink: 0;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
-}
-
-.imm-import-check[data-checked="true"] {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(255, 255, 255, 0.96);
-}
-
-.imm-import-check:active {
-}
-
-.imm-import-kinds {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.imm-import-kind-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 11px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  background: rgba(255, 255, 255, 0.028);
-  color: rgba(255, 255, 255, 0.58);
-  font-size: 12.5px;
-  font-weight: 500;
-  letter-spacing: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
-}
-
-.imm-import-kind-pill:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 255, 255, 0.86);
-}
-
-.imm-import-kind-pill[data-active="true"] {
-  background: rgba(255, 255, 255, 0.075);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: rgba(255, 255, 255, 0.96);
-}
-
-.imm-import-kind-pill:active:not(:disabled) {
-}
-
-.imm-import-kind-box {
-  width: 15px;
-  height: 15px;
-  border-radius: 4.5px;
-  border: 1.5px solid rgba(255, 255, 255, 0.26);
-  background: rgba(255, 255, 255, 0.04);
-  color: #111318;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.imm-import-kind-box[data-checked="true"] {
-  background: rgba(255, 255, 255, 0.94);
-  border-color: rgba(255, 255, 255, 0.96);
-}
-
-.imm-import-sync-row[data-disabled="true"] {
-  opacity: 0.45;
-}
-
-.imm-import-summary {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: #64e898;
-  text-align: center;
-  padding: 2px 4px;
-}
-
-.imm-import-err {
-  font-size: 12px;
-  font-weight: 500;
-  color: #ff8e8e;
-  flex-shrink: 0;
-}
-
-.imm-import-explainer {
-  padding: 16px 18px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.imm-import-explainer-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.94);
-}
-
-.imm-import-explainer-copy {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: rgba(255, 255, 255, 0.64);
-}
-
-.imm-import-folder {
-  padding: 9px 12px;
-  border-radius: 9px;
-  background: rgba(0, 0, 0, 0.34);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.86);
-  word-break: break-all;
-  user-select: text;
-  -webkit-user-select: text;
-}
-
-.imm-import-note {
-  font-size: 12px;
-  color: #ffb870;
-  line-height: 1.4;
-}
-
-.imm-import-explainer-links,
 .imm-import-footer-links {
   display: flex;
   align-items: center;
@@ -3185,6 +3013,21 @@ html.cmux-immersive cmux-live-note {
   height: 100%;
   pointer-events: none;
   z-index: 14;
+}
+
+.imm-qr-box {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+}
+
+.imm-qr-img {
+  width: 176px;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  image-rendering: pixelated;
+  display: block;
 }
 
 @media (prefers-reduced-motion: reduce) {

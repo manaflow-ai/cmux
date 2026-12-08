@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.settings.helpFree" : {
+      "comment" : "Settings > Models > Included models: the group's help where shared-data mode is free for everyone signed in",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サインインしていれば、データ共有モードで無料で使えます。ゼロデータ保持はプランまたはクレジットで使えます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Free in shared-data mode for everyone signed in. Zero data retention comes with your plan or credits."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
