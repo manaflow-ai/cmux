@@ -104,6 +104,31 @@ pub struct KeeperRequest {
     pub keeper: KeeperView,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerConnectedRequest {
+    /// Home opened in this run (`homeWasOpened`).
+    #[serde(default)]
+    pub home_opened: bool,
+    /// The home has a `state/host.lock`: a host ran on it before (this run or an earlier one).
+    #[serde(default)]
+    pub host_ran_before: bool,
+    #[serde(default)]
+    pub keeper: KeeperView,
+}
+
+/// The Chief owner connected (at launch, or back after a stop). Home opened: `ensure` as before.
+/// Without Home, a host that runs or ran on this home is adopted and watched too: the app is the
+/// only one that restarts a host, and a host whose binary an update replaced hands off and exits
+/// once idle, so a relaunched app that never opened Home left it dead until a person's message
+/// (2026-12-07). A home that never ran a host stays off until Home opens; a shutdown stays off.
+pub fn owner_connected(r: &OwnerConnectedRequest) -> EnsureReply {
+    if r.home_opened || r.host_ran_before || r.keeper.running_pid.is_some() {
+        return ensure(false, &r.keeper);
+    }
+    EnsureReply { answer: Answer::No, effects: Vec::new() }
+}
+
 /// `ensureForChat()`.
 pub fn ensure_for_chat(k: &KeeperView) -> EnsureReply {
     if k.starting {
