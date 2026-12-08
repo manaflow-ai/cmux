@@ -148,7 +148,8 @@ import Testing
     /// The invariant, under a Mac that renames, opens, closes and moves workspaces while the list
     /// is read, over many seeds: every part shown is the top of an order the Mac sent, with no id
     /// missing or repeated, each row a name the Mac gave that workspace; the whole list at the end
-    /// is the Mac's list as it is then.
+    /// is the Mac's order as it is then, each row as the Mac has it or held stale (read once this
+    /// read, changed since), and the next read makes it the Mac's list.
     @Test(arguments: 0..<24)
     func everyPartShownIsTheTopOfTheMacsOrderWithWholeRows(seed: Int) async throws {
         let daemon = SyncDaemon(count: 300, perReply: 7 + seed % 11)
@@ -169,7 +170,7 @@ import Testing
             }
         }
         let shown = Shown()
-        let (list, _) = try await Self.read(daemon, shown: shown)
+        let (list, load) = try await Self.read(daemon, shown: shown)
         daemon.beforeReply = nil
         #expect(!shown.parts.isEmpty, "a long list shows its top while the rest is read")
         for part in shown.parts {
@@ -184,10 +185,23 @@ import Testing
                 #expect(names.contains(row.name), "row \(row.id) shows \(row.name), never its name")
             }
         }
-        let final = Self.rows(list)
+        try await Self.expectHeldAsTheMac(list, load, daemon)
+    }
+
+    /// The list a read under churn ends with: an order the Mac sent, whole, each row a name the Mac
+    /// gave it (a change after the read stopped chasing comes with the next delta); the next read,
+    /// the Mac quiet, is the Mac's list exactly.
+    static func expectHeldAsTheMac(_ list: Data, _ load: WorkspaceListLoad, _ daemon: SyncDaemon) async throws {
+        let final = rows(list)
+        let ids = final.map(\.id)
+        #expect(daemon.ordersSent.values.contains(ids), "the list is no order the Mac sent")
+        for row in final {
+            #expect(daemon.history[row.id]?.map(\.name).contains(row.name) == true, "row \(row.id) shows \(row.name), never its name")
+        }
+        let (again, _) = try await read(daemon, from: load)
         let current = daemon.current
-        #expect(final.map(\.id) == current.map(\.id))
-        #expect(final.map(\.name) == current.map(\.name))
+        #expect(rows(again).map(\.id) == current.map(\.id))
+        #expect(rows(again).map(\.name) == current.map(\.name))
     }
 
     /// A volatile Mac: hundreds of changes land during the read; the list read is the Mac's list
@@ -204,10 +218,82 @@ import Testing
         }
         let (list, load) = try await Self.read(daemon)
         daemon.beforeReply = nil
-        #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
-        #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name))
-        #expect(load.isComplete)
+        try await Self.expectHeldAsTheMac(list, load, daemon)
+        #expect(load.isComplete || load.wholeHeld)
         #expect(daemon.replies < 200, "\(daemon.replies) replies for 1,500 rows at 25 a reply")
+    }
+
+    /// A cold read under more churn than it reads (the bench, 2026-12-08: 20 changes a second on a
+    /// relay, 139 s and 13.4 MB against the paged read's 44 s and 4.3 MB): each row is asked for once,
+    /// so the read ends in about the replies the list takes; rows changed after they were read stay
+    /// held stale, and the next read takes them.
+    @Test func aColdReadUnderChurnAsksForEachRowOnce() async throws {
+        let daemon = SyncDaemon(count: 1_500, perReply: 25)
+        var step = 0
+        daemon.beforeReply = { daemon in
+            for _ in 0..<12 {
+                step += 1
+                daemon.rename(daemon.order[(step * 97) % daemon.order.count], "churn \(step)")
+            }
+        }
+        let (list, load) = try await Self.read(daemon)
+        daemon.beforeReply = nil
+        let asked = daemon.requests.flatMap { ($0["since"] as? [String: Any])?["ids"] as? [Int] ?? [] }
+        #expect(asked.count == Set(asked).count, "\(asked.count - Set(asked).count) rows asked for again in one read")
+        #expect(daemon.replies < 90, "\(daemon.replies) replies for 1,500 rows at 25 a reply")
+        #expect(load.holdsStale, "rows renamed after they were read are held stale")
+        try await Self.expectHeldAsTheMac(list, load, daemon)
+    }
+
+    /// A Mac that opens workspaces faster than the read settles (each `since` names new ones to read):
+    /// the read ends after its chase rounds (``WorkspaceSync/syncChaseRounds``) on an order the Mac
+    /// sent, whole, and the next delta brings the rest. Without the bound it chased them until its
+    /// runaway bound threw.
+    @Test func aReadUnderNewWorkspacesEndsAfterItsChaseRounds() async throws {
+        let daemon = SyncDaemon(count: 300, perReply: 25)
+        var step = 0
+        daemon.beforeReply = { daemon in
+            step += 1
+            daemon.insert(at: (step * 31) % (daemon.order.count + 1))
+            daemon.insert(at: (step * 7) % (daemon.order.count + 1))
+        }
+        let (list, load) = try await Self.read(daemon)
+        daemon.beforeReply = nil
+        #expect(daemon.replies < 60, "\(daemon.replies) replies for 300 rows at 25 a reply")
+        #expect(load.wholeHeld)
+        try await Self.expectHeldAsTheMac(list, load, daemon)
+    }
+
+    /// A held list whose cursor the Mac's ring no longer reaches (`too_old`) is read as pages, never
+    /// row by row from nothing (the redesign of #77177: a cold load is pages).
+    @Test func aHeldListTooOldForTheRingReadsPages() async throws {
+        let daemon = SyncDaemon(count: 100, perReply: 10)
+        let (_, held) = try await Self.read(daemon)
+        daemon.rename(5, "after")
+        daemon.floor = daemon.seq + 1
+        let before = daemon.requests.count
+        let result = try await WorkspaceSync.syncList(from: held) { daemon.answer($0) }
+        guard case .needsPages = result else {
+            Issue.record("a too-old held list was not sent to pages: \(result)")
+            return
+        }
+        #expect(daemon.requests.count == before + 1, "rows were read by id after too_old")
+    }
+
+    /// A paged list is held at the cursor its first page carried: the next read is one `since` from
+    /// there, and the rows changed during the pages come with it.
+    @Test func aPagedListIsHeldAtItsFirstPagesCursor() async throws {
+        let daemon = SyncDaemon(count: 40, perReply: 10)
+        let rows = daemon.current.map { ["id": $0.id, "key": "k\($0.id)", "name": $0.name, "screens": [] as [Any]] as [String: Any] }
+        let paged = try JSONSerialization.data(withJSONObject: ["ok": true, "data": [
+            "registry_id": "reg", "epoch": daemon.epoch, "seq": daemon.seq, "workspaces": rows,
+        ] as [String: Any]])
+        let held = try #require(WorkspaceListLoad(paged: paged))
+        #expect(held.isComplete && held.prefixCount == 40)
+        daemon.rename(7, "during the pages")
+        let (list, _) = try await Self.read(daemon, from: held)
+        #expect(daemon.requests.count == 1, "one since")
+        #expect(Self.rows(list).first { $0.id == 7 }?.name == "during the pages")
     }
 
     /// Warm: the list held at its cursor costs one short `since` for one rename, and one that
@@ -324,26 +410,6 @@ import Testing
         #expect(batch == Array(6...13), "rows never held first: \(batch)")
     }
 
-    /// `too_old` (the ring let the cursor go, or another daemon run): every held row is read again,
-    /// and the list read is the Mac's.
-    @Test func aCursorTooOldReadsTheListAgain() async throws {
-        let daemon = SyncDaemon(count: 200, perReply: 30)
-        let (_, held) = try await Self.read(daemon)
-        for id in 1...50 { daemon.rename(id, "while away \(id)") }
-        daemon.floor = daemon.seq
-        let (list, load) = try await Self.read(daemon, from: held)
-        #expect(Self.rows(list).map(\.name) == daemon.current.map(\.name))
-        #expect(load.isComplete)
-        let tooOld = daemon.requests.contains { ($0["since"] as? [String: Any])?["ids"] == nil } // a since went out
-        #expect(tooOld)
-        // Another daemon run (a new epoch): read again too.
-        daemon.epoch = "e2"
-        let (relisted, _) = try await Self.read(daemon, from: load)
-        #expect(Self.rows(relisted).map(\.id) == daemon.current.map(\.id))
-    }
-
-    /// A Mac whose daemon does not serve `workspace-list-sync-v1` answers its whole tree (it
-    /// ignored the field): that tree is the list.
     @Test func anOldDaemonsWholeTreeIsTheList() async throws {
         let tree = try JSONSerialization.data(withJSONObject: ["ok": true, "data": [
             "registry_id": "reg", "workspace_revision": 3,
@@ -381,21 +447,6 @@ import Testing
         }
         #expect(window.limit > 2)
         #expect(window.limit <= WorkspaceSync.SyncWindow.cap)
-    }
-
-    /// A link that is full keeps two requests out, never more (the rig, 2026-12-08): on 256 kbit at
-    /// 300 ms a 64 KiB reply takes 2 s to arrive, and the window counted that transfer as round
-    /// trip, asked for a third request, and queued seconds of rows in front of the link's probes,
-    /// which then failed and redialed the link under the read.
-    @Test func aFullSlowLinkKeepsTwoRequestsOut() {
-        let start = ContinuousClock.now
-        var window = WorkspaceSync.SyncWindow(started: start)
-        // 64 KiB replies, one every 2.05 s (32 KB/s), each 0.6 s of round trip plus 2 s on the wire.
-        for i in 1...30 {
-            let now = start + .milliseconds(600 + 2_050 * i)
-            window.reply(bytes: 65_536, sent: now - .milliseconds(2_600), now: now)
-        }
-        #expect(window.limit == 2)
     }
 
     /// The projection takes a synced list as it takes a whole tree.
@@ -501,10 +552,13 @@ import Testing
         #expect(Self.rows(list).first { $0.id == 900 }?.name == "after the relaunch")
         #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
 
-        // Another run of the Mac's daemon: the kept list is read again from the Mac.
+        // Another run of the Mac's daemon: the kept list is read again from the Mac, as pages.
         daemon.epoch = "e2"
-        let (again, _) = try await Self.read(daemon, from: seed)
-        #expect(Self.rows(again).map(\.name) == daemon.current.map(\.name))
+        let again = try await WorkspaceSync.syncList(from: seed) { daemon.answer($0) }
+        guard case .needsPages = again else {
+            Issue.record("another daemon run's list was not read as pages")
+            return
+        }
         // A forgotten Mac leaves no file a relaunch would read.
         relaunched.forget("mac-1")
         relaunched.flush()

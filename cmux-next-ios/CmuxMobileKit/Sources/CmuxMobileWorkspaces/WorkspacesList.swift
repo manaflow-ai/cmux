@@ -220,7 +220,18 @@ public struct WorkspacesList: View {
     /// A Mac shows only part of its list while the rest is read: "Updating…" shows at once (the
     /// slow-refresh wait is for a whole list refreshed under the person, never for a part).
     var showsPartialList: Bool {
-        macs.contains { store.macListPartial.contains($0.id) && store.macListReading.contains($0.id) }
+        macs.contains { mac in
+            Self.saysAtOnce(partial: store.macListPartial.contains(mac.id), reading: store.macListReading.contains(mac.id),
+                            live: store.macDataPhase(mac.id) == .live)
+        }
+    }
+
+    /// A Mac's read says "Updating…" at once, with no quiet bound, while what it shows is not the
+    /// list yet: a part of it, or last-known rows (stale) read again. Only a whole live list refreshed
+    /// under the person waits the bound (the rig, 2026-12-08: 12 to 46 s of stale or partial rows
+    /// with nothing said while a resume read).
+    static func saysAtOnce(partial: Bool, reading: Bool, live: Bool) -> Bool {
+        reading && (partial || !live)
     }
 
     /// Whether the top toast says "Updating…": a refresh over the rows past the quiet bound, or at

@@ -598,6 +598,9 @@ public final class WorkspaceSync {
                 snapshot = try await syncedList(from: seed, first: listed, macID: macID, client: client) ?? listed
             } else {
                 snapshot = prepared.paged ? try await firstList(listed, pages: setup.pages, from: client) : listed
+                // A cold load reads pages, never rows by id; a Mac read by id holds them at the cursor
+                // the first page carried, and its next read is a delta from there.
+                holdPaged(snapshot, macID: macID, client: client)
             }
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -1408,25 +1411,24 @@ public final class WorkspaceSync {
                         // `known` first (a current tree costs the ~300-byte `unchanged`), with a
                         // `limit` when the list is read by id after it, so a tree that changed costs one page.
                         var fields: [String: Any] = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
-                        if listsSync { fields["limit"] = 1 }
+                        // A Mac read by id with nothing held reads its pages whole, with no `known`, to
+                        // hold them at the first page's cursor (one with `unchanged` carries none).
+                        if listsSync { fields.removeValue(forKey: "known") }
                         let request: Data = try JSONSerialization.data(withJSONObject: fields)
                         // Typed one by one, as in `firstList` (the one-expression form crashed the type checker).
                         // A Mac read as pages goes on from where its last read stopped (`WholeListResume`); one
                         // read by id resumes from its held load instead.
-                        let resume: WholeListResume? = listsSync ? nil : freshResume
-                        let saved: (@Sendable (WholeListResume?) async -> Void)? = listsSync ? nil : resumeSaver(for: client)
+                        let resume: WholeListResume? = freshResume
+                        let saved: (@Sendable (WholeListResume?) async -> Void)? = resumeSaver(for: client)
                         let page: @Sendable (Data) async throws -> Data = { json in
                             let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
                             return try await client.requestReceiving("list-workspaces", params: asked).data
                         }
-                        let pages: Bool = listsPages && !listsSync
+                        let pages: Bool = listsPages || listsSync
                         let answered: Data = try await Self.wholeList(params: request, pages: pages, resume: resume, macID: macID,
                                                                       saved: saved, firstRows: firstRows, request: page)
-                        if listsSync, !(sendsKnown && Self.isUnchanged(answered)) {
-                            reply = try await syncedList(from: WorkspaceListLoad(), macID: macID, client: client) ?? answered
-                        } else {
-                            reply = answered
-                        }
+                        if listsSync { holdPaged(answered, macID: macID, client: client) }
+                        reply = answered
                     }
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply) {
@@ -1638,6 +1640,9 @@ extension WorkspaceSync {
         // A line bound meanwhile holds the Mac's list now: this one's read is not kept.
         guard self.client === client else { return nil }
         switch result {
+        case .needsPages:
+            log.info("workspaces: the held list is older than the Mac's changes: reading its pages")
+            return try await pagedList(macID: macID, client: client)
         case .whole(let tree):
             Self.heldLists.forget(macID)
             return tree
@@ -1648,6 +1653,28 @@ extension WorkspaceSync {
             }
             return list
         }
+    }
+
+    /// The Mac's list read as pages (`WholeListPages`), held at its first page's cursor: a held list
+    /// the Mac's ring no longer reaches (`too_old`) is read this way, never row by row from nothing.
+    private func pagedList(macID: String, client: DaemonClient) async throws -> Data {
+        let params: Data = try JSONSerialization.data(withJSONObject: [String: Any]())
+        let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
+        let page: @Sendable (Data) async throws -> Data = { json in
+            let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            return try await client.requestReceiving("list-workspaces", params: asked).data
+        }
+        let tree: Data = try await Self.wholeList(params: params, pages: true, macID: macID, firstRows: firstRows, request: page)
+        holdPaged(tree, macID: macID, client: client)
+        return tree
+    }
+
+    /// A whole list read as pages, held for a Mac read by id at the cursor its first page carried
+    /// (``WorkspaceListLoad/init(paged:)``); a list with no cursor (an older daemon, `unchanged`)
+    /// leaves what is held as it was.
+    private func holdPaged(_ tree: Data, macID: String, client: DaemonClient) {
+        guard self.client === client, listsSync, let load = WorkspaceListLoad(paged: tree) else { return }
+        Self.heldLists.hold(load, for: macID)
     }
 
     /// A sync read's rows so far, held while its line is the sync's (``syncedList``).
@@ -1663,7 +1690,7 @@ extension WorkspaceSync {
         // Only a read this run kept in the last ``listResumeAge``, as a paged read's `freshResume`:
         // an old partial read (or one from disk) never holds a Mac that does not answer from Offline.
         guard let keptAt = heldLists.keptAt(macID), Date().timeIntervalSince(keptAt) < listResumeAge,
-              let held = heldLists.load(for: macID), held.cursor != nil, !held.isComplete else { return nil }
+              let held = heldLists.load(for: macID), held.cursor != nil, !held.isComplete, !held.wholeHeld else { return nil }
         return held.heldIDs.count
     }
 
@@ -1865,6 +1892,7 @@ extension WorkspaceSync {
         let defaults = UserDefaults.standard
         guard !["whole", "pages"].contains(defaults.string(forKey: "devswitch.workspaces.firstList") ?? ""),
               defaults.stringArray(forKey: syncMacsKey)?.contains(macID) == true else { return nil }
-        return heldLists.load(for: macID) ?? WorkspaceListLoad()
+        // Nothing held: the first list reads pages (a cold load never reads rows by id).
+        return heldLists.load(for: macID)
     }
 }

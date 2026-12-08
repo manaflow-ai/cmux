@@ -491,6 +491,24 @@ impl WorkspaceDelta {
         Ok(delta_reply(&tree, &delta, epoch, seq))
     }
 
+    /// The ring's cursor as of now: the tree read (and its changes recorded) when its revision
+    /// moved since the last read. A paged first list (`limit`, `after` 0) carries it, read before
+    /// its rows, so a phone that holds that list asks `since` it for what changed during and after
+    /// the pages (a row it took after the cursor may be named again; none is missed).
+    pub(crate) fn cursor_now(
+        &self,
+        revision: impl FnOnce() -> String,
+        read_tree: impl FnOnce() -> anyhow::Result<Value>,
+    ) -> anyhow::Result<(String, u64)> {
+        let (_, epoch, seq, _, _, _) = self.read(
+            revision,
+            read_tree,
+            &DeltaCursor { epoch: String::new(), seq: 0, whole: true, ids: None },
+            false,
+        )?;
+        Ok((epoch, seq))
+    }
+
     /// The tree at `revision()` (read through `read_tree` only when the revision moved since the
     /// last read, and recorded in the ring then), the cursor it is at, and what changed past
     /// `since`, under this delta's lock. With `reuse`, a read younger than [`IDS_READ_REUSE`] is

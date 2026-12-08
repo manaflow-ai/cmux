@@ -14,6 +14,16 @@ import UIKit
         return view
     }
 
+    /// "Updating…" takes no room: it is drawn over the rows, so toggling it never moves a row (the
+    /// rig, 2026-12-08: each toggle slid the list a row down and back up). The connection states
+    /// keep their room (T40).
+    @Test func updatingTakesNoRoomAndTheConnectionStatesDo() {
+        #expect(!BannerSlot.takesRoom(.updating(id: "workspaces.updating")))
+        #expect(!BannerSlot.takesRoom(nil))
+        #expect(BannerSlot.takesRoom(.reconnecting(to: "Mac")))
+        #expect(BannerSlot.takesRoom(.offline))
+    }
+
     @Test func aBannerInsetsTheListAndKeepsItAtItsTop() {
         let view = list()
         var banner = BannerContentInset()

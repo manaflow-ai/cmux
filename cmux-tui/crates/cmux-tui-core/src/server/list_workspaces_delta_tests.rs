@@ -442,3 +442,35 @@ fn a_since_reads_the_order_again_even_when_the_tree_did_not_move() {
         "rows by id answer with the newest order kept"
     );
 }
+
+/// A paged first list (`limit`, no `after`) carries the ring's cursor, read before its rows: a
+/// phone that holds the pages asks `since` it next, and a rename made while it read the pages is
+/// in that delta (a cold load reads pages, never rows by id; the redesign of #77177).
+#[test]
+fn a_first_page_carries_the_cursor_and_a_since_from_it_names_what_changed_during_the_pages() {
+    let mux = Mux::new_for_test("workspace-delta-page", SurfaceOptions::default());
+    let mut workspaces = Vec::new();
+    for index in 0..30 {
+        let created =
+            mux.create_empty_workspace(Some(format!("workspace {index}")), None, None).unwrap();
+        workspaces.push(created.workspace);
+    }
+    let first = run(&mux, json!({"cmd": "list-workspaces", "limit": 10}));
+    let (epoch, seq) = (first["epoch"].clone(), first["seq"].clone());
+    assert!(epoch.is_string() && seq.is_u64(), "{first}");
+    // A later page carries none: only the start of a read is its cursor.
+    let next = first["next"].as_u64().expect("a next page");
+    let second = run(&mux, json!({"cmd": "list-workspaces", "limit": 10, "after": next}));
+    assert!(second.get("epoch").is_none() && second.get("seq").is_none(), "{second}");
+    // Renamed while the pages were read.
+    assert!(mux.rename_workspace(workspaces[25], "renamed during the pages".into()));
+    let delta = run(
+        &mux,
+        json!({"cmd": "list-workspaces",
+                                 "since": {"epoch": epoch, "seq": seq, "whole": false}}),
+    );
+    assert_eq!(delta["delta"], json!(true), "{delta}");
+    let changed = delta["changed"].as_array().unwrap();
+    assert_eq!(changed.len(), 1, "{delta}");
+    assert_eq!(changed[0]["name"], json!("renamed during the pages"));
+}

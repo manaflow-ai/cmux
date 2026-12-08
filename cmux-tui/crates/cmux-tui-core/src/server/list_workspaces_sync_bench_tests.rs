@@ -162,12 +162,17 @@ struct Run {
     server: f64,
 }
 
-/// Before: `known` with a limit, then each page from its `next`, one at a time.
-fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
+/// `known` with a limit, then each page from its `next`, one at a time: the read before
+/// `workspace-list-sync-v1`, and its cold read now. The list it ends with, held at the cursor the
+/// first page carried (read before its rows), is the next read's seed.
+fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> (Run, Load) {
     let mut now = start;
     let mut first_rows = None;
     let mut after = None::<u64>;
     let mut rows = 0;
+    let mut held = Load::default();
+    let mut cursor = None;
+    let mut read = Vec::new();
     loop {
         let mut request = json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000});
         if let Some(after) = after {
@@ -176,6 +181,11 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         let (at, reply) = link.send(churn, now, request);
         now = at;
         rows += reply["workspaces"].as_array().map_or(0, Vec::len);
+        if after.is_none() {
+            cursor =
+                reply["epoch"].as_str().zip(reply["seq"].as_u64()).map(|(e, s)| (e.to_string(), s));
+        }
+        read.extend(reply["workspaces"].as_array().into_iter().flatten().cloned());
         first_rows.get_or_insert(now);
         match reply.get("next").and_then(Value::as_u64) {
             Some(next) => after = Some(next),
@@ -183,14 +193,29 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         }
     }
     assert!(rows > 0);
-    Run {
+    if let Some((epoch, seq)) = cursor {
+        held.epoch = Some(epoch.clone());
+        held.cursor = Some((epoch, seq));
+        held.order_seq = Some(seq);
+        let mut seen = HashSet::new();
+        for row in read {
+            let Some(id) = row["id"].as_u64() else { continue };
+            if seen.insert(id) {
+                held.order.push(id);
+                held.rows.insert(id, (seq, row));
+            }
+        }
+        held.settled = true;
+    }
+    let run = Run {
         first_rows: first_rows.unwrap() - start,
         whole: now - start,
         bytes_down: link.bytes_down,
         bytes_up: link.bytes_up,
         replies: link.replies,
         server: link.server,
-    }
+    };
+    (run, held)
 }
 
 /// The phone's `WorkspaceListLoad`, as the bench needs it.
@@ -205,6 +230,8 @@ struct Load {
     stale: HashMap<u64, u64>,
     closed: HashMap<u64, u64>,
     asked: HashSet<u64>,
+    /// Ids this read asked for: each row read at most once a read (the phone's `readThisRead`).
+    read: HashSet<u64>,
     settled: bool,
 }
 
@@ -213,10 +240,17 @@ impl Load {
         self.order.iter().take_while(|id| self.rows.contains_key(id)).count()
     }
 
+    /// Every row of the order held and nothing out or left to read this read (`settled` aside).
+    fn whole_held(&self) -> bool {
+        self.asked.is_empty()
+            && self.order.iter().all(|id| !self.stale.contains_key(id) || self.read.contains(id))
+            && self.prefix() == self.order.len()
+    }
+
     fn complete(&self) -> bool {
         self.settled
             && self.cursor.is_some()
-            && self.stale.is_empty()
+            && self.order.iter().all(|id| !self.stale.contains_key(id) || self.read.contains(id))
             && self.prefix() == self.order.len()
     }
 
@@ -242,12 +276,17 @@ impl Load {
             batch = self
                 .order
                 .iter()
-                .filter(|id| self.stale.contains_key(id) && !self.asked.contains(id))
+                .filter(|id| {
+                    self.stale.contains_key(id)
+                        && !self.asked.contains(id)
+                        && !self.read.contains(id)
+                })
                 .take(256)
                 .copied()
                 .collect();
         }
         self.asked.extend(&batch);
+        self.read.extend(&batch);
         batch
     }
 
@@ -332,8 +371,9 @@ impl Load {
         if self.cursor.as_ref().is_none_or(|(_, at)| seq >= *at) {
             self.cursor = Some((epoch, seq));
         }
-        self.settled =
-            self.asked.is_empty() && self.stale.is_empty() && self.prefix() == self.order.len();
+        self.settled = self.asked.is_empty()
+            && self.stale.keys().all(|id| self.read.contains(id))
+            && self.prefix() == self.order.len();
     }
 }
 
@@ -375,8 +415,8 @@ impl Window {
         }
         let rate = self.bytes / elapsed;
         let average = self.bytes / self.replies;
-        let delay = (self.min_rtt - average / rate).max(0.005);
-        let wanted = ((2.0 * delay * rate / average).ceil() as usize).clamp(Self::START, Self::CAP);
+        let wanted =
+            ((2.0 * self.min_rtt * rate / average).ceil() as usize).clamp(Self::START, Self::CAP);
         if wanted > self.limit && rate > self.last_rate * 1.05 {
             self.limit += 1;
         } else if wanted < self.limit {
@@ -388,14 +428,26 @@ impl Window {
 
 enum Asked {
     Rows(Vec<u64>),
-    Since,
+    /// A `since`; true for the read's last word (sent with nothing else to ask).
+    Since(bool),
 }
 
-/// After: `syncList` from `seed`.
+/// The phone's `WorkspaceSync.syncChaseRounds`: a read's last-word `since`s that may bring more to
+/// read; past them it ends on what it holds, and what changed meanwhile comes with the next delta.
+const CHASE_ROUNDS: usize = 2;
+
+/// After: `syncList` from a held `seed`; a cursor the Mac no longer holds reads pages.
 fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Load) {
     let mut load = seed;
+    load.read.clear();
     let (at, reply) = link.send(churn, start, load.since());
     let mut now = at;
+    if reply["too_old"] == json!(true) {
+        let (mut run, held) = pages(link, churn, now);
+        run.first_rows += now - start;
+        run.whole += now - start;
+        return (run, held);
+    }
     load.apply(&reply, None);
     // The first rows the phone can draw as of this read: a held list's own top once its first
     // `since` is applied (it stays drawn; rows changed past the reply's bound stay held), a cold
@@ -408,7 +460,8 @@ fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Loa
     let mut sent = 0u64;
     let mut rows_since_since = 0;
     let mut since_out = false;
-    while !load.complete() {
+    let mut rounds = 0;
+    while !load.complete() && !(rounds >= CHASE_ROUNDS && load.whole_held()) {
         while out.len() < window.limit {
             let batch = load.batch();
             if !batch.is_empty() {
@@ -417,17 +470,17 @@ fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Loa
                 sent += 1;
                 continue;
             }
-            if !since_out && load.asked.is_empty() {
+            if !since_out && load.asked.is_empty() && rounds < CHASE_ROUNDS {
                 let (at, reply) = link.send(churn, now, load.since());
-                out.insert(sent, (at, now, Asked::Since, reply));
+                out.insert(sent, (at, now, Asked::Since(true), reply));
                 sent += 1;
                 since_out = true;
             }
             break;
         }
-        if !since_out && rows_since_since >= 6 {
+        if !since_out && rows_since_since >= 6 && rounds < CHASE_ROUNDS {
             let (at, reply) = link.send(churn, now, load.since());
-            out.insert(sent, (at, now, Asked::Since, reply));
+            out.insert(sent, (at, now, Asked::Since(false), reply));
             sent += 1;
             since_out = true;
             rows_since_since = 0;
@@ -440,10 +493,13 @@ fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Loa
                 rows_since_since += 1;
                 load.apply(&reply, Some(&ids));
             }
-            Asked::Since => {
+            Asked::Since(last) => {
                 since_out = false;
                 rows_since_since = 0;
                 load.apply(&reply, None);
+                if last && !load.complete() {
+                    rounds += 1;
+                }
             }
         }
         if first_rows.is_none() && load.prefix() > 0 {
@@ -451,12 +507,15 @@ fn sync(link: &mut Link, churn: &mut Churn, start: f64, seed: Load) -> (Run, Loa
         }
         assert!(link.replies < 10_000, "runaway sync");
     }
-    // What the phone holds is the Mac's list as of the last reply.
-    let tree = link
-        .mux
-        .with_state(|state| state.workspaces.iter().map(|ws| ws.id).collect::<HashSet<_>>());
-    let held = load.order.iter().copied().collect::<HashSet<_>>();
-    assert_eq!(held, tree, "the held order is the Mac's workspaces");
+    // What the phone holds is the Mac's list as of the last reply, unless the read stopped
+    // chasing (then as of its last `since`, the rest for the next delta).
+    if load.complete() {
+        let tree = link
+            .mux
+            .with_state(|state| state.workspaces.iter().map(|ws| ws.id).collect::<HashSet<_>>());
+        let held = load.order.iter().copied().collect::<HashSet<_>>();
+        assert_eq!(held, tree, "the held order is the Mac's workspaces");
+    }
     let whole = now - start;
     (
         Run {
@@ -535,12 +594,14 @@ fn list_sync_bench() {
     {
         let mut churn = Churn::new(0x5eed, rate, clock);
         let name = format!("{}@{rate}/s", profile.name);
-        // Cold: nothing held.
+        // Cold: nothing held. Before, the phone read pages and held no cursor; after, it reads
+        // the same pages and holds them at the first page's cursor.
         let mut link = Link::new(&mux, profile, clock);
-        let before = pages(&mut link, &mut churn, clock);
+        let (before, _) = pages(&mut link, &mut churn, clock);
         clock += before.whole + 1.0;
         let mut link = Link::new(&mux, profile, clock);
-        let (after, held) = sync(&mut link, &mut churn, clock, Load::default());
+        let (after, held) = pages(&mut link, &mut churn, clock);
+        assert!(held.cursor.is_some(), "the first page carried no cursor");
         clock += after.whole + 1.0;
         lines.push(line(&name, "cold", "before", &before));
         lines.push(line(&name, "cold", "after", &after));
@@ -548,7 +609,7 @@ fn list_sync_bench() {
         clock += AWAY_SECONDS;
         churn.until(&mux, clock);
         let mut link = Link::new(&mux, profile, clock);
-        let before = pages(&mut link, &mut churn, clock);
+        let (before, _) = pages(&mut link, &mut churn, clock);
         clock += before.whole + 1.0 + AWAY_SECONDS;
         churn.until(&mux, clock);
         let mut link = Link::new(&mux, profile, clock);
@@ -594,7 +655,8 @@ fn a_sync_read_converges_while_the_mac_changes_on_a_slow_link() {
     let profile = PROFILES[2];
     let mut churn = Churn::new(0x5eed, 8.0, 0.0);
     let mut link = Link::new(&mux, profile, 0.0);
-    let (cold, held) = sync(&mut link, &mut churn, 0.0, Load::default());
+    let (cold, held) = pages(&mut link, &mut churn, 0.0);
+    assert!(held.cursor.is_some(), "the first page carried no cursor");
     // 5 s away: about 40 changes among 200 workspaces.
     let mut clock = cold.whole + 5.0;
     churn.until(&mux, clock);

@@ -66,6 +66,17 @@ pub(super) fn list_workspaces(
     // A remote device that must not see some workspaces (#31210) is answered
     // from the ones it may see: its page, `total` and revision say nothing of
     // the others, all read with one view of them.
+    // A sync-capable phone holds a paged first list at the cursor read before its rows
+    // (`workspace-list-sync-v1`): it asks `since` it next, never reads the list again by id.
+    let cursor = if limit.is_some() && after == 0 {
+        mux.revalidate_git_heads();
+        Some(
+            mux.workspace_delta
+                .cursor_now(|| mux.tree_revision(), || list_workspaces_reply(mux))?,
+        )
+    } else {
+        None
+    };
     let mut reply = match (known, limit) {
         (Some(known), limit) => super::incognito_remote::list_with_one_view(mux, client, |view| {
             list_workspaces_reply_since(mux, known, limit, after, view)
@@ -75,6 +86,15 @@ pub(super) fn list_workspaces(
         })?,
         (None, None) => list_workspaces_reply(mux)?,
     };
+    if let Some((epoch, seq)) = cursor
+        && reply
+            .get("workspaces")
+            .is_some_and(|rows| rows.as_array().is_some_and(|rows| !rows.is_empty()))
+        && reply.get("unchanged").is_none()
+    {
+        reply.set("epoch", json!(epoch));
+        reply.set("seq", json!(seq));
+    }
     if let Some(lines) = lines_written {
         reply.set("lines_written_before_read", json!(lines));
     }

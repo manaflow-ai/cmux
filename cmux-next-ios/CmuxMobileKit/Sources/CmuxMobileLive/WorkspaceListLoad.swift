@@ -68,6 +68,12 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     /// Held rows the Mac changed past their `seq`, at the `seq` a `since` said so: read again before
     /// the list is whole, after the rows not held at all.
     private var stale: [Int: Int] = [:]
+    /// Ids this read asked for (since ``markClean()``): each row is read at most once a read, so a
+    /// read under churn ends. A row the Mac changed after this read took it stays held, and stale,
+    /// for the next read (the refresh right after a bind), never chased within this one: under 20
+    /// changes a second a cold relay read re-read renamed rows for 139 s and 13.4 MB, against the
+    /// paged read's 44 s and 4.3 MB (the bench, 2026-12-08).
+    private var readThisRead: Set<Int> = []
     /// Ids the Mac said it no longer has, at the `seq` it said so: an order read before that does
     /// not bring them back.
     private var closed: [Int: Int] = [:]
@@ -83,7 +89,10 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     private var rowsRead = 0
 
     /// Starts a read: nothing it finds is new yet.
-    mutating func markClean() { dirty = false }
+    mutating func markClean() {
+        dirty = false
+        readThisRead = []
+    }
 
     /// The load to start the next read from when this one stopped midway (the link dropped): the
     /// rows held and the cursor, nothing asked. Its next `since` brings what changed past the
@@ -111,6 +120,33 @@ public struct WorkspaceListLoad: @unchecked Sendable {
 
     init() {}
 
+    /// A whole list a paged read took (`WholeListPages`), held at the cursor its first page carried
+    /// (the daemon reads it before that page's rows, so a `since` from it names every change made
+    /// during and after the pages). Nil when the pages carry no cursor (an older daemon).
+    init?(paged reply: Data) {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return nil }
+        let data = object["data"] as? [String: Any] ?? object
+        guard let epoch = data["epoch"] as? String, let seq = (data["seq"] as? NSNumber)?.intValue,
+              let workspaces = data["workspaces"] as? [[String: Any]] else { return nil }
+        self.epoch = epoch
+        cursor = Cursor(epoch: epoch, seq: seq)
+        orderSeq = seq
+        var header = data
+        for key in Self.replyOnlyKeys { header.removeValue(forKey: key) }
+        self.header = header
+        for row in workspaces {
+            guard let id = (row["id"] as? NSNumber)?.intValue, rows[id] == nil else { continue }
+            order.append(id)
+            rows[id] = (seq, row)
+        }
+        settled = true
+        dirty = true
+    }
+
+    /// Every row of the order is held and none is out or left to read this read: the list to end
+    /// on once a read stops chasing the Mac's changes (``WorkspaceSync/syncChaseRounds``).
+    var wholeHeld: Bool { cursor != nil && asked.isEmpty && !hasStaleToRead && prefixCount == order.count }
+
     /// The rows held, by id (tests).
     var heldIDs: Set<Int> { Set(rows.keys) }
 
@@ -126,12 +162,18 @@ public struct WorkspaceListLoad: @unchecked Sendable {
 
     /// Every row of the order is held as the Mac has it, and a `since` after the last row read found
     /// nothing more.
-    var isComplete: Bool { settled && cursor != nil && !hasStaleInOrder && prefixCount == order.count }
+    /// A row of the order this read already took and the Mac changed since stays stale and does not
+    /// hold the read up (``readThisRead``).
+    var isComplete: Bool { settled && cursor != nil && !hasStaleToRead && prefixCount == order.count }
 
-    /// A row of the order is held stale (a stale id out of the order never holds the read up).
-    private var hasStaleInOrder: Bool {
-        !stale.isEmpty && order.contains { stale[$0] != nil }
+    /// A row of the order is held stale and this read has not read it yet (a stale id out of the
+    /// order never holds the read up).
+    private var hasStaleToRead: Bool {
+        !stale.isEmpty && order.contains { stale[$0] != nil && !readThisRead.contains($0) }
     }
+
+    /// A row of the order is held stale: the next read reads it again.
+    var holdsStale: Bool { !stale.isEmpty && order.contains { stale[$0] != nil } }
 
     /// Held rows still to be read again (tests).
     var staleIDs: Set<Int> { Set(stale.keys) }
@@ -160,23 +202,25 @@ public struct WorkspaceListLoad: @unchecked Sendable {
             if batch.count == limit { break }
         }
         if batch.isEmpty, !stale.isEmpty {
-            for id in order where stale[id] != nil && !asked.contains(id) {
+            for id in order where stale[id] != nil && !asked.contains(id) && !readThisRead.contains(id) {
                 batch.append(id)
                 if batch.count == limit { break }
             }
         }
         asked.formUnion(batch)
+        readThisRead.formUnion(batch)
         return batch
     }
 
     /// A read of `ids` failed or went: they are not asked for any more.
     mutating func release(_ ids: [Int]) {
         asked.subtract(ids)
+        readThisRead.subtract(ids)
     }
 
     /// Rows are still to be read (not held and not asked for).
     var hasUnasked: Bool {
-        order.contains { (rows[$0] == nil || stale[$0] != nil) && !asked.contains($0) }
+        order.contains { (rows[$0] == nil || (stale[$0] != nil && !readThisRead.contains($0))) && !asked.contains($0) }
     }
 
     // MARK: Replies
@@ -263,7 +307,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
             stale[id] = max(stale[id] ?? seq, seq)
         }
         if cursor.map({ seq >= $0.seq }) ?? true { cursor = Cursor(epoch: epoch, seq: seq) }
-        settled = asked.isEmpty && !hasStaleInOrder && prefixCount == self.order.count
+        settled = asked.isEmpty && !hasStaleToRead && prefixCount == self.order.count
         return .applied
     }
 
@@ -354,7 +398,7 @@ public struct WorkspaceListLoad: @unchecked Sendable {
     /// The whole list (``isComplete``), with the `tree_revision` of the newest reply, which the
     /// next list sends back as `known`.
     func snapshot() throws -> Data {
-        guard isComplete else { throw Malformed() }
+        guard isComplete || wholeHeld else { throw Malformed() }
         var data = header
         data["workspaces"] = order.compactMap { rows[$0]?.row }
         return try JSONSerialization.data(withJSONObject: data)
@@ -376,16 +420,14 @@ extension WorkspaceSync {
     nonisolated static let syncCapability = "workspace-list-sync-v1"
     /// How many requests a list read keeps out at once (`syncList`), sized by what the link
     /// carries: from 2, one more each reply while the throughput rises and twice the
-    /// bandwidth-delay product (the shortest round trip seen, less an average reply's transfer,
-    /// times the throughput so far, in replies of the average size) asks for more; never past ``cap`` (about 384 KiB of rows), so a
+    /// bandwidth-delay product (the shortest round trip seen times the throughput so far, in
+    /// replies of the average size) asks for more; never past ``cap`` (about 384 KiB of rows), so a
     /// terminal's keystrokes, a chat's replies and the agents' reads on the same link never queue
     /// behind more than that. The Mac answers a line's requests in order: a second and a third keep
     /// the link busy across the round trip.
     struct SyncWindow: Sendable {
         static let start = 2
         static let cap = 6
-        /// The least round trip the window counts (a reply that took no time beyond its transfer).
-        static let shortestDelay = 0.005
         private(set) var limit = SyncWindow.start
         private var shortest = Double.infinity
         private var bytes = 0.0
@@ -406,13 +448,7 @@ extension WorkspaceSync {
             guard elapsed > 0, replies > 0 else { return }
             let rate = bytes / elapsed
             let average = bytes / replies
-            // The round trip without the reply's own transfer: on a slow link a 64 KiB reply takes
-            // seconds to arrive, and counting that as delay asked for more requests out exactly
-            // where the link was already full (256 kbit at 300 ms: 2.6 s "round trips", three and
-            // more replies queued, the link's probes answered 7 to 19 s late and the link redialed
-            // under the read; the rig, 2026-12-08).
-            let delay = max(shortest - average / rate, Self.shortestDelay)
-            let wanted = min(max(Int((2 * delay * rate / average).rounded(.up)), Self.start), Self.cap)
+            let wanted = min(max(Int((2 * shortest * rate / average).rounded(.up)), Self.start), Self.cap)
             if wanted > limit, rate > lastRate * 1.05 {
                 limit += 1
             } else if wanted < limit {
@@ -433,6 +469,12 @@ extension WorkspaceSync {
     nonisolated static let syncShowEvery = Duration.milliseconds(100)
     /// A runaway bound on one list's replies.
     nonisolated static let syncMaxReplies = 4096
+    /// A read's last-word `since`s that may still bring rows to read (rows created, or changed past
+    /// what a reply carries). Past them the read ends on the list it holds, every row of its last
+    /// order read once, and what the Mac changed meanwhile comes with the next delta: a read under
+    /// churn never chases it (the bench, 2026-12-08: 139 s and 13.4 MB for a cold relay read under
+    /// 20 changes a second, against 44 s and 4.3 MB for pages).
+    nonisolated static let syncChaseRounds = 2
 
     /// What a sync read came to.
     enum SyncedList: Sendable {
@@ -440,6 +482,9 @@ extension WorkspaceSync {
         case synced(Data, WorkspaceListLoad)
         /// The Mac's daemon answered a whole tree: the list, as an older daemon answers.
         case whole(Data)
+        /// The held cursor is older than the Mac's ring (or another run of its daemon): the list is
+        /// read as pages, never row by row from nothing.
+        case needsPages
     }
 
     /// Reads the Mac's list with `workspace-list-sync-v1` from `seed` (a load that held the list
@@ -467,7 +512,14 @@ extension WorkspaceSync {
         } else {
             firstReply = try await request(JSONSerialization.data(withJSONObject: load.sinceParams))
         }
-        if try load.apply(firstReply) == .whole { return .whole(firstReply) }
+        // A held list the Mac's ring no longer reaches is read as pages; a load from nothing (tests,
+        // and the reads before pages took cold loads) reads on from the inline rows.
+        let held = seed.cursor != nil
+        switch try load.apply(firstReply) {
+        case .whole: return .whole(firstReply)
+        case .tooOld where held: return .needsPages
+        case .tooOld, .applied: break
+        }
         var shown = 0
         var shownAt: ContinuousClock.Instant?
         // The top grows at most every `syncShowEvery` (a fast link answers many replies a frame;
@@ -487,7 +539,8 @@ extension WorkspaceSync {
         await show()
         enum Asked: Sendable {
             case rows([Int])
-            case since
+            /// True for the read's last word (sent with nothing else to ask).
+            case since(Bool)
         }
         var window = SyncWindow(started: started)
         // A setup's reply was sent before `started`: its round trip is not this read's to measure.
@@ -498,14 +551,15 @@ extension WorkspaceSync {
             var sinceOut = false
             var rowsSinceSince = 0
             var replies = 0
+            var rounds = 0
             func send(_ asked: Asked, _ params: [String: Any]) throws {
                 let body = try JSONSerialization.data(withJSONObject: params)
                 out += 1
-                if case .since = asked { sinceOut = true }
+                if case .since(_) = asked { sinceOut = true }
                 let sent = ContinuousClock.now
                 group.addTask { (asked, try await request(body), sent) }
             }
-            while !load.isComplete {
+            while !load.isComplete, !(rounds >= syncChaseRounds && load.wholeHeld) {
                 // Rows first, nearest the top first; a `since` when the rows are all held (the
                 // read's last word) or every few replies while they are read.
                 while out < window.limit {
@@ -514,17 +568,17 @@ extension WorkspaceSync {
                         try send(.rows(batch), load.rowsParams(batch))
                         continue
                     }
-                    if !sinceOut, load.asked.isEmpty { try send(.since, load.sinceParams) }
+                    if !sinceOut, load.asked.isEmpty, rounds < syncChaseRounds { try send(.since(true), load.sinceParams) }
                     break
                 }
-                if !sinceOut, rowsSinceSince >= syncSinceEvery {
-                    try send(.since, load.sinceParams)
+                if !sinceOut, rowsSinceSince >= syncSinceEvery, rounds < syncChaseRounds {
+                    try send(.since(false), load.sinceParams)
                     rowsSinceSince = 0
                 }
                 guard let (asked, reply, sent) = try await group.next() else {
                     // Nothing out and nothing to ask: the order is held and settled, or empty.
-                    if load.isComplete { break }
-                    try send(.since, load.sinceParams)
+                    if load.isComplete || rounds >= syncChaseRounds { break }
+                    try send(.since(true), load.sinceParams)
                     continue
                 }
                 out -= 1
@@ -534,11 +588,20 @@ extension WorkspaceSync {
                 switch asked {
                 case .rows(let ids):
                     rowsSinceSince += 1
-                    if try load.apply(reply, asked: ids) == .whole { group.cancelAll(); return .whole(reply) }
-                case .since:
+                    switch try load.apply(reply, asked: ids) {
+                    case .whole: group.cancelAll(); return .whole(reply)
+                    case .tooOld where held: group.cancelAll(); return .needsPages
+                    case .tooOld, .applied: break
+                    }
+                case .since(let last):
                     sinceOut = false
                     rowsSinceSince = 0
-                    if try load.apply(reply) == .whole { group.cancelAll(); return .whole(reply) }
+                    switch try load.apply(reply) {
+                    case .whole: group.cancelAll(); return .whole(reply)
+                    case .tooOld where held: group.cancelAll(); return .needsPages
+                    case .tooOld, .applied: break
+                    }
+                    if last, !load.isComplete { rounds += 1 }
                 }
                 await show()
                 // What is held so far, kept after every reply (holding is a copy under a lock; the
