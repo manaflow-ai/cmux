@@ -1,5 +1,6 @@
 public import CmuxNextBrowserImport
 public import Foundation
+import os
 
 /// One import a card started, kept on disk after every step so it survives
 /// a quit or crash: a browser import is one step per profile; the other
@@ -168,7 +169,15 @@ public nonisolated struct ImportJobLedger: Codable, Sendable, Equatable {
 
     private struct Readable: Decodable {
         let job: ImportJob?
-        init(from decoder: any Decoder) throws { job = try? ImportJob(from: decoder) }
+        init(from decoder: any Decoder) throws {
+            do {
+                job = try ImportJob(from: decoder)
+            } catch {
+                job = nil
+                Logger(subsystem: "com.cmuxterm.app.next", category: "import")
+                    .error("import ledger: dropped a job it cannot read: \(String(describing: error), privacy: .public)")
+            }
+        }
     }
 
     public func job(_ id: String) -> ImportJob? { jobs.first { $0.id == id } }
