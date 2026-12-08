@@ -48,8 +48,12 @@ The terminals that exist before the acts run --program:
   eraser     a program on the PRIMARY screen that, at each SIGWINCH, writes ESC[2J ESC[3J ESC[H and paints its whole
              screen --repaint-ms later (as Claude Code does);
   altscreen  the same program on the alternate screen (ESC[?1049h);
-  stream     a program that prints a numbered line each 2 ms.
-The program is a Python file that this script writes into a temporary folder. The panes that the acts make are shells.
+  stream     a program that prints a numbered line each 2 ms;
+  editor     vim (no vimrc, no swap file) on a file of 200 numbered lines of 321 characters: a real full-screen
+             program on the alternate screen, which repaints in its own time when its size changes;
+  pager      less on the same file.
+The program of eraser, altscreen and stream is a Python file that this script writes into a temporary folder. The
+panes that the acts make are shells.
 
 The sources, and their limits:
   keys    `debug.key`, one call for each key-down (the `one-key` form of pane-motion-films.py `send_keys`): a real key
@@ -171,11 +175,11 @@ gives after a burst is not +1 for each split, -1 for each close (the zoomed pane
 change in the trace after a key; the pane count of a trace does not change by the sum of its acts. A key whose change
 shows in the window of the next key (it came while the motion before it ran) has `pane_count_in_its_window` in its row.
 
-  terminal-resize-atomic.py --app "<cmux DEV tag.app>" [--scenario column|zoom|all] [--program shell|eraser|altscreen|stream]
+  terminal-resize-atomic.py --app "<cmux DEV tag.app>" [--scenario column|zoom|all] [--program shell|eraser|altscreen|stream|editor|pager]
       [--repaint-ms 40] [--gap-ms 200] [--splits 7] [--runs N] [--host-sample-s 3] [--app-env KEY=VALUE ...]
       [--appearance light|dark] [--reduce-motion] [--split-verb splitRight] [--wrapped-lines N] --out DIR
   terminal-resize-atomic.py --app APP --scenario zoom-type|zoom-stream [--repeats 5] [--settle-ms 700] --out DIR
-  terminal-resize-atomic.py --app APP --scenario key-resize|divider-drag [--program altscreen] [--repaint-ms 0|40|200]
+  terminal-resize-atomic.py --app APP --scenario key-resize|divider-drag [--program altscreen|editor|pager] [--repaint-ms 0|40|200]
       [--repeats 5] --out DIR
   terminal-resize-atomic.py --app APP --scenario create-split [--creates 20] [--create-gap-ms 30] --out DIR
   terminal-resize-atomic.py --app APP --stress [N] [--stress-agents 200] [--mock PATH] --scenario ... --out DIR
@@ -237,7 +241,9 @@ the second run), and one `TERMINAL-RESIZE-ATOMIC` line for each run. Exit 0 = nu
 import argparse, collections, csv, importlib.util, json, os, plistlib, shutil, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PROGRAMS, SCENARIOS = ("shell", "eraser", "altscreen", "stream"), ("column", "zoom")
+PROGRAMS, SCENARIOS = ("shell", "eraser", "altscreen", "stream", "editor", "pager"), ("column", "zoom")
+# The real full-screen programs: each on the alternate screen, each repainting in its own time at a new size.
+REAL_PROGRAMS = {"editor": "vim -u NONE -i NONE -N -n", "pager": "less"}
 RESIZE_SCENARIOS = ("key-resize", "divider-drag")  # two terminals side by side whose sizes change; no pane is made or closed
 PROGRAM_SCENARIOS = RESIZE_SCENARIOS + ("create-split",)  # the by-name scenarios that run --program, as column and zoom do
 MORE_SCENARIOS = ("zoom-type", "zoom-stream") + PROGRAM_SCENARIOS  # asked for by name only: `all` is column and zoom
@@ -1143,6 +1149,11 @@ class Take:
         lines = "ls -la /usr/lib | head -8; pwd; " + (f"echo {long}" if self.opts.wrapped_lines <= 1 else f"yes '{long.strip()}' | head -{self.opts.wrapped_lines} | cat -n")
         if program == "shell":
             text = f"{lines}; touch '{ready}'\r"
+        elif program in REAL_PROGRAMS:
+            page = os.path.join(self.scratch, "terminal_resize_atomic_page.txt")
+            with open(page, "w") as f:
+                f.writelines(f"{number:4d} {long.strip()}\n" for number in range(1, 201))
+            text = f"{lines}; touch '{ready}'; {REAL_PROGRAMS[program]} '{page}'\r"
         else:
             fixture = os.path.join(self.scratch, "terminal_resize_atomic_fixture.py")
             with open(fixture, "w") as f:
@@ -1151,6 +1162,8 @@ class Take:
         self.st.send(tab, text)
         if not self.stress.wait(lambda: os.path.exists(ready), 30, step=0.05):
             raise RunFailed(f"the terminal of the pane {pane} did not run the set-up line in 30 s (program {program})")
+        if program in REAL_PROGRAMS:
+            time.sleep(1.0)  # sleep-ok: the editor or pager starts after the ready file and paints its first screen
         return tab
 
     def typing_preflight(self, tab):
@@ -1761,8 +1774,8 @@ def all_totals(reports):
 # --compare: the reports of earlier runs as one table for each scenario, a group of columns for each label. No app.
 
 NOT_APPLICABLE = "n/a"  # a column that the row cannot have: a close makes no pane, only an unzoom has a cover
-CASE_PROGRAMS = ("shell", "altscreen", "eraser", "stream")  # the cases' order
-CASE_WORDS = {"shell": "shell", "altscreen": "alt screen", "eraser": "eraser", "stream": "stream"}
+CASE_PROGRAMS = ("shell", "altscreen", "editor", "pager", "eraser", "stream")  # the cases' order
+CASE_WORDS = {"shell": "shell", "altscreen": "alt screen", "editor": "editor (vim)", "pager": "pager (less)", "eraser": "eraser", "stream": "stream"}
 KINDS = {"column": ("split", "close", None), "zoom": ("zoom", "unzoom", None)}  # the rows of a case; None: acts that say neither
 KIND_WORDS = {"split": "splits", "close": "closes", "zoom": "zoom", "unzoom": "unzoom", None: "other acts"}
 ZOOMS = ("zoom", "zoom-type", "zoom-stream")  # the scenarios with unzooms
