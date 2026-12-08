@@ -536,6 +536,7 @@ class ApplyTests(RepoCase):
         end = self.commit({"ui-lab/leak.png": "x"})
         output.write_text("")
         argv[argv.index("--from") + 1] = values["marker"]
+        argv[argv.index("--to") + 1] = end
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
             self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
