@@ -5,6 +5,7 @@ over to its re-run route (attempt 2) after about 3 minutes, bounded to pull requ
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
 import sys
 import tempfile
@@ -932,6 +933,37 @@ class BotTokenFirst(unittest.TestCase):
                 client.runs(None, "in_progress", NOW - rescue.WINDOW, NOW)
         self.assertEqual(self.sent(opened), ["Bearer bot-token", "Bearer workflow-token"])
         self.assertIn("quota", str(again.exception))
+
+    def test_a_permission_refusal_keeps_the_bot_as_the_read_pool(self):
+        # 2026-12-08: cmux-bot may not GET /actions/runners (administration read). Its 403 sent that read and every later
+        # one to the spent GITHUB_TOKEN pool for 5 min, so the re-read before each cancel was refused (run 48041784012).
+        client = self.client()
+        def forbidden():
+            return urllib.error.HTTPError("url", 403, "Forbidden", {"X-RateLimit-Remaining": "7000"},
+                                          io.BytesIO(b'{"message": "Resource not accessible by integration"}'))
+        with mock.patch.object(rescue.urllib.request, "urlopen",
+                               side_effect=[forbidden(), self.answer(6999, b'{"id": 1}')]) as opened:
+            self.assertIsNone(rescue.namespace_busy_vcpus(client))
+            self.assertEqual(client.run(1), {"id": 1})
+        self.assertEqual(self.sent(opened), ["Bearer bot-token", "Bearer bot-token"])
+        self.assertEqual(client.read_pool(), "primary")
+
+    def test_the_alarm_names_a_write_pool_under_ten_percent(self):
+        client = self.client()
+        reset = NOW.timestamp() + 600
+        low = mock.MagicMock()
+        low.__enter__.return_value = low
+        low.read.return_value = json.dumps({"resources": {"core": {"remaining": 1249, "limit": 12500,
+                                                                     "reset": reset}}}).encode()
+        with mock.patch.object(rescue.urllib.request, "urlopen", return_value=low):
+            self.assertIn("1249 of 12500", rescue.write_pool_low(client))
+        low.read.return_value = json.dumps({"resources": {"core": {"remaining": 1250, "limit": 12500,
+                                                                     "reset": reset}}}).encode()
+        with mock.patch.object(rescue.urllib.request, "urlopen", return_value=low):
+            self.assertEqual(rescue.write_pool_low(client), "")
+        with mock.patch.object(rescue.urllib.request, "urlopen", side_effect=OSError("down")):
+            self.assertEqual(rescue.write_pool_low(client), "")
+        self.assertEqual(rescue.write_pool_low(object()), "")
 
     def test_both_pools_low_stop_the_pass(self):
         client = self.client()
