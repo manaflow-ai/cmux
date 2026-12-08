@@ -1849,7 +1849,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             self.assertTrue(runs_on.rstrip("} ").endswith("'cmux-gcp-secret-jit-x64'"), name)
 
     def test_key_holding_linux_jobs_follow_linux_runner_through_the_bounded_selector(self) -> None:
-        runs_on = {(workflow, job): line for workflow, job, line in app_key_jobs()}
+        runs_on = {(workflow, job): unrung(line) for workflow, job, line in app_key_jobs()}
         for key in sorted(BOUNDED_SELECTOR_JOBS):
             with self.subTest(job=key):
                 self.assertIn(key, runs_on)

@@ -1994,6 +1994,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_secret_jobs_secret_jit.py
 
+      - name: Validate one-job owned Linux labels spill to Namespace on a re-run
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_linux_spill.py
+
       - name: Validate the CEF publish checksum check
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_check_cef_sums.py
