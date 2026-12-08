@@ -32,11 +32,11 @@ When the newest failed run failed a build leg on a Rust compile error (cmux_tui_
 the tick holds: no rerun and no dispatch, since both build the same source and fail the same way.
 
 CLOUD_MACHINE (cmux_tui_channel_heal.py --cloud-machine; the workflow's second step): the Cloud machine channel
-(files.cmux.com/cmux-tui/channels/cloud-machine.json) is moved only by cmux-machine-channel.yml's point jobs, on push,
-and nothing reran a failed build: 2026-11-28 the kernel OOM-killed the acpmux rustc on both legs of runs 46151055654
+(files.cmux.com/cmux-tui/channels/cloud-machine.json) is moved only by cmux-machine-channel.yml's point jobs, on push
+or a healer dispatch, and nothing reran a failed build: 2026-11-28 the kernel OOM-killed the acpmux rustc on both legs of runs 46151055654
 and 46154021183 and the channel held f3ac175f for about 3 h (cmuxterm-hq goals/fix-running-cloud-channel.md, bound
-60 min; cmux#64759, cmux#64901). That workflow pushes on nearly every merge and has no workflow_dispatch, so this
-mode never dispatches and never waits for runs in flight (some always are). When the oldest missing cmux-tui/ change
+60 min; cmux#64759, cmux#64901). That workflow pushes on nearly every merge and now also accepts a healer
+workflow_dispatch, so this mode waits for its own dispatch while push runs continue in flight. When the oldest missing cmux-tui/ change
 on the branch is over CLOUD_LAG_MIN (25) minutes old, it takes the newest completed run that ran long enough to have
 built (CLOUD_MIN_RUN_MIN, 8 minutes: a run whose plan a newer push replaced ends in seconds, and those are routine),
 reads its jobs once, and reruns its failed jobs when a build-machine-channel job failed and it has attempts left.
@@ -96,7 +96,7 @@ class Run:
     attempt: int
     created: float  # unix seconds
     minutes: float = 0.0  # run_started_at to updated_at: how long the attempt ran
-    event: str = "push"  # push or workflow_dispatch: the heal's own dispatch is the one in-flight run that always blocks
+    event: str = "push"  # push or workflow_dispatch: a healer dispatch stays in flight until its point job runs
 
 
 def _ts(value: str | None) -> float | None:
@@ -118,13 +118,13 @@ def cloud_candidate(lag_min: float | None, runs: list[Run], now: float, *, lag_b
                     min_run_min: float = 8, rerun_max_age_h: float = 6,
                     max_attempt: int = 2) -> tuple[str, int | None, str]:
     """The Cloud machine channel's first step: (fresh | waiting | candidate | none, run_id, why). A candidate is the
-    run whose jobs to read (build_failed decides the rerun). No dispatch: cmux-machine-channel.yml has none."""
+    run whose jobs to read (build_failed decides rerun versus a fresh dispatch)."""
     if lag_min is not None and lag_min < lag_bound:
         return "fresh", None, f"oldest missing cmux-tui/ change {lag_min:.0f} min old (bound {lag_bound:.0f})"
     lag_txt = "unknown" if lag_min is None else f"{lag_min:.0f} min"
     for r in runs:
-        if r.status in IN_FLIGHT and r.attempt > 1:
-            return "waiting", r.id, f"lag {lag_txt}; rerun {r.id} (attempt {r.attempt}) is {r.status}"
+        if r.status in IN_FLIGHT and (r.attempt > 1 or r.event == "workflow_dispatch"):
+            return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}, attempt {r.attempt}) is {r.status}"
     for r in runs:  # newest first
         if r.status != "completed" or r.minutes < min_run_min or now - r.created >= rerun_max_age_h * 3600:
             continue
@@ -139,6 +139,13 @@ def build_failed(jobs: dict) -> list[str]:
     pending job replaced it). A failed twin, point or roll alone is not rerun: it waits on another run's build."""
     return [j.get("name", "") for j in jobs.get("jobs", [])
             if j.get("name", "").startswith("build-machine-channel") and j.get("conclusion") == "failure"]
+
+
+def cloud_recovery_action(candidate_action: str, failed_jobs: list[str]) -> str:
+    """Choose rerun for failed build legs, or dispatch a fresh build when cancellation left no leg to rerun."""
+    if candidate_action != "candidate":
+        return candidate_action
+    return "rerun" if failed_jobs else "dispatch"
 
 
 def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: float = 45,
@@ -275,8 +282,7 @@ def cloud_main(dry: bool) -> int:
     now = time.time()
     commit = channel_commit(os.environ.get("CLOUD_CHANNEL_URL", CLOUD_CHANNEL_URL))
     lag = lag_minutes(commit, branch, now, CLOUD_LAG_PATHS)
-    runs = parse_runs(gh("GET", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/runs?branch={branch}"
-                                f"&event=push&per_page=100"))
+    runs = parse_runs(gh("GET", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/runs?branch={branch}&per_page=100"))
     action, run_id, why = cloud_candidate(lag, runs, now,
                                           lag_bound=float(os.environ.get("CLOUD_LAG_MIN", "25")),
                                           min_run_min=float(os.environ.get("CLOUD_MIN_RUN_MIN", "8")),
@@ -288,13 +294,16 @@ def cloud_main(dry: bool) -> int:
         failed = build_failed(gh("GET", f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100"))
         if failed:
             why += f"; failed builds: {', '.join(failed)}"
-            action = "rerun"
-        else:
-            action, why = "none", why + "; no build-machine-channel job failed"
+        action = cloud_recovery_action(action, failed)
+        if action == "dispatch":
+            why += "; no build-machine-channel job failed, dispatching a fresh build"
     print(f"cloud-channel-heal: channel {commit[:12] or '?'} action={action} {why}")
     if action == "rerun" and not dry:
         gh("POST", f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs")
         print(f"cloud-channel-heal: reran the failed jobs of https://github.com/{repo}/actions/runs/{run_id}")
+    elif action == "dispatch" and not dry:
+        gh("POST", f"repos/{repo}/actions/workflows/{CLOUD_WORKFLOW}/dispatches", {"ref": branch})
+        print(f"cloud-channel-heal: dispatched {CLOUD_WORKFLOW} on {branch}")
     if line:
         print(line)
         return 0 if dry else 1

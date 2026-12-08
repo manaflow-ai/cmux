@@ -110,8 +110,8 @@ class Alarm(unittest.TestCase):
         self.assertIsNone(heal.alarm(24 * 60, [], 0))
 
 
-def built(i, conclusion="failure", attempt=1, minutes=14.0, status="completed", age_h=1.0):
-    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600, minutes)
+def built(i, conclusion="failure", attempt=1, minutes=14.0, status="completed", age_h=1.0, event="push"):
+    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600, minutes, event)
 
 
 class CloudMachine(unittest.TestCase):
@@ -130,6 +130,10 @@ class CloudMachine(unittest.TestCase):
         runs = [built(3, status="in_progress", conclusion=None, attempt=2), built(2)]
         self.assertEqual(heal.cloud_candidate(40, runs, NOW)[:2], ("waiting", 3))
 
+    def test_a_heal_dispatch_in_flight_waits(self):
+        runs = [built(3, status="queued", conclusion=None, event="workflow_dispatch"), built(2)]
+        self.assertEqual(heal.cloud_candidate(40, runs, NOW)[:2], ("waiting", 3))
+
     def test_a_rerun_once_is_enough(self):
         self.assertEqual(heal.cloud_candidate(40, [built(3, attempt=2)], NOW)[0], "none")
 
@@ -146,6 +150,10 @@ class CloudMachine(unittest.TestCase):
             {"name": "request the Cloud VM image roll for this machine build", "conclusion": "failure"}]}
         self.assertEqual(len(heal.build_failed(jobs)), 1)
         self.assertEqual(heal.build_failed({"jobs": [{"name": "twin-x86_64", "conclusion": "failure"}]}), [])
+
+    def test_cancelled_run_without_a_failed_build_dispatches(self):
+        self.assertEqual(heal.cloud_recovery_action("candidate", []), "dispatch")
+        self.assertEqual(heal.cloud_recovery_action("candidate", ["build-machine-channel x86_64"]), "rerun")
 
     def test_parse_runs_reads_the_attempt_length(self):
         runs = heal.parse_runs({"workflow_runs": [{"id": 9, "status": "completed", "conclusion": "cancelled",
