@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileDesign
 import CmuxSpinner
 import SwiftUI
@@ -35,3 +36,4 @@ extension WorkspacesList {
         return loading.contains(scope)
     }
 }
+#endif

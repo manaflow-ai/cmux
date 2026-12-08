@@ -19,7 +19,7 @@ import Foundation
 /// The newest word wins: each row keeps the `seq` it was read at, and a reply read before it (a
 /// reply of a request sent earlier, with two or three out at once) does not replace it; the order
 /// and the tree's identity come from the reply with the highest `seq`.
-struct WorkspaceListLoad: @unchecked Sendable {
+public struct WorkspaceListLoad: @unchecked Sendable {
     // Unchecked: the rows are Foundation JSON values (immutable dictionaries and arrays), copied
     // with the value, never mutated in place.
 
