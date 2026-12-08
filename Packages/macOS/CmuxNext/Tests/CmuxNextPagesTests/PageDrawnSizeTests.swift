@@ -354,6 +354,77 @@ import Testing
     /// A frame that never answers (the web process gone in the wait) must not leave the page unpainted for good: every
     /// later show of it would then keep the tab before it to the hold's limit. After ``PageDrawnSize/giveUp`` it counts
     /// as painted, as it did before it was tracked, and its size stays unknown.
+    /// Settings kept after its tab closed and opened again on another section by a link: the tab showed the old
+    /// section's rows under the new selection for six refreshes (film 2026-12-08). A page asked for a route while
+    /// nobody can see it holds the old route's frame: its paint waits for the page's word that the route is drawn,
+    /// then for a frame, and its host keeps what it showed until then.
+    @Test func aPageReroutedOutOfSightIsUnpaintedUntilItDrewTheRoute() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        shown.page.notePainted()
+        shown.frames.answer()
+        var routes: [@MainActor () -> Void] = []
+        shown.page.drawn.routeWait = { routes.append($0) }
+        shown.page.removeFromSuperview()
+
+        shown.page.reopen(route: "#/other")
+        #expect(!shown.page.hasPainted, "a page that holds another route's frame still counted as painted")
+        #expect(routes.isEmpty && shown.frames.asked.isEmpty, "a page nobody can see was asked for a frame")
+        shown.window.contentView?.addSubview(shown.page)
+        shown.page.drawn.reconcile()
+        #expect(routes.count == 1)
+        #expect(shown.frames.asked.isEmpty, "a frame was asked for before the page said its route is drawn")
+        routes.removeFirst()()
+        #expect(shown.frames.sizes == [wide])
+        #expect(!shown.page.hasPainted)
+        shown.frames.answer()
+        #expect(shown.page.hasPainted)
+        let arrival = try #require(shown.page.drawn.lastArrival)
+        #expect(arrival.cause == .route)
+        #expect(arrival.size == wide)
+    }
+
+    /// A page on screen changes route in sight: its host shows it, so nothing is held.
+    @Test func aPageReroutedInSightKeepsItsPaint() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        shown.page.notePainted()
+        shown.frames.answer()
+        var routes = 0
+        shown.page.drawn.routeWait = { _ in routes += 1 }
+
+        shown.page.reopen(route: "#/other")
+        #expect(shown.page.hasPainted, "a route change the reader watches took the page's paint back")
+        #expect(routes == 0)
+        #expect(shown.page.drawn.lastArrival == nil)
+    }
+
+    /// A page that never says its route is drawn counts as painted at the bound; its late word asks for nothing.
+    @Test func aRouteThatNeverAnswersCountsAfterTheBound() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        shown.page.notePainted()
+        shown.frames.answer()
+        var routes: [@MainActor () -> Void] = []
+        shown.page.drawn.routeWait = { routes.append($0) }
+        shown.page.isHidden = true
+        shown.page.reopen(route: "#/other")
+        shown.page.isHidden = false
+        shown.page.drawn.reconcile()
+        #expect(routes.count == 1 && !shown.page.hasPainted)
+        try await shown.clock.waitForSleeper()
+        shown.clock.advance(by: PageDrawnSize.giveUp)
+        await until { shown.page.hasPainted }
+        #expect(shown.page.drawn.lastArrival?.gaveUp == true)
+        #expect(shown.page.drawn.lastArrival?.cause == .route)
+        let asked = shown.frames.asked.count
+        routes.removeFirst()()
+        #expect(shown.frames.asked.count == asked, "a route's word after the bound asked for a frame of the old wait")
+    }
+
     @Test func aPaintWhoseFrameNeverAnswersCountsAfterTheBound() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let shown = try await showPage(narrow)

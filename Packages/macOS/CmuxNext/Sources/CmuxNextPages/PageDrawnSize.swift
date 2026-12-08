@@ -39,9 +39,9 @@ public final class PageDrawnSize {
     /// One wait for the frame at the page's size before the page counted as painted.
     public struct Arrival: Sendable, Equatable {
         /// `document`: a new document's or a claim's first paint. `resized`: the page was shown at another size than
-        /// the frame it held.
+        /// the frame it held. `route`: its host asked it for a route while nobody could see it (``routed()``).
         /// `returned`: a kept page's first return to a window, at the size of the frame it held (``returns()``).
-        public enum Cause: String, Sendable { case document, resized, returned }
+        public enum Cause: String, Sendable { case document, resized, route, returned }
         public var cause: Cause
         /// The size the frame was laid out for.
         public var size: CGSize
@@ -95,6 +95,13 @@ public final class PageDrawnSize {
     private lazy var settleTimer = DemandTimer(owner: "page.drawn-size", clock: clock)
     /// In place of the page's frame wait: `swift test` windows get no compositor frames.
     var frameWait: (@MainActor (CGSize, @escaping @MainActor () -> Void) -> Void)?
+    /// In place of the page's word that the route it was asked for is drawn (``routed()``), ahead of ``frameWait``.
+    var routeWait: (@MainActor (@escaping @MainActor () -> Void) -> Void)?
+    /// Asks the page (webviews/src/pages/shared/routeDrawn.ts); a page with no router to ask answers at once.
+    static let routeDrawnScript = "const drawn = globalThis.__cmuxRouteDrawn; if (typeof drawn === \"function\") await drawn();"
+    /// What the page runs before a frame wait (``PageWebView/afterFrame(at:_:)``): while a rerouted page's paint is
+    /// owed, the question whether the route is drawn, so no frame of the route it showed before counts.
+    var framePrelude: String { owes == .route ? Self.routeDrawnScript : "" }
 
     init(_ page: PageWebView) {
         self.page = page
@@ -178,6 +185,19 @@ public final class PageDrawnSize {
         returns()
     }
 
+    /// Its host asks the page for a route (``PageWebView/reopen(route:)``) while nobody can see it: kept out of its
+    /// window after its tab closed, or hidden. The frame it holds is the route it showed, and its router draws the
+    /// new one only once that route's reads answered: shown at once, Settings opened on Appearance by a link showed
+    /// General's rows under the new selection for six refreshes (film 2026-12-08). Its paint is taken back until the
+    /// page said the route is drawn and presented a frame at its size, so its host keeps what it showed until then.
+    /// A page on screen changes route in sight, as before.
+    func routed() {
+        guard let page, page.hasPainted, !page.showsChromium, page.window == nil || page.isHiddenOrHasHiddenAncestor else { return }
+        tracks = true
+        page.paintedUptime = nil // forgets the size; the wait starts at the event that asked for the route
+        owes = .route
+    }
+
     /// The view that hosts the page (a page tab's) came on screen: into a window, or unhidden, with the frame it has
     /// there. The page is tracked from here on, so a claimed page's paint waits for its frame (``confirmPaint()``); a
     /// painted one that holds another size's frame has its paint taken back (``redrawIfStale()``), and the pane that
@@ -248,7 +268,10 @@ public final class PageDrawnSize {
         wait = .asked(now)
         if owes != nil { boundOwedWait(generation) }
         let done: @MainActor () -> Void = { [weak self] in self?.answered(now, generation) }
-        if let frameWait { frameWait(now, done) } else { page?.afterFrame(at: now) { done() } }
+        // A rerouted page's frame counts only after the page drew the route: its frame wait asks that first (``framePrelude``).
+        guard let frameWait else { page?.afterFrame(at: now) { done() }; return }
+        let frame: @MainActor () -> Void = { [weak self] in if self?.generation == generation { frameWait(now, done) } }
+        if owes == .route, let routeWait { routeWait(frame) } else { frame() }
     }
 
     /// Waits for `size` to stay before the page is asked. One deadline at a time: a resize's layouts, one a refresh,
