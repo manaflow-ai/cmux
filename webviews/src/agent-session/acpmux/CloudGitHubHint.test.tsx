@@ -82,11 +82,18 @@ describe("CloudGitHubHint", () => {
 
     const strip = container!.querySelector<HTMLElement>("[data-cloud-github-hint]")!;
     expect(strip).not.toBeNull();
-    expect(strip.textContent).toContain("cmux GitHub App is recommended");
+    expect(strip.getAttribute("data-fit")).toBe("line");
+    expect(strip.querySelector('[data-testid="cloud-github-hint-body"]')!.textContent).toContain(
+      "cmux GitHub App is recommended",
+    );
+    expect(strip.querySelector('[data-testid="cloud-github-hint-short"]')!.textContent).toBe("GitHub App recommended");
+    expect(strip.querySelector(".acpmux-cloud-hint-text")!.getAttribute("title")).toBe(
+      "Set up GitHub for Cloud — installing the cmux GitHub App is recommended.",
+    );
 
     const setupBtn = strip.querySelector<HTMLButtonElement>('[data-testid="cloud-github-hint-setup"]')!;
     const closeBtn = strip.querySelector<HTMLButtonElement>('[data-testid="cloud-github-hint-close"]')!;
-    expect(setupBtn.textContent).toBe("Set up GitHub");
+    expect(setupBtn.textContent).toBe("Set up");
 
     await act(async () => setupBtn.click());
     expect(setupClicks).toBe(1);

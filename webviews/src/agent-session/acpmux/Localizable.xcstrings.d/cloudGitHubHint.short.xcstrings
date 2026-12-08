@@ -1,0 +1,33 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudGitHubHint.short" : {
+      "comment" : "Agent pane: short form of the inline Cloud GitHub setup strip above the composer shown when the pane is narrow, recommending the cmux GitHub App",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "needs_review", "value" : "يُنصح بتطبيق GitHub App" } },
+        "bs" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App preporučen" } },
+        "da" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App anbefales" } },
+        "de" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App empfohlen" } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "GitHub App recommended" } },
+        "es" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App recomendada" } },
+        "fr" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App recommandée" } },
+        "it" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App consigliata" } },
+        "ja" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App を推奨" } },
+        "km" : { "stringUnit" : { "state" : "needs_review", "value" : "ណែនាំ GitHub App" } },
+        "ko" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App 권장" } },
+        "nb" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App anbefales" } },
+        "pl" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App zalecana" } },
+        "pt-BR" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App recomendado" } },
+        "ru" : { "stringUnit" : { "state" : "needs_review", "value" : "Рекомендуется GitHub App" } },
+        "th" : { "stringUnit" : { "state" : "needs_review", "value" : "แนะนำ GitHub App" } },
+        "tr" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub App önerilir" } },
+        "uk" : { "stringUnit" : { "state" : "needs_review", "value" : "Рекомендовано GitHub App" } },
+        "vi" : { "stringUnit" : { "state" : "needs_review", "value" : "Khuyên dùng GitHub App" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "needs_review", "value" : "推荐使用 GitHub App" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "needs_review", "value" : "建議使用 GitHub App" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

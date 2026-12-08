@@ -9,7 +9,7 @@
         "bs" : { "stringUnit" : { "state" : "needs_review", "value" : "Postavite GitHub za Cloud mašine — preporučuje se instalacija cmux GitHub App aplikacije." } },
         "da" : { "stringUnit" : { "state" : "needs_review", "value" : "Opsæt GitHub til Cloud-maskiner — det anbefales at installere cmux GitHub App." } },
         "de" : { "stringUnit" : { "state" : "needs_review", "value" : "Richte GitHub für Cloud-Maschinen ein — die Installation der cmux GitHub App wird empfohlen." } },
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Set up GitHub for Cloud machines — installing the cmux GitHub App is recommended." } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Set up GitHub for Cloud — installing the cmux GitHub App is recommended." } },
         "es" : { "stringUnit" : { "state" : "needs_review", "value" : "Configura GitHub para máquinas Cloud — se recomienda instalar cmux GitHub App." } },
         "fr" : { "stringUnit" : { "state" : "needs_review", "value" : "Configurez GitHub pour vos machines Cloud — installer cmux GitHub App est recommandé." } },
         "it" : { "stringUnit" : { "state" : "needs_review", "value" : "Configura GitHub per le macchine Cloud — consigliamo di installare cmux GitHub App." } },
