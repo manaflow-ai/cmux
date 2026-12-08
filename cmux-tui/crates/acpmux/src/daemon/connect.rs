@@ -48,7 +48,9 @@ where
             !owner.is_current() && owner.liveness() == cmux_supervise_core::Liveness::Alive
         })
     };
-    if !starting() {
+    // A keeper holds the socket and no daemon holds the lock: the dial below would sit in the
+    // keeper backlog for the whole budget (8 s per restart, RFD 0082 path 8); the start follows.
+    if !starting() || keeper_without_daemon(home) {
         return None;
     }
     // timeout: a daemon that holds the home and never binds is a hung start; the caller's own
