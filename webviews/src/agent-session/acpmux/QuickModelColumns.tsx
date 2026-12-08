@@ -88,10 +88,7 @@ const STARRED_TAB = "\u0000starred";
 type Face = { id: string; name: string; glyph?: "key" | "person" };
 
 function faceOf(account: ChatAccount | undefined, fallback: string): Face {
-  // A sign-in acpmux names by email (a Google account for Antigravity or Gemini CLI) draws its
-  // initial, so two accounts look different (Leo, 2026-11-30: "i have a couple google accounts").
-  if (!account)
-    return { id: fallback, name: fallback, ...(fallback.includes("@") ? {} : { glyph: "person" as const }) };
+  if (!account) return { id: fallback, name: fallback, glyph: "person" };
   return { id: account.id, name: account.name, ...(account.kind === "direct-api-key" ? { glyph: "key" } : {}) };
 }
 
