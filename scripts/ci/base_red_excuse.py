@@ -9731,6 +9731,29 @@ def checkout_death(repo: str, base: str, sha: str, job: dict, log: str | None, g
 OWN_RED = re.compile(r"^\s*(?:##\[error\])?(?P<file>[\w./-]+\.py): FAILED: (?P<said>\d+ new failing test\(s\) "
                      r"\(failing at head, not at the merge base\):.*)$")
 OWN_RED_HINTS = "own-red-hints"
+# A deterministic guard judges only the change it is given (a pinned copy edited against its digest, a new file where
+# none may be added), so its red is the change's own whatever the base shows. Each such guard prints this mark in its
+# failure message, and only on a failure (cmux-infra tools/land_judge/rules/base_red.py DETERMINISTIC_GUARD_MARK, the
+# same string). 2026-12-08, cmux#77559: its edit to the pinned scripts/ci/cmux-tui-test-target.sh failed
+# tests/test_scripts_ci_moved_to_cmux_infra.py with this mark, but the head was compared with a base verdict whose log
+# step_owners could not place. The refusal said only "its red base verdict's log does not map one to one onto its
+# steps", twice (20:44Z, 21:55Z), and the guard's own "edit it in manaflow-ai/cmux-infra" was never shown.
+DETERMINISTIC_GUARD_MARK = "[deterministic guard]"
+# What an assertion's repr puts before the guard's own message on its line.
+REPR_LEAD = "+-'\" "
+# Shown of the guard's message in a refusal.
+GUARD_SAID_MAX = 500
+
+
+def deterministic_guard_red(view: "FailedView | Unplaced", log: str) -> str | None:
+    """The guard's message in a red head's failed output that carries DETERMINISTIC_GUARD_MARK, or None. Read from
+    its failed steps' sections (VIEW), or from its whole LOG when step_owners does not place it (a guard prints the
+    mark only on a failure). The runner's echo of a step's script is never read (lines_of)."""
+    lines = lines_of(view_text(view)) if isinstance(view, FailedView) else test_reds.lines_of(log)
+    found = [line.strip().lstrip(REPR_LEAD) for line in lines if DETERMINISTIC_GUARD_MARK in line]
+    # The guard's own message line, before an assertion's repr of it.
+    first = next((line for line in found if line.startswith(DETERMINISTIC_GUARD_MARK)), None)
+    return first or (found[0] if found else None)
 
 
 def own_red_hint(log: str) -> str | None:
@@ -9797,6 +9820,12 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
         except Refused:
             pass
     view = failed_view(job, head_log, step_names=names, base=False)
+    # Before any base read: a deterministic guard's red is the change's own, so no base verdict can excuse it, and
+    # the refusal says what the guard said (DETERMINISTIC_GUARD_MARK).
+    if (said := deterministic_guard_red(view, head_log)) is not None:
+        raise Refused(f"'{name}' is a deterministic guard's red ({DETERMINISTIC_GUARD_MARK} in its failed output): "
+                      f"{said[:GUARD_SAID_MAX]}; a deterministic guard judges only this change, so its red is the "
+                      "PR's own whatever the base shows: fix it on this head")
     early = signature(view)
     if any(str(step.get("name") or "") in ROLLUP_STEPS for step in job.get("steps") or []):  # step-name: classify
         # The rollup's own list, for a check run that carries no annotation of it (rolled_up_reds).

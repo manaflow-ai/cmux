@@ -647,13 +647,16 @@ ONE_MINI_THEN = re.compile(r"vars\.CI_NIGHTLY_MINI != '' && [^|]+ && \d+ \|\| (.
 
 
 def mode_off_timeout(value: object) -> str:
-    """A timeout-minutes value with one-mini mode off."""
+    """A timeout-minutes value with one-mini mode off; a constant expression (`${{ 75 }}`) is its number."""
     one_mini = ONE_MINI_TIMEOUT.fullmatch(str(value))
     if one_mini:
-        return one_mini.group(1)
-    whole = gh_expressions.STRIPPED.fullmatch(str(value))
-    then = ONE_MINI_THEN.fullmatch(whole.group(1)) if whole else None
-    return f"${{{{ {then.group(1)} }}}}" if then else str(value)
+        out = one_mini.group(1)
+    else:
+        whole = gh_expressions.STRIPPED.fullmatch(str(value))
+        then = ONE_MINI_THEN.fullmatch(whole.group(1)) if whole else None
+        out = f"${{{{ {then.group(1)} }}}}" if then else str(value)
+    constant = re.fullmatch(r"\$\{\{\s*(\d+)\s*\}\}", out.strip())
+    return constant.group(1) if constant else out
 
 
 # A job timeout that differs on nightly-next: `${{ ... track == 'nightly-next' && NEXT || OTHER }}`.

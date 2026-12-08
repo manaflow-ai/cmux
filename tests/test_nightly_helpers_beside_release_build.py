@@ -224,7 +224,11 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('background_build.py join --state "$state" acpmux', script)
 
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):
-        self.assertEqual(self.index(RELEASE) + 1, self.index(BUNDLE))
+        # A "Shadow: ..." step only observes (cmux 2026-12-08 put the golden compile compare here); the bundle is
+        # still the first step that acts after the release build.
+        names = [s.get("name", "") for s in self.app["steps"]]
+        after = [n for n in names[self.index(RELEASE) + 1:] if not n.startswith("Shadow")]
+        self.assertEqual(after[0], BUNDLE)
         run = self.step(BUNDLE)["run"]
         for helper, script, require in (("optchat-chief", "bundle-optchat-chief.sh", "CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1"),
                                         ("mobile-host", "bundle-mobile-host.sh", "CMUX_NEXT_REQUIRE_MOBILE_HOST=1"),
