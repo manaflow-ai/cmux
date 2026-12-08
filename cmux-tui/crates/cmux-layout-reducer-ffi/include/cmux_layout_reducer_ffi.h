@@ -1237,6 +1237,10 @@ int32_t cmux_shown_resize_dock_width(const CmuxShownResizeDock *docks, size_t co
                                      double gap, double minimum_width, CmuxShownResizeBounds *out);
 /* the move and the two width pairs to try, first to second; the caller keeps the first that places right */
 int32_t cmux_shown_resize_trade(const CmuxShownResizeTrade *input, CmuxShownResizeTradeAnswer *out);
+/* the same on a strip with outer_gap at each of its two ends (none under the Shell style); input->gap is the one
+   between two columns, and cmux_shown_resize_trade is this with outer_gap == input->gap */
+int32_t cmux_shown_resize_trade_with_outer_gap(const CmuxShownResizeTrade *input, double outer_gap,
+                                               CmuxShownResizeTradeAnswer *out);
 /* writes every row's height (out_count == input->count) */
 int32_t cmux_shown_resize_row_heights(const CmuxShownResizeRows *input, int64_t *out, size_t out_count);
 
