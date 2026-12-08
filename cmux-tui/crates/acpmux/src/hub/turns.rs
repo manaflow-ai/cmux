@@ -916,7 +916,7 @@ impl Hub {
                     tracing::info!(session = %session.id, "agent start ended by the shutdown: {e}");
                     e = super::shutdown::shutting_down_error();
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -971,7 +971,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            
+
             drop(guard);
             return Err(e);
         }
@@ -984,7 +984,7 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -1117,7 +1117,7 @@ impl Hub {
                     child.kill().await;
                 }
                 self.forum_turn_end(session, &told, false);
-                
+
                 drop(guard);
                 return Err(e);
             }
@@ -1127,23 +1127,14 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                
+
                 drop(guard);
                 return Err(e);
             }
         };
-        // The remote floor fired before the prompt went out (a mode write
-        // in the gap): the prompt is not sent. After this point the floor's
-        // cancel reaches the agent after the prompt (`remote_floor.rs`).
-        // A machine's Full access that ended since the dispatch check (`full_access_hold`).
-        let full_access_ended = || {
-            self.full_access_hold(&session.meta(), control, device.as_deref())
-                .err()
-                .map(|_| "remote.full_access_device")
-        };
-        if control == Control::Web
-            && let Some(reason) = self.remote_floor_breach(session).or_else(full_access_ended)
-        {
+        // The floor fired, or a sender's Full access ended, since the dispatch check: the
+        // prompt is not sent (`remote_floor.rs` `floor_before_prompt`).
+        if let Some(reason) = self.floor_before_prompt(session, control, device.as_deref()) {
             let e = RpcError::new(-32000, "the remote floor cancelled this turn before its prompt")
                 .with_data(json!({"reason": reason}));
             self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined, &rules);
@@ -1151,7 +1142,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            
+
             drop(guard);
             return Err(e);
         }
@@ -1201,7 +1192,6 @@ impl Hub {
             confirm_team_write || delivers_context,
             None,
             || {
-                
                 if delivers_context {
                     let mut m =
                         session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1492,7 +1482,7 @@ impl Hub {
                 carried.as_deref(),
             )
             .await;
-        
+
         if let Some(c) = &carried {
             self.start_carried(session, &child, &turn_id, c, guard.take_slot(), install_turn);
         }

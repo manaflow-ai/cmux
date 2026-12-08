@@ -278,6 +278,15 @@ pub(super) async fn handle_notification(
     mut params: Value,
 ) {
     super::remote_guard::note_vouched_phone(hub, conn, &params);
+    // A paired phone's connection that runs nothing more (a replaced credential, a removed phone,
+    // its Full access gone off): its notifications neither, as its requests (`pairing.rs` `gate`).
+    if let Some(refusal) = super::pairing::device_refusal(hub, conn) {
+        if m == method::SESSION_CANCEL {
+            let sent = params.get("sessionId").cloned().unwrap_or(Value::Null);
+            cancel_refused::tell(hub, conn, &sent, &refusal);
+        }
+        return;
+    }
     match m {
         method::SESSION_CANCEL => {
             // Notifications have no response channel, but they still cross
@@ -932,22 +941,7 @@ async fn new_on_peer(
     {
         return Err(RpcError::no_peer(peer_name));
     }
-    // A new chat started while the peer's link is coming back (a network that just returned)
-    // waits for it, as a prompt does (`wait_for_prompt_link`), instead of being refused in a few
-    // ms as not sent: its ask makes the next attempt come within a second (`peer_wanted.rs`).
-    // Before the feature checks below: a link that is down lists no features. A peer down past
-    // its outage window, or whose login was refused, is refused at once by the request, as before.
-    if !peer.ready() && peer.reconnects_soon() {
-        tokio::select! {
-            _ = super::peer_forward::await_link(&peer, super::peer_forward::PROMPT_LINK_WAIT) => {}
-            () = conn.closed() => {
-                return Err(RpcError::internal("the client closed the connection"));
-            }
-        }
-    }
-    if super::trust_gate::gated(conn.origin, params) && !peer.supports_trust_gate() {
-        return Err(super::trust_gate::peer_unsupported(&peer.name));
-    }
+    let trust_link = session_new::prepare_peer_link(&peer, conn, params).await?;
     // A provisioned VM holds one parent session (`hub/agent_vm.rs`): a second
     // parent-less start there is refused. A sub-session start names its parent,
     // or omits it and an agent caller's own session is its parent (`lineage.rs`).
@@ -983,13 +977,13 @@ async fn new_on_peer(
     // own chat, asking, as before the start level was carried (`Carried::Person`).
     let asking = (carried == crate::hub::full_access_children::Carried::Person)
         .then(|| crate::hub::full_access_children::without_carried_policy(&p));
-    let started = match super::remote_guard::hint::new_on(&peer, params, p).await {
+    let started = match super::remote_guard::hint::new_on(&peer, params, p, trust_link).await {
         Err(e)
             if asking.is_some()
                 && e.data.as_ref().is_some_and(|d| d.get("fullAccessRefusedBy").is_some()) =>
         {
             let asking = asking.unwrap_or_default();
-            super::remote_guard::hint::new_on(&peer, params, asking).await
+            super::remote_guard::hint::new_on(&peer, params, asking, trust_link).await
         }
         r => r,
     };
@@ -3097,9 +3091,7 @@ async fn dispatch_method(
         | method::MUX_CHAT_MOVE
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
-        | method::MUX_AUTO_SESSION_TRANSCRIPT => {
-            Err(RpcError::method_not_found(m))
-        }
+        | method::MUX_AUTO_SESSION_TRANSCRIPT => Err(RpcError::method_not_found(m)),
         // One tag with a session as its value: never another tag (`_acpmux/tag`).
         method::MUX_SIDE => {
             let s = hub.resolve(session_key(&params)?)?;
@@ -3220,7 +3212,18 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("machine is required"))?;
             let generation =
                 generation.ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let _ = (s, prompt_id, workspace, machine, generation, attempt_id, budget, expires, cancellation, ended);
+            let _ = (
+                s,
+                prompt_id,
+                workspace,
+                machine,
+                generation,
+                attempt_id,
+                budget,
+                expires,
+                cancellation,
+                ended,
+            );
             Err(RpcError::invalid_params("cloud turn preparation is retired"))
         }
         method::AGENT_SESSION_TURN_ABANDON => {
