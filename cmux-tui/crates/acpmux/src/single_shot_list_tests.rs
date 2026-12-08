@@ -196,6 +196,12 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     ("cli/place.rs", "method::MUX_SESSIONS", 1, "7b part two: placement"),
     ("cli/run/session_move.rs", "method::MUX_SESSIONS", 1, "7b part two: a session's move"),
     ("cli/run/rebalance.rs", "method::MUX_SESSIONS", 1, "7b part two: rebalance's local rows"),
+    (
+        "cli/run/session_move_cleanup.rs",
+        "method::MUX_SESSIONS",
+        1,
+        "7b part two: a move's exclusive check on its source",
+    ),
 ];
 
 /// v1 while a hub machine is listed (decision 210): the one read that says whether the daemon
