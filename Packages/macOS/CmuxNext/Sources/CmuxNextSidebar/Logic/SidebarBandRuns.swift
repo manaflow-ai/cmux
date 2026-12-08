@@ -13,6 +13,24 @@ import Foundation
 // an item from one run to another changes no key, so both blocks keep their views and the item slides. Only the
 // group it follows being pinned, unpinned or moved gives a run another key.
 
+extension SidebarModel {
+    /// The top-level groups each document section lists rows of in this window, by section id: where a band's
+    /// items are cut into runs (`SidebarBandRuns.cut`).
+    var bandGroups: [String: Set<String>] {
+        var groups: [String: Set<String>] = [:]
+        for section in sections {
+            guard case let .custom(custom) = section.kind else { continue }
+            for case let .group(group) in section.nodes where group.parent == nil {
+                groups[custom.id, default: []].insert(group.id.rawValue)
+            }
+        }
+        return groups
+    }
+
+    /// Each band section's items and groups in document order, by section id (`SidebarDocProjection.bandOrder`).
+    var bandOrders: [String: [String]] { docDrag?.document?.shown?.bandOrder ?? [:] }
+}
+
 /// One band section's items, cut into the runs between its groups.
 nonisolated struct SidebarBandRuns: Hashable, Sendable {
     /// The items of one block row.
@@ -29,6 +47,8 @@ nonisolated struct SidebarBandRuns: Hashable, Sendable {
     /// The leading run first (it is there when it holds nothing too: the section's header and its drop zone are
     /// its block's), then each run that holds an item, in the document's order.
     var runs: [Run]
+    /// The section's rows in the document's order: the items its blocks draw and its groups that list rows here.
+    var sequence: [String]
 
     private static let separator = "|after:"
 
@@ -78,14 +98,48 @@ nonisolated struct SidebarBandRuns: Hashable, Sendable {
             previous = anchor
         }
         runs = [Run(key: section, after: nil, items: leading)]
+        sequence = leading
         for anchor in anchors {
+            sequence.append(anchor)
             guard let items = byAnchor[anchor], !items.isEmpty else { continue }
             runs.append(Run(key: Self.key(section: section, after: anchor), after: anchor, items: items))
+            sequence += items
         }
     }
 
     /// The run that draws `item`.
     func run(of item: String) -> Run? {
         runs.first { $0.items.contains(item) }
+    }
+
+    /// The keys of the runs after the leading one, in order (`SidebarLayoutOptions.blockRuns`).
+    var laterKeys: [String] { runs.dropFirst().map(\.key) }
+
+    /// `shown` (the document sections the list draws) as the list's block entries, by block key: one per section,
+    /// and for a band whose groups sit between its items one per run, each the section with that run's items.
+    /// `orders`: each band's items and groups in document order (`SidebarDocProjection.bandOrder`); `groups`: the
+    /// top-level groups that list rows here, by section. `bands` holds only the sections cut into more than one
+    /// run: a band with no group between its items is the one entry under its own id it always was.
+    static func cut(_ shown: [LayoutSection], orders: [String: [String]], groups: [String: Set<String>])
+        -> (sections: [String: LayoutSection], bands: [String: SidebarBandRuns]) {
+        var sections: [String: LayoutSection] = [:], bands: [String: SidebarBandRuns] = [:]
+        for section in shown {
+            let id = section.id.rawValue
+            guard sections[id] == nil else { continue }
+            sections[id] = section
+            guard section.content == .items, let order = orders[id], let listed = groups[id], !listed.isEmpty else { continue }
+            let band = SidebarBandRuns(section: id, items: section.items.map(\.id.rawValue), groups: listed, order: order)
+            guard band.runs.count > 1 else { continue }
+            let items = Dictionary(section.items.map { ($0.id.rawValue, $0) }, uniquingKeysWith: { first, _ in first })
+            for run in band.runs {
+                var part = section
+                part.items = run.items.compactMap { items[$0] }
+                // The section's header is the leading run's.
+                if run.after != nil { part.showsTitle = false }
+                sections[run.key] = part
+            }
+            bands[id] = band
+        }
+        return (sections, bands)
     }
 }

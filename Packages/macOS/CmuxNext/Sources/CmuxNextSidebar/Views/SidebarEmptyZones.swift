@@ -86,7 +86,8 @@ import AppKit
         let height = list.metrics.emptySectionHeight + list.displayed.rowSpacing
         if let blocks = list.blocks, onDocument {
             // A collapsed one too: its title is all it draws, and the drag still drops into it.
-            for (id, section) in blocks.sections where section.items.isEmpty && takes(drag, id) {
+            // A band cut into runs is empty when every run is (`SidebarListBlocks.items(of:)`).
+            for id in blocks.sectionIDs where blocks.items(of: id).isEmpty && takes(drag, id) {
                 guard let block = shown.first(where: { $0.key == .block(id) }), block.height > 0,
                       !shown.contains(where: { $0.key == .emptySection(.custom(id)) }) else { continue }
                 let under = shown.first { $0.y >= block.maxY - 0.5 && $0.key != block.key }
@@ -94,7 +95,7 @@ import AppKit
                                   anchor: block.key, anchorY: block.y))
             }
         }
-        let pinnedItems = list.blocks?.sections[SidebarDocStore.pinnedSection]?.items ?? []
+        let pinnedItems = list.blocks?.items(of: SidebarDocStore.pinnedSection) ?? []
         if !zones.contains(where: { $0.id == SidebarDocStore.pinnedSection }), !drag.keepsPinned, takes(drag, SidebarDocStore.pinnedSection),
            pinnedItems.allSatisfy({ drag.docItems?.contains($0.id.rawValue) == true }),
            !list.displayed.rows.contains(where: { isPinnedZone($0.key) }) {

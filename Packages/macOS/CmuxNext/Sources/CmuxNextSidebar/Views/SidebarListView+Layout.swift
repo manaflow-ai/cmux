@@ -134,13 +134,19 @@ extension SidebarListViewComponents {
             o.gapHeight = metrics.rowHeight
         }
         o.blockHeights = blockHeights(includeGap: includeGap)
+        // A band whose groups sit between its items draws one block row per run (`SidebarBandRuns`).
+        if let blocks, !blocks.bands.isEmpty { o.blockRuns = blocks.blockRuns }
         o.collapsedDocSections = Set(model.collapsedLayoutSections.map(\.rawValue))
         // A drag's start moves no row: a section the drag empties keeps a drop zone in the dragged rows' place, and an
         // empty one opens its zone only as the drag reaches it (`SidebarEmptyZones`).
         if let blocks, let moving = shownDrag?.docItems.map(Set.init) {
-            o.emptyDocSections = Set(blocks.sections.filter { !$0.value.items.isEmpty && $0.value.items.allSatisfy { moving.contains($0.id.rawValue) } }.keys)
+            // A section's items are every block's that draws them (`SidebarListBlocks.items(of:)`).
+            o.emptyDocSections = Set(blocks.sectionIDs.filter { id in
+                let items = blocks.items(of: id)
+                return !items.isEmpty && items.allSatisfy { moving.contains($0.id.rawValue) }
+            })
             // Only an empty section (or one the drag empties) opens a zone: one that keeps items takes the drop among them.
-            if let open = shownDrag?.openZone, blocks.sections[open]?.items.allSatisfy({ moving.contains($0.id.rawValue) }) ?? true {
+            if let open = shownDrag?.openZone, blocks.sections[open] == nil || blocks.items(of: open).allSatisfy({ moving.contains($0.id.rawValue) }) {
                 o.emptyDocSections.insert(open)
             }
         }
@@ -161,6 +167,11 @@ extension SidebarListViewComponents {
         if includeGap, drag.pinTarget == nil, drag.group == nil, case let .position(position) = drag.target {
             o.gap = position
             o.gapHeight = drag.gapHeight
+            // A drop right after a band's group opens its gap under that group's rows, above the run that follows it.
+            if position.group == nil, let target = drag.docTarget, target.parent == nil, target.before == nil, let group = target.after,
+               blocks?.bands[target.section]?.runs.contains(where: { $0.after == group }) == true {
+                o.gapLeadsRuns = true
+            }
         }
         return o
     }

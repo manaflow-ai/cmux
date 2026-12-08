@@ -87,8 +87,16 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var excludedGroup: GroupID?
     /// A listed document item removed from the layout (being dragged).
     public var excludedItem: String?
-    /// The height of each document section's block (its items in its own arrangement), by section id.
+    /// The height of each document section's block (its items in its own arrangement), by section id; a later run
+    /// of a band (`blockRuns`) by its own key.
     public var blockHeights: [String: CGFloat] = [:]
+    /// The block rows a band section draws under its groups, by section id: the keys of its runs after the leading
+    /// one, in document order (`SidebarBandRuns`). Each draws under the rows of the group its key names. No entry:
+    /// the section's items are one block, before its groups.
+    public var blockRuns: [String: [String]] = [:]
+    /// The drop gap among a band section's groups opens right under the group before it, above the run that
+    /// follows that group (a drop right after the group); false: right above the group it opens before.
+    public var gapLeadsRuns = false
     /// Document sections folded by their header: their groups do not list.
     public var collapsedDocSections: Set<String> = []
     /// Document sections whose block draws no item (at most a title) during a drag: each opens a one-row drop

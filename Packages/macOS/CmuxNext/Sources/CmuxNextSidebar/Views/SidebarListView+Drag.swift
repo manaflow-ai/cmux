@@ -292,8 +292,7 @@ extension SidebarListViewComponents {
             if let row = geometry.row(for: hit.slot) {
                 target = SidebarDocDrag.display(hit, row: row)
             } else {
-                blockTarget = SidebarBlockGap(section: hit.slot.section,
-                                              index: blockIndex(docTarget, section: hit.slot.section, moving: drag.docItems ?? []))
+                blockTarget = blockGap(docTarget, section: hit.slot.section, moving: drag.docItems ?? [])
             }
         }
         guard target != drag.target || blockTarget != drag.blockTarget else { return }
