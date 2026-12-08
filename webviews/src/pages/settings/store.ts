@@ -385,9 +385,16 @@ export class SettingsStore {
     // Subscribe all at once (one round trip), before the reads, so no change lands between.
     const listening = Promise.all([
       this.listen("cmux.settings.host.changed", (host) => this.queryClient.setQueryData(settingsKeys.host, host)),
-      this.listen("cmux.settings.accounts.changed", (accounts) =>
-        this.queryClient.setQueryData(settingsKeys.accounts, accounts),
-      ),
+      this.listen("cmux.settings.accounts.changed", (accounts) => {
+        const prev = this.queryClient.getQueryData<AccountsState>(settingsKeys.accounts);
+        this.queryClient.setQueryData(settingsKeys.accounts, accounts);
+        const scopeOf = (state: AccountsState | undefined) =>
+          `${state?.cmux.detail ?? ""}\0${state?.teams?.options.find((option) => option.active)?.id ?? ""}`;
+        if (prev === undefined || scopeOf(prev) !== scopeOf(accounts)) {
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "cloudInference"] });
+          void this.queryClient.invalidateQueries({ queryKey: [...settingsKeys.all, "billing"] });
+        }
+      }),
       this.listen("cmux.settings.harnesses.changed", (harnesses) =>
         this.queryClient.setQueryData(settingsKeys.harnesses, harnesses),
       ),
@@ -910,6 +917,13 @@ export class SettingsStore {
   /** The Slack row owns its TS state; the host forwards authenticated Cloud requests only. */
   readonly slackCalls = {
     call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
+  };
+
+  /** Settings > Cloud's live Cloud ops (`cmux.cloud.*`, `cmux.app.action.run` for confirmed ops). */
+  readonly cloudCalls = {
+    call: <R>(op: string, params: unknown): Promise<R> => this.client.call<R>(op, params),
+    subscribe: <E>(stream: string, onEvent: (event: E) => void): Promise<() => void> =>
+      this.client.subscribe<E>(stream, onEvent),
   };
 
   /** Settings > Updates' channels, with the way back to `ring` (the Channel row's value); null

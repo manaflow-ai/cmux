@@ -39,10 +39,10 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     var showsActiveLine = true {
         didSet { if showsActiveLine != oldValue { applyColors() } }
     }
-    /// Hide Divider: no line at rest, whatever the style or a theme's divider color says; hover and
-    /// drag still light it, so a hidden divider still shows where it is while it is grabbed.
-    var isLineHidden = false {
-        didSet { if isLineHidden != oldValue { applyColors() } }
+    /// Shell Islands split handle: never paints an idle divider bar (even when vertical gap is 0 pt or theme sets splitDivider),
+    /// and caps the hover/drag cue to a crisp centered 2 pt capsule line.
+    var isShellIslandSplit = false {
+        didSet { if isShellIslandSplit != oldValue { needsLayout = true; applyColors() } }
     }
     var onDrag: ((DragEvent) -> Void)?
     /// The right-click menu of a split's divider (Insert New, Hide or Show Divider); nil: none.
@@ -182,13 +182,33 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
         convert(glow.isLit ? lineFrame.union(glow.extent) : lineFrame, to: superview)
     }
 
+    /// Hide Divider: no line at rest, whatever the style or a theme's divider color says; hover and
+    /// drag still light it, so a hidden divider still shows where it is while it is grabbed.
+    var isLineHidden = false {
+        didSet { if isLineHidden != oldValue { applyColors() } }
+    }
+    /// Shell Islands split gap (horizontal 5 pt moat or vertical 0 pt seam above the lower tab strip).
+    private var isGapSplit: Bool { !isEdgeHandle && (isShellIslandSplit || lineThickness > Metrics.dividerThickness + 0.5) }
+
     private var lineFrame: CGRect {
         // At rest a column edge's line is as thin as a split's (the faint line between panes); hovered or dragged
         // it is the edge line, at least 2 pt, so the edge of a whole column reads as one.
-        let t = isColumnEdge && (isHovered || isDragging) ? LayoutStyle.columnEdgeLineThickness(dividerThickness: lineThickness) : lineThickness
+        let t: CGFloat = if isColumnEdge && (isHovered || isDragging) {
+            LayoutStyle.columnEdgeLineThickness(dividerThickness: lineThickness)
+        } else if isGapSplit {
+            Metrics.lineWidth(1.5)
+        } else {
+            lineThickness
+        }
+        // In Shell / Connected Tab Sheet, stop the split divider line before each card's rounded corners begin
+        // so the hover/drag cue stays cleanly along the straight segment and never protrudes past the curve.
+        let endInset: CGFloat = isShellIslandSplit
+            ? min(TabLayoutStyle.current.cardCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius),
+                  (axis == .horizontal ? bounds.height : bounds.width) / 2)
+            : 0
         return switch axis {
-        case .horizontal: CGRect(x: (bounds.width - t) / 2, y: 0, width: t, height: bounds.height)
-        case .vertical: CGRect(x: 0, y: (bounds.height - t) / 2, width: bounds.width, height: t)
+        case .horizontal: CGRect(x: (bounds.width - t) / 2, y: endInset, width: t, height: max(0, bounds.height - 2 * endInset))
+        case .vertical: CGRect(x: endInset, y: (bounds.height - t) / 2, width: max(0, bounds.width - 2 * endInset), height: t)
         }
     }
 
@@ -311,6 +331,7 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
     }
 
     private func applyColors() {
+        glow.opacityScale = isGapSplit ? 0.30 : 1
         glow.applyTheme(self)
         // A drag always lights the band, under `layout.paneSeparation` none too (the app's default
         // look): it is the drag's cue, not a separator. Hover lights it only where hover shows a line.
@@ -330,12 +351,13 @@ final class DividerHandleView: NSView, KeyNeutralPressTarget {
                     color = .clear
                 }
             } else {
-                let idle = !isLineHidden && (showsIdleLine || Palette.surfaceOverride(.splitDivider) != nil)
-                color = active ? Palette.focusRing.withAlphaComponent(0.6) : (idle ? (Palette.surfaceOverride(.splitDivider) ?? Palette.chromeDivider) : .clear)
+                let idle = !isLineHidden && !isGapSplit && (showsIdleLine || Palette.surfaceOverride(.splitDivider) != nil)
+                let activeAlpha: CGFloat = isGapSplit ? (isDragging ? 0.22 : 0.12) : 0.6
+                color = active ? Palette.focusRing.withAlphaComponent(activeAlpha) : (idle ? (Palette.surfaceOverride(.splitDivider) ?? Palette.chromeDivider) : .clear)
             }
             Motion.feedback.transaction(.hover) {
                 line.backgroundColor = color.cgColor
-                line.cornerRadius = isEdge ? Metrics.capsuleRadius(line.bounds.size) : 0 // an edge line is a capsule
+                line.cornerRadius = (isEdge || isGapSplit) ? Metrics.capsuleRadius(line.bounds.size) : 0
             }
         }
     }
