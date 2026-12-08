@@ -259,6 +259,8 @@ extension CmuxFloatingDialogPanel {
     private static func dragKind(_ view: NSView) -> String {
         switch view {
         case let field as NSTextField where field.isEditable: "editableField"
+        case is CmuxDialogFieldBox: "editableField"
+        case is CmuxDialogHeaderCloseButton: "control"
         case is NSTextField: "label"
         case is NSImageView: "image"
         case is NSControl: "control"

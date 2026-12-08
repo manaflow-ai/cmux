@@ -273,7 +273,7 @@ public extension PageDescriptor {
     // (`cmux.chief.profile.`) and the harness center (`cmux.chief.backend.`), as Home does.
     // These notes sit above the call: gallery-coverage reads the id right after the open parenthesis.
     static let settings = PageDescriptor(
-        id: "cmux.settings", resource: "settings", namespaces: ["cmux.settings.", "cmux.chief.profile.", "cmux.chief.backend."],
+        id: "cmux.settings", resource: "settings", namespaces: ["cmux.settings.", "cmux.chief.profile.", "cmux.chief.backend.", "cmux.cloud."],
         nativeOps: [PageNativeOp.actionRun, PageNativeOp.clipboardWrite],
         actions: Set<String>(["palette.openCmuxSettingsFile", "openSettings", "browserProfile.new", "browserProfile.rename",
                   "browserProfile.setColor", "browserProfile.clearColor", "browserProfile.setIcon", "browserProfile.clearIcon",
@@ -301,6 +301,20 @@ public extension PageDescriptor {
         // The click must be the HID system's (`personBackedActions`): a posted click on Grant Access is refused.
         gestureActions: ["remote.newGroup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording"],
         personBackedActions: ["palette.computerUse.accessibility", "palette.computerUse.screenRecording"],
+        confirmedOps: [
+            "cmux.cloud.machine.delete": .delete,
+            "cmux.cloud.snapshot.delete": .delete,
+            "cmux.cloud.machine.archive_delete": .delete,
+            "cmux.cloud.snapshot.restore": .custom,
+            "cmux.cloud.machine.connect": .custom,
+        ],
+        clickRunsOps: ["cmux.cloud.machine.connect"],
+        confirmGuards: [
+            "cmux.cloud.machine.delete": .irreversible,
+            "cmux.cloud.snapshot.delete": .irreversible,
+            "cmux.cloud.machine.archive_delete": .irreversible,
+            "cmux.cloud.snapshot.restore": .spends,
+        ],
         dynamicPrefixes: ["backdrop", "museum", "icon", "symbol", "symbol-bold"], ownsSearchField: true, acceptsFirstMouse: false)
 
     /// The App Store page (react-pages.md 3). Install, update, Remove, `set` and allowing a scope pass

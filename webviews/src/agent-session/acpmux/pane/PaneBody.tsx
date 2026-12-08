@@ -22,6 +22,7 @@ import { LivePresenceStack, LiveTypingLine } from "../multiplayer/LivePresence";
 import { ShareDialogHost } from "../share/ShareControl";
 import { holdComposerPlace } from "../composer/composerHandover";
 import { hasNativeHost } from "../native";
+import { openAppLink, settingsLink } from "../links";
 import { CloudEnvironmentEditor } from "../CloudEnvironmentEditor";
 import { FOCUS_LOCATION_EVENT, type NewTabHost, type NewTabChat } from "../newTabModel";
 import type { NewTabStartFailure } from "../newtab/StartFailure";
@@ -225,8 +226,6 @@ export type PaneBodyDeps = NewTabShown &
     newTabGeneration: number;
     setNewTabAppGone: React.Dispatch<React.SetStateAction<number | undefined>>;
     newTabAdoptions: number;
-    setupContinuation: React.RefObject<((harness: string) => void) | undefined>;
-    setHarnessesOpen: React.Dispatch<React.SetStateAction<boolean>>;
     handleCmuxCommand: (
       command: CmuxCommand,
       typedArgs?: string,
@@ -569,8 +568,6 @@ export function drawPaneBody({
   newTabGeneration,
   setNewTabAppGone,
   newTabAdoptions,
-  setupContinuation,
-  setHarnessesOpen,
   handleCmuxCommand,
   importFile,
   importError,
@@ -952,9 +949,8 @@ export function drawPaneBody({
                         )
                       }
                       {...(newTabAbove ? { above: newTabAbove } : {})}
-                      onSetup={(resume) => {
-                        setupContinuation.current = resume;
-                        setHarnessesOpen(true);
+                      onSetup={() => {
+                        openAppLink(settingsLink("models"));
                       }}
                       onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
                       onImportFile={importFile}

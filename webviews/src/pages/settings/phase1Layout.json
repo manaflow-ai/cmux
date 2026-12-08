@@ -1610,11 +1610,6 @@
               "summary": "Run new chats locally when room is available, otherwise on a Cloud machine."
             },
             {
-              "key": "cloud.useMyGitHubLogin",
-              "title": "Share GitHub login",
-              "summary": "Reuse this Mac's GitHub CLI credentials on Cloud machines for git and gh."
-            },
-            {
               "key": "cloud.defaultImage",
               "title": "Default image",
               "summary": "Base Cloud environment used for new Cloud chats; Auto matches the repository."
