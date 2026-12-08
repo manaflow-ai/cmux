@@ -34,7 +34,10 @@ STATIC_EXEMPT = {
     ("swift-acpmux-protocol.yml", "ratchet"): "reusable: on pull requests started only by pr-router.yml's swift-logic-ratchet job, agent-only",
 }
 # Required contexts that are normal CI (or the CLA, which every contributor signs).
-NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied",
+# `web / Web status`: ci.yml's web verdict (ci-web.yml web-status), run on every pull request and passing in seconds
+# with no web change; main requires it since 2026-12-07 (main's scripts/ci/required_status_checks.py), so web PRs
+# cannot auto-merge before web CI finishes. Normal CI for everyone: the live run failed on it 12-07 and 12-08.
+NORMAL_REQUIRED = {"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status",
                    "clippy (changed cmux-tui packages)", "React Doctor (changed React projects)"}
 AGENT_STATUSES = ("cmux/land-tier", "cmux/ui-proof", "cmux/ios-fast", "risk evidence", "private-names",
                   "language-boundaries", "merge freeze", "Swift logic", "ratchet", "size budget", "next-autoland")
@@ -105,7 +108,12 @@ def head_findings(pr: dict, statuses: list[dict]) -> list[str]:
 
 
 def _gh(path: str):
-    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout)
+    # gh's stderr (and the budget wrapper's wait or refusal lines) go to the log: a refused read said only
+    # "returned non-zero exit status 1" (run 48073341316, a spent core hour), hiding why.
+    r = subprocess.run(["gh", "api", path], stdout=subprocess.PIPE, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"human gate detector: gh api {path} failed (exit {r.returncode}); its stderr is above")
+    return json.loads(r.stdout)
 
 
 def main(argv: list[str]) -> int:
