@@ -27,49 +27,49 @@
     },
     {
       "title": "Profile Second account",
-      "cmux": ["browser", "profile", "create", "--name", "Second account", "--color", "purple"],
+      "cmux": ["browser", "profile", "create", "--name", "Personal", "--color", "purple"],
       "wait": 0.4,
       "shot": false,
       "optional": "profile CLI"
     },
     {
-      "title": "Profile AWS root",
-      "cmux": ["browser", "profile", "create", "--name", "AWS root", "--color", "orange", "--icon", "🔑"],
+      "title": "Profile Work",
+      "cmux": ["browser", "profile", "create", "--name", "Work", "--color", "orange", "--icon", "🔑"],
       "wait": 0.4,
       "shot": false,
       "optional": "profile CLI"
     },
     {
-      "title": "Profile AWS Lawrence",
-      "cmux": ["browser", "profile", "create", "--name", "AWS Lawrence", "--color", "green"],
+      "title": "Profile Staging",
+      "cmux": ["browser", "profile", "create", "--name", "Staging", "--color", "green"],
       "wait": 0.4,
       "shot": false,
       "optional": "profile CLI"
     },
     {
-      "title": "Profile austin@manaflow.ai",
-      "cmux": ["browser", "profile", "create", "--name", "austin@manaflow.ai", "--color", "cyan"],
+      "title": "Profile Design",
+      "cmux": ["browser", "profile", "create", "--name", "Design", "--color", "cyan"],
       "wait": 0.4,
       "shot": false,
       "optional": "profile CLI"
     },
     {
-      "title": "Profile Profile 13",
-      "cmux": ["browser", "profile", "create", "--name", "Profile 13", "--color", "pink"],
+      "title": "Profile Profile 6",
+      "cmux": ["browser", "profile", "create", "--name", "Profile 6", "--color", "pink"],
       "wait": 0.4,
       "shot": false,
       "optional": "profile CLI"
     },
     {
-      "title": "Profile slack-lab-lc",
-      "cmux": ["browser", "profile", "create", "--name", "slack-lab-lc", "--icon", "🧪"],
+      "title": "Profile slack-lab-1",
+      "cmux": ["browser", "profile", "create", "--name", "slack-lab-1", "--icon", "🧪"],
       "wait": 0.4,
       "shot": false,
       "optional": "profile CLI"
     },
     {
-      "title": "Profile lab-ana",
-      "cmux": ["browser", "profile", "create", "--name", "lab-ana", "--icon", "🧪"],
+      "title": "Profile lab-fixture",
+      "cmux": ["browser", "profile", "create", "--name", "lab-fixture", "--icon", "🧪"],
       "wait": 0.4,
       "shot": false,
       "optional": "profile CLI"

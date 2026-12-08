@@ -240,23 +240,23 @@ import Testing
         let many: [BrowserProfileRecord] = [
             BrowserProfileRecord(id: BrowserProfileRecord.defaultID, name: "Default", position: 0),
             BrowserProfileRecord(id: "chief", name: "Chief", icon: "🤖", position: 1),
-            BrowserProfileRecord(id: "second", name: "Second account", icon: "👤", position: 2),
+            BrowserProfileRecord(id: "personal", name: "Personal", icon: "👤", position: 2),
             BrowserProfileRecord(id: ActionRegistry.agentBrowserProfileID, name: "Agents", position: 3),
-            BrowserProfileRecord(id: "aws-root", name: "AWS root", icon: "🔑", position: 4),
-            BrowserProfileRecord(id: "aws-lawrence", name: "AWS Lawrence", icon: "👤", position: 5),
-            BrowserProfileRecord(id: "austin", name: "austin@manaflow.ai", position: 6),
-            BrowserProfileRecord(id: "lab-1", name: "slack-lab-lc", icon: "🧪", position: 7),
-            BrowserProfileRecord(id: "lab-2", name: "lab-ana", icon: "🧪", position: 8),
-            BrowserProfileRecord(id: "p13", name: "Profile 13", position: 9),
+            BrowserProfileRecord(id: "work", name: "Work", icon: "🔑", position: 4),
+            BrowserProfileRecord(id: "staging", name: "Staging", icon: "👤", position: 5),
+            BrowserProfileRecord(id: "design", name: "Design", position: 6),
+            BrowserProfileRecord(id: "lab-1", name: "slack-lab-1", icon: "🧪", position: 7),
+            BrowserProfileRecord(id: "lab-2", name: "lab-fixture", icon: "🧪", position: 8),
+            BrowserProfileRecord(id: "p6", name: "Profile 6", position: 9),
             BrowserProfileRecord(id: "probe", name: "e2e_probe", position: 10),
         ]
-        // Profile 13 has the highest usage score, so it should rank first among the 5 top-level profiles.
+        // Profile 6 has the highest usage score, so it should rank first among the 5 top-level profiles.
         let menu = Self.toolbarProfileMenu(
             services,
             current: BrowserProfileRecord.defaultID,
             profiles: many,
             header: BrowserProfileBadge(monogram: "D", color: nil, name: "Default").menuHeader(.builtIn),
-            usageScores: ["p13": 10.0, "aws-lawrence": 5.0]
+            usageScores: ["p6": 10.0, "staging": 5.0]
         )
 
         let topMoves = menu.items.compactMap { item -> (String, String)? in
@@ -265,8 +265,8 @@ import Testing
             return (id, item.title)
         }
         #expect(topMoves.count == ActionRegistry.maxQuickBrowserProfiles)
-        #expect(topMoves.map(\.0) == ["p13", "aws-lawrence", "chief", "second", "aws-root"])
-        #expect(topMoves.map(\.1) == ["Profile 13", "AWS Lawrence", "Chief", "Second account", "AWS root"],
+        #expect(topMoves.map(\.0) == ["p6", "staging", "chief", "personal", "work"])
+        #expect(topMoves.map(\.1) == ["Profile 6", "Staging", "Chief", "Personal", "Work"],
                 "titles stay clean without prepended emoji prefixes")
 
         let other = try #require(menu.items.first { $0.identifier == ActionRegistry.browserProfileOtherProfilesID })
@@ -275,7 +275,7 @@ import Testing
             guard let run = ActionRegistry.menuRun(of: item), run.id == "browserProfile.moveTab" else { return nil }
             return run.arguments["browserProfile"]?.stringValue
         }
-        #expect(subMoves == ["austin", ActionRegistry.agentBrowserProfileID, "lab-1", "lab-2", "probe"],
+        #expect(subMoves == ["design", ActionRegistry.agentBrowserProfileID, "lab-1", "lab-2", "probe"],
                 "overflow user profiles come first, then internal/lab/probe profiles")
         #expect(submenu.items.contains { $0.isSeparatorItem }, "overflow and internal profiles are separated")
 
