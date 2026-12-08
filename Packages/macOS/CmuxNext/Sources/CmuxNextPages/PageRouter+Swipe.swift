@@ -1,5 +1,3 @@
-import AppKit
-import CmuxNextDesign
 public import CmuxNextSettings
 public import Foundation
 
@@ -28,17 +26,13 @@ public extension PageNativeOp {
     /// before it reloads itself (webviews/src/agent-session/acpmux/hiddenRebuild.ts): Chromium's
     /// `visibilityState` flaps hidden and visible within milliseconds, so it alone is not the answer.
     static let pageSight = "cmux.page.sight"
-    /// Built in for every page: `{pattern}` (`alignment`, `levelChange`), the trackpad tick a page's
-    /// drag-to-reorder plays each time its drop slot moves (webviews `ui/dragReorderHaptics.ts`), through
-    /// the one native performer (`DragReorderHaptics`), which honours the system's haptic setting.
-    static let dragReorderHaptic = "cmux.app.haptic.drag_reorder"
     /// The streams the router serves itself, for every page.
     static let builtInStreams: Set<String> = [pageCommand, pageConnection, pagePopup, pageSwipe]
 }
 
 extension PageRouter {
     /// Answers the ops the router serves itself with no descriptor entry: the title bar double-click,
-    /// the drag-reorder tick, the swipe's two and the app health heartbeat. Nil for every other op.
+    /// the swipe's two and the app health heartbeat. Nil for every other op.
     func hostCall(_ op: String, params: JSONValue) throws -> JSONValue? {
         switch op {
         case PageNativeOp.pageHeartbeat:
@@ -54,12 +48,6 @@ extension PageRouter {
         case PageNativeOp.titleBarDoubleClick:
             guard !closed else { throw PageError.closed }
             titleBarDoubleClick?()
-            return .object([:])
-        case PageNativeOp.dragReorderHaptic:
-            guard !closed else { throw PageError.closed }
-            guard let pattern = params["pattern"]?.stringValue.flatMap(NSHapticFeedbackManager.FeedbackPattern.init(dragReorderBridgeName:))
-            else { throw PageError.invalidParams("pattern must be alignment or levelChange") }
-            pattern.playForDragReorder()
             return .object([:])
         case PageNativeOp.historyNavigate:
             guard !closed else { throw PageError.closed }

@@ -64,7 +64,7 @@
     "editor": ["fileEditor.importEditorSettings"],
     "browser": ["importFromBrowser", "browser.extensions.manage", "browser.extensions.webStore", "browser.extensions.loadUnpacked"],
     "home": ["diagnostics.viewHangReport"],
-    "keyboard": ["keybindings.open", "palette.searchShortcuts"],
+    "keyboard": ["keybindings.open"],
     "notifications": ["toasts.showHidden"],
     "accounts": ["accounts.refresh"],
     "rooms": ["space.new", "space.switch", "space.rename", "space.setTheme", "space.clearTheme", "palette.openCmuxSettingsFile"],
