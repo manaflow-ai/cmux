@@ -15,7 +15,7 @@ import Testing
     /// The Mac's side ends the list's channel while the link stays up, so the next bind asks the host for a new one.
     func loseTheList(_ rig: WorkspacesChannelLostTests.Rig) async throws {
         rig.dialer.closeDaemonChannels()
-        try await lost.eventually("the list's channel lost") { rig.session.workspaces.daemon == nil && rig.phase != .live }
+        try await waitFor(rig, "the list's channel lost") { rig.session.workspaces.daemon == nil && rig.phase != .live }
     }
 
     /// The list lost, and Retry's bind refused as `unavailable`: the loop runs, its first turn 1 s away.
@@ -24,7 +24,7 @@ import Testing
         rig.dialer.refusesDaemon = true
         try await loseTheList(rig)
         rig.live.retry(macID: "m1")
-        try await lost.eventually("the refusal said, its loop running") {
+        try await waitFor(rig, "the refusal said, its loop running") {
             rig.store.workspacesRefusalNow("m1") == .notAnswering && rig.session.workspacesRefusalRetry != nil
                 && rig.session.workspacesLoadsInFlight == 0
         }
@@ -64,7 +64,7 @@ import Testing
         rig.dialer.refusesDaemon = true
         try await loseTheList(rig)
         rig.live.retry(macID: "m1")
-        try await lost.eventually("the refusal said") { rig.store.workspacesRefusalNow("m1") == .needsPairing }
+        try await waitFor(rig, "the refusal said") { rig.store.workspacesRefusalNow("m1") == .needsPairing }
         #expect(rig.store.macConnection["m1"] == .connected, "the link itself is up")
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.needsPairing.statusLine)
         #expect(rig.store.macLinkStatus["m1"] != "Connected")
@@ -77,7 +77,7 @@ import Testing
         // Paired again: the list binds, and the refusal is over.
         rig.dialer.refusesDaemon = false
         rig.live.retry(macID: "m1")
-        try await lost.eventually("the list after pairing again") { rig.phase == .live }
+        try await waitFor(rig, "the list after pairing again") { rig.phase == .live }
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
         #expect(rig.store.macWorkspacesRefusal["m1"] == nil)
         #expect(rig.store.macLinkStatus["m1"] == "Connected")
@@ -92,14 +92,14 @@ import Testing
         rig.dialer.refusesDaemon = true
         try await loseTheList(rig)
         rig.live.retry(macID: "m1")
-        try await lost.eventually("the refusal said") { rig.store.workspacesRefusalNow("m1") == .notAnswering }
+        try await waitFor(rig, "the refusal said") { rig.store.workspacesRefusalNow("m1") == .notAnswering }
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.notAnswering.statusLine)
         #expect(rig.store.macStatusLine(WorkspacesChannelLostTests.mac, presence: "Online").text
             == MacWorkspacesRefusal.notAnswering.onlineLine)
 
         // Well past the bounded rebind (about 30 s): it keeps opening the channel, with backoff.
         let opened = rig.dialer.daemonOpens
-        try await lost.eventually("Retry's bind to end") { rig.session.workspacesLoadsInFlight == 0 }
+        try await waitFor(rig, "Retry's bind to end") { rig.session.workspacesLoadsInFlight == 0 }
         try await turns(rig, [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30), .seconds(30)])
         #expect(rig.dialer.daemonOpens == opened + 7, "one bind per turn: \(rig.dialer.daemonOpens - opened)")
         #expect(rig.session.workspacesRefusalRetry != nil, "never gives up while the link is up")
@@ -128,7 +128,7 @@ import Testing
         rig.session.link.send(.probeFailed(generation: rig.session.link.dialGeneration, reason: "probe timed out"))
         rig.dialer.silent = false
         rig.dialer.releaseDials()
-        try await lost.eventually("the redial's link served, its dial-step open refused, a new loop running") {
+        try await waitFor(rig, "the redial's link served, its dial-step open refused, a new loop running") {
             guard let next = rig.session.servedLink, next !== first else { return false }
             return rig.dialer.daemonOpens(on: next) >= 1 && rig.store.workspacesRefusalNow("m1") == .notAnswering
                 && rig.session.workspacesRefusalRetry != nil
@@ -137,7 +137,7 @@ import Testing
         let opened = rig.dialer.daemonOpens(on: next)
 
         // The new link's loop binds again by itself.
-        try await lost.eventually("the dial step's bind to end") { rig.session.workspacesLoadsInFlight == 0 }
+        try await waitFor(rig, "the dial step's bind to end") { rig.session.workspacesLoadsInFlight == 0 }
         try await turns(rig, [.seconds(1), .seconds(2)])
         #expect(rig.dialer.daemonOpens(on: next) == opened + 2, "one bind per turn on the new link")
 
@@ -160,7 +160,7 @@ import Testing
         let opened = rig.dialer.daemonOpens
         rig.dialer.closeDaemonChannels()
         try await lost.nextTry(rig, in: WorkspacesChannelLostTests.tries[0], "the rebind's first try")
-        try await lost.eventually("the first try refused, the loop owning the binds") {
+        try await waitFor(rig, "the first try refused, the loop owning the binds") {
             rig.dialer.daemonOpens == opened + 1 && rig.session.workspacesRebind == nil
                 && rig.session.workspacesRefusalRetry != nil && rig.session.workspacesLoadsInFlight == 0
         }
