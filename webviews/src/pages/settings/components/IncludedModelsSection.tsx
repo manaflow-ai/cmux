@@ -18,6 +18,7 @@ import { intl } from "../../../ui/intl";
 import { Switch } from "../../../ui/Switch";
 import { useStore } from "../context";
 import type { CloudInferenceChange } from "../ops";
+import { keepCloudIncluded } from "../../../agent-session/acpmux/cloudIncludedKept";
 import { settingsKeys } from "../queries";
 import { locale } from "../strings";
 import { GroupHeader } from "./GroupHeader";
@@ -45,7 +46,11 @@ export function IncludedModelsSection() {
   const [asking, setAsking] = useState(false);
   const tiers = query.data ?? undefined;
   if (!tiers || tiers.state === "unavailable") return null;
-  const heard = (next: InferenceTiers) => store.queryClient.setQueryData(INCLUDED_MODELS_KEY, next);
+  // A chat that is open follows the change: it reads the answer kept here (cloudIncludedKept.ts).
+  const heard = (next: InferenceTiers) => {
+    store.queryClient.setQueryData(INCLUDED_MODELS_KEY, next);
+    keepCloudIncluded(next);
+  };
   const change = async (to: CloudInferenceChange) => {
     setBusy(true);
     setFailed(false);
@@ -129,7 +134,10 @@ export function IncludedModelsView({
   const provider = r?.providers.join(", ") ?? "";
   return (
     <section className="group" data-card="cloudIncluded" data-included-tier={tier} aria-busy={busy}>
-      <GroupHeader title={t("cloudIncluded.settings.title")} help={t("cloudIncluded.settings.help")} />
+      <GroupHeader
+        title={t("cloudIncluded.settings.title")}
+        help={t(r?.free ? "cloudIncluded.settings.helpFree" : "cloudIncluded.settings.help")}
+      />
       <div className="rows">
         {offer.map((entry) => (
           <div className="row" key={entry.id} data-included-model={entry.id}>
@@ -151,9 +159,11 @@ export function IncludedModelsView({
                     ? t("cloudIncluded.settings.teamOff")
                     : r.active
                       ? t("cloudIncluded.settings.zdrOff", { provider })
-                      : times
-                        ? t("cloudIncluded.settings.zdrOnMore", { times })
-                        : t("cloudIncluded.settings.zdrOn")}
+                      : r.free
+                        ? t("cloudIncluded.settings.zdrOnFree", { provider })
+                        : times
+                          ? t("cloudIncluded.settings.zdrOnMore", { times })
+                          : t("cloudIncluded.settings.zdrOn")}
                 </p>
               </div>
               <Switch

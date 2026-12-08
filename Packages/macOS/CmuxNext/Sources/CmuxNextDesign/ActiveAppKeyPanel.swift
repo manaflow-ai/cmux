@@ -12,7 +12,7 @@ public import AppKit
 /// keys, it calls ``onKeyElsewhere`` once another window of the app becomes
 /// key (a click or Cmd-Tab into the app), so the owner closes it the way a
 /// click outside closes a key panel.
-open class ActiveAppKeyPanel: NSPanel {
+open class ActiveAppKeyPanel: NSPanel, PointerPassThroughWindow {
     /// Whether the app is active (tests inject their own per panel).
     public var isAppActive: () -> Bool = { NSApp?.isActive ?? false }
 
@@ -20,8 +20,27 @@ open class ActiveAppKeyPanel: NSPanel {
     /// without them.
     public var onKeyElsewhere: (() -> Void)?
     private var keyElsewhereObserver: (any NSObjectProtocol)?
+    private let shadowBandForwarder = PopupShadowBandForwarder()
 
     override open var canBecomeKey: Bool { isAppActive() }
+
+    /// A popup window carrying a transparent shadow band (``PopupHostView``) has already placed its
+    /// card inside the visible screen; let the clear band overhang screen edges so AppKit does not
+    /// push the card off its anchor.
+    override open func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        contentView is PopupHostView ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
+
+    override open func sendEvent(_ event: NSEvent) {
+        if contentView is PopupHostView, shadowBandForwarder.forwardIfInShadowBand(event, from: self) { return }
+        super.sendEvent(event)
+    }
+
+    /// Passes pointer hover through the transparent shadow band around a ``PopupHostView`` card so
+    /// controls beneath it still report hover (`PointerHover.isTopmost`).
+    public func passesPointer(atScreen point: CGPoint) -> Bool {
+        contentView is PopupHostView && !popupCardFrame.contains(point)
+    }
 
     override open func makeKey() {
         guard canBecomeKey else { return watchKeyElsewhere() }

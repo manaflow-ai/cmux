@@ -75,7 +75,14 @@ extension AgentPaneModel {
     /// terminal made in the key's frame gets it too. Nil for agent-home (``folderForOtherTabs(_:)``).
     public var terminalFolder: String? {
         let session = sessionId.flatMap(transport.sessions.folder(of:))
-        return folderForOtherTabs(session ?? pickedFolder ?? chosenFolder ?? startFolders.current(of: self) ?? handshakeCwd)
+        let pageFolder = tabsNewTabFolder.flatMap { isHomeOrAbove($0) ? nil : $0 }
+        return folderForOtherTabs(session ?? pickedFolder ?? chosenFolder ?? startFolders.current(of: self) ?? handshakeCwd ?? pageFolder)
+    }
+
+    /// Whether the user explicitly picked an agent-home folder on this pane: stops window-level
+    /// folder inheritance from substituting another workspace's folder.
+    public var pickedAgentHome: Bool {
+        pickedFolder.map(isAgentHome) == true
     }
 
     /// Starts a `workspace.useFolder` pick or a folder choice: picks still in flight no longer count.
