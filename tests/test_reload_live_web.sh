@@ -9,7 +9,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RELOAD="$ROOT_DIR/scripts/reload.sh"
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() { echo "FAIL: $*" >&2; printf 'last reload output:\n%s\n' "$(tail -n 30 <<<"$OUTPUT")" >&2; exit 1; }
 
 TMP_DIR="$(mktemp -d)"
 # reload.sh's tag lock and the live web log go in this private folder.
