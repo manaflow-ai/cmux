@@ -28,6 +28,9 @@ stream. Content-ready times are reported apart, with the terminal's own marks (`
 `measure_launch(arm, began)` is the same for the first two minutes after a relaunch on the saved session, while the
 agents reconnect (Aziz's recording of 2026-12-06 23:32: 42% of the first 186 s stalled, layout keys visibly late).
 
+More rows (the sidebar, pane focus, tab strip, workspace rows, a group's fold, the palette, and the slow ones: full
+screen and a new window) are action_stage_rows.py; `--stage-rows core` leaves them out, `all` adds the slow ones.
+
 Used by large-session-bench.py (its `stages` phase, quiet and while the mock chats stream; after its relaunch). It drives only the app the
 bench launched, through its control socket.
 """
@@ -164,6 +167,9 @@ def summary(replies: list, at_frame: bool = False) -> dict:
     kinds = sorted({str(r.get("content_kind")) for r in ran if r.get("content_kind")})
     if kinds:
         out["content_kinds"] = kinds
+    actions = sorted({str(r.get("action")) for r in ran if r.get("action")})
+    if actions:
+        out["actions"] = actions  # what the app's action budget says ran: a key's row names the action its key reached
     stand_ins = sorted({f"{when}:{r[key]}" for r in ran for when, key in (("chrome", "stand_in_at_chrome"), ("end", "stand_in_at_end")) if r.get(key)})
     if stand_ins:
         # A picture the app keeps on purpose stood where content belongs (what showed before, a launch image): reported,
@@ -243,9 +249,11 @@ class Driver:
         self.rows: dict = {}
 
     def stage(self, row: str, expect: str, run: str | None = None, key=None, content: str | None = None,
-              target: str | None = None, focus: bool = True, **args) -> dict:
+              target: str | None = None, focus: bool = True, in_window: int | None = None, key_target: str | None = None,
+              **args) -> dict:
         """One staged run. `target` (`kind:id`) names what a `run` acts on; `focus=False` leaves the keyboard's place
-        out of the stages (a setup step, or an action that moves no focus)."""
+        out of the stages (a setup step, or an action that moves no focus). `in_window` is the main window it runs in
+        (its index; the first without it), `key_target` where a key goes when not to the window (`palette`)."""
         params = {"id": row, "expect": expect, "timeout_ms": TIMEOUT_MS, "sent_at": uptime()}
         if key:
             params["key"], params["modifiers"] = key[0], list(key[1:])
@@ -259,6 +267,10 @@ class Driver:
             params["target"] = target
         if not focus:
             params["focus"] = False
+        if in_window is not None:
+            params["window"] = in_window
+        if key_target:
+            params["key_target"] = key_target
         return self.arm.call("debug.action_stages", params, timeout=60)
 
     # What the bench workspace holds, read from the app's own topology: a row's setup is undone against it.
@@ -408,6 +420,11 @@ class Driver:
         go(bench)
         time.sleep(1)
         self.chromium()
+        # The rows added on 2026-12-07 (action_stage_rows.py), unless the run asked for the older rows only.
+        which = getattr(arm.opts, "stage_rows", "default")
+        if which != "core":
+            import action_stage_rows
+            action_stage_rows.Rows(self).run(which)
         return self.rows
 
     def chromium(self):

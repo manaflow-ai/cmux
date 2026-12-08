@@ -1787,6 +1787,9 @@ def main(argv=None) -> int:
     ap.add_argument("--idle-seconds", type=int, default=30)
     ap.add_argument("--churn-seconds", type=int, default=60)
     ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--stage-rows", choices=("core", "default", "all"), default="default",
+                    help="the stages lane's rows: core (the rows it had before 2026-12-07), default (plus the sidebar, pane focus, tab "
+                    "strip, workspace row, group fold and palette rows), all (plus the slow ones: full screen, new window)")
     ap.add_argument("--burst-seconds", type=float, default=60, help="seconds per burst pattern (keys, resize, sidebar, mixed); 0: none")
     ap.add_argument("--seed", type=int, default=1, help="the mixed burst's fixed seed")
     ap.add_argument("--only-lanes", default="", help="run only these lanes (comma list); empty: every lane --lanes allows")

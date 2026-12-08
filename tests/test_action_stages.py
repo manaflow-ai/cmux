@@ -12,6 +12,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "cmux-next"))
+import action_stage_rows as more  # noqa: E402
 import action_stages as stages  # noqa: E402
 import large_session_lane_stages as lane  # noqa: E402
 
@@ -280,6 +281,441 @@ class EvictedSwitch(unittest.TestCase):
         self.assertEqual(rows["switch_workspace_cold"]["ran"], 1)
         shown = [args["workspace"] for action, _, args in arm.acted if action == "goToWorkspace"]
         self.assertEqual(sum(1 for ref in shown if ref == "ws_11"), 10)  # the twelfth of the crowd, once a round
+
+
+def missed():
+    """A staged round whose result never held."""
+    return reply(missing=("local", "commit"), local=None, commit=None)
+
+
+class SimArm(FakeArm):
+    """A fake arm with the app state the added rows read. `read` answers from `state`, plus `sidebar_rows[target]` or
+    `groups[target]` for a target; a staged row or an action changes it through `on` ({row or action id: function}),
+    whose answer (None: an applied round, or a plain `ran`) is the reply."""
+
+    def __init__(self, rounds=2, has_read=True):
+        super().__init__(rounds=rounds)
+        self.has_read = has_read
+        self.state = {"sidebar_hidden": False, "rail_open": False, "palette_open": False, "palette_query": "", "full_screen": False,
+                      "in_transition": False, "tab": "tab_bench", "tabs": ["tab_bench"], "windows": [{"id": "w0", "space": "default"}]}
+        self.sidebar_rows, self.groups, self.listed_groups, self.on, self.keys = {}, {}, [], {}, []
+
+    def call(self, method, params=None, timeout=120):
+        params = params or {}
+        if method == "debug.key":
+            self.keys.append(params)
+            if params.get("key") == "escape" and not self.on.get("escape"):
+                self.state["palette_open"] = False
+            return {}
+        if method != "debug.action_stages":
+            return {}
+        if params.get("read"):
+            if not self.has_read:
+                return {"error": "expect and one of run, key are required"}
+            target = params.get("target") or ""
+            return dict(self.state, read=True, **self.sidebar_rows.get(target, {}), **self.groups.get(target, {}))
+        self.staged.append(params)
+        effect = self.on.get(params.get("id"))
+        answer = effect(params) if effect else None
+        return reply() if answer is None else answer
+
+    def act(self, action, target=None, focus=True, **args):
+        self.acted.append((action, target, args))
+        effect = self.on.get(action)
+        answer = effect(target, args) if effect else None
+        return {"ran": True} if answer is None else answer
+
+    def topo(self):
+        return {"focus": dict(self.focus), "workspace_groups": [{"id": group} for group in self.listed_groups]}
+
+    def did(self, action):
+        return [(target, args) for name, target, args in self.acted if name == action]
+
+    def with_scratch(self, ref="ws_scratch"):
+        """`workspace.newAtBottom` makes `ref`, listed last in the sidebar; `closeWorkspace` takes it away."""
+        def make(_target, _args):
+            self.sidebar_rows[f"workspace:{ref}"] = {"row_position": 40, "row_archived": False, "row_group": None}
+            return {"created": [ref]}
+        self.on["workspace.newAtBottom"] = make
+        self.on["closeWorkspace"] = lambda target, _args: self.sidebar_rows.pop(target, None) and None
+        return f"workspace:{ref}"
+
+
+class AddedRows(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(stages.time, "sleep", lambda _seconds: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def rows(self, arm, rounds=2):
+        driver = stages.Driver(arm, rounds)
+        return driver, more.Rows(driver)
+
+    def test_every_row_is_in_one_group_and_the_slow_ones_wait_for_all(self):
+        names = [row for row, *_rest in more.TABLE]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(set(more.NEW_ROWS) | set(more.SLOW_ROWS), set(names))
+        self.assertFalse(set(more.NEW_ROWS) & set(more.SLOW_ROWS))
+        self.assertEqual(set(more.SLOW_ROWS), {"full_screen_enter", "full_screen_exit", "new_window", "close_window"})
+        self.assertEqual(more.wanted("core"), ())
+        self.assertEqual(more.wanted("default"), ("sidebar", "panes", "tabs", "workspace", "fold", "palette"))
+        self.assertEqual(more.wanted("all"), more.wanted("default") + ("full_screen", "windows"))
+        for group in more.GROUPS:
+            self.assertTrue(callable(getattr(more.Rows, group)), group)
+            self.assertTrue(more.rows_of(group), group)
+        older = set(stages.CHROMIUM_ROWS) | {"new_tab", "close_tab", "split_right", "close_pane", "rename", "switch_tab"}
+        self.assertFalse(older & set(names))
+
+    def test_a_workspace_joins_the_fold_group_only_when_ungrouping_leaves_it_as_it_was(self):
+        self.assertTrue(more.eligible({"row_position": 3, "row_archived": False, "row_group": None}))
+        self.assertFalse(more.eligible({"row_position": None, "row_archived": False, "row_group": None}))  # pinned as a tile, or not listed
+        self.assertFalse(more.eligible({"row_position": 3, "row_archived": True, "row_group": None}))
+        self.assertFalse(more.eligible({"row_position": 3, "row_archived": False, "row_group": "grp_mix"}))
+        self.assertFalse(more.eligible({"error": "no such window"}))
+
+    def test_the_new_window_is_the_one_in_a_space_of_its_own(self):
+        before = [{"id": "w0", "space": "default"}]
+        self.assertIsNone(more.new_window(before, before))
+        self.assertIsNone(more.new_window(before, before + [{"id": "w1", "space": "default"}]))  # not in its space yet
+        self.assertEqual(more.new_window(before, before + [{"id": "w1", "space": "prof_1"}]), (1, {"id": "w1", "space": "prof_1"}))
+        self.assertIsNone(more.new_window(before, before + [{"id": "w1", "space": "prof_1"}, {"id": "w2", "space": "prof_2"}]))
+
+    def test_a_build_without_read_runs_no_round_of_the_added_rows(self):
+        arm = SimArm(has_read=False)
+        driver, rows = self.rows(arm)
+        rows.run("default")
+        self.assertEqual(arm.staged, [])
+        self.assertEqual(arm.acted, [])
+        self.assertEqual(set(driver.rows), set(more.NEW_ROWS))
+        for row in driver.rows.values():
+            self.assertEqual(row["rounds"], 0)
+            self.assertIn("has no `read`", row["error"])
+
+    def test_core_runs_none_of_them(self):
+        arm = SimArm()
+        driver, rows = self.rows(arm)
+        rows.run("core")
+        self.assertEqual((driver.rows, arm.staged, arm.acted), ({}, [], []))
+
+    def test_the_sidebar_is_toggled_an_even_number_of_times(self):
+        arm = SimArm()
+        arm.on["toggle_sidebar"] = lambda _params: arm.state.update(sidebar_hidden=not arm.state["sidebar_hidden"])
+        driver, rows = self.rows(arm, rounds=3)
+        rows.sidebar()
+        staged = arm.rows_staged("toggle_sidebar")
+        self.assertEqual(len(staged), 4)
+        self.assertEqual((staged[0]["key"], staged[0]["modifiers"], staged[0]["expect"], staged[0]["focus"]), ("b", ["command"], "sidebar", False))
+        self.assertFalse(arm.state["sidebar_hidden"])
+        self.assertEqual(arm.did("toggleSidebar"), [])
+        self.assertNotIn("error", driver.rows["toggle_sidebar"])
+
+    def test_a_sidebar_row_cut_short_puts_the_sidebar_back(self):
+        arm = SimArm()
+
+        def toggle(_params):
+            if len(arm.rows_staged("toggle_sidebar")) > 1:
+                return missed()
+            arm.state["sidebar_hidden"] = True
+        arm.on["toggle_sidebar"] = toggle
+        arm.on["toggleSidebar"] = lambda _target, _args: arm.state.update(sidebar_hidden=False)
+        driver, rows = self.rows(arm, rounds=4)
+        rows.sidebar()
+        self.assertEqual(len(arm.rows_staged("toggle_sidebar")), 1 + stages.MAX_MISSES)
+        self.assertEqual(len(arm.did("toggleSidebar")), 1)
+        self.assertFalse(arm.state["sidebar_hidden"])
+        self.assertNotIn("error", driver.rows["toggle_sidebar"])
+        arm.on["toggleSidebar"] = lambda _target, _args: {"error": "no window"}
+        arm.staged.clear()
+        rows.sidebar()
+        self.assertIn("not left as it was found", driver.rows["toggle_sidebar"]["error"])
+
+    def test_the_workspace_rows_act_on_a_workspace_of_their_own_and_close_it(self):
+        arm = SimArm()
+        target = arm.with_scratch()
+        driver, rows = self.rows(arm)
+        rows.workspace()
+        driver.close_rows()
+        for name in more.rows_of("workspace"):
+            self.assertEqual(driver.rows[name]["ran"], 2, name)
+            self.assertTrue(all(params["target"] == target and params["expect"] == "row" for params in arm.rows_staged(name)), name)
+        self.assertEqual([params["args"] for params in arm.rows_staged("pin_workspace")], [{"pinned": True}] * 2)
+        self.assertEqual([params["args"] for params in arm.rows_staged("unpin_workspace")], [{"pinned": False}] * 2)
+        self.assertEqual(arm.did("closeWorkspace"), [(target, {"confirm": True})])
+        self.assertEqual(arm.sidebar_rows, {})
+
+    def test_an_undo_that_failed_ends_the_workspace_rows_and_says_so(self):
+        arm = SimArm()
+        target = arm.with_scratch()
+        arm.on["unpin_workspace"] = lambda _params: dict(missed(), refused=True, refusal="This workspace is not pinned")
+        driver, rows = self.rows(arm)
+        rows.workspace()
+        driver.close_rows()
+        self.assertEqual(driver.rows["move_workspace_down"]["ran"], 2)
+        self.assertEqual(len(arm.rows_staged("pin_workspace")), 1)  # no second pin on a workspace left pinned
+        for name in ("pin_workspace", "unpin_workspace"):
+            self.assertIn("unpin_workspace", driver.rows[name]["error"])
+        for name in ("archive_workspace", "unarchive_workspace"):
+            self.assertEqual(driver.rows[name]["rounds"], 0)
+            self.assertIn("not run", driver.rows[name]["error"])
+        self.assertEqual(arm.rows_staged("archive_workspace"), [])
+        self.assertEqual(arm.did("closeWorkspace"), [(target, {"confirm": True})])
+
+    def test_a_workspace_the_sidebar_never_lists_runs_no_round(self):
+        arm = SimArm()
+        arm.on["workspace.newAtBottom"] = lambda _target, _args: {"created": ["ws_lost"]}
+        driver, rows = self.rows(arm)
+        rows.workspace()
+        self.assertEqual(arm.staged, [])
+        self.assertIn("never listed", driver.rows["archive_workspace"]["error"])
+        self.assertEqual(arm.did("closeWorkspace"), [("workspace:ws_lost", {"confirm": True})])
+
+    def fold_arm(self):
+        arm = SimArm()
+        arm.with_scratch()
+        arm.created = [f"ws_{index}" for index in range(6)]
+        for index, ref in enumerate(arm.created):
+            arm.sidebar_rows[f"workspace:{ref}"] = {"row_position": index, "row_archived": ref == "ws_1", "row_group": "grp_mix" if ref == "ws_4" else None}
+
+        def group(_target, _args):
+            arm.listed_groups.append("grp_fold")
+            arm.groups["workspace-group:grp_fold"] = {"group_folded": False, "group_rows": 1}
+
+        def move(_target, _args):
+            arm.groups["workspace-group:grp_fold"]["group_rows"] += 1
+
+        def ungroup(_target, _args):
+            arm.listed_groups.remove("grp_fold")
+        arm.on.update({"newWorkspaceGroup": group, "moveWorkspaceToGroup": move, "workspaceGroup.ungroup": ungroup})
+        return arm
+
+    def test_the_fold_rows_fold_a_group_made_of_ungrouped_workspaces_and_say_what_it_held(self):
+        arm = self.fold_arm()
+        driver, rows = self.rows(arm)
+        rows.fold()
+        driver.close_rows()
+        moved = [target for target, _args in arm.did("moveWorkspaceToGroup")]
+        self.assertEqual(moved, ["workspace:ws_0", "workspace:ws_2", "workspace:ws_3", "workspace:ws_5"])  # not the archived or the grouped one
+        self.assertTrue(all(args == {"group": "grp_fold"} for _target, args in arm.did("moveWorkspaceToGroup")))
+        for name in ("fold_group", "unfold_group"):
+            row = driver.rows[name]
+            self.assertEqual((row["ran"], row["group_rows"], row["rows_back_in_place"]), (2, 5, True))
+            self.assertIn("4 of the session's own ungrouped workspaces", row["made_from"])
+            self.assertNotIn("error", row)
+            self.assertTrue(all(params["target"] == "workspace-group:grp_fold" and params["run"] == "toggleFocusedWorkspaceGroupCollapsed"
+                                for params in arm.rows_staged(name)))
+        self.assertEqual(arm.did("workspaceGroup.ungroup"), [("workspace-group:grp_fold", {})])
+        self.assertEqual(len(arm.did("closeWorkspace")), 1)
+
+    def test_a_fold_that_can_not_be_undone_still_ungroups_and_closes(self):
+        arm = self.fold_arm()
+        arm.on["unfold_group"] = lambda _params: missed()
+        driver, rows = self.rows(arm)
+        rows.fold()
+        driver.close_rows()
+        self.assertEqual(len(arm.rows_staged("fold_group")), 1)
+        self.assertIn("unfold_group: the result never held", driver.rows["fold_group"]["error"])
+        self.assertEqual(len(arm.did("workspaceGroup.ungroup")), 1)
+        self.assertEqual(len(arm.did("closeWorkspace")), 1)
+
+    def test_a_group_the_app_did_not_make_runs_no_round_and_closes_the_workspace(self):
+        arm = SimArm()
+        arm.with_scratch()
+        arm.on["newWorkspaceGroup"] = lambda _target, _args: {"error": {"code": "refused", "message": "Groups need a personal session"}}
+        driver, rows = self.rows(arm)
+        rows.fold()
+        self.assertEqual(arm.staged, [])
+        self.assertIn("Groups need a personal session", driver.rows["fold_group"]["error"])
+        self.assertEqual(arm.did("workspaceGroup.ungroup"), [])
+        self.assertEqual(len(arm.did("closeWorkspace")), 1)
+
+    def test_the_palette_rows_type_into_the_palette_and_close_it_each_round(self):
+        arm = SimArm()
+        opened = lambda _params: arm.state.update(palette_open=True)  # noqa: E731
+        arm.on.update({"command_palette_open": opened, "go_to_workspace_open": opened,
+                       "go_to_workspace_filter": lambda _params: arm.state.update(palette_query="b")})
+        driver, rows = self.rows(arm)
+        rows.palette()
+        driver.close_rows()
+        self.assertEqual([driver.rows[name]["ran"] for name in more.rows_of("palette")], [2, 2, 2])
+        self.assertEqual(arm.rows_staged("command_palette_open")[0]["modifiers"], ["command", "shift"])
+        typed = arm.rows_staged("go_to_workspace_filter")[0]
+        self.assertEqual((typed["key"], typed["modifiers"], typed["key_target"], typed["expect"], typed["content"]), ("b", [], "palette", "palette_query", "palette"))
+        self.assertEqual(len(arm.keys), 4)
+        self.assertTrue(all(key == {"key": "escape", "target": "palette"} for key in arm.keys))
+        self.assertFalse(arm.state["palette_open"])
+
+    def test_a_palette_that_stays_open_ends_the_rows(self):
+        arm = SimArm()
+        arm.on.update({"command_palette_open": lambda _params: arm.state.update(palette_open=True), "escape": True})
+        driver, rows = self.rows(arm)
+        rows.palette()
+        driver.close_rows()
+        self.assertEqual(len(arm.rows_staged("command_palette_open")), 1)
+        self.assertEqual(arm.rows_staged("go_to_workspace_open"), [])
+        self.assertIn("stayed open", driver.rows["command_palette_open"]["error"])
+        self.assertIn("stayed open", driver.rows["go_to_workspace_open"]["error"])
+
+    def test_close_other_tabs_never_runs_in_a_pane_with_tabs_of_its_own(self):
+        arm = SimArm()
+        arm.state["tabs"] = ["tab_bench", "tab_kept"]
+        arm.on["newSurface"] = lambda _target, _args: {"error": "no pty"}
+        arm.on["openBrowser"] = lambda _target, _args: {"error": "no browser"}
+        driver, rows = self.rows(arm)
+        rows.tabs()
+        driver.close_rows()
+        self.assertEqual(arm.staged, [])
+        self.assertIn("would close them", driver.rows["close_other_tabs"]["error"])
+        self.assertIn("newSurface: no pty", driver.rows["reorder_tab"]["error"])
+        self.assertIn("openBrowser: no browser", driver.rows["reopen_closed_tab"]["error"])
+        self.assertEqual(arm.did("closeTab"), [])
+
+    def test_the_tab_rows_close_every_tab_they_open(self):
+        arm = SimArm()
+        count = iter(range(100))
+
+        def open_tab(*_):
+            tab = f"tab_new{next(count)}"
+            arm.state["tabs"].append(tab)
+            arm.state["tab"] = tab
+
+        def close_tab(target, _args):
+            arm.state["tabs"].remove(target.split(":", 1)[1])
+            arm.state["tab"] = "tab_bench"
+
+        def close_shown(_params):
+            arm.state["tabs"].remove(arm.state["tab"])
+            arm.state["tab"] = "tab_bench"
+
+        def close_others(_params):
+            arm.state["tabs"] = ["tab_bench"]
+        arm.on.update({"newSurface": open_tab, "openBrowser": open_tab, "close_other_tabs_setup": open_tab, "reopen_closed_tab": open_tab,
+                       "closeTab": close_tab, "reopen_closed_tab_setup": close_shown, "close_other_tabs": close_others,
+                       "tab.focus": lambda target, _args: arm.state.update(tab=target.split(":", 1)[1])})
+        driver, rows = self.rows(arm)
+        rows.tabs()
+        driver.close_rows()
+        self.assertEqual(arm.state["tabs"], ["tab_bench"])
+        self.assertEqual((driver.rows["reorder_tab"]["ran"], driver.rows["close_other_tabs"]["ran"], driver.rows["reopen_closed_tab"]["ran"]), (4, 2, 2))
+        self.assertEqual([params["run"] for params in arm.rows_staged("reorder_tab")], ["moveSurfaceLeft", "moveSurfaceRight"] * 2)
+        self.assertTrue(all(params["target"] == "tab:tab_bench" for params in arm.rows_staged("close_other_tabs")))
+        self.assertEqual(len(arm.rows_staged("close_other_tabs_setup")), 4)
+        for name in more.rows_of("tabs"):
+            self.assertNotIn("error", driver.rows[name], name)
+
+    def test_the_pane_rows_start_from_the_focused_pane_and_close_what_they_split(self):
+        arm = SimArm()
+
+        def split(*_):
+            arm.pane_ids.append(f"pane_{len(arm.pane_ids)}")
+            arm.focus["pane"] = arm.pane_ids[-1]
+
+        def close(target, _args):
+            arm.pane_ids.remove(target.split(":", 1)[1])
+            arm.focus["pane"] = "pane_bench"
+        arm.on.update({"splitRight": split, "closePane": close, "new_column": split, "new_row": split})
+        driver, rows = self.rows(arm)
+        rows.panes()
+        self.assertEqual(arm.pane_ids, ["pane_bench"])
+        self.assertEqual([params["run"] for params in arm.rows_staged("focus_pane")], ["focusLeft", "focusRight"] * 2)  # the split left the keyboard in the new pane
+        self.assertEqual(arm.did("pane.focus"), [("pane:pane_bench", {})])
+        self.assertEqual(len(arm.did("resizePaneRight")), 2)
+        self.assertEqual([driver.rows[name]["ran"] for name in more.rows_of("panes")], [4, 2, 2, 2])
+        for name in more.rows_of("panes"):
+            self.assertNotIn("error", driver.rows[name], name)
+
+    def test_full_screen_is_entered_and_left_in_the_window_and_never_left_on(self):
+        arm = SimArm()
+        flip = lambda _params: arm.state.update(full_screen=not arm.state["full_screen"])  # noqa: E731
+        arm.on.update({"full_screen_enter": flip, "full_screen_exit": flip, "full_screen_restore": flip})
+        driver, rows = self.rows(arm)
+        rows.full_screen()
+        driver.close_rows()
+        self.assertEqual((driver.rows["full_screen_enter"]["ran"], driver.rows["full_screen_exit"]["ran"]), (more.SLOW_ROUNDS, more.SLOW_ROUNDS))
+        first = arm.rows_staged("full_screen_enter")[0]
+        self.assertEqual((first["run"], first["window"], first["content"], first["expect"]), ("toggleFullScreen", 0, "transition", "full_screen"))
+        self.assertFalse(arm.state["full_screen"])
+        arm.on["full_screen_exit"] = lambda _params: missed()
+        arm.staged.clear()
+        rows.full_screen()
+        driver.close_rows()
+        self.assertEqual(len(arm.rows_staged("full_screen_restore")), 1)
+        self.assertFalse(arm.state["full_screen"])
+        self.assertIn("full_screen_exit", driver.rows["full_screen_enter"]["error"])
+
+    def test_the_window_rows_close_the_window_they_opened_and_delete_its_space(self):
+        arm = SimArm()
+        count = iter(range(1, 100))
+
+        def open_window(_params):
+            index = next(count)
+            arm.state["windows"] = arm.state["windows"] + [{"id": f"w{index}", "space": f"prof_{index}"}]
+
+        def close_window(params):
+            arm.state["windows"] = [w for i, w in enumerate(arm.state["windows"]) if i != params["window"]]
+        arm.on.update({"new_window": open_window, "close_window": close_window})
+        driver, rows = self.rows(arm)
+        rows.windows()
+        driver.close_rows()
+        self.assertEqual(arm.state["windows"], [{"id": "w0", "space": "default"}])
+        self.assertEqual((driver.rows["new_window"]["ran"], driver.rows["close_window"]["ran"]), (more.SLOW_ROUNDS, more.SLOW_ROUNDS))
+        self.assertTrue(all(params["window"] == 1 and params["run"] == "closeWindow" for params in arm.rows_staged("close_window")))
+        self.assertEqual(arm.did("space.delete"), [(f"room:prof_{index}", {"confirm": True}) for index in range(1, more.SLOW_ROUNDS + 1)])
+        for name in more.rows_of("windows"):
+            self.assertNotIn("error", driver.rows[name], name)
+
+    def test_the_window_rows_need_one_window_and_say_what_a_failed_close_left(self):
+        arm = SimArm()
+        arm.state["windows"] = [{"id": "w0", "space": "default"}, {"id": "w9", "space": "default"}]
+        driver, rows = self.rows(arm)
+        rows.windows()
+        self.assertEqual(arm.staged, [])
+        self.assertIn("2 main windows", driver.rows["new_window"]["error"])
+        arm = SimArm()
+        arm.on.update({"new_window": lambda _params: arm.state.update(windows=arm.state["windows"] + [{"id": "w1", "space": "prof_1"}]),
+                       "close_window": lambda _params: missed()})
+        driver, rows = self.rows(arm)
+        rows.windows()
+        driver.close_rows()
+        self.assertEqual(len(arm.rows_staged("new_window")), 1)
+        self.assertIn("the window w1 and its space are left", driver.rows["close_window"]["error"])
+        self.assertEqual(arm.did("space.delete"), [])
+
+    def test_each_group_says_what_it_cost_and_one_that_raised_does_not_stop_the_next(self):
+        arm = SimArm()
+        arm.on["toggle_sidebar"] = lambda _params: arm.state.update(sidebar_hidden=not arm.state["sidebar_hidden"])
+        driver, rows = self.rows(arm)
+        with mock.patch.object(more.Rows, "panes", lambda self: 1 / 0), mock.patch.object(more, "GROUPS", ("sidebar", "panes")), \
+                mock.patch.object(more, "SLOW_GROUPS", ()):
+            rows.run("default")
+        self.assertEqual((driver.rows["toggle_sidebar"]["group"], driver.rows["toggle_sidebar"]["ran"]), ("sidebar", 2))
+        self.assertIsInstance(driver.rows["toggle_sidebar"]["group_s"], float)
+        for name in more.rows_of("panes"):
+            self.assertIn("ZeroDivisionError", driver.rows[name]["error"])
+            self.assertEqual(driver.rows[name]["group"], "panes")
+        self.assertEqual(arm.did("goToWorkspace"), [(None, {"workspace": "ws_bench"})] * 2)
+
+    def test_the_lane_keeps_the_added_rows_out_of_the_verdict_and_reports_them_apart(self):
+        good, late = stages.summary([reply()]), stages.summary([reply(commit=64.0, chrome=80.0, frames=5)])
+        phases = {"quiet": {"split_right": good, "toggle_sidebar": dict(late, group="sidebar", group_s=4.5),
+                            "new_window": dict(stages.no_rounds("2 main windows"), group="windows", group_s=0.1)},
+                  "streaming": {"error": "RuntimeError: the socket closed"}}
+        old, new = lane.split(phases)
+        self.assertEqual(set(old["quiet"]), {"split_right"})
+        self.assertEqual(old["streaming"], {"error": "RuntimeError: the socket closed"})
+        self.assertEqual(set(new["quiet"]), {"toggle_sidebar", "new_window"})
+        self.assertEqual(lane.misses(old), ["streaming: RuntimeError: the socket closed"])
+        self.assertTrue(lane.chrome_next_frame({"quiet": old["quiet"]}))
+        report = lane.new_rows(new)
+        self.assertEqual(report["rows"], ["new_window", "toggle_sidebar"])
+        self.assertEqual(len(report["misses"]), 2)
+        self.assertIn("quiet toggle_sidebar: the action's own turn took 64 ms", report["misses"][0])
+        self.assertEqual(report["group_seconds"]["quiet"], {"sidebar": 4.5, "windows": 0.1})
+        self.assertEqual(report["seconds"], {"quiet": 4.6, "streaming": 0})
+
+    def test_a_row_names_the_action_its_key_reached(self):
+        row = stages.summary([dict(reply(), action="toggleSidebar"), dict(reply(), action="toggleSidebar")])
+        self.assertEqual(row["actions"], ["toggleSidebar"])
+        self.assertNotIn("actions", stages.summary([reply()]))
 
 
 if __name__ == "__main__":
