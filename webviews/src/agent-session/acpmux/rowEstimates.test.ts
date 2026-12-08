@@ -772,18 +772,22 @@ const questionAsk = (count: number, description?: string): AcpmuxRow =>
     },
   });
 
-test("permission estimates use the grid frame and reserve a command preview only when drawn", () => {
+test("permission estimates use the grid frame and reserve a command well only when drawn", () => {
   const plain = heightsOf([permissionAsk()])[0]!;
-  // The ask Surface (#51793, permissions/cardHeight.ts): 16px padding all round, the 18px title, then the 28px button
-  // row as a sibling 8px under it.
-  expect(plain).toBeCloseTo(16 + 18 + 8 + 28 + 16);
+  // The ask Surface (#51793, permissions/cardHeight.ts), Unified C2: 12px padding over and under, the 18px
+  // title, then the 28px button row as a sibling 8px under it.
+  expect(plain).toBeCloseTo(12 + 18 + 8 + 28 + 12);
   const command = heightsOf([permissionAsk({ command: "pwd" })])[0]!;
-  // The command, a sibling 8px apart: the preview's 8px insets around one 12px/1.5 line.
-  expect(command - plain).toBeCloseTo(8 + 8 + 12 * 1.5 + 8);
+  // The command's well, a sibling 8px apart: 8px insets around one 18px line.
+  expect(command - plain).toBeCloseTo(8 + 8 + 18 + 8);
+  // A long command fills the well's 136px and scrolls.
+  const long = heightsOf([permissionAsk({ command: Array(40).fill("echo step").join("\n") })])[0]!;
+  expect(long - plain).toBeCloseTo(8 + 136);
+  // No scope line: the target is the title's hover.
   const scope = heightsOf([permissionAsk({ scope: { kind: "directory", value: "/project" } })])[0]!;
-  expect(scope - plain).toBeCloseTo(8 + 11 * 1.3);
+  expect(scope).toBeCloseTo(plain);
   const both = heightsOf([permissionAsk({ command: "pwd", scope: { kind: "directory", value: "/project" } })])[0]!;
-  expect(both - plain).toBeCloseTo(8 + 8 + 12 * 1.5 + 8 + 8 + 11 * 1.3);
+  expect(both).toBeCloseTo(command);
 });
 
 test("the first layout reserves every question option before placing the reply below", () => {
