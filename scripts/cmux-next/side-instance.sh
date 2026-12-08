@@ -451,6 +451,7 @@ case "$cmd" in
     bundle="$original.side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
     scheme="cmux-side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
     plist_set "$plist" CFBundleIdentifier "$bundle"
+    plist_set "$plist" CrProductDirName "$bundle/Chromium"
     plist_set "$plist" CFBundleName "$label"
     plist_set "$plist" CFBundleDisplayName "$label"
     # No updates: the updater stays off without a feed key, so the copy never turns back into the

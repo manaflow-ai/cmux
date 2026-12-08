@@ -441,3 +441,16 @@ describe("rendered replies", () => {
     await unmount();
   });
 });
+
+describe("an agent sends a recording it just made", () => {
+  test("the video fixture's recording is a paragraph of only that video, so it plays in place", async () => {
+    const { VIDEO_FIXTURE_PATH, videoRows } = await import("../src/agent-session/acpmux/videoFixture");
+    const reply = videoRows(0).find((row) => row.id === "video-reply") as { text: string } | undefined;
+    const paragraphs = reply?.text.split("\n\n") ?? [];
+    expect(paragraphs.map((paragraph) => imageOnlyItems(paragraph)?.map((item) => item.src))).toEqual([
+      undefined,
+      [VIDEO_FIXTURE_PATH],
+      undefined,
+    ]);
+  });
+});

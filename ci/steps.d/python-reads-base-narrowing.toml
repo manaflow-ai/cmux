@@ -1,0 +1,17 @@
+# Guards python_tests_reading_changes.py's base-comparison narrowing (CMUX_NEW_RED_ONLY_HEAD_OUT) and
+# run_python_test_lane.py's longest-recorded-first concurrent submit order.
+[step.python-reads-base-narrowing]
+job = "linux"
+timeout = 120
+title = "Python test narrowing and longest-first submit order"
+about = "python_tests_reading_changes.py narrows new_red_only.sh base comparisons fail-closed and run_python_test_lane.py schedules longest recorded tests first"
+inputs = [
+  "ci/steps.d/python-reads-base-narrowing.toml",
+  "scripts/ci/new_red_only.sh",
+  "scripts/ci/python_tests_reading_changes.py",
+  "scripts/ci/run_python_test_lane.py",
+  "tests/test_python_reads_base_narrowing.py",
+]
+run = '''
+python3 -I tests/test_python_reads_base_narrowing.py
+'''

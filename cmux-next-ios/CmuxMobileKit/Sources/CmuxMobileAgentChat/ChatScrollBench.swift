@@ -24,6 +24,8 @@ import UIKit
 /// What it sets (all optional): `CMUX_MOBILE_CHAT_BENCH_SPEED` (a fling's points a second, 8000),
 /// `CMUX_MOBILE_CHAT_BENCH_EDGE_S` (the most seconds a fling to the chat's top or bottom takes, 45),
 /// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`idle,stream`; `longstream` is a reader beside one long fast answer;
+/// `giantstream` is one answer of giant blocks, followed and then read beside: each phase's `counts` say
+/// what showing more of it cost, `reloadMs` over `reloads`;
 /// `toptap` is a tap on the status bar, from the newest row, from the middle of the history and while a
 /// turn streams: its `jump` says whether the tap reached the list's first row (`landed`), how often the
 /// rows turned back on the way (`turns`), and when they last moved (`lastMoveMs`); with `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1` the tap is UIKit's
@@ -83,6 +85,8 @@ final class ChatScrollBench: NSObject {
         case stream(on: Bool)
         /// The stress Mac streams one long answer after another (`StressCodexMac.Stream.long`).
         case streamLong
+        /// The stress Mac streams one answer of giant blocks (`StressCodexMac.Stream.giant`).
+        case streamGiant
         /// A finger beside a streaming answer: up at 2,400 pt/s for half a second, back down for
         /// 0.45 s, and again, a screen or two off the newest row (the `longstream` pass).
         case sway
@@ -363,6 +367,25 @@ final class ChatScrollBench: NSObject {
                 ]
                 continue
             }
+            if name == "giantstream" {
+                // One answer whose last block keeps growing (a 20 KB paragraph, a 1,200-line code
+                // block, a 240-row table, a 150-item list, a 60 KB paragraph), read at its end and
+                // then beside it. A phone's stalls (Aziz's iPhone 16 Plus, 2026-12-07) were each one
+                // stretch of such an answer shown: the phases' `reloadMs` over `reloads` is what one
+                // costs the main thread as the block grows.
+                steps += [
+                    Step(pass: name, name: "giantStreamOn", drive: .streamGiant, seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                ]
+                for part in ["paragraph", "code", "table", "list", "longParagraph"] {
+                    steps.append(Step(pass: name, name: "follow-\(part)", drive: .rest, seconds: 4))
+                }
+                steps += [
+                    Step(pass: name, name: "swayBesideGiant", drive: .sway, seconds: 8),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
             if name == "toptap" {
                 // A tap on the status bar (Aziz on a phone, 2026-12-05: the list bounced again and again
                 // instead of landing on the first row): from the newest row with the chat following, from
@@ -625,6 +648,12 @@ final class ChatScrollBench: NSObject {
             checksAnchors = false
             if stepFrames == 0 {
                 NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "long": true])
+            }
+            if store.isRunning, elapsed > 1 { done = true }
+        case .streamGiant:
+            checksAnchors = false
+            if stepFrames == 0 {
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "giant": true])
             }
             if store.isRunning, elapsed > 1 { done = true }
         case .jump(let toTop):
