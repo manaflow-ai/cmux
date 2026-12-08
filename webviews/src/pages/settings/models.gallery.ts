@@ -183,7 +183,23 @@ export default settingsPageEntry({
     },
     "connect-claude-update": {
       ...page,
-      models: { ...mockModels.macLogins, claudeLogin: { phase: "disabled", error: "update_claude" } },
+      models: mockModels.macLogins,
+      // acpmux harness health's `updateNeeded` (minimum.rs): the one record the Update prompt reads.
+      harnesses: {
+        loading: false,
+        problem: null,
+        harnesses: [
+          {
+            id: "claude",
+            name: null,
+            kind: "claude-stdio",
+            source: "path",
+            problem: null,
+            version: "2.0.5",
+            updateNeeded: true,
+          },
+        ],
+      },
       accounts: signInHost,
       note: "Claude Code below the minimum: the one action updates it in place; no red line.",
       steps: [...pick("claude"), wait("[data-models-claude-update]")],

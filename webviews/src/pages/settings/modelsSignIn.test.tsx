@@ -175,6 +175,18 @@ test("Use a code instead starts Codex's device code on an in-place host", async 
   expect(start).not.toHaveProperty("flow");
 });
 
+test("an update_claude sign-in reply alone never shows Update Claude Code", async () => {
+  const rendered = await open();
+  const models = structuredClone(mockModels.macLogins);
+  models.claudeLogin = { phase: "disabled", error: "update_claude" };
+  await act(async () => rendered.provider.setModels(models));
+  await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
+  await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
+  const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
+  expect(dialog.querySelector("[data-models-claude-update]")).toBeNull();
+  expect(dialog.textContent).not.toContain("Update Claude Code");
+});
+
 test("Connect with Claude on an in-place host: one primary, the token under Paste a token instead", async () => {
   await open();
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
@@ -191,9 +203,10 @@ test("Connect with Claude on an in-place host: one primary, the token under Past
 
 test("a Claude Code below the minimum offers Update Claude Code as the one action, no red line", async () => {
   const rendered = await open();
-  const models = structuredClone(mockModels.macLogins);
-  models.claudeLogin = { phase: "disabled", error: "update_claude" };
-  await act(async () => rendered.provider.setModels(models));
+  // The harness health's `updateNeeded` (acpmux minimum.rs), not a sign-in reply, asks for it.
+  const harnesses = structuredClone(rendered.provider.harnesses);
+  harnesses.harnesses = harnesses.harnesses.map((row) => (row.id === "claude" ? { ...row, updateNeeded: true } : row));
+  await act(async () => rendered.provider.setHarnesses(harnesses));
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
   const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;

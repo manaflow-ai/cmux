@@ -86,6 +86,10 @@ export function ModelConnectionDialog({
   returnFocus: RefObject<HTMLElement | null>;
 }) {
   const store = useStore();
+  // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
+  // the dialog asks for an update from that record only, never from a sign-in reply.
+  const claudeUpdateNeeded =
+    useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
   const accountSignIn = useSettingsSignIn(() => void store.refreshModels());
   const heading = useRef<HTMLDivElement>(null);
   const focusHeading = useCallback((node: HTMLDivElement | null) => {
@@ -99,7 +103,7 @@ export function ModelConnectionDialog({
   );
   const localClaudeUnavailable =
     !cloud && directClaude
-      ? models?.claudeLogin?.error === "update_claude"
+      ? claudeUpdateNeeded
         ? t("settingsWindow.models.claude.update")
         : models?.claudeCodeAvailable === false || models?.claudeLogin?.error === "cli_missing"
           ? t("settingsWindow.models.catalog.needsClaudeCode")
@@ -112,7 +116,7 @@ export function ModelConnectionDialog({
   const chatgptDeviceShown = (models?.deviceProvider ?? "chatgpt") === "chatgpt" && !!models?.chatgptDevice;
   // A Claude Code below the minimum (acpmux `CLAUDE_AUTH_MIN_VERSION`): the dialog's one action
   // updates it in place, no red text (Leo 2026-12-08: "it's telling me to update for some reason").
-  const updateClaude = !cloud && directClaude && models?.claudeLogin?.error === "update_claude";
+  const updateClaude = !cloud && directClaude && claudeUpdateNeeded;
   // Sign-ins (Claude, ChatGPT, Antigravity) show their title and one action: no paragraphs.
   const signInDialog = !rowAction && (directClaude || provider?.kind === "subscription");
   const accountFamily =

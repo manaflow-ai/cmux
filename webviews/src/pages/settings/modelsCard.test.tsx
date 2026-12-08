@@ -140,16 +140,15 @@ test.each(["openrouter-key", "chatgpt", "claude-token"])(
   },
 );
 
-test("subscription rows keep their type and account details without Cloud controls", async () => {
+test("subscription rows keep their account details without a kind line or Cloud controls", async () => {
   const rendered = await render(mockModels.macLogins);
   for (const connection of card(rendered).querySelectorAll("[data-connection]")) {
     expect(connection.querySelectorAll("button")).toHaveLength(2);
     expect(connection.querySelector(".row-main")?.firstElementChild?.classList.contains("models-provider-mark")).toBe(
       true,
     );
-    // Only a key or endpoint row names its type; a sign-in row shows no "Subscription" line.
-    const keyed = connection.getAttribute("data-connection") === "openrouter-key";
-    expect(connection.querySelectorAll(".models-row-detail")).toHaveLength(keyed ? 1 : 0);
+    // No kind line under the name ("Subscription"): the mark and name say what it is (RFD 0129).
+    expect(connection.querySelectorAll(".models-row-detail")).toHaveLength(0);
     if (connection.getAttribute("data-connection") === "codex-login") {
       expect(connection.textContent).toContain("alex@example.com");
     }
@@ -157,7 +156,7 @@ test("subscription rows keep their type and account details without Cloud contro
   }
   expect(detail(rendered, "codex-login")?.textContent).toBeUndefined();
   expect(detail(rendered, "claude-login")?.textContent).toBeUndefined();
-  expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
+  expect(detail(rendered, "openrouter-key")?.textContent).toBeUndefined();
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
   await click(menuButton(rendered, "codex-login"));
   expect(document.querySelector(".models-menu-details")?.textContent).toContain("alex@example.com");
@@ -815,14 +814,14 @@ test.each([
   expect(row.querySelector("button[aria-keyshortcuts=Escape]")).not.toBeNull();
 });
 
-test("Models shows the key and local subscription rows with the same type line", async () => {
+test("Models rows show no kind line, keys and subscriptions alike", async () => {
   const state = runMockModels(mockModels.macLogins, {
     action: "addKey",
     provider: "openai",
     key: "fixture",
   });
   const rendered = await render(state);
-  expect(detail(rendered, "openai-key")?.textContent).toBe("API key");
+  expect(detail(rendered, "openai-key")?.textContent).toBeUndefined();
   expect(detail(rendered, "codex-login")?.textContent).toBeUndefined();
   expect(detail(rendered, "claude-login")?.textContent).toBeUndefined();
 });
@@ -1325,7 +1324,7 @@ test("Add custom provider checks its URL and saves every model it lists through 
     model: "*",
   });
   expect(panel()).toBeNull();
-  expect(detail(rendered, "inference")?.textContent).toBe("Custom");
+  expect(detail(rendered, "inference")?.textContent).toBeUndefined();
   await chooseAction(rendered, "inference", "edit");
   expect(panel()?.querySelector("h2")?.textContent).toBe("Edit Inference");
   const edit = panel()!.querySelector<HTMLFormElement>("[data-models-endpoint-form]")!;
@@ -1617,7 +1616,7 @@ test("Edit leaves a blank key alone and replaces a filled key on the same connec
     },
   ]);
   expect(connectionIds(rendered)).toEqual(["codex-login", "claude-login", "chatgpt", "claude-token", "openrouter-key"]);
-  expect(detail(rendered, "openrouter-key")?.textContent).toBe("API key");
+  expect(detail(rendered, "openrouter-key")?.textContent).toBeUndefined();
   expect(status(rendered, "openrouter-key")?.textContent).toBe("Turned off");
 });
 
