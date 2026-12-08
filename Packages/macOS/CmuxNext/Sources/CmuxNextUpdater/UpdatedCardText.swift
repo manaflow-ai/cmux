@@ -169,13 +169,30 @@ nonisolated extension UpdatedCardText {
             .map(\.build)
     }
 
-    /// Compares versions by their numbers in order ("0.63.0-nightly.20261128" < "0.63.0-nightly.20261129").
+    /// Orders release versions as the page's `compareVersions` does (store.ts): the dotted numbers first, then a
+    /// prerelease before its release ("2.0.0-nightly.9" < "2.0.0"), its parts numerically when both are numbers.
     static func compare(_ a: String, _ b: String) -> Int {
-        let parts = { (v: String) in v.split(whereSeparator: { !$0.isNumber }).map { Int($0) ?? 0 } }
-        let x = parts(a), y = parts(b)
-        for i in 0..<max(x.count, y.count) {
-            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+        func split(_ v: String) -> (core: [Int], pre: String?) {
+            let dash = v.firstIndex(of: "-")
+            let core = v[..<(dash ?? v.endIndex)].split(separator: ".", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
+            return (core, dash.map { String(v[v.index(after: $0)...]) })
+        }
+        let x = split(a), y = split(b)
+        for i in 0..<max(x.core.count, y.core.count) {
+            let l = i < x.core.count ? x.core[i] : 0, r = i < y.core.count ? y.core[i] : 0
             if l != r { return l < r ? -1 : 1 }
+        }
+        guard x.pre != y.pre else { return 0 }
+        guard let xp = x.pre else { return 1 }
+        guard let yp = y.pre else { return -1 }
+        let px = xp.split(separator: ".", omittingEmptySubsequences: false), py = yp.split(separator: ".", omittingEmptySubsequences: false)
+        for i in 0..<max(px.count, py.count) {
+            guard i < px.count else { return -1 }
+            guard i < py.count else { return 1 }
+            let (s, t) = (px[i], py[i])
+            if s == t { continue }
+            if let n = Double(s), let m = Double(t) { return n < m ? -1 : 1 }
+            return s < t ? -1 : 1
         }
         return 0
     }
