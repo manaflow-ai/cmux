@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextDesign
 
 /// One space dot drag in the footer (`ProfileBarView+DotDrag`): while it runs, each visible space's dot
 /// is its own layer, so the dragged one follows the pointer and the others spring to the order a
@@ -17,11 +16,7 @@ final class ProfileBarDotDrag {
     /// Only visible dots need a layer. Each keeps its index in the full profile order.
     let dots: [Int: CALayer]
     /// The dragged dot's index if it dropped now (`from`: no move).
-    var target: Int {
-        didSet { haptics.update(target) }
-    }
-    /// The trackpad tick each time the other dots spring to make way (`DragReorderHaptics`).
-    var haptics = DragReorderHaptics<Int>()
+    var target: Int
     /// The pointer is over the footer band: a release there drops the dot.
     var overBand = true
     /// The pointer is outside the window: a release there opens the space in a new window.
@@ -36,7 +31,6 @@ final class ProfileBarDotDrag {
         self.container = container
         self.dots = dots
         target = from
-        haptics.update(from) // the lift's own slot: quiet
     }
 
     /// `items` with the element at `from` moved to `target`.

@@ -75,7 +75,6 @@ export function CloudOptionsMenu({
   const entryPlan = CLOUD_PLAN_IDS[0];
   const handleChange = (patch: Partial<CloudOptionsState>) => {
     onChange(patch);
-    if (isCloudSize(patch.size)) void call("cloud.spare.warm", { size: patch.size }).catch(() => undefined);
   };
   const section = { value, onChange: handleChange, disabled: disabled || locked };
   const currentTeam =
