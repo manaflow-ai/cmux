@@ -1,8 +1,7 @@
-// Reduced GitHub setup controls for Settings > Cloud:
-// - `cloud.githubApp` (Option 1: install/configure cmux GitHub App — works even when Mac is offline)
-// - `cloud.useMyGitHubLogin` (Option 2: proxy this Mac's `gh` login while cmux is open; synced with
-//   `cloud.githubAuthMode` behind the scenes)
-// - `cloud.githubAuthMode` editor stays wired in Editor.tsx for Settings search & deep links.
+// Cloud GitHub setup helpers and editors:
+// - `cloud.useMyGitHubLogin`: proxy this Mac's `gh` login while cmux is open; synced with
+//   `cloud.githubAuthMode` behind the scenes and rendered inside Settings > Cloud's GitHub card.
+// - `cloud.githubAuthMode`: editor stays wired in Editor.tsx for Settings search & deep links.
 import { Button } from "../../../ui/Button";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow } from "../../shared/signIn/accountSignIn";
@@ -16,7 +15,6 @@ import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
 
 export const CLOUD_GITHUB_AUTH_MODE_KEY = "cloud.githubAuthMode";
 export const CLOUD_USE_MY_GITHUB_LOGIN_KEY = "cloud.useMyGitHubLogin";
-export const CLOUD_GITHUB_APP_ROW_KEY = "cloud.githubApp";
 
 const ENGLISH_MODE_LABELS: Readonly<Record<string, string>> = {
   unset: "Not set",
@@ -199,119 +197,6 @@ export function CloudGitHubLoginRowBody() {
           <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
         </div>
       )}
-    </div>
-  );
-}
-
-function ExternalArrow() {
-  return (
-    <svg className="accounts-ext-arrow" viewBox="0 0 12 12" width="12" height="12" fill="none" aria-hidden="true">
-      <path
-        d="M3.5 8.5 8.5 3.5M4.5 3.5h4v4"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-/**
- * Reduced GitHub App row inside Settings > Cloud > GitHub.
- * Aligns flush with sibling settings rows (no extra icon box or pill clutter).
- */
-export function CloudGitHubAppRow() {
-  const store = useStore();
-  const connected = useSettingsSelector((state) => state.connected);
-  const github = useSettingsSelector((state) => state.accounts?.github);
-
-  if (github && github.connections.length > 0) {
-    return (
-      <>
-        {github.connections.map((connection, index) => (
-          <div
-            className="row"
-            key={connection.id}
-            data-row-key={index === 0 ? CLOUD_GITHUB_APP_ROW_KEY : undefined}
-            data-cloud-github-app=""
-            data-cloud-github-connection={connection.id}
-            tabIndex={-1}
-          >
-            <div className="row-main">
-              <div className="row-label">
-                <div className="row-title">GitHub App</div>
-                <div className="row-help">{`${connection.account} · Works while your Mac is offline.`}</div>
-              </div>
-              <div className="row-control accounts-buttons">
-                {github.reconfigure && connection.canReconfigure && (
-                  <Button
-                    type="button"
-                    className="button"
-                    data-cloud-github-action="reconfigure"
-                    disabled={github.busy}
-                    onClick={() => void store.runAccounts({ action: "githubReconfigure", account: connection.id })}
-                  >
-                    {github.reconfigure}
-                  </Button>
-                )}
-              </div>
-            </div>
-          </div>
-        ))}
-      </>
-    );
-  }
-
-  if (github?.signIn) {
-    return (
-      <div className="row" data-row-key={CLOUD_GITHUB_APP_ROW_KEY} data-cloud-github-app="" tabIndex={-1}>
-        <div className="row-main">
-          <div className="row-label">
-            <div className="row-title">GitHub App</div>
-            <div className="row-help">{github.detail}</div>
-          </div>
-          <div className="row-control accounts-buttons">
-            <Button
-              type="button"
-              className="button accounts-primary-btn"
-              data-cloud-github-action="sign-in"
-              disabled={github.busy}
-              onClick={() => void store.runAccounts({ action: "signIn" })}
-            >
-              {github.signIn}
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const connectLabel = github?.connect ?? "Install";
-  const detail = "Repo-scoped access that works while your Mac is offline.";
-  const canConnect = github ? github.canConnect && !github.busy : connected;
-
-  return (
-    <div className="row" data-row-key={CLOUD_GITHUB_APP_ROW_KEY} data-cloud-github-app="" tabIndex={-1}>
-      <div className="row-main">
-        <div className="row-label">
-          <div className="row-title">GitHub App</div>
-          <div className="row-help">{detail}</div>
-        </div>
-        <div className="row-control accounts-buttons">
-          <Button
-            type="button"
-            variant="ghost"
-            className="button accounts-connect-btn"
-            data-cloud-github-action="connect"
-            disabled={!canConnect}
-            onClick={() => void store.runAccounts({ action: "githubConnect" })}
-          >
-            {connectLabel}
-            <ExternalArrow />
-          </Button>
-        </div>
-      </div>
     </div>
   );
 }

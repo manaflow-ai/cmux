@@ -53,7 +53,7 @@ const connectedGitHub: GitHubConnectionState = {
 };
 
 describe("Settings > Cloud GitHub controls", () => {
-  test("renders reduced 2-row GitHub section with GitHub App and Proxy local GitHub login", async () => {
+  test("renders unified GitHub card with GitHub App and Proxy local GitHub login", async () => {
     page = await renderPage({
       path: "/settings/cloud",
       setup: (provider) => {
@@ -65,18 +65,20 @@ describe("Settings > Cloud GitHub controls", () => {
       },
     });
 
-    const group = page.container.querySelector<HTMLElement>('[data-group="cloud.github"]');
-    expect(group).not.toBeNull();
-    expect(group!.querySelector(".group-title")?.textContent).toBe("GitHub");
+    const card = page.container.querySelector<HTMLElement>('[data-card="github-connection"]');
+    expect(card).not.toBeNull();
+    expect(card!.querySelector(".group-title")?.textContent).toBe("GitHub");
     expect(page.container.querySelector('[data-group="cloud.cloud-workspaces"]')).toBeNull();
+    expect(card!.querySelector("[data-github-cloud-summary]")).toBeNull();
 
-    // Reduced layout: exactly 2 rows (GitHub App + Proxy local GitHub login), no redundant dropdown row.
+    // Unified layout: GitHub App + single Proxy local GitHub login toggle, no redundant dropdown or duplicate card.
     expect(page.container.querySelectorAll('[data-row-key="cloud.githubAuthMode"]').length).toBe(0);
-    expect(page.container.querySelectorAll('[data-row-key="cloud.githubApp"]').length).toBe(1);
+    expect(card!.querySelectorAll("[data-github-app]").length).toBe(1);
     expect(page.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]').length).toBe(1);
 
     // Local `gh` account name is shown cleanly in the summary line (no cramped title badge).
     const loginRow = rowElement(page.container, "cloud.useMyGitHubLogin");
+    expect(loginRow.querySelector(".row-title")?.textContent).toBe("Proxy local GitHub login");
     expect(loginRow.querySelector(".row-help")?.textContent).toMatch(/Use @.+ via this Mac while cmux is open\./);
   });
 
@@ -207,14 +209,14 @@ describe("Settings > Cloud GitHub controls", () => {
     expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
   });
 
-  test("CloudGitHubAppRow handles disconnected, connected, and signed-out states", async () => {
+  test("Settings > Cloud GitHub App row handles disconnected, connected, and signed-out states", async () => {
     page = await renderPage({
       path: "/settings/cloud",
       setup: (provider) => {
         provider.accounts = { ...provider.accounts, github: baseGitHub };
       },
     });
-    const connectBtn = page.container.querySelector<HTMLButtonElement>('[data-cloud-github-action="connect"]')!;
+    const connectBtn = page.container.querySelector<HTMLButtonElement>('[data-github-action="connect"]')!;
     expect(connectBtn.textContent).toContain("Connect GitHub");
     await act(async () => connectBtn.click());
     await settle();
@@ -227,10 +229,10 @@ describe("Settings > Cloud GitHub controls", () => {
         provider.accounts = { ...provider.accounts, github: connectedGitHub };
       },
     });
-    const connRow = page.container.querySelector<HTMLElement>('[data-cloud-github-connection="inst-1"]')!;
+    const connRow = page.container.querySelector<HTMLElement>('[data-github-connection="inst-1"]')!;
     expect(connRow.textContent).toContain("manaflow-ai");
-    expect(connRow.textContent).toContain("Works while your Mac is offline.");
-    const reconfigureBtn = connRow.querySelector<HTMLButtonElement>('[data-cloud-github-action="reconfigure"]')!;
+    expect(connRow.querySelector('[data-github-method="app"]')?.textContent).toBe("GitHub App");
+    const reconfigureBtn = connRow.querySelector<HTMLButtonElement>('[data-github-action="reconfigure"]')!;
     await act(async () => reconfigureBtn.click());
     await settle();
     expect(page.provider.accountRuns.at(-1)).toEqual({ action: "githubReconfigure", account: "inst-1" });
@@ -245,7 +247,7 @@ describe("Settings > Cloud GitHub controls", () => {
         };
       },
     });
-    const signInBtn = page.container.querySelector<HTMLButtonElement>('[data-cloud-github-action="sign-in"]')!;
+    const signInBtn = page.container.querySelector<HTMLButtonElement>('[data-github-action="sign-in"]')!;
     expect(signInBtn.textContent).toBe("Sign In");
     await act(async () => signInBtn.click());
     await settle();
@@ -310,5 +312,6 @@ describe("Settings > Cloud GitHub controls", () => {
     await settle();
     expect(page.history.location.pathname).toBe("/settings/cloud");
     expect(page.history.location.search).toContain("cloud.useMyGitHubLogin");
+    expect(page.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]').length).toBe(1);
   });
 });

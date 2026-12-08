@@ -1594,24 +1594,7 @@
       "cut": []
     },
     "cloud": {
-      "sections": [
-        {
-          "id": "github",
-          "title": "GitHub",
-          "rows": [
-            {
-              "key": "cloud.githubApp",
-              "title": "GitHub App",
-              "summary": "Repo-scoped access that works while your Mac is offline."
-            },
-            {
-              "key": "cloud.useMyGitHubLogin",
-              "title": "Proxy local GitHub login",
-              "summary": "Use this Mac's gh login while cmux is open."
-            }
-          ]
-        }
-      ],
+      "sections": [],
       "cut": []
     },
     "models": {
@@ -1769,6 +1752,11 @@
           "id": "style",
           "title": "Shortcuts and Layout",
           "rows": [
+            {
+              "key": "keyboard.shortcuts",
+              "title": "Keyboard shortcuts",
+              "summary": "View and customize shortcuts for every cmux command."
+            },
             {
               "key": "app.keyStyle",
               "title": "Navigation key style",

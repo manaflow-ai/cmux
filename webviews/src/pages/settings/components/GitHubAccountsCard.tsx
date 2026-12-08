@@ -1,7 +1,7 @@
 // Unified GitHub card on Settings > Accounts: combines cmux GitHub App connection,
 // connected GitHub App installations, personal GitHub CLI (`gh`) accounts, and the active
 // Cloud GitHub auth method summary so Settings clearly shows which auth methods are connected.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { DeviceSignInCard, ProviderMark } from "../../shared/signIn/DeviceSignInCard";
 import { ACCOUNT_ACTIONS, parseAccountRow, type AccountRowWire } from "../../shared/signIn/accountSignIn";
@@ -86,7 +86,15 @@ function cloudGitHubSummary({
 }
 
 /** The host owns GitHub App authentication; this card never receives a credential. */
-export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
+export function GitHubAccountsCard({
+  signIn,
+  hideCli = false,
+  footer,
+}: {
+  signIn: SettingsSignIn;
+  hideCli?: boolean;
+  footer?: ReactNode;
+}) {
   const accounts = useSettingsSelector((state) => state.accounts);
   const github = accounts?.github;
   const store = useStore();
@@ -96,11 +104,13 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
   const authModeState = useRowState(CLOUD_GITHUB_AUTH_MODE_KEY);
   const useLoginState = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
 
-  const githubCliRows = (accounts?.signInAccounts ?? [])
-    .flatMap((raw) => parseAccountRow(raw) ?? [])
-    .filter((row) => row.family === "github");
+  const githubCliRows = hideCli
+    ? []
+    : (accounts?.signInAccounts ?? [])
+        .flatMap((raw) => parseAccountRow(raw) ?? [])
+        .filter((row) => row.family === "github");
 
-  const hasContent = Boolean(github) || githubCliRows.length > 0;
+  const hasContent = Boolean(github) || githubCliRows.length > 0 || Boolean(footer);
   const fade = useLoadFade(hasContent);
   if (!hasContent) return null;
 
@@ -138,6 +148,29 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
       <h3 className="group-title">{github?.title ?? "GitHub"}</h3>
 
       <div className="rows">
+        {github && signedOutOfCmux && hideCli && (
+          <div className="row accounts-row" data-github-app="">
+            <div className="row-main">
+              <GitHubIcon />
+              <div className="row-label">
+                <div className="row-title">GitHub App</div>
+                <div className="row-help">{github.detail}</div>
+              </div>
+              <div className="row-control accounts-buttons">
+                <Button
+                  type="button"
+                  className="button accounts-primary-btn"
+                  data-github-action="sign-in"
+                  disabled={github.busy}
+                  onClick={() => void store.runAccounts({ action: "signIn" })}
+                >
+                  {github.signIn}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {github && !signedOutOfCmux && github.connections.length === 0 && (
           <div className="row accounts-row" data-github-app="">
             <div className="row-main">
@@ -340,61 +373,66 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
           );
         })}
 
-        <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
-          <div className="row-main">
-            <div className="row-label">
-              <div className="row-title">GitHub CLI</div>
-              <div className="row-help">{cliDetail}</div>
-            </div>
-            <div className="row-control accounts-buttons">
-              <Button
-                type="button"
-                variant="ghost"
-                className="button accounts-connect-btn"
-                data-github-action="cli-sign-in"
-                data-sign-in-row-action="add"
-                disabled={Boolean(signIn.running)}
-                onClick={() => startCliSignIn(null)}
-              >
-                {cliLabel}
-              </Button>
-            </div>
-          </div>
-          {showNewSignIn && running && (
-            <div className="accounts-body accounts-body-flush">
-              <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
-            </div>
-          )}
-        </div>
-
-        <div className="row accounts-row accounts-row-action" data-github-cloud-summary="">
-          <div className="row-main">
-            <div className="row-label">
-              <div className="accounts-title-line">
-                <span className="row-title">Cloud</span>
-                <span
-                  className="accounts-status"
-                  data-status={cloudSummary.active ? "success" : undefined}
-                  data-github-cloud-mode={mode}
-                >
-                  {cloudSummary.badge}
-                </span>
+        {!hideCli && (
+          <>
+            <div className="row accounts-row accounts-row-action" data-sign-in-add="github">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="row-title">GitHub CLI</div>
+                  <div className="row-help">{cliDetail}</div>
+                </div>
+                <div className="row-control accounts-buttons">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="button accounts-connect-btn"
+                    data-github-action="cli-sign-in"
+                    data-sign-in-row-action="add"
+                    disabled={Boolean(signIn.running)}
+                    onClick={() => startCliSignIn(null)}
+                  >
+                    {cliLabel}
+                  </Button>
+                </div>
               </div>
-              <div className="row-help">{cloudSummary.detail}</div>
+              {showNewSignIn && running && (
+                <div className="accounts-body accounts-body-flush">
+                  <DeviceSignInCard family="github" view={running.view} look="inline" {...signIn.card} />
+                </div>
+              )}
             </div>
-            <div className="row-control accounts-buttons">
-              <Button
-                type="button"
-                variant="ghost"
-                className="button accounts-connect-btn"
-                data-github-action="cloud-settings"
-                onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_USE_MY_GITHUB_LOGIN_KEY}`)}
-              >
-                Cloud settings
-              </Button>
+
+            <div className="row accounts-row accounts-row-action" data-github-cloud-summary="">
+              <div className="row-main">
+                <div className="row-label">
+                  <div className="accounts-title-line">
+                    <span className="row-title">Cloud</span>
+                    <span
+                      className="accounts-status"
+                      data-status={cloudSummary.active ? "success" : undefined}
+                      data-github-cloud-mode={mode}
+                    >
+                      {cloudSummary.badge}
+                    </span>
+                  </div>
+                  <div className="row-help">{cloudSummary.detail}</div>
+                </div>
+                <div className="row-control accounts-buttons">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="button accounts-connect-btn"
+                    data-github-action="cloud-settings"
+                    onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_USE_MY_GITHUB_LOGIN_KEY}`)}
+                  >
+                    Cloud settings
+                  </Button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          </>
+        )}
+        {footer}
       </div>
     </section>
   );
