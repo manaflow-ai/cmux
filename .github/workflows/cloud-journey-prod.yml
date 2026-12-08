@@ -310,6 +310,11 @@ jobs:
             exit 0
           fi
           echo "::warning title=cmux-tui build failed::the journey runs a published cmux-tui instead"
+          # The failed build's output goes first: a build that stopped on a full work disk left it full, so the
+          # published build's download, setup-bun and the red-journey report all failed ENOSPC after it (runs
+          # 48087048573, 48091245515, 48096232040). The journey runs the published binary, never this target.
+          df -h cmux-tui 2>/dev/null | tail -1 | sed 's/^/work disk before freeing the failed build: /'
+          rm -rf cmux-tui/target
           if [ -f scripts/cmux-next/cloud-journey-prebuilt-tui.py ] \
             && python3 -I scripts/cmux-next/cloud-journey-prebuilt-tui.py --commit "$COMMIT" --dest "$RUNNER_TEMP/cmux-tui-prebuilt" > "$RUNNER_TEMP/tui.out"; then
             cat "$RUNNER_TEMP/tui.out" >> "$GITHUB_OUTPUT"
