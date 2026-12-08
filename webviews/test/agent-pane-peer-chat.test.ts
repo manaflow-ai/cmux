@@ -188,6 +188,8 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
         const trustReads: Start[] = [];
         const trustWrites: Start[] = [];
         const prompts: Prompt[] = [];
+        const trustWritten = Promise.withResolvers<void>();
+        const startRetried = Promise.withResolvers<void>();
         const prompted = Promise.withResolvers<void>();
         const connections = { opened: 0, initialized: 0, closed: 0 };
         const live = new Set<Bun.ServerWebSocket<unknown>>();
@@ -238,13 +240,18 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
               } else if (message.method === "acp.trust.get") {
                 trustReads.push(params);
                 const onPeer = params.peer === PEER || (created === SESSION && params.sessionId === SESSION);
-                result = { cwd: params.cwd, level: onPeer && params.cwd === cwd ? peerTrust : "unknown" };
+                // A deleted folder can retain its trust record. This case tests a start error after trust.
+                const savedFolder = rejected === "folder" && params.cwd === seed.cwd;
+                const level = savedFolder ? "trusted" : params.cwd === cwd ? peerTrust : "unknown";
+                result = { cwd: params.cwd, level: onPeer ? level : "unknown" };
               } else if (message.method === "acp.trust.set") {
                 trustWrites.push(params);
+                trustWritten.resolve();
                 if (params.peer === PEER && params.cwd === cwd && params.level) peerTrust = params.level;
                 result = { cwd: params.cwd, level: params.level };
               } else if (message.method === "session/new") {
                 starts.push(params);
+                if (starts.length === 2) startRetried.resolve();
                 if (asksTrust && params._meta?.acpmux?.peer === PEER && peerTrust !== "trusted") {
                   ws.send(
                     JSON.stringify({
@@ -348,6 +355,11 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
             expect(starts).toHaveLength(1);
             expect(prompts).toEqual([]);
             await question.locator(".acpmux-trust-ask-primary").click();
+            await waitForFixtureEvent(trustWritten.promise, "acp.trust.set after Trust folder");
+            expect(trustWrites).toEqual([{ cwd, peer: PEER, level: "trusted" }]);
+            await waitForFixtureEvent(startRetried.promise, "session/new retry after Trust folder");
+            const start = expect.objectContaining({ cwd, _meta: { acpmux: { peer: PEER, harness, model } } });
+            expect(starts).toEqual([start, start]);
             await page.waitForFunction(
               (sessionId) => (window as unknown as Pane).peerStartupFixture.persisted.includes(sessionId),
               SESSION,
@@ -355,8 +367,6 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
             expect(await editor.textContent()).toBe("Keep this draft on the peer");
             await editor.press("Enter");
             await waitForFixtureEvent(prompted.promise, "session/prompt after Trust folder");
-            const start = expect.objectContaining({ cwd, _meta: { acpmux: { peer: PEER, harness, model } } });
-            expect(starts).toEqual([start, start]);
             expect(prompts).toEqual([
               expect.objectContaining({
                 sessionId: SESSION,
@@ -364,7 +374,6 @@ await requireBrowserLane("agent-pane-peer-chat.test.ts", async () => {
               }),
             ]);
             expect(trustReads).toContainEqual({ cwd, peer: PEER });
-            expect(trustWrites).toEqual([{ cwd, peer: PEER, level: "trusted" }]);
             expect(folderProbes).toEqual([]);
             expect(prewarms).toEqual([]);
             return;

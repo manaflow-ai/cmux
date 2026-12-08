@@ -1693,6 +1693,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   }
   // Updated by the client before React renders, so a late Trust save cannot replay into a new route. Catalog generation changes only with the client.
   const trustRouteSnapshot = useRef(snapshot);
+  const shownPeerStart = useRef(snapshot.pendingPeerStart);
+  shownPeerStart.current = snapshot.pendingPeerStart;
   // Owner captured when the client publishes the snapshot. During a selection hold the client may point at B while the pane paints A; never label A with B's generation or let its Trust action target B.
   const trustRenderedOwner = useRef<
     { client?: AcpmuxDirectClient; generation?: number; sessionId?: string } | undefined
@@ -1714,11 +1716,19 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // A held snapshot is actionable only while its owner is the client's live selection. A stale render returns a fresh sentinel so useFolderTrustAsk's sameVisit fence rejects Trust/save/refusal callbacks.
     // Native/gallery previews have no direct client; keep unbound visit semantics so their Trust card stays interactive.
     if (!client) return undefined;
+    // A peer pick in an empty tab shares its session and generation with the old draft. Wait for
+    // the pane to draw the peer's actual folder and harness before holding a refusal for replay.
+    const pending = trustRouteSnapshot.current.pendingPeerStart;
+    const shown = shownPeerStart.current;
     if (
       !rendered ||
       rendered.client !== client ||
       rendered.generation !== client.trustGeneration ||
-      rendered.sessionId !== client.selectedSession
+      rendered.sessionId !== client.selectedSession ||
+      pending?.peer !== shown?.peer ||
+      pending?.cwd !== shown?.cwd ||
+      pending?.harness !== shown?.harness ||
+      pending?.model !== shown?.model
     )
       return Symbol("stale-trust-visit");
     return JSON.stringify([rendered.generation, rendered.sessionId]);
