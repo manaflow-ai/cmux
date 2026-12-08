@@ -145,6 +145,11 @@ export function followShownScrollerFade(
     const ms = rising ? durationMs(element, "--cmux-scroller-fade-in") : fadeOutMs(element);
     view.cancelAnimationFrame(frame);
     if (ms <= 0) return settle();
+    // The fade's first frame draws where it starts. Left to the stylesheet, the frame the mark came in (or
+    // went) painted the end look, then the first step drew the start again: full ink, none, then rising.
+    // Leo, 2026-12-08: "the scroll thumb flickers intermittently".
+    element.style.setProperty(INK_PROPERTY, `${from.ink.toFixed(2)}%`);
+    element.style.setProperty(NEAR_PROPERTY, from.near.toFixed(3));
     // Use the frames' own clock: frame time can differ from performance.now (inspector-slowed animations), which left the fade stuck at its first step.
     let start: number | undefined;
     const step = (now: number) => {

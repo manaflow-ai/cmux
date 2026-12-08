@@ -13,11 +13,26 @@ const { SCROLLING_ATTRIBUTE, SETTLING_SCROLLER_ATTRIBUTE, markScrolling, unmarkS
   () => import("../src/scrollers"),
 );
 const { flashThumbOnLength } = await importWithDom(() => import("../src/agent-session/acpmux/composerScrollLane"));
+const { markGrowthPending } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composer/fieldGrowthEvent"),
+);
 
 let observers: (() => void)[] = [];
-const original = globalThis.ResizeObserver;
+let frames: FrameRequestCallback[] = [];
+const original = {
+  ResizeObserver: globalThis.ResizeObserver,
+  HTMLElement: globalThis.HTMLElement,
+  requestAnimationFrame: globalThis.requestAnimationFrame,
+  cancelAnimationFrame: globalThis.cancelAnimationFrame,
+};
 beforeEach(() => {
   observers = [];
+  frames = [];
+  globalThis.HTMLElement = new JSDOM("").window.HTMLElement as unknown as typeof HTMLElement;
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  globalThis.cancelAnimationFrame = (handle) => {
+    frames[handle - 1] = () => {};
+  };
   globalThis.ResizeObserver = class {
     constructor(callback: () => void) {
       observers.push(() => callback());
@@ -28,11 +43,17 @@ beforeEach(() => {
   } as unknown as typeof ResizeObserver;
 });
 afterEach(() => {
-  globalThis.ResizeObserver = original;
+  Object.assign(globalThis, original);
 });
+const nextFrame = () => {
+  const due = frames;
+  frames = [];
+  due.forEach((callback) => callback(0));
+};
 
 function field() {
   const dom = new JSDOM(`<!doctype html><div id="field"><p>draft</p></div>`);
+  globalThis.HTMLElement = dom.window.HTMLElement as unknown as typeof HTMLElement;
   const element = dom.window.document.getElementById("field")! as unknown as HTMLElement;
   const size = { scroll: 40, client: 40 };
   Object.defineProperty(element, "scrollHeight", { get: () => size.scroll });
@@ -58,6 +79,29 @@ test("Shift-Return while the field grows to a height it fits does not mark it", 
   size.scroll = 60;
   report();
   expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(false);
+  stop();
+});
+
+test("an edit whose growth has yet to start is decided once the growth took the field", () => {
+  const { element, size, report, stop } = field();
+  // The edit's frame: the draft a line taller, the growth not started (fieldGrowth.ts waits for its observer).
+  markGrowthPending(element, true);
+  size.scroll = 60;
+  report();
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(false);
+  // The growth starts in the same round: the field settles toward a height its draft fits.
+  markGrowthPending(element, false);
+  element.setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
+  nextFrame();
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(false);
+  // Past the cap no growth takes it: the next frame marks it.
+  element.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+  markGrowthPending(element, true);
+  size.scroll = 80;
+  report();
+  markGrowthPending(element, false);
+  nextFrame();
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(true);
   stop();
 });
 
