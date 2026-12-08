@@ -1243,6 +1243,12 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_apt_ensure.py
 
+      - name: Validate owned-runner apt installs skip when the packages are baked
+        if: ${{ matrix.group == 'ci' }}
+        run: |
+          python3 scripts/ci/check_owned_apt_guarded.py --self-test
+          python3 scripts/ci/check_owned_apt_guarded.py
+
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_guard_metadata_routing.py
