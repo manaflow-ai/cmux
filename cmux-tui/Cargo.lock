@@ -4011,7 +4011,6 @@ name = "cmux-tui-lib"
 version = "2.0.0"
 dependencies = [
  "acpmux",
- "acpmux-build-id",
  "acpmux-tui",
  "anyhow",
  "async-trait",
