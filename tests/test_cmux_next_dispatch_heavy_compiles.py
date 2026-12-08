@@ -58,7 +58,7 @@ def routed(event, ref, same_tree="", full="false"):
         out.write_text("")
         env = dict(os.environ, EVENT_NAME=event, GITHUB_REF=ref, SAME_TREE_SHA=same_tree, FULL_DISPATCH=full,
                    GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary))
-        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         check(result.returncode == 0, f"override failed for {event} {ref}: {result.stderr.strip()}")
         return out.read_text()
 
