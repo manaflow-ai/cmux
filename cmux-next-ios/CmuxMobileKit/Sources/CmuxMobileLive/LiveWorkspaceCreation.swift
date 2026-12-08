@@ -1546,7 +1546,9 @@ extension LiveWorkspaceCreationBackend {
                                             model: start?.model, cwd: folder, homeConfirmed: homeConfirmed)
         let reply: Data
         do {
-            reply = try await client.request("agent-session-start", params: params)
+            reply = try await Self.askedWhilePending(pauses: Self.pendingPauses, sleep: { try await Task.sleep(for: $0) }) {
+                try await client.request("agent-session-start", params: params)
+            }
         } catch {
             // The link dropped under the request: the start waits for the Mac and asks again
             // (the daemon binds a tab once, so a start that did land answers `bound`).
@@ -1573,6 +1575,26 @@ extension LiveWorkspaceCreationBackend {
             acpmux?.noteStartedHere(session)
         }
         return result
+    }
+
+    /// The pauses before the start is asked again while the Mac has not issued this iPhone its
+    /// pairing record yet (``AgentStartCopy/pendingReason``, the seconds after pairing).
+    static let pendingPauses: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4)]
+
+    /// `request` again, quietly, while the Mac answers that it has not issued this iPhone its
+    /// pairing record yet, pausing as `pauses` say: its last answer, which past the last pause is
+    /// that refusal.
+    static func askedWhilePending(pauses: [Duration], sleep: (Duration) async throws -> Void,
+                                  _ request: () async throws -> Data) async throws -> Data {
+        var reply = try await request()
+        for pause in pauses {
+            let object = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
+            let reason = (object["data"] as? [String: Any])?["reason"] as? String
+            guard object["ok"] as? Bool != true, reason == AgentStartCopy.pendingReason else { break }
+            try await sleep(pause)
+            reply = try await request()
+        }
+        return reply
     }
 
     /// The composer's picks over a New Tab's (``pendingTabStarts``): each value picked last wins.
@@ -1625,6 +1647,10 @@ extension LiveWorkspaceCreationBackend {
         // the Mac (`device.revoked`) says so.
         if let reason = data?["reason"] as? String {
             if AgentStartCopy.outdatedReasons.contains(reason) { return .unsupported }
+            // Still no pairing record for this iPhone after the quiet tries (``askedWhilePending``).
+            if reason == AgentStartCopy.pendingReason {
+                throw WorkspaceCreationError("The Mac didn't start the chat", isForPerson: true)
+            }
             if let refused = AgentStartCopy.refusal(reason, mac: mac) {
                 throw WorkspaceCreationError(refused, isForPerson: true)
             }

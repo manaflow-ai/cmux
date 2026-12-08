@@ -1,4 +1,5 @@
 import CmuxConnectivityTelemetry
+import CmuxMobileAgentChat
 import CmuxMobileTransport
 import Foundation
 import OSLog
@@ -44,8 +45,11 @@ extension AcpmuxHub {
         "_acpmux/events", "_acpmux/models", "_acpmux/attachment",
     ]
 
-    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel.
+    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. So is
+    /// the Mac's refusal of this channel's credential, which the Mac app replaced with a newer one
+    /// (``AgentStartCopy/replacedReason``): the next channel carries the new one.
     nonisolated static func isChannelFailure(_ error: any Error) -> Bool {
+        if let refused = error as? AcpmuxConnection.RPCError { return refused.reason == AgentStartCopy.replacedReason }
         guard let error = error as? LinkError else { return false }
         return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof"].contains(error.code)
     }
@@ -89,7 +93,8 @@ extension AcpmuxHub {
         } catch where Self.isChannelFailure(error) && !Task.isCancelled {
             // A read that ran out its own deadline is probed like a stalled one (`recover`): a
             // channel that still answers keeps it, and the read fails alone.
-            await recover(from: first, why: (error as? LinkError)?.code ?? "other", method: method)
+            let why = (error as? LinkError)?.code ?? (error as? AcpmuxConnection.RPCError)?.reason ?? "other"
+            await recover(from: first, why: why, method: method)
             // Not replaced (its link is down and comes back on its own, or nothing recovers this
             // hub): asking the same channel again would only wait again.
             if connection === first { throw error }

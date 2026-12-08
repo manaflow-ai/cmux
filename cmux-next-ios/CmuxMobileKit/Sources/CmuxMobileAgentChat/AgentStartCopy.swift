@@ -1,3 +1,4 @@
+import CmuxMobileTransport
 import Foundation
 
 /// The words of a chat the phone starts itself (an agent tab no one sent a message in yet):
@@ -76,6 +77,15 @@ public enum AgentStartCopy {
     /// The Mac's reasons when its cmux is older than this iPhone's lane to its agents: its agent
     /// service (`acpmux.outdated`) or its daemon (`daemon.outdated`). They pass once it updates.
     public static let outdatedReasons: Set<String> = ["acpmux.outdated", "daemon.outdated"]
+    /// The Mac's reason when this iPhone's channel presented a credential the Mac app has since
+    /// replaced with a newer one, as it does at each of its launches and reconnects: not a
+    /// removal. The channel comes back on the new credential (`AcpmuxHub.isChannelFailure`), and
+    /// what failed meanwhile says the link's "Reconnecting to <Mac>…".
+    public static let replacedReason = "device.replaced"
+    /// The Mac's reason when it has not issued this iPhone its pairing record yet (the seconds
+    /// after pairing): the start is asked again, quietly
+    /// (`LiveWorkspaceCreationBackend.askedWhilePending`).
+    public static let pendingReason = "device.pending"
 
     /// This iPhone was removed from the Mac: `mac` is its name, nil when the phone knows none.
     public static func removed(_ mac: String?) -> String {
@@ -97,6 +107,7 @@ public enum AgentStartCopy {
         guard let reason else { return nil }
         if reason == removedReason { return removed(mac) }
         if outdatedReasons.contains(reason) { return outdated(mac) }
+        if reason == replacedReason { return LinkError.reconnectingLine(macName: mac) }
         return nil
     }
 }

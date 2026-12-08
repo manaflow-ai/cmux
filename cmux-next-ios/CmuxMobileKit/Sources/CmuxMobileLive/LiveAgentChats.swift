@@ -36,10 +36,11 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         let reply: JSONValue
         do {
             reply = try await acpmux.request("_acpmux/sessions", .object(params), timeout: .seconds(20))
+        } catch where AcpmuxHub.isChannelFailure(error) {
+            // A link that dropped, or a credential the Mac app replaced: the channel comes back.
+            throw ConnectionInterrupted()
         } catch let error as AcpmuxConnection.RPCError {
             throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
-        } catch where AcpmuxHub.isChannelFailure(error) {
-            throw ConnectionInterrupted()
         }
         return Self.chatPage(reply)
     }
