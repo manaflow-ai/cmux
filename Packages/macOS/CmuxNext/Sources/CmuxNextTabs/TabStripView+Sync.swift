@@ -201,11 +201,9 @@ extension TabStripView {
             cell?.style = model.style
         }
         applyMultiSelection()
-        if newTabButton.isHidden == model.showsNewTabButton {
-            newTabButton.isHidden = !model.showsNewTabButton
-            needsLayout = true
-        }
-        newTabMenuButton.isHidden = !model.showsNewTabButton || !showsTypeChooser
+        let wasHidden = newTabButton.isHidden
+        syncNewTabControlsVisibility()
+        if newTabButton.isHidden != wasHidden { needsLayout = true }
 
         let selected = model.selectedID
         let revealsSelection = selected.map(added.contains) ?? false
