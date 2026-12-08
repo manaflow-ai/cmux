@@ -42,6 +42,7 @@ TIMED_LINES = ("action chrome in the next frame", "zero stalls over 100 ms durin
                "content ready within 10% of the competitor under the same pressure")
 NOT_ENOUGH = "not enough quiet sides"
 NOT_SAME_STATE = "void: the sides are not the same session"
+NOT_AS_LABELLED = "void: a side did not run with the switches it is labelled with"
 
 
 def number(value):
@@ -127,6 +128,80 @@ def same_state(rows: list) -> dict:
             why.append(f"{arm}: " + ", ".join(f"{side} {count}" for side, count in entry["counts"].items()) + " workspaces")
     compared = [entry for entry in arms.values() if len(entry["counts"]) >= 2]
     return {"same": None if not compared else all(entry["same"] for entry in compared), "arms": arms, "why": "; ".join(why) or None}
+
+
+def side_switches(report: dict, record: dict | None) -> dict:
+    """The switches one side's app was started with (pure): {"asked": {NAME: VALUE} (the runner's record, else the
+    suite's own), "pair": "switch" | "commits" | None, "app": path, "in_app": True | False | None, "wrong": [text]}.
+    `in_app` is what the running app's own environment said at each launch of the side: True when every launch had
+    every switch as asked, False when one did not, or when switches were asked and the suite wrote down no launch at
+    all (a suite from before --app-env takes the argument and does nothing with it), None when the system did not
+    give the environment."""
+    record = record if isinstance(record, dict) else {}
+    asked = record.get("env") if isinstance(record.get("env"), dict) else None
+    if asked is None:
+        asked = report.get("app_env") if isinstance(report.get("app_env"), dict) else {}
+    launches = [seen for arm in (report.get("arms") or {}).values() if isinstance(arm, dict)
+                for seen in (arm.get("app_env") or {}).values() if isinstance(seen, dict)]
+    wrong = [text for seen in launches for text in seen.get("wrong") or []]
+    if not asked:
+        in_app = None
+    elif not report:
+        in_app = None  # the side has no report: nothing ran to be asked
+    elif not launches or any(seen.get("ok") is False for seen in launches) or any((seen.get("asked") or {}) != asked for seen in launches):
+        in_app = False
+        if not launches:
+            wrong = ["the suite wrote down no launch with these switches: it did not set them"]
+        elif not wrong:
+            wrong = ["the suite started the app with other switches than this side's"]
+    elif all(seen.get("ok") is True for seen in launches):
+        in_app = True
+    else:
+        in_app = None
+    return {"asked": dict(asked), "pair": record.get("pair"), "app": record.get("app"), "in_app": in_app, "wrong": wrong[:4]}
+
+
+def env_words(env: dict) -> str:
+    return " ".join(f"{name}={value}" for name, value in sorted((env or {}).items())) or "(none)"
+
+
+def switch_pair(rows: list) -> dict:
+    """What kind of pair the runs are (pure). {"kind": "switch" (one app, two sides that differ only in the
+    environment the app is started with: the same binary on both sides), "commits" (two commits or two apps) or
+    "alone" (one side), "base": {...}, "head": {...} (each side's switches), "differs": {NAME: {"base": V, "head": V}}
+    (None: the side did not set it, so it ran with the build's default), "one_sided": [NAME], "as_labelled": True |
+    False | None (every launch of every side had its switches in the running app; None: not read), "why": text}."""
+    sides = {side: [r for r in rows if r["side"] == side] for side in ("base", "head")}
+    if not sides["base"] or not sides["head"]:
+        return {"kind": "alone", "base": {}, "head": {}, "differs": {}, "one_sided": [], "as_labelled": None, "why": None}
+    switches = {side: [r.get("switches") or {} for r in sides[side]] for side in sides}
+    env = {side: (switches[side][0].get("asked") or {}) for side in sides}
+    why = []
+    for side in sides:
+        if any((s.get("asked") or {}) != env[side] for s in switches[side]):
+            why.append(f"the {side} runs were not all started with the same switches")
+        for row, s in zip(sides[side], switches[side]):
+            if s.get("in_app") is False:
+                why.append(f"{side} {row['n']}: " + "; ".join(s.get("wrong") or ["not as asked"]))
+    names = sorted(set(env["base"]) | set(env["head"]))
+    differs = {name: {"base": env["base"].get(name), "head": env["head"].get(name)} for name in names if env["base"].get(name) != env["head"].get(name)}
+    every = [s for side in sides for s in switches[side]]
+    kind = "switch" if every and all(s.get("pair") == "switch" for s in every) else "commits"
+    read = [s.get("in_app") for s in every if s.get("asked")]
+    as_labelled = False if why else (None if not read or any(v is None for v in read) else True)
+    return {"kind": kind, "base": env["base"], "head": env["head"], "differs": differs,
+            "one_sided": [name for name in names if (name in env["base"]) != (name in env["head"])],
+            "as_labelled": as_labelled, "why": "; ".join(why)[:600] or None}
+
+
+def pair_words(pair: dict) -> str:
+    """A switch pair in one line: `one app, base A=0 | head A=1; the sides differ in A`."""
+    line = f"one app, base {env_words(pair.get('base'))} | head {env_words(pair.get('head'))}; the sides differ in {', '.join(pair.get('differs') or {}) or 'nothing'}"
+    if pair.get("one_sided"):
+        line += f"; set on one side only (the other ran with the build's default): {', '.join(pair['one_sided'])}"
+    line += {True: "; read back from the running app on every launch", None: "; not read back from the running app",
+             False: f"; NOT as labelled: {pair.get('why')}"}[pair.get("as_labelled")]
+    return line
 
 
 def state_words(state: dict) -> str:
@@ -244,7 +319,7 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
                      "perfect": [{"name": p.get("name"), "pass": p.get("pass"), "detail": str(p.get("detail"))[:300]}
                                  for p in report.get("perfect") or []],
                      "sizes": report.get("sizes"), "host_state": report.get("run_here") or run.get("side_record"),
-                     "state": seed_state(report),
+                     "state": seed_state(report), "switches": side_switches(report, report.get("run_here") or run.get("side_record")),
                      "warnings": [str(w)[:300] for w in (report.get("warnings") or [])[:6]]})
         state = contamination(rows[-1]["host_state"])
         rows[-1]["contaminated"], rows[-1]["contamination"], rows[-1]["has_report"] = state["contaminated"], state, bool(report)
@@ -291,6 +366,11 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
     out["state"] = same_state(rows)
     if out["state"]["same"] is False:
         out["changed_were_the_sides_the_same"], out["changed"] = out["changed"], []
+    # A switch pair is the same binary on both sides: the comparison is the switch's alone, if each side ran with the
+    # switches it is labelled with. One that did not is no side of this pair.
+    out["pair"] = switch_pair(rows)
+    if out["pair"]["as_labelled"] is False and out["changed"]:
+        out["changed_were_the_sides_as_labelled"], out["changed"] = out["changed"], []
     return out
 
 
@@ -412,6 +492,12 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
             out["reasons"] = [str(state.get("why"))] + [r if r.startswith("seen on what was measured") else f"seen on what was measured, no verdict: {r}"
                                                          for r in out["reasons"]]
             out["verdict"] = NOT_SAME_STATE
+    pair = summary.get("pair") or {}
+    out["pair"] = pair.get("kind")
+    if pair.get("as_labelled") is False:
+        out["reasons"] = out["reasons"] + [f"{NOT_AS_LABELLED} ({pair.get('why')})"]
+        if not out.get("crash_reports"):
+            out["verdict"] = NOT_AS_LABELLED
     return out
 
 
@@ -518,6 +604,18 @@ def page(summary: dict) -> str:
     elif state.get("same"):
         parts.append("<p><b>Same session on every side.</b> " + fmt("; ".join(f"{arm}: {next(iter(e['counts'].values()))} workspaces"
                                                                               for arm, e in state["arms"].items() if e["counts"])) + ".</p>")
+    pair = summary.get("pair") or {}
+    if pair.get("kind") == "switch":
+        mark = "<b class='fail'>VOID: a side did not run with the switches it is labelled with.</b> " if pair.get("as_labelled") is False else ""
+        parts.append(f"<p>{mark}<b>Switch pair.</b> The same app on both sides (one bundle, one binary): the sides differ only in the "
+                     f"environment the app was started with. {fmt(pair_words(pair))}.</p>"
+                     + table(["switch", "base", "head"], [[fmt(name), fmt("not set (the build's default)" if v["base"] is None else v["base"]),
+                                                           fmt("not set (the build's default)" if v["head"] is None else v["head"])]
+                                                          for name, v in (pair.get("differs") or {}).items()]))
+    elif pair.get("base") or pair.get("head"):
+        parts.append(f"<p><b>Environment per side</b> (not a switch pair: the sides are two commits or two apps, so they differ in more than "
+                     f"this). Base {fmt(env_words(pair.get('base')))}; head {fmt(env_words(pair.get('head')))}."
+                     + (f" <b class='fail'>Not as labelled: {fmt(pair.get('why'))}</b>" if pair.get("as_labelled") is False else "") + "</p>")
     check = summary.get("verify")
     if check:
         rows = [["launched and stayed up", fmt(check["launch_ok"]) + f" (crash reports: {len(check.get('crash_reports') or [])})"],
@@ -634,6 +732,11 @@ def main(argv=None) -> int:
         print(f"large-session-summary: quiet sides: {quiet_words(summary['sides'])}", flush=True)
     if summary["state"]["same"] is False:
         print(f"large-session-summary: VOID: the sides were not timed on the same session ({summary['state']['why']}): nothing is compared", flush=True)
+    if summary["pair"]["kind"] == "switch":
+        print(f"large-session-summary: {'VOID: ' if summary['pair']['as_labelled'] is False else ''}SWITCH PAIR: {pair_words(summary['pair'])}", flush=True)
+    elif summary["pair"]["base"] or summary["pair"]["head"]:
+        print(f"large-session-summary: environment per side (two commits or two apps: not a switch pair): base {env_words(summary['pair']['base'])} | "
+              f"head {env_words(summary['pair']['head'])}" + (f"; NOT as labelled: {summary['pair']['why']}" if summary["pair"]["as_labelled"] is False else ""), flush=True)
     if opts.verify or opts.target:
         stable = None
         try:

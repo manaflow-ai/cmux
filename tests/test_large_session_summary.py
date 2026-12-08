@@ -405,5 +405,92 @@ class SameState(unittest.TestCase):
         self.assertIn("large 1501 of 1500 workspaces", text)
 
 
+def switched(env, in_app=True, pair="switch", app="/apps/cmux DEV t.app", launches=("fresh", "relaunch"), **kwargs):
+    """One side of a switch pair as the runner and the suite leave it: the record's `env` and `pair`, and what the
+    running app's environment said at each launch (in_app: True as asked, False another value, None not read)."""
+    out = seeded(1501, **kwargs)
+    seen = {"asked": dict(env), "in_process": None if in_app is None else {k: (v if in_app else "0" if v != "0" else "1") for k, v in env.items()},
+            "ok": in_app, "wrong": [] if in_app is not False else [f"{k}: asked {v!r}, the app was started with another value" for k, v in env.items()]}
+    out["app_env"] = dict(env)
+    if env and launches:
+        out["arms"]["large"]["app_env"] = {name: seen for name in launches}
+    out["run_here"] = record(env=dict(env), pair=pair, app=app)
+    return out
+
+
+class SwitchPair(unittest.TestCase):
+    """One app, two sides that differ only in the environment the app is started with: the cleanest pair there is."""
+
+    OFF, ON = {"CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO": "0"}, {"CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO": "1"}
+
+    def pair(self, base, head, runs=1):
+        rows = [{"side": "base", "n": n, "report": base} for n in range(1, runs + 1)]
+        rows += [{"side": "head", "n": n, "report": head} for n in range(1, runs + 1)]
+        out = summary.summarize(rows)
+        out["launch"] = {"launch_ok": True, "crash_reports": []}
+        return out
+
+    def test_a_switch_pair_is_named_by_its_switches(self):
+        out = self.pair(switched(self.OFF), switched(self.ON, rows_made=3.0, verdict="pass", reproduced=False))
+        pair = out["pair"]
+        self.assertEqual((pair["kind"], pair["as_labelled"], pair["one_sided"]), ("switch", True, []))
+        self.assertEqual(pair["differs"], {"CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO": {"base": "0", "head": "1"}})
+        self.assertEqual(summary.pair_words(pair), "one app, base CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=0 | head CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=1; "
+                         "the sides differ in CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO; read back from the running app on every launch")
+        self.assertIn("large.new_chat_tab.counts.rows_made", out["changed"])  # compared like any pair
+        page = summary.page(out)
+        self.assertIn("<b>Switch pair.</b> The same app on both sides", page)
+        self.assertIn("<td>CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO</td><td>0</td><td>1</td>", page)
+
+    def test_a_side_whose_app_had_another_value_voids_the_pair(self):
+        out = self.pair(switched(self.OFF), switched(self.ON, in_app=False, rows_made=3.0, verdict="pass", reproduced=False))
+        self.assertIs(out["pair"]["as_labelled"], False)
+        self.assertIn("head 1: CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO: asked '1', the app was started with another value", out["pair"]["why"])
+        self.assertEqual(out["changed"], [])
+        self.assertIn("large.new_chat_tab.counts.rows_made", out["changed_were_the_sides_as_labelled"])
+        check = summary.verify(out, None, "large.new_chat_tab.counts.rows_made", None)
+        self.assertEqual(check["verdict"], summary.NOT_AS_LABELLED)
+        self.assertIn("VOID: a side did not run with the switches it is labelled with", summary.page(out))
+
+    def test_a_suite_that_never_set_the_switches_voids_the_pair(self):
+        # A suite from before --app-env takes the argument and does nothing: no launch is written down.
+        out = self.pair(switched(self.OFF, launches=()), switched(self.ON, launches=()))
+        self.assertIs(out["pair"]["as_labelled"], False)
+        self.assertIn("the suite wrote down no launch with these switches", out["pair"]["why"])
+
+    def test_an_environment_the_system_did_not_give_is_said_and_voids_nothing(self):
+        out = self.pair(switched(self.OFF, in_app=None), switched(self.ON, in_app=None, rows_made=3.0, verdict="pass", reproduced=False))
+        self.assertIsNone(out["pair"]["as_labelled"])
+        self.assertIn("not read back from the running app", summary.pair_words(out["pair"]))
+        self.assertTrue(out["changed"])
+
+    def test_a_name_one_side_leaves_out_is_the_builds_default_and_is_said(self):
+        out = self.pair(switched({}), switched(self.ON))
+        pair = out["pair"]
+        self.assertEqual((pair["kind"], pair["one_sided"]), ("switch", ["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO"]))
+        self.assertEqual(pair["differs"], {"CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO": {"base": None, "head": "1"}})
+        self.assertIn("set on one side only (the other ran with the build's default): CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO", summary.pair_words(pair))
+        self.assertIn("<td>CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO</td><td>not set (the build&#x27;s default)</td><td>1</td>", summary.page(out))
+
+    def test_runs_of_one_side_with_different_switches_are_no_side(self):
+        rows = [{"side": "base", "n": 1, "report": switched(self.OFF)}, {"side": "base", "n": 2, "report": switched(self.ON)},
+                {"side": "head", "n": 1, "report": switched(self.ON)}, {"side": "head", "n": 2, "report": switched(self.ON)}]
+        out = summary.summarize(rows)
+        self.assertIs(out["pair"]["as_labelled"], False)
+        self.assertIn("the base runs were not all started with the same switches", out["pair"]["why"])
+
+    def test_two_commits_with_switches_are_not_a_switch_pair(self):
+        out = self.pair(switched(self.OFF, pair="commits"), switched(self.ON, pair="commits"))
+        self.assertEqual(out["pair"]["kind"], "commits")
+        self.assertIn("not a switch pair: the sides are two commits or two apps", summary.page(out))
+
+    def test_a_pair_with_no_switch_and_one_side_alone_say_so(self):
+        plain = self.pair(seeded(1501), seeded(1501))
+        self.assertEqual((plain["pair"]["kind"], plain["pair"]["differs"], plain["pair"]["as_labelled"]), ("commits", {}, None))
+        self.assertNotIn("Switch pair", summary.page(plain))
+        alone = summary.summarize([{"side": "head", "n": 1, "report": seeded(1501)}])
+        self.assertEqual(alone["pair"]["kind"], "alone")
+
+
 if __name__ == "__main__":
     unittest.main()

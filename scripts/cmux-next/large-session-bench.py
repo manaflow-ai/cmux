@@ -253,6 +253,87 @@ def seed_outcome(mock: dict, first: dict | None, group_names: list, seconds: flo
     return out
 
 
+# --app-env: what the suite itself sets on the app it launches (launch) and what the launcher sets for every bench app.
+# A side that changed one of these would be timed on another harness, not on another switch of the app.
+APP_ENV_OWN = ("HOME", "USER", "TMPDIR", "PATH", "SHELL", "CMUX_DEV_BACKEND_MODE", "CMUX_NEXT_AGENT_PANE_MOCK", "CMUX_NEXT_NO_ACTIVATE",
+               "CMUX_NEXT_SOCKET_MODE", "CMUX_NEXT_CHIEF_ISOLATED", "ACPMUX_AGENT_LAUNCH", "CMUX_NEXT_HANG_THRESHOLD_MS",
+               "CMUX_MOCK_KEYCHAIN", "CMUX_MOCK_CODEX_POOL", "CMUX_NEXT_CONFIG_FILE", "CMUX_NEXT_GHOSTTY_CONFIG",
+               "CMUX_NEXT_CHIEF_HOME", "CMUX_NEXT_TEST_WINDOW_FRAME", "CMUX_NEXT_TEST_WINDOW_SCREEN")
+
+
+def parse_app_env(pairs) -> dict:
+    """`--app-env NAME=VALUE` (repeatable) as one dict (pure). ValueError says what is wrong: no `=`, a name that is no
+    environment name, a name given twice with two values, or one the suite sets itself (APP_ENV_OWN)."""
+    out: dict = {}
+    for pair in pairs or []:
+        name, sep, value = str(pair).partition("=")
+        if not sep or not name or not (name[0].isalpha() or name[0] == "_") or not all(c.isalnum() or c == "_" for c in name):
+            raise ValueError(f"--app-env {pair!r}: wanted NAME=VALUE (an explicit value on each side: 0 and 1, never a missing name)")
+        if name in APP_ENV_OWN:
+            raise ValueError(f"--app-env {name}: the suite sets this one itself on every app it launches; a side that changes it is "
+                             f"another harness, not another switch")
+        if out.get(name, value) != value:
+            raise ValueError(f"--app-env {name}: given twice, as {out[name]!r} and as {value!r}")
+        out[name] = value
+    return out
+
+
+def procargs_env(raw: bytes):
+    """The environment in one process's KERN_PROCARGS2 block (pure): argc, the executable's path, argc arguments, then
+    NAME=VALUE strings up to the first empty one. None when the block holds no environment (the system keeps a system
+    binary's to itself) or cannot be read."""
+    if not raw or len(raw) < 5:
+        return None
+    argc = int.from_bytes(raw[:4], sys.byteorder, signed=True)
+    rest = raw[4:]
+    end = rest.find(b"\0")
+    if end < 0 or argc < 0:
+        return None
+    rest = rest[end:].lstrip(b"\0")
+    parts = rest.split(b"\0")
+    if len(parts) < argc:
+        return None
+    env: dict = {}
+    for part in parts[argc:]:
+        if not part:
+            break
+        name, sep, value = part.decode("utf-8", "replace").partition("=")
+        if sep:
+            env[name] = value
+    return env or None
+
+
+def process_env(pid):
+    """The environment a running process of this account was started with (sysctl kern.procargs2), or None when the
+    system does not give it. No process is started and nothing is asked of the app."""
+    if not pid or sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        mib = (ctypes.c_int * 3)(1, 49, int(pid))  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+            return None
+        buf = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+            return None
+        return procargs_env(buf.raw[:size.value])
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def app_env_seen(asked: dict, seen) -> dict:
+    """What a launched app's own environment says about the switches a side asked for (pure). `ok` is None when the
+    system did not give the environment (nothing is claimed), False when one switch is not what was asked: the side
+    was then timed on another setting than its label says."""
+    if seen is None:
+        return {"asked": dict(asked), "in_process": None, "ok": None, "wrong": []}
+    wrong = [f"{name}: asked {value!r}, the app was started with {seen.get(name)!r}"
+             for name, value in sorted(asked.items()) if seen.get(name) != value]
+    return {"asked": dict(asked), "in_process": {name: seen.get(name) for name in sorted(asked)}, "ok": not wrong, "wrong": wrong}
+
+
 def harness_failures(report: dict) -> list:
     """Every place the run did not do what its rows say (pure): an action that was refused or left no effect, a target
     workspace that was gone, a burst step that was refused. Any of these makes the run `blind`: a row that measured a
@@ -265,6 +346,10 @@ def harness_failures(report: dict) -> list:
             out.append(f"{name}: seed: {mock.get('failed') or 0} fixture steps failed and {mock.get('groups_named_twice') or 0} group names are "
                        f"listed twice: not the session that was asked for"
                        + (f"; first: {str(mock.get('firstFailure'))[:200]}" if mock.get("firstFailure") else ""))
+        # A switch the app was not started with: the side is not the one its label names.
+        for launch, seen in sorted((arm.get("app_env") or {}).items()):
+            if isinstance(seen, dict) and seen.get("ok") is False:
+                out.append(f"{name}: app environment ({launch} launch): {'; '.join(seen.get('wrong') or [])[:300]}")
         for lost in arm.get("targets_lost") or []:
             out.append(f"{name}: {lost}")
         for action, row in (arm.get("actions") or {}).items():
@@ -778,9 +863,18 @@ class Arm:
             env["CMUX_MOCK_CODEX_POOL"] = "1" if self.opts.mock_pool else None
         else:
             env = {"CMUX_NEXT_HANG_THRESHOLD_MS": str(HANG_THRESHOLD_MS), "CMUX_MOCK_KEYCHAIN": "1"}
+        # --app-env: the side's switches, in the app's own environment at launch (a switch read once at process start
+        # needs no more), and read back from the running process: a side is what the app was started with.
+        asked = dict(getattr(self.opts, "app_env", None) or {})
+        env.update(asked)
         self.bench = BenchApp(self.opts.app, out=self.out, config=self.fixture.big_config(self.opts.config_bytes),
                               log_name=f"app-{'fresh' if fresh else 'relaunch'}.log", env=env, fresh_state=fresh)
         self.bench.launch(timeout=300)
+        if asked:
+            which = "fresh" if fresh else "relaunch"
+            seen = app_env_seen(asked, process_env(getattr(self.bench.process, "pid", None)))
+            self.report.setdefault("app_env", {})[which] = seen
+            print(f"large-session: {self.name}: app environment ({which} launch): {json.dumps(seen)}", flush=True)
         self.app = self.fixture.App(self.bench.socket)
         self.find_daemon()
 
@@ -1964,6 +2058,10 @@ def run(opts) -> dict:
     fixture = load("scale-fixture-bench")
     report: dict = {"host": os.uname().nodename, "arms": {}, "bound": {"factor": COUNT_FACTOR, "slack": COUNT_SLACK},
                     "contention": fixture.contention_factor([fixture.spin_ratio() for _ in range(9)])}
+    # The switches this run's app is started with (--app-env): the side of a switch pair, named in every report.
+    report["app_env"] = dict(getattr(opts, "app_env", None) or {})
+    if report["app_env"]:
+        print(f"large-session: app environment asked for: {json.dumps(report['app_env'], sort_keys=True)}", flush=True)
     session = gui_session()
     if not session.get("ok"):
         report["skipped"] = f"no GUI session on this Mac ({session.get('reason') or session})"
@@ -2033,8 +2131,15 @@ def main(argv=None) -> int:
                          "shared servers (mock_pool_server) and relays (codex_link)")
     ap.add_argument("--no-relaunch", action="store_true")
     ap.add_argument("--symbols", help="a folder of this app's dSYMs: the stalls' frames are named with them (atos)")
+    ap.add_argument("--app-env", action="append", default=[], metavar="NAME=VALUE",
+                    help="added to the app's own environment at every launch of this run (repeatable): one side of a "
+                         "switch pair, the same app timed with a switch off and on. Read back from the running app")
     ap.add_argument("--gate", action="store_true", help="exit 1 on fail or crashed, 2 on blind (default: always 0)")
     opts, _ = ap.parse_known_args(argv)
+    try:
+        opts.app_env = parse_app_env(opts.app_env)
+    except ValueError as error:
+        ap.error(str(error))
     os.makedirs(opts.out, exist_ok=True)
     began = time.monotonic()
     report = run(opts)
