@@ -17,7 +17,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "workspaces")
 ///   Retry pairs this iPhone again on the link (`retry(macID:)`), as after a pairing that failed.
 /// - `unavailable` (``MacWorkspacesRefusal/notAnswering``): cmux on the Mac is stopped or restarting and comes
 ///   back by itself, so the list binds again with backoff (``refusalRetryDelay(attempt:)``) for as long as the link
-///   is this Mac's, also after the bounded rebind gave up and after the link comes back.
+///   is this Mac's, also after the link comes back. This loop is the one owner of a refused list's binds: a refusal
+///   ends the bounded rebind, whose tries are for a Mac that says nothing.
 /// Either way the header, the toolbar and the list say which it is in place of "Connected" or "Online".
 extension LiveCoordinator {
     /// Waits between binds of a list refused as unavailable: 1 s, 2 s, 4 s, 8 s, 15 s, then every 30 s. No last
@@ -45,13 +46,12 @@ extension LiveCoordinator {
             session.workspacesTimeout = nil
             failWorkspaces(session, refusal.statusLine, atOnce: true)
         case .notAnswering:
-            // A rebind under way keeps its tries (and its deadline); this loop binds after it, and after it gives up.
-            if session.workspacesRebind == nil {
-                // The host answered: no deadline waits on this bind any more.
-                session.workspacesTimeout?.cancel()
-                session.workspacesTimeout = nil
-                failWorkspaces(session, refusal.statusLine)
-            }
+            // The host answered, with a refusal: the bounded rebind (its tries are for a Mac that says nothing) and
+            // the list's deadline end, and this loop is the one owner of the binds again, with no last try.
+            endWorkspacesRebind(session)
+            session.workspacesTimeout?.cancel()
+            session.workspacesTimeout = nil
+            failWorkspaces(session, refusal.statusLine)
             keepBindingRefusedWorkspaces(session, link)
         }
         updateLinkStatus()
@@ -74,7 +74,7 @@ extension LiveCoordinator {
     /// Binds `link`'s list again with backoff while the Mac's host refuses it as unavailable. One loop per session;
     /// it ends when the list is live, the refusal changed or ended, `link` is no longer this Mac's, or the Mac was
     /// removed, and clears its own slot on every way out (a later refusal starts a new one). A turn waits for the
-    /// next while the link is down, the app is in the background, or a bind or a bounded rebind is under way.
+    /// next while the link is down, the app is in the background, or a bind (or a rebind after a later loss) is under way.
     private func keepBindingRefusedWorkspaces(_ session: MacSession, _ link: any MacLink) {
         guard session.workspacesRefusalRetry == nil else { return }
         let macID = session.macID

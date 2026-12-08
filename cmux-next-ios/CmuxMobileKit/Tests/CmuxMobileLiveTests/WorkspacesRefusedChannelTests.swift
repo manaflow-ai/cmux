@@ -132,34 +132,32 @@ import Testing
         #expect(rig.session.workspacesRefusalRetry == nil)
     }
 
-    /// The channel is lost and the bounded rebind's tries are refused as `unavailable`: they run their six, give
-    /// up, and the refusal's loop binds the list after that by itself, with no Retry.
-    @Test func aRefusalOutlastsTheBoundedRebindAndBindsWithoutRetry() async throws {
+    /// The channel is lost and the bounded rebind's first try is refused as `unavailable`: the refusal ends the
+    /// rebind (its six tries and their give-up are for a Mac that says nothing), and the refusal's loop, the one
+    /// owner of a refused list's binds, binds it by itself, with no Retry and no last try.
+    @Test func aRefusalDuringTheBoundedRebindIsTheLoopsToBind() async throws {
         let rig = try await lost.rig()
         defer { rig.stop() }
         rig.dialer.refusalCode = "unavailable"
         rig.dialer.refusesDaemon = true
         let opened = rig.dialer.daemonOpens
         rig.dialer.closeDaemonChannels()
-        for (index, delay) in WorkspacesChannelLostTests.tries.enumerated() {
-            // From the first refusal on, the refusal's loop waits beside the rebind, on the same schedule: both
-            // must be asleep before the clock moves, or the rebind's try would wait for a later move.
-            let deadline = rig.clock.now.advanced(by: delay)
-            let sleepers = index == 0 ? [deadline] : [deadline, deadline]
-            try await lost.eventually("the rebind (and the loop) to wait for try \(index + 1)") {
-                rig.clock.isSleeping(untilAll: sleepers)
-            }
-            rig.clock.advance(by: delay)
-            try await lost.eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
+        try await lost.nextTry(rig, in: WorkspacesChannelLostTests.tries[0], "the rebind's first try")
+        try await lost.eventually("the first try refused, the loop owning the binds") {
+            rig.dialer.daemonOpens == opened + 1 && rig.session.workspacesRebind == nil
+                && rig.session.workspacesRefusalRetry != nil && rig.session.workspacesLoadsInFlight == 0
         }
-        try await lost.eventually("the rebind to give up") { rig.session.workspacesRebind == nil }
         #expect(rig.store.workspacesRefusalNow("m1") == .notAnswering)
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.notAnswering.statusLine)
-        #expect(rig.session.workspacesRefusalRetry != nil, "the refusal's loop ended with the rebind")
+
+        // Past the rebind's whole schedule: one bind per loop turn, and the loop never gives up.
+        try await lost.pass(rig, through: [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30)])
+        #expect(rig.dialer.daemonOpens == opened + 7, "one bind per turn: \(rig.dialer.daemonOpens - opened)")
+        #expect(rig.session.workspacesRebind == nil, "a rebind ran beside the loop")
+        #expect(rig.session.workspacesRefusalRetry != nil)
 
         rig.dialer.refusesDaemon = false
         try await untilLive(rig, "the list bound by the loop, with no Retry")
-        #expect(rig.dialer.daemonOpens > opened + WorkspacesChannelLostTests.tries.count)
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
         #expect(rig.session.workspacesRefusalRetry == nil)
         #expect(rig.store.macLinkStatus["m1"] == "Connected")
