@@ -2433,7 +2433,6 @@
       "description" : "Whether panes sit in one rounded card, and where lines are drawn.",
       "enum" : [
         "flat",
-        "flat-no-border",
         "shell",
         "connected-tab-sheet"
       ],

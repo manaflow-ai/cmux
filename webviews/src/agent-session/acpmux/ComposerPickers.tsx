@@ -79,8 +79,10 @@ import {
   includedOffers,
   includedPick,
   includedRowName,
+  isLocalCmuxId,
   useCloudInference,
   withCloudSwitchEntries,
+  withLocalCmuxEntry,
   withIncludedEntries,
   cloudV2ForkTarget,
   type IncludedOffer,
@@ -424,6 +426,9 @@ export function ComposerPickers({
   // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
   // other models and stuff for the cloud stuff"): a pick of another entry is held to fork in place (or opens a new
   // Cloud chat when the session cannot fork).
+  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under OpenCode.
+  const localCmuxEntries = (entries: typeof allEntries) =>
+    withLocalCmuxEntry(entries, t("cloudIncluded.account"), includedAll, includedNote);
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
@@ -434,13 +439,14 @@ export function ComposerPickers({
             includedAll,
             v2Agent,
             v2Model ? cloudV2ModelId(v2Model) : undefined,
+            includedNote,
           )
-        : v2Entries
+        : localCmuxEntries(v2Entries)
     : legacyCloud
       ? cloudPickerEntries(allEntries)
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
-        : allEntries;
+        : localCmuxEntries(allEntries);
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
   // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
   const profiles =
@@ -823,7 +829,13 @@ export function ComposerPickers({
     } else if (
       targetEffort &&
       targetEffort !== runningEffort &&
-      (effort ? effortTakes(targetEffort, efforts.map((choice) => choice.id), hasUltracode) : presession)
+      (effort
+        ? effortTakes(
+            targetEffort,
+            efforts.map((choice) => choice.id),
+            hasUltracode,
+          )
+        : presession)
     )
       pickEffort(targetEffort);
   };
@@ -1123,13 +1135,15 @@ export function ComposerPickers({
         ? cloudV2ModelName(model.id, model.name, undefined, () => "") || undefined
         : model.name
       : undefined;
-  // The plan's included model this chat runs or starts on, if it is one: a new Cloud chat's pick, or a started
-  // Cloud v2 chat's model (`claude/particle-ai/particle-1`).
+  // The plan's included model this chat runs or starts on, if it is one: a new Cloud chat's pick, a started
+  // Cloud v2 chat's model (`claude/particle-ai/particle-1`), or a local cmux-models chat.
   const includedShown = !shown
     ? undefined
     : isCloudV2Chat(summary)
       ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
-      : includedOfferFor(included, harness, shown);
+      : isLocalCmuxId(harness)
+        ? includedAll.find((offer) => offer.model === shown)
+        : includedOfferFor(included, harness, shown);
   const reportedName = shown
     ? includedShown
       ? // The plan's included model is named as the backend names it ("Particle-1"), never read off its id.
