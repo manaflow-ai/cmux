@@ -1483,6 +1483,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             try #require(lines < 30, "the first rows never showed")
         }
         checkHonest("once the first rows show")
+        let opensBefore = rig.dialer.daemonOpens
+        let askedBefore = rig.dialer.pagesAfter.count
+        #expect(rig.session.workspaces.listResume == nil, "the cut must come before any page is kept (the rig's case)")
         // The drop: nothing goes through for 15 s, and the link's phase never says so. New channels
         // open into nothing.
         rig.dialer.holdsDaemon = true
@@ -1492,6 +1495,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             checkHonest("\(second) s into the drop")
         }
         #expect(rig.session.link.phase.isConnected, "the drop must be one the link never reports")
+        // The stopped read's channel is closed, not left open to finish a part later (3ba77076 failed
+        // the list and kept the channel), and a new one is asked for.
+        try await eventually("the stalled channel to close", within: .seconds(30)) { first.closedByPhone }
+        try await eventually("a new channel for the rest", within: .seconds(30)) { rig.dialer.daemonOpens > opensBefore }
         // Packets flow again: held opens go on, and the Mac answers at once.
         rig.dialer.dripsDaemon = false
         rig.dialer.holdsDaemon = false
@@ -1507,6 +1514,30 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         try await eventually("the list's updating to end once whole") { !rig.store.macListReading.contains("m1") }
         #expect(!rig.offersRetry)
+        // The rest came on the new channel: its setup asked the first page again and its read went on.
+        let after = Array(rig.dialer.pagesAfter.dropFirst(askedBefore))
+        #expect(after.first == 0, "the new channel's setup did not ask: \(after)")
+        #expect(after.max() == pages - 1, "the rest of the pages did not come on the new channel: \(after)")
+        #expect(rig.dialer.channels(on: link).count >= 2)
+    }
+
+    /// First rows a read shows on a bound line with no bound armed (a refresh whose line had no tree:
+    /// its setup's list failed) say the list is still coming and arm the list's bound, so a part is
+    /// never left on screen as if it were the list (review of bfdc3688).
+    @Test func firstRowsWithNoBoundArmedSayUpdatingAndArmIt() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        rig.session.workspacesTimeout?.cancel()
+        rig.session.workspacesTimeout = nil
+        rig.store.replaceWorkspaces(macID: "m1", with: [])
+        rig.store.setMacListReading(false, macID: "m1")
+        let reply = Data(#"{"ok":true,"data":{"workspaces":[{"id":1,"key":"ws-1","name":"W1","screens":[{"id":1,"active":true,"active_pane":1,"panes":[{"id":1,"active_tab":0,"tabs":[{"surface":1,"kind":"pty","title":"zsh"}]}]}]}]}}"#.utf8)
+        let part = try DaemonTree(reply: reply, macID: "m1")
+        let show = try #require(rig.session.workspaces.onFirstRows)
+        show(part)
+        #expect(rig.session.showsFirstRows)
+        #expect(rig.store.macListReading.contains("m1"), "first rows said nothing of the rest")
+        #expect(rig.session.workspacesTimeout != nil, "no bound watches the rest of the list")
     }
 
     /// The list's channel is lost while the link says no route and nothing reaches the Mac (opens
