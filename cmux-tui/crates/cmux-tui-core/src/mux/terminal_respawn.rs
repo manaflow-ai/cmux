@@ -682,14 +682,22 @@ impl Mux {
         // A never-started lazy tab (`lazy.rs`) has no previous screen: its
         // first shell starts as a new tab's does, with no marker line.
         let never_started = self.lazy_never_started(&plan.terminal_id);
+        let initial_launch =
+            if never_started { self.lazy_initial_launch(&plan.terminal_id) } else { None };
         let seed_source = if never_started { None } else { self.previous_screen(&plan) };
         let program = self.program_resume_candidate(&plan.terminal_id, started_ms);
         let mut launch =
             self.respawn_launch(&plan, record.as_ref(), program.as_ref(), seed_source, geometry);
         if never_started {
             launch.seed.clear();
-            // From its first start on it is an ordinary terminal.
-            self.forget_lazy_created(&plan.terminal_id);
+            if let Some((env, command)) = initial_launch {
+                if !env.is_empty() {
+                    launch.options.extra_env = env;
+                }
+                if command.is_some() {
+                    launch.options.command = command;
+                }
+            }
         }
         let workspace_key = {
             let mut registry =
@@ -746,6 +754,10 @@ impl Mux {
             launch.cell_pixels,
             &launch.seed,
         )?;
+        if never_started {
+            // From its first successful start on it is an ordinary terminal.
+            self.forget_lazy_created(&plan.terminal_id);
+        }
         let _pending_host_release = PendingTerminalHostRelease(surface.clone());
         let mut forgot_kept = false;
         let activated = match self.install_respawned_runtime(&plan, &surface) {

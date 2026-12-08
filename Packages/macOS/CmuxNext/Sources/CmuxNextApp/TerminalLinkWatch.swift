@@ -109,11 +109,11 @@ final class TerminalLinkWatch {
         }
     }
 
-    /// The banner names a lost host only while the tab is dead with a
-    /// `host_lost` end; a revived or normally ended terminal clears it.
+    /// The banner names a lost host only while the tab is dead with a `host_lost` end.
     private func forwardHostLoss() {
         let tab = store?.tab(surface: surface)
         let loss = (tab?.dead ?? false) ? Self.hostLoss(tab?.end) : nil
+        session?.hostLossDetail = loss == nil ? nil : tab?.end?.detail
         session?.hostLossCause = loss == nil ? nil : tab?.end?.cause.map(Self.hostLossCause)
         session?.hostLoss = loss
     }

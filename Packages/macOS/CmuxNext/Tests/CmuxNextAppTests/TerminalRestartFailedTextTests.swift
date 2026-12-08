@@ -62,8 +62,19 @@ struct TerminalRestartFailedTextTests {
 
         let noPty = services.cache.terminal(for: try #require(store.tab(surface: 1)), daemon: daemon)
         #expect(label(noPty) == Self.noFreeTerminal)
-        // A cause that this build does not know keeps the general words (and the tab still decodes).
+        let noPtyPayload = try #require(noPty.session.renderedLaunchErrorPayload)
+        let noPtyText = String(decoding: noPtyPayload, as: UTF8.self)
+        #expect(noPtyText.hasPrefix("\u{1b}[?25l\u{1b}[2J\u{1b}[H"))
+        #expect(noPtyText.contains("Your system cannot allocate any more pty devices."))
+        #expect(noPtyText.contains("kern.tty.ptmx_max"))
+        // A cause that this build does not know keeps the general words (and the tab still decodes)
+        // and renders the Ghostty-style generic launch-failure fallback in the terminal surface.
         let unknown = services.cache.terminal(for: try #require(store.tab(surface: 2)), daemon: daemon)
         #expect(label(unknown) == Self.general)
+        let fallbackPayload = try #require(unknown.session.renderedLaunchErrorPayload)
+        let fallbackText = String(decoding: fallbackPayload, as: UTF8.self)
+        #expect(fallbackText.hasPrefix("\u{1b}[?25l\u{1b}[2J\u{1b}[H"))
+        #expect(fallbackText.contains("The underlying shell or command was unable to be started."))
+        #expect(fallbackText.contains("a_cause_of_a_newer_daemon"))
     }
 }

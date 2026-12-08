@@ -314,21 +314,31 @@ impl Mux {
 // kept row holds the tab through). Its first need starts its first shell,
 // with no previous screen and no marker line.
 
-/// A never-started tab (`Mux::create_lazy_terminal`).
+/// A never-started tab (`Mux::create_lazy_terminal` or `Mux::create_failed_terminal`).
 #[derive(Debug, Clone)]
 pub(crate) struct LazyCreated {
     /// The incarnation its placeholder was committed under.
     incarnation: String,
     /// The directory the request asked for.
     cwd: Option<String>,
-    /// Parked: its kept row and exit are committed.
+    /// Parked or finalized: its exit commit has been persisted.
     parked: bool,
+    /// When `Some`, the initial launch failed (e.g. PTY exhaustion) instead of deferring lazily:
+    /// finalize as a dead tab with this `TerminalEnd::HostLost` (never `kept_tabs.on_show`, so
+    /// view attach does not loop).
+    failed_end: Option<TerminalEnd>,
+    /// The `extra_env` and `command` the original create requested, preserved in memory until the
+    /// first successful restart.
+    initial_launch: Option<(Vec<(String, String)>, Option<Vec<String>>)>,
 }
 
 thread_local! {
     /// Set by the request handlers that may create a never-started tab
     /// ([`lazy_create_scope`]).
     static LAZY_CREATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Depth of active [`lazy_create_scope`] frames on this thread: non-zero inside any socket
+    /// command, zero in detached or direct test calls.
+    static CREATE_SCOPE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The never-started runtimes this thread made in a scope, parked when
     /// the scope ends.
     static LAZY_PENDING: std::cell::RefCell<Vec<Arc<Surface>>> =
@@ -357,6 +367,7 @@ pub(crate) struct LazyCreateScope {
 }
 
 pub(crate) fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope {
+    CREATE_SCOPE_DEPTH.with(|depth| depth.set(depth.get() + 1));
     LazyCreateScope {
         previous: LAZY_CREATE.with(|cell| cell.replace(allow)),
         pending_from: LAZY_PENDING.with(|pending| pending.borrow().len()),
@@ -366,6 +377,7 @@ pub(crate) fn lazy_create_scope(mux: &Arc<Mux>, allow: bool) -> LazyCreateScope 
 
 impl Drop for LazyCreateScope {
     fn drop(&mut self) {
+        CREATE_SCOPE_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
         LAZY_CREATE.with(|cell| cell.set(self.previous));
         let made = LAZY_PENDING.with(|pending| {
             let mut pending = pending.borrow_mut();
@@ -439,6 +451,49 @@ impl Mux {
             && self.lazy_start()
             && reservation_env.is_empty()
             && !self.workspace_key_shown(workspace_key)
+    }
+
+    /// Whether a failed initial terminal launch in `workspace_key` should keep its tab as a dead
+    /// placeholder showing why it could not start (Ghostty `Thread.zig` parity). Detached creates
+    /// and direct non-command calls still return the error.
+    pub(in crate::mux) fn keep_failed_terminal_allowed(
+        &self,
+        workspace_key: &str,
+        opts: &SurfaceOptions,
+        no_pty: bool,
+    ) -> bool {
+        if CREATE_SCOPE_DEPTH.with(std::cell::Cell::get) == 0
+            || workspace_key == crate::workspace_registry::DETACHED_TERMINAL_WORKSPACE_KEY
+        {
+            return false;
+        }
+        // Keep the tab for PTY exhaustion on any placed tab create, and for other launch failures
+        // on interactive shell creates (where no custom non-shell command was specified).
+        no_pty || opts.command.is_none() || self.is_shell_launch_command(opts)
+    }
+
+    fn is_shell_launch_command(&self, opts: &SurfaceOptions) -> bool {
+        let Some(argv) = opts.command.as_deref() else { return true };
+        let Some(first) = argv.first() else { return true };
+        let default_shell = crate::platform::default_shell();
+        if first == &default_shell {
+            return true;
+        }
+        opts.extra_env.iter().any(|(k, v)| k == "SHELL" && v == first)
+    }
+
+    /// The `extra_env` and `command` saved for a never-started failed-create tab, used on its
+    /// first restart so app-provided shell env and args are preserved.
+    pub(in crate::mux) fn lazy_initial_launch(
+        &self,
+        terminal_id: &str,
+    ) -> Option<(Vec<(String, String)>, Option<Vec<String>>)> {
+        self.terminal_respawns
+            .lazy_created
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(terminal_id)
+            .and_then(|entry| entry.initial_launch.clone())
     }
 
     /// Whether `terminal_id` is a never-started tab (its first shell has no
@@ -520,7 +575,13 @@ impl Mux {
         }
         self.terminal_respawns.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).insert(
             terminal_hex.to_string(),
-            LazyCreated { incarnation: incarnation.clone(), cwd, parked: false },
+            LazyCreated {
+                incarnation: incarnation.clone(),
+                cwd,
+                parked: false,
+                failed_end: None,
+                initial_launch: None,
+            },
         );
         lazy_trace(|| format!("create: surface {id} terminal {terminal_hex}"));
         LAZY_PENDING.with(|pending| pending.borrow_mut().push(surface.clone()));
@@ -531,6 +592,89 @@ impl Mux {
         }
         // Never started, it holds a blank screen until its tab is shown;
         // the start makes a new runtime, so park this one's mirror now.
+        surface.park_exited_mirror();
+        Ok(surface)
+    }
+
+    /// The runtime of a tab whose initial PTY/shell launch failed (e.g. `pty_capacity_exhausted`):
+    /// keeps the tab alive as a dead placeholder with its structured `TerminalEnd::HostLost` so
+    /// the frontend renders a Ghostty-style in-terminal error message and Restart affordance.
+    #[cfg(unix)]
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::mux) fn create_failed_terminal(
+        self: &Arc<Self>,
+        id: SurfaceId,
+        opts: SurfaceOptions,
+        tab_id: Option<TabPublicId>,
+        terminal_hex: &str,
+        workspace_key: &str,
+        error: &anyhow::Error,
+        no_pty: bool,
+    ) -> anyhow::Result<Arc<Surface>> {
+        let end = TerminalEnd::host_lost(crate::terminal_end::respawn_failed_detail(error, no_pty));
+        let failed = |reason: &str, incarnation: Option<&str>| {
+            let _ = self.persist_terminal_exit(
+                terminal_hex,
+                incarnation,
+                &TerminalEnd::launch_failed(reason.to_string()),
+            );
+        };
+        let identity = self.spawn_identity(tab_id, false)?;
+        let ContentPublicId::Terminal(public_id) = identity.content_id.clone() else {
+            failed("failed-placeholder-not-terminal", None);
+            anyhow::bail!("a failed terminal has a browser identity");
+        };
+        let incarnation = TerminalId::random()?.to_hex();
+        let cwd = opts.cwd.clone();
+        let initial_launch = Some((opts.extra_env.clone(), opts.command.clone()));
+        let surface = match Surface::exited_terminal_placeholder_with_identities(
+            id,
+            opts,
+            Arc::downgrade(self),
+            TerminalHostIdentity {
+                terminal_id: terminal_hex.to_string(),
+                incarnation: incarnation.clone(),
+            },
+            public_id,
+            Some(identity),
+        ) {
+            Ok(surface) => surface,
+            Err(placeholder_error) => {
+                failed("failed-placeholder-failed", None);
+                return Err(placeholder_error);
+            }
+        };
+        surface.set_terminal_end(end.clone());
+        {
+            let mut registry =
+                self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+            let (_, revision) = commit_terminal_lifecycle(
+                &mut registry,
+                "terminal-ready",
+                "terminal-ready",
+                terminal_hex,
+                TerminalLifecycle::Running,
+                Some(&incarnation),
+                None,
+            )?;
+            self.emit_terminal_registry_changed(&registry, revision);
+        }
+        self.terminal_respawns.lazy_created.lock().unwrap_or_else(PoisonError::into_inner).insert(
+            terminal_hex.to_string(),
+            LazyCreated {
+                incarnation: incarnation.clone(),
+                cwd,
+                parked: false,
+                failed_end: Some(end),
+                initial_launch,
+            },
+        );
+        LAZY_PENDING.with(|pending| pending.borrow_mut().push(surface.clone()));
+        if let Err(insert_error) = self.insert_created_terminal(surface.clone(), workspace_key) {
+            self.forget_lazy_created(terminal_hex);
+            failed("surface-insert-failed", Some(&incarnation));
+            return Err(insert_error);
+        }
         surface.park_exited_mirror();
         Ok(surface)
     }
@@ -575,6 +719,26 @@ impl Mux {
             }
         };
         if pending.parked {
+            return true;
+        }
+        if let Some(failed_end) = pending.failed_end {
+            if let Err(error) =
+                self.persist_terminal_exit(&host.terminal_id, Some(&host.incarnation), &failed_end)
+            {
+                eprintln!("cmux-tui: could not record failed terminal {public_id}: {error:#}");
+                return true;
+            }
+            self.record_terminal_end(&host.terminal_id);
+            if let Some(entry) = self
+                .terminal_respawns
+                .lazy_created
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_mut(&host.terminal_id)
+            {
+                entry.parked = true;
+            }
+            self.emit(MuxEvent::TreeChanged);
             return true;
         }
         let content = ContentPublicId::Terminal(public_id.clone());

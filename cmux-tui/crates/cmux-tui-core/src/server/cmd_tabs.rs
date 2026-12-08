@@ -124,7 +124,11 @@ pub(super) fn move_tab_to_split(
                 .map_err(|_| anyhow::anyhow!("bad request: pane_id {requested:?} is not a pane id"))
         })
         .transpose()?;
-    get_surface(mux, surface)?;
+    // Allow moving a placed dead tab (e.g. failed PTY launch) as `move_tab` does.
+    let placed = mux.with_state(|state| state.pane_of(surface).is_some());
+    if !placed {
+        get_surface(mux, surface)?;
+    }
     let edge = crate::TabDropEdge::parse(&edge)?;
     let outcome = split_tab(
         mux,
@@ -160,7 +164,11 @@ pub(super) fn move_tab_to_new_workspace(
     transaction: Option<String>,
 ) -> anyhow::Result<Value> {
     validate_client_transaction(transaction.as_deref())?;
-    get_surface(mux, surface)?;
+    // Allow moving a placed dead tab (e.g. failed PTY launch) as `move_tab` does.
+    let placed = mux.with_state(|state| state.pane_of(surface).is_some());
+    if !placed {
+        get_surface(mux, surface)?;
+    }
     let source_key = mux.placed_workspace_key(surface);
     let workspace =
         mux.move_tab_to_new_workspace_as(&actor, surface, group.clone(), index, name)?;
