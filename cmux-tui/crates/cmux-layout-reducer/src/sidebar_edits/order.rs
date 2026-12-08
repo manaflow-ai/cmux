@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 use super::{
-    Member, Node, Position, Section, can_place, creator, locate, locate_group, position_of,
+    Member, Node, Position, Section, creator, locate, locate_group, position_of,
     remove_workspaces, tree_order, wire, workspace,
 };
 
@@ -159,7 +159,9 @@ pub fn can_move(ids: &[String], group: &str, sections: &[Section]) -> bool {
         return false;
     };
     !ids.is_empty()
-        && ids.iter().all(|id| workspace(id, sections).is_some_and(|ws| can_place(ws, home)))
+        && ids
+            .iter()
+            .all(|id| workspace(id, sections).is_some_and(|ws| super::can_place_in_group(ws, home, group)))
 }
 
 /// The groups a workspace's Move to Group lists, in sidebar order: every

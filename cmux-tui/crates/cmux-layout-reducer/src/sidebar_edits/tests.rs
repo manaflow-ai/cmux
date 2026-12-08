@@ -301,6 +301,38 @@ fn a_group_slot_outside_a_machine_section_is_refused() {
 }
 
 #[test]
+fn a_group_slot_in_a_custom_section_allows_reorder_and_move() {
+    let custom = SectionId::Custom { id: "sec_pinned".into() };
+    let mut sections = vec![
+        Section {
+            id: custom.clone(),
+            collapsed: false,
+            nodes: vec![node(group("gp", &["a", "b"]))],
+        },
+        section(vec![loose("u")]),
+    ];
+    let position = Position { section: custom.clone(), group: Some("gp".into()), index: 1 };
+    assert!(apply(&Intent::Reorder { ids: ids(&["u"]), position }, &mut sections));
+    assert_eq!(members(&sections, "gp"), ids(&["a", "u", "b"]));
+
+    // Reordering a member within the pinned group also works.
+    let inside = Position { section: custom.clone(), group: Some("gp".into()), index: 0 };
+    assert!(apply(&Intent::Reorder { ids: ids(&["b"]), position: inside }, &mut sections));
+    assert_eq!(members(&sections, "gp"), ids(&["b", "a", "u"]));
+
+    // Cross-machine workspace is refused from joining a pinned group of another machine.
+    let cloud = SectionId::Machine { id: "vm".into() };
+    sections.push(Section {
+        id: cloud,
+        collapsed: false,
+        nodes: vec![Node::Workspace { workspace: ws_on("v", "vm") }],
+    });
+    let cross = Position { section: custom, group: Some("gp".into()), index: 0 };
+    assert!(!apply(&Intent::Reorder { ids: ids(&["v"]), position: cross }, &mut sections));
+    assert!(!can_move(&ids(&["v"]), "gp", &sections));
+}
+
+#[test]
 fn move_appends_to_the_group_after_its_other_members() {
     let mut sections = vec![section(vec![loose("a"), node(group("g", &["b", "c"]))])];
     assert!(apply(&Intent::Move { ids: ids(&["a", "b"]), group: "g".into() }, &mut sections));

@@ -33,10 +33,14 @@ public enum WorkspaceSlot: Hashable, Sendable {
 
     /// The drop position that puts `moving` at this slot of `section` in
     /// `sections`, counted after `moving`'s own rows are removed
-    /// (`DropPosition`). Nil when the anchor or group is not listed there.
+    /// (`DropPosition`). Groups belonging to a machine may live in a document
+    /// section (such as a pinned group in `.custom("sec_pinned")`), so group
+    /// anchors, group gaps, and `endOfGroup` also resolve there when the
+    /// group's workspaces match `section`. Nil when the anchor or group is not
+    /// listed there.
     public func position(moving: Set<String>, section: SectionID, in sections: [SidebarRowSection]) -> DropPosition? {
-        guard let listed = sections.first(where: { $0.id == section }) else { return nil }
-        let nodes = listed.nodes.filter { node in
+        let listed = sections.first(where: { $0.id == section })
+        let nodes = (listed?.nodes ?? []).filter { node in
             if case let .workspace(workspace) = node { return !moving.contains(workspace.id.rawValue) }
             return true
         }
@@ -45,8 +49,13 @@ public enum WorkspaceSlot: Hashable, Sendable {
             if let group = Self.group(containing: anchor, in: nodes) {
                 return DropPosition(section: section, group: group.id, index: isTop ? 0 : Self.members(group, moving).count)
             }
+            if let (customSection, group) = Self.customGroup(containing: anchor, in: sections, matching: section) {
+                return DropPosition(section: customSection, group: group.id, index: isTop ? 0 : Self.members(group, moving).count)
+            }
+            guard listed != nil else { return nil }
             return Self.loose(isTop, nodes: nodes, section: section)
         case .top(nil), .bottom(nil):
+            guard listed != nil else { return nil }
             return Self.loose(isTop, nodes: nodes, section: section)
         case .above(let anchor), .below(let anchor):
             let offset = if case .below = self { 1 } else { 0 }
@@ -54,15 +63,31 @@ public enum WorkspaceSlot: Hashable, Sendable {
                 guard let index = Self.members(group, moving).firstIndex(of: anchor) else { return nil }
                 return DropPosition(section: section, group: group.id, index: index + offset)
             }
-            guard let index = nodes.firstIndex(where: { $0.workspaceID == anchor }) else { return nil }
+            if let (customSection, group) = Self.customGroup(containing: anchor, in: sections, matching: section) {
+                guard let index = Self.members(group, moving).firstIndex(of: anchor) else { return nil }
+                return DropPosition(section: customSection, group: group.id, index: index + offset)
+            }
+            guard listed != nil, let index = nodes.firstIndex(where: { $0.workspaceID == anchor }) else { return nil }
             return DropPosition(section: section, index: index + offset)
         case .at(let position):
-            return position.section == section ? position : nil
+            if position.section == section { return listed != nil ? position : nil }
+            guard let group = position.group, Self.customGroupMatches(group, in: position.section, sections: sections, machine: section) else { return nil }
+            return position
         case .gap(let gap):
-            return gap.section == section ? gap.position(moving: moving, in: sections) : nil
+            if gap.section == section { return listed != nil ? gap.position(moving: moving, in: sections) : nil }
+            guard let group = gap.group, Self.customGroupMatches(group, in: gap.section, sections: sections, machine: section) else { return nil }
+            return gap.position(moving: moving, in: sections)
         case .endOfGroup(let group):
-            guard let node = nodes.lazy.compactMap(\.group).first(where: { $0.id == group }) else { return nil }
-            return DropPosition(section: section, group: group, index: Self.members(node, moving).count)
+            if let node = nodes.lazy.compactMap(\.group).first(where: { $0.id == group }) {
+                return DropPosition(section: section, group: group, index: Self.members(node, moving).count)
+            }
+            for custom in sections where custom.isDocSection {
+                if let node = custom.nodes.lazy.compactMap(\.group).first(where: { $0.id == group }),
+                   Self.groupMatchesMachine(node, in: custom, section: section) {
+                    return DropPosition(section: custom.id, group: group, index: Self.members(node, moving).count)
+                }
+            }
+            return nil
         case .first(let slots):
             return slots.lazy.compactMap { $0.position(moving: moving, section: section, in: sections) }.first
         }
@@ -157,6 +182,28 @@ public enum WorkspaceSlot: Hashable, Sendable {
 
     private static func group(containing id: String, in nodes: [SidebarNode]) -> SidebarGroup? {
         nodes.lazy.compactMap(\.group).first { $0.workspaces.contains { $0.id.rawValue == id } }
+    }
+
+    private static func customGroup(containing id: String, in sections: [SidebarRowSection], matching section: SectionID) -> (SectionID, SidebarGroup)? {
+        for custom in sections where custom.isDocSection {
+            if let group = group(containing: id, in: custom.nodes), groupMatchesMachine(group, in: custom, section: section) {
+                return (custom.id, group)
+            }
+        }
+        return nil
+    }
+
+    static func customGroupMatches(_ id: GroupID, in targetSection: SectionID, sections: [SidebarRowSection], machine section: SectionID) -> Bool {
+        guard case .custom = targetSection,
+              let listed = sections.first(where: { $0.id == targetSection }),
+              let node = listed.nodes.lazy.compactMap(\.group).first(where: { $0.id == id }) else { return false }
+        return groupMatchesMachine(node, in: listed, section: section)
+    }
+
+    private static func groupMatchesMachine(_ group: SidebarGroup, in custom: SidebarRowSection, section: SectionID) -> Bool {
+        guard case let .machine(machine) = section else { return true }
+        guard let treeMachine = SidebarEdits.groupTreeMachine(group.id, in: custom) else { return true }
+        return treeMachine == machine
     }
 
     /// The group's member rows (a group's index counts its link, tab and app items too), without `moving`.

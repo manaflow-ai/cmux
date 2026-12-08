@@ -175,6 +175,35 @@ public nonisolated enum SidebarEdits {
         }
     }
 
+    /// The machine of `group`'s tree in `section`, from its first workspace across the root group and
+    /// all descendant subgroups (cycle-safe). Nil when the section is not machine-scoped and the tree
+    /// holds no workspaces.
+    public static func groupTreeMachine(_ group: GroupID, in section: SidebarSection) -> MachineID? {
+        if let machine = section.machine?.id { return machine }
+        let groups: [SidebarGroup] = section.nodes.compactMap { node in
+            if case let .group(value) = node { return value }
+            return nil
+        }
+        let byID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        func root(of id: GroupID) -> GroupID {
+            var current = id
+            var seen: Set<GroupID> = [current]
+            while let parent = byID[current]?.parent, byID[parent] != nil, seen.insert(parent).inserted {
+                current = parent
+            }
+            return current
+        }
+        let targetRoot = root(of: group)
+        return groups.first { root(of: $0.id) == targetRoot && !$0.workspaces.isEmpty }?.workspaces.first?.machineID
+    }
+
+    /// Whether a workspace may live in `group` (nil: top-level) of `section`.
+    public static func canPlace(_ ws: SidebarWorkspace, in section: SidebarSection, group: GroupID?) -> Bool {
+        guard canPlace(ws, in: section) else { return false }
+        guard let group, let machine = groupTreeMachine(group, in: section) else { return true }
+        return machine == ws.machineID
+    }
+
     // MARK: Edits
 
     /// A drag's in-place result (`SidebarListView.displayLayout`, each layout pass of a drag): `ids` moved to
@@ -183,11 +212,11 @@ public nonisolated enum SidebarEdits {
     /// emptied group is still a drop target); the committed edit goes through ``apply(_:to:)``.
     static func reorder(_ ids: [WorkspaceID], to position: DropPosition, in sections: inout [SidebarSection], prunes: Bool = true) -> Bool {
         guard let s = sections.firstIndex(where: { $0.id == position.section }) else { return false }
-        if position.group != nil, sections[s].machine == nil { return false }
+        if position.group != nil, sections[s].id == .pinned { return false }
         let ordered = treeOrder(ids, in: sections)
         guard !ordered.isEmpty else { return false }
         let moving = ordered.compactMap { workspace($0, in: sections) }
-        guard moving.allSatisfy({ canPlace($0, in: sections[s]) }) else { return false }
+        guard moving.allSatisfy({ canPlace($0, in: sections[s], group: position.group) }) else { return false }
         if let group = position.group {
             guard sections[s].nodes.contains(where: { $0.id == .group(group) }) else { return false }
         }

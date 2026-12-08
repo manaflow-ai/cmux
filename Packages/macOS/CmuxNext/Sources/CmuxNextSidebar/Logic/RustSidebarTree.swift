@@ -12,7 +12,7 @@ nonisolated struct RustNode: Encodable {
     var machine: String?
     var workspaces: [RustWorkspace]?
 
-    init(_ node: SidebarNode) {
+    init(_ node: SidebarNode, in section: SidebarSection) {
         switch node {
         case let .workspace(workspace):
             kind = "workspace"
@@ -24,7 +24,7 @@ nonisolated struct RustNode: Encodable {
             kind = "group"
             workspace = nil
             id = group.id.rawValue
-            machine = group.workspaces.first?.machineID.rawValue
+            machine = SidebarEdits.groupTreeMachine(group.id, in: section)?.rawValue
             workspaces = group.workspaces.map { RustWorkspace(id: $0.id.rawValue, machine: $0.machineID.rawValue) }
         case let .item(item):
             // Only the document drag places items; the older resolver sees an empty group.
@@ -38,12 +38,9 @@ nonisolated struct RustNode: Encodable {
 }
 
 nonisolated struct RustSection: Encodable {
-    /// The sections the older resolver knows: a document section (`.custom`) lists only on the document, whose drag resolves itself.
+    /// The sections the drop resolver reads, including document sections (`.custom`) so pinned/custom groups resolve.
     static func resolvable(_ sections: [SidebarSection]) -> [RustSection] {
-        sections.compactMap { section in
-            if case .custom = section.kind { return nil }
-            return RustSection(section)
-        }
+        sections.map(RustSection.init)
     }
 
     var id: RustSectionID
@@ -53,6 +50,6 @@ nonisolated struct RustSection: Encodable {
     init(_ section: SidebarSection) {
         id = RustSectionID(section.id)
         machine = section.machine?.id.rawValue
-        nodes = section.nodes.map(RustNode.init)
+        nodes = section.nodes.map { RustNode($0, in: section) }
     }
 }

@@ -57,9 +57,26 @@ extension SidebarListViewComponents {
             let (base, rules) = tabDragBase(external)
             var proposal = rules?.drop(y: baseY)
             external.wholeGroup = wholeGroup
-            if wholeGroup, proposal != nil {
-                if external.groupBlocks == nil { external.groupBlocks = SidebarGroupDragPlan.blocks(of: base.rows) }
-                proposal = SidebarGroupDragPlan.externalDrop(at: baseY, in: external.groupBlocks ?? [])
+            if wholeGroup, let current = proposal {
+                let targetsMachine: Bool = switch current {
+                case let .newWorkspace(section, _, _):
+                    if case .machine = section { true } else { false }
+                case let .intoWorkspace(id):
+                    if case .machine = SidebarEdits.position(of: id, in: model.sections)?.section { true } else { false }
+                case let .intoGroup(group):
+                    if case .machine = model.groupSection(group)?.id { true } else { false }
+                }
+                if targetsMachine {
+                    if external.groupBlocks == nil {
+                        external.groupBlocks = SidebarGroupDragPlan.blocks(of: base.rows.filter { row in
+                            guard case let .machine(machine) = row.section else { return false }
+                            return external.sourceMachine.map { $0 == machine } ?? true
+                        })
+                    }
+                    proposal = SidebarGroupDragPlan.externalDrop(at: baseY, in: external.groupBlocks ?? [])
+                } else {
+                    proposal = nil
+                }
             }
             external.slotDeadline = nil
             if slotDwell > 0, let slot = proposal, case .newWorkspace = slot {

@@ -16,14 +16,19 @@
 //! the user only meant to reorder. It goes into a group through that group's
 //! header (`into`), the one drop that highlights the group taking it.
 //!
-//! The top region is its own tier for workspaces and groups, as pinned
-//! workspaces are in classic cmux (`pinned`): a drag never pins or unpins. A
-//! workspace or group in a top section (Pinned, or the Top section above it,
-//! which Add to Top fills) lands only in that same section, so it reorders
-//! there and never crosses between Pinned and Top; every other one lands in
-//! no top section. A drag that holds both, or items of two top sections,
-//! refuses everywhere. Pin, Unpin and Add to Top are menu actions. Links,
-//! tabs and apps are not in the tier.
+//! The top region's top level (`parent == None`) is its own tier for
+//! workspaces and groups, as pinned workspaces are in classic cmux (`pinned`):
+//! a drag never pins or unpins. A top-level workspace or group in a top
+//! section (Pinned, or the Top section above it, which Add to Top fills) lands
+//! only at the top level of that same section, so it reorders there and never
+//! crosses between Pinned and Top; every other workspace or group lands in no
+//! top section's top level. Members inside a pinned group (`parent.is_some()`)
+//! are not individually pinned themselves, so an unpinned workspace may drag
+//! into a pinned group and a member of a pinned group may drag out to its
+//! machine list or another group without landing at Pinned's top level. A drag
+//! that holds both tiers, or items of two top sections, refuses everywhere.
+//! Pin, Unpin and Add to Top are menu actions. Links, tabs and apps are not in
+//! the tier.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -60,9 +65,12 @@ struct Dragged {
     below: bool,
 }
 
-/// Whether `item` sits in a section of the top region.
+/// Whether `item` sits at the top level of a section in the top region
+/// (individually pinned, or a top-level pinned group). A member inside a
+/// pinned group is not pinned itself.
 fn is_top(doc: &Doc, item: &Item) -> bool {
-    doc.section(&item.section).is_some_and(|section| matches!(section.region, Region::Top))
+    item.parent.is_none()
+        && doc.section(&item.section).is_some_and(|section| matches!(section.region, Region::Top))
 }
 
 fn dragged(doc: &Doc, rows: &[Row], items: &[String]) -> Dragged {
@@ -158,8 +166,10 @@ fn can_place<'a>(
     if matches!(target.kind, SectionKind::App { .. }) {
         return Err(Refusal::ProviderOwned);
     }
-    // The top tier: a workspace or group lands only in its own tier (see the module doc).
-    let into_top = matches!(target.region, Region::Top);
+    // The top tier: a top-level workspace or group in a top section lands only
+    // at the top level of its own top section; everything else (including
+    // members inside a pinned group) lands outside the top level of top sections.
+    let into_top = parent.is_none() && matches!(target.region, Region::Top);
     if (into_top && dragged.below) || (!into_top && dragged.top) {
         return Err(Refusal::Pinned);
     }

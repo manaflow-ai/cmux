@@ -378,14 +378,18 @@ impl Geometry {
         }
         let picked =
             outline.indent.level_at_x(x - outline.leading, outline.width, shallowest.1, deepest.1);
-        match chain.iter().find(|(_, level)| *level <= picked) {
-            Some((place, _)) if *place != hit.slot && self.allows(place, Zone::After) => Hit {
+        match chain
+            .iter()
+            .rev()
+            .find(|(place, level)| *level >= picked && *place != hit.slot && self.allows(place, Zone::After))
+        {
+            Some((place, _)) => Hit {
                 slot: place.clone(),
                 zone: Zone::After,
                 target: Some(target(place, Zone::After)),
                 refusal: None,
             },
-            _ => hit,
+            None => hit,
         }
     }
 

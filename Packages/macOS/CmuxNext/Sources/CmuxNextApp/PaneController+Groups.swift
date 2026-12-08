@@ -100,9 +100,9 @@ extension PaneController {
     }
 
     /// After a drag moved `tab` into this pane: joins `group` (or leaves its
-    /// group when nil) if membership differs. Needs tab-groups-v1.
+    /// group when nil) if membership differs; pinned tabs never join a group.
     func syncGroupMembership(of tab: TabModel, to group: String?) {
-        switch PaneIntentRules.groupMembership(current: tab.tabGroup?.rawValue, target: group, tabGroups: daemon.supports(DaemonCapability.tabGroups.rawValue)) {
+        switch PaneIntentRules.groupMembership(current: tab.tabGroup?.rawValue, target: tab.pinned ? nil : group, tabGroups: daemon.supports(DaemonCapability.tabGroups.rawValue)) {
         case .keep: return
         case .join: if let group { groupCommand(.add, groupWrites.add([tab], to: CmuxNextDaemon.TabGroupID(rawValue: group))) }
         case .leave: groupCommand(.remove, groupWrites.remove([tab]))

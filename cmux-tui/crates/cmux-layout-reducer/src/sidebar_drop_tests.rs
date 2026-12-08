@@ -892,3 +892,194 @@ fn without_the_band_the_middle_of_a_row_is_a_gap() {
         Some(Target::Position { section: machine("local"), group: None, index: 3 })
     );
 }
+
+#[test]
+fn tab_drop_targets_pinned_workspace_groups_and_refuses_top_level() {
+    let sec_pinned = SectionId::Custom { id: "sec_pinned".into() };
+    let sections = vec![
+        Section {
+            id: sec_pinned.clone(),
+            machine: None,
+            nodes: vec![
+                Node::Group {
+                    id: "gp".into(),
+                    machine: Some("local".into()),
+                    workspaces: vec![workspace("m1", "local")],
+                },
+                Node::Group {
+                    id: "gc".into(),
+                    machine: Some("local".into()),
+                    workspaces: vec![workspace("m2", "local")],
+                },
+                Node::Group {
+                    id: "gcloud".into(),
+                    machine: Some("cloud".into()),
+                    workspaces: vec![workspace("cm1", "cloud")],
+                },
+            ],
+        },
+        Section {
+            id: machine("local"),
+            machine: Some("local".into()),
+            nodes: vec![Node::Workspace { workspace: workspace("u1", "local") }],
+        },
+    ];
+    let rows = vec![
+        Row {
+            key: RowKey::Group { id: "gp".into() },
+            y: 0.0,
+            height: 10.0,
+            section: sec_pinned.clone(),
+            group: Some("gp".into()),
+            sibling_index: 0,
+            parent_index: None,
+            is_last_in_group: false,
+            is_collapsed: false,
+            child_count: 1,
+        },
+        Row {
+            key: RowKey::Workspace { id: "m1".into() },
+            y: 12.0,
+            height: 10.0,
+            section: sec_pinned.clone(),
+            group: Some("gp".into()),
+            sibling_index: 0,
+            parent_index: Some(0),
+            is_last_in_group: true,
+            is_collapsed: false,
+            child_count: 0,
+        },
+        Row {
+            key: RowKey::Group { id: "gc".into() },
+            y: 24.0,
+            height: 10.0,
+            section: sec_pinned.clone(),
+            group: Some("gc".into()),
+            sibling_index: 1,
+            parent_index: None,
+            is_last_in_group: false,
+            is_collapsed: true,
+            child_count: 1,
+        },
+        Row {
+            key: RowKey::Group { id: "gcloud".into() },
+            y: 36.0,
+            height: 10.0,
+            section: sec_pinned.clone(),
+            group: Some("gcloud".into()),
+            sibling_index: 2,
+            parent_index: None,
+            is_last_in_group: false,
+            is_collapsed: true,
+            child_count: 1,
+        },
+        Row {
+            key: RowKey::Workspace { id: "u1".into() },
+            y: 48.0,
+            height: 10.0,
+            section: machine("local"),
+            group: None,
+            sibling_index: 0,
+            parent_index: None,
+            is_last_in_group: false,
+            is_collapsed: false,
+            child_count: 0,
+        },
+    ];
+    let tab_at = |y: f64, source: Option<&str>| TabRequest {
+        y,
+        rows: rows.clone(),
+        sections: sections.clone(),
+        source_machine: source.map(str::to_string),
+        group_edge_fraction: 0.25,
+        group_exit_fraction: 0.25,
+        section_top_fraction: 0.35,
+        tab_into_start: 0.25,
+        tab_into_end: 0.75,
+    };
+
+    // Open pinned group header: top edge refuses (top-level Pinned), lower part opens slot 0 inside gp.
+    assert_eq!(resolve_tab_drop(&tab_at(1.0, Some("local"))), None);
+    assert_eq!(
+        tab_drop_refusal(&tab_at(1.0, Some("local"))).map(|r| r.reason),
+        Some(Refusal::PinnedArea)
+    );
+    assert_eq!(
+        resolve_tab_drop(&tab_at(6.0, Some("local"))),
+        Some(TabDrop::NewWorkspace {
+            section: sec_pinned.clone(),
+            group: Some("gp".into()),
+            index: 0,
+        })
+    );
+
+    // Member m1 of pinned group gp: middle drops into workspace, top/bottom edges drop in gp.
+    assert_eq!(
+        resolve_tab_drop(&tab_at(17.0, Some("local"))),
+        Some(TabDrop::IntoWorkspace { workspace: "m1".into() })
+    );
+    assert_eq!(
+        resolve_tab_drop(&tab_at(13.0, Some("local"))),
+        Some(TabDrop::NewWorkspace {
+            section: sec_pinned.clone(),
+            group: Some("gp".into()),
+            index: 0,
+        })
+    );
+    assert_eq!(
+        resolve_tab_drop(&tab_at(21.0, Some("local"))),
+        Some(TabDrop::NewWorkspace {
+            section: sec_pinned,
+            group: Some("gp".into()),
+            index: 1,
+        })
+    );
+
+    // Collapsed pinned group gc: middle drops into group; edges refuse as PinnedArea.
+    assert_eq!(
+        resolve_tab_drop(&tab_at(29.0, Some("local"))),
+        Some(TabDrop::IntoGroup { group: "gc".into() })
+    );
+    assert_eq!(resolve_tab_drop(&tab_at(25.0, Some("local"))), None);
+    assert_eq!(
+        tab_drop_refusal(&tab_at(25.0, Some("local"))).map(|r| r.reason),
+        Some(Refusal::PinnedArea)
+    );
+
+    // Another machine's pinned group refuses local tab as OtherMachine.
+    assert_eq!(resolve_tab_drop(&tab_at(41.0, Some("local"))), None);
+    assert_eq!(
+        tab_drop_refusal(&tab_at(41.0, Some("local"))).map(|r| r.reason),
+        Some(Refusal::OtherMachine)
+    );
+    assert_eq!(
+        resolve_tab_drop(&tab_at(41.0, Some("cloud"))),
+        Some(TabDrop::IntoGroup { group: "gcloud".into() })
+    );
+
+    // Internal workspace drag fallback (`resolve`) must also refuse top-level Custom (no accidental pin)
+    // and keep the bottom edge of a pinned group's last member inside the group.
+    let ws_at = |y: f64| Request {
+        y,
+        payload: Payload::Workspaces { ids: vec!["u1".into()] },
+        rows: rows.clone(),
+        sections: sections.clone(),
+        ungrouped_first: false,
+        group_edge_fraction: 0.25,
+        group_exit_fraction: 0.25,
+        section_top_fraction: 0.35,
+        workspace_onto_start: 0.0,
+        workspace_onto_end: 0.0,
+        move_to: vec![],
+    };
+    assert_eq!(resolve(&ws_at(1.0)), None, "top edge of pinned group header refuses");
+    assert_eq!(
+        resolve(&ws_at(21.0)),
+        Some(Target::Position {
+            section: SectionId::Custom { id: "sec_pinned".into() },
+            group: Some("gp".into()),
+            index: 1,
+        }),
+        "bottom edge of pinned group's last member stays in gp instead of pinning top-level"
+    );
+}
