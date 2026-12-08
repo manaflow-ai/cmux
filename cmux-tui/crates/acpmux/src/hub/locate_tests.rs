@@ -314,6 +314,7 @@ fn a_resting_tagged_row_answers_as_its_answerer_and_a_bare_name_prefers_a_live_l
     assert_eq!(ids(prefer_live_local(all.clone(), "boss")), ["a"]);
     assert_eq!(ids(prefer_live_local(all.clone(), "peer-b/boss")), ["f", "c", "a"]);
     assert_eq!(ids(prefer_live_local(vec![&rows[5], &rows[2]], "boss")), ["f", "c"]);
+}
 
 /// `_acpmux/resolve` took 0.36-0.46 s for a live chat's exact name and 1.5-7 s for a name no
 /// chat has on Lawrence's Mac (5,034 chats, 2026-12-07): it built every chat's row here before
