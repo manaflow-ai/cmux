@@ -42,6 +42,7 @@ fn dates_and_days_start_at_local_midnight() {
 fn harness_by_id_or_its_start() {
     assert_eq!(Terms::parse("harness:codex", NOW).harness, Some(AdapterKind::Codex));
     assert_eq!(Terms::parse("agent:Claude", NOW).harness, Some(AdapterKind::ClaudeCode));
+    assert_eq!(Terms::parse("agent:codex", NOW).harness, Some(AdapterKind::Codex));
     // `kimi` starts two ids: a plain word, not a guess.
     let ambiguous = Terms::parse("harness:kimi", NOW);
     assert_eq!((ambiguous.harness, ambiguous.words), (None, vec!["harness:kimi".to_owned()]));

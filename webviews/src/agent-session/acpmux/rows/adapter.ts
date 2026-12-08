@@ -7,7 +7,7 @@
 // (App.tsx `withStartedSessions`), as with v1.
 import { permissionFromMessage } from "../permissionMessage";
 import { mergeToolItem, textFromContent } from "../toolActivity";
-import { harnessModeName } from "../harnessModes";
+import { cmuxModeName } from "../harnessModes";
 import { translate } from "../i18n";
 import type { AcpmuxActivity, AcpmuxRow, QueuedPrompt } from "../model";
 import { answeredBy } from "../multiplayer/participants";
@@ -265,7 +265,12 @@ export function askDecision(body: Record<string, any>, context: ChatRowsContext)
     case "fullAccess":
       return {
         kind: "fullAccess",
-        mode: harnessModeName(context.family, context.harness, String(decision.mode ?? "")),
+        mode: cmuxModeName(
+          context.family,
+          context.harness,
+          String(decision.mode ?? ""),
+          translate("picker.fullAccess"),
+        ),
       };
     default:
       return undefined;

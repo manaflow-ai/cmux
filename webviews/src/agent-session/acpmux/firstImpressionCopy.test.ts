@@ -3,7 +3,7 @@
 // search tooltip never names a stale hard-coded date.
 import { expect, test } from "bun:test";
 import { fullAccessDetail } from "./ComposerPickers";
-import { harnessModeMenu, shownModes } from "./harnessModes";
+import { cmuxModeName, harnessModeMenu, shownModes } from "./harnessModes";
 import { translatorFor } from "./i18n";
 import { searchExampleDate } from "./newtab/AllChatsList";
 
@@ -54,4 +54,16 @@ test("the composer says agent, Sign in, Effort and Fast", () => {
 test("the search tooltip's example date follows the clock", () => {
   expect(searchExampleDate(Date.UTC(2027, 2, 15, 12))).toBe("2027-02-01");
   expect(searchExampleDate(Date.UTC(2027, 0, 15, 12))).toBe("2026-12-01");
+});
+
+test("notices call every agent's approval-skipping mode Full access and keep other modes' own names", () => {
+  expect(cmuxModeName("claude", "claude", "bypassPermissions", "Full access")).toBe("Full access");
+  expect(cmuxModeName("codex", "codex", "agent-full-access", "Full access")).toBe("Full access");
+  expect(cmuxModeName("claude", "claude", "acceptEdits", "Full access")).toBe("Accept edits");
+});
+
+test("the All Chats search tooltip shows agent: as the operator", () => {
+  const help = translatorFor("en")("newTab.searchHelp", { date: "2026-11-01" });
+  expect(help).toContain("agent:codex");
+  expect(help).not.toContain("harness:");
 });

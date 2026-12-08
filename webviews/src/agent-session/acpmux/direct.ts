@@ -249,7 +249,7 @@ import { promptContext } from "./composer/videoTranscript";
 import { promptSurfaceMeta } from "./surfaces/promptSurface";
 import { BOOKMARKS_KIND, bookmarksHeard } from "./threadMinimap/bookmarks";
 import { type StartMode, fullAccessTicket, rememberFullAccess, startModeChanged } from "./startMode";
-import { harnessModeName, highestMode } from "./harnessModes";
+import { cmuxModeName, highestMode } from "./harnessModes";
 import { insertRunChange, type RunChange, sessionStartOf } from "./conversation/sessionStart";
 import { reduceAgentPair } from "./conversation/agentPairs";
 import { pasteRanges } from "./conversation/promptCollapse";
@@ -10275,7 +10275,12 @@ export class AcpmuxDirectClient {
     if (!this.askedPermissions.has(permission.permissionId)) return;
     if (this.markApproved(permission.toolCallId)) return;
     this.closeSegment();
-    const mode = harnessModeName(this.summary?.family, this.summary?.harness, msg.fullAccess);
+    const mode = cmuxModeName(
+      this.summary?.family,
+      this.summary?.harness,
+      msg.fullAccess,
+      translate("picker.fullAccess"),
+    );
     this.rows.set(rowId, {
       id: rowId,
       version: 1,

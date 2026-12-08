@@ -1,6 +1,7 @@
 // l10n-allow-file: harness mode names and descriptions appear exactly as each harness's own app shows them (like model names), never reworded by cmux. Menu headings, the Default badge and the one cmux name for full access ("Full access", whose row keeps the harness's own name in its subtitle) are pane strings (Localizable.xcstrings).
 // The mode menu lists the harness's OWN modes, labels, descriptions and order (Leo 2026-10-21: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux and the Codex bridge report mode ids; unlisted harnesses show what they report.
 
+import { unrestricted } from "./composerPickerModel";
 import type { StringKey } from "./i18n";
 
 export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
@@ -182,6 +183,17 @@ export function harnessModeName(family: string | undefined, harness: string | un
   if (modeId === "bypassPermissions") return "Bypass permissions";
   if (modeId === "agent-full-access") return "Full access";
   return "Full access";
+}
+
+/** A mode as cmux's notices name it: `fullAccessName` (the pane's "Full access") for a mode that skips approvals,
+ *  as the access menu names it, else the harness's own name. */
+export function cmuxModeName(
+  family: string | undefined,
+  harness: string | undefined,
+  modeId: string,
+  fullAccessName: string,
+): string {
+  return unrestricted(modeId) ? fullAccessName : harnessModeName(family, harness, modeId);
 }
 
 function familyMenu(family: string | undefined, harness: string | undefined): HarnessModeMenu | undefined {

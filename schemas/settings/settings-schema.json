@@ -29580,7 +29580,7 @@
       },
       "help" : {
         "key" : "settings.chats.discovery.help",
-        "text" : "Find harness chat folders automatically. When off, only the listed folders are used."
+        "text" : "Find agent chat folders automatically. When off, only the listed folders are used."
       },
       "kept_on_reset_all" : false,
       "key" : "agents.chats.discovery",
@@ -78156,7 +78156,7 @@
       },
       "title" : {
         "key" : "settings.agentPane.display.harnessPlacement",
-        "text" : "Model Picker Harness Placement"
+        "text" : "Model Picker Agent Placement"
       },
       "validation" : "portable"
     },
@@ -78326,7 +78326,7 @@
       },
       "help" : {
         "key" : "settings.agentPane.display.modelPickerOrder.help",
-        "text" : "The order of the harnesses in the model picker. Drag a harness in the picker to move it."
+        "text" : "The order of the agents in the model picker. Drag an agent in the picker to move it."
       },
       "kept_on_reset_all" : false,
       "key" : "agentPane.display.modelPickerOrder",
@@ -78449,7 +78449,7 @@
       },
       "title" : {
         "key" : "settings.agentPane.display.modelPickerOrder",
-        "text" : "Model Picker Harness Order"
+        "text" : "Model Picker Agent Order"
       },
       "validation" : "portable"
     },
@@ -78487,7 +78487,7 @@
       },
       "help" : {
         "key" : "settings.agentPane.display.modelPickerStyle.help",
-        "text" : "List shows every harness and its models. Menu is a compact menu with the models, an Effort submenu and Fast mode."
+        "text" : "List shows every agent and its models. Menu is a compact menu with the models, an Effort submenu and Fast mode."
       },
       "kept_on_reset_all" : false,
       "key" : "agentPane.display.modelPickerStyle",
@@ -124769,7 +124769,7 @@
       },
       "title" : {
         "key" : "settings.chief.reactionClassifier.harness",
-        "text" : "Reaction Classifier Harness"
+        "text" : "Reaction Classifier Agent"
       },
       "validation" : "portable"
     },
@@ -125061,7 +125061,7 @@
         {
           "title" : {
             "key" : "settings.choice.chiefPermissionMode.bypass",
-            "text" : "Bypass"
+            "text" : "Full Access"
           },
           "value" : "bypassPermissions"
         },
@@ -125091,7 +125091,7 @@
       },
       "help" : {
         "key" : "settings.chief.permissionMode.help",
-        "text" : "How the Chief's own turns handle permissions. Bypass runs every command without asking. Auto lets a safety check decide each command. Manual refuses each change that would need approval. Applies from the next turn."
+        "text" : "How the Chief's own turns handle permissions. Full Access runs every command without asking. Auto lets a safety check decide each command. Manual refuses each change that would need approval. Applies from the next turn."
       },
       "kept_on_reset_all" : false,
       "key" : "chief.permissionMode",
@@ -140815,7 +140815,7 @@
       },
       "title" : {
         "key" : "settings.experiments.eventsAsToolCalls",
-        "text" : "Harness Events Read by Origin"
+        "text" : "Agent Events Read by Origin"
       },
       "validation" : "portable"
     },
@@ -146340,7 +146340,7 @@
         {
           "title" : {
             "key" : "settings.choice.permissionStandard",
-            "text" : "Harness Default"
+            "text" : "Agent Default"
           },
           "value" : "standard"
         },
@@ -147238,7 +147238,7 @@
         {
           "title" : {
             "key" : "settings.choice.sandboxNetworkHarness",
-            "text" : "Harness Default"
+            "text" : "Agent Default"
           },
           "value" : "harness"
         },

@@ -6,7 +6,7 @@
 //!   span is a number and `m` (minutes), `h`, `d`, `w`, `mo` or `y`; `today` and `yesterday` and a
 //!   date start at local midnight.
 //! - `before:…` (`until:` too): chats last used before then.
-//! - `harness:codex` (`agent:` too): one harness, by its id or the start of one (`claude`).
+//! - `agent:codex` (`harness:` too): one agent, by its id or the start of one (`claude`).
 //! - `in:cmux` (`folder:`, `path:` too): the chat's folder holds the text.
 //! - `title:sidebar`: the title holds the text.
 //! - `-word`: neither the title nor the folder holds it.
@@ -185,7 +185,7 @@ fn time(value: &str, now_ms: i64) -> Option<i64> {
     now_ms.checked_sub(span.num_milliseconds())
 }
 
-/// The harness a `harness:` value names: its id, or the one id that starts with it.
+/// The agent an `agent:` or `harness:` value names: its id, or the one id that starts with it.
 fn harness(value: &str) -> Option<AdapterKind> {
     if let Some(kind) = AdapterKind::from_id(value) {
         return Some(kind);

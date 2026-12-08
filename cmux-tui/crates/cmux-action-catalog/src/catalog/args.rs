@@ -391,7 +391,7 @@ pub const EVENT_2: Argument = Argument { name: "event", title: t("Localizable", 
 #[rustfmt::skip]
 pub const CWD_2: Argument = Argument { name: "cwd", title: t("Localizable", "argument.agent.cwd", "Folder"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
-pub const HARNESS_2: Argument = Argument { name: "harness", title: t("ActionCatalog", "argument.agent.harness", "Harness"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+pub const HARNESS_2: Argument = Argument { name: "harness", title: t("ActionCatalog", "argument.agent.harness", "Agent"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const MODEL: Argument = Argument { name: "model", title: t("ActionCatalog", "argument.agent.model", "Model"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]

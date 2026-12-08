@@ -2237,7 +2237,7 @@
           "key": "agentPane.display.harnessPlacement",
           "title": {
             "key": "settings.agentPane.display.harnessPlacement",
-            "text": "Model Picker Harness Placement"
+            "text": "Model Picker Agent Placement"
           },
           "kind": "choice",
           "choices": [
@@ -2318,11 +2318,11 @@
           "note": "The order of the model picker's harness tabs, as tab keys, first to last (webviews modelPickerOrder.ts). A drag of a tab on the picker's rail writes it; Starred always stays first, and a tab it does not name keeps its default place after the named ones. Empty: the default order. The agent pages' storage ends with the launch, so the order lives here.",
           "title": {
             "key": "settings.agentPane.display.modelPickerOrder",
-            "text": "Model Picker Harness Order"
+            "text": "Model Picker Agent Order"
           },
           "help": {
             "key": "settings.agentPane.display.modelPickerOrder.help",
-            "text": "The order of the harnesses in the model picker. Drag a harness in the picker to move it."
+            "text": "The order of the agents in the model picker. Drag an agent in the picker to move it."
           },
           "kind": "string_list",
           "default": [],
@@ -2347,7 +2347,7 @@
           },
           "help": {
             "key": "settings.agentPane.display.modelPickerStyle.help",
-            "text": "List shows every harness and its models. Menu is a compact menu with the models, an Effort submenu and Fast mode."
+            "text": "List shows every agent and its models. Menu is a compact menu with the models, an Effort submenu and Fast mode."
           },
           "kind": "choice",
           "choices": [

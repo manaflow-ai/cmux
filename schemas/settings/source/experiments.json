@@ -877,7 +877,7 @@
           "note": "cmuxterm-hq docs/design/events-that-are-tool-calls.md, first unbuilt slice (plan: \"Add subagent_resume and announcement to the known kinds\"): the agent chat reads both acpmux provenance kinds by origin (webviews conversation/incomingMessage.ts, eventsAsToolCalls.experiment.ts, experimentSwitchOn(\"eventsAsToolCalls\")). An urgent forum rule acpmux pushes into a chat (hub/forum.rs, kind announcement) draws as acpmux's line instead of the person's prompt; a subagent's Resume (hub/subagent_resume.rs) is never read as an agent's message. Later slices of the design join this switch. Off by default; off reads every prompt as before.",
           "title": {
             "key": "settings.experiments.eventsAsToolCalls",
-            "text": "Harness Events Read by Origin"
+            "text": "Agent Events Read by Origin"
           },
           "help": {
             "key": "settings.experiments.eventsAsToolCalls.help",

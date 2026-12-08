@@ -35,7 +35,7 @@
               "value": "standard",
               "title": {
                 "key": "settings.choice.permissionStandard",
-                "text": "Harness Default"
+                "text": "Agent Default"
               }
             },
             {
@@ -236,7 +236,7 @@
               "value": "harness",
               "title": {
                 "key": "settings.choice.sandboxNetworkHarness",
-                "text": "Harness Default"
+                "text": "Agent Default"
               }
             },
             {

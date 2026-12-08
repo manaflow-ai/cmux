@@ -5,130 +5,130 @@
       "comment" : "Chief reaction classifier (a416).",
       "extractionState" : "manual",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "وكيل مصنِّف التفاعلات"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent klasifikatora reakcija"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent til reaktionsklassifikator"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent für den Reaktionsklassifikator"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reaction Classifier Harness"
+            "value" : "Reaction Classifier Agent"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agente del clasificador de reacciones"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent du classificateur de réactions"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agente del classificatore di reazioni"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リアクション分類のハーネス"
-          }
-        },
-        "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "حزمة مصنِّف التفاعلات"
-          }
-        },
-        "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness klasifikatora reakcija"
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness til reaktionsklassifikator"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness des Reaktionsklassifikators"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness del clasificador de reacciones"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness du classificateur de réactions"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness del classificatore di reazioni"
+            "value" : "リアクション分類のエージェント"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness សម្រាប់ចំណាត់ថ្នាក់ប្រតិកម្ម"
+            "state" : "translated",
+            "value" : "ភ្នាក់ងារចំណាត់ថ្នាក់ប្រតិកម្ម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "반응 분류기 하네스"
+            "state" : "translated",
+            "value" : "반응 분류기 에이전트"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness for reaksjonsklassifisering"
+            "state" : "translated",
+            "value" : "Agent for reaksjonsklassifisering"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness klasyfikatora reakcji"
+            "state" : "translated",
+            "value" : "Agent klasyfikatora reakcji"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness do classificador de reações"
+            "state" : "translated",
+            "value" : "Agente do classificador de reações"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness классификатора реакций"
+            "state" : "translated",
+            "value" : "Агент классификатора реакций"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness ตัวจำแนกรีแอคชัน"
+            "state" : "translated",
+            "value" : "เอเจนต์จัดประเภทรีแอกชัน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Tepki sınıflandırıcı harness'ı"
+            "state" : "translated",
+            "value" : "Tepki sınıflandırıcı ajanı"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness класифікатора реакцій"
+            "state" : "translated",
+            "value" : "Агент класифікатора реакцій"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Harness bộ phân loại cảm xúc"
+            "state" : "translated",
+            "value" : "Tác tử phân loại phản ứng"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "回应分类器 Harness"
+            "state" : "translated",
+            "value" : "反应分类代理"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "回應分類器 Harness"
+            "state" : "translated",
+            "value" : "反應分類代理"
           }
         }
       }
