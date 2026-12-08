@@ -396,24 +396,23 @@ final class PaletteContentView: NSView {
     }
 
     /// Shows or hides the Cmd-K Actions menu. The palette itself keeps its
-    /// deliberate entrance motion, but this nested menu opens in one frame;
-    /// closing may still fade and shrink toward `Motion.panelCloseScale`.
+    /// deliberate entrance motion, while this nested menu opens in one frame
+    /// and fades out at full size (opacity only, no scale).
     func animateActionsMenu(appearing: Bool) {
         actionsMenuGeneration += 1; let gen = actionsMenuGeneration
         let view = actionsMenuView
         if appearing {
             actionsMenuFadingOut = false
             view.isHidden = false
-            view.layer?.removeAnimation(forKey: "sublayerTransform")
-            view.layer?.removeAnimation(forKey: "opacity")
-            view.layer?.sublayerTransform = CATransform3DIdentity
+            Motion.overlays.transaction(nil) {
+                view.layer?.removeAnimation(forKey: "sublayerTransform"); view.layer?.removeAnimation(forKey: "opacity")
+                view.layer?.sublayerTransform = CATransform3DIdentity
+            }
             view.alphaValue = 1
             return
         }
         actionsMenuFadingOut = true
-        if let layer = view.layer {
-            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: view.scaled(Motion.panelCloseScale)), movementFade: .fadeOut)
-        }
+        Motion.overlays.transaction(nil) { view.layer?.removeAnimation(forKey: "sublayerTransform"); view.layer?.sublayerTransform = CATransform3DIdentity }
         Motion.overlays.animate(.fadeOut, in: view, { view.animator().alphaValue = 0 }, completion: { [weak self] in
             guard let self, self.actionsMenuGeneration == gen, self.actionsMenuFadingOut else { return }
             self.actionsMenuFadingOut = false
