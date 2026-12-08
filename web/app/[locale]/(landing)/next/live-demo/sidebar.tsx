@@ -6,7 +6,7 @@ function SidebarGlyph() {
   return (
     <svg
       className="tb-icon"
-      style={{ left: 95, top: 15 }}
+      style={{ left: 95, top: 15, color: "#787c82" }}
       width="15"
       height="12"
       viewBox="0 0 15 12"
@@ -19,9 +19,9 @@ function SidebarGlyph() {
         height="10.6"
         rx="2.6"
         stroke="currentColor"
-        strokeWidth="1.4"
+        strokeWidth="1.2"
       />
-      <path d="M5.5 1v10" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5.5 1v10" stroke="currentColor" strokeWidth="1.2" />
     </svg>
   );
 }
@@ -58,9 +58,9 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
           <span />
         </div>
         <SidebarGlyph />
-        <ArrowLeft className="tb-icon" style={{ left: 126 }} size={18} strokeWidth={1.6} />
-        <ArrowRight className="tb-icon" style={{ left: 158 }} size={18} strokeWidth={1.6} />
-        <Plus className="tb-icon" style={{ left: width - 29 }} size={18} strokeWidth={1.6} />
+        <ArrowLeft className="tb-icon" style={{ left: 126, top: 12 }} size={18} strokeWidth={1.65} />
+        <ArrowRight className="tb-icon dim" style={{ left: 157, top: 12 }} size={18} strokeWidth={1.65} />
+        <Plus className="tb-icon" style={{ left: width - 28.5, top: 12 }} size={18} strokeWidth={1.55} />
       </div>
       <div className="rows">
         <div className="row chief row-in" style={delay()}>

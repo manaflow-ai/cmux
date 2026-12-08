@@ -207,8 +207,14 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: linear-gradient(#42464b, #2b2e34);
+  background: linear-gradient(#3c4046, #30343a);
+  box-shadow:
+    inset 0 0.6px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -0.6px 0 rgba(255, 255, 255, 0.36);
   transition: background 200ms ease;
+}
+.cmux-demo .lights.on span {
+  box-shadow: none;
 }
 .cmux-demo .lights.on span:nth-child(1) {
   background: #ff5f57;
@@ -225,7 +231,7 @@
   color: #a3a7ad;
 }
 .cmux-demo .tb-icon.dim {
-  color: #5b5f64;
+  color: #7c8086;
 }
 .cmux-demo .rows {
   padding: 0 7px 0 2px;
@@ -436,7 +442,7 @@
 }
 .cmux-demo .col-divider {
   width: 2px;
-  background: #1b1f24;
+  background: #1c2025;
   flex: none;
 }
 .cmux-demo .pane {
@@ -480,7 +486,8 @@
 .cmux-demo .tab.on {
   background: var(--pill);
   box-shadow: 0 0 0 1px #181b21 inset;
-  color: #f0f3f6;
+  color: #f6f9fc;
+  font-weight: 600;
 }
 .cmux-demo .window.glass .tab.on {
   background: rgba(255, 255, 255, 0.07);
@@ -496,9 +503,11 @@
 }
 .cmux-demo .tab-ic {
   flex: none;
-  color: #c9cdd2;
+  color: #b4b8be;
 }
 .cmux-demo .tab-title {
+  position: relative;
+  top: -1.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -516,10 +525,10 @@
 .cmux-demo .tab-plus {
   width: 32px;
   height: 28px;
-  margin: 2px 0 0 1px;
+  margin: 2px 0 0 1.5px;
   display: grid;
   place-items: center;
-  color: #9a9da3;
+  color: #8b8f95;
   border-radius: 7px;
   flex: none;
 }
@@ -1111,6 +1120,9 @@
 /* Inter stand-in (not a Mac): tracking measured against the SF Pro captures. */
 .cmux-demo[data-ui="inter"] .ws-label {
   letter-spacing: -0.02em;
+}
+.cmux-demo[data-ui="inter"] .tab-title {
+  letter-spacing: 0.04em;
 }
 
 /* ---------- list sidebar (New Tab capture) ---------- */
