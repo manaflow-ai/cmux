@@ -235,10 +235,16 @@ jobs:
           # The App wrapper still tries both tokens. Python owns the backoff so its 60 s
           # subprocess timeout cannot cut off the wrapper's first 60 s sleep.
           GH_APP_TOKEN_ATTEMPTS: "1"
-        run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --diagnostic="$DIAGNOSTIC"
+        run: python3 -I scripts/ci/nightly_golden.py record --sha "$BUILD_SHA" --result "$RESULT" --diagnostic="$DIAGNOSTIC" --defer-ref
       # The tick requires the green compile and a published cmux-tui tree at the same commit. A tree request
       # re-runs the commit's ended push run. Until the tree is published, each tick also asks again.
       - name: Ask for the green commit's cmux-tui tree
         if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
         continue-on-error: true
         run: gh workflow run cmux-tui-tree-request.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f commit="$BUILD_SHA"
+      # Ref repair can wait on GitHub. Start the tree request first so promotion can use the exact verdict and tree.
+      - name: Advance the golden compile ref
+        if: ${{ !cancelled() && steps.identity.outcome == 'success' && needs.compile.outputs.result == 'success' }}
+        env:
+          GH_APP_TOKEN_ATTEMPTS: "1"
+        run: python3 -I scripts/ci/nightly_golden.py advance-ref --sha "$BUILD_SHA"

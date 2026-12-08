@@ -5,10 +5,12 @@ Leo, 2026-12-04: (paraphrased) why not pick a golden compilable commit, and why 
 fail faster there #74123 merged at 03:22Z, the promote took the tip at 03:24Z, the nightly's Release compile
 failed at 03:34Z on a Swift error, and nobody knew until 03:40Z.
 
-  record --sha SHA --result success|failure [--diagnostic LINE | --log FILE] [--run-url URL]
+  record --sha SHA --result success|failure [--diagnostic LINE | --log FILE] [--run-url URL] [--defer-ref]
       The golden compile verdict job. Sets the commit status `nightly-golden/compile` on SHA (the promote,
       scripts/cmux-next/request-nightly-next.sh golden_compiled, reads it) and, on success, moves refs/golden/compile
       to SHA when SHA descends from it (never back). On failure it alerts too.
+  advance-ref --sha SHA
+      Run the same ref update after dispatching the compiled SHA's tree request.
   alert --sha SHA --log FILE --source NAME
       First error line of the log, the merged PRs since the last golden commit that could have caused it, and a
       GitHub issue labelled nightly-fail-fast (leo-workspace's nightly_fail_fast watcher reads it into the
@@ -241,7 +243,7 @@ def alert(repo: str, sha: str, err: str, source: str, run_url: str) -> int:
     return 0
 
 
-def record(repo: str, sha: str, result: str, err: str, run_url: str) -> int:
+def record(repo: str, sha: str, result: str, err: str, run_url: str, *, defer_ref: bool = False) -> int:
     if result == "success":
         state, desc = "success", "compiled in Release on the nightly's Xcode"
     elif err:
@@ -255,7 +257,7 @@ def record(repo: str, sha: str, result: str, err: str, run_url: str) -> int:
     if not posted:
         print(f"::error title=nightly golden verdict lost::{STATUS_CONTEXT}={state} on {sha} could not be "
               "written; the promote cannot see this compile. Re-run the verdict job.")
-    if state == "success":
+    if state == "success" and not defer_ref:
         moved = move_golden(repo, sha)
         return 0 if posted and moved else 1
     if not posted:
@@ -413,18 +415,25 @@ def watch_primary(repo: str, run_id: str, attempt: str) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("record", "alert", "error-line", "watch-primary"):
+    for name in ("record", "advance-ref", "alert", "error-line", "watch-primary"):
         p = sub.add_parser(name)
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
         p.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
+        if name == "advance-ref":
+            continue
         diagnostic = p.add_mutually_exclusive_group() if name == "record" else p
         diagnostic.add_argument("--log", default="")
         if name == "record":
             diagnostic.add_argument("--diagnostic", default="")
+            p.add_argument("--defer-ref", action="store_true")
         p.add_argument("--result", default="failure")
         p.add_argument("--source", default="nightly")
         p.add_argument("--run-url", default="")
     ns = ap.parse_args(argv)
+    if ns.cmd == "advance-ref":
+        if not re.fullmatch(r"[0-9a-f]{40}", ns.sha):
+            ap.error("advance-ref requires a full commit SHA")
+        return 0 if move_golden(ns.repo, ns.sha) else 1
     text = ""
     if ns.log and os.path.exists(ns.log):
         text = open(ns.log, errors="replace").read()
@@ -436,7 +445,7 @@ def main(argv: list[str]) -> int:
     if ns.cmd == "alert":
         return alert(ns.repo, ns.sha, error_line(text), ns.source, run_url)
     if ns.cmd == "record":
-        return record(ns.repo, ns.sha, ns.result, ns.diagnostic or error_line(text), run_url)
+        return record(ns.repo, ns.sha, ns.result, ns.diagnostic or error_line(text), run_url, defer_ref=ns.defer_ref)
     return watch_primary(ns.repo, os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
 
 
