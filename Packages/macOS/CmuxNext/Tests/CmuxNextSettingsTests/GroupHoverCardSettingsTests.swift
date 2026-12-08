@@ -26,7 +26,7 @@ struct GroupHoverCardSettingsTests {
             #expect(row.kind == .toggle)
             #expect(row.defaultValue == .bool(true))
         }
-        #expect(SettingsSchema.descriptor(for: HoverCardSettings.groupsDelayPath)?.defaultValue == .number(1300))
+        #expect(SettingsSchema.descriptor(for: HoverCardSettings.groupsDelayPath)?.defaultValue == .number(400))
         #expect(SettingsSchema.descriptor(for: HoverCardSettings.groupsOrderPath)?.defaultValue == .string("status"))
         #expect(SettingsSchema.descriptor(for: HoverCardSettings.groupsMaxMembersPath)?.defaultValue == .number(8))
     }

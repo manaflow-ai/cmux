@@ -86,6 +86,14 @@ import CmuxNextWakeupsTestSupport
         for _ in 0..<(done == nil ? 3 : 500) where done?() != true { try await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// Returns once the pending card's delay timer and its settle timer both sleep on the clock: an
+    /// advance before the settle timer registers would move its deadline (review F3 of #38872).
+    private static func bothTimersAsleep(_ clock: ManualClock) async throws {
+        try await clock.waitForSleeper()
+        for _ in 0..<10_000 where clock.sleeperCount < 2 { await Task.yield() }
+        try #require(clock.sleeperCount >= 2, "the settle timer never slept (\(clock.sleeperCount) sleepers)")
+    }
+
     /// Rests on `id` until its card shows.
     private static func open(_ id: String, _ s: Strip) async throws {
         s.move(to: try s.center(id))
@@ -95,21 +103,21 @@ import CmuxNextWakeupsTestSupport
         try #require(s.shows(id), "resting on tab \(id) showed no card")
     }
 
-    /// Chrome's delay for a standard-width tab (`GetShowDelay`, 1300 ms; Lawrence 2026-11-15): a
-    /// pointer that stops on a tab waits all of it, with no early card.
-    @Test func aCardOpensAfterChromesWholeDelay() async throws {
-        #expect(Self.delay == .milliseconds(1300))
+    /// A pointer that stops on a tab gets its card once it stops (`HoverCardTiming.settleQuiet`), well
+    /// before the hover card delay (restored from d9a56ac7178a; #38872).
+    @Test func aCardOpensOnceThePointerStopsOnTheTab() async throws {
+        #expect(Self.delay == .milliseconds(400))
         let s = Self.strip()
         defer { s.tearDown() }
         s.move(to: try s.center("b"))
         #expect(!s.showsAny, "the card showed on the first frame")
-        try await s.clock.waitForSleeper()
-        s.clock.advance(by: Self.delay - .milliseconds(10))
+        try await Self.bothTimersAsleep(s.clock)
+        s.clock.advance(by: HoverCardTiming.settleQuiet - .milliseconds(10))
         try await Self.settle()
-        #expect(!s.showsAny, "the card showed before Chrome's delay")
+        #expect(!s.showsAny, "the card showed before the pointer had stopped")
         s.clock.advance(by: .milliseconds(20))
         try await Self.settle(until: { s.shows("b") })
-        #expect(s.shows("b"), "no card after Chrome's delay")
+        #expect(s.shows("b"), "no card once the pointer stopped on the tab")
     }
 
     @Test func withACardOpenAnotherTabTakesItOverAtOnce() async throws {

@@ -59,33 +59,25 @@ public nonisolated struct HoverIntentTiming: Hashable, Sendable {
 /// and webviews/test/hover-intent-parity.test.ts fails when they drift).
 /// webviews/test/hover-card-timing-source.test.ts fails when a hover card source names a delay of its own.
 ///
-/// Chrome's numbers (Lawrence 2026-11-15, msg 32286: "copy chrome's delay exactly, make sure to
-/// read chrome's source code ... make sure it is consistent between every thing"), read in
-/// Chromium at 6845f5c3ba82 (2026-11-15):
-/// - chrome/browser/ui/views/tabs/hovercard/tab_hover_card_controller.cc `GetShowDelay`:
-///   `kMinimumTriggerDelay` 300 ms for a tab at pinned width, rising on a log scale to
-///   `kMaximumTriggerDelay` 800 ms at standard width, plus `kTabHoverCardAdditionalMaxWidthDelay`
-///   (features param, default 500 ms) once a tab is at standard width or wider: 1300 ms. A vertical
-///   tab strip scales by the strip's width from `kVerticalTabStripCollapsedWidth` 56 to
-///   `kVerticalTabStripDefaultUncollapsedWidth` 240 (chrome/browser/ui/tabs/vertical_tab_strip_state.h),
-///   and the horizontal strip uses its widest tab, "so that the delay is consistent for all tabs".
-///   Chrome's horizontal tabs are never wider than standard width, so 1300 ms is the longest a tab
-///   waits; a default-width vertical strip waits the same. cmux's rows and tabs read as full-width
-///   tabs, so every card waits that standard-width value (`cardDelay`), with no width scaling.
-/// - `ShouldShowImmediately`: within `kShowWithoutDelayTimeBuffer` 300 ms after the pointer left
-///   the last card's target, the next card shows at once (`cardReshow`).
-/// - `UpdateOrShowCard`: while a card shows, the next target takes it at once and the card slides
-///   over (`kHoverCardSlideDuration` 200 ms, tab_hover_card_bubble_view.h). No delay.
-/// - `UpdateHoverCard` with no target: the card hides at once, no grace (`HideHoverCard`; fade-out
-///   150 ms, fade-in 200 ms, `views::WidgetFadeAnimator` in ui/views/animation/widget_fade_animator.h).
-///   cmux plays its fades and slide on the app's motion scale (`HoverCardMotion`, Leo 2026-10-20).
-/// There is no rest-detection shortcut: a pointer that stops on a target still waits the whole delay.
+/// Cold delay is 400 ms (`cardDelay`) with pointer-stop settle (`cardSettleQuiet` 40 ms /
+/// `cardSettleSpeed` 200 pt/s within `cardSettleSample` 50 ms), restoring the pre-d9a56ac7178a
+/// behavior (Leo 2026-11-01 #29980, #38872; Lawrence 2026-12-08: 1300 ms took too long).
+/// Warm reshow (`cardReshow`, 300 ms) stays Chrome's `kShowWithoutDelayTimeBuffer`, and while a
+/// card is open the next target takes it over at once.
 public nonisolated extension HoverIntentTiming {
-    /// The cold wait before the first hover card opens: Chrome's delay for a standard-width tab.
-    static let cardDelay: Duration = .milliseconds(1300)
+    /// The cold wait before the first hover card opens (max wait while the pointer is still moving
+    /// slowly over one target, or when content moves under a still pointer).
+    static let cardDelay: Duration = .milliseconds(400)
     /// After a card went, a hover this soon shows the next card at once (Chrome's
     /// `kShowWithoutDelayTimeBuffer`).
     static let cardReshow: Duration = .milliseconds(300)
+    /// Hover intent for the cold card (#38872): a pointer that stops on a row or a tab gets its
+    /// card once it stops, not after `cardDelay`, which stays the longest wait for a pointer still
+    /// creeping over one. Stopped means no move for `cardSettleQuiet`, or two moves at most
+    /// `cardSettleSample` apart slower than `cardSettleSpeed` points per second.
+    static let cardSettleQuiet: Duration = .milliseconds(40)
+    static let cardSettleSample: Duration = .milliseconds(50)
+    static let cardSettleSpeed: Double = 200
 
     /// Chrome's `GetShowDelay` for a target `width` wide where `minWidth` is a pinned tab (or a
     /// collapsed vertical strip) and `standardWidth` a standard tab (or a default-width strip).

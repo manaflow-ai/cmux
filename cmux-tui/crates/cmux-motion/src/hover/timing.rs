@@ -26,7 +26,7 @@ pub const fn millis(ms: i64) -> i64 {
 
 /// The cold delay: how long the pointer rests on a sidebar row or a tab
 /// before the first card opens. `sidebar.hoverCards.delay` overrides it.
-pub const HOVER_CARD_SHOW_DELAY: i64 = millis(1300);
+pub const HOVER_CARD_SHOW_DELAY: i64 = millis(400);
 /// Warm mode: after a card goes, a hover this soon shows the next one at once
 /// (Chrome's `kShowWithoutDelayTimeBuffer`); a gap between rows this short
 /// keeps the card.

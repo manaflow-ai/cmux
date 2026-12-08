@@ -12,12 +12,20 @@ import Testing
 /// or wider; `ShouldShowImmediately` shows at once within `kShowWithoutDelayTimeBuffer` 300 ms after
 /// the card went; an open card moves to the next tab at once.
 struct ChromeHoverCardDelayTests {
-    @Test func aConfigWithoutADelayWaitsChromesDelay() throws {
+    @Test func aConfigWithoutADelayWaitsTheFastDelay() throws {
         let snapshot = CmuxConfigSnapshot.parse(.object([:]), validDensities: [], validMetrics: [])
-        #expect(snapshot.hoverCards.delayMilliseconds == 1300)
-        #expect(SettingsSchema.descriptor(for: HoverCardSettings.delayPath)?.defaultValue == .number(1300))
-        #expect(HoverCardTiming.showDelay == .milliseconds(1300))
-        #expect(HoverIntentTiming.cardDelay == .milliseconds(1300))
+        #expect(snapshot.hoverCards.delayMilliseconds == 400)
+        #expect(!snapshot.hoverCards.delayIsSet)
+        #expect(SettingsSchema.descriptor(for: HoverCardSettings.delayPath)?.defaultValue == .number(400))
+        #expect(HoverCardTiming.showDelay == .milliseconds(400))
+        #expect(HoverIntentTiming.cardDelay == .milliseconds(400))
+    }
+
+    @Test func anExplicitDelayMarksDelayIsSet() throws {
+        let root = JSONValue.object(["sidebar": .object(["hoverCards": .object(["delay": .number(400)])])])
+        let snapshot = CmuxConfigSnapshot.parse(root, validDensities: [], validMetrics: [])
+        #expect(snapshot.hoverCards.delayMilliseconds == 400)
+        #expect(snapshot.hoverCards.delayIsSet)
     }
 
     @Test func theWarmWindowAfterACardGoesIsChromes() {

@@ -106,21 +106,26 @@ import CmuxNextWakeupsTestSupport
         coordinator.endOwned(owned)
     }
 
-    /// Lawrence 2026-11-15 ("consistent between every thing"): a group waits the same Chrome delay as
-    /// a row, no shorter and no longer.
+    private static func bothTimersAsleep(_ clock: ManualClock) async throws {
+        try await clock.waitForSleeper()
+        for _ in 0..<10_000 where clock.sleeperCount < 2 { await Task.yield() }
+        try #require(clock.sleeperCount >= 2, "the settle timer never slept (\(clock.sleeperCount) sleepers)")
+    }
+
+    /// A group shares the row hover card delay and settles once the pointer stops.
     @Test func aGroupWaitsTheSameDelayAsARow() async throws {
         let clock = ManualClock()
         let (list, window, coordinator, header) = Self.sidebar(clock: clock)
         defer { Self.tearDown(list, window, coordinator) }
         #expect(DesignSettings.shared.groupHoverCard.delay == DesignSettings.shared.hoverCardDelay)
         Self.rest(list, on: header)
-        try await clock.waitForSleeper()
-        clock.advance(by: DesignSettings.shared.hoverCardDelay - .milliseconds(10))
+        try await Self.bothTimersAsleep(clock)
+        clock.advance(by: HoverCardTiming.settleQuiet - .milliseconds(10))
         for _ in 0..<20 { await Task.yield() }
-        #expect(coordinator.machine.shownTarget == nil, "the group card opened before the delay")
+        #expect(coordinator.machine.shownTarget == nil, "the group card opened before the pointer stopped")
         clock.advance(by: .milliseconds(20))
         try await Self.settle { coordinator.machine.shownTarget != nil }
-        #expect(coordinator.machine.shownTarget != nil, "no group card after the delay")
+        #expect(coordinator.machine.shownTarget != nil, "no group card once the pointer stopped")
     }
 
     @Test func turningGroupCardsOffShowsNone() async throws {
