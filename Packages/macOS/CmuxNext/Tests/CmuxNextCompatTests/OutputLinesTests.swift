@@ -122,7 +122,8 @@ import Testing
             }
         }
         let lines = pipe.lines(threads * each)
-        #expect(writers.wait(timeout: .now() + 30) == .success)
+        // Every line was read, so each writer is at its end: the test waits for them without blocking its own thread.
+        await withCheckedContinuation { ended in writers.notify(queue: .global()) { ended.resume() } }
         #expect(lines.count == threads * each)
         for thread in 0..<threads {
             #expect(lines.filter { $0.hasPrefix("thread \(thread) ") } == (0..<each).map { "thread \(thread) line \($0)" })
