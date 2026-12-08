@@ -124,10 +124,10 @@ where a section below says otherwise, this section wins.
   the app shows as waiting for the person after the update): it never goes in by itself. A rate
   limit's reset, a continuation that ends well, a Retry, and a Resume or Send now from an agent's
   or a trigger's connection all leave it held (an agent's Send now is refused with
-  `queue.sender_unknown`). Only the person's own Resume or Send now (no agent's connection, no
-  trigger's) take it over as theirs, under the stricter of its rules and theirs and under the
-  lock that lets it go, so the phone's Send now runs it as that phone's. Not kept across a
-  restart: one that has not run waits again. A dispatch that reaches one anyway refuses it with
+  `queue.sender_unknown`); one that lets the rest go logs the pause again for it. Only the
+  person's own Resume or Send now (no agent's connection, no trigger's) take it over as theirs,
+  under the stricter of its rules and theirs and under the lock that lets it go, so the phone's
+  Send now runs it as that phone's. Not kept across a restart: one that has not run waits again. A dispatch that reaches one anyway refuses it with
   `remote.sender_unknown`. A Retry of a failed Local turn that waited through the update runs for
   the device its record names, as before the update: the phone's only while that phone's Full
   access holds, one that names none as the Mac app's. A turn that was already running at such a

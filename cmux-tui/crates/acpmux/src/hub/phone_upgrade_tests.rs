@@ -265,6 +265,41 @@ async fn an_agents_resume_or_send_now_leaves_it_held() {
     }
 }
 
+/// A release that lets go of the rest of what a failed turn held at the update (here an agent's
+/// Resume) logs the pause again for the prompt it leaves held: a client still shows it waits for
+/// the person, not that the queue runs.
+#[tokio::test]
+async fn a_release_that_leaves_it_held_still_shows_it_waits_for_the_person() {
+    let (hub, s) = chat().await;
+    hub.append(&s, "mux", "user_message", old_record("cut", false, json!({})));
+    let started =
+        json!({"turnId": "t-cut", "promptId": "cut", "control": "local", "trustGate": false});
+    hub.append(&s, "mux", "turn_started", started);
+    let failed = json!({"turnId": "t-cut", "promptId": "cut", "status": "failed",
+        "errorText": "stream disconnected"});
+    hub.append_unknown_outcome(&s, failed);
+    hub.append(&s, "mux", "queued", old_record("person", false, json!({})));
+    // The Mac app's own, as the update records it (`phoneAsApp` null).
+    hub.append(&s, "mux", "queued", old_record("mac", false, json!({"phoneAsApp": null})));
+    let paused = json!({"turnId": "t-cut", "held": ["person", "mac"], "retrying": []});
+    hub.append(&s, "mux", "queue_paused", paused);
+    hub.restore_queue(&s);
+    let _ = hub.hold_policies_again().await;
+    hub.resume_restored(std::slice::from_ref(&s));
+    assert!(held(&s, "person") && held(&s, "mac"), "restored held");
+    let resume = json!({"sessionId": s.id, "op": "resume"});
+    hub.queue_edit_by(&s, &resume, (Control::Local, false, None), false).await.unwrap();
+    assert!(ran(&hub, &s, "mac").await, "the agent's Resume ran the Mac's prompt");
+    assert!(held(&s, "person"), "it let the person's prompt go");
+    let events = hub.events(&s.id, 0, 10_000).unwrap();
+    let pause =
+        |e: &&crate::store::EventRecord| matches!(&*e.kind, "queue_paused" | "queue_resumed");
+    let last = events.iter().rev().find(pause).map(|e| (e.kind.clone(), e.msg.clone()));
+    let why = json!({"held": ["person"], "reason": "sender_unknown"});
+    assert_eq!(last, Some(("queue_paused".to_owned(), why)), "the queue shows it runs");
+    hub.shutdown_all().await;
+}
+
 /// Review of #77642 at d126dfa5, F3: the phone's own Retry that waited at the update (its record
 /// names the phone's device, as the daemon before the update wrote it) runs for that phone, as
 /// it did before: refused once the phone's Full access is off, run as the app while it holds.

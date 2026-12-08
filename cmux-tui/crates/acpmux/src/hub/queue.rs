@@ -1350,7 +1350,7 @@ impl Hub {
         }
         if resumed {
             session.queue_moved.notify_waiters();
-            self.append(session, "mux", "queue_resumed", json!({"queued": session.queued()}));
+            self.log_resumed(session, &queue, json!({"queued": session.queued()}));
         }
         drop(queue);
         resumed
@@ -1375,12 +1375,8 @@ impl Hub {
             session.queue_moved.notify_waiters();
             // Only those it let go: one the Stop still holds stays held, in a client and after a
             // restart (`restore_queue`).
-            self.append(
-                session,
-                "mux",
-                "queue_resumed",
-                json!({"queued": session.queued(), "promptIds": released}),
-            );
+            let msg = json!({"queued": session.queued(), "promptIds": released});
+            self.log_resumed(session, &queue, msg);
         }
         drop(queue);
         resumed

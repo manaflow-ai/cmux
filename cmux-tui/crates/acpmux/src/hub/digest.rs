@@ -277,7 +277,7 @@ impl Hub {
             // Logged under the lock that let them go (`queue.rs` `QUEUE_KINDS`).
             if !ids.is_empty() {
                 let msg = json!({"queued": session.queued(), "promptIds": ids});
-                self.append(session, "mux", "queue_resumed", msg);
+                self.log_resumed(session, &queue, msg);
             }
             ids
         };

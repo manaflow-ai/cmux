@@ -161,6 +161,24 @@ impl Hub {
         }
     }
 
+    /// Logs `queue_resumed` (`msg`) for what a release let go, under the lock of `queue`, then
+    /// `queue_paused` with reason [`PAUSED`] for what it left held as its sender is unknown
+    /// ([`QueuedPrompt::let_go`]): a client still shows those wait for the person, not that the
+    /// queue runs (`resume_queue`, `resume_held`, `digest.rs`).
+    pub(in crate::hub) fn log_resumed(
+        &self,
+        session: &crate::hub::Session,
+        queue: &[QueuedPrompt],
+        msg: Value,
+    ) {
+        self.append(session, "mux", "queue_resumed", msg);
+        let held = queue.iter().filter(|q| q.held && q.sender_unknown());
+        let held: Vec<&str> = held.map(|q| q.prompt_id.as_str()).collect();
+        if !held.is_empty() {
+            self.append(session, "mux", "queue_paused", json!({"held": held, "reason": PAUSED}));
+        }
+    }
+
     /// The `queued` copy of the prompt logged as `e` (`Hub::queued_copy`), naming the sender `e`
     /// names as of when `e` was written: a phone removed since, even one paired again under its
     /// name, is no longer its sender.
