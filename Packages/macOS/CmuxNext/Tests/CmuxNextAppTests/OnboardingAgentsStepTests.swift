@@ -94,7 +94,7 @@ import Testing
     /// "Claude (blank)", Codex's app-server, OpenCode's v2) are not agents of their own; a harness whose
     /// first word no other row has (GitHub Copilot, Muse Code beside its terminal profile) is.
     @Test func secondProfilesOfAListedAgentAndChiefAreNotAgents() {
-        let ids: Set<String> = ["claude", "claude-blank", "claude-sr2", "codex", "codex-acp", "codex-app-server",
+        let ids: Set<String> = ["claude", "claude-blank", "claude-custom", "codex", "codex-acp", "codex-app-server",
                                 "opencode", "opencode-v2", "chief", "github-copilot", "muse-code", "hermes-agent"]
         let listed = ids.sorted().filter { OnboardingAgent.listsAsAgent($0, among: ids) }
         #expect(listed == ["claude", "codex", "github-copilot", "hermes-agent", "muse-code", "opencode"])

@@ -43,8 +43,8 @@ public struct OnboardingAgent: Sendable, Equatable {
 
     /// Whether onboarding lists harness `id` as an agent of its own, given every non-terminal harness id
     /// acpmux lists. Not cmux's own Chief, and not a second profile of an agent that has its own row: an
-    /// id `BASE-…` whose `BASE` is listed (claude-blank, claude-sr2 and claude-cr are Claude Code; codex-acp,
-    /// codex-app-server and codex-sr2 are Codex; opencode-v2 is OpenCode). A profile is a way to run
+    /// id `BASE-…` whose `BASE` is listed (claude-blank is Claude Code; codex-acp and
+    /// codex-app-server are Codex; opencode-v2 is OpenCode). A profile is a way to run
     /// the agent, set up in Settings > Agents > Harnesses; signing in to the agent signs it in. One rule
     /// for the card and the immersive Agents stage (a person's `claude-blank.toml` profile, named
     /// "Claude (blank)", showed as a fourth agent).
