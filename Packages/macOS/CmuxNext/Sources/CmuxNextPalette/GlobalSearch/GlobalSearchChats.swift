@@ -73,14 +73,14 @@ public struct GlobalSearchChatSource {
         public let show: String
         public let copyLine: String
         public let noMatches: String
-        public let limited: @Sendable (Int) -> String
-        public let unreadable: @Sendable (Int) -> String
-        public let matches: @Sendable (Int) -> String
+        public let limited: @MainActor @Sendable (Int) -> String
+        public let unreadable: @MainActor @Sendable (Int) -> String
+        public let matches: @MainActor @Sendable (Int) -> String
 
         public init(prompt: String, show: String, copyLine: String, noMatches: String,
-                    limited: @escaping @Sendable (Int) -> String,
-                    unreadable: @escaping @Sendable (Int) -> String,
-                    matches: @escaping @Sendable (Int) -> String) {
+                    limited: @escaping @MainActor @Sendable (Int) -> String,
+                    unreadable: @escaping @MainActor @Sendable (Int) -> String,
+                    matches: @escaping @MainActor @Sendable (Int) -> String) {
             self.prompt = prompt
             self.show = show
             self.copyLine = copyLine
