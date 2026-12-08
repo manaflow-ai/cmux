@@ -44,7 +44,7 @@ REPIN_WORKFLOW = ROOT / ".github/workflows/app-ffi-repin.yml"
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
 from cmux_next_step_text import inline_steps  # noqa: E402
-from test_seed_derived_data import evaluate  # noqa: E402
+from github_actions_expression import evaluate  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -2189,11 +2189,6 @@ class BuildRescueToBlacksmith(unittest.TestCase):
                     self.assertEqual(self.pool_runner(self.POOL, event=event, attempt=attempt), "mac-nightly")
         self.assertEqual(self.pool_runner(self.POOL, rescue="blacksmith"), self.SMALL)
         self.assertEqual(self.pool_runner("", pin_slot=""), "mac-nightly")
-
-    def test_only_this_workflow_reads_the_ffi_release_pool(self):
-        readers = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml")
-                         if "CI_FFI_RELEASE_POOL" in path.read_text(encoding="utf-8"))
-        self.assertEqual(readers, ["app-ffi-release.yml"])
 
     def test_a_rescued_run_places_with_blacksmith_on(self):
         place = next(step for step in self.workflow["jobs"]["placement"]["steps"] if step.get("id") == "place")

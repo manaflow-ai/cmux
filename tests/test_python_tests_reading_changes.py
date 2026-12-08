@@ -67,6 +67,16 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("tests/test_ci_step_table.py", got)
         self.assertIn("tests/test_egress_gate.py", got)
 
+    def test_only_workflows_read_by_the_ffi_fixtures_select_them(self) -> None:
+        ffi_fixtures = "tests/test_app_ffi_release_workflow.py"
+        pool_guard = "tests/test_ci_side_lane_placement.py"
+        unrelated = selected(ROOT, ".github/workflows/cmux-tui-artifacts.yml")
+        self.assertNotIn(ffi_fixtures, unrelated)
+        self.assertIn(pool_guard, unrelated)
+        related = selected(ROOT, ".github/workflows/app-ffi-release.yml")
+        self.assertIn(ffi_fixtures, related)
+        self.assertIn(pool_guard, related)
+
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
         import python_tests_reading_changes as step
         self.assertEqual((ROOT / step.INPUTS).read_text(), step.render(),
