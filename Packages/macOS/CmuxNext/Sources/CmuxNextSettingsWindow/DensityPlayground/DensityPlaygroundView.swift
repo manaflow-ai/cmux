@@ -2,12 +2,14 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
+import CmuxNextCompat
 
 /// The Density Playground's window content: the density picker and its actions on top, the values of one group
 /// (Vertical tabs, Horizontal tabs, Other) below, each with a slider, an exact field and a reset.
 ///
 /// It draws at fixed sizes, not the density's: the window must stay still while the sizes it tunes change under it.
 struct DensityPlaygroundView: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: DensityPlaygroundModel
     @State private var group: DensityTokenCatalog.Group = .verticalTabs
     @State private var changedOnly = false
@@ -218,6 +220,7 @@ struct DensityPlaygroundView: View {
 
 /// One value: a dot when it differs from the base, its label (help on hover), a slider, the exact number and a reset.
 private struct DensityPlaygroundRow: View {
+    let liveCode = LiveCodeObserved()
     let model: DensityPlaygroundModel
     let entry: DensityTokenCatalog.Entry
     /// The window's value focus: this row edits while it holds `entry.key`.

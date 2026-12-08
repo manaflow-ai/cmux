@@ -1,10 +1,12 @@
 import CmuxNextDesign
 import SwiftUI
 import CmuxNextHistory
+import CmuxNextCompat
 
 /// The vault: a search field over the session list. Rows get value snapshots
 /// and an action bundle only (the snapshot boundary rule).
 struct VaultListView: View {
+    let liveCode = LiveCodeObserved()
     let vault: SessionVault
     let appearance: VaultAppearance
     let actions: VaultRowActions

@@ -1,9 +1,11 @@
 public import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// The MCP connect card in one of its looks (``McpConnectCardStyle``). Every look shows the same
 /// facts and the same controls; only the arrangement differs.
 public struct McpConnectCardView: View {
+    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let style: McpConnectCardStyle
     let colors: McpConnectCardColors

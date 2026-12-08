@@ -1,9 +1,11 @@
 public import SwiftUI
+import CmuxNextCompat
 
 /// A cmux icon drawn from the pack in the view's foreground style, or its SF
 /// Symbol fallback. Style and accent come from the environment
 /// (`.iconStyle(_:)`, `.iconAccent(_:)`).
 public struct Icon: View {
+    let liveCode = LiveCodeObserved()
     private let name: IconName
     private let size: CGFloat
     /// The SF Symbol drawn when the pack has no icon for it (`init(symbol:size:)`).

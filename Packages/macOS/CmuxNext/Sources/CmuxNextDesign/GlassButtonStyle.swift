@@ -2,6 +2,7 @@ public import AppKit
 public import SwiftUI
 import CmuxNextWakeups
 public import CmuxTheme
+import CmuxNextCompat
 
 extension View {
     /// The Liquid Glass button style (`.glass`, macOS 26 and later), or
@@ -55,6 +56,7 @@ public struct CmuxPressFillButtonStyle: ButtonStyle {
 
 /// ``CmuxPressFillButtonStyle``'s button: the label on its fill, in the menu glass ink while it sits on a menu panel.
 private struct PressFillBody: View {
+    let liveCode = LiveCodeObserved()
     let configuration: ButtonStyleConfiguration
     let style: CmuxPressFillButtonStyle
     /// The theme of the menu panel's glass the button sits on, read from the view tree; nil off menu glass.
@@ -214,6 +216,7 @@ public nonisolated struct ThemedInks: Equatable, Sendable {
 /// A ``ThemedHostingView``'s root: its content in the host's primary ink as the foreground, and the inks and the menu
 /// glass it sits on in the environment (``ThemedInkStyle``).
 public struct ThemedInkRoot<Content: View>: View {
+    let liveCode = LiveCodeObserved()
     /// The hosted view.
     public let content: Content
     /// The inks for the ground the host sits on; nil keeps SwiftUI's own.

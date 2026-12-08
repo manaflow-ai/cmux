@@ -1,10 +1,12 @@
 public import SwiftUI
+import CmuxNextCompat
 
 /// A one-point separator for SwiftUI chrome (use instead of
 /// `Divider()`, whose system color ignores the theme and the switch). It
 /// draws nothing under `appearance.borders` none (`Borders`) but keeps its
 /// pixel, so layout does not move.
 public struct HairlineDivider: View {
+    let liveCode = LiveCodeObserved()
     public enum Axis: Sendable { case horizontal, vertical }
 
     private let color: Color

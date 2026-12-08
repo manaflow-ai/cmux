@@ -1,9 +1,11 @@
 import SwiftUI
+import CmuxNextCompat
 
 /// Draws pack layers with the view's foreground style; clear layers punch
 /// out of earlier layers inside one canvas layer. Strokes land on whole
 /// pixels of the display (`IconPixelGrid`); SwiftUI places views on whole points.
 struct IconCanvas: View {
+    let liveCode = LiveCodeObserved()
     let layers: [IconLayer]
     let grid: CGFloat
     let accentColor: Color

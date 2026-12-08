@@ -2,10 +2,12 @@ import CmuxHomeCore
 import CmuxNextDesign
 import CmuxNextHomeModel
 import SwiftUI
+import CmuxNextCompat
 
 /// One person Add People offers: a check, the name and where they come from (team or contact).
 /// A value snapshot plus a closure (no model below the list).
 struct HomeGroupContactRow: View {
+    let liveCode = LiveCodeObserved()
     let contact: HomeContact
     let isChosen: Bool
     let colors: HomeGroupInfoColors

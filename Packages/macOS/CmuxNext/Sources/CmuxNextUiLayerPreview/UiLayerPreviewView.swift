@@ -2,6 +2,7 @@
 public import SwiftUI
 import CmuxNextDesign
 import CmuxNextIcons
+import CmuxNextCompat
 
 /// Read-only sample data for the Debug UI-layer host.
 ///
@@ -36,6 +37,7 @@ public struct UiLayerPreviewData: Equatable, Sendable {
 /// and CmuxNextIcons. It has no action sink, daemon connection, or app state;
 /// the button is present for layout only and its action is a no-op.
 public struct UiLayerPreviewView: View {
+    let liveCode = LiveCodeObserved()
     private let data: UiLayerPreviewData
 
     public init(data: UiLayerPreviewData) {

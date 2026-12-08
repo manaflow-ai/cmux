@@ -1,8 +1,10 @@
 import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// A small gray label.
 struct AutomationChip: View {
+    let liveCode = LiveCodeObserved()
     let text: String
     let palette: AutomationsPalette
 

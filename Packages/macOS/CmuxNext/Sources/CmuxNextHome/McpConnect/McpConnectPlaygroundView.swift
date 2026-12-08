@@ -1,11 +1,13 @@
 #if DEBUG
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// DEBUG ONLY: the MCP Connect Card Playground's content: pickers on top, then the same card in a
 /// light and a dark theme side by side. The cards are live: Connect, Cancel, the scope menu and the
 /// key field step the real ``McpConnectCardFlow``; "Finish sign-in" plays the daemon's part.
 struct McpConnectPlaygroundView: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: McpConnectPlaygroundModel
 
     var body: some View {

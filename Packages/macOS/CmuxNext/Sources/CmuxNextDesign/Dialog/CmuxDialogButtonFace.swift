@@ -1,8 +1,10 @@
 import SwiftUI
+import CmuxNextCompat
 
 /// The face of a ``CmuxDialogButtonStyle`` button: the button's focus and enabled state, passed to the
 /// ``CmuxDialogButtonView`` that draws it.
 struct CmuxDialogButtonFace: View {
+    let liveCode = LiveCodeObserved()
     let button: CmuxDialogButton
     let hint: CmuxDialogKeyHint?
     let isPressed: Bool

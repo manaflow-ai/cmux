@@ -1,8 +1,10 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// Style 1: one line (mark, "Connect X?", badge, Connect) with the facts behind Details.
 struct McpConnectCompactRow: View {
+    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions

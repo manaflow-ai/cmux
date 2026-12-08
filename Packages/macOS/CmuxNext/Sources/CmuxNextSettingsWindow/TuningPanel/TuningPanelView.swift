@@ -1,11 +1,13 @@
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
+import CmuxNextCompat
 
 /// One surface's tunables on live controls: a slider, an exact field and a stepper per number, a menu per choice,
 /// with Reset (one value or all) and Copy Values (every value as Swift constants). Edits go to the shared tunable
 /// store, so the surface redraws as a slider moves, and persist for this build.
 struct TuningPanelView: View {
+    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let title: String
     let export: TuningPanelExport
@@ -68,6 +70,7 @@ struct TuningPanelView: View {
 
 /// One tunable: its label (with a dot when tuned), the control and a Reset that shows only when tuned.
 private struct TuningPanelRow: View {
+    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let descriptor: TunableDescriptor
 

@@ -1,10 +1,12 @@
 import CmuxNextCodeRouter
 public import CmuxNextDesign
 public import SwiftUI
+import CmuxNextCompat
 
 /// Settings > Accounts: the intro, the cmux sign-in banner, then one card
 /// per provider group. Refreshes when it appears.
 public struct AccountsSectionView: View {
+    let liveCode = LiveCodeObserved()
     let model: AccountsModel
     let palette: AccountsPalette
 
@@ -39,6 +41,7 @@ public struct AccountsSectionView: View {
 
 /// Sign In to cmux when signed out, and Refresh.
 private struct AccountsHeader: View {
+    let liveCode = LiveCodeObserved()
     let model: AccountsModel
     let palette: AccountsPalette
 

@@ -1,5 +1,6 @@
 public import CmuxNextDesign
 public import SwiftUI
+import CmuxNextCompat
 
 /// The built-in Memory Inspector: what the Chief reads (its view), each
 /// line opened down to its messages, search, and the owner's edits,
@@ -9,6 +10,7 @@ public import SwiftUI
 /// ChiefMemoryInspectorView(model: ChiefMemoryInspectorModel(source: source, confirmDelete: confirm))
 /// ```
 public struct ChiefMemoryInspectorView: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: ChiefMemoryInspectorModel
 
     /// The view of `model`; it reads the memory when it appears.

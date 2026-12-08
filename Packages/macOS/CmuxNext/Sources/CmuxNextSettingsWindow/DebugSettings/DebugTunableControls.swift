@@ -1,9 +1,11 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// A slider for quick moves plus an exact field (type any value, Return
 /// applies it; the store clamps it to the range).
 struct DebugNumberField: View {
+    let liveCode = LiveCodeObserved()
     var title: String?
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -70,6 +72,7 @@ struct DebugNumberField: View {
 
 /// A menu of theme color roles, each with its swatch in the window's theme.
 struct DebugColorPicker: View {
+    let liveCode = LiveCodeObserved()
     @Binding var selection: TunableColor
 
     var body: some View {

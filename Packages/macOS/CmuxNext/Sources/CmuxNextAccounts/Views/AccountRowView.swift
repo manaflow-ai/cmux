@@ -3,11 +3,13 @@ import CmuxNextCodeRouter
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
+import CmuxNextCompat
 
 /// One provider: name, status, redacted account label and source, the
 /// buttons its state allows, and the inline paste field when it is the
 /// paste target.
 struct AccountRowView: View {
+    let liveCode = LiveCodeObserved()
     let model: AccountsModel
     let row: AccountRowState
     let palette: AccountsPalette

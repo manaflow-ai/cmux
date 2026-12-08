@@ -1,8 +1,10 @@
 import SwiftUI
+import CmuxNextCompat
 
 /// Style 5: the card reads as the agent's message: its sentence first, then the facts small, then
 /// the buttons inside the bubble.
 struct McpConnectBubble: View {
+    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions

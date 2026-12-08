@@ -1,8 +1,10 @@
 import SwiftUI
+import CmuxNextCompat
 
 /// Styles 2 and 6: title and badge, the agent's reason, the facts table, the scope, the controls.
 /// `riskFirst` (style 6) puts the risk lines above the title.
 struct McpConnectFactsTableCard: View {
+    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions
@@ -34,6 +36,7 @@ struct McpConnectFactsTableCard: View {
 
 /// "Chief asks: …", the agent's own sentence in quotes.
 struct McpConnectReason: View {
+    let liveCode = LiveCodeObserved()
     let card: McpConnectCard
     let colors: McpConnectCardColors
 

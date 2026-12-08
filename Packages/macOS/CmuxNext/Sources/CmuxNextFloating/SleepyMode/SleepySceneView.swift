@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 public import SwiftUI
+import CmuxNextCompat
 
 /// Sleepy Mode's scene: a night sky with twinkling stars, a moon, drifting Zs,
 /// the clock and how many of this Mac's agents run a turn. A click anywhere
@@ -8,6 +9,7 @@ public import SwiftUI
 /// (``NightSkyView``), so a scene left up for hours costs the main thread only
 /// the clock's update once a minute and changes to the agent count.
 public struct SleepySceneView: View {
+    let liveCode = LiveCodeObserved()
     let workingAgents: @MainActor () -> Int
     let wake: @MainActor () -> Void
     let lockMac: @MainActor () -> Void

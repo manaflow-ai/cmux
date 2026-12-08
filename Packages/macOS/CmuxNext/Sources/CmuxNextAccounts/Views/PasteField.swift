@@ -1,10 +1,12 @@
 import CmuxNextCodeRouter
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// The inline paste field for a key. A secure field: the value is never
 /// shown, logged or kept after the action. Keys go to the Keychain.
 struct PasteField: View {
+    let liveCode = LiveCodeObserved()
     let model: AccountsModel
     let provider: AIProvider
     let palette: AccountsPalette

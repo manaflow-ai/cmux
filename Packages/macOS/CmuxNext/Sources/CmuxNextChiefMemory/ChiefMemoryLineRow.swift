@@ -1,9 +1,11 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// One line in the view or search list: its node name, level and text.
 /// Value snapshot and an action only (no store below the list boundary).
 struct ChiefMemoryLineRow: View {
+    let liveCode = LiveCodeObserved()
     let name: String
     let detail: String
     let text: String

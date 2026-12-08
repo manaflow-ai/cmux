@@ -1,9 +1,11 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// Sidebar (search, All, Changed, sections with counts) and the list of
 /// tunables under a toolbar with the exports and resets.
 struct DebugSettingsRootView: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: DebugSettingsModel
 
     var body: some View {
@@ -56,6 +58,7 @@ struct DebugSettingsRootView: View {
 
 /// Title of the current list, the exports and the resets.
 private struct DebugSettingsToolbar: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: DebugSettingsModel
 
     var body: some View {

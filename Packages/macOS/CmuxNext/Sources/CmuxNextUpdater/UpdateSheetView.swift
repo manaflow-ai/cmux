@@ -1,10 +1,12 @@
 import Combine
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// The compact update sheet body. Hosted in a glass panel by
 /// ``UpdateSheetController``; gray chrome only (no accent color).
 struct UpdateSheetView: View {
+    let liveCode = LiveCodeObserved()
     let source: any UpdateSheetSource
     let dismiss: () -> Void
 

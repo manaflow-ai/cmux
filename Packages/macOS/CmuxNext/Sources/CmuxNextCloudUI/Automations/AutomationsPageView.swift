@@ -1,5 +1,6 @@
 public import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// The Automations page (docs/automations-platonic-ideal.md section 8, option A;
 /// docs/automations-desktop-parity.md): a list grouped Needs you / Today / Later / Paused on the
@@ -7,6 +8,7 @@ import CmuxNextDesign
 /// opens as its chat (a prompt run) or its log (a command run). A stopped runner says so at the
 /// top. Rows get value snapshots and closures only (the list snapshot rule).
 public struct AutomationsPageView: View {
+    let liveCode = LiveCodeObserved()
     /// What the page's buttons do. Left out, a button runs the page's own command through its
     /// ``AutomationsPage/cli``; with neither, the button is not shown.
     public struct Actions: Sendable {

@@ -1,11 +1,13 @@
 import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// The New and Edit form, in the detail pane where the automation shows (no sheet): name, what it
 /// does, when, where, and a time limit. Problems show under their field once the person tried to
 /// save; the CLI's refusal shows above the buttons. Return in a one-line field saves, Cmd+Return
 /// saves from the task text, Escape cancels, and Save says when it runs so it never fires twice.
 struct AutomationFormView: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var page: AutomationsPage
     let palette: AutomationsPalette
     let strings: AutomationStrings
@@ -109,6 +111,7 @@ struct AutomationFormView: View {
 
 /// The When field: a preset picker, then the one or two controls that preset needs.
 private struct ScheduleEditor: View {
+    let liveCode = LiveCodeObserved()
     @Binding var schedule: AutomationDraft.Schedule
     let strings: AutomationStrings
     let palette: AutomationsPalette

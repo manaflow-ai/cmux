@@ -1,10 +1,12 @@
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
+import CmuxNextCompat
 
 /// One tunable: label (with a dot when changed), key, help, its control,
 /// the default, "Needs a relaunch" when the app reads it only at launch, and Reset.
 struct DebugTunableRowView: View {
+    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let descriptor: TunableDescriptor
 
@@ -57,6 +59,7 @@ struct DebugTunableRowView: View {
 
 /// The control for a tunable's kind.
 struct DebugTunableControl: View {
+    let liveCode = LiveCodeObserved()
     let model: DebugSettingsModel
     let descriptor: TunableDescriptor
 

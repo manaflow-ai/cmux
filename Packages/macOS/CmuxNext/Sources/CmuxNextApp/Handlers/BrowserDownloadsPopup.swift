@@ -6,6 +6,7 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// The toolbar's Downloads popup (`browser.downloads.show`, Chrome's
 /// download bubble): a popup of the shared native host (`NativePopupHost`)
@@ -206,6 +207,7 @@ final class BrowserDownloadsPopupModel {
 }
 
 struct BrowserDownloadsPopupView: View {
+    let liveCode = LiveCodeObserved()
     let model: BrowserDownloadsPopupModel
 
     private static let rowHeight: CGFloat = 44
@@ -257,6 +259,7 @@ struct BrowserDownloadsPopupView: View {
 /// (`BrowserDownloadRowEvents`): a SwiftUI drag source in a nonactivating
 /// panel needed a first click to make the panel key.
 private struct BrowserDownloadPopupRow: View {
+    let liveCode = LiveCodeObserved()
     let download: BrowserDownload
     let model: BrowserDownloadsPopupModel
     /// The pointer is over the row's text (the AppKit overlay) or anywhere on the row.
@@ -334,6 +337,7 @@ private struct BrowserDownloadPopupRow: View {
 /// A footer command: an icon and a one-line title across the popup, with
 /// the hover fill of the rows above.
 private struct BrowserDownloadsFooterRow: View {
+    let liveCode = LiveCodeObserved()
     let symbol: String
     let title: String
     let colors: PopupCardColors

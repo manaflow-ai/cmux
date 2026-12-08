@@ -107,6 +107,7 @@ final class TerminalCommentsPopupState {
 }
 
 struct TerminalCommentsPopupView: View {
+    let liveCode = LiveCodeObserved()
     let state: TerminalCommentsPopupState
 
     var body: some View {
@@ -130,6 +131,7 @@ struct TerminalCommentsPopupView: View {
 
 /// One thread: the quote, the comment, "Sent", then the reply (or that it is awaited or failed).
 private struct TerminalCommentThreadRow: View {
+    let liveCode = LiveCodeObserved()
     let thread: CommentThread
     let colors: PopupCardColors
     let reveal: () -> Void

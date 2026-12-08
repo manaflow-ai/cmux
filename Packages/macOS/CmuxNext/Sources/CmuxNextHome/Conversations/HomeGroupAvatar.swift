@@ -1,8 +1,10 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// A member's monogram disc in the group info sheet (an agent shows a sparkle instead of letters).
 struct HomeGroupAvatar: View {
+    let liveCode = LiveCodeObserved()
     let initials: String
     let isAgent: Bool
     let colors: HomeGroupInfoColors

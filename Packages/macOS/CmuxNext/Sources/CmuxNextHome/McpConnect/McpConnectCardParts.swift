@@ -1,9 +1,11 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// The pieces every card style is made of: the facts, the risk lines, the scope menu, the buttons,
 /// the private key field and the phase line. Each style arranges them; none adds a fact of its own.
 struct McpConnectFacts: View {
+    let liveCode = LiveCodeObserved()
     let card: McpConnectCard
     let colors: McpConnectCardColors
 
@@ -47,6 +49,7 @@ struct McpConnectAccessText {
 
 /// The lines that say why to look twice.
 struct McpConnectRiskLines: View {
+    let liveCode = LiveCodeObserved()
     let card: McpConnectCard
     let colors: McpConnectCardColors
 
@@ -73,6 +76,7 @@ struct McpConnectRiskLines: View {
 
 /// The badge: Verified (registry, exact URL) or Unverified.
 struct McpConnectBadge: View {
+    let liveCode = LiveCodeObserved()
     let card: McpConnectCard
     let colors: McpConnectCardColors
 
@@ -87,6 +91,7 @@ struct McpConnectBadge: View {
 
 /// Who gets the server.
 struct McpConnectScopeMenu: View {
+    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions
@@ -106,6 +111,7 @@ struct McpConnectScopeMenu: View {
 
 /// Cancel and Connect (Return), or the private key field, or the phase line, by phase.
 struct McpConnectControls: View {
+    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions
@@ -163,6 +169,7 @@ struct McpConnectControls: View {
 
 /// A waiting line with Cancel.
 struct McpConnectPhaseLine: View {
+    let liveCode = LiveCodeObserved()
     let text: String
     let busy: Bool
     let colors: McpConnectCardColors
@@ -180,6 +187,7 @@ struct McpConnectPhaseLine: View {
 
 /// The connected result: the count line and each tool with its class; a held tool says why.
 struct McpConnectToolList: View {
+    let liveCode = LiveCodeObserved()
     let card: McpConnectCard
     let tools: [McpConnectCard.Tool]
     let colors: McpConnectCardColors
@@ -218,6 +226,7 @@ struct McpConnectToolList: View {
 
 /// The server's mark: the first letter on a gray tile (no brand art is bundled).
 struct McpConnectMark: View {
+    let liveCode = LiveCodeObserved()
     let title: String
     let size: CGFloat
     let colors: McpConnectCardColors

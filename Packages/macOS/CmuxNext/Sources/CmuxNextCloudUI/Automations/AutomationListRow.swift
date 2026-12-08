@@ -1,8 +1,10 @@
 import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// One list row: name, schedule and target, the next time, the last result's dot.
 struct AutomationListRow: View {
+    let liveCode = LiveCodeObserved()
     let row: AutomationRow
     let selected: Bool
     let palette: AutomationsPalette

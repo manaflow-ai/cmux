@@ -2,10 +2,12 @@ import CmuxNextChecklist
 import CmuxNextDaemon
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// One checklist item on the Todo page: its state mark (click toggles complete), its text
 /// (double-click edits), how many images it has, and a menu of its actions.
 struct WorkspaceTodoRow: View {
+    let liveCode = LiveCodeObserved()
     let item: WorkspaceChecklistItem
     let isEditing: Bool
     let actions: WorkspaceTodoRowActions

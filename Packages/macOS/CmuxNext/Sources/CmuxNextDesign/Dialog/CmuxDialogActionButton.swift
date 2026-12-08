@@ -1,4 +1,5 @@
 public import SwiftUI
+import CmuxNextCompat
 
 /// A SwiftUI dialog or sheet button that shows the key pressing it and binds that key
 /// (u2647): the SwiftUI twin of ``CmuxDialogButtonView``, drawn in its look (``CmuxDialogButtonStyle``), so it reads
@@ -13,6 +14,7 @@ public import SwiftUI
 /// }
 /// ```
 public struct CmuxDialogActionButton: View {
+    let liveCode = LiveCodeObserved()
     let title: String
     let hint: CmuxDialogKeyHint?
     let role: ButtonRole?

@@ -1,8 +1,10 @@
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// Style 4: first "X wants to connect" with Review; Review shows the facts and Connect.
 struct McpConnectTwoStep: View {
+    let liveCode = LiveCodeObserved()
     let flow: McpConnectCardFlow
     let colors: McpConnectCardColors
     let actions: McpConnectCardActions

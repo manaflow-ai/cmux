@@ -54,7 +54,7 @@ struct Plain: View {
 }
 
 struct Observed: View {
-    private var live = LiveObserved()
+    let live = LiveObserved()
     @State private var kept = Int.random(in: 1...1_000_000)
     var body: some View {
         let text = label()
@@ -88,7 +88,7 @@ struct Nested: View {
 }
 
 struct Observed2: View {
-    private var live = LiveObserved()
+    let live = LiveObserved()
     @State private var kept = Int.random(in: 1...1_000_000)
     var body: some View {
         let text = label()
@@ -99,7 +99,7 @@ struct Observed2: View {
 
 /// A plain view inside an observed parent: does the parent's rerun reach it?
 struct ObservedParent: View {
-    private var live = LiveObserved()
+    let live = LiveObserved()
     var body: some View { VStack { PlainChild() } }
 }
 

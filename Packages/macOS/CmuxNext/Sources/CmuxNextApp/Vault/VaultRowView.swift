@@ -2,9 +2,11 @@ import CmuxAgentBrands
 import CmuxNextDesign
 import SwiftUI
 import CmuxNextHistory
+import CmuxNextCompat
 
 /// One session of the vault list: the agent's mark, title, folder and last activity.
 struct VaultRowView: View {
+    let liveCode = LiveCodeObserved()
     let row: VaultRow
     let isSelected: Bool
     let colors: VaultColors

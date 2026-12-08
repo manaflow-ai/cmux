@@ -2,9 +2,11 @@ import CmuxNextChecklist
 import CmuxNextDaemon
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// The Todo page: a field that adds an item, then the workspace's checklist.
 struct WorkspaceTodoPageView: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: WorkspaceTodoPageModel
 
     var body: some View {

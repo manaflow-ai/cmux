@@ -2,12 +2,14 @@ import CmuxHomeCore
 import CmuxNextDesign
 import CmuxNextHomeModel
 import SwiftUI
+import CmuxNextCompat
 
 /// The group info sheet (styled as the Home page's other sheets: the sheet's glass, a
 /// title, the content, a status line, then the buttons). A group shows its name (editable),
 /// its members with Remove, Add People…, Hide Alerts and Leave Group…; a DM shows the person and
 /// Hide Alerts.
 struct HomeGroupInfoView: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: HomeGroupInfoModel
     let colors: HomeGroupInfoColors
 

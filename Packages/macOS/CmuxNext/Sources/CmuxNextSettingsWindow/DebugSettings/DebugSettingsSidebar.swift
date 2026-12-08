@@ -1,10 +1,12 @@
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
+import CmuxNextCompat
 
 /// Search field, All, Changed, then every section with its count and a dot
 /// when it holds changes.
 struct DebugSettingsSidebar: View {
+    let liveCode = LiveCodeObserved()
     @Bindable var model: DebugSettingsModel
     @FocusState private var searchFocused: Bool
 
@@ -54,6 +56,7 @@ struct DebugSettingsSidebar: View {
 }
 
 private struct DebugSidebarRow: View {
+    let liveCode = LiveCodeObserved()
     let title: String
     let icon: Icon
     let count: Int

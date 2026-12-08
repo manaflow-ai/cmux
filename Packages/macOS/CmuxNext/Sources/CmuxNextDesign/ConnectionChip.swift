@@ -1,6 +1,7 @@
 public import CmuxNextDesignTokens
 public import SwiftUI
 import CmuxNextWakeups
+import CmuxNextCompat
 
 /// A connection state drawn as a small chip over the content, never a row or a sentence that pushes it (Leo,
 /// 2026-11-21: "typically for these connection indicstors you can just put a small unobtrusive thing somewhere
@@ -11,6 +12,7 @@ import CmuxNextWakeups
 /// ``NoticeTiming/connectionQuiet`` (a blip says nothing). Its words are one or two (`word`); the long form stays
 /// its accessibility label and help.
 public struct ConnectionChip: View {
+    let liveCode = LiveCodeObserved()
     public let word: String
     public let symbol: String
     public let detail: String?
