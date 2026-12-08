@@ -20,8 +20,6 @@ public import CmuxNextSidebar
 /// none). `bottom` is the last slot of the current workspace's group; outside a
 /// group it leaves the daemon's place, the end of the loose rows. So a new
 /// workspace opened from inside a group stays in it under every value (cx-caoh).
-/// A pinned group is a group here too: it lists in the Pinned band, and its members are rows of the group, not
-/// pinned rows (`WorkspaceSlot.position(moving:section:in:)`); a pinned row at the band's top level is not in the section.
 public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     public var placement: NewWorkspacePlacement
     /// The workspace the window showed when the new one was asked for.
