@@ -23,6 +23,7 @@ on:
     paths:
       - .github/workflows/ci-repo-variables.yml
       - scripts/ci/check_runner_pool_declaration.sh
+      - scripts/ci/check_runner_pool_declaration.py
       - scripts/ci/check_repo_variables.py
       - scripts/ci/cloud_overflow_switch.py
       - scripts/ci/pr_runner_pool.py
@@ -133,16 +134,18 @@ jobs:
             WINDOWS_RUNNER=${{ vars.WINDOWS_RUNNER }}
         run: bash scripts/ci/python-with-yaml.sh scripts/ci/check_repo_variables.py
 
-      # A runners.json change adds a pool before the scheduled writer has had a
-      # chance to publish its first RUNNER_POOLS value. Defer this one check on
-      # that merge push; the next scheduled pass validates the reconciled value.
+      # A runners.json change can reach this check before the scheduled writer has
+      # published its first RUNNER_POOLS value. On a push or the immediate schedule,
+      # defer only changed pools whose live member is stale, and only for the writer
+      # grace window; once reconciled (or expired), the pool check runs.
       - name: Detect a pending runner pool declaration
         id: declaration
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
         shell: bash
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           SHA: ${{ github.sha }}
+          RUNNER_POOLS: ${{ vars.RUNNER_POOLS }}
         run: |
           scripts/ci/check_runner_pool_declaration.sh
 

@@ -109,17 +109,25 @@ function Keys({ keys }: { keys: string[] }) {
 export function CommandPalette({ s }: { s: State }) {
   const p = s.palette;
   const sections = paletteResults(p?.query ?? "");
+  const listContentHeight =
+    16 +
+    sections.reduce(
+      (sum, section, si) => sum + (si === 0 ? 25 : 33) + section.rows.length * 38,
+      0,
+    );
+  const overflowsBottom = listContentHeight > 367;
   let index = 0;
   return (
     <div className={`cp${p ? " open" : ""}`} aria-hidden="true">
       <div className="cp-field">
         <Search className="cp-mag" size={20} strokeWidth={1.8} />
         <span className={`cp-input${p?.query ? "" : " ph"}`}>
+          {p && !p.query && <span className="caret empty" />}
           {p?.query || "Search for commands…"}
-          {p && <span className="caret" />}
+          {p && p.query && <span className="caret" />}
         </span>
       </div>
-      <div className="cp-list">
+      <div className={`cp-list${overflowsBottom ? " fade-bottom" : ""}`}>
         {sections.map((section, si) => (
           <div key={section.title} className={`cp-section${si === 0 ? " first" : ""}`}>
             <div className="cp-header">{section.title}</div>
@@ -140,7 +148,7 @@ export function CommandPalette({ s }: { s: State }) {
         ))}
       </div>
       <div className="cp-foot">
-        {!p?.query && (
+        {!p?.query ? (
           <span className="cp-hints">
             {HINTS.map(([prefix, title]) => (
               <span key={prefix}>
@@ -148,6 +156,11 @@ export function CommandPalette({ s }: { s: State }) {
                 {title}
               </span>
             ))}
+          </span>
+        ) : (
+          <span className="cp-page">
+            <span className="cp-page-ic">⌘</span>
+            Commands
           </span>
         )}
         <span className="cp-pill">

@@ -59,6 +59,14 @@ class NotRunTests(unittest.TestCase):
         self.assertIn("CMUX_TUI: ${{ steps.tui.outputs.path }}", journey)
         self.assertNotIn("steps.build-cmux-tui.outputs.path", journey)
 
+    def test_a_failed_build_frees_its_output_before_the_fallback(self):
+        # Runs 48087048573, 48091245515, 48096232040: the debug build stopped on a full work disk, and the published
+        # build's download, setup-bun and the red-journey report then failed ENOSPC too.
+        tui = step(self.job, "id: tui\n")
+        free = tui.index("rm -rf cmux-tui/target")
+        self.assertLess(tui.index('if [ -n "$BUILT" ]'), free, "a good build keeps its binary")
+        self.assertLess(free, tui.index("cloud-journey-prebuilt-tui.py"), "the space is freed before the download")
+
     def test_no_binary_is_not_run(self):
         self.assertIn("if: env.SELECTED == 'true' && steps.tui.outputs.path != ''", step(self.job, "id: journey\n"))
         self.assertIn("steps.tui.outputs.path == ''", step(self.job, "name: Journey not run"))
