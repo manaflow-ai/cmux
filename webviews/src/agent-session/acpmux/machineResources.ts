@@ -1,6 +1,11 @@
 /** The cached one-minute host reading acpmux keeps on each peer. */
 export type MachineResources = {
   ramFreeGB: number;
+  /// Total RAM in decimal GB when reported by host health (`ram.totalBytes`).
+  ramTotalGB?: number;
+  /// Free and total disk in decimal GB when reported by host health (`disk.freeBytes`, `disk.totalBytes`).
+  diskFreeGB?: number;
+  diskTotalGB?: number;
   /// The one-minute load, to one decimal (`coresBusy` is it rounded), for the machine card's Load
   /// row; absent from a reading made by hand (a fixture).
   load1?: number;
@@ -50,6 +55,10 @@ export function peerResourcesFromStatus(status: unknown): Record<string, Machine
     const pressure = record(health?.pressure);
     if (typeof name !== "string" || !name || !health || health.unsupported === true || !ram || !pressure) continue;
     const freeBytes = finiteNumber(ram.freeBytes);
+    const totalBytes = finiteNumber(ram.totalBytes);
+    const disk = record(health.disk);
+    const diskFreeBytes = finiteNumber(disk?.freeBytes);
+    const diskTotalBytes = finiteNumber(disk?.totalBytes);
     const load = Array.isArray(health.load) ? finiteNumber(health.load[0]) : undefined;
     const cores = finiteNumber(pressure.cores) ?? finiteNumber(health.cpus);
     if (freeBytes === undefined || load === undefined || cores === undefined || cores < 1) continue;
@@ -58,6 +67,11 @@ export function peerResourcesFromStatus(status: unknown): Record<string, Machine
       : [];
     resources[name] = {
       ramFreeGB: Math.round((freeBytes / 1e9) * 10) / 10,
+      ...(totalBytes !== undefined && totalBytes > 0 ? { ramTotalGB: Math.round((totalBytes / 1e9) * 10) / 10 } : {}),
+      ...(diskFreeBytes !== undefined ? { diskFreeGB: Math.round((diskFreeBytes / 1e9) * 10) / 10 } : {}),
+      ...(diskTotalBytes !== undefined && diskTotalBytes > 0
+        ? { diskTotalGB: Math.round((diskTotalBytes / 1e9) * 10) / 10 }
+        : {}),
       load1: Math.round(load * 10) / 10,
       coresBusy: Math.round(load),
       cores: Math.round(cores),
