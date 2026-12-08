@@ -91,8 +91,8 @@ public final class AddressBarView: NSView {
     /// Set by `focus()` for the responder change it causes.
     var pendingFocusSource: OmnibarInput.FocusSource?
     /// `beginSearch()` ran before the field had focus: the next focus starts the search.
-    private var pendingSearch = false
-    private var security: BrowserSecurityState = .none
+    var pendingSearch = false
+    var security: BrowserSecurityState = .none
     /// Built in init, where `onEffect` is set (no IUO; lazy because its closures capture self).
     private(set) lazy var controller = OmnibarController(
         field: field,
