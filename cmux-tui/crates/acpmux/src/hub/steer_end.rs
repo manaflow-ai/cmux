@@ -316,7 +316,9 @@ impl Hub {
                     trigger: crate::prompt_provenance::is_trigger(opts.provenance.as_ref()),
                     asked: opts.provenance.clone(),
                 },
-                device: opts.full_access_device.clone().filter(|_| control == Control::Web),
+                // A Web steer's machine, or the phone served as the app (`Hub::turn_device`):
+                // a turn it starts once read late holds to that phone's Full access.
+                device: self.turn_device(control, opts.full_access_device.as_deref()),
             };
             now.sent.insert(prompt_id.clone(), sent);
             now.step.remove(&prompt_id) || opts.steer_now
