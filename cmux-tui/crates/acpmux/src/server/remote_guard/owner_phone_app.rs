@@ -38,14 +38,15 @@ pub(in crate::server) fn is(
 /// The phone a paired phone's daemon lane (`phone_lane.rs`) is served as, with its Full access on:
 /// what the lane sends is that phone's, as what its own credential sends is
 /// (`remote_guard::sending_device`), so a turn it started ends when the setting goes off or the
-/// phone is removed (`Hub::hold_policies_again`, #76046). Read only for a request not held to the
-/// Web's rules: a Cloud mobile prompt on the lane stays at that floor, as on the daemon's own link.
+/// phone is removed (`Hub::hold_policies_again`, #76046). Its record's live id, read per request
+/// (`Transport::lane_device`). Read for every request on such a lane, which the unix socket's
+/// control (`control_of`) reads as Local: a Cloud mobile prompt on it too, named as the phone.
 pub(in crate::server) fn lane_phone(conn: &Conn) -> Option<String> {
     match &conn.transport {
         crate::server::Transport::PhoneLane {
-            served: crate::pairing::PhoneLane::Phone { id, full_access: true },
+            served: crate::pairing::PhoneLane::Phone { full_access: true, .. },
             ..
-        } => Some(id.clone()),
+        } => conn.transport.lane_device(),
         _ => None,
     }
 }

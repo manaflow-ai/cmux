@@ -552,9 +552,9 @@ impl Pairing {
             }
             self.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(old);
         }
-        // Every issue counts, a first one too: a phone's daemon lane served before the phone had
-        // a record ([`PhoneLane::Unpaired`]) ends, so the next is served by the record. A lane
-        // served by the replaced record is served the same ([`PhoneLane::served_as`]) and stays.
+        // Every issue counts, a first one too: whatever waits on the phone's record
+        // ([`Pairing::lane_ended`]) reads it again. A lane served by the replaced record is served
+        // the same ([`PhoneLane::served_as`]) and stays.
         self.revoked.send_modify(|n| *n += 1);
         Ok((device, token))
     }

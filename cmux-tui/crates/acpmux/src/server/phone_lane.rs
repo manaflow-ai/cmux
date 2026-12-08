@@ -10,12 +10,13 @@
 //! - Full access on (a phone's default): as the unix socket, the Mac app's own rights, unchanged;
 //! - Full access off: as the Web under the phone's id, held to every Web rule (asking modes, Web
 //!   folder roots, no folder trust answer), and the owner's phone for D13;
-//! - removed (its record revoked): refused, and the connection ends;
-//! - no record yet (the Mac app has not issued it one): as the shared dashboard token, as the
-//!   mobile host serves the phone's acpmux channel until its credential comes.
+//! - removed (its record revoked): refused (`device.revoked`), and the connection ends;
+//! - no record yet (the Mac app has not issued it one): refused with a reason to try again
+//!   (`device.pending`, `retryable`), never served under other rules meanwhile, which a chat it
+//!   started then would keep once the record came.
 //!
 //! The answer says which (`{origin, fullAccess}`). A change of that (the person's switch, a
-//! removal, the phone's first record) ends the connection, and refuses each request and Stop read
+//! removal) ends the connection, and refuses each request and Stop read
 //! before it ended (`pairing::device_refusal`); cmux-tui connects again and is served by the new
 //! state. A new
 //! credential alone (the Mac app's at each launch, which keeps the setting) is no change
@@ -72,17 +73,18 @@ pub(super) fn request(line: &str) -> Option<(Value, Value)> {
     (method == METHOD).then(|| (id, params.unwrap_or(Value::Null)))
 }
 
-/// How a lane in `lane`'s state is served: its origin, proof and the device it names to the rules.
-fn served(lane: &PhoneLane) -> Option<(Origin, ConnAuth, Option<String>)> {
+/// How a lane in `lane`'s state is served: its origin, proof and the device it names to the rules;
+/// or why it is not.
+fn served(lane: &PhoneLane) -> Result<(Origin, ConnAuth, Option<String>), RpcError> {
     match lane {
         PhoneLane::Phone { full_access: true, .. } => {
-            Some((Origin::Local, ConnAuth::LocalSocket, None))
+            Ok((Origin::Local, ConnAuth::LocalSocket, None))
         }
         PhoneLane::Phone { id, full_access: false } => {
-            Some((Origin::Web, ConnAuth::Device, Some(id.clone())))
+            Ok((Origin::Web, ConnAuth::Device, Some(id.clone())))
         }
-        PhoneLane::Unpaired => Some((Origin::Web, ConnAuth::ListenerToken, None)),
-        PhoneLane::Removed => None,
+        PhoneLane::Unpaired => Err(super::super::pairing::pending_phone()),
+        PhoneLane::Removed => Err(super::super::pairing::removed_phone()),
     }
 }
 
@@ -110,11 +112,14 @@ pub(super) async fn serve<R, W>(
     };
     let name = crate::pairing::phone_record_name(device);
     let lane = hub.pairing.phone_lane(&name);
-    let Some((origin, auth, served_device)) = served(&lane) else {
-        tracing::info!("refused a removed phone's daemon lane");
-        let refusal = super::super::pairing::removed_phone();
-        let _ = writer.write_all(Message::err(id, refusal).to_line().as_bytes()).await;
-        return;
+    let (origin, auth, served_device) = match served(&lane) {
+        Ok(served) => served,
+        Err(refusal) => {
+            let removed = lane == PhoneLane::Removed;
+            tracing::info!(removed, "refused a phone's daemon lane");
+            let _ = writer.write_all(Message::err(id, refusal).to_line().as_bytes()).await;
+            return;
+        }
     };
     let full_access = matches!(lane, PhoneLane::Phone { full_access: true, .. });
     let shown = if origin == Origin::Local { "local" } else { "web" };
@@ -142,6 +147,7 @@ pub(super) async fn serve<R, W>(
     };
     // A change of the phone's state ends its read half, so the loop below returns.
     let ended = hub.pairing.lane_ended(&name, lane.clone());
+    let pairing = hub.pairing.clone();
     let read_half = reader.abort_handle();
     // Served as the socket, it is the socket's caller; served as the Web, nobody's process.
     let (peer, socket_peer) = match origin {
@@ -160,7 +166,7 @@ pub(super) async fn serve<R, W>(
         origin,
         auth,
         peer,
-        Transport::PhoneLane { name, served: lane },
+        Transport::PhoneLane { name, served: lane, pairing },
         socket_peer,
         served_device,
         None,

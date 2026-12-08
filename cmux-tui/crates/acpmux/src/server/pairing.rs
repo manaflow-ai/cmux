@@ -172,12 +172,21 @@ pub(super) fn removed_phone() -> RpcError {
         .with_data(json!({"reason": "device.revoked"}))
 }
 
+/// The refusal of a phone's daemon lane before the Mac app issued the phone its record: the
+/// person's pairing is still landing, and the lane is tried again (`retryable`), never served
+/// under other rules meanwhile, which a chat it started then would keep.
+pub(super) fn pending_phone() -> RpcError {
+    RpcError::new(-32003, "this phone's access on this Mac is still being set up: try again")
+        .with_data(json!({"reason": "device.pending", "retryable": true}))
+}
+
 /// Why a paired phone's connection runs nothing more, its requests (`gate`) and its
 /// notifications (`requests.rs` `handle_notification`) alike, or None:
 ///
 /// - a phone credential the Mac app replaced with a newer one (`Pairing::issue_phone`): it is
 ///   closing, though what the phone sent under it before reads as its record now
-///   (`Pairing::current_phone`);
+///   (`Pairing::current_phone`). Its own reason, `device.replaced`: the phone connects again on
+///   the new one, and is not told it was removed;
 /// - a phone served as the app's pane whose own credential (`Pairing::phone_credential`, never a
 ///   replaced one) was removed, or whose Full access went off: it was served by the setting it
 ///   had, and connects again served as the one it has;
@@ -186,7 +195,7 @@ pub(super) fn removed_phone() -> RpcError {
 ///   phone's record now (`Pairing::current_phone`). The change also ends the lane, and cmux-tui
 ///   connects again.
 pub(super) fn device_refusal(hub: &Hub, conn: &Conn) -> Option<RpcError> {
-    if let super::Transport::PhoneLane { name, served } = &conn.transport {
+    if let super::Transport::PhoneLane { name, served, .. } = &conn.transport {
         let now = hub.pairing.phone_lane(name);
         if now == crate::pairing::PhoneLane::Removed {
             return Some(removed_phone());
@@ -206,7 +215,7 @@ pub(super) fn device_refusal(hub: &Hub, conn: &Conn) -> Option<RpcError> {
                 -32003,
                 "this phone's credential on this Mac was replaced by a newer one: connect again",
             )
-            .with_data(json!({"reason": "device.revoked"})),
+            .with_data(json!({"reason": "device.replaced"})),
         );
     }
     if conn.origin != Origin::LocalApp {

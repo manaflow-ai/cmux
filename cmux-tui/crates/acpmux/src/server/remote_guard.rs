@@ -211,7 +211,7 @@ pub(super) fn full_access_device(
 pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<String> {
     let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
     if conn.auth == super::ConnAuth::Device && (web || conn.origin == super::Origin::LocalApp) {
-        return conn.device.clone();
+        return conn.transport.lane_device().or_else(|| conn.device.clone());
     }
     if !web {
         return owner_phone_app::lane_phone(conn);

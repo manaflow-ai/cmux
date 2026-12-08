@@ -8,10 +8,11 @@
 //! - Full access on: the unix socket's rights, the Mac app's own, as before;
 //! - Full access off: the Web's rules under the phone's id (asking modes, no folder trust, D13 as
 //!   the owner's phone);
-//! - removed: refused; no record yet: the shared dashboard token's rules, as the mobile host
-//!   serves a phone whose credential has not come.
+//! - removed: refused (`device.revoked`); no record yet: refused with a reason to try again
+//!   (`device.pending`), until the Mac app issues the record.
 //!
-//! A change of the setting, a removal or a new record ends the link (the daemon connects again).
+//! A change of the setting or a removal ends the link (the daemon connects again); a new
+//! credential for the phone does not, and the lane names the phone by its record on each request.
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]
@@ -327,21 +328,29 @@ async fn turning_full_access_off_ends_an_open_phone_lane() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// A phone whose record the Mac app has not issued yet gets the shared dashboard token's rules,
-/// as the mobile host serves its acpmux channel then; the record's issue ends that lane.
+/// A phone whose record the Mac app has not issued yet is refused at the lane's first line with a
+/// reason to try again (`device.pending`), never served under other rules in the meantime: a chat
+/// it started then would keep them once the record came. Once the record is there, a new lane is
+/// served by it, Full access on as the Mac app.
 #[tokio::test]
-async fn a_phone_with_no_record_yet_gets_the_dashboard_rules_until_it_has_one() {
+async fn a_phone_with_no_record_yet_waits_for_it() {
     let d = dir("unpaired");
     let hub = hub(&d);
     let path = socket(&hub, &d);
     let mut mac = Local::new(&hub);
     let s = mac.mac_chat(&d).await;
-    let (mut lane, answer) = Link::phone(&path, PHONE).await;
-    assert_eq!(answer["result"]["origin"], "web", "{answer}");
-    let r = lane.prompt(&s, "no record").await;
-    assert_eq!(reason(&r), "remote.local_claude_session", "{r}");
+    let (_, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(reason(&answer), "device.pending", "{answer}");
+    assert_eq!(answer["error"]["data"]["retryable"], true, "{answer}");
     paired(&hub, true);
-    assert!(lane.ends_within(Duration::from_secs(5)).await, "the lane outlived the new record");
+    let (mut lane, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "local", "{answer}");
+    let r = lane.prompt(&s, "with its record").await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    let r = lane.call("session/new", app_tab_new(&d, "ftarget")).await;
+    let started = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+    let info = mac.call("_acpmux/info", json!({"sessionId": started})).await;
+    assert_eq!(info["result"]["policy"], Value::Null, "a full-access start: {info}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -463,4 +472,82 @@ async fn a_new_credential_for_the_phone_leaves_its_open_lane_open() {
         );
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+/// A lane names its phone by the record on each request (`Transport::lane_device`), not by the
+/// credential it opened under: after more new credentials than the store follows back
+/// (`Pairing::current_phone`, 256), an open lane's prompt still runs as the phone's, with its Full
+/// access.
+#[tokio::test]
+async fn a_lane_is_its_phones_after_any_number_of_new_credentials() {
+    let d = dir("reissue-many");
+    let hub = hub(&d);
+    let path = socket(&hub, &d);
+    let mut mac = Local::new(&hub);
+    let s = mac.mac_chat(&d).await;
+    paired(&hub, true);
+    let (mut lane, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "local", "{answer}");
+    for _ in 0..257 {
+        hub.pairing.issue_phone(RECORD).unwrap();
+    }
+    let r = lane.prompt(&s, "after many new credentials").await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A lane whose phone's Full access is off sends a prompt to a Claude chat another of the owner's
+/// machines started (peer `b`): this Mac says on it that it is the owner's own phone
+/// (`remote_guard::attest_owner_phone`), so the peer holds it to the Web's asking rule rather than
+/// refusing it as a stranger's (`remote.local_claude_session`). It still says so after the Mac app
+/// issued the phone a new credential: the claim names the phone's live record.
+#[tokio::test]
+async fn an_off_lanes_prompt_to_a_peers_claude_chat_names_the_phone_after_a_new_credential() {
+    use acpmux::server::peer_auth::{PeerAuth, token_path};
+    use acpmux::server::{ConnAuth, WsAuth, bind_ws, serve_connection_authed, serve_ws_with};
+    let db = dir("peer-b");
+    let b = hub(&db);
+    let home = db.join("home");
+    let auth = PeerAuth::create(&home).unwrap();
+    let token = std::fs::read_to_string(token_path(&home)).unwrap();
+    let l = bind_ws("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let ws = WsAuth { local_app: None, peer: Some(Arc::new(auth)) };
+    tokio::spawn(serve_ws_with(b.clone(), l, "tok".into(), ws));
+    let (in_tx, in_rx) = mpsc::channel(64);
+    let (out_tx, out_rx) = mpsc::channel(4096);
+    let (o, a) = (Origin::Local, ConnAuth::LocalSocket);
+    tokio::spawn(serve_connection_authed(b.clone(), in_rx, out_tx, o, a));
+    let mut b_mac = Local(in_tx, out_rx, 0);
+    let p =
+        json!({"cwd": db.join("work"), "mcpServers": [], "_meta": {"acpmux": {"name": "coord"}}});
+    let r = b_mac.call("session/new", p).await;
+    let coord = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}")).to_owned();
+    let p = json!({"sessionId": coord, "prompt": [{"type": "text", "text": "hello"}]});
+    assert!(b_mac.call("session/prompt", p).await.get("error").is_none());
+    let da = dir("peer-a");
+    let a = hub(&da);
+    let url = format!("ws://127.0.0.1:{port}");
+    a.add_peer("b", &url, Some("tok".into()), Some(token), true).await.unwrap();
+    let connected = async {
+        while a.peers().into_iter().find(|p| p["name"] == "b").expect("listed")["state"]
+            != "connected"
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), connected).await.expect("b never connected");
+    let path = socket(&a, &da);
+    paired(&a, false);
+    let (mut lane, answer) = Link::phone(&path, PHONE).await;
+    assert_eq!(answer["result"]["origin"], "web", "{answer}");
+    let r = lane.prompt("b/coord", "before the new credential").await;
+    assert_eq!(reason(&r), "remote.mode_not_asking", "the owner's phone on b: {r}");
+    a.pairing.issue_phone(RECORD).unwrap();
+    let r = lane.prompt("b/coord", "after the new credential").await;
+    assert_eq!(reason(&r), "remote.mode_not_asking", "still the owner's phone on b: {r}");
+    b.shutdown_all().await;
+    a.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&da);
+    let _ = std::fs::remove_dir_all(&db);
 }
