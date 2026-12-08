@@ -8,7 +8,7 @@ import { removeDir, tempDir } from "./tmp.ts";
 // The census's resume time (NOW's cloud.resume_to_echo by_path.resume) counted only a new chat started on a named
 // paused machine. A prompt to a chat whose machine idle-paused woke it through threadLink and left no time at all,
 // so production showed resume n=0 while people waited on exactly that. Every wake for someone's work now leaves one
-// sample: from the request to the agent taking the prompt, with the phases between.
+// sample: from the request to the agent taking the prompt, with the phases between (Control.resumeSamples).
 
 async function until<T>(f: () => T | undefined | false | null, ms = 10_000): Promise<T> {
   const end = Date.now() + ms;
