@@ -67,6 +67,15 @@ leave() {
   echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the run of the newer push}"
   exit 0
 }
+# Another run can publish while this job waits for the signer. Recheck the resolved
+# source before starting the build. A running sibling cannot prove publication.
+if [[ -n "${IN_SLOT:-}" && -n "${BUILD_SHA:-}" ]] &&
+    bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$BUILD_SHA"; then
+  echo "superseded=true" >> "$GITHUB_OUTPUT"
+  echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
+  echo "::notice title=Nightly already published::the required feeds already contain $BUILD_SHA; leaving the signer slot"
+  exit 0
+fi
 current="$(next_head)"
 if moved "$current" && [[ -n "${LOOP_RETRY:-}" || "${SUPERSEDE_SKIP:-}" == 1 ]]; then
   leave "$current"
