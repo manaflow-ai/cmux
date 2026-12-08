@@ -36,7 +36,7 @@ struct NewTabSpareParkedCostTests {
 
             /// A terminal tab opens in the pane and closes again. No input event comes with it: for the pool it is a
             /// tab that anything but the person opened.
-            func openAndClose() async throws {
+            @MainActor func openAndClose() async throws {
                 let tabs = pane.orderedIDs.count
                 #expect(services.registry.perform("newSurface", invocation: ActionInvocation(origin: .user)))
                 try await PasswordManagerRouteTests.until({ pane.orderedIDs.count == tabs + 1 }, report: { "no tab opened: \(pane.orderedIDs)" })
