@@ -79,6 +79,10 @@ function strictBase64Decode(text: string): Buffer | null {
 /** A raw 32-byte Ed25519 public key as a node:crypto key. */
 export function linuxReleaseKey(id: string, raw: Uint8Array): LinuxReleaseKey {
   if (raw.length !== 32) throw new Error(`key ${id} is not a 32-byte Ed25519 key`);
+  const digest = createHash("sha256").update(raw).digest("hex").slice(0, 16);
+  if (!ctEq(digest, id)) {
+    throw new Error(`Ed25519 key id ${id} does not match its public key digest`);
+  }
   return { id, key: createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, raw]), format: "der", type: "spki" }) };
 }
 
@@ -216,7 +220,7 @@ export function openLinuxReleaseEnvelope(
 
   const verifiedClassical: string[] = [];
   for (const entry of entries) {
-    if (entry.alg !== undefined) continue;
+    if (entry.alg !== undefined && entry.alg !== null) continue;
     const key = keys.find((candidate) => ctEq(candidate.id, entry.keyId));
     if (!key) continue;
     const sigBytes = strictBase64Decode(entry.sig);

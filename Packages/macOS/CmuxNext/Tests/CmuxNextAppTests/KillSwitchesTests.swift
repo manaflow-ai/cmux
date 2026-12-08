@@ -313,8 +313,8 @@ import Testing
         // at `firstGate` before the network holds the next read at `queuedGate` instead. Without
         // this wait the first read's own fetches were held at `queuedGate`, which opens only after
         // the first read ends: the test waited forever.
-        // `flags()` fetches flags.envelope.json, flags.json, and flags.json.sig concurrently.
-        try #require(await firstGate.reached(3), "the first read never reached its fetches")
+        // `flags()` probes flags.envelope.json first before falling back to legacy on 404.
+        try #require(await firstGate.reached(1), "the first read never reached its fetch")
         let queuedGate = Gate()
         await network.hold(queuedGate)
         await network.set(try fixture.served(#"{"version":1,"default":{"DisabledFeatures":["pr-3"]}}"#))
@@ -337,8 +337,8 @@ import Testing
         let (updater, reader) = try Self.reader(store: try fixture.store(network), switches: switches)
         defer { withExtendedLifetime(updater) {} }
         let first = try #require(reader.read())
-        // `flags()` fetches flags.envelope.json, flags.json, and flags.json.sig concurrently.
-        try #require(await gate.reached(3), "the first read never reached its fetches")
+        // `flags()` probes flags.envelope.json first before falling back to legacy on 404.
+        try #require(await gate.reached(1), "the first read never reached its fetch")
         await network.set(try fixture.served(#"{"version":1,"default":{"DisabledFeatures":["pr-2"]}}"#))
         let asked = try #require(reader.read())
         await gate.release()

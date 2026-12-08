@@ -119,10 +119,19 @@ for f in "${signed[@]}"; do
   python3 scripts/cmux-next/release-notes.py verify --public-key "$CONTENT_PUBLIC_KEY" "$f"
 done
 if [ -f notes/flags.envelope-payload.json ]; then
+  if [ -n "${CONTENT_SIGNING_PQ_PEM:-}" ] && [ -z "${CONTENT_PQ_PUBLIC_KEY:-}" ]; then
+    echo "release-notes-sign: CONTENT_SIGNING_PQ_PEM is set without CONTENT_PQ_PUBLIC_KEY" >&2
+    exit 1
+  fi
+  pq_args=()
+  if [ -n "${CONTENT_PQ_PUBLIC_KEY:-}" ]; then
+    pq_args=(--pq-public-key "$CONTENT_PQ_PUBLIC_KEY")
+  fi
   python3 scripts/cmux-next/release-notes.py sign-envelope \
-    --key "$key" --public-key "$CONTENT_PUBLIC_KEY" \
+    --key "$key" --public-key "$CONTENT_PUBLIC_KEY" "${pq_args[@]}" \
     --payload notes/flags.envelope-payload.json --out notes/flags.envelope.json
   python3 scripts/cmux-next/release-notes.py verify-envelope \
-    --public-key "$CONTENT_PUBLIC_KEY" --purpose cmux-feature-flags notes/flags.envelope.json
+    --public-key "$CONTENT_PUBLIC_KEY" "${pq_args[@]}" \
+    --purpose cmux-feature-flags notes/flags.envelope.json
   rm -f notes/flags.envelope-payload.json
 fi

@@ -194,6 +194,78 @@ if [[ -n "${SIGNING_KEY:-}" ]]; then
   python3 "$ptr" verify --pointer "$tmp/channel.signed.json" --keys "$keys_file" --channel "$channel" --purpose cmux-acpmux-channel >/dev/null
 fi
 
+read_current_signed() { # <attempt>
+  local code
+  rm -f "$tmp/current-signed.json"
+  code="$(curl -sSL --proto '=https' --connect-timeout 20 --max-time 60 -o "$tmp/current-signed.json" -w '%{http_code}' \
+    "$base/channels/$channel.signed.json?channel=$GITHUB_RUN_ID-signed-$1" 2>/dev/null)" || code=000
+  case "$code" in
+    200) echo ok ;;
+    404) echo absent ;;
+    *) echo "unreadable ($code)" ;;
+  esac
+}
+
+publish_signed_channel() {
+  [[ -f "$tmp/channel.signed.json" ]] || return 0
+  local upload_signed=(python3 "$script_dir/upload-r2-object.py" --file "$tmp/channel.signed.json" --endpoint-url "$R2_ENDPOINT"
+    --bucket cmux-binaries --key "cmux-tui/channels/$channel.signed.json"
+    --cache-control "no-cache, no-store, must-revalidate" --content-type application/json --conflict-exit-code 3)
+  local new_hybrid attempt state info current_signed current_hybrid status rc
+  new_hybrid="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("1" if any(s.get("alg")=="ml-dsa-87" for s in d.get("signatures",[])) else "0")' "$tmp/channel.signed.json" 2>/dev/null || echo 0)"
+  for attempt in 1 2 3 4 5; do
+    state="$(read_current_signed "$attempt")"
+    local mode=()
+    case "$state" in
+      absent) mode=(--write-once) ;;
+      ok)
+        info="$(python3 -c '
+import base64, json, sys
+try:
+    env = json.load(open(sys.argv[1]))
+    payload = json.loads(base64.b64decode(env["payload"]))
+    commit = payload.get("commit", "")
+    hybrid = "1" if any(s.get("alg") == "ml-dsa-87" for s in env.get("signatures", [])) else "0"
+    print(f"{commit} {hybrid}")
+except Exception:
+    print(" 0")
+' "$tmp/current-signed.json" 2>/dev/null || echo " 0")"
+        current_signed="${info%% *}"
+        current_hybrid="${info##* }"
+        if [[ ! "$current_signed" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "The signed $channel channel names no commit this run can compare with; left as it is."
+          return 0
+        fi
+        if [[ "$current_signed" == "$GITHUB_SHA" ]]; then
+          if [[ "$current_hybrid" == "1" || "$new_hybrid" != "1" ]]; then
+            echo "The signed $channel channel already names $GITHUB_SHA."
+            return 0
+          fi
+        else
+          status="$(compare_status "$current_signed")"
+          if [[ "$status" != ahead ]]; then
+            echo "The signed $channel channel names $current_signed, and $GITHUB_SHA is not ahead of it (compare: ${status:-unavailable}); left as it is."
+            return 0
+          fi
+        fi
+        mode=(--replace-sha256 "$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$tmp/current-signed.json")")
+        ;;
+      *)
+        echo "The signed $channel channel could not be read ($state); left as it is."
+        return 0
+        ;;
+    esac
+    rc=0
+    "${upload_signed[@]}" "${mode[@]}" || rc=$?
+    if [[ "$rc" == 0 ]]; then
+      return 0
+    fi
+    [[ "$rc" == 3 ]] || return "$rc"
+    echo "Another run moved the signed $channel channel first; reading it again."
+  done
+  echo "The signed $channel channel kept changing under this run; left as it is (the next push moves it)."
+}
+
 upload=(python3 "$script_dir/upload-r2-object.py" --file "$tmp/channel.json" --endpoint-url "$R2_ENDPOINT"
   --bucket cmux-binaries --key "cmux-tui/channels/$channel.json"
   --cache-control "no-cache, no-store, must-revalidate" --content-type application/json --conflict-exit-code 3)
@@ -208,6 +280,7 @@ for attempt in 1 2 3 4 5; do
         exit 0
       fi
       if [[ "$current" == "$GITHUB_SHA" ]]; then
+        publish_signed_channel
         echo "The $channel channel already names $GITHUB_SHA."
         exit 0
       fi
@@ -226,11 +299,7 @@ for attempt in 1 2 3 4 5; do
   rc=0
   "${upload[@]}" "${mode[@]}" || rc=$?
   if [[ "$rc" == 0 ]]; then
-    if [[ -f "$tmp/channel.signed.json" ]]; then
-      python3 "$script_dir/upload-r2-object.py" --file "$tmp/channel.signed.json" --endpoint-url "$R2_ENDPOINT" \
-        --bucket cmux-binaries --key "cmux-tui/channels/$channel.signed.json" \
-        --cache-control "no-cache, no-store, must-revalidate" --content-type application/json
-    fi
+    publish_signed_channel
     echo "The $channel channel now names tree $key (commit $GITHUB_SHA)."
     exit 0
   fi

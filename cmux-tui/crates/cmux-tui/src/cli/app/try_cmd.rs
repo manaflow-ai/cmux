@@ -757,6 +757,13 @@ fn read_builds(stream: Option<&mut std::os::unix::net::UnixStream>) -> Result<Va
 /// command, rather than a background setting: no existing NIGHTLY changes
 /// until a person explicitly runs `cmux app try channel`.
 fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 {
+    let (app, _) = find_app(global, named);
+    let Some(app) = app else {
+        return failure("try.no_app", messages().no_app, global.output);
+    };
+    let Some(store) = store_for(Some(&app)) else {
+        return failure("try.no_state", messages().no_state, global.output);
+    };
     let url = live::channel_url();
     let body = match live::get_small(&url, live::LIVE_MAX_BYTES) {
         Ok(Some(body)) => body,
@@ -774,13 +781,6 @@ fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 
             Ok(payload) => payload,
             Err(error) => return failure("try.channel_refused", &error, global.output),
         };
-    let (app, _) = find_app(global, named);
-    let Some(app) = app else {
-        return failure("try.no_app", messages().no_app, global.output);
-    };
-    let Some(store) = store_for(Some(&app)) else {
-        return failure("try.no_state", messages().no_state, global.output);
-    };
     let result = apply_channel(&app, &store, &payload, dry_run, |_| {
         let mut changed = false;
         let code = run_try(

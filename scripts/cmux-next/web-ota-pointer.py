@@ -845,6 +845,15 @@ def run(args):
             and new.get("committed_at") == current.get("committed_at")
             and ("key" not in new or same_key)
         )
+        if same_build_upgrade and purpose == MACHINE_UPDATE:
+            cur_targets = current.get("targets") if isinstance(current.get("targets"), dict) else {}
+            new_targets = new.get("targets") if isinstance(new.get("targets"), dict) else {}
+            targets_preserved = all(
+                name in new_targets and new_targets[name].get("sha256") == entry.get("sha256")
+                for name, entry in cur_targets.items()
+            )
+            rollout_preserved = all(n >= c for n, c in zip(ring_shares(new), ring_shares(current)))
+            same_build_upgrade = targets_preserved and rollout_preserved
         if same_build_upgrade:
             if purpose == LINUX_RELEASE and release_sequence(new) <= release_sequence(current):
                 print(f"the published pointer ({current['commit'][:12]}) has sequence {release_sequence(current)}, "

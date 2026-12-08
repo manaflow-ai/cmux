@@ -29,7 +29,11 @@ ENSURE = "scripts/ci/ensure-openssl-pq.sh"
 def _step_needs_openssl_pq(step):
     if not isinstance(step, dict):
         return False
-    if NEEDS.search(str(step.get("run", ""))):
+    run_lines = [
+        line for line in str(step.get("run", "")).splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    if NEEDS.search("\n".join(run_lines)):
         return True
     env = step.get("env")
     if isinstance(env, dict):

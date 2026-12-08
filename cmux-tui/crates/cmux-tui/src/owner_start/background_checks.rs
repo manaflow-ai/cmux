@@ -65,7 +65,7 @@ fn update_check() -> String {
     let Some(url) = update_notice::registry_url(channel) else {
         return "off (no registry for this install)".into();
     };
-    let latest = match get(&url) {
+    let latest = match get_registry(&url) {
         Ok(body) => match update_notice::parse_latest(&body) {
             Some(latest) => latest,
             None => return "failed (no version in the registry answer)".into(),
@@ -74,7 +74,7 @@ fn update_check() -> String {
     };
     // npm's next tag (tester rollout #8): a missing tag is no next, not a failure.
     let next = update_notice::next_url(channel, &url)
-        .and_then(|next_url| get(&next_url).ok())
+        .and_then(|next_url| get_registry(&next_url).ok())
         .and_then(|body| update_notice::parse_latest(&body));
     let summary = match &next {
         Some(next) => format!("latest={latest} next={next}"),
@@ -92,25 +92,28 @@ fn update_check() -> String {
     }
 }
 
-/// Maximum bytes accepted for a single background-check HTTP response (flags or registry JSON).
-const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
+/// Maximum bytes accepted for signed feature-flags fetches.
+const MAX_FLAGS_BODY_BYTES: usize = 256 * 1024;
+/// Maximum bytes accepted for PyPI/npm update-notice registry metadata JSON.
+const MAX_REGISTRY_BODY_BYTES: usize = 4 * 1024 * 1024;
 
-/// One small GET with a 10 second timeout and bounded body size; returns `Ok(None)` on 404/410
+/// One bounded GET with a 10 second timeout; returns `Ok(None)` on 404/410
 /// and `Err` on transport/5xx errors so callers never treat an outage as absence.
 #[cfg(unix)]
-fn get_optional(url: &str) -> Result<Option<Vec<u8>>, String> {
+fn get_bounded(url: &str, max_bytes: usize, follow_redirects: bool) -> Result<Option<Vec<u8>>, String> {
     // reqwest's rustls-no-provider build needs the workspace's ring provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| format!("runtime: {error}"))?;
-    let client = cmux_egress::client_builder("cmux_tui::owner_start::background_checks")
+    let mut builder = cmux_egress::client_builder("cmux_tui::owner_start::background_checks")
         .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|error| format!("http client: {error}"))?;
+        .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")));
+    if !follow_redirects {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let client = builder.build().map_err(|error| format!("http client: {error}"))?;
     runtime.block_on(async {
         let mut response = client.get(url).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
@@ -120,13 +123,13 @@ fn get_optional(url: &str) -> Result<Option<Vec<u8>>, String> {
         if !status.is_success() {
             return Err(format!("HTTP {status}"));
         }
-        if response.content_length().is_some_and(|len| len > MAX_HTTP_BODY_BYTES as u64) {
-            return Err(format!("response larger than {MAX_HTTP_BODY_BYTES} bytes"));
+        if response.content_length().is_some_and(|len| len > max_bytes as u64) {
+            return Err(format!("response larger than {max_bytes} bytes"));
         }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|error| error.to_string())? {
-            if body.len().saturating_add(chunk.len()) > MAX_HTTP_BODY_BYTES {
-                return Err(format!("response larger than {MAX_HTTP_BODY_BYTES} bytes"));
+            if body.len().saturating_add(chunk.len()) > max_bytes {
+                return Err(format!("response larger than {max_bytes} bytes"));
             }
             body.extend_from_slice(&chunk);
         }
@@ -134,10 +137,22 @@ fn get_optional(url: &str) -> Result<Option<Vec<u8>>, String> {
     })
 }
 
-/// One small GET with a 10 second timeout and bounded body size.
+/// One small GET with a 10 second timeout, no redirects, and 256 KiB cap (for signed flags).
+#[cfg(unix)]
+fn get_optional(url: &str) -> Result<Option<Vec<u8>>, String> {
+    get_bounded(url, MAX_FLAGS_BODY_BYTES, false)
+}
+
+/// One small GET with a 10 second timeout and 256 KiB cap (for signed flags).
 #[cfg(unix)]
 fn get(url: &str) -> Result<Vec<u8>, String> {
     get_optional(url)?.ok_or_else(|| "HTTP 404 Not Found".into())
+}
+
+/// Registry metadata GET for PyPI/npm update checks (up to 4 MiB, follows redirects).
+#[cfg(unix)]
+fn get_registry(url: &str) -> Result<Vec<u8>, String> {
+    get_bounded(url, MAX_REGISTRY_BODY_BYTES, true)?.ok_or_else(|| "HTTP 404 Not Found".into())
 }
 
 #[cfg(not(unix))]
@@ -147,5 +162,10 @@ fn get_optional(_url: &str) -> Result<Option<Vec<u8>>, String> {
 
 #[cfg(not(unix))]
 fn get(_url: &str) -> Result<Vec<u8>, String> {
+    Err("unsupported platform".into())
+}
+
+#[cfg(not(unix))]
+fn get_registry(_url: &str) -> Result<Vec<u8>, String> {
     Err("unsupported platform".into())
 }

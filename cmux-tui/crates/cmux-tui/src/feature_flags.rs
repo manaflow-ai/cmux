@@ -173,8 +173,12 @@ fn open_envelope_doc(
 }
 
 fn check_seq_not_rolled_back(existing: Option<&Value>, document: &Value) -> Result<(), String> {
+    let next_seq = match document.get("seq") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| "malformed seq".to_owned())?),
+    };
     if let Some(prev_seq) = existing.and_then(|doc| doc.get("seq").and_then(Value::as_u64)) {
-        match document.get("seq").and_then(Value::as_u64) {
+        match next_seq {
             Some(next_seq) if next_seq >= prev_seq => {}
             Some(next_seq) => {
                 return Err(format!(
@@ -196,13 +200,17 @@ fn now_secs() -> u64 {
 }
 
 fn check_freshness(document: &Value, now: u64) -> Result<(), String> {
+    let issued_at = match document.get("issued_at") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_u64().ok_or_else(|| "malformed issued_at".to_owned())?),
+    };
     let Some(expires_at) = document.get("expires_at") else {
         return Ok(());
     };
     let Some(expires_at) = expires_at.as_u64() else {
         return Err("malformed expires_at".into());
     };
-    if let Some(issued_at) = document.get("issued_at").and_then(Value::as_u64)
+    if let Some(issued_at) = issued_at
         && expires_at < issued_at
     {
         return Err("document expires before it was issued".into());
@@ -227,10 +235,11 @@ pub(crate) fn store_envelope_with_partners_at(
     now: u64,
 ) -> Result<(), String> {
     let ratchet = root.join(UPGRADE_RATCHET_NAME);
-    // Validate ratchet health before accepting anything so a tampered/symlinked ratchet fails closed.
+    // Validate ratchet health and read the cached seq floor BEFORE opening the candidate
+    // envelope (so arming pq-ratchet.json cannot invalidate a classical-only cached seq floor).
     let _ = cmux_signed_envelope::upgrade_ratchet::is_armed(&ratchet, UPGRADE_SCOPE)?;
-    let document = open_envelope_doc(root, envelope, key, partners, now)?;
     let existing = cached_with_partners_at(root, key, partners, 0);
+    let document = open_envelope_doc(root, envelope, key, partners, now)?;
     check_seq_not_rolled_back(existing.as_ref(), &document)?;
     cmux_signed_envelope::upgrade_ratchet::arm(&ratchet, UPGRADE_SCOPE)?;
     write_atomic(&root.join(ENVELOPE_CACHE_NAME), envelope)

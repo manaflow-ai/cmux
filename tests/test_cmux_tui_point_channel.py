@@ -107,6 +107,13 @@ if name == "completion-windows.json":
     body = json.dumps({"key": key, "binaries": binaries})
     open(out, "w").write(body)
     sys.exit(0)
+if url.endswith(f"/channels/{os.environ.get('CHANNEL', 'feat-cmux-next')}.signed.json"):
+    path = os.path.join(state, "signed")
+    code = os.environ.get("FAKE_SIGNED_READ_CODE") or ("200" if os.path.exists(path) else "404")
+    if code == "200":
+        open(out, "wb").write(open(path, "rb").read())
+    sys.stdout.write(code)
+    sys.exit(0)
 if url.endswith(f"/channels/{os.environ.get('CHANNEL', 'feat-cmux-next')}.json"):
     path = os.path.join(state, "object")
     code = os.environ.get("FAKE_READ_CODE") or ("200" if os.path.exists(path) else "404")
@@ -128,10 +135,12 @@ p.add_argument("--write-once", action="store_true")
 p.add_argument("--conflict-exit-code", type=int, default=1)
 a = p.parse_args()
 state = os.environ["STATE"]
-path, race = os.path.join(state, "object"), os.path.join(state, "race")
+is_signed = a.key.endswith(".signed.json")
+path = os.path.join(state, "signed" if is_signed else "object")
+race = os.path.join(state, "race")
 mode = "write-once" if a.write_once else "replace" if a.replace_sha256 else "plain"
 open(os.path.join(state, "upload.log"), "a").write(f"{mode} {a.key}\n")
-if os.path.exists(race):
+if not is_signed and os.path.exists(race):
     os.replace(race, path)
 body = open(a.file, "rb").read()
 current = open(path, "rb").read() if os.path.exists(path) else None
@@ -139,9 +148,6 @@ if a.write_once and current is not None and current != body:
     sys.exit(a.conflict_exit_code)
 if a.replace_sha256 and (current is None or hashlib.sha256(current).hexdigest() != a.replace_sha256):
     sys.exit(a.conflict_exit_code)
-if a.key.endswith(".signed.json"):
-    open(os.path.join(state, "signed"), "wb").write(body)
-    sys.exit(0)
 if mode == "plain":
     sys.exit(9)
 open(path, "wb").write(body)
@@ -359,8 +365,8 @@ def main():
                 SIGNED_OUT=signed_out,
             )
             _check(result.returncode == 0, f"signed channel publish succeeded: {result.stdout}{result.stderr}")
-            _check("plain cmux-tui/channels/feat-cmux-next.signed.json" in uploads,
-                   f"signed channel uploaded beside legacy channel: {uploads}")
+            _check("write-once cmux-tui/channels/feat-cmux-next.signed.json" in uploads,
+                   f"signed channel uploaded via CAS beside legacy channel: {uploads}")
             _check(os.path.exists(signed_out), "signed channel file written")
             if os.path.exists(signed_out):
                 verify = subprocess.run(

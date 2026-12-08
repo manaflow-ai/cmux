@@ -22,9 +22,11 @@ pub(super) fn team_signed_signed_url(base: &str, tree_key: &str) -> String {
     format!("{base}tree/{tree_key}/team-signed/completion.signed.json")
 }
 
-/// Opens and checks a hybrid `cmux-signed-envelope` wrapping `team-signed/completion.json`.
+/// Opens and checks a hybrid `cmux-signed-envelope` wrapping `team-signed/completion.json`
+/// for `expected_tree_key`.
 pub(super) fn parse_team_signed_envelope(
     body: &[u8],
+    expected_tree_key: &str,
     keys: &[(String, [u8; 32])],
     partners: &[cmux_signed_envelope::hybrid::Partner],
     pq_ratchet: Option<&Path>,
@@ -33,11 +35,26 @@ pub(super) fn parse_team_signed_envelope(
         cmux_signed_envelope::open_with_partners_and_ratchet(body, keys, partners, pq_ratchet)?;
     let completion: Value = serde_json::from_slice(&payload)
         .map_err(|error| format!("the signed Team-signed set payload does not parse: {error}"))?;
+    if completion.get("schema").and_then(Value::as_u64) != Some(1) {
+        return Err(format!(
+            "the signed Team-signed set has unknown schema {:?}",
+            completion.get("schema")
+        ));
+    }
     if completion.get("purpose").and_then(Value::as_str) != Some(TEAM_SIGNED_PURPOSE) {
         return Err(format!(
             "the signed Team-signed set has wrong purpose {:?}",
             completion.get("purpose")
         ));
+    }
+    if completion.get("key").and_then(Value::as_str) != Some(expected_tree_key) {
+        return Err(format!(
+            "the signed Team-signed set is for tree {:?}, not {expected_tree_key}",
+            completion.get("key")
+        ));
+    }
+    if !completion.get("files").is_some_and(Value::is_object) {
+        return Err("the signed Team-signed set has no files object".to_owned());
     }
     Ok(completion)
 }
@@ -57,7 +74,8 @@ pub(super) fn fetch_team_signed_completion(
         cmux_signed_envelope::upgrade_ratchet::is_armed(&ratchet, TEAM_SIGNED_RATCHET_SCOPE)?;
     if let Some(envelope) = get_small(&team_signed_signed_url(base, tree_key), LIVE_MAX_BYTES)? {
         let pq_ratchet = state_root.join(TEAM_SIGNED_PQ_RATCHET);
-        let completion = parse_team_signed_envelope(&envelope, keys, partners, Some(&pq_ratchet))?;
+        let completion =
+            parse_team_signed_envelope(&envelope, tree_key, keys, partners, Some(&pq_ratchet))?;
         cmux_signed_envelope::upgrade_ratchet::arm(&ratchet, TEAM_SIGNED_RATCHET_SCOPE)?;
         return Ok(Some(completion));
     }

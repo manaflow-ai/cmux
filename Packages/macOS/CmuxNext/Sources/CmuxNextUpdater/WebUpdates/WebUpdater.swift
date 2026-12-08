@@ -389,7 +389,18 @@ public final class WebUpdater {
         let tag = http?.value(forHTTPHeaderField: "ETag")
         // Never cache an ETag from a refused/unverified response: an attacker could pre-poison
         // the ETag with a future legitimate ETag and freeze updates via 304 Not Modified.
-        return (try WebUpdatePointer.verified(data, keys: keys, channel: channel.rawValue), tag)
+        let pointer = try await Self.verifyPointerOffMain(data, keys: keys, channel: channel.rawValue)
+        return (pointer, tag)
+    }
+
+    /// Runs ML-DSA-87 verification, ratchet disk sync, and `gethostuuid` off `@MainActor`.
+    @concurrent
+    private nonisolated static func verifyPointerOffMain(
+        _ data: Data,
+        keys: WebUpdateKeys,
+        channel: String
+    ) async throws(WebUpdateRefusal) -> WebUpdatePointer {
+        try WebUpdatePointer.verified(data, keys: keys, channel: channel)
     }
 
     /// Throws unless `pointer` suits this app and is newer than what it serves.

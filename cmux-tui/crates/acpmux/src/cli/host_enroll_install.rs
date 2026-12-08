@@ -27,11 +27,15 @@ pub(super) fn bootstrap(r: &dyn Remote, bin: &str, target: &str) -> StepResult {
 acpmux_manifest=$(mktemp)
 trap 'rm -f "$acpmux_manifest"' EXIT
 trap 'exit 130' HUP INT TERM
-if (ulimit -f 128; curl --proto '=https' --tlsv1.2 -fsS --max-time 30 --max-filesize 65536 {signed} -o "$acpmux_manifest" 2>/dev/null); then
+acpmux_code=$(ulimit -f 128; curl --proto '=https' --tlsv1.2 -sS --max-time 30 --max-filesize 65536 -o "$acpmux_manifest" -w '%{http_code}' {signed})
+if [ "$acpmux_code" = "200" ]; then
     printf 'signed\n'
-else
+elif [ "$acpmux_code" = "404" ] || [ "$acpmux_code" = "410" ]; then
     (ulimit -f 128; curl --proto '=https' --tlsv1.2 -fsS --max-time 30 --max-filesize 65536 {legacy} -o "$acpmux_manifest")
     printf 'unsigned\n'
+else
+    printf 'signed channel HTTP %s\n' "$acpmux_code" >&2
+    exit 1
 fi
 cat "$acpmux_manifest""#,
                 signed = shell_quote(&signed_url),

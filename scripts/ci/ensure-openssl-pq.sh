@@ -31,9 +31,15 @@ if [[ "${1:-}" == "--check" ]]; then
 fi
 
 found=""
-IFS=: read -r -a path_dirs < <(printf '%s\n' "${PATH:-}")
-for candidate in "${CMUX_OPENSSL:-}" "${path_dirs[@]/%//openssl}" \
-  /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+candidates=("${CMUX_OPENSSL:-}")
+if [[ -n "${PATH:-}" ]]; then
+  IFS=: read -r -a path_dirs < <(printf '%s\n' "$PATH")
+  for dir in "${path_dirs[@]}"; do
+    [[ -n "$dir" ]] && candidates+=("$dir/openssl")
+  done
+fi
+candidates+=(/opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl)
+for candidate in "${candidates[@]}"; do
   if [[ -n "$candidate" && -x "$candidate" ]] && has_ml_dsa "$candidate"; then
     found="$candidate"
     break
@@ -42,6 +48,8 @@ done
 
 if [[ -z "$found" ]]; then
   cache="${CMUX_OPENSSL_CACHE:-${RUNNER_TOOL_CACHE:-$HOME/.cache}/cmux-openssl/${OPENSSL_SHA256:0:16}}"
+  mkdir -p "$(dirname "$cache")"
+  cache="$(cd "$(dirname "$cache")" && pwd -P)/$(basename "$cache")"
   found="$cache/bin/openssl"
   if ! { [[ -x "$found" ]] && has_ml_dsa "$found"; }; then
     work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/openssl-build.XXXXXX")"
@@ -63,9 +71,16 @@ if [[ -z "$found" ]]; then
       # Staged, then moved into place whole: a build stopped midway never leaves a half-installed cache.
       make install_sw DESTDIR="$work/stage" >"$work/install.log" 2>&1 || { tail -40 "$work/install.log" >&2; exit 1; }
     )
-    mkdir -p "$(dirname "$cache")"
-    rm -rf "$cache"
-    mv "$work/stage$cache" "$cache"
+    stage_parent="$(dirname "$cache")"
+    stage_dir="$(mktemp -d "$stage_parent/.openssl-stage.XXXXXX")"
+    mv "$work/stage$cache" "$stage_dir/install"
+    # Atomic publish on the same filesystem without deleting an already-published cache
+    # that a sibling runner job may be executing concurrently.
+    if mv "$stage_dir/install" "$cache" 2>/dev/null; then
+      rmdir "$stage_dir" 2>/dev/null || true
+    else
+      rm -rf "$stage_dir"
+    fi
     has_ml_dsa "$found" || { echo "ensure-openssl-pq: the built $found has no ML-DSA" >&2; exit 1; }
   fi
 fi

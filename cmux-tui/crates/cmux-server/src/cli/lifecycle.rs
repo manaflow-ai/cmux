@@ -168,6 +168,7 @@ fn apply_channel(
                 store.apply_envelope_outcome(&request, fetcher)?
             }
             Err(err) if err.kind == ExitKind::NotFound => {
+                store.require_legacy_allowed(&channel)?;
                 let manifest = fetch_small(fetcher, &url, MANIFEST_LIMIT)?;
                 let signature = fetch_small(fetcher, &format!("{url}.sig"), 1024)?;
                 let request = ApplyRequest {
