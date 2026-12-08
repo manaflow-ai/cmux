@@ -1097,3 +1097,31 @@ async fn a_failed_probe_is_due_again_after_minutes() {
     );
     assert!(hub.stale_acp_probes(soon).await.is_empty(), "one probe per claim");
 }
+
+/// A probe refused for a sign-in shows the harness signed out in the health rows when its own check
+/// could not tell (agy: auth unknown), so the picker offers Log In instead of a bare "Unavailable".
+#[tokio::test]
+async fn a_probe_refused_for_sign_in_shows_signed_out_health() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let row = |id: &str| -> crate::harness_health::HarnessHealth {
+        serde_json::from_value(json!({
+            "id": id, "program": "agy", "path": null, "channel": "standalone", "package": null,
+            "version": "1.5.26", "latest": null, "latestCheckedAt": null, "outdated": false,
+            "auth": "unknown", "authDetail": null, "login": "agy acp --login", "update": null,
+            "problem": null, "checkedAt": 1, "autoUpdate": true, "lastAutoUpdate": null,
+        }))
+        .unwrap()
+    };
+    hub.record_probe_error("antigravity", "Authentication required (code -32000)".into()).await;
+    hub.record_probe_error("opencode", "the model probe timed out after 60 s".into()).await;
+    let rows = hub.with_probe_sign_in(vec![row("antigravity"), row("opencode")]);
+    assert_eq!(rows[0].auth, crate::harness_health::Auth::SignedOut);
+    assert_eq!(rows[0].auth_detail.as_deref(), Some("Authentication required (code -32000)"));
+    assert_eq!(rows[1].auth, crate::harness_health::Auth::Unknown, "a timeout is no sign-in");
+    hub.clear_probe_error("antigravity").await;
+    let rows = hub.with_probe_sign_in(vec![row("antigravity")]);
+    assert_eq!(rows[0].auth, crate::harness_health::Auth::Unknown);
+}

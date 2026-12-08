@@ -80,7 +80,7 @@ impl Hub {
             let hub = self.clone();
             tokio::spawn(async move { hub.auto_update_harnesses().await });
         }
-        Ok(json!({"harnesses": rows}))
+        Ok(json!({"harnesses": self.with_probe_sign_in(rows)}))
     }
 
     /// `_acpmux/harness/update {ids?}` (Update Everything, cx-1mbnu): checks
@@ -272,5 +272,29 @@ impl Hub {
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }
+    }
+
+    /// `rows` with a model probe's sign-in refusal shown as signed out: a harness whose own check
+    /// could not tell (`Auth::Unknown`: `agy` keeps its sign-in where no file check reads it) but
+    /// whose probe was refused for a sign-in ("Authentication required") offers its Log In, not a
+    /// bare "Unavailable" (Leo Int 2026-12-08: the Antigravity tab said Unavailable with nothing to
+    /// pick or sign in to). A sign-in clears the probe error (`changed_acp_fingerprints`), and so this.
+    pub(super) fn with_probe_sign_in(
+        &self,
+        mut rows: Vec<crate::harness_health::HarnessHealth>,
+    ) -> Vec<crate::harness_health::HarnessHealth> {
+        let errors = self.probe_errors.lock().unwrap_or_else(|e| e.into_inner());
+        for row in &mut rows {
+            if row.auth != crate::harness_health::Auth::Unknown || row.login.is_none() {
+                continue;
+            }
+            if let Some(error) =
+                errors.get(&row.id).filter(|e| crate::harness_health::names_sign_in(e))
+            {
+                row.auth = crate::harness_health::Auth::SignedOut;
+                row.auth_detail = Some(error.clone());
+            }
+        }
+        rows
     }
 }
