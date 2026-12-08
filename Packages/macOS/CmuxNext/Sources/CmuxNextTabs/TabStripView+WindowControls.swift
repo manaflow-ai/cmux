@@ -56,7 +56,7 @@ extension TabStripView {
         guard let window else { return 0 }
         let host = window as? TitlebarAccessoryHosting
         let (strip, shown, moving) = restingWindowRect()
-        let padding = (isPaneTabRow && CornerFlush.isShellActive) ? 0 : metrics.endGap(scale: window.backingScaleFactor)
+        let padding = (isPaneTabRow && CornerFlush.current.isOn) ? 0 : metrics.endGap(scale: window.backingScaleFactor)
         let resting = Self.windowControlsInset(strip: strip, shown: shown, lights: WindowTitlebar.trafficLightsFrame(in: window),
                                                accessory: host?.titlebarAccessoryFrame, padding: padding)
         // On the way, the larger of the inset it shows and the one it rests with: a column leaving
