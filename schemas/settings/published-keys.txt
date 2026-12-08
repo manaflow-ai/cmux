@@ -590,12 +590,6 @@ feed.mirrorNotifications.terminal
 feed.needsYouInChief
 files.textEditor
 focus.inactiveTabStyle
-focusRing.color
-focusRing.contrast
-focusRing.enabled
-focusRing.showWhenSinglePane
-focusRing.style
-focusRing.width
 freeModel.enabled
 history.closed.maxAgeDays
 history.closed.maxGroups

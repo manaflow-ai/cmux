@@ -193,8 +193,6 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var closeFocus: CloseFocusPolicy = CloseFocusSetting.fallback
     /// `layout.defaultColumnWidth`; two thirds when unset or invalid.
     public var defaultColumnWidth: Double = DefaultColumnWidthSetting.fallback
-    /// `focusRing.*`.
-    public var focusRing = FocusRingSettings()
     /// `sidebar.border` and `sidebar.borderWidth`; an unset border follows `chromeStyle`.
     public var sidebarBorder = SidebarBorder()
     public var appearanceMode: AppearanceMode = AppearanceModeSetting.fallback // `appearance.mode`; `system` when unset or invalid
@@ -469,7 +467,6 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
         ColumnLayoutSettings.parse(root, into: &snapshot)
         CmuxConfigSnapshot.parsePanePlacement(root, into: &snapshot)
         CmuxConfigSnapshot.parseWorkspaceList(root, into: &snapshot)
-        snapshot.focusRing = PaneRingConfigParser.focusRing(root, diagnostics: &snapshot.diagnostics)
         snapshot.attention = PaneRingConfigParser.attention(root, diagnostics: &snapshot.diagnostics)
         snapshot.windowBackground = WindowBackgroundSetting.parse(root, diagnostics: &snapshot.diagnostics)
         snapshot.inactiveWindowDim = WindowBackgroundSetting.parseInactiveDim(root, diagnostics: &snapshot.diagnostics)

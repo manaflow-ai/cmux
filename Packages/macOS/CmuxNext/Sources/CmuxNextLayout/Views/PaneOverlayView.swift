@@ -5,14 +5,13 @@ import Observation
 import QuartzCore
 
 /// Non-interactive pane overlay, framed on the pane's cell: the subtle
-/// hairline border, the focus ring or glow (`focusRing.*`, theme gray by
-/// default, never blue) and the attention ring of an unread notification
+/// hairline border and the attention ring of an unread notification
 /// (`notifications.attention.*`) on the rounded content area below the
 /// header (tab strip, browser toolbar), beside a vertical tab list, also on
 /// a floating card, and the inactive dim over the whole padded pane, rounded
 /// only where the content area is (a floating card: all four corners). It lives in the
 /// layout's `OverlayPlane`, above content child windows, and only strokes
-/// inside the content area: it never changes a pane frame or inset. A ring
+/// inside the content area: it never changes a pane frame or inset. An attention ring
 /// hides the border while it shows.
 final class PaneOverlayView: NSView {
     /// The pane border: shown, width in points (nil = one device pixel) and
@@ -52,20 +51,12 @@ final class PaneOverlayView: NSView {
     }
 
     private let border = CALayer()
-    private let ring = CALayer()
-    private let glowClip = CALayer()
-    private let glow = CALayer()
     private let attention = CALayer()
     /// The attention ring's layer (for the glow, `PaneOverlayView+Glow`).
     var attentionLayer: CALayer { attention }
-    /// The focus glow's shadow path (for tests).
-    var glowShadowPath: CGPath? { glow.shadowPath }
     /// Ring outlines this overlay stroked (a rounded rect stroked into a path, for a shadow; HOT PATH AUDIT motion-frame).
     private(set) var ringOutlineBuilds = 0
     private let dimLayer = CALayer()
-    /// The ring flashed when focus arrives without a click (`focus.flashOnMove`): its own layer, so
-    /// the ring's opacity updates never cut the flash short.
-    private let focusFlash = CALayer()
     /// The wallpaper's rim light on the content edge (`appearance.wallpaperLighting`, ``WallpaperRimLayer``).
     private lazy var wallpaperRim = WallpaperRimLayer(host: self)
     /// Chats sit directly on the window glass. These decorative layers otherwise draw above
@@ -73,7 +64,7 @@ final class PaneOverlayView: NSView {
     var showsContentFrame = true {
         didSet {
             guard showsContentFrame != oldValue else { return }
-            for layer in [border, ring, glowClip, focusFlash] { layer.isHidden = !showsContentFrame }
+            border.isHidden = !showsContentFrame
             wallpaperRim.suppressed = !showsContentFrame
             accentGlowLayer?.isHidden = !showsContentFrame
         }
@@ -90,12 +81,10 @@ final class PaneOverlayView: NSView {
     /// Floating panes: the dim covers the whole rounded card, tabs included
     /// (``setShape(padding:cornerRadius:bands:wholeCard:clip:)``).
     private var wholeCard = false
-    private var focusRing = FocusRingSettings()
     /// The theme's glow around the focused pane (`appearance.accentGlow.*`), `PaneOverlayView+AccentGlow`.
     var accentGlow: ThemeFlourishes.Glow?
     /// Its layer, made only once a theme sets a glow (none otherwise).
     var accentGlowLayer: CALayer?
-    private var ringAlphaOverride: CGFloat?
     private var attentionSettings = AttentionSettings()
     /// The attention ring glows (`notifications.attention.ringStyle` glow), `PaneOverlayView+Glow`.
     var ringGlows: Bool { attentionSettings.ringStyle == .glow }
@@ -119,17 +108,11 @@ final class PaneOverlayView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        glowClip.masksToBounds = true
-        glowClip.addSublayer(glow)
-        glow.shadowOffset = .zero
-        glow.shadowOpacity = 1
-        for sublayer in [dimLayer, border, ring, glowClip, attention, focusFlash] {
+        for sublayer in [dimLayer, border, attention] {
             sublayer.opacity = 0
             layer?.addSublayer(sublayer)
         }
         layer?.addSublayer(wallpaperRim)
-        glow.opacity = 1
-        ring.borderWidth = 1
         applyRingGlow()
     }
 
@@ -153,7 +136,7 @@ final class PaneOverlayView: NSView {
     var attentionOpacity: Float { attention.opacity }
 
     /// Whether the focus ring or glow is showing (for `debug.layers`).
-    var showsRing: Bool { showsContentFrame && (ring.opacity > 0 || glowClip.opacity > 0) }
+    var showsRing: Bool { false }
     /// Whether the hairline border is showing (for `debug.layers`).
     var showsBorder: Bool { showsContentFrame && border.opacity > 0 }
 
@@ -232,7 +215,7 @@ final class PaneOverlayView: NSView {
     var dimOpacity: Float { dimLayer.opacity }
     var dimFades: Bool { dimLayer.animation(forKey: "opacity") != nil }
     /// The color the focus ring strokes with (for tests).
-    var ringColor: CGColor? { ring.borderColor }
+    var ringColor: CGColor? { nil }
     /// The border's line width in points and color override (for tests).
     var borderWidth: CGFloat { border.borderWidth }
     var borderColor: ThemeRGB? { borderStyle.color }
@@ -249,8 +232,6 @@ final class PaneOverlayView: NSView {
         let meetsClip = areaIsSquare && clipCorners.radius > 0 && !clipCorners.corners.isEmpty
         let radius = meetsClip ? min(clipCorners.radius, min(rect.width, rect.height) / 2) : ownRadius
         let corners = meetsClip ? clipCorners.corners : Self.allCorners
-        let ringRadius = focusRing.cornerRadius.map { min($0, min(rect.width, rect.height) / 2) } ?? radius
-        let ringCorners = focusRing.cornerRadius == nil ? corners : Self.allCorners
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for sublayer in [border, attention] {
@@ -258,12 +239,7 @@ final class PaneOverlayView: NSView {
             sublayer.cornerRadius = radius
             sublayer.maskedCorners = corners
         }
-        for sublayer in [ring, glowClip, focusFlash] {
-            sublayer.frame = rect
-            sublayer.cornerRadius = ringRadius
-            sublayer.maskedCorners = ringCorners
-        }
-        layoutAccentGlow(rect: rect, radius: ringRadius)
+        layoutAccentGlow(rect: rect, radius: radius)
         dimLayer.frame = padded
         // The dim covers the whole padded rect. A whole card rounds all four
         // of its corners; any other pane only the corners the content area
@@ -278,19 +254,8 @@ final class PaneOverlayView: NSView {
         }
         dimLayer.cornerRadius = wholeCard ? PaneChromeGeometry.cornerRadius(for: padded, style: style) : ownRadius
         dimLayer.maskedCorners = dimCorners
-        glow.frame = glowClip.bounds
-        glow.cornerRadius = ringRadius
-        glow.maskedCorners = ringCorners
         border.borderWidth = borderStyle.width ?? PaneChromeGeometry.hairlineWidth(scale: scale)
-        ring.borderWidth = focusRing.width
-        focusFlash.borderWidth = max(focusRing.width, Self.flashMinimumWidth)
-        glow.borderWidth = focusRing.width
-        glow.shadowRadius = max(2, focusRing.width * LayoutTunables.focusGlowRadiusFactor.value)
-        // The shadow of the border it strokes, given: Core Animation needs no offscreen pass to find it (as `attention`).
-        // Only for a layer that can show a shadow (stroking the outline is the frame's largest allocation of ours).
         ringShape = (rect.size, radius, corners)
-        let glowPath = focusRing.effectiveStyle == .glow ? outline(rect.size, ringRadius, focusRing.width, ringCorners) : nil
-        if glowPath != nil || glow.shadowPath != nil { glow.shadowPath = glowPath }
         attention.borderWidth = attentionSettings.width
         refreshAttentionShadowPath()
         wallpaperRim.place(rect, cornerRadius: radius, lineWidth: max(1, border.borderWidth))
@@ -317,7 +282,6 @@ final class PaneOverlayView: NSView {
         if path != nil || attention.shadowPath != nil { attention.shadowPath = path }
     }
 
-    /// `showsRing`: this pane is focused and the ring should mark it.
     /// `attention`: the pane's unread mark, nil when none.
     /// Hides the overlay inside `rects` (its own coordinates): a docked
     /// column covering this strip pane, a pane in front of it. Empty removes the mask.
@@ -330,23 +294,21 @@ final class PaneOverlayView: NSView {
         applyExclusionMask(rects, on: layer)
     }
 
-    func update(showsRing: Bool, dim: CGFloat, dimFill: DimFill = .pane, focusRing: FocusRingSettings,
-                accentGlow: ThemeFlourishes.Glow? = nil, ringAlphaOverride: CGFloat? = nil,
+    func update(dim: CGFloat, dimFill: DimFill = .pane,
+                accentGlow: ThemeFlourishes.Glow? = nil,
                 border borderStyle: Border, attention mark: AttentionMark?, attentionSettings: AttentionSettings,
-                readByEntry: Bool = false, focused: Bool = false, flashesFocus: Bool = false, animated: Bool) {
+                readByEntry: Bool = false, focused: Bool = false, animated: Bool) {
         self.dimFill = dimFill
         // The pane's own look and flash count: an agent chat's or a terminal's. A ring going away
         // keeps its pane's look through its dismiss flash.
         attentionAgentChat = mark?.agentChat ?? attentionMark?.agentChat ?? attentionAgentChat
         let attentionSettings = attentionSettings.surface(agentChat: attentionAgentChat)
-        let shapeChanged = focusRing != self.focusRing || attentionSettings != self.attentionSettings
+        let shapeChanged = attentionSettings != self.attentionSettings
             || borderStyle.width != self.borderStyle.width || accentGlow != self.accentGlow
         let showsBorder = borderStyle.shows
         let glowChanged = attentionSettings.ringStyle != self.attentionSettings.ringStyle
         self.borderStyle = borderStyle
-        self.focusRing = focusRing
         self.accentGlow = accentGlow
-        self.ringAlphaOverride = ringAlphaOverride
         self.attentionSettings = attentionSettings
         if shapeChanged { layoutLayers() }
         if glowChanged {
@@ -357,38 +319,23 @@ final class PaneOverlayView: NSView {
             if !ringGlows { attention.removeAnimation(forKey: "attention-dismiss-glow") }
             CATransaction.commit()
         }
-        let style = showsRing ? focusRing.effectiveStyle : .none
         // A ring that rests invisible (the flash look) keeps the border.
         let marksAttention = mark != nil && attentionSettings.drawsRing
             && Motion.attentionRestingOpacity(attentionSettings, look: AttentionHighlightLook.tunable.value) > 0
-        // Focus moving between panes never crossfades two rings (cx-f6i7): a
-        // ring or glow leaving goes at once and the one arriving eases in, as
-        // a hover fill does; the plain border comes back at once under a ring
-        // that leaves and fades under one that arrives. The dim is one pane's
-        // state and fades both ways.
-        let targets: [(CALayer, Float)] = [
-            (ring, style == .ring ? 1 : 0), (glowClip, style == .glow ? 1 : 0),
-            (border, showsBorder && style == .none && !marksAttention ? 1 : 0),
-        ]
-        // Split before either write: once a leaving layer is set, it no longer reads as leaving.
-        let leaving = targets.map { layer, value in layer === border ? value > layer.opacity : value < layer.opacity }
-        Motion.panes.transaction(nil) {
-            for ((layer, value), leaves) in zip(targets, leaving) where leaves {
-                layer.removeAnimation(forKey: "opacity")
-                layer.opacity = value
+        let targetOpacity: Float = showsBorder && !marksAttention ? 1 : 0
+        let leaving = targetOpacity < border.opacity
+        if leaving {
+            Motion.panes.transaction(nil) {
+                border.removeAnimation(forKey: "opacity")
+                border.opacity = targetOpacity
+            }
+        } else {
+            Motion.feedback.transaction(animated ? .focus : nil) {
+                border.opacity = targetOpacity
             }
         }
-        Motion.feedback.transaction(animated ? .focus : nil) {
-            for ((layer, value), leaves) in zip(targets, leaving) where !leaves { layer.opacity = value }
-        }
-        applyAccentGlowOpacity(shows: (showsRing || focused) && accentGlow != nil, animated: animated)
+        applyAccentGlowOpacity(shows: focused && accentGlow != nil, animated: animated)
         Motion.feedback.transaction(animated ? .paneDim : nil) { dimLayer.opacity = Float(dim) }
-        if Self.flashesFocus(wasFocused: isFocusedPane, focused: focused, requested: flashesFocus, ringShows: style != .none) {
-            Motion.feedback.set(focusFlash, "opacity", to: Float(0), fade: .focusFlash, from: Float(1))
-        } else if !focused, focusFlash.animation(forKey: "opacity") != nil {
-            // Focus moved on: the flash leaves with it.
-            focusFlash.removeAnimation(forKey: "opacity")
-        }
         isFocusedPane = focused
         applyAttention(mark, readByEntry: readByEntry, animated: animated)
         applyColors()
@@ -457,15 +404,6 @@ final class PaneOverlayView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            let ringColor = Palette.paneFocusRing(focusRing, override: ringAlphaOverride)
-            ring.borderColor = ringColor.cgColor
-            // The flash marks a move, so it draws at least at standard contrast.
-            let flashAlpha = max(ringAlphaOverride ?? focusRing.contrast.ringAlpha, FocusRingContrast.standard.ringAlpha)
-            focusFlash.borderColor = Palette.paneFocusRing(focusRing, override: flashAlpha).cgColor
-            let glowAlpha = ringColor.alphaComponent * LayoutTunables.focusGlowAlpha.value
-            glow.borderColor = ringColor.withAlphaComponent(glowAlpha).cgColor
-            // A `shadowPath` shadow is opaque where the border's alpha shaded it before: carry that alpha in the color.
-            glow.shadowColor = ringColor.withAlphaComponent(ringColor.alphaComponent * glowAlpha).cgColor
             let attentionColor = (attentionMark?.color ?? dismissingColor)?.nsColor ?? attentionSettings.color?.nsColor ?? attentionLook.defaultColor
             attention.borderColor = attentionColor.cgColor
             attention.shadowColor = attentionColor.cgColor

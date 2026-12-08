@@ -40,8 +40,6 @@ struct PaletteMenuVocabularyTests {
     /// asking for anything reads "Toggle …". The Debug-menu ones keep the verb, which their menu item needs.
     @Test func settingTogglesAreNamedByTheirSetting() {
         let renamed: [ActionID: String] = [
-            "focusRing.toggle": "Focus Ring",
-            "focusRing.singlePane.toggle": "Focus Ring for a Single Pane",
             "appearance.paneBorder.toggle": "Pane Borders",
             "appearance.paneBorderWidth.toggle": "Thick Pane Borders",
             "appearance.paneCorners.toggle": "Rounded Pane Corners",

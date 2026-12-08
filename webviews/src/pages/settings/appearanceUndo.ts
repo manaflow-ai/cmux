@@ -25,12 +25,6 @@ const MOVED_LOOK_KEYS: readonly string[] = [
   "layout.paneBorder",
   "layout.paneBorderColor",
   "layout.paneBorderWidth",
-  "focusRing.enabled",
-  "focusRing.style",
-  "focusRing.contrast",
-  "focusRing.color",
-  "focusRing.width",
-  "focusRing.showWhenSinglePane",
   "terminal.fontFamily",
   "terminal.fontSize",
 ];

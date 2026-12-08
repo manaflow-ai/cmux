@@ -77,10 +77,7 @@ import Testing
     }
 
     private func updateChrome(_ host: PaneHostView) {
-        var ring = FocusRingSettings()
-        ring.enabled = true
-        host.setChrome(showsRing: true, dim: 0, focusRing: ring,
-                       border: PaneOverlayView.Border(shows: true), attention: nil,
+        host.setChrome(dim: 0, border: PaneOverlayView.Border(shows: true), attention: nil,
                        attentionSettings: AttentionSettings(), focused: true, animated: false)
     }
 

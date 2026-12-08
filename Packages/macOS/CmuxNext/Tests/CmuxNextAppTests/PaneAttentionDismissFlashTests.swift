@@ -16,7 +16,7 @@ struct PaneAttentionDismissFlashTests {
     }
 
     private static func update(_ view: PaneOverlayView, mark: AttentionMark?, readByEntry: Bool) {
-        view.update(showsRing: false, dim: 0, focusRing: FocusRingSettings(), border: PaneOverlayView.Border(shows: false),
+        view.update(dim: 0, border: PaneOverlayView.Border(shows: false),
                     attention: mark, attentionSettings: AttentionSettings(), readByEntry: readByEntry, animated: true)
     }
 

@@ -150,13 +150,6 @@ pub(super) struct OpenWith {
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-pub(super) struct RingStyle {
-    pub(super) style: String,
-    pub(super) was_enabled: bool,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
 pub(super) struct Keymap {
     pub(super) preset: String,
     pub(super) changed: Vec<String>,

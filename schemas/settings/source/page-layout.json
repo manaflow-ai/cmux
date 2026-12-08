@@ -246,7 +246,6 @@
               "layout.focusFollowsMouse", "layout.fadeInactivePanes", "layout.scrollAreas", "layout.scrollModifier", "layout.pagesHandleCommandScroll"
             ]},
             {"group": "settings.group.panes"},
-            {"group": "settings.group.focusRing"},
             {"group": "settings.group.themeFlourishes"}
           ]
         }

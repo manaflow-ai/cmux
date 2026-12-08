@@ -37,8 +37,6 @@ enum AgentPaneTheme {
             // The page's own edges (composer, menus, code and tool cards) are
             // mixed from the text color, so it also gets the mode itself.
             "borders": Borders.current.mode.rawValue,
-            // Transcript response focus outlines follow the same optional focus-ring setting.
-            "focusRingEnabled": DesignSettings.shared.focusRing.enabled,
             // appearance.agentSignature: the running line draws the agent's dot glyph (off by default).
             "agentSignature": DesignSettings.shared.agentSignature,
             // Debug Settings agentPane.debug.turnActionsPlacement, pushed with the theme so open

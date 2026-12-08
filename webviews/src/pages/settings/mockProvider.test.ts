@@ -69,7 +69,7 @@ test("writes go over the protocol envelope: revision, changed event, managed ref
 
 test("reset_all keeps the rows marked kept_on_reset_all", async () => {
   const { client, close } = createMockClient({
-    values: { "terminal.fontFamily": "Menlo", "terminal.fontSize": 15, "focusRing.width": 3 },
+    values: { "terminal.fontFamily": "Menlo", "terminal.fontSize": 15, "layout.paneBorderWidth": 2 },
   });
   await client.call("cmux.settings.reset_all", { idempotency_key: key() });
   const rows = await client.call<ListRow[]>("cmux.settings.list", {});

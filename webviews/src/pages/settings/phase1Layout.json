@@ -73,18 +73,6 @@
       "parent": "tabs.verticalTabs",
       "equals": true
     },
-    "focusRing.style": {
-      "parent": "focusRing.enabled",
-      "equals": true
-    },
-    "focusRing.color": {
-      "parent": "focusRing.enabled",
-      "equals": true
-    },
-    "focusRing.showWhenSinglePane": {
-      "parent": "focusRing.enabled",
-      "equals": true
-    },
     "browser.defaultEngine": {
       "parent": "browser.enabled",
       "equals": true
@@ -888,32 +876,6 @@
               "summary": "Control whether cards, panes and chrome draw subtle hairline borders."
             }
           ]
-        },
-        {
-          "id": "focus-style",
-          "title": "Focus and Style",
-          "rows": [
-            {
-              "key": "focusRing.enabled",
-              "title": "Show focus ring",
-              "summary": "Draw a subtle highlight around the currently focused pane."
-            },
-            {
-              "key": "focusRing.style",
-              "title": "Focus ring style",
-              "summary": "Choose the border or glow style for the active pane highlight."
-            },
-            {
-              "key": "focusRing.color",
-              "title": "Focus ring color",
-              "summary": "Accent color used for the active pane highlight."
-            },
-            {
-              "key": "focusRing.showWhenSinglePane",
-              "title": "Show with one pane",
-              "summary": "Keep the focus ring visible even when a workspace has only one pane."
-            }
-          ]
         }
       ],
       "cut": [
@@ -945,7 +907,6 @@
         "appearance.tabShape",
         "appearance.gooeyTabs",
         "layout.paneBorder",
-        "focusRing.contrast",
         "appearance.accentGlow.dark",
         "appearance.accentGlow.light",
         "appearance.accentGlow.radius",

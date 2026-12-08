@@ -58,7 +58,7 @@ import Testing
     }
 
     static func update(_ view: PaneOverlayView, _ mark: AttentionMark?, _ settings: AttentionSettings, readByEntry: Bool = false) {
-        view.update(showsRing: false, dim: 0, focusRing: FocusRingSettings(), border: PaneOverlayView.Border(shows: false),
+        view.update(dim: 0, border: PaneOverlayView.Border(shows: false),
                     attention: mark, attentionSettings: settings, readByEntry: readByEntry, animated: true)
     }
 

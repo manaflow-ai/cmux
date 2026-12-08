@@ -32,7 +32,6 @@ struct SettingsTogglePaletteStateTests {
         tunables.register([GlassLensMode.tunable.descriptor])
         tunables.activate(file: nil)
         AppearanceHandlers.bind(into: services.registry, context: context, tunables: tunables)
-        FocusRingHandlers.bind(into: services.registry, context: context)
         return Fixture(services: services, design: design, tunables: tunables)
     }
 
@@ -41,7 +40,7 @@ struct SettingsTogglePaletteStateTests {
         case newTabAnimations, newWorkspaceAnimations, allAnimations
         case sidebarAnimations, tabAnimations, paneAnimations, overlayAnimations, hoverCardAnimations
         case homeAnimations, cursorAnimations, indicatorAnimations, feedbackAnimations, webAnimations
-        case paneBorders, panePadding, paneCorners, focusRing, singlePaneFocusRing, thickPaneBorders
+        case paneBorders, panePadding, paneCorners, thickPaneBorders
         case glassLens, actionLatencyHUD
 
         var testDescription: String { rawValue }
@@ -64,8 +63,6 @@ struct SettingsTogglePaletteStateTests {
             case .paneBorders: "appearance.paneBorder.toggle"
             case .panePadding: "appearance.panePadding.toggle"
             case .paneCorners: "appearance.paneCorners.toggle"
-            case .focusRing: "focusRing.toggle"
-            case .singlePaneFocusRing: "focusRing.singlePane.toggle"
             case .thickPaneBorders: "appearance.paneBorderWidth.toggle"
             case .glassLens: "appearance.glass.lens.toggle"
             case .actionLatencyHUD: "debug.actionLatencyHUD"
@@ -108,14 +105,6 @@ struct SettingsTogglePaletteStateTests {
             case .panePadding: chrome.padding = on ? 6 : 0; design.setPaneChrome(chrome)
             case .paneCorners: chrome.cornerRadius = on ? 6 : 0; design.setPaneChrome(chrome)
             case .thickPaneBorders: chrome.borderWidth = on ? 2 : nil; design.setPaneChrome(chrome)
-            case .focusRing:
-                // The row covers every pane ring (`DesignSettings.showsAnyPaneRing`): off is no ring of any kind.
-                design.focusRing.enabled = on
-                if !on {
-                    design.attention.terminalRing = .none
-                    design.attention.agentChatRing = .none
-                }
-            case .singlePaneFocusRing: design.focusRing.showsForSinglePane = on
             case .glassLens: GlassLensMode.choose(on ? .lens : .plain, in: f.tunables)
             case .actionLatencyHUD: on ? f.services.actionLatencyHUD.show(over: nil) : f.services.actionLatencyHUD.hide()
             default: Issue.record("\(self) has no setter")

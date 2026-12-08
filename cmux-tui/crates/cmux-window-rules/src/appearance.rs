@@ -123,32 +123,6 @@ pub fn appearance(ask: AppearanceAsk) -> Appearance {
     Appearance::Apply { level, theme_action: forwarded, properties }
 }
 
-/// One cmux.json edit: the key path under the root and its value.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Edit {
-    pub path: Vec<&'static str>,
-    pub value: EditValue,
-}
-
-/// A value an edit writes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(untagged)]
-pub enum EditValue {
-    Text(String),
-    Flag(bool),
-}
-
-/// Choosing a focus ring style also turns the ring on.
-pub fn focus_ring_style(style: &str, was_enabled: bool) -> Vec<Edit> {
-    let mut edits =
-        vec![Edit { path: vec!["focusRing", "style"], value: EditValue::Text(style.to_owned()) }];
-    if !was_enabled {
-        edits.push(Edit { path: vec!["focusRing", "enabled"], value: EditValue::Flag(true) });
-    }
-    edits
-}
-
 /// A line of the Base Keymap toast.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

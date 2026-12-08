@@ -30,7 +30,6 @@ enum ClassicSettingRename {
 
     static let entries: [Entry] = [
         Entry(classic: ["paneBorderColor"], next: ["layout", "paneBorderColor"], transform: identity),
-        Entry(classic: ["activePaneBorderColor"], next: ["focusRing", "color"], transform: identity),
         Entry(classic: ["notifications", "paneFlashColor"], next: ["notifications", "attention", "color"], transform: identity),
         Entry(classic: ["notifications", "paneFlash"], next: ["notifications", "attention", "flash"], transform: identity),
         Entry(classic: ["notifications", "paneFlashOnTyping"], next: ["notifications", "attention", "flashOnTyping"], transform: identity),
