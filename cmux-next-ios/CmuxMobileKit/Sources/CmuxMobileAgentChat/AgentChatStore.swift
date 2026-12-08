@@ -28,8 +28,6 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var startedAt: Date?
     public var endedAt: Date?
     public var errorText: String?
-    /// Why the turn ended, from acpmux (`turnEndReason`); nil for a completed turn or an older daemon.
-    public var endReason: String?
     /// The model request is being retried (attempt, of at most), while the turn runs.
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
@@ -1231,8 +1229,6 @@ public final class AgentChatStore {
         case .queuePaused(let paused, let reason):
             queuePaused = paused
             queuePauseReason = paused ? reason : nil
-        case .turnEndReason(let turnId, let reason):
-            mutateTurn(turnId) { turn in turn.endReason = reason }
         case .turnResult(let turnId, let status, let errorText, let at):
             mutateTurn(turnId) { turn in
                 turn.retry = nil
@@ -1471,7 +1467,7 @@ public final class AgentChatStore {
         case .userMessage(_, _, let turnId, _, _):
             inSpilledTurn = spilledTurnIDs.contains(turnId)
             return inSpilledTurn
-        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnEndReason(let turnId, _), .turnSeq(let turnId, _),
+        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
              .promptSeq(let turnId, _), .promptFrom(let turnId, _):
             return spilledTurnIDs.contains(turnId)
         case .update:

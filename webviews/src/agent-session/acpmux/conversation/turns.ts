@@ -162,35 +162,10 @@ export function spanDuration(t: Translate, ms: number): string | undefined {
 export const toolCalls = (t: Translate, count = 0) => t("turn.toolCalls", { n: count });
 
 /// How a turn's time reads by how it ended: a turn killed by an API error (429, capacity refusal) says so, never "Worked for" (a coordinator looped on 429s for hours and every dead turn read as work). `turnTimeKey` is the same choice for labels that draw the time themselves (TurnRows.tsx WorkedLabel's TimedLabel).
-///
-/// A turn that did not complete reads by acpmux's `endReason` (hub/turn_end_reason.rs): only the person's own Stop says "You stopped" (Leo, 2026-11-30: "this wasn't an i stopped case though", on turns a 429 and a queued message ended). A stop with no reason (an older daemon, a local Esc) reads "Stopped after", not "You stopped".
-export type TurnTimeKey =
-  | "turn.failedAfter"
-  | "turn.stopped"
-  | "turn.stoppedAfter"
-  | "turn.interruptedForMessage"
-  | "turn.pausedCapacity"
-  | "turn.usageLimited"
-  | "turn.forkedAfter"
-  | "turn.worked";
-export function turnTimeKey(row: AcpmuxRow): TurnTimeKey {
-  const failed = row.status === "failed" || row.status === "error";
-  const stopped = row.status === "cancelled" || row.status === "interrupted";
-  if (!failed && !stopped) return "turn.worked";
-  switch (row.endReason) {
-    case "capacity":
-      return "turn.pausedCapacity";
-    case "rate_limit":
-      return "turn.usageLimited";
-    case "message":
-      return "turn.interruptedForMessage";
-    case "fork":
-      return "turn.forkedAfter";
-    case "person_stop":
-      return "turn.stopped";
-  }
-  if (failed) return "turn.failedAfter";
-  return "turn.stoppedAfter";
+export function turnTimeKey(row: AcpmuxRow): "turn.failedAfter" | "turn.stopped" | "turn.worked" {
+  if (row.status === "failed" || row.status === "error") return "turn.failedAfter";
+  if (row.status === "cancelled" || row.status === "interrupted") return "turn.stopped";
+  return "turn.worked";
 }
 
 const turnTimeLabel = (t: Translate, row: AcpmuxRow, time: string) => t(turnTimeKey(row), { time });

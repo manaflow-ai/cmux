@@ -407,22 +407,18 @@ impl Hub {
                     let stop = v.get("stopReason").cloned().unwrap_or(Value::Null);
                     // Its last reply's claims, checked against its own runs (`claim_check.rs`).
                     self.append_claim_checks(session, turn_id);
+                    self.append(
+                        session,
+                        "mux",
+                        "turn_end",
+                        json!({"stopReason": stop, "turnId": turn_id, "turnSeq": turn_seq}),
+                    );
                     // A turn a Stop was stopping ended as the Stop's, whatever stop reason its agent
                     // gave: an adapter that answers the cancel `end_turn` still stopped, so clients
                     // offer Continue on it. Not one whose agent runs on into the next turn.
                     let stopped =
                         stop.as_str() == Some("cancelled") || (was_stopping && !carries_on);
                     let status = if stopped { "cancelled" } else { "completed" };
-                    let mut end =
-                        json!({"stopReason": stop, "turnId": turn_id, "turnSeq": turn_seq});
-                    // Why it ended, on the provisional row too (`turn_end_reason.rs`).
-                    if let Some(r) = crate::hub::turn_end_reason::reason(
-                        session,
-                        &json!({"status": status, "turnId": turn_id}),
-                    ) {
-                        end["endReason"] = json!(r);
-                    }
-                    self.append(session, "mux", "turn_end", end);
                     let mut msg = json!({"status": status, "stopReason": stop, "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
                     // What the turn spent, where its harness says, for a goal's token budget:
                     // its input as reported (the cache's reads in it, for an ACP harness that
@@ -664,8 +660,7 @@ impl Hub {
                 "turn_end",
                 json!({"stopReason": stop, "turnId": turn_id, "turnSeq": 0}),
             );
-            let mut msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
-            crate::hub::turn_end_reason::stamp(session, &mut msg);
+            let msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
             self.record_last_turn(session, &msg);
             self.append(session, "mux", "turn_result", msg);
             self.reset_stream(session);

@@ -150,9 +150,6 @@ impl Hub {
     /// and the next one be about to start. A Stop of an idle chat with nothing queued holds nothing.
     pub async fn person_stop(self: &Arc<Self>, session: &Arc<Session>) -> Result<(), RpcError> {
         let turn = session.turn().map(|t| t.turn_id);
-        if let Some(turn) = &turn {
-            super::turn_end_reason::note(session, turn, "person_stop");
-        }
         if turn.is_some() || session.queued() > 0 {
             self.hold_agent_messages(session, turn.as_deref().unwrap_or_default());
         }
@@ -431,9 +428,6 @@ impl Hub {
         // A chat a cmux terminal drives stops that terminal's turn (`terminal_input.rs`).
         if let Some(stopped) = self.stop_in_terminal(session).await {
             return stopped;
-        }
-        if let Some(turn) = session.turn() {
-            super::turn_end_reason::note(session, &turn.turn_id, "stop");
         }
         self.cancel_preserving_queued(session, None).await
     }

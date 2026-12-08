@@ -257,65 +257,6 @@ const longCommandRows = [
   summary(2.6, { id: "gallery-long-commands-summary", status: "completed", toolCount: 2 }),
 ];
 
-/// A turn's end by why it ended (acpmux `endReason`, hub/turn_end_reason.rs): only the person's own
-/// Stop reads "You stopped" (Leo, 2026-11-30: "this wasn't an i stopped case though", on turns a 429
-/// and a queued message ended). One case per reason, the same turn each time.
-function turnEndReasonCases(promptText: string) {
-  const ended = (note: string, fields: Partial<AcpmuxRow>) => ({
-    note,
-    snapshot: chat([
-      user(promptText, 10),
-      activity(
-        [thought("Find where the fetch helper gives up."), tool("Read src/net/client.ts", "read", "completed")],
-        9.8,
-      ),
-      assistant("The helper throws on the first failure. I'll wrap it in a retry loop next.", 9.5),
-      summary(1, { toolCount: 1, ...fields }),
-    ]),
-  });
-  return {
-    "turn-end-capacity": ended(
-      'A turn the model gateway refused with 429 while it waited, then cut: "Paused: no model capacity after 9m 1s", never "You stopped".',
-      {
-        status: "cancelled",
-        durationMs: 541_000,
-        endReason: "capacity",
-      },
-    ),
-    "turn-end-capacity-failed": ended(
-      'A turn that failed on a spent pool ("no non-exhausted claude accounts"): "Paused: no model capacity after 3m".',
-      {
-        status: "failed",
-        durationMs: 180_000,
-        endReason: "capacity",
-        error: "API Error: 429 Request rejected (429) · no non-exhausted claude accounts available",
-      },
-    ),
-    "turn-end-message": ended(
-      'A step acpmux stopped so the agent reads a queued message: "Interrupted for a message after 40s".',
-      {
-        status: "cancelled",
-        durationMs: 40_000,
-        endReason: "message",
-      },
-    ),
-    "turn-end-stop": ended(
-      'A turn something other than the person stopped (an agent, a route switch): "Stopped after 40s".',
-      {
-        status: "cancelled",
-        durationMs: 40_000,
-        endReason: "stop",
-      },
-    ),
-    "turn-end-rate-limit": ended('A turn the account\'s usage limit ended: "Hit the usage limit after 40s".', {
-      status: "failed",
-      durationMs: 40_000,
-      endReason: "rate_limit",
-      error: "You've hit your limit · resets 3pm",
-    }),
-  };
-}
-
 /// One call in the gallery's log: a host bridge call, or `acpmux <method>` for a request the page
 /// sent to the in-page mock daemon (mock.ts).
 type GalleryCall = {
@@ -3164,16 +3105,15 @@ export default agentPaneEntry({
           2.8,
         ),
         assistant("The helper throws on the first failure. I'll wrap it in a retry loop with backoff next.", 2.5),
-        summary(2.33, { status: "cancelled", durationMs: 40_000, toolCount: 1, endReason: "person_stop" }),
+        summary(2.33, { status: "cancelled", durationMs: 40_000, toolCount: 1 }),
       ]),
     },
-    ...turnEndReasonCases(prompt),
     "turn-stopped-then-continued": {
       note: "A stopped turn that a prompt followed: only the last turn can offer Continue, so the earlier stopped turn offers none, and neither does the completed last turn.",
       snapshot: chat([
         user(prompt, 6),
         assistant("The helper throws on the first failure. I'll wrap it in a retry loop with backoff next.", 5.5),
-        summary(5.33, { status: "cancelled", durationMs: 40_000, endReason: "person_stop" }),
+        summary(5.33, { status: "cancelled", durationMs: 40_000 }),
         user("Continue", 4),
         assistant("Retries now back off from 200 ms, doubling up to three tries.", 3),
         summary(3, { status: "completed", durationMs: 60_000 }),

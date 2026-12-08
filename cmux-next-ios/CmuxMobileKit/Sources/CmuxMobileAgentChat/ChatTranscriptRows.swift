@@ -421,7 +421,7 @@ final class ChatTranscriptBuilder {
                 }
                 stretchEnd = stretch.steer?.at
                 WorkedFold.fold(&rows, work: stretch.start..<end, keeping: replyRows, turnID: turnID,
-                                status: turn.status, seconds: seconds, endReason: turn.endReason,
+                                status: turn.status, seconds: seconds,
                                 rowID: stretch.steer.map { "\(WorkedFold.rowID(turnID: turnID))-\($0.promptID)" })
                 // The steer row that opened this stretch ends the one before it.
                 end = stretch.start - (stretch.steer == nil ? 0 : 1)

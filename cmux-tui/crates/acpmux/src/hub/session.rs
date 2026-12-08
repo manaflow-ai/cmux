@@ -433,8 +433,6 @@ pub struct Session {
     /// The turn a Stop is stopping and has not ended yet (`cancel.rs`): the row reads
     /// `stopping` until it ends, never ended while its agent still works on it.
     pub(super) stopping: StdMutex<Option<String>>,
-    /// Why the running turn is ending, for its `endReason` (`turn_end_reason.rs`).
-    pub(super) end_cause: StdMutex<super::turn_end_reason::EndCause>,
     /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
     /// that turn's prompt, failing as its process ends, answers as the forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,

@@ -138,12 +138,7 @@ struct AcpmuxRecords {
             case "failed": .failed
             default: .completed
             }
-            let result = AgentSessionEvent.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)
-            // A turn from before `endReason` that acpmux carried into the next was cut for a message.
-            let reason = msg["endReason"]?.stringValue
-                ?? (status == .cancelled && msg["carriedTo"]?.stringValue != nil ? "message" : nil)
-            guard let reason else { return [result] }
-            return [result, .turnEndReason(turnId: turnID, reason: reason)]
+            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []

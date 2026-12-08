@@ -23,20 +23,14 @@ struct WorkedFold: Equatable, Sendable {
     /// The fold's row id in the transcript.
     static func rowID(turnID: String) -> String { "wk-\(turnID)" }
 
-    /// The line for a turn that ended `status` after `seconds`, by why it ended (`endReason`, the
-    /// Mac's `turnTimeKey`): only the person's own Stop says "You stopped" (Leo, 2026-11-30: "this
-    /// wasn't an i stopped case though", on turns a 429 and a queued message ended).
-    static func label(status: AgentTurn.Status, seconds: TimeInterval?, endReason: String? = nil) -> String {
-        let time = seconds.flatMap { $0 >= 0 ? duration($0) : nil }
-        func after(_ words: String) -> String { time.map { "\(words) after \($0)" } ?? words }
-        guard status == .failed || status == .cancelled else { return time.map { "Worked for \($0)" } ?? "Worked" }
-        switch endReason {
-        case "capacity": return after("Paused: no model capacity")
-        case "rate_limit": return after("Hit the usage limit")
-        case "message": return after("Interrupted for a message")
-        case "fork": return after("Forked")
-        case "person_stop": return after("You stopped")
-        default: return after(status == .failed ? "Failed" : "Stopped")
+    /// The line for a turn that ended `status` after `seconds` (the Mac's `turnTimeKey`).
+    static func label(status: AgentTurn.Status, seconds: TimeInterval?) -> String {
+        guard let seconds, seconds >= 0 else { return status == .failed ? "Failed" : (status == .cancelled ? "You stopped" : "Worked") }
+        let time = duration(seconds)
+        switch status {
+        case .failed: return "Failed after \(time)"
+        case .cancelled: return "You stopped after \(time)"
+        default: return "Worked for \(time)"
         }
     }
 
@@ -63,8 +57,7 @@ struct WorkedFold: Equatable, Sendable {
     /// nothing folds.
     @discardableResult
     static func fold(_ rows: inout [ChatRow], work: Range<Int>, keeping reply: Set<String>, turnID: String,
-                     status: AgentTurn.Status, seconds: TimeInterval?, endReason: String? = nil,
-                     rowID foldRowID: String? = nil) -> WorkedFold? {
+                     status: AgentTurn.Status, seconds: TimeInterval?, rowID foldRowID: String? = nil) -> WorkedFold? {
         guard !work.isEmpty else { return nil }
         var held: [ChatRow] = []
         var kept: [ChatRow] = []
@@ -78,7 +71,7 @@ struct WorkedFold: Equatable, Sendable {
             }
         }
         guard let at, let first = held.first else { return nil }
-        let fold = WorkedFold(turnID: turnID, label: label(status: status, seconds: seconds, endReason: endReason), rows: held)
+        let fold = WorkedFold(turnID: turnID, label: label(status: status, seconds: seconds), rows: held)
         kept.insert(ChatRow(id: foldRowID ?? rowID(turnID: turnID), turnID: turnID, kind: .worked(fold), gap: first.gap), at: at)
         // What follows the line sits a tool row's gap under it.
         if at + 1 < kept.count { kept[at + 1].gap = min(kept[at + 1].gap, 10) }

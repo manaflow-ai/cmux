@@ -65,9 +65,6 @@ impl Hub {
                     tokio::time::timeout(STEP_NOW_WAIT, ask).await,
                     Ok(Ok(v)) if v["interrupted"] == true
                 );
-                if stopped {
-                    super::turn_end_reason::note(&session, &turn_id, "message");
-                }
                 tracing::warn!(session = %session.id, turn = %turn_id, step, stopped, "a blocker's steer sat unread; stopped the agent's step for it");
                 hub.append(
                     &session,

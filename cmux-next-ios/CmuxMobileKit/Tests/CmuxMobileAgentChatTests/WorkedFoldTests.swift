@@ -86,19 +86,7 @@ import Testing
 
     @Test func aFailedOrStoppedTurnSaysHowItEnded() {
         #expect(Self.fold(Self.rows(ended: .failed))?.label == "Failed after 1m 9s")
-        #expect(Self.fold(Self.rows(ended: .cancelled))?.label == "Stopped after 1m 9s")
-    }
-
-    /// Only the person's own Stop says "You stopped" (Leo, 2026-11-30: "this wasn't an i stopped case though").
-    @Test func aTurnSaysWhyItEnded() {
-        #expect(WorkedFold.label(status: .cancelled, seconds: 69, endReason: "person_stop") == "You stopped after 1m 9s")
-        #expect(WorkedFold.label(status: .cancelled, seconds: 69, endReason: "message") == "Interrupted for a message after 1m 9s")
-        #expect(WorkedFold.label(status: .cancelled, seconds: 541, endReason: "capacity") == "Paused: no model capacity after 9m 1s")
-        #expect(WorkedFold.label(status: .failed, seconds: 180, endReason: "capacity") == "Paused: no model capacity after 3m")
-        #expect(WorkedFold.label(status: .failed, seconds: 40, endReason: "rate_limit") == "Hit the usage limit after 40s")
-        #expect(WorkedFold.label(status: .cancelled, seconds: 40, endReason: "fork") == "Forked after 40s")
-        #expect(WorkedFold.label(status: .cancelled, seconds: nil, endReason: "stop") == "Stopped")
-        #expect(WorkedFold.label(status: .completed, seconds: 40, endReason: "message") == "Worked for 40s")
+        #expect(Self.fold(Self.rows(ended: .cancelled))?.label == "You stopped after 1m 9s")
     }
 
     @Test func aSteeredMessageStaysWhereItWentIn() throws {
