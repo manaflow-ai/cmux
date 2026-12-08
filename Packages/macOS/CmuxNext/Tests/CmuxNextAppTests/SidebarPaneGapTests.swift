@@ -25,11 +25,21 @@ import Testing
         return (window, root)
     }
 
+    /// Pins the main pane gutter as Debug Settings does. `Tunable.override` is read-only, and the store answers an
+    /// override only for a registered tunable once it is active: without both, the pin is not read, the default
+    /// flush corner stays on and the Shell style's sidebar gap (0) leaves no reach to test.
+    private func pinMainPaneGutter(_ value: CGFloat) {
+        let store = TunableStore.shared
+        store.register([ChromeTunables.mainPaneGutter.descriptor])
+        if !store.isActive { store.activate(file: nil) }
+        store.set(ChromeTunables.mainPaneGutter.key, value.tunableValue)
+    }
+
     @Test func curvedCardUsesTheNamedRowToCardGapAndKeepsTheBandPlain() throws {
         let design = DesignSettings.shared
         let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
         defer { design.chromeStyle = before.0; TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, before.1?.tunableValue) }
-        TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, .number(6))
+        pinMainPaneGutter(6)
         let (window, root) = root(style: .shell)
         defer { window.close() }
 
@@ -60,7 +70,7 @@ import Testing
         let design = DesignSettings.shared
         let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
         defer { design.chromeStyle = before.0; TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, before.1?.tunableValue) }
-        TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, .number(6))
+        pinMainPaneGutter(6)
         let (window, root) = root(style: .shell)
         defer { window.close() }
         root.sidebarSide = .right
@@ -88,7 +98,7 @@ import Testing
         let design = DesignSettings.shared
         let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
         defer { design.chromeStyle = before.0; TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, before.1?.tunableValue) }
-        TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, .number(6))
+        pinMainPaneGutter(6)
         let (window, root) = root(style: .shell)
         defer { window.close() }
 
@@ -124,7 +134,7 @@ import Testing
         let design = DesignSettings.shared
         let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
         defer { design.chromeStyle = before.0; TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, before.1?.tunableValue) }
-        TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, .number(6))
+        pinMainPaneGutter(6)
         let (window, root) = root(style: .shell)
         defer { window.close() }
 

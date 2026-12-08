@@ -88,6 +88,9 @@ struct SidebarSlideClockTests {
         design.calmMode = .off
         Motion.reduceMotionOverride = false
         design.chromeStyle = .shell
+        // The store answers an override only for a registered tunable once it is active; without both the pin is not read.
+        TunableStore.shared.register([ChromeTunables.mainPaneGutter.descriptor])
+        if !TunableStore.shared.isActive { TunableStore.shared.activate(file: nil) }
         TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, .number(6))
         defer {
             design.animationsEnabled = saved.0
