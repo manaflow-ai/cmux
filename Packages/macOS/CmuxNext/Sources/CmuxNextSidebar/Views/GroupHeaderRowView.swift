@@ -1,7 +1,7 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
-import Observation
 import QuartzCore
 
 /// Group header (Lawrence 2026-10-11, cx-qno.22: the solid color bar is
@@ -155,6 +155,7 @@ final class GroupHeaderRowView: SidebarRowView {
 
     override func prepareForReuse(key: SidebarRowKey) {
         super.prepareForReuse(key: key)
+        lookTracking = nil // its end cancels it; the next paint arms one for the new group
         isDropTarget = false
         isKeyboardFocused = false
         isEditing = false
@@ -301,19 +302,18 @@ final class GroupHeaderRowView: SidebarRowView {
             _ = (SidebarStyle.groupLineLayout, SidebarGroupGlass.tunable.value, DesignSettings.shared.groupWallpaperTint)
             return (SidebarGroupHeaderStyle.tunable.value, DesignSettings.shared.sidebarSections.groupPalette)
         }
-        guard !observesLook else { return read() }
-        observesLook = true
-        return withObservationTracking(read) { [weak self] in
+        if let lookTracking, !lookTracking.registration.isEnded { return read() }
+        let (look, registration) = CancellableTracking.track(read) { [weak self] in
             Task { @MainActor [weak self] in
-                self?.observesLook = false
                 self?.needsLayout = true
                 self?.needsDisplay = true
             }
         }
+        lookTracking = registration.held
+        return look
     }
 
-    /// One observation of the look is registered at a time.
-    private var observesLook = false
+    private var lookTracking: CancellableTracking.Held? // the one registration of the look; ends with the header or its reuse
 
     override func updateLayer() {
         performWithTheme {

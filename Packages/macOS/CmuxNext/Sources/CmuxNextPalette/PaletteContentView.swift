@@ -51,7 +51,7 @@ final class PaletteContentView: NSView {
     private var appliedPage = -1
     private var appliedSize = CGSize.zero
     private var appliedTextSizes = PaletteLayout.textSizes
-    private var menuHeight: CGFloat = 0
+    private var menuHeight: CGFloat = 0; private var renderTracking: CancellableTracking.Held? // the armed tracking of render()
     private var actionsMenuFadingOut = false; private var actionsMenuGeneration = 0
 
     init(model: PaletteModel) {
@@ -131,11 +131,11 @@ final class PaletteContentView: NSView {
     // MARK: Rendering
 
     private func observe() {
-        withObservationTracking {
+        renderTracking = CancellableTracking.track {
             render()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
-        }
+        }.registration.held
     }
 
     func render() {
