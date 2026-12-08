@@ -1116,10 +1116,11 @@ for (const list of ["shipped", "anchored"] as const) {
     // The shipped list holds the rise on its follow chase (VirtualTranscript `freezeGrowthRise`), a
     // mechanism of its own: test/agent-pane-composer-dock-motion.test.ts reads both in a browser.
     if (list === "anchored") {
-      // The hold: the room the rise waited for is taken first (its rise dropped, the rest replayed from
-      // where the rows are drawn), then paused at the time it showed at the wheel (a pause alone takes
-      // a frame later).
-      const HELD = ["cancel", "pause", "at 30"];
+      // The hold: the rise whose room waits for the field (listDockMotion.ts `deferred`) is paused as
+      // drawn, at the time it showed at the wheel (a pause alone takes a frame later). Its room is not
+      // taken in the wheel's frame, which would render the transcript there: it goes in under the held
+      // rows once the field lands (`takeRoom`, `held.over`).
+      const HELD = ["pause", "at 30"];
       test("the reader's wheel up holds the rows' rise with the field, and back at the latest row it plays on", async () => {
         const chat = await mount("rise-held", { card: 88 }, { rows: history });
         const plays = playsOnThread();

@@ -1994,7 +1994,17 @@ function TranscriptView({
       const rows = thread.current;
       const ownClock = ownClockMoved();
       // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and nothing renders. Anything else that moved, or a resize once the field landed, takes the room now.
-      if (deferred && growth && growth.field.getAnimations().length > 0 && !ownClock && !asksFolding()) return;
+      if (deferred && growth && !ownClock && !asksFolding()) {
+        if (growth.field.getAnimations().length > 0) return;
+        // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its growth went and the rise (fill forwards) draws the rows where the room puts them: the room waits for the idle lane, as the rise's finish does (chat-render-pipeline.md R11), or for whatever measures first.
+        if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.to) < 0.5) {
+          const move = rowsMove;
+          pageLanes().idle(roomKey, () => {
+            if (rowsMove === move && deferred) takeRoom();
+          });
+          return;
+        }
+      }
       takeRoom();
       if (!rows || growth || asksFolding() || ownClock) {
         take();

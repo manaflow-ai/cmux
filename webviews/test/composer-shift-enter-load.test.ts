@@ -47,13 +47,15 @@ const PRESS_GAP_MS = 300;
 /// Runs per case: the budget reads their median.
 const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
 /// The growth's budget under load, the median over `RUNS`: the frames the page skips while the card
-/// moves over the six keys, and the longest gap between two painted frames of the motion. The growth
-/// that rendered the transcript in its own frame fails it (one line, median of 5, two rounds of runs):
-///   Chromium: dropped 11 and 12, worst gap 66.7 ms; WebKit: dropped 8 and 5, worst gap 45 and 40 ms.
-/// The growth whose rows ride it on `translate` (listDockMotion.ts `riseFirst`) passes it:
-///   Chromium: dropped 2 and 1, worst gap 33.4 ms; WebKit: dropped 2 and 2, worst gap 35 and 34 ms.
-const DROPPED_BUDGET = { chromium: 5, webkit: 4 } as const;
-const WORST_GAP_BUDGET_MS = { chromium: 50, webkit: 50 } as const;
+/// moves over the six keys, and the longest gap between two painted frames of the motion. Measured
+/// on one host at load average 14 to 41 (96 cores), nine runs a side, all sides at once, one line:
+///   the growth that rendered the transcript in its own frame (525d307): Chromium median 12 and 13
+///   (p90 14 and 19), WebKit 11 and 13 (p90 14 and 15); worst gap 50.1 ms;
+///   rows riding the growth on `translate`, the room taken on the idle lane after the field lands
+///   (listDockMotion.ts `riseFirst`, `takeRoom`): Chromium 6 and 9 (p90 10 and 14), WebKit 8 and
+///   10 (p90 12); worst gap 33.4 ms.
+const DROPPED_BUDGET = { chromium: 10, webkit: 10 } as const;
+const WORST_GAP_BUDGET_MS = { chromium: 45, webkit: 50 } as const;
 
 await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
   setDefaultTimeout(560_000);
