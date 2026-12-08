@@ -700,18 +700,21 @@ mod tests {
             .unwrap();
         let mut stat = stat;
         let most = vec![u32::MAX; crate::link_proof::WINDOW_SAMPLES];
+        // Every field is set today; the update keeps this compiling when another change adds one.
+        #[allow(clippy::needless_update)]
         let window = ProofWindow {
             echo: most.clone(),
             ack: most.clone(),
             busy_rtt: most.clone(),
             moved: most,
-            probes: ProbeCounts { begun: u64::MAX, late: u64::MAX, lane: u64::MAX, failed: u64::MAX },
+            probes: ProbeCounts::of(u64::MAX, u64::MAX, u64::MAX, u64::MAX),
             upload_busy: Duration::from_secs(u64::MAX / 4),
             upload_bytes: u64::MAX,
             peak_up: u64::MAX,
             peak_down: u64::MAX,
             repair: Some(RepairCounts { turned_on: u64::MAX, rebuilt: u64::MAX }),
             close: Some(crate::link_proof::Close { busy: true, after_probe: true }),
+            ..ProofWindow::default()
         };
         let build = AppBuild::parse(&"9".repeat(16), &"9".repeat(12), &"f".repeat(40), "TestFlight");
         reporter.prove(&mut stat, &window, build);
@@ -737,13 +740,13 @@ mod tests {
             ack: vec![9, 11],
             busy_rtt: vec![110, 98, 125],
             moved: vec![81],
-            probes: ProbeCounts { begun: 24, late: 3, lane: 2, failed: 1 },
+            probes: ProbeCounts::of(24, 3, 2, 1),
             upload_busy: Duration::from_millis(14_800),
             upload_bytes: 32 * 1024 * 1024,
             peak_up: 2_300_000,
             peak_down: 96_000,
             repair: Some(RepairCounts { turned_on: 2, rebuilt: 40 }),
-            close: None,
+            ..ProofWindow::default()
         }
     }
 
@@ -814,7 +817,7 @@ mod tests {
         assert_eq!(first.probes, Some(ProbeStat { n: 24, late: 3, lane: 2, lost: 1 }));
         assert_eq!(first.repair, Some(RepairStat { on: 2, rebuilt: 40 }));
         let later = ProofWindow {
-            probes: ProbeCounts { begun: 30, late: 3, lane: 2, failed: 2 },
+            probes: ProbeCounts::of(30, 3, 2, 2),
             repair: Some(RepairCounts { turned_on: 2, rebuilt: 47 }),
             ..ProofWindow::default()
         };

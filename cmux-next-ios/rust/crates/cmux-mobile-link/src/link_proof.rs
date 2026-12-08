@@ -115,6 +115,14 @@ pub struct ProbeCounts {
     pub failed: u64,
 }
 
+#[cfg(test)]
+impl ProbeCounts {
+    /// A test's counts in the struct's order, so a test names no field and a new one breaks none.
+    pub(crate) fn of(begun: u64, late: u64, lane: u64, failed: u64) -> Self {
+        Self { begun, late, lane, failed }
+    }
+}
+
 impl ProbeCounts {
     /// The counts since `before`.
     pub fn since(self, before: Self) -> Self {

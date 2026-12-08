@@ -2326,12 +2326,12 @@ mod tests {
             sink.abort();
             probes
         }
-        assert_eq!(run(true).await, ProbeCounts { begun: 1, late: 1, lane: 1, failed: 0 });
-        assert_eq!(run(false).await, ProbeCounts { begun: 1, late: 0, lane: 0, failed: 1 });
+        assert_eq!(run(true).await, ProbeCounts::of(1, 1, 1, 0));
+        assert_eq!(run(false).await, ProbeCounts::of(1, 0, 0, 1));
         // An idle link: a probe on time is only begun.
         let (phone, _mac) = pair();
         assert!(matches!(phone.probe(Duration::from_secs(2)).await, Ok(Some(_))));
-        assert_eq!(phone.take_proof().probes, ProbeCounts { begun: 1, ..ProbeCounts::default() });
+        assert_eq!(phone.take_proof().probes, ProbeCounts::of(1, 0, 0, 0));
     }
 
     /// The path report's own pings are not the link's: `pings`, `lost` and `rtt` keep the
