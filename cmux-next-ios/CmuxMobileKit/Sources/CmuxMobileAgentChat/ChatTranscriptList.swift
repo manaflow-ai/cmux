@@ -1055,7 +1055,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// guess and grew it to 66 under the reader.
     private func measureStreamIfNear() {
         // A deferred change shows as the reader nears the running answer (or stops moving far from it).
-        if streamDeferred, !reloading, !defersStreamChange() { return flushDeferred() }
+        // Not when something else changed too (a page trimmed or read in this same scroll step): that
+        // change's own reload is on its way and shows the text with it. A reload made here, inside
+        // the scroll step that trimmed 109,088 pt of older turns, moved the rows on screen by that
+        // much for a frame (scroll bench, a fling down beside a streaming answer, twice a run).
+        if streamDeferred, !reloading, !defersStreamChange() {
+            if shownShape == shape() { flushDeferred() }
+            return
+        }
         guard let id = streamUnmeasured, let top = layout.top(of: id) else { return }
         let view = collectionView.bounds
         guard top < view.maxY + 4 * view.height, top + (layout.height(of: id) ?? 0) > view.minY - 4 * view.height else { return }
