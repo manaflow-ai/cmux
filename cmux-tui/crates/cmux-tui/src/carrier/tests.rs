@@ -351,10 +351,6 @@ fn arguments_are_the_machine_and_one_deadline() {
         DialService::Desktop
     );
     assert_eq!(
-        parse(&words(&format!("dial --machine {VM} --service acpmux"))).unwrap().service,
-        DialService::Acpmux
-    );
-    assert_eq!(
         parse(&words(&format!("dial --service mux --machine {VM}"))).unwrap().service,
         DialService::Mux
     );

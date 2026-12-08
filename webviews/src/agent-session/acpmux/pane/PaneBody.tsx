@@ -257,7 +257,6 @@ export type PaneBodyDeps = NewTabShown &
       React.SetStateAction<"checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined>
     >;
     openCloudChatWith: (start: { prompt?: string | undefined; cwd?: string | undefined }) => Promise<unknown>;
-    answerCloudStart: (id: string, button: string) => Promise<boolean>;
     retryCloudStart: () => void;
     cloudSignInRetry: CloudSignInRetry;
     cloudPlanStore: ReturnType<typeof createCloudPlanSubscribe>;
@@ -596,7 +595,6 @@ export function drawPaneBody({
   cloudHeld,
   setCloudHeld,
   openCloudChatWith,
-  answerCloudStart,
   retryCloudStart,
   cloudSignInRetry,
   cloudPlanStore,
@@ -1033,7 +1031,6 @@ export function drawPaneBody({
                                     <CloudStartView
                                       start={cloudStart}
                                       bubble={cloudStart.state === "starting"}
-                                      onAnswer={answerCloudStart}
                                       onRetry={retryCloudStart}
                                       onSignIn={cloudSignInRetry}
                                       planStore={cloudPlanStore}
@@ -1721,7 +1718,6 @@ export function drawPaneBody({
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}
-                    onAnswer={answerCloudStart}
                     onRetry={retryCloudStart}
                     onSignIn={cloudSignInRetry}
                     planStore={cloudPlanStore}

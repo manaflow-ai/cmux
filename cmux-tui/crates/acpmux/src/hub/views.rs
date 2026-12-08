@@ -1111,12 +1111,6 @@ impl Hub {
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
         }
-        // Auto mode (`auto_session/record.rs`): where the chat runs and what the person can do.
-        // On every row, so the pane tells Auto off from a daemon without Auto.
-        extras.push((
-            "autoSession",
-            crate::auto_session::record::AutoRecord::row_of(m.auto_session.as_ref()),
-        ));
         // Who closed it, why, and how its work ended (`close_why.rs`): a fleet tool lists the
         // unfinished closes from `ls --closed --json`.
         if m.status == SessionStatus::Closed
