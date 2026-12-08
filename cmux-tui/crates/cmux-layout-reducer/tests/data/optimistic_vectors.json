@@ -501,6 +501,117 @@
   }
  },
  {
+  "name": "New Column on columns that end short keeps the last one at the width it shows",
+  "swift": "InstantCreateIntentTests.newColumnKeepsAShortStripsLastColumnAtTheWidthItShows",
+  "request": {
+   "op": "split",
+   "dir": "right",
+   "ratio": 0.5,
+   "leaf": 4611686018427387905,
+   "split_id": "split_0123456789abcdef0123456789abcdef",
+   "screen": {
+    "layout": {
+     "type": "split",
+     "dir": "right",
+     "ratio": 0.5,
+     "a": {
+      "type": "leaf",
+      "pane": 3
+     },
+     "b": {
+      "type": "leaf",
+      "pane": 5
+     }
+    },
+    "columns": [
+     {
+      "id": 1,
+      "width": 0.5,
+      "layout": {
+       "type": "leaf",
+       "pane": 3
+      },
+      "rows": []
+     },
+     {
+      "id": 2,
+      "width": 0.25,
+      "layout": {
+       "type": "leaf",
+       "pane": 5
+      },
+      "rows": []
+     }
+    ],
+    "zoomed_pane": null,
+    "panes": [
+     3,
+     5
+    ]
+   },
+   "target": 3,
+   "column": {
+    "handle": 4611686018427387905,
+    "width": 0.4,
+    "left": false
+   }
+  },
+  "response": {
+   "layout": {
+    "type": "split",
+    "dir": "right",
+    "ratio": 0.5,
+    "a": {
+     "type": "split",
+     "dir": "right",
+     "ratio": 0.5,
+     "a": {
+      "type": "leaf",
+      "pane": 3
+     },
+     "b": {
+      "type": "leaf",
+      "pane": 5
+     }
+    },
+    "b": {
+     "type": "leaf",
+     "pane": 4611686018427387905
+    }
+   },
+   "columns": [
+    {
+     "id": 1,
+     "width": 0.5,
+     "layout": {
+      "type": "leaf",
+      "pane": 3
+     },
+     "rows": []
+    },
+    {
+     "id": 4611686018427387905,
+     "width": 0.4,
+     "layout": {
+      "type": "leaf",
+      "pane": 4611686018427387905
+     },
+     "rows": []
+    },
+    {
+     "id": 2,
+     "width": 0.5,
+     "layout": {
+      "type": "leaf",
+      "pane": 5
+     },
+     "rows": []
+    }
+   ],
+   "pane_at": 1
+  }
+ },
+ {
   "name": "New Column Left goes right before the pane's column",
   "swift": "NewColumnLeftTests.theOptimisticColumnShowsBeforeThePanesColumn",
   "request": {

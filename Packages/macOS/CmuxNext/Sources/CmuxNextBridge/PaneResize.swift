@@ -15,7 +15,7 @@ public import CmuxNextLayout
 ///   the strip's camera stay. The last column with nothing to trade (beside a full-width column) gets wider or narrower
 ///   on its own and the camera keeps it at the window's edge. One column alone beside a docked side dock moves the
 ///   dock's inner edge in the arrow's direction, as a split's divider does (2026-11-23); with no docked dock it gets
-///   wider or narrower on its own. A dock moves its inner edge.
+///   wider on its own, never narrower than the screen (the strip always fills it, Lawrence 2026-12-03). A dock moves its inner edge.
 /// Between 2026-11-08 and 2026-11-11 splits grew or shrank the focused pane too, so H on the right pane of a split moved
 /// the divider right. A press steps from the size the screen shows and stops at the size it can show (`shown`): one
 /// equal step, the part step that reaches a pane's minimum or the edge of the strip the window shows, or no change at
@@ -92,7 +92,8 @@ public nonisolated enum PaneResize {
                 let delta = parts.left?.id == dock.id ? grow : -grow
                 return stepped(dock.width, by: delta, within: range, shown: shown?.dockWidth(of: dock)).map { .columnWidth(dock.id, $0) }
             }
-            // A lone column with no docked dock has no neighbor across its edge: it gets wider or narrower on its own.
+            // A lone column with no docked dock has no neighbor across its edge: it gets wider on its own, and never
+            // narrower than the screen (the strip always fills it, `ShownResizeRange.width(of:)` refuses the press).
             return stepped(column.width, by: grow, within: range, shown: shown?.width(of: column)).map { .columnWidth(column.id, $0) }
         }
         // The divider moves right by `delta` in a trade: right for a column that grows across its right edge, left for the

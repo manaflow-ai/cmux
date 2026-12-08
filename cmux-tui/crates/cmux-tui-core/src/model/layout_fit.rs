@@ -22,7 +22,7 @@
 
 use super::{LayoutColumn, Screen};
 use crate::SplitId;
-use crate::layout::MIN_VIEWPORT_PANE_WIDTH;
+use crate::layout::{MAX_VIEWPORT_PANE_WIDTH, MIN_VIEWPORT_PANE_WIDTH};
 
 /// Slack for float sums (`0.5 + 0.5` stored as f32).
 const FIT_EPSILON: f32 = 1e-3;
@@ -72,6 +72,26 @@ impl Screen {
             column.width =
                 if column.id == added || !proportional { share } else { column.width * scale };
         }
+        self.sync_layout_column_projection();
+        true
+    }
+
+    /// Before a column opens beside the screen's columns: when the scrolling columns end short of
+    /// the window (their shares sum under 1, after a width preset, a close or a CLI width), the
+    /// last one takes the rest. The app already shows it that wide (the strip always fills the
+    /// window, Lawrence 2026-12-03, `ColumnStripGeometry.frames`), so the new column resizes no
+    /// column on screen (R3b). Returns whether it widened one.
+    pub(crate) fn fill_strip_before_insert(&mut self) -> bool {
+        let sum: f32 =
+            self.layout_columns.iter().filter(|column| is_strip(column)).map(|c| c.width).sum();
+        if sum + FIT_EPSILON >= 1.0 {
+            return false;
+        }
+        let Some(last) = self.layout_columns.iter_mut().rev().find(|column| is_strip(column))
+        else {
+            return false;
+        };
+        last.width = (last.width + 1.0 - sum).min(MAX_VIEWPORT_PANE_WIDTH);
         self.sync_layout_column_projection();
         true
     }
