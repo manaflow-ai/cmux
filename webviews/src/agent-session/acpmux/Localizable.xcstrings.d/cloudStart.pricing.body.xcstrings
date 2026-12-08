@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudStart.pricing.body" : {
+      "comment" : "Agent pane: Cloud pricing dialog body, shown when a Cloud send waits for a plan; the message sends once a plan is on",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر خطة لتشغيل هذه المحادثة على جهاز سحابي. ستُرسل رسالتك عند تفعيل خطتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odaberite paket za pokretanje ovog razgovora na mašini u oblaku. Poruka će se poslati čim se paket aktivira."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg et abonnement for at køre denne chat på en maskine i skyen. Din besked sendes, når abonnementet er aktivt."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle einen Tarif für diesen Chat auf einem Cloud-Rechner. Deine Nachricht wird gesendet, sobald dein Tarif aktiv ist."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick a plan to run this chat on a Cloud machine. Your message sends when your plan is on."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige un plan para ejecutar este chat en una máquina en la nube. Tu mensaje se enviará cuando se active tu plan."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez un forfait pour lancer ce chat sur une machine cloud. Votre message sera envoyé dès que votre forfait sera actif."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli un piano per eseguire questa chat su una macchina cloud. Il messaggio verrà inviato quando il piano sarà attivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラウドマシンでこのチャットを実行するプランを選んでください。プランが有効になると、メッセージが送信されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ជ្រើសរើសគម្រោងដើម្បីដំណើរការការជជែកនេះលើម៉ាស៊ីនលើពពក។ សាររបស់អ្នកនឹងត្រូវបានផ្ញើនៅពេលគម្រោងរបស់អ្នកដំណើរការ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클라우드 머신에서 이 채팅을 실행할 요금제를 선택하세요. 요금제가 활성화되면 메시지가 전송됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg et abonnement for å kjøre denne chatten på en skymaskin. Meldingen sendes når abonnementet er aktivt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz plan, aby uruchomić ten czat na maszynie w chmurze. Wiadomość zostanie wysłana po aktywacji planu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha um plano para rodar este chat em uma máquina na nuvem. Sua mensagem será enviada assim que o plano estiver ativo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите тариф, чтобы запустить этот чат на облачной машине. Сообщение будет отправлено, когда тариф активируется."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกแผนเพื่อรันแชตนี้บนเครื่องคลาวด์ ระบบจะส่งข้อความเมื่อแผนของคุณเปิดใช้งานแล้ว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sohbeti bir bulut makinesinde çalıştırmak için bir plan seçin. Planınız etkinleşince mesajınız gönderilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть план, щоб запустити цей чат на хмарній машині. Повідомлення буде надіслано після активації плану."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn một gói để chạy cuộc trò chuyện này trên máy đám mây. Tin nhắn sẽ được gửi khi gói của bạn được kích hoạt."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择套餐以在云端机器上运行此对话。套餐生效后，消息会自动发送。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇方案以在雲端機器上執行這個對話。方案生效後，訊息會自動傳送。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
