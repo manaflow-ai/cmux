@@ -3,13 +3,17 @@
 json.loads keeps only the last copy of a key, so a duplicated row hides its first copy: an edit to that copy does
 nothing, and the guard keeps reading the other one. tests/egress_seeded.json had cmux_relay::wake twice (#73325 and
 #72626), tests/send-path-cap-allowlist.json 5 paths and tests/fleet-rule-allowlist.json 19. The guards kept in this
-repository read their allowlist with load(). Six readers stay on plain json, and tests/test_allowlist_json.py is the
-check for their files: four are cmux-infra copies (test_ci_label_has_provider.py, validate_test_execution_registry.py,
-check_short_timeouts.py, test_ci_upload_artifact_retention.py), and two are on the import path of the fast gates'
-egress check (test_egress_gate.py, test_classic_cloud_routes.py), whose sparse checkout and import walk
-(test_cmux_next_fast_gates.py) would otherwise need this module listed in the cmux-infra copy
-scripts/ci/focused-tests-extra.json. test_allowlist_json.py loads every tests/*.json with load(), so a new file there
-is covered before its guard is wired.
+repository that other code imports read theirs with load_allowlist() (test_egress_seeded.py,
+test_ci_fleet_rule_lints.py). The other seven readers stay on plain json, and tests/test_allowlist_json.py is the
+check for their files:
+- four are cmux-infra copies (test_ci_label_has_provider.py, validate_test_execution_registry.py,
+  check_short_timeouts.py, test_ci_upload_artifact_retention.py);
+- test_egress_gate.py and test_classic_cloud_routes.py are on the import path of the fast gates' egress check, whose
+  import walk (test_cmux_next_fast_gates.py) would need this module in the cmux-infra copy
+  scripts/ci/focused-tests-extra.json;
+- test_send_path_caps.py and test_short_timeout_guard.py are red on feat-cmux-next (2026-12-08), and the changed
+  test files check runs an edited test file with no base excuse; move them to load() with the fix of those reds.
+test_allowlist_json.py loads every tests/*.json with load(), so a new file there is covered before its guard is wired.
 
 A base copy read from git (the allowlist at the merge base, to compare against) is read with plain json: a branch
 whose merge base still has a duplicate must not fail on a row it did not write.

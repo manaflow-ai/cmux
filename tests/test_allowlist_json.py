@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every JSON allowlist in tests/ has each key once in each object (tests/allowlist_json.py says why).
 
-The loop covers every tests/*.json: those whose reader stays on plain json (tests/allowlist_json.py names the six
+The loop covers every tests/*.json: those whose reader stays on plain json (tests/allowlist_json.py names the seven
 and says why) and any added later.
 """
 
