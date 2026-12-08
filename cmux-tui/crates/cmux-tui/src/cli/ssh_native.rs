@@ -11,9 +11,14 @@
 //! `--ssh-arg`) and invocations outside cmux NEXT continue through
 //! `remote_cli::run`.
 
-use std::path::Path;
+use std::fs;
+use std::io::IsTerminal;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
+use cmux_process::{Command, Stdio};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{GlobalArgs, OutputMode, app, pane_context, parse_globals, wire};
 
@@ -280,6 +285,12 @@ fn fallback_action_params(request: &NativeSshRequest) -> Value {
 }
 
 fn open_native(global: &GlobalArgs, request: &NativeSshRequest) -> i32 {
+    if global.output == OutputMode::Human
+        && std::io::stdin().is_terminal()
+        && let Err(code) = ensure_ssh_authenticated(&request.destination)
+    {
+        return code;
+    }
     let mut stream = match app::connect_command(global) {
         Ok(stream) => stream,
         Err(error) => return wire::print_local_error(&error, global.output, 3),
@@ -339,6 +350,134 @@ fn print_success(output: OutputMode, request: &NativeSshRequest, result: &Value)
             }
             0
         }
+    }
+}
+
+/// Parses `[user@]host[:port]` or `ssh://[user@]host[:port]` into `(ssh_arg, port, canonical_lower)`.
+/// Matches Swift's `SSHDestination.description.lowercased()` so both sides compute the same ControlPath.
+pub(super) fn split_ssh_destination(raw: &str) -> (String, Option<u16>, String) {
+    let trimmed = raw.trim();
+    let without_scheme = if trimmed.len() >= 6 && trimmed.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("ssh://")) {
+        let rest = trimmed.get(6..).unwrap_or_default();
+        rest.strip_suffix('/').unwrap_or(rest)
+    } else {
+        trimmed
+    };
+    let (user, host_port) = match without_scheme.rsplit_once('@') {
+        Some((u, hp)) => (Some(u), hp),
+        None => (None, without_scheme),
+    };
+    let (host, port) = if let Some(rest) = host_port.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((v6, tail)) => {
+                let port = tail.strip_prefix(':').and_then(|p| p.parse::<u16>().ok());
+                (v6, port)
+            }
+            None => (host_port, None),
+        }
+    } else if let Some((h, p)) = host_port.rsplit_once(':')
+        && let Ok(port) = p.parse::<u16>()
+    {
+        (h, Some(port))
+    } else {
+        (host_port, None)
+    };
+    let ssh_arg = match user {
+        Some(u) => format!("{u}@{host}"),
+        None => host.to_owned(),
+    };
+    let host_canon = if host.contains(':') && port.is_some() { format!("[{host}]") } else { host.to_owned() };
+    let canonical = match (user, port) {
+        (Some(u), Some(p)) => format!("{u}@{host_canon}:{p}"),
+        (Some(u), None) => format!("{u}@{host_canon}"),
+        (None, Some(p)) => format!("{host_canon}:{p}"),
+        (None, None) => host_canon,
+    }
+    .to_ascii_lowercase();
+    (ssh_arg, port, canonical)
+}
+
+/// Deterministic owner-only ControlMaster socket path shared with cmux NEXT's `SSHCommandLine`.
+pub(super) fn control_socket_path(destination: &str) -> PathBuf {
+    let (_, _, canonical) = split_ssh_destination(destination);
+    let uid = unsafe { libc::geteuid() };
+    let digest = Sha256::digest(canonical.as_bytes());
+    let mut hex = String::with_capacity(12);
+    for byte in digest.iter().take(6) {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    std::env::temp_dir().join(format!("sshctl-{uid}")).join(format!("{hex}.sock"))
+}
+
+/// Ensures the SSH host is reachable without a prompt before handing off to the GUI app
+/// (whose `SSHCommandLine` uses `-oBatchMode=yes`). If passwordless/key auth fails in an
+/// interactive terminal, runs `ssh -M -f -N` in this terminal so the user can enter their
+/// password, passphrase, 2FA, or host-key confirmation, leaving a ControlMaster socket
+/// that cmux NEXT reuses automatically.
+fn ensure_ssh_authenticated(destination: &str) -> Result<(), i32> {
+    let (ssh_arg, port, _) = split_ssh_destination(destination);
+    let ctl = control_socket_path(destination);
+    if let Some(parent) = ctl.parent() {
+        let _ = fs::create_dir_all(parent);
+        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+    }
+    let ctl_str = ctl.to_string_lossy();
+    let ctl_opt = format!("-oControlPath={ctl_str}");
+
+    // 1. Reuse an already-open ControlMaster if alive.
+    if ctl.exists() {
+        let mut check = Command::new("ssh");
+        check.args(["-O", "check", &ctl_opt]);
+        if let Some(p) = port {
+            check.args(["-p", &p.to_string()]);
+        }
+        if check
+            .args(["--", &ssh_arg])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&ctl);
+    }
+
+    // 2. Fast non-interactive probe: if key/agent auth already works, no prompt needed.
+    let mut probe = Command::new("ssh");
+    probe.args(["-T", "-oBatchMode=yes", "-oConnectTimeout=5"]);
+    if let Some(p) = port {
+        probe.args(["-p", &p.to_string()]);
+    }
+    if probe
+        .args(["--", &ssh_arg, "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return Ok(());
+    }
+
+    // 3. Interactive auth in this terminal: opens a persistent ControlMaster socket.
+    let mut master = Command::new("ssh");
+    master.args(["-M", "-f", "-N", "-oControlMaster=yes", &ctl_opt, "-oControlPersist=yes"]);
+    if let Some(p) = port {
+        master.args(["-p", &p.to_string()]);
+    }
+    let status = master
+        .args(["--", &ssh_arg])
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status();
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(s.code().unwrap_or(1)),
+        Err(_) => Ok(()),
     }
 }
 

@@ -4,7 +4,26 @@ use std::thread;
 
 use serde_json::{Value, json};
 
-use super::{NativeSshRequest, SshPlan, plan_ssh, rpc_params, try_dispatch};
+use super::{
+    NativeSshRequest, SshPlan, control_socket_path, plan_ssh, rpc_params, split_ssh_destination,
+    try_dispatch,
+};
+
+#[test]
+fn split_ssh_destination_matches_swift_canonical_form() {
+    assert_eq!(
+        split_ssh_destination("austinwang@macbook-pro-171"),
+        ("austinwang@macbook-pro-171".into(), None, "austinwang@macbook-pro-171".into())
+    );
+    assert_eq!(
+        split_ssh_destination("ssh://Dev@Box.Example:2222/"),
+        ("Dev@Box.Example".into(), Some(2222), "dev@box.example:2222".into())
+    );
+    let p1 = control_socket_path("austinwang@macbook-pro-171");
+    let p2 = control_socket_path("ssh://austinwang@MacBook-Pro-171/");
+    assert_eq!(p1, p2);
+    assert!(p1.to_string_lossy().len() < 100);
+}
 
 #[test]
 fn top_level_ssh_inside_cmux_next_opens_native_workspace() {
