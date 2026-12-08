@@ -1214,6 +1214,9 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         let kept = rig.session.link.dialGeneration
         rig.session.link.send(.probeFailed(generation: kept, reason: "probe timed out"))
         try await eventually("the link to drop") { !rig.session.link.phase.isConnected }
+        // The coordinator hears phase changes one observation hop later: the drop is its once it
+        // stops waiting for one (a return before that would be a link it never saw go).
+        try await eventually("the coordinator to see the drop") { !rig.session.workspacesAwaitLinkDrop }
         rig.dialer.silent = false
         rig.session.link.send(.standbyAlive(generation: kept, path: .direct, rttMillis: 9))
         try await nextTry(rig, in: Self.tries[0], "a first try on the link that came back")
