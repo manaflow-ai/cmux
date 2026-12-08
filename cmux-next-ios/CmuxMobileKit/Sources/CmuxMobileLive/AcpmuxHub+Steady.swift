@@ -59,10 +59,23 @@ extension AcpmuxHub {
         return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof"].contains(error.code)
     }
 
-    /// After a prompt's failure: a channel the Mac refused (``channelRefusals``), which may stay
-    /// open until the Mac closes it, is replaced now, so the prompt held for the next channel goes.
+    /// An older Mac's `device.revoked`: one whose acpmux does not name `device.replaced` among its
+    /// reasons (``reasons``, `initialize` `_meta.acpmux.reasons`) said `device.revoked` for a
+    /// credential its Mac app replaced too, which a fresh channel answers. Its first one is taken
+    /// for a refused channel (a read is asked again, a prompt held, on a fresh channel); refused
+    /// again there, or the fresh channel refused, it is the removal. A Mac that names its reasons
+    /// says `device.revoked` only for a phone the person removed: the removal at once.
+    func mayBeRefusedChannel(_ error: any Error) -> Bool {
+        (error as? AcpmuxConnection.RPCError)?.reason == AgentStartCopy.removedReason
+            && !reasons.contains(AgentStartCopy.replacedReason)
+    }
+
+    /// After a prompt's failure: a channel the Mac refused (``channelRefusals``, or an older Mac's
+    /// first `device.revoked`: ``mayBeRefusedChannel(_:)``), which may stay open until the Mac
+    /// closes it, is replaced now, so the prompt held for the next channel goes.
     func recoverRefused(_ channel: AcpmuxConnection, _ error: any Error) async {
-        guard let refused = error as? AcpmuxConnection.RPCError, Self.isChannelFailure(refused) else { return }
+        guard let refused = error as? AcpmuxConnection.RPCError,
+              Self.isChannelFailure(refused) || mayBeRefusedChannel(refused) else { return }
         await recover(from: channel, why: refused.reason ?? "refused", method: "session/prompt")
     }
 
@@ -85,7 +98,8 @@ extension AcpmuxHub {
 
     /// `body` on the current channel; for a read in ``steadyMethods``, recovered and retried once.
     /// `stallWatch`: a read unanswered past ``stallAfter`` recovers the channel (its own reply then
-    /// fails as closed, and it is asked again on the new channel).
+    /// fails as closed, and it is asked again on the new channel). An older Mac's `device.revoked`
+    /// is retried so once too (``mayBeRefusedChannel(_:)``); its second is the read's answer.
     func steady<T: Sendable>(_ method: String, stallWatch: Bool,
                              _ body: @MainActor (AcpmuxConnection) async throws -> T) async throws -> T {
         guard steadyReads else {
@@ -102,7 +116,7 @@ extension AcpmuxHub {
         defer { watch?.cancel() }
         do {
             return try await body(first)
-        } catch where Self.isChannelFailure(error) && !Task.isCancelled {
+        } catch where (Self.isChannelFailure(error) || mayBeRefusedChannel(error)) && !Task.isCancelled {
             // A read that ran out its own deadline is probed like a stalled one (`recover`): a
             // channel that still answers keeps it, and the read fails alone.
             let why = (error as? LinkError)?.code ?? (error as? AcpmuxConnection.RPCError)?.reason ?? "other"

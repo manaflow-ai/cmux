@@ -112,23 +112,26 @@ import Testing
     /// A Mac's acpmux that refuses this channel's prompts with `reason` (the channel's credential
     /// replaced, or its Full access changed) and answers the rest as ``ChatHeldPromptShownTests``'s.
     nonisolated static func refusingPrompts(_ reason: String) -> MockMacLink {
-        MockMacLink { _, data in
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let method = object["method"] as? String else { return [] }
-            let id = object["id"].map { "\($0)" } ?? "null"
-            func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
-            switch method {
-            case "initialize":
-                return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"fullAccess":true}}}"#)]
-            case "_acpmux/watch":
-                return [reply(#"{"sessions":[{"sessionId":"s1","name":"lane","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)]
-            case "_acpmux/attach":
-                return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":false,"lastSeq":0,"events":[]}"#)]
-            case "session/prompt":
-                return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32003,"message":"connect again","data":{"reason":"\#(reason)"}}}"#.utf8)]
-            default:
-                return [reply("{}")]
-            }
+        MockMacLink { _, data in Self.refusingPromptsAnswer(reason, data) }
+    }
+
+    /// ``refusingPrompts(_:)``'s answer to `data`.
+    nonisolated static func refusingPromptsAnswer(_ reason: String, _ data: Data) -> [Data] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let method = object["method"] as? String else { return [] }
+        let id = object["id"].map { "\($0)" } ?? "null"
+        func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+        switch method {
+        case "initialize":
+            return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"fullAccess":true}}}"#)]
+        case "_acpmux/watch":
+            return [reply(#"{"sessions":[{"sessionId":"s1","name":"lane","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)]
+        case "_acpmux/attach":
+            return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":false,"lastSeq":0,"events":[]}"#)]
+        case "session/prompt":
+            return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32003,"message":"connect again","data":{"reason":"\#(reason)"}}}"#.utf8)]
+        default:
+            return [reply("{}")]
         }
     }
 
@@ -156,6 +159,66 @@ import Testing
             #expect(store.returnedDraft == nil, "\(reason)")
             withExtendedLifetime(hub) {}
         }
+    }
+
+    /// A Full access the person changed since the channel connected (`device.full_access_changed`)
+    /// is the channel's, not this iPhone's: what failed meanwhile says the link's "Reconnecting to
+    /// <Mac>…", as a replaced credential does, never the Mac's English.
+    @Test func aChangedFullAccessSaysItIsReconnecting() {
+        let english = "this phone's access on this Mac changed: connect again"
+        let refused = AcpmuxConnection.RPCError(code: -32003, message: english, reason: "device.full_access_changed")
+        for mac in ["Studio Mac", nil] as [String?] {
+            #expect(AgentStartCopy.refusal("device.full_access_changed", mac: mac) == LinkError.reconnectingLine(macName: mac))
+            #expect(refused.shownMessage(mac: mac) == LinkError.reconnectingLine(macName: mac))
+            #expect(AcpmuxSessionSource.message(refused, macName: mac) == LinkError.reconnectingLine(macName: mac))
+        }
+        #expect(refused.errorDescription == LinkError.reconnectingLine())
+        #expect(refused.errorDescription?.contains(english) == false)
+    }
+
+    /// The clock a held message is aged on, moved on by the Mac at each refusal.
+    final class RefusalClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var instant = ContinuousClock.now
+        private var _refusals = 0
+        var now: ContinuousClock.Instant { lock.withLock { instant } }
+        var refusals: Int { lock.withLock { _refusals } }
+        func refused(after step: Duration) {
+            lock.withLock {
+                instant += step
+                _refusals += 1
+            }
+        }
+    }
+
+    /// A Mac that refuses every message's channel (its credential replaced again and again): each
+    /// refusal is 400 ms after the one before, on the message's clock. The message's wait for a
+    /// channel that takes it starts at the first refusal and never again, so it comes back once
+    /// its window (1 s) has passed, after a few refusals, instead of going round for ever.
+    @Test(.timeLimit(.minutes(1))) func refusalsThatRepeatEndWithinTheMessagesWindow() async throws {
+        let clock = RefusalClock()
+        let refusing = MockMacLink { _, data in
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               object["method"] as? String == "session/prompt" {
+                clock.refused(after: .milliseconds(400))
+            }
+            return Self.refusingPromptsAnswer("device.replaced", data)
+        }
+        let hub = AcpmuxHub()
+        await hub.bind(try await refusing.openChannel(service: "acpmux", args: [:]))
+        defer { withExtendedLifetime(hub) {} }
+        let source = hub.source(sessionID: "s1", summary: ChatHeldPromptShownTests.summary)
+        source.heldPromptWindow = .seconds(1)
+        source.now = { clock.now }
+        let store = AgentChatStore(source: source)
+        for _ in 0..<200 { await Task.yield() }
+
+        store.send(prompt: "fix the build")
+        try await waitUntil("the message back", within: .seconds(20)) { store.returnedDraft != nil }
+        #expect(store.returnedDraft?.text == "fix the build")
+        #expect(store.clientError?.hasPrefix("Not sent: mini was unreachable for more than 1 seconds") == true, "\(store.clientError ?? "")")
+        // Sent, then sent again after each refusal until the window passed: never for ever.
+        #expect((2...5).contains(clock.refusals), "\(clock.refusals) refusals")
     }
 
     /// The Chats list on a replaced credential that has not come back yet says it is reconnecting

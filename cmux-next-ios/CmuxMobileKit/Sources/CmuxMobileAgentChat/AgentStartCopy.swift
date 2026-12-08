@@ -90,6 +90,11 @@ public enum AgentStartCopy {
     /// after pairing): the start is asked again, quietly
     /// (`LiveWorkspaceCreationBackend.askedWhilePending`).
     public static let pendingReason = "device.pending"
+    /// The Mac's reason when its cmux is finishing an update (hostd while its daemon restarts on
+    /// the new version): it passes in a moment, so the start is asked again quietly too
+    /// (`LiveWorkspaceCreationBackend.askedWhilePending`), and only a start still refused past the
+    /// last pause says so. Not ``outdatedReasons``: nothing for the person to update.
+    public static let updatingReason = "daemon.updating"
 
     /// This iPhone was removed from the Mac: `mac` is its name, nil when the phone knows none.
     public static func removed(_ mac: String?) -> String {
@@ -104,14 +109,22 @@ public enum AgentStartCopy {
         return String(localized: "mobile.agentChat.refused.outdatedOn \(mac)", bundle: .module)
     }
 
+    /// The Mac's cmux is finishing an update: `mac` is its name, nil when the phone knows none.
+    public static func updating(_ mac: String?) -> String {
+        guard let mac, !mac.isEmpty else { return String(localized: "mobile.agentChat.refused.updating", bundle: .module) }
+        return String(localized: "mobile.agentChat.refused.updatingOn \(mac)", bundle: .module)
+    }
+
     /// The phone's own sentence for a Mac's refusal of this iPhone's agent chats, read from the
     /// reply's reason whatever its code says, never the Mac's English; nil for any other reason,
-    /// which the caller says as before.
+    /// which the caller says as before. A refusal of the channel, not of this iPhone (a replaced
+    /// credential, a changed Full access), says the link's "Reconnecting to <Mac>…".
     public static func refusal(_ reason: String?, mac: String? = nil) -> String? {
         guard let reason else { return nil }
         if reason == removedReason { return removed(mac) }
         if outdatedReasons.contains(reason) { return outdated(mac) }
-        if reason == replacedReason { return LinkError.reconnectingLine(macName: mac) }
+        if reason == updatingReason { return updating(mac) }
+        if reason == replacedReason || reason == accessChangedReason { return LinkError.reconnectingLine(macName: mac) }
         return nil
     }
 }
