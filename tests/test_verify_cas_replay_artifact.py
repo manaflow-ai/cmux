@@ -79,7 +79,7 @@ class CasReplayArtifactVerifier(unittest.TestCase):
             env=env,
             text=True,
             capture_output=True,
-            check=False,
+            check=False, stdin=subprocess.DEVNULL
         )
 
     def assert_rejected_without_install(self, mutate: Callable[[], None], message: str) -> None:

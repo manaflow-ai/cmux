@@ -13,7 +13,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -300,7 +302,7 @@ class WriteFeedTests(FeedWriteCase):
         env = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
                "CHANNEL_FEED_BASE": BASE, "NIGHTLY_BUILD": str(build), "DELTAS_ONLY_WHILE_NEWEST": ""}
         step = ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh"
-        subprocess.run(["bash", str(step)], cwd=root, env=env, check=True, capture_output=True)
+        subprocess.run(["bash", str(step)], cwd=root, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
         for attempt in ("put1", "put2"):
             payload = (root / attempt).read_bytes()
             self.assertIn(b'generated.delta', payload)
@@ -356,7 +358,7 @@ class WriteFeedTests(FeedWriteCase):
         env = {**os.environ, "TAG_MOVE_OUTCOME": "success", "CHANNEL_RELEASE_TAG": "nightly-next",
                "NEXT_FEED_CURRENT": "false", "GITHUB_OUTPUT": str(self.output)}
         subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-tag-outcome.sh")],
-                       env=env, check=True, capture_output=True, text=True)
+                       env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertIn("tag_status=unpublished", self.output.read_text())
         self.assertNotIn("tag_status=updated", self.output.read_text())
 
@@ -373,7 +375,7 @@ class WriteFeedTests(FeedWriteCase):
                "NEXT_FEED_CURRENT": "true", "GITHUB_OUTPUT": str(self.output), "HEAD_SHA": source,
                "CHANNEL_FEED_BASE": BASE, "GITHUB_STEP_SUMMARY": str(Path(self.dir.name) / "summary")}
         subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-tag-outcome.sh")],
-                       env=env, check=True, capture_output=True, text=True)
+                       env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertIn("tag_status=updated", self.output.read_text())
 
     def test_failed_handoff_retry_reaches_checked_live_bytes_then_recreates_handoff(self) -> None:
@@ -416,7 +418,7 @@ class WriteFeedTests(FeedWriteCase):
         (work / "nightly-out" / self.path.name).write_bytes(self.path.read_bytes())
         env = {**os.environ, "NIGHTLY_FEEDS": self.path.name, "RUNNER_TEMP": str(work)}
         subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-next-hand-feed.sh")],
-                       cwd=work, env=env, check=True, capture_output=True, text=True)
+                       cwd=work, env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual((work / "next-github" / self.path.name).read_bytes(), accepted)
 
     def test_handoff_retry_rechecks_source_and_a_race_after_the_early_check(self) -> None:
@@ -727,7 +729,7 @@ class PublicationBoundaryTests(unittest.TestCase):
                     output.write_text("")
                     env["NIGHTLY_FEEDS"] = feeds
                     subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")],
-                                   env=env, check=True, capture_output=True, text=True)
+                                   env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
                                      {"feed_written": "true", "feed_current": "false", "publication_refused": "true"})
 
@@ -742,13 +744,13 @@ class PublicationBoundaryTests(unittest.TestCase):
                    "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": temp, "NIGHTLY_BUILD": "300",
                    "NIGHTLY_NEXT_FEED_BASE": BASE, "GITHUB_RUN_ID": "test"}
             step_dir = ROOT / "scripts/ci/nightly-steps"
-            subprocess.run(["bash", str(step_dir / "github-names-install-still-newest.sh")], env=env, check=True)
+            subprocess.run(["bash", str(step_dir / "github-names-install-still-newest.sh")], env=env, check=True, stdin=subprocess.DEVNULL)
             for live_build in (200, 300, 400):
                 with self.subTest(live_build=live_build):
                     env["LIVE_FEED"] = feed((live_build, "x", 1))
                     output.write_text("")
                     subprocess.run(["bash", str(step_dir / "github-publish-still-newest.sh")], env=env, check=True,
-                                   capture_output=True, text=True)
+                                   capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(output.read_text().strip(), "newest=" + str(live_build == 300).lower())
                     mutable = subprocess.run([str(directory / "still-newest")], env=env, capture_output=True, text=True)
                     self.assertEqual(mutable.returncode, 0 if live_build == 300 else 1)
@@ -1034,6 +1036,99 @@ class ReadbackTests(unittest.TestCase):
         with mock.patch.object(r2.subprocess, "run", fake_run), self.assertRaises(subprocess.CalledProcessError):
             r2.upload_one(self.path)
 
+
+
+class DownloadBatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.dmg = self.root / "cmux-nightly-next-macos-arm64-200.dmg"
+        self.signature = self.root / f"{self.dmg.name}.signature.json"
+        self.good = self.root / f"{self.dmg.stem}-190.delta"
+        self.bad = self.root / f"{self.dmg.stem}-180.delta"
+        self.missing = self.root / f"{self.dmg.stem}-170.delta"
+        self.carried = "cmux-nightly-next-macos-arm64-199-189.delta"
+        self.feeds = [self.root / name for name in ("arm.xml", "legacy.xml")]
+        self.files = [self.dmg, self.signature, self.good, self.bad]
+        for path in self.files:
+            path.write_bytes(b"good")
+        for index, path in enumerate(self.feeds):
+            bad_base = GH if index == 0 else BASE + "/"
+            deltas = [(GH + self.good.name), bad_base + self.bad.name, GH + self.missing.name,
+                      BASE + "/" + self.carried]
+            block = '<sparkle:deltas>' + ''.join(
+                f'<enclosure url="{url}" length="4"/>' for url in deltas
+            ) + '</sparkle:deltas>'
+            path.write_text(feed((200, GH + self.dmg.name, 4)).replace('</item>', block + '</item>'))
+        patcher = mock.patch.dict(os.environ, ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def batch(self) -> int:
+        args = ["download-batch", "--dmg", str(self.dmg), "--signature", str(self.signature),
+                "--delta", str(self.good), "--delta", str(self.bad)]
+        for path in self.feeds:
+            args.extend(["--feed", str(path)])
+        with mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            return r2.main(args)
+
+    def test_uploads_overlap_after_required_write_and_keep_only_verified_current_deltas(self) -> None:
+        dmg_written = threading.Event()
+        signature_verified = threading.Event()
+        delta_started = threading.Event()
+
+        def write(args, *, check):
+            name = Path(args[args.index("--file") + 1]).name
+            if name == self.dmg.name:
+                dmg_written.set()
+            elif name == self.good.name:
+                self.assertTrue(dmg_written.is_set())
+                self.assertTrue(signature_verified.is_set())
+                delta_started.set()
+
+        def readback(key):
+            name = key.rsplit("/", 1)[-1]
+            if name == self.dmg.name:
+                self.assertTrue(delta_started.wait(5), "delta uploads should overlap DMG readback")
+            return 4, hashlib.sha256(b"evil" if name == self.bad.name else b"good").hexdigest()
+
+        def served(url, attempts=5):
+            if url.endswith(self.signature.name):
+                signature_verified.set()
+            return 4
+
+        with mock.patch.object(r2, "guard_key"), mock.patch.object(r2.subprocess, "run", side_effect=write), \
+                mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                mock.patch.object(r2, "public_length", side_effect=served) as public_length:
+            self.assertEqual(self.batch(), 0)
+        self.assertNotIn(BASE + "/" + self.bad.name, [call.args[0] for call in public_length.call_args_list])
+        for path in self.feeds:
+            urls = [el.attrib["url"] for el in ET.parse(path).iter("enclosure")]
+            self.assertEqual(urls, [BASE + "/" + name for name in (self.dmg.name, self.good.name, self.carried)])
+
+    def test_required_write_and_readback_failures_leave_feeds_unchanged(self) -> None:
+        original = [path.read_bytes() for path in self.feeds]
+        for asset in (self.dmg, self.signature):
+            for stage in ("write", "readback"):
+                with self.subTest(asset=asset.name, stage=stage):
+                    def write(args, *, check):
+                        path = Path(args[args.index("--file") + 1])
+                        if stage == "write" and path == asset:
+                            raise subprocess.CalledProcessError(9, args)
+
+                    def readback(key):
+                        wrong = stage == "readback" and key.endswith("/" + asset.name)
+                        return 4, hashlib.sha256(b"evil" if wrong else b"good").hexdigest()
+
+                    with mock.patch.object(r2, "guard_key"), \
+                            mock.patch.object(r2.subprocess, "run", side_effect=write) as writes, \
+                            mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                            mock.patch.object(r2, "public_length", return_value=4):
+                        self.assertEqual(self.batch(), 1)
+                    if stage == "write" or asset == self.signature:
+                        self.assertEqual(writes.call_count, 2)
+                    self.assertEqual([path.read_bytes() for path in self.feeds], original)
 
 
 class GitHubBlockedSourceOrderTests(unittest.TestCase):
