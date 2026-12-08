@@ -11,15 +11,17 @@ import Foundation
 /// and its Sign In gesture. No credential is read; acpmux reports only the state.
 extension SettingsHarnesses: AgentSignInSource {
     /// The harnesses a person can sign in to: listed, not a terminal profile, with no launch
-    /// problem, and found on this Mac by the health check (a path or a version; a check that
+    /// problem, an agent of its own (``OnboardingAgent/listsAsAgent(_:among:)``: not Chief, not a second
+    /// profile such as claude-blank), and found on this Mac by the health check (a path or a version; a check that
     /// answered with no row for it did not find it). A daemon that answered no health lists them
     /// all, their sign-in unknown. Named by the profile's display name, else the name cmux lists
     /// for the id ("Claude Code"), else the id. A harness the check did not find that cmux can
     /// install (Claude Code, Codex) is listed as not installed, for the step's Install; one with no
     /// row only when the daemon answered the list.
     var signInRows: [OnboardingAgent] {
+        let ids = Set(rows.filter { $0.kind != "terminal" }.map { $0.id.lowercased() })
         let listed: [OnboardingAgent] = rows.compactMap { row in
-            guard row.kind != "terminal", row.problem == nil else { return nil }
+            guard row.kind != "terminal", row.problem == nil, OnboardingAgent.listsAsAgent(row.id, among: ids) else { return nil }
             let health = health[row.id]
             // Missing only by a current answer: rows and health kept from before a failed read prove nothing now.
             let missing = listAnswered && healthAnswered && health?["path"]?.stringValue == nil && health?["version"]?.stringValue == nil
@@ -32,12 +34,14 @@ extension SettingsHarnesses: AgentSignInSource {
         }
         // acpmux lists Claude Code or Codex only once it finds them: one its answer has no row for is not
         // here, and the step offers to install it. With no answer, nothing is known to be missing.
-        guard listAnswered else { return listed }
-        let absent = OnboardingAgent.installPages.keys.sorted().filter { id in !rows.contains { $0.id == id } }.map { id in
+        let absent = !listAnswered ? [] : OnboardingAgent.installPages.keys.sorted().filter { id in !rows.contains { $0.id == id } }.map { id in
             OnboardingAgent(id: id, name: AgentBrandCatalog.agents.first { $0.id == id }?.name ?? id,
                             brand: AgentBrandCatalog.brand(for: id)?.rawValue, auth: .unknown, installed: false)
         }
-        return listed + absent
+        // Claude Code and Codex (the agents cmux installs) first, installed or not, then the rest by id.
+        let front = OnboardingAgent.installPages.keys.sorted()
+        let all = listed + absent
+        return front.flatMap { id in all.filter { $0.id == id } } + all.filter { !front.contains($0.id) }
     }
 
     /// Reads the harnesses and their health again (`recheck`: the daemon checks again instead of
