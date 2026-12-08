@@ -437,7 +437,7 @@ front_log() {
   cat "$WORK/front/out.log" 2>/dev/null || true
   cat "$WORK/front/home/daemon.log" 2>/dev/null || true
 }
-serving_count() { front_log | grep -c 'tailnet front: serving' || true; }
+serving_count() { front_log | grep -a -c 'tailnet front: serving' || true; }
 hs_identity() {
   hs nodes list -o json 2>/dev/null | jq -c '[.[]? | select(.given_name == "cmux" and (.online // false))][0]
     | select(. != null) | {hostname: .given_name, dns_name: (.given_name + ".test.cmux."), ips: .ip_addresses}'
@@ -462,7 +462,7 @@ for _ in $(seq 1 120); do
   [[ $(serving_count) -gt 0 ]] && break
   sleep 0.25
 done
-front_log | grep 'tailnet front' | sed 's/^/    /' | tail -3
+front_log | grep -a 'tailnet front' | sed 's/^/    /' | tail -3
 SET=$(place "{\"kind\":\"set\",\"v\":1,\"workspace\":\"default\",\"placement\":{\"ssh\":\"127.0.0.1:$FWD_A\"}}")
 log "placement set default -> backend-a $IP_A:7000 (forward 127.0.0.1:$FWD_A): $SET"
 
