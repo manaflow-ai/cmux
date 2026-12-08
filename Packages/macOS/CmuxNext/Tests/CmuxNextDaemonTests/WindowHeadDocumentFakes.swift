@@ -104,8 +104,9 @@ final class WindowRun: @unchecked Sendable {
         var value: Int { lock.withLock { count } }
     }
 
+    /// `now`: the clock the store reads to write the whole document again after five minutes.
     init(projections: FakeWindowProjections, records: FakeWindowRecords, everyList: Bool = true, patches: Bool = true,
-         reads: Counter = Counter()) {
+         reads: Counter = Counter(), now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.projections = projections
         self.records = records
         self.everyList = everyList
@@ -115,7 +116,7 @@ final class WindowRun: @unchecked Sendable {
             guard everyList else { return nil }
             try reads.add()
             return records.records.mapValues { $0.image }
-        })
+        }, now: now)
     }
 
     var listReads: Int { reads.value }

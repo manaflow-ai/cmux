@@ -9,9 +9,9 @@ import Foundation
 /// With a daemon that keeps every list of a window in its window record
 /// (`window-record-patch-v2`), a save writes the lists there as patches of what changed and the
 /// windows' small fields to the head document (`WindowHeadDocument`): what a change writes does not
-/// grow with what the windows list. The whole document is then written at quit and before a
-/// change of one window that takes several patches (while it fits its limit), and whenever the
-/// records do not hold the lists.
+/// grow with what the windows list. The whole document is then written at quit, before a change
+/// of one window that takes several patches, and once it has been behind for five minutes
+/// (`wholeAfter`), each while it fits its limit; and whenever the records do not hold the lists.
 /// `document` is the windows as they are now, whichever of the two is stored.
 ///
 /// ``load(timeout:)`` answers the newer of the two (see there). What a launch reads when the app
@@ -44,6 +44,12 @@ public actor WindowStateStore {
     /// `document` is not the stored whole document: the head document and the window records hold
     /// what changed, or a write of it failed. The next whole write writes it though nothing changes.
     private var ahead = false
+    /// Since when `document` is ahead of the stored whole document, and how long it may stay so
+    /// before a save writes the whole document again: a build without the head document reads the
+    /// whole one alone, and so does this build when the records cannot be read.
+    private var behindSince: ContinuousClock.Instant?
+    private let wholeAfter: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
     /// The stored head document with its revision, and whether this store read or wrote it.
     private var headRevision: UInt64 = 0
     private var headKnown = false
@@ -59,10 +65,13 @@ public actor WindowStateStore {
     }
 
     public init(storage: any WindowProjectionStorage, subject: String = WindowStateStore.defaultSubject,
-                readLists: ListsReader? = nil) {
+                readLists: ListsReader? = nil, wholeAfter: Duration = .seconds(300),
+                now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.storage = storage
         self.subject = subject
         self.readLists = readLists
+        self.wholeAfter = wholeAfter
+        self.now = now
     }
 
     /// The store of the app's daemon: the lists are read from `connection`'s window records while
@@ -172,8 +181,10 @@ public actor WindowStateStore {
     /// `whole` writes the whole document, and first: the quit's save (for a build without the head
     /// document and for the launch snapshot; the next launch then reads that one document, as it
     /// did before there was a head document), and a save whose lists take several patches for one
-    /// window (`WindowRecordMirror.takesSeveralPatches`). Its revision moves, so a launch reads it
-    /// whatever is written after it. Two cases go on as a save without `whole`: past its size limit
+    /// window (`WindowRecordMirror.takesSeveralPatches`). So does a save made once the whole document
+    /// has been behind for `wholeAfter`: what reads the whole document alone (a build without the
+    /// head document, this one when the records cannot be read) then lacks the changes of five
+    /// minutes at most. Its revision moves, so a launch reads it whatever is written after it. Two cases go on as a save without `whole`: past its size limit
     /// the write is refused; and when the daemon holds that very body the revision stays, and a
     /// head document written against it is still the one read.
     ///
@@ -199,8 +210,11 @@ public actor WindowStateStore {
         // What the change leaves as it is (the fields no save states) comes from the stored windows.
         if !revisionKnown { _ = try await loadNow(timeout: nil) }
         apply(change)
-        if whole {
+        if !ahead { behindSince = nil } else if behindSince == nil { behindSince = now() }
+        if whole || behindSince.map({ now() - $0 >= wholeAfter }) == true {
             let stored = (try? await updateNow(change)) != nil
+            // Refused or failed: the next attempt is `wholeAfter` later, not at each save.
+            behindSince = stored ? nil : now()
             // A conflict read the stored windows again: they hold the change once more.
             apply(change)
             if stored {

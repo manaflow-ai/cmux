@@ -399,3 +399,77 @@ fn a_patch_that_adopts_a_placeholder_keeps_the_paged_entries_it_does_not_name() 
     assert!(record.get("focused_panes").is_none() && record.get("every_list").is_none());
     assert_eq!(paged(&mux, other, "focused_panes"), vec![key(0)]);
 }
+
+/// A record a daemon and an app from before these two parts wrote: its lists
+/// are rows of `workspace_keys` and `selected_tabs` alone and its head has
+/// no `every_list`, in the shape read from a session of 1,500 workspaces on
+/// one Mac (2026-12-08): 1,498 keys and 157 selected tabs. This daemon
+/// reads it whole as it was and answers empty pages of the two parts it
+/// never held. The first patch of an app that keeps every list here adds
+/// their entries and marks the head, and changes no other entry.
+#[test]
+fn a_record_written_before_the_paged_parts_keeps_its_lists_when_they_are_added() {
+    const KEYS: usize = 1_498;
+    const TABS: usize = 157;
+    let session = Session::new("window-record-paged-parts-older-record");
+    let mux = session.open();
+    let tabs = (0..TABS)
+        .map(|index| (id("pane", index), json!(id("tab", index))))
+        .collect::<serde_json::Map<_, _>>();
+    let indexes = (0..KEYS).collect::<Vec<_>>();
+    for (round, chunk) in indexes.chunks(500).enumerate() {
+        let inserts = chunk
+            .iter()
+            .map(|index| json!({"key": key(*index), "before": null}))
+            .collect::<Vec<_>>();
+        let mut older = json!({"workspace_keys": {"insert": inserts}});
+        if round == 0 {
+            older["set"] = json!({"id": WINDOW, "open": true, "workspace_key": key(7)});
+            older["selected_tabs"] = json!({"set": tabs.clone()});
+        }
+        patch(&mux, WINDOW, &format!("older-{round}"), older);
+    }
+    let keys = (0..KEYS).map(key).collect::<Vec<_>>();
+    let whole = json!({
+        "id": WINDOW, "open": true, "workspace_key": key(7),
+        "workspace_keys": keys.clone(),
+        "selected_tabs": tabs,
+    });
+    assert_eq!(listed(&mux, WINDOW)["record"], whole);
+    assert!(paged(&mux, WINDOW, "focused_panes").is_empty());
+    assert!(paged(&mux, WINDOW, "workspace_machines").is_empty());
+    mux.shutdown();
+    drop(mux);
+
+    // The next start, and the first patch of an app that keeps every list.
+    let mux = session.open();
+    let panes = (0..TABS)
+        .map(|index| (key(index), json!(id("pane", index))))
+        .collect::<serde_json::Map<_, _>>();
+    let machines = (0..TABS)
+        .filter(|index| index % 10 == 0)
+        .map(|index| (key(index), json!("machine-a")))
+        .collect::<serde_json::Map<_, _>>();
+    patch(
+        &mux,
+        WINDOW,
+        "every-list",
+        json!({
+            "set": {"every_list": true, "workspace_key": key(900)},
+            "selected_tabs": {"set": {id("pane", 3): id("tab", 9_000)}},
+            "focused_panes": {"set": panes},
+            "workspace_machines": {"set": machines},
+        }),
+    );
+    let mut expected = whole;
+    expected["every_list"] = json!(true);
+    expected["workspace_key"] = json!(key(900));
+    expected["selected_tabs"][id("pane", 3)] = json!(id("tab", 9_000));
+    assert_eq!(listed(&mux, WINDOW)["record"], expected);
+    assert_eq!(paged(&mux, WINDOW, "workspace_keys"), keys);
+    assert_eq!(paged(&mux, WINDOW, "selected_tabs").len(), TABS);
+    let mut focused = paged(&mux, WINDOW, "focused_panes");
+    focused.sort();
+    assert_eq!(focused, (0..TABS).map(key).collect::<Vec<_>>());
+    assert_eq!(paged(&mux, WINDOW, "workspace_machines").len(), 16);
+}
