@@ -36,8 +36,14 @@ extension TerminalHostView: PaneCommitMotionRiding {
 extension TerminalHostView: PaneCommitSurface {
     /// The frame ticks a change waits for this terminal's frame of its new size before it shows without it: its first
     /// tick, at which it shows in any case, and one more. This is the whole wait. 0: no change ever waits for a
-    /// terminal, and one whose frame is not drawn at the first tick trails its pane for a frame.
-    static let commitReportTicks = 2
+    /// terminal, and one whose frame is not drawn at the first tick trails its pane for a frame. A debug or bench
+    /// launch takes another count from `CMUX_NEXT_COMMIT_REPORT_TICKS`, so one app can film the wait on and off.
+    static let commitReportTicks: Int = {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        if let ticks = ProcessInfo.processInfo.environment["CMUX_NEXT_COMMIT_REPORT_TICKS"].flatMap({ Int($0) }) { return max(0, ticks) }
+        #endif
+        return 2
+    }()
 
     public func commitWillResize(by change: CGSize, ready: @escaping @MainActor () -> Void) {
         commitWait.report = nil

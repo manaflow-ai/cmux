@@ -157,7 +157,7 @@ change in the trace after a key; the pane count of a trace does not change by th
 shows in the window of the next key (it came while the motion before it ran) has `pane_count_in_its_window` in its row.
 
   terminal-resize-atomic.py --app "<cmux DEV tag.app>" [--scenario column|zoom|all] [--program shell|eraser|altscreen|stream]
-      [--repaint-ms 40] [--gap-ms 200] [--splits 7] [--runs N] [--host-sample-s 3] --out DIR
+      [--repaint-ms 40] [--gap-ms 200] [--splits 7] [--runs N] [--host-sample-s 3] [--app-env KEY=VALUE ...] --out DIR
   terminal-resize-atomic.py --app APP --scenario zoom-type|zoom-stream [--repeats 5] [--settle-ms 700] --out DIR
   terminal-resize-atomic.py --app APP --stress [N] [--stress-agents 200] [--mock PATH] --scenario ... --out DIR
   terminal-resize-atomic.py --attach TAG_OR_SOCKET ...   an app that already runs (BenchApp has no attach: this is
@@ -2106,6 +2106,8 @@ def main():
     parser.add_argument("--mock", help="--stress: a built cmux-mock-codex")
     parser.add_argument("--hang-threshold-ms", type=int, default=0, help="CMUX_NEXT_HANG_THRESHOLD_MS of the launched app (0: the app's own, 50); not with --stress")
     parser.add_argument("--host-sample-s", type=float, default=3, help="how often a take reads the host's load and its build processes (`host` in each run)")
+    parser.add_argument("--app-env", action="append", default=[], metavar="KEY=VALUE",
+                        help="one more environment value of the launched app (repeat it), in each run's facts as `app_env`; not with --stress")
     parser.add_argument("--program", default="shell", choices=PROGRAMS)
     parser.add_argument("--repaint-ms", type=float, default=40)
     parser.add_argument("--gap-ms", type=float, default=200)
@@ -2148,6 +2150,11 @@ def main():
     launcher, app, arm, driver, log = films_module.bench_launch, None, None, None, None
     scratch = tempfile.mkdtemp(prefix="terminal-resize-atomic-")
     opts.typing_probe = None
+    if any("=" not in pair for pair in opts.app_env):
+        parser.error("--app-env takes KEY=VALUE")
+    opts.app_env = dict(pair.split("=", 1) for pair in opts.app_env)
+    if opts.app_env and (opts.stress or not opts.app):
+        parser.error("--app-env needs --app and no --stress: this script does not launch the app otherwise")
     if opts.stress and not opts.app:
         print("terminal-resize-atomic: --stress launches and loads the app: it needs --app", file=sys.stderr)
         return 3
@@ -2162,6 +2169,7 @@ def main():
         env = {"CMUX_NEXT_INPUT_JOURNAL": "1"}
         if opts.hang_threshold_ms:
             env["CMUX_NEXT_HANG_THRESHOLD_MS"] = str(opts.hang_threshold_ms)
+        env.update(opts.app_env)
         if opts.scenario == "zoom-type":
             # The app's own key-to-frame marks (TypingLatencyProbe): one CSV row for each debug.key of this launch.
             opts.typing_probe = os.path.join(opts.out, "typing-probe.csv")
@@ -2176,7 +2184,7 @@ def main():
             with open(os.path.join(app.scratch, "ghostty"), "a") as f:
                 f.write("cursor-style-blink = false\n")
         app.launch()
-        rpc, facts = app.rpc, {"app": app.app, "tag": app.tag, "launched": True}
+        rpc, facts = app.rpc, {"app": app.app, "tag": app.tag, "launched": True, "app_env": dict(opts.app_env)}
     else:
         path = attach_socket(films_module, opts.attach)
         rpc, facts = films_module.STRESS.socket_rpc(path), {"socket": path, "launched": False}
