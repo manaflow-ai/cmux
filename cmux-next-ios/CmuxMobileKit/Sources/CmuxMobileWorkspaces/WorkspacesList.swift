@@ -217,6 +217,18 @@ public struct WorkspacesList: View {
         return !Self.listShowsPlaceholder(inbox)
     }
 
+    /// A Mac shows only part of its list while the rest is read: "Updating…" shows at once (the
+    /// slow-refresh wait is for a whole list refreshed under the person, never for a part).
+    var showsPartialList: Bool {
+        macs.contains { store.macListPartial.contains($0.id) && store.macListReading.contains($0.id) }
+    }
+
+    /// Whether the top toast says "Updating…": a refresh over the rows past the quiet bound, or at
+    /// once over a part of a list.
+    static func showsUpdating(gateShown: Bool, updatesOverRows: Bool, partial: Bool) -> Bool {
+        gateShown || (updatesOverRows && partial)
+    }
+
     /// The page's one state for the team's data (CMUX-49): first load, the list, no Mac, or failed.
     private var launchState: WorkspacesLaunchState {
         WorkspacesLaunchState.resolve(team: store.teamDataState, hasMacs: !macs.isEmpty,
@@ -1519,7 +1531,8 @@ struct WorkspacesRefreshWatch: View {
     var body: some View {
         Color.clear
             .onChange(of: host.updatesOverRows, initial: true) { _, on in gate.update(down: on) }
-            .onChange(of: gate.isShown, initial: true) { _, shown in
+            .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
+                                                       partial: host.showsPartialList), initial: true) { _, shown in
                 if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }
             }
     }

@@ -19,6 +19,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
     private let sent: @Sendable (Data) -> Void
     private let lock = NSLock()
     private var wrote = 0
+    private var read = 0
     private var closedHere = false
     /// cmux on the Mac is still starting (``ClosingDaemonDialer/startsDaemon``): what the phone writes waits
     /// here, and the Mac's host says so (`mac-starting`), until ``finishStarting()``.
@@ -32,6 +33,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
         private let lock = NSLock()
         private var pending: Data?
         private var output: AsyncStream<Data>.Continuation?
+        private var released = 0
 
         init(dripping: Bool) { pending = dripping ? Data() : nil }
 
@@ -40,7 +42,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
         /// The Mac's bytes: through at once, or held while the path drips.
         func arrived(_ data: Data) {
             let through = lock.withLock { () -> Bool in
-                guard pending != nil else { return true }
+                guard pending != nil else { released += data.count; return true }
                 pending?.append(data)
                 return false
             }
@@ -49,6 +51,8 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
 
         /// Held bytes not delivered yet.
         var held: Int { lock.withLock { pending?.count ?? 0 } }
+        /// Bytes this path let through to the phone, held or not.
+        var delivered: Int { lock.withLock { released } }
 
         /// Delivers the held bytes up to and including the next newline (one whole line).
         func deliverLine() {
@@ -67,6 +71,7 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
                 let n = min(count ?? held.count, held.count)
                 let chunk = Data(held.prefix(n))
                 pending = all ? nil : Data(held.dropFirst(n))
+                released += chunk.count
                 return (chunk, self.output)
             }
             if !chunk.isEmpty { output?.yield(chunk) }
@@ -129,7 +134,17 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
         for data in pending { try await inner.send(data) }
     }
 
-    func receive() async throws -> Data? { await iterator.next() }
+    func receive() async throws -> Data? {
+        let data = await iterator.next()
+        if let data { lock.withLock { read += data.count } }
+        return data
+    }
+
+    /// The phone has taken every byte the slow path let through (events sent past it aside).
+    var readAllDelivered: Bool {
+        let delivered = slowPath.delivered
+        return lock.withLock { read } >= delivered
+    }
 
     func close(code: String, reason: String) async {
         lock.withLock { closedHere = true }
@@ -140,6 +155,14 @@ final class MacClosableChannel: LinkChannel, @unchecked Sendable {
 
     /// The Mac's side ends the channel.
     func closeFromMac() { continuation.finish() }
+
+    private var refusal: LinkError?
+    /// The Mac's host refuses the channel after it opened, with `code`, as a real link does.
+    func refuseFromMac(_ code: String) {
+        lock.withLock { refusal = LinkError(code: code, message: "the Mac refused the daemon channel") }
+        continuation.finish()
+    }
+    var closedBy: LinkError? { lock.withLock { refusal } }
 }
 
 /// Dials links to one Mac with one workspace in a group. Its `daemon` channels can be ended from
@@ -153,6 +176,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var updates: [ObjectIdentifier: Int] = [:]
         var refusesDaemon = false
         var refusalCode = "refused"
+        var refusesAfterOpen: String?
         var dropsDaemonOpens = false
         var holdsDaemon = false
         var closesNewDaemonChannels = false
@@ -181,6 +205,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     var refusalCode: String {
         get { locked { $0.refusalCode } }
         set { locked { $0.refusalCode = newValue } }
+    }
+    /// Each new `daemon` channel opens, then the Mac's host refuses it with this code (`closedBy`), as a real link
+    /// does: the refusal comes as the channel's loss, not as a failed open.
+    var refusesAfterOpen: String? {
+        get { locked { $0.refusesAfterOpen } }
+        set { locked { $0.refusesAfterOpen = newValue } }
     }
     /// Each new `daemon` open fails on the way (a timeout), with no word from the Mac.
     var dropsDaemonOpens: Bool {
@@ -318,6 +348,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             return state.closesNewDaemonChannels
         }
         if closes { closable.closeFromMac() }
+        if let code = locked({ $0.refusesAfterOpen }) { closable.refuseFromMac(code) }
         return closable
     }
 
@@ -441,7 +472,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     /// A coordinator linked to one Mac whose list is live on its first link. With `untilLive` false,
     /// returned once the link is up and the Mac's session made, its list still coming; `before` sets
     /// up the Mac's dialer before the first link.
-    func rig(untilLive: Bool = true, before: (ClosingDaemonDialer) -> Void = { _ in }) async throws -> Rig {
+    func rig(untilLive: Bool = true, cached: [Workspace] = [], before: (ClosingDaemonDialer) -> Void = { _ in }) async throws -> Rig {
         let userID = "user-\(UUID().uuidString)"
         let teamID = "t-wslost-\(UUID().uuidString.prefix(8).lowercased())"
         let pick = "cmuxMobile.live.mac.\(teamID)"
@@ -450,7 +481,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         let snapshots = LiveSnapshotStore(directory: directory)
         snapshots.save(LiveSnapshot(
             teamID: teamID, teamName: "One", macs: [Self.mac], linkedMacID: "m1",
-            workspaces: ["m1": .init(workspaces: [], savedAt: Date(timeIntervalSince1970: 1_000))]
+            workspaces: ["m1": .init(workspaces: cached, savedAt: Date(timeIntervalSince1970: 1_000))]
         ), accountID: userID)
         snapshots.flush()
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
@@ -504,6 +535,14 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     /// Lets whatever a clock move woke run, for a check that nothing happened.
     func letWokenTasksRun() async throws {
         try await Task.sleep(for: .milliseconds(100)) // test: a negative check has no event to wait for
+    }
+
+    /// The slow path delivers its next whole line, and the phone has read it: the channel took it,
+    /// and its client counted what it took.
+    func deliverLineRead(on channel: MacClosableChannel, _ rig: Rig) async throws {
+        channel.deliverLine()
+        try await eventually("the phone to read the delivered line", within: .seconds(30)) { channel.readAllDelivered }
+        _ = await replyBytes(rig) // the client's turn that took the line has counted it
     }
 
     /// Moves the clock through `steps` one at a time, as time passes: before each, a timer due at its
@@ -1336,9 +1375,16 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             }
             // The list says "Updating…" the whole time it is read (the TURN rig: 70 s of dimmed rows
             // with nothing said before the list was whole).
-            #expect(rig.store.macListReading.contains("m1"), "nothing said the list was updating at step \(steps)")
-            channel.deliverLine()
-            // About 2 s a page: the list's bound passes every five pages.
+            // Rows short of the whole list say so; once every row is in, "Updating…" may end before the
+            // phase reads live (they publish apart: kit run on 0960d597, step 114 of 110 pages).
+            let rows = rig.store.workspaces.filter { $0.macID == "m1" }.count
+            if rows < pages {
+                #expect(rig.store.macListReading.contains("m1"), "\(rows) of \(pages) rows with nothing said the list was updating at step \(steps)")
+            }
+            try await deliverLineRead(on: channel, rig)
+            // About 2 s a page: the list's bound passes every five pages. The clock moves only once the
+            // phone has the line: on a slow simulator, time moved over unread lines (several held at
+            // once after the setup) read as a silent channel (kit run 48074965183).
             rig.clock.advance(by: .seconds(2))
             await Task.yield()
             #expect(!rig.saidNotAnswering, "said Offline at step \(steps)")
@@ -1474,10 +1520,15 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         func rows() -> Int { rig.store.workspaces.filter { $0.macID == "m1" }.count }
         /// Never a part shown as the list: live with fewer rows than the Mac has, and nothing saying
         /// it is still coming.
+        /// Through the drop, the stall's resume and the channel swap: rows on screen that are not the
+        /// whole list always say so ("Updating…" at once: reading and partial), and the list is never
+        /// said not to have arrived (the rig on bfdc3688: 10 s with no toast right after the swap,
+        /// and "did not arrive" over the partial rows).
         func checkHonest(_ when: String) {
-            if rig.phase == .live, rows() < pages {
-                #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows shown as the list \(when)")
-            }
+            guard rows() > 0, rows() < pages else { return }
+            #expect(rig.store.macListReading.contains("m1"), "\(rows()) of \(pages) rows with nothing said \(when)")
+            #expect(rig.store.macListPartial.contains("m1"), "\(rows()) of \(pages) rows not said to be a part \(when)")
+            #expect(!rig.offersRetry, "a partial list said not to have arrived \(when)")
         }
         // The setup's answers and a few pages: the first rows show.
         var lines = 0
@@ -1525,6 +1576,74 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(after.first == 0, "the new channel's setup did not ask: \(after)")
         #expect(after.max() == pages - 1, "the rest of the pages did not come on the new channel: \(after)")
         #expect(rig.dialer.channels(on: link).count >= 2)
+    }
+
+    /// The rig on bfdc3688 (cold load, cellular): the partial list showed for 16.6 s and "Updating…" for
+    /// 2.1 s of it: nothing for the slow-refresh wait, then gone when a missed probe redialed the link.
+    /// A part says it is a part at once (`macListPartial`, the toast's no-wait case) and keeps saying
+    /// so through the link's redial, until the list is whole.
+    @Test(.timeLimit(.minutes(2))) func aPartOfTheListSaysUpdatingAtOnceAndThroughALinkBlip() async throws {
+        WorkspaceSync.notePages(true, macID: "m1")
+        defer { WorkspaceSync.forgetPages(macID: "m1") }
+        let pages = 8
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.pagedWorkspaces = pages
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        let first = try #require(rig.dialer.channels(on: link).last)
+        var lines = 0
+        while !(rig.phase == .live && rig.session.showsFirstRows) {
+            try await eventually("answer \(lines) on the slow path", within: .seconds(30)) { first.heldBytes > 0 }
+            first.deliverLine()
+            try await letWokenTasksRun()
+            lines += 1
+            try #require(lines < 20, "the first rows never showed")
+        }
+        // At once: no clock moved since the first rows.
+        #expect(rig.store.macListPartial.contains("m1"), "the part was not said to be a part")
+        #expect(rig.store.macListReading.contains("m1"))
+        // A missed probe redials the link (its standby kept): the part is still a part.
+        rig.dialer.silent = true
+        rig.dialer.holdsDials = true
+        let generation = rig.session.link.dialGeneration
+        rig.session.link.send(.probeFailed(generation: generation, reason: "probe timed out"))
+        try await eventually("the link to redial") { !rig.session.link.phase.isConnected }
+        let graceEnd = rig.clock.now.advanced(by: LinkNoticeGrace.delay)
+        try await eventually("the redial's grace to wait", within: .seconds(30)) { rig.clock.isSleeping(until: graceEnd) }
+        try await letWokenTasksRun()
+        #expect(rig.store.macListReading.contains("m1"), "the link's redial hid that the list is still coming")
+        #expect(rig.store.macListPartial.contains("m1"))
+        // Past the redial's quiet grace the Mac says Offline: "Updating…" beside it would be a lie
+        // (review of f96f7aeb).
+        rig.clock.advance(by: LinkNoticeGrace.delay)
+        try await eventually("the read's updating to end past the grace", within: .seconds(30)) {
+            !rig.store.macListReading.contains("m1")
+        }
+        try await eventually("the list to go last-known, the Mac not reached", within: .seconds(30)) {
+            rig.phase.isStale && rig.store.macConnection["m1"] != .connected
+        }
+    }
+
+    /// The list's bound passes over a part of the list whose channel is gone on a link not served
+    /// (a pairing again): nothing would read the rest, so the part is failed with Retry, not left
+    /// standing as the list (review of f96f7aeb).
+    @Test func aPartWithNoChannelOnALinkNotServedIsFailedAtTheBound() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
+        await rig.session.workspaces.unbind()
+        rig.session.showsFirstRows = true
+        rig.store.setMacListPartial(true, macID: "m1")
+        rig.session.servedLink = nil
+        rig.live.armWorkspacesDeadlineForTests(rig.session, link)
+        // The bound's task reads the list's progress before it sleeps: the clock moves once it sleeps
+        // (moved before, a slow simulator's bound slept from the new time and never passed; kit run
+        // 48074965183).
+        try await nextTry(rig, in: Self.deadline, "the list's bound")
+        try await eventually("the part to be failed", within: .seconds(30)) { rig.offersRetry }
+        #expect(!rig.store.macListReading.contains("m1"))
     }
 
     /// First rows a read shows on a bound line with no bound armed (a refresh whose line had no tree:

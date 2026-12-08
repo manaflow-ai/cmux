@@ -1145,6 +1145,7 @@ public final class LiveCoordinator {
     private func closeSession(_ id: String) {
         guard let session = sessions.removeValue(forKey: id) else { return }
         store.setMacListReading(false, macID: id)
+        store.setMacListPartial(false, macID: id)
         let kept = session.terminals.filter { $0.session != nil }
         if !kept.isEmpty { parkedTerminals[id] = kept }
         session.pairingRetry?.cancel()

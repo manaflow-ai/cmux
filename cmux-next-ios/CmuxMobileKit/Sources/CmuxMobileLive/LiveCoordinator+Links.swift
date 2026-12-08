@@ -130,6 +130,7 @@ extension LiveCoordinator {
             // watched by the list's bound (whichever path read it: a bind, a try, a refresh), never
             // left as if it were the list.
             self.noteListReading(session, true)
+            self.store.setMacListPartial(true, macID: macID)
             // (Re-armed: a part is progress, so the silence window starts again here.)
             if let link = session.currentLink, session.servedLink === link {
                 self.armWorkspacesDeadline(session, link)
@@ -513,6 +514,9 @@ extension LiveCoordinator {
             }
             // The Mac's host took the channel: a refusal said for this list is over.
             if session.workspaces.daemon != nil, session.currentLink === link { workspacesRefusalEnded(session) }
+            // The Mac's host refused the channel in its setup: the loss said it (`workspacesChannelLost`).
+            if session.workspaces.daemon == nil, store.macWorkspacesRefusal[macID] != nil,
+               session.workspaces.lostTo.flatMap({ MacWorkspacesRefusal(code: $0.code) }) != nil { return }
             if rebinding() { return }
             // The link may have moved on (closed, or this Mac was removed).
             if let error = session.workspaces.lastError, session.currentLink === link, !listLive(session) {
@@ -619,6 +623,11 @@ extension LiveCoordinator {
         // cancel that bind's deadline and start a rebind beside it.
         guard sessions[macID] === session, let link = session.servedLink, session.currentLink === link,
               owner === link, session.workspaces.daemon == nil else { return }
+        // The Mac's host refused the channel after it opened (a real link's refusal comes as a close with its
+        // code): said as the refusal, its own loop retrying, never as a lost channel's silent tries (the rig on
+        // 1506bc77: a warm launch with cmux on the Mac stopped logged six tries and "Updating…", never "Waiting
+        // for cmux on this Mac…").
+        if let refusal = session.workspaces.lostTo, workspacesRefused(session, link, refusal) { return }
         session.workspacesLost = true
         session.workspacesAwaitLinkDrop = false
         session.workspacesNoPathSince = nil
@@ -868,9 +877,28 @@ extension LiveCoordinator {
                 return
             }
             if await self.resumeWorkspaces(session, link) { return }
+            // Part of the list is on screen and its read's channel is already gone: the list did
+            // arrive in part, and the rest is the rebind's to read (its own tries and bounds say a
+            // failure), never "did not arrive" over those rows (the rig on bfdc3688: logged 12 s
+            // after the first rows, mid-resume).
+            if session.showsFirstRows, session.workspaces.daemon == nil {
+                if session.workspacesRebind != nil { return }
+                if let served = session.servedLink, served === link {
+                    log.info("workspaces: part of the list shown and its channel gone: reading the rest on a new one")
+                    self.workspacesChannelLost(session, lostOn: link)
+                    return
+                }
+                // Not served (a pairing again, #77084's re-pair): nothing will read the rest, so the
+                // part says so, with Retry, instead of standing as the list.
+            }
             log.error("workspaces did not arrive in time")
             self.failWorkspaces(session, Self.workspacesLate, atOnce: true)
         }
+    }
+
+    /// The list's bound on `link` (tests: a state the coordinator reaches only through a race).
+    func armWorkspacesDeadlineForTests(_ session: MacSession, _ link: any MacLink) {
+        armWorkspacesDeadline(session, link)
     }
 
     /// A paged read of the list that got part of the way and then stopped (a page that stalled on a
@@ -1546,6 +1574,7 @@ extension LiveCoordinator {
             resources: browserTabs.reduce(into: [:]) { ids, tab in ids[tab.id] = tab.linkIDs?.tab })
         ConnectTimeline.shared.mark("workspaces_live", detail: "\(tree.workspaces.count) workspaces")
         session.showsFirstRows = false
+        store.setMacListPartial(false, macID: macID)
         noteListReading(session, false)
         // Paced: a Mac whose workspaces come and go many times a second lists whole each time.
         scheduleSnapshotSave(paced: true)
@@ -1583,7 +1612,19 @@ extension LiveCoordinator {
     private func updateMacState(_ session: MacSession) {
         let macID = session.macID
         guard !macID.isEmpty, sessions[macID] === session else { return }
-        if !session.link.phase.isConnected { noteListReading(session, false) }
+        // A link that went down ends the read, unless it is only redialing under a part of the list
+        // within the redial's quiet grace (a missed probe redials, its standby kept): that part is
+        // still not the list, and its read goes on once the link answers (the rig, 2026-12-08:
+        // "Updating…" went at a probe's redial, 4.5 s before the list was whole). Past the grace the
+        // Mac says Offline, and "Updating…" beside it would be a lie (`redialQuietEnded` looks again).
+        switch session.link.phase {
+        case .connected: break
+        case .connecting, .waiting:
+            if !session.showsFirstRows || reconnectQuietLeft(session, now: instants.now()) == .zero {
+                noteListReading(session, false)
+            }
+        case .idle, .macOffline, .signedOut: noteListReading(session, false)
+        }
         switch session.link.phase {
         case .idle:
             // The link closed (idle, or the Mac left the policy): the list on

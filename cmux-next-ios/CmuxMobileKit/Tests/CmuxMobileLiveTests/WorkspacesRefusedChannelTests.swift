@@ -268,6 +268,79 @@ import Testing
         #expect(rig.dialer.daemonOpens == opened, "a removed Mac's list was opened again")
     }
 
+    /// A warm launch's cached rows (the rig on 1506bc77: 1,446 of them).
+    static let cached = (0..<40).map { index in
+        Workspace(id: "w\(index)", macID: "m1", title: "ws \(index)", directory: "~", tabs: [], lastActivityAt: Date(timeIntervalSince1970: 1_000),
+                  colorHex: "blue", icon: "star")
+    }
+
+    /// A warm launch with cmux on the Mac stopped (the rig on 1506bc77): a real link opens the `daemon` channel and
+    /// the Mac's host then refuses it, `unavailable`, so the refusal comes as the channel's loss. It is said as
+    /// cmux not answering, over the cached rows, and its own loop binds the list once cmux answers; no lost
+    /// channel's silent tries. Before, it went to the bounded rebind: six tries, "Updating…", never the words.
+    @Test func aWarmLaunchRefusedAfterTheOpenSaysWaitingForCmuxAndRecovers() async throws {
+        let rig = try await lost.rig(untilLive: false, cached: Self.cached) { $0.refusesAfterOpen = "unavailable" }
+        defer { rig.stop() }
+        try await waitFor(rig, "the refusal said over the cached rows") {
+            rig.store.workspacesRefusalNow("m1") == .notAnswering && rig.session.workspacesRefusalRetry != nil
+                && rig.session.workspacesLoadsInFlight == 0
+        }
+        #expect(rig.session.workspacesRebind == nil, "a lost channel's tries ran for a refusal")
+        #expect(!rig.session.workspacesLost)
+        #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.notAnswering.statusLine)
+        #expect(rig.store.macStatusLine(WorkspacesChannelLostTests.mac, presence: "Online").text
+            == MacWorkspacesRefusal.notAnswering.onlineLine)
+
+        // Still refused: one bind per turn, each said the same way.
+        let opened = rig.dialer.daemonOpens
+        try await turns(rig, [.seconds(1), .seconds(2)])
+        #expect(rig.dialer.daemonOpens == opened + 2)
+        #expect(rig.session.workspacesRebind == nil)
+        #expect(rig.store.workspacesRefusalNow("m1") == .notAnswering)
+
+        rig.dialer.refusesAfterOpen = nil
+        try await untilLive(rig, in: .seconds(4), "the list once cmux answers")
+        #expect(rig.store.workspacesRefusalNow("m1") == nil)
+        #expect(rig.session.workspacesRefusalRetry == nil)
+        #expect(rig.store.macLinkStatus["m1"] == "Connected")
+    }
+
+    /// The same for `unpaired` on a warm launch: said at once as not approved, with no tries of any kind.
+    @Test func aWarmLaunchRefusedAsUnpairedAfterTheOpenSaysNotApproved() async throws {
+        let rig = try await lost.rig(untilLive: false, cached: Self.cached) { $0.refusesAfterOpen = "unpaired" }
+        defer { rig.stop() }
+        try await waitFor(rig, "the refusal said over the cached rows") {
+            rig.store.workspacesRefusalNow("m1") == .needsPairing && rig.session.workspacesLoadsInFlight == 0
+        }
+        #expect(rig.session.workspacesRebind == nil, "a lost channel's tries ran for a refusal")
+        #expect(rig.session.workspacesRefusalRetry == nil, "a pairing refusal is retried")
+        #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.needsPairing.statusLine)
+        #expect(rig.offersRetry, "Pair Again is offered")
+        let opened = rig.dialer.daemonOpens
+        for _ in 0..<3 {
+            rig.clock.advance(by: .seconds(30))
+            try await lost.letWokenTasksRun()
+        }
+        #expect(rig.dialer.daemonOpens == opened, "something opened the refused channel again by itself")
+    }
+
+    /// A list that was live loses its channel, and the rebind's try is refused after it opens: the refusal ends
+    /// the rebind and its loop owns the binds.
+    @Test func aRebindsTryRefusedAfterTheOpenIsSaidAndTheLoopBinds() async throws {
+        let rig = try await lost.rig()
+        defer { rig.stop() }
+        rig.dialer.refusesAfterOpen = "unavailable"
+        rig.dialer.closeDaemonChannels()
+        try await lost.nextTry(rig, in: WorkspacesChannelLostTests.tries[0], "the rebind's first try")
+        try await waitFor(rig, "the try's refusal said, the loop owning the binds") {
+            rig.store.workspacesRefusalNow("m1") == .notAnswering && rig.session.workspacesRebind == nil
+                && rig.session.workspacesRefusalRetry != nil && rig.session.workspacesLoadsInFlight == 0
+        }
+        rig.dialer.refusesAfterOpen = nil
+        try await untilLive(rig, in: .seconds(1), "the list once cmux answers")
+        #expect(rig.store.workspacesRefusalNow("m1") == nil)
+    }
+
     /// The words show only while the link is up and the list is not live.
     @Test func aRefusalIsNotSaidOverALiveList() {
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())

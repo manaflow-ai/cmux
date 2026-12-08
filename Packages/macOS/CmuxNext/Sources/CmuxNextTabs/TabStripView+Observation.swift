@@ -35,6 +35,8 @@ extension TabStripView {
                     let layoutChanged = snapshot.cellLooks.tabLayout != self.cellLooks.tabLayout
                         || snapshot.cellLooks.chromeStyle != self.cellLooks.chromeStyle
                         || snapshot.cellLooks.cornerFlush != self.cellLooks.cornerFlush
+                        || snapshot.cellLooks.sidebarBorderWidth != self.cellLooks.sidebarBorderWidth
+                        || snapshot.cellLooks.sidebarSide != self.cellLooks.sidebarSide
                     self.cellLooks = snapshot.cellLooks
                     if layoutChanged {
                         self.reportedCornerFlush = false

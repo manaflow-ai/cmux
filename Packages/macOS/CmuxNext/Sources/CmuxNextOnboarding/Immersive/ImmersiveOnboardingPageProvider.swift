@@ -158,7 +158,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             activeStages: state.activeStages.map { .init(stageIndex: $0.rawValue, label: $0.shortLabel) },
             mobileQRDataURI: surface == .overlay && state.stage == .mobileQR ? qrCode.dataURI(for: ImmersiveOnboardingQRCode.mobileTestFlightURL) : nil,
             mobileQRURL: ImmersiveOnboardingQRCode.mobileTestFlightURL,
-            isSignedInToCmux: state.isSignedInToCmux
+            isSignedInToCmux: state.isSignedInToCmux,
+            handoffWait: state.model.handoff.wait
         )
     }
 
@@ -259,6 +260,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if !state.model.computerUse.personAllowsNext() {
                 state.model.computerUse.personAllows(.accessibility)
             }
+        case "handoffReturn": state.model.handoff.returnToStage()
         case "simGrant":
             state.simulatePermissionGrant()
         case "importDetect":
