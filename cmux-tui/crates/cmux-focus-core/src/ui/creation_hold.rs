@@ -17,177 +17,9 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The longest a creation's reply keeps the window's keys (cmux-ad m12): 10 s.
-pub const REPLY_WAIT_BOUND_NS: i64 = 10_000_000_000;
-
-/// What a held key's action does to the focused pane's tabs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TabKey {
-    Makes,
-    Closes,
-}
-
-const MAKERS: [&str; 7] = [
-    "newTab.default",
-    "newTab.afterCurrent",
-    "newTab.atStart",
-    "newTab.atEnd",
-    "newTab.toRight",
-    "newSurface",
-    "openBrowser",
-];
-
-impl TabKey {
-    /// What `action` (a key binding's action id) does to the tabs; None: neither.
-    pub fn of_action(action: Option<&str>) -> Option<TabKey> {
-        let action = action?;
-        if action == "closeTab" {
-            Some(TabKey::Closes)
-        } else if MAKERS.contains(&action) {
-            Some(TabKey::Makes)
-        } else {
-            None
-        }
-    }
-}
-
-/// The terminal a lane's keys are for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HeldLane {
-    pub tab: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub made_surface: Option<u64>,
-}
-
-/// One held key: the app's event id, whether it is a chord, its creation and the
-/// pane that had the focus at its press.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Held {
-    pub event: u64,
-    #[serde(default)]
-    pub chord: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub creation: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pane: Option<String>,
-}
-
-/// A held key at the hold's end, in typing order.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-pub enum HeldKey {
-    /// Keys of a lane whose terminal is not the focused one, typed as one run.
-    Type { events: Vec<u64>, lane: HeldLane, panes: Vec<Option<String>> },
-    /// An app shortcut typed for a lane whose terminal is not the focused one.
-    Command { event: u64, lane: HeldLane, pane: Option<String> },
-    /// A key that runs again as typed.
-    Run { event: u64, lane: Option<HeldLane>, pane: Option<String> },
-}
-
-/// A key handed back to be held again (`prepend`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Earlier {
-    pub event: u64,
-    #[serde(default)]
-    pub chord: bool,
-    #[serde(default)]
-    pub lane: Option<HeldLane>,
-    #[serde(default)]
-    pub pane: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PressLane {
-    pub lane: HeldLane,
-    pub person_moves: u64,
-}
-
-/// New Terminal Tab's creations of the hold (`NewTerminalKeys`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct NewTerminals {
-    pub tickets: BTreeSet<i64>,
-    pub silent_stand_ins: BTreeSet<i64>,
-    /// The tickets whose create made a terminal (the app keeps its `madeTab` read).
-    pub made: BTreeSet<i64>,
-    pub surfaces: BTreeMap<i64, u64>,
-}
-
-/// What the app reads live for a call.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Live {
-    pub now_ns: i64,
-    pub listed: BTreeMap<i64, String>,
-    pub kinds: BTreeMap<u64, TabKey>,
-}
-
-impl NewTerminals {
-    fn ticket(&self, newest: i64, own: Option<i64>) -> Option<i64> {
-        (self.tickets.contains(&newest) && own.unwrap_or(0) <= newest).then_some(newest)
-    }
-
-    fn resolve(
-        &mut self,
-        ticket: i64,
-        landed: bool,
-        made_tab: bool,
-        made_surface: Option<u64>,
-    ) -> bool {
-        if !self.tickets.contains(&ticket) {
-            return false;
-        }
-        if !landed {
-            self.tickets.remove(&ticket);
-            return true;
-        }
-        if made_tab {
-            self.made.insert(ticket);
-        } else {
-            self.made.remove(&ticket);
-        }
-        set(&mut self.surfaces, ticket, made_surface);
-        false
-    }
-
-    fn tab<'a>(&self, ticket: i64, live: &'a Live) -> Option<&'a String> {
-        if self.made.contains(&ticket) { live.listed.get(&ticket) } else { None }
-    }
-
-    fn lost(&self, ticket: i64, live: &Live) -> bool {
-        self.made.contains(&ticket) && !live.listed.contains_key(&ticket)
-    }
-
-    fn waits_for_tab(&self, ticket: i64, stand_in: bool, live: &Live) -> bool {
-        (!stand_in || self.silent_stand_ins.contains(&ticket)) && self.lost(ticket, live)
-    }
-}
-
-fn set<K: Ord, V>(map: &mut BTreeMap<K, V>, key: K, value: Option<V>) {
-    match value {
-        Some(value) => {
-            map.insert(key, value);
-        }
-        None => {
-            map.remove(&key);
-        }
-    }
-}
-
-/// Held keys dropped, for the app's log.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Dropped {
-    pub count: usize,
-    pub why: String,
-}
+#[path = "creation_hold_types.rs"]
+mod types;
+pub use types::*;
 
 /// The hold's state (the app sends it back with each call).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,51 +63,6 @@ pub struct CreationHold {
 impl Default for CreationHold {
     fn default() -> Self {
         Self::new(0)
-    }
-}
-
-/// What `open` asks the app to arm: the reply bound of creation `opened`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplyBound {
-    pub opened: i64,
-    pub bound_ns: i64,
-}
-
-/// What a new creation opened.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Opened {
-    pub ticket: i64,
-    pub arm: ReplyBound,
-}
-
-/// `open`'s arguments.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Open {
-    pub generation: u64,
-    pub early_tab: Option<String>,
-    pub tab: Option<String>,
-    pub machine: Option<String>,
-    pub new_workspace: bool,
-    pub new_terminal: bool,
-    #[serde(default = "yes")]
-    pub stand_in_sends: bool,
-    #[serde(default = "yes")]
-    pub types_into_tab: bool,
-    pub press_terminal: Option<HeldLane>,
-    pub person_moves: u64,
-    pub at_ns: Option<i64>,
-}
-
-fn yes() -> bool {
-    true
-}
-
-impl Open {
-    pub fn generation(generation: u64) -> Self {
-        Open { generation, stand_in_sends: true, types_into_tab: true, ..Open::default() }
     }
 }
 
@@ -329,6 +116,50 @@ impl CreationHold {
         self.events.is_empty()
     }
 
+    /// Explicit view of the awaited target derived from `(awaited_tab, awaits_page)`.
+    pub fn awaited_state(&self) -> Awaited {
+        Awaited::from_parts(self.awaited_tab.clone(), self.awaits_page)
+    }
+
+    /// Updates `(awaited_tab, awaits_page)` atomically from an explicit [`Awaited`] phase.
+    pub fn set_awaited(&mut self, awaited: Awaited) {
+        match awaited {
+            Awaited::None => {
+                self.awaited_tab = None;
+                self.awaits_page = false;
+            }
+            Awaited::Terminal(tab) => {
+                self.awaited_tab = Some(tab);
+                self.awaits_page = false;
+            }
+            Awaited::Page(tab) => {
+                self.awaited_tab = Some(tab);
+                self.awaits_page = true;
+            }
+        }
+    }
+
+    /// Stable label of the current hold phase for accessibility and debug inspection.
+    pub fn phase_label(&self) -> &'static str {
+        if self.has_pending_creation() {
+            if self.awaits_creation_reply() { "pending_creation" } else { "pending_close" }
+        } else {
+            match self.awaited_state() {
+                Awaited::Page(_) => "awaiting_page",
+                Awaited::Terminal(_) => "awaiting_terminal",
+                Awaited::None => {
+                    if !self.awaited.is_empty() {
+                        "awaiting_focus"
+                    } else if !self.events.is_empty() {
+                        "holding_keys"
+                    } else {
+                        "idle"
+                    }
+                }
+            }
+        }
+    }
+
     fn log_dropped(&mut self, count: usize, why: &str) {
         if count > 0 {
             self.dropped.push(Dropped { count, why: why.to_owned() });
@@ -338,7 +169,7 @@ impl CreationHold {
     fn remove_events(&mut self, mut drop: impl FnMut(&Held) -> bool) -> usize {
         let before = self.events.len();
         self.events.retain(|held| !drop(held));
-        before - self.events.len()
+        before.saturating_sub(self.events.len())
     }
 
     pub fn open(&mut self, open: Open, live: &Live) -> Opened {
@@ -390,7 +221,15 @@ impl CreationHold {
             self.pending.remove(id);
             self.lane_tabs.remove(id);
             self.lane_machines.remove(id);
-            self.new_terminals.tickets.remove(id);
+            self.new_terminals.remove_ticket(*id);
+            self.workspace_tickets.remove(id);
+            self.made_workspaces.remove(id);
+            self.press_lanes.remove(id);
+            self.press_delivered.remove(id);
+            self.stranded_workspaces.remove(id);
+            self.closing_tabs.remove(id);
+            self.every_key_closes.remove(id);
+            self.answering.remove(id);
         }
         self.remove_events(|held| held.creation.is_some_and(|c| ids.contains(&c)));
         if self.pending.is_empty() && self.awaited.is_empty() {
@@ -597,7 +436,7 @@ impl CreationHold {
 
     pub fn passes_on(&self, focused_tab: Option<&str>) -> bool {
         if !self.person_left_every_creation()
-            || self.awaits_page
+            || self.awaited_state().is_page()
             || self.lane(focused_tab).is_some()
         {
             return false;
@@ -767,15 +606,14 @@ impl CreationHold {
     }
 
     pub fn await_surface(&mut self, lane: &HeldLane) {
-        self.awaited_tab = Some(lane.tab.clone());
+        self.set_awaited(Awaited::Terminal(lane.tab.clone()));
         self.adopt(lane);
     }
 
     /// `terminal`: the awaited content has a terminal lane (`AwaitedContent.hasTerminalLane`).
     pub fn await_content(&mut self, tab: String, terminal: bool, machine: Option<String>) {
         if !terminal {
-            self.awaited_tab = Some(tab);
-            self.awaits_page = true;
+            self.set_awaited(Awaited::Page(tab));
             return;
         }
         self.await_surface(&HeldLane { tab, machine, made_surface: None });
@@ -804,7 +642,7 @@ impl CreationHold {
             self.pending.remove(id);
             self.tabs.remove(id);
             self.early_tabs.remove(id);
-            self.new_terminals.tickets.remove(id);
+            self.new_terminals.remove_ticket(*id);
             if !self.workspace_tickets.contains(id) {
                 self.lane_tabs.remove(id);
                 self.lane_machines.remove(id);

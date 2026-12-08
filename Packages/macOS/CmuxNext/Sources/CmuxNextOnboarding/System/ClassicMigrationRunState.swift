@@ -1,0 +1,121 @@
+public import CmuxNextDaemon
+public import CmuxNextDaemonService
+import Foundation
+
+/// What `workspace.importClassic` opened and what it left in classic.
+public struct ClassicImportSummary: Equatable, Sendable {
+    public var opened = 0
+    public var settingsOnly = false
+    /// Cloud VM workspaces: cmux-next cannot reach a classic VM.
+    public var leftCloudVMs = false
+    /// SSH workspaces whose host did not connect.
+    public var leftSSH = false
+    /// Scrollback of SSH terminals: their shells run on the host, where this Mac's replay file is not.
+    public var leftSSHScrollback = false
+    /// Markdown and file preview tabs: nothing here shows them.
+    public var leftTabs = false
+    /// Classic workspaces an earlier run brought over that are still open here.
+    public var alreadyHere = 0
+
+    public init(opened: Int = 0, settingsOnly: Bool = false, leftCloudVMs: Bool = false,
+                leftSSH: Bool = false, leftSSHScrollback: Bool = false, leftTabs: Bool = false,
+                alreadyHere: Int = 0) {
+        self.opened = opened
+        self.settingsOnly = settingsOnly
+        self.leftCloudVMs = leftCloudVMs
+        self.leftSSH = leftSSH
+        self.leftSSHScrollback = leftSSHScrollback
+        self.leftTabs = leftTabs
+        self.alreadyHere = alreadyHere
+    }
+
+    /// Adds what `other` (one workspace's import) opened and left.
+    public mutating func merge(_ other: ClassicImportSummary) {
+        opened += other.opened
+        leftCloudVMs = leftCloudVMs || other.leftCloudVMs
+        leftSSH = leftSSH || other.leftSSH
+        leftSSHScrollback = leftSSHScrollback || other.leftSSHScrollback
+        leftTabs = leftTabs || other.leftTabs
+        alreadyHere += other.alreadyHere
+    }
+}
+
+/// What one classic migration run did.
+public struct ClassicMigrationOutcome: Equatable, Sendable {
+    /// The daemon's decision for a launch's run; nil for a manual run.
+    public var decision: ClassicImportReply.Decision?
+    public var summary = ClassicImportSummary()
+    /// False when the person declined the import or left the prompt unanswered.
+    public var confirmed = true
+    /// What the launch's run tells the person when it made nothing (a declined preview, a classic still open).
+    public var notice: String?
+    /// The cmux-next workspaces it made, in order.
+    public var opened: [String] = []
+    /// Why classic workspaces did not open, by classic key (the next manual run tries them again).
+    public var failures: [String: String] = [:]
+
+    public init(decision: ClassicImportReply.Decision? = nil, summary: ClassicImportSummary = ClassicImportSummary(),
+                confirmed: Bool = true, notice: String? = nil, opened: [String] = [],
+                failures: [String: String] = [:]) {
+        self.decision = decision
+        self.summary = summary
+        self.confirmed = confirmed
+        self.notice = notice
+        self.opened = opened
+        self.failures = failures
+    }
+}
+
+/// A classic workspace and the index of the classic window it belongs to.
+public struct ClassicWorkspaceTurn: Sendable {
+    public var index: Int
+    public var saved: ClassicSessionWorkspace
+
+    public init(index: Int, saved: ClassicSessionWorkspace) {
+        self.index = index
+        self.saved = saved
+    }
+}
+
+/// One run's state, which each workspace it makes writes.
+@MainActor
+public final class ClassicMigrationRunState {
+    /// Records each step in the daemon's ledger.
+    public let client: ClassicImportClient
+    public var outcome: ClassicMigrationOutcome
+    /// Who started the run (only the launch's run parks background workspaces).
+    public let mode: ClassicImportMode
+    public let plan: ClassicMigrationPlan
+    /// cmux-next group ids by classic group id.
+    public let groups: [String: WorkspaceGroupID]
+    /// The daemon of each SSH destination, connecting since the run's start.
+    public let hosts: [String: DaemonService]
+    /// The window each classic window's workspaces go to, by index.
+    public let targets: [String]
+    public var unreachable = Set<String>()
+    public var lastError: (any Error)?
+    public var reveal: String?
+    public var openedInFirstWindow = false
+    /// Hears the share of the plan's workspaces handled so far.
+    public let progress: (@MainActor (Double) -> Void)?
+    private var handledCount = 0
+
+    public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
+                groups: [String: WorkspaceGroupID], hosts: [String: DaemonService],
+                progress: (@MainActor (Double) -> Void)? = nil, targets: [String]) {
+        self.client = client
+        self.outcome = outcome
+        self.mode = mode
+        self.plan = plan
+        self.groups = groups
+        self.hosts = hosts
+        self.targets = targets
+        self.progress = progress
+    }
+
+    /// One more of the plan's workspaces was handled: opened, left in classic or failed.
+    public func handled() {
+        handledCount += 1
+        progress?(Double(handledCount) / Double(max(plan.workspaces.count, 1)))
+    }
+}

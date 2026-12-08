@@ -837,6 +837,12 @@ class WiringTest(unittest.TestCase):
                 callee_id = job_id if job_id in callee["jobs"] else f"{job_id}-fleet"
                 gate = str(callee["jobs"][callee_id].get("if", ""))
                 self.assertIn(f"inputs.only == '{job_id}'", gate, f"{key}/{job_id}")
+            for job_id, job in callee["jobs"].items():
+                display = job.get("name", job_id)
+                if "${{" in display or f"inputs.only == '{job_id}'" not in str(job.get("if", "")):
+                    continue
+                # A static job with its own selector must have a manifest route from its display name.
+                self.assertEqual(suite.job_id(display), job_id, f"{key}/{display}")
             self.assertIn("inputs.sha", (WORKFLOW.parent / suite.workflow).read_text(), key)
 
     def test_tui_spec_probes_target_each_selectable_job(self) -> None:
@@ -958,7 +964,7 @@ class GuardTest(unittest.TestCase):
         # Goal base-batch-reverts-culprit: "reverts it with no person". The label is next_autoland's hand-off.
         calls = []
         line = pmb.hand_off("o/r", 12, "", api=lambda path, **kw: calls.append((path, kw)))
-        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land"]}})])
+        self.assertEqual(calls, [("repos/o/r/issues/12/labels", {"method": "POST", "fields": {"labels": ["ready-to-land", "nightly-blocker"]}})])
         self.assertIn("ready-to-land", line)
         calls.clear()
         self.assertIn("Held for lucasr1b", pmb.hand_off("o/r", 12, "lucasr1b", api=lambda path, **kw: calls.append(path)))

@@ -6,7 +6,9 @@
 # usage: scripts/measure/pr-media-gif-memory.sh [SECONDS]   (default 90; a 1280x800 60 fps testsrc2 clip)
 # CI:    cmux-ci test -- 'set -o pipefail; scripts/measure/pr-media-gif-memory.sh 90'
 set -uo pipefail
-cd "$(mktemp -d)"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
 command -v ffmpeg >/dev/null && [ -x /usr/bin/time ] || { command -v apt-get >/dev/null && sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg time >/dev/null; } || { echo "no ffmpeg"; exit 3; }
 ffmpeg -nostdin -loglevel error -y -f lavfi -i testsrc2=size=1280x800:rate=60:duration=${1:-90} -c:v libx264 -preset ultrafast -pix_fmt yuv420p clip.mp4
 echo "clip: ${1:-90} s, 1280x800, 60 fps"

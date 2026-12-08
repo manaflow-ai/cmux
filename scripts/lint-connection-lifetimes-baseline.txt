@@ -288,7 +288,6 @@ R3 | cmux-tui/crates/acpmux/src/hub/pool/spare.rs | 8ecddd420c9d | tokio::spawn(
 R3 | cmux-tui/crates/acpmux/src/hub/pool/spare.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/acpmux/src/hub/process_preview.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/acpmux/src/hub/profile_respawn.rs | a89573bdb26a | tokio::spawn(async move {
-R3 | cmux-tui/crates/acpmux/src/hub/prompt_coach.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/acpmux/src/hub/question_replies.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/acpmux/src/hub/queue.rs | a89573bdb26a | tokio::spawn(async move {
 R3 | cmux-tui/crates/acpmux/src/hub/queue.rs | a89573bdb26a | tokio::spawn(async move {

@@ -46,6 +46,8 @@ RUNTIME_NAMED_REQUEST_REFS = {
     "frontend_browser_history::FirstTabParams": "WorkspaceFirstTab",
     "crate::command_context::Intent": "TerminalCommandContextIntent",
     "crate::remote_host::AppPermissions": "RemoteHostAppPermissions",
+    "crate::SplitSizingPolicy": "SplitSizingPolicy",
+    "crate::CloseSizingPolicy": "CloseSizingPolicy",
 }
 
 # Request fields the server takes as raw JSON and then decodes element by
@@ -358,6 +360,8 @@ def _runtime_type_shape(rust_type: str) -> str:
         return f"ref<{sdk_type}>"
     scalars = {
         "String": "string",
+        # A path field is a JSON string on the wire.
+        "PathBuf": "string",
         "bool": "boolean",
         "i32": "int32",
         "u16": "uint16",

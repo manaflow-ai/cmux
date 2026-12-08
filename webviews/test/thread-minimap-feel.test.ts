@@ -8,7 +8,7 @@
 //   2026-10-29: "faster scrttoll/hover over"; it waited Codex's 250 ms, and 465 ms before that);
 // - a click lands the prompt in the frame of the click, with no glide;
 // - the band of lit rows follows the scroll on the scroll's own frame (it lagged 1-2 frames and lit
-//   a turn still below the view), with the turns on screen as Codex counts them;
+//   a turn still below the view), lighting the prompts in view and no other;
 // - older turns that load above the reader leave the band where it is on screen (it moved 150 px in
 //   one frame).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -90,7 +90,7 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
     await page.evaluate((shown) => (window as unknown as { __showRows(rows: unknown): void }).__showRows(shown), rows);
     await page.waitForSelector(".acpmux-minimap__tick");
     await page.evaluate(
-      async ({ to, count }) => {
+      async ({ to }) => {
         const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
         const probe = window as unknown as Record<string, unknown>;
         /// Resolves once the transcript's offset has held for `frames` painted frames (rows measure,
@@ -112,33 +112,17 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
             .filter((tick) => tick.getAttribute("aria-current") === "true")
             .map((tick) => Number(tick.dataset.tick))
             .join(",");
-        /// The turns on screen, from the drawn rows, as Codex's IntersectionObserver counts them: a turn
-        /// runs from 35 px above its prompt to 35 px above the next one, and the root's top margin is
-        /// -16 px, so a turn stops counting once the next prompt is within 51 px of the top.
+        /// The prompts in view, from the drawn rows: a prompt counts while a px of its own box is in the
+        /// view (threadMinimap/model.ts `visibleTurns`, `lit` to `end`). Deep in a reply none is.
         probe.__onScreen = () => {
           const view = scroller.getBoundingClientRect();
-          const prompts = new Map<number, number>();
-          for (const node of document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-user"))
-            prompts.set(
-              Number(node.dataset.rowId!.replace(/^t(\d+)-user$/, "$1")),
-              node.getBoundingClientRect().top - view.top,
-            );
           const shown: number[] = [];
-          const indices = [...prompts.keys()].sort((a, b) => a - b);
-          indices.forEach((index, at) => {
-            const y = prompts.get(index)!;
-            // The turn before a drawn prompt whose own prompt is not drawn reaches into the view when
-            // this prompt is below its top.
-            if (index > 0 && !prompts.has(index - 1) && y > 51 && y < view.height) shown.push(index - 1);
-            // A turn ends at the next drawn prompt (the turns between lie between); a row drawn far
-            // above the view, its next prompt not drawn, ends there too.
-            const next = indices[at + 1];
-            // A prompt above the view whose next prompt is not drawn, while a later one is, ends above it.
-            if (y < 0 && next !== undefined && next !== index + 1) return;
-            const ends = index === count - 1 || next === undefined ? Infinity : prompts.get(next)!;
-            if (y < view.height && ends > 51) shown.push(index);
-          });
-          return [...new Set(shown)].sort((a, b) => a - b).join(",");
+          for (const node of document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-user")) {
+            const box = node.getBoundingClientRect();
+            if (box.bottom - view.top > 0 && box.top - view.top < view.height)
+              shown.push(Number(node.dataset.rowId!.replace(/^t(\d+)-user$/, "$1")));
+          }
+          return shown.sort((a, b) => a - b).join(",");
         };
         /// The bar's drawn length.
         probe.__length = (index: number) =>
@@ -146,7 +130,7 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
             .width;
         probe.__card = () => document.querySelector(".acpmux-minimap__card") !== null;
       },
-      { to: top, count },
+      { to: top },
     );
     return page;
   }
@@ -348,6 +332,18 @@ await requireBrowserLane("thread-minimap-feel.test.ts", async () => {
       ] as const) {
         const total = loaded + more;
         const page = await open(turns(total - loaded, total), offset, total);
+        // The band is read off its first lit tick, and a tick is lit only for a prompt in view: bring
+        // the first prompt under the view's top 100 px down it.
+        await page.evaluate(async () => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          const top = scroller.getBoundingClientRect().top;
+          const prompt = [...scroller.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-user")]
+            .map((node) => node.getBoundingClientRect().top - top)
+            .sort((a, b) => a - b)
+            .find((y) => y >= 100);
+          if (prompt !== undefined) scroller.scrollTop += prompt - 100;
+          await (window as any).__still();
+        });
         const before = await page.evaluate(() => {
           const lit = (window as any).__lit() as string;
           const first = Number(lit.split(",")[0]);

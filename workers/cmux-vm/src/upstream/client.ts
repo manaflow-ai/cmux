@@ -189,6 +189,9 @@ export interface ClientSessionGrant {
 export type Owns<C, R> = TenantOwnsResource<C, R>;
 type Write<C> = KeyHasScope<C, "vm:write">;
 
+/** Gives a provider operation slot back (admitStart). */
+export type StartSlot = () => Effect.Effect<void>;
+
 export interface UpstreamClientService {
   /**
    * Mints a provider identity granted only this owned VM as `linuxUser`, and
@@ -284,7 +287,17 @@ export interface UpstreamClientService {
     },
     UpstreamError
   >;
-  readonly startVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }, priority?: { readonly tenant: string; readonly background: boolean }) => Effect.Effect<UpstreamVm, UpstreamError>;
+  /**
+   * Takes a provider operation slot for one start (the request's `admit` step) and answers how to give it back. It
+   * touches no VM, so a start route takes it while its ownership read runs (handlers/vms.ts withStartSlot) instead of
+   * after it; startVm then sends the start in that slot. Answers a no-op give-back when the environment has no queue.
+   */
+  readonly admitStart: (priority: { readonly tenant: string; readonly background: boolean }) => Effect.Effect<StartSlot, UpstreamError>;
+  /**
+   * Starts the VM in a provider slot: `priority.slot` when the route already asked for one (admitStart; the effect
+   * answers the slot once it is granted), else one taken here. Either way the slot goes back after the call.
+   */
+  readonly startVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }, priority?: { readonly tenant: string; readonly background: boolean; readonly slot?: Effect.Effect<StartSlot, UpstreamError> }) => Effect.Effect<UpstreamVm, UpstreamError>;
   readonly pauseVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<UpstreamVm, UpstreamError>;
   /** Shuts the guest down from inside (the provider has no stop operation). */
   readonly shutdownVm: <C, R>(vm: Named<R, VmId>, proofs: { readonly owns: Owns<C, R>; readonly scope: Write<C> }) => Effect.Effect<void, UpstreamError>;

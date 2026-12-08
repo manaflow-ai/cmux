@@ -124,7 +124,7 @@ final class SidebarArchivedChatRowView: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let chat else { return nil }
         let sidebar = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? SidebarView }.first
-        return sidebar?.contextMenuProvider?(.priorityChat(chat.id))
+        return NSMenu.withoutSystemItems(sidebar?.contextMenuProvider?(.priorityChat(chat.id)))
     }
 
     override func accessibilityPerformPress() -> Bool {

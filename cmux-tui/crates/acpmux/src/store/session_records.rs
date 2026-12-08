@@ -141,6 +141,11 @@ pub struct Watching {
     /// (`hub/bridge.rs`) while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal: Option<TerminalDriver>,
+    /// The terminal process that runs a conversation this chat cannot follow (a family whose
+    /// transcript acpmux does not read: Antigravity). Only one process runs such a conversation,
+    /// so the chat takes it back by itself once this process exits (`hub/terminal_owner.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<TerminalDriver>,
     /// Prompts the terminal took while a turn ran (Claude Code's `queue-operation` enqueue), shown
     /// at once, oldest first, so the line that runs each later does not show it again (`watch.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

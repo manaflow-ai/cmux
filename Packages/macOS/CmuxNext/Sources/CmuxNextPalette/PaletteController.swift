@@ -333,6 +333,7 @@ public final class PaletteController {
             parent.addChildWindow(panel, ordered: .above)
         }
         // Without the keys while the app is inactive (ActiveAppKeyPanel).
+        if panel.alphaValue < 1 { panel.alphaValue = 1 }
         panel.makeKeyAndOrderFront(nil)
         contentView?.focusField()
         contentView?.animateIn()

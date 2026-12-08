@@ -404,7 +404,7 @@ export function captureTurnEnd(
   // The fold plays only where the reader sees it (cmuxterm-hq docs/design/transcript-animation-rules.md,
   // rules 1 and 6): the running line, or a removed row, in view. Mounted is not seen: overscan holds
   // viewports of rows around it. Out of sight the swap draws at once and the anchor keeps the view (Leo,
-  // 2026-11-22: "i scroll down, some bullshit ABOVE folds...? and plays an animation!?"). A held Worked
+  // 2026-11-22: "i scroll down, some nonsense ABOVE folds...? and plays an animation!?"). A held Worked
   // for (`held`) has no running line: its work in view folds.
   const view = scroller.getBoundingClientRect();
   /// A view of no height is not laid out yet (a pane measured before first layout). Judging rows against
@@ -675,7 +675,7 @@ export function clearTurnEndFoldMemo(): void {
 /// move needs, never its length. The settle runs 180 ms since #39380 ("the animations end to
 /// end need to just resolve faster"). #40350 and #40627 lengthened long folds to keep each 120 Hz frame
 /// under ARRIVAL_FRAME_LINES of a line (100 px: 372 ms, 274 px: 720 ms, 2000 px: 1222 ms), and a long
-/// reply crept up its whole move (Leo, 2026-11-11: "It looks like the f***ing Star Wars
+/// reply crept up its whole move (Leo, 2026-11-11: "It looks like the Star Wars
 /// scroll-up animation ... It should just be there, because it already was there. Now all you're
 /// doing is just moving s*** around. So, like, it should not be slow."). Now:
 /// - under about 45 px: the settle as is;
@@ -1447,7 +1447,7 @@ export function playTurnEnd(
     // The lowest kept row, where it was drawn, and how far from its place it starts. A row arriving under
     // it (next turn's prompt, live line and reply during the fold) moves with it: placed and drawn at
     // once, it sat over the kept row still sliding in, by as much as that row's move (Leo, 2026-11-18:
-    // "not sure if we've fixed this doubled up looking ass text fixed yet"; agent-pane-stream-row-overlap,
+    // "not sure if we've fixed this doubled up looking bad text fixed yet"; agent-pane-stream-row-overlap,
     // replayed coordinator chat: reply 242 px from place over the next turn's first tool row, 158 px).
     let lowest = -Infinity;
     let lowestWas = -Infinity;
@@ -1707,7 +1707,7 @@ export function playTurnEnd(
     ) => {
       /// Nothing plays on a row drawn outside the view when it would start: the row is laid out at its
       /// place, so not animating IS its final state, full ink (Leo, 2026-11-22: "i scroll down, some
-      /// bullshit ABOVE folds...? and plays an animation!? so there's some bullshit animation where i dont
+      /// nonsense ABOVE folds...? and plays an animation!? so there's some nonsense animation where i dont
       /// expect it to be, which is horrendous").
       ///
       /// The gate is here, not in `play`, because it must precede the cancel below: by `play`, `restart` has
@@ -1813,7 +1813,7 @@ export function playTurnEnd(
     // turn-end-fold-restyle.browser.test.ts).
     // Moving kept rows and the curve's 201 samples are read once per pass, not per arriving row:
     // at 6000 rows this cost ~32 ms of the turn end's long task (composer-typing.bench busy-run;
-    // Leo, c-1105ee4cc6: "especially the f***ing typing-related speed ones"). Steps scan from the
+    // Leo, c-1105ee4cc6: "especially the typing-related speed ones"). Steps scan from the
     // last, so the first overlap is the answer.
     const crossers = progressAt ? nodes.flatMap((other, k) => (drift[k] === 0 || arrives(other, k) ? [] : [k])) : [];
     const samples =
@@ -1858,7 +1858,7 @@ export function playTurnEnd(
       if (arrives(node, index)) {
         // A row first mounted in the settle snapshot has its final layout top, so it is placed there
         // at once. The kept rows above it still slide into their places, and drawn over them it
-        // doubled its text (Leo, 2026-11-18: "doubled up looking ass text"; agent-pane-stream-row-
+        // doubled its text (Leo, 2026-11-18: "doubled up looking bad text"; agent-pane-stream-row-
         // overlap). Carrying it with them flew it in from hundreds of pixels away. So it holds at no
         // ink until the move has landed (the move's delay, then its length), and fades in there. This
         // covers a renamed streaming reply, a reply outside the warm window, and rows that arrive with

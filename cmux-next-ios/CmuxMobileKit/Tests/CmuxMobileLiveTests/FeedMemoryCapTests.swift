@@ -248,7 +248,7 @@ import Testing
 
     /// The top reached while a page is still on its way (the pill's jump passes the first rows, which
     /// ask for the next newer page): the return to the newest runs when that page lands.
-    @Test func reachingTheTopDuringAPageLoadStillReturnsToTheNewest() async {
+    @Test func reachingTheTopDuringAPageLoadStillReturnsToTheNewest() async throws {
         let store = Self.store(events: 3000)
         defer { store.useSpill(nil) }
         while store.olderOnDisk > 0 { await store.loadOlderPage() }
@@ -261,10 +261,7 @@ import Testing
         #expect(store.isLoadingNewer)
         store.restoreWindow()
         await page.value
-        let deadline = Date().addingTimeInterval(10)
-        while store.newerOnDisk > 0 || store.isLoadingNewer, Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil("the return to the newest") { store.newerOnDisk == 0 && !store.isLoadingNewer }
         #expect(store.newerOnDisk == 0)
         #expect(store.items.first?.id == "e2999")
         #expect(store.items.count == FeedStore.memoryLimit)
@@ -683,17 +680,14 @@ import Testing
 
     /// A filter chosen while the reader is deep shows from the Feed's newest at once, as the shipped
     /// one did with every event in memory: the head goes in above the window, then the newest return.
-    @Test func aFilterChosenWhileDeepShowsTheNewest() async {
+    @Test func aFilterChosenWhileDeepShowsTheNewest() async throws {
         let store = Self.mostlyMatching(3000)
         defer { store.useSpill(nil) }
         for _ in 0..<6 { await store.loadOlderPage() }
         #expect(store.newerOnDisk > 0)
         store.filter = .finished
         #expect(store.visibleItems.first?.id == "e2999")
-        let deadline = Date().addingTimeInterval(10)
-        while store.newerOnDisk > 0 || store.isLoadingNewer, Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil("the newest pages back in") { store.newerOnDisk == 0 && !store.isLoadingNewer }
         #expect(store.newerOnDisk == 0)
         #expect(store.visibleItems.first?.id == "e2999")
         #expect(Self.isOneRun(store.visibleItems, skipping: Set(stride(from: 0, to: 3000, by: 10))))

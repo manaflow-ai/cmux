@@ -37,10 +37,11 @@ extension AppStore {
                 id: "review-ws-web", macID: mac.id, title: "website", directory: "~/Developer/website", branch: "main",
                 tabs: [
                     WorkspaceTab(id: "review-t-web-zsh", kind: .terminal, title: "zsh", subtitle: "~/Developer/website"),
-                    // The docs, not cmux.com's home page: its nav links Pricing, which App Review reads as
-                    // in-app billing in a v1 build that sells nothing (I23, I37 reviewer walk).
-                    WorkspaceTab(id: "review-t-web-site", kind: .browser, title: "cmux docs", subtitle: "cmux.com/docs",
-                                 url: URL(string: "https://cmux.com/docs")),
+                    // Apple's WebKit docs, not a cmux.com page: cmux.com's nav and its docs' footer link
+                    // Pricing, whose plans list the iOS app, which App Review reads as the app sold outside
+                    // In-App Purchase (3.1.1) in a v1 build that sells nothing (I23, I37 reviewer walk).
+                    WorkspaceTab(id: "review-t-web-site", kind: .browser, title: "WebKit docs", subtitle: "developer.apple.com",
+                                 url: URL(string: "https://developer.apple.com/documentation/webkit")),
                 ],
                 lastActivityAt: ago(2), hasUnread: true, colorHex: "#0A84FF", icon: "globe"
             ),

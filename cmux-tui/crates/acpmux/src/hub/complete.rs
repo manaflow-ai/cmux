@@ -210,7 +210,7 @@ impl Hub {
         reply
     }
 
-    /// One headless call for the daemon's own use (`prompt_coach.rs`): harness `name` (else the
+    /// One headless call for the daemon's own use (`inbox_reader.rs`, `person_hold.rs`): harness `name` (else the
     /// default harness) on its small model, the answer cut to about `max_tokens` tokens. The
     /// prompt is the daemon's, so `_acpmux/complete`'s prompt size limit does not apply.
     pub(super) async fn complete_own(

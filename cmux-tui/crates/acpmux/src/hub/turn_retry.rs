@@ -25,7 +25,7 @@
 //! request that got no answer up to 14 times, about 290 s of backoff, and the chat sat silent
 //! for 300 s before it said anything (Cloud start runs 46185996168 and 46208856682, the second
 //! with its gateway reported online and 13 retries of `"error": "unknown"`; Leo: "WE CANNOT
-//! AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK"). When the agent's model has not said a
+//! Afford to be unreliable when starting work"). When the agent's model has not said a
 //! word since it started and Claude retries a request for the
 //! [`ROUTE_UNANSWERED_END_ATTEMPT`]th time (about 8 s of its backoff after five tries, so four
 //! retries still ride out a transient blip), acpmux ends the turn failed with
@@ -395,8 +395,6 @@ impl Hub {
     /// `session`'s harness retries its turn's model request (module docs): logs `turn_retrying`
     /// and marks the turn silent, so its model's next sign logs `turn_heard`.
     pub(super) fn turn_retrying(&self, session: &Session, mut retry: Value) {
-        // Counted on a traced prompt's first_token span (`send_trace.rs`), turn or not.
-        crate::send_trace::retried(&session.id, &retry);
         let Some(turn) = session.turn() else { return };
         // Held while it logs, as `watch_silent_turn` does, so a sign the tap counts meanwhile
         // finds the retry to end.

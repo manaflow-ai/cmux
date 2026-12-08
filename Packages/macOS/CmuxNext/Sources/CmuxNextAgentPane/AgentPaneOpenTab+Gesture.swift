@@ -26,7 +26,8 @@ extension AgentPaneOpenTab {
         guard model.newTab != nil || model.allowsTabConversion, let onOpenTab = model.onOpenTab else {
             return AgentPaneModel.unsupported("tab.open")
         }
-        if runsCommand, !model.transport.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
+        // A machine's browser hands the app a proxy to route a tab through: the person's click, like a run.
+        if runsCommand || machine != nil, !model.transport.gestures.consume() { return AgentPaneModel.transportFailure(.gestureRequired) }
         onOpenTab(self)
         return AgentPaneReply.success()
     }
