@@ -84,8 +84,9 @@ public struct BrowserPageShareMenu {
                 }
             }
         }
-        let item = NSMenuItem(title: title, action: #selector(BrowserPageShareMenuTarget.fire(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.target = target
+        item.action = #selector(BrowserPageShareMenuTarget.fire(_:))
         item.representedObject = target
         item.image = NSImage.menuSymbol("square.and.arrow.up")
         return [.separator(), item]
