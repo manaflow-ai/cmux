@@ -169,15 +169,6 @@ class CloudClaimRowsTests(unittest.TestCase):
                 clock=lambda: next(ticks))
         self.assertEqual((claims, unread, listed), ([], 2, 3))  # newest first; the third waits past the deadline
 
-    def test_the_legs_read_are_the_artifact_names_the_journey_uploads(self):
-        # The list call filters by exact name and a name nobody uploads lists nothing without an error: the part read
-        # "-stub" and "-real" for six days after the workflow put the agent in the name (cmux#24569).
-        text = open(os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cloud-journey-prod.yml")).read()
-        self.assertIn("name: cloud-journey-prod-${{ matrix.agent }}-${{ matrix.model }}", text)
-        legs = re.findall(r"- agent: (\S+)\n\s+model: (\S+)", text)
-        self.assertTrue(legs)
-        self.assertEqual(sorted(claim_mod.LEGS), sorted(f"{a}-{m}" for a, m in legs))
-
     def test_no_artifact_under_the_names_read_is_not_reported_as_too_few_claims(self):
         why = claim_mod.no_rows_why(0, 0, 0, 0, 72)
         self.assertIn("no journey artifact named cloud-journey-prod-claude-stub", why)

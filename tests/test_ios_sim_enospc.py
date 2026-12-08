@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -136,9 +137,13 @@ class Watch(unittest.TestCase):
 
     def start(self) -> tuple[subprocess.Popen, int, subprocess.Popen]:
         (self.tmp / "kid").unlink(missing_ok=True)
-        step = subprocess.Popen(["bash", "-c", "trap 'exit 143' TERM; sleep 300 & echo $! >\"$0/kid\"; "
+        step = subprocess.Popen(["bash", "-c", "trap 'echo cleanup; read -r release; exit 143' TERM; "
+                                 "sleep 300 & echo $! >\"$0/kid\"; "
                                  "while :; do sleep 0.1; done", str(self.tmp)],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.addCleanup(step.stdin.close)
+        self.addCleanup(step.stdout.close)
+        self.addCleanup(step.wait, timeout=5)
         self.addCleanup(lambda: step.poll() is None and step.kill())
         for _ in range(50):
             kid = self.tmp / "kid"
@@ -173,9 +178,17 @@ class Watch(unittest.TestCase):
 
     def ask(self, watch: subprocess.Popen) -> tuple[int, str]:
         """The cleanup's ask: SIGTERM, then the exit status."""
+        self.assertIsNone(watch.poll(), "the watch exited before cleanup asked")
         watch.send_signal(signal.SIGTERM)
         _, err = watch.communicate(timeout=30)
         return watch.returncode, err
+
+    def wait_for_cleanup(self, step: subprocess.Popen, kid: int) -> None:
+        # The real step is still alive during its trap. Keep the fixture alive until the watch replies too.
+        readable, _, _ = select.select([step.stdout], [], [], 20)
+        self.assertTrue(readable, "the step did not enter its TERM trap")
+        self.assertEqual(step.stdout.readline(), "cleanup\n")
+        self.assert_gone(kid)
 
     def test_a_line_on_a_nearly_full_volume_stops_the_step_and_the_verdict_waits_for_cleanup(self) -> None:
         step, kid, watch = self.start()
@@ -183,11 +196,10 @@ class Watch(unittest.TestCase):
         time.sleep(1)
         self.assertIsNone(step.poll(), "a full-disk line on a volume with room: the step runs on")
         self.free.write_text(str(300 << 20))
+        self.wait_for_cleanup(step, kid)
+        rc, err = self.ask(watch)
+        step.stdin.close()
         self.assertEqual(step.wait(timeout=20), 143)
-        self.assert_gone(kid)
-        # The step is in its cleanup now (here: gone). The watch stays until asked, and says 28 then, not 143.
-        time.sleep(0.5)
-        rc, err = self.ask(watch) if watch.poll() is None else (watch.wait(), watch.stderr.read())
         self.assertEqual(rc, ios_sim_enospc.FULL, err)
         self.assertIn("stopped the step. No space left on device", err)
 
@@ -196,10 +208,11 @@ class Watch(unittest.TestCase):
         # (the space came back), and the verdict was lost. The watch keeps it for the cleanup's ask.
         step, kid, watch = self.start()
         self.free.write_text(str(10 << 20))
-        self.assertEqual(step.wait(timeout=20), 143)
-        self.assert_gone(kid)
+        self.wait_for_cleanup(step, kid)
         self.free.write_text(str(50 << 30))  # cleanup freed the space
-        rc, err = self.ask(watch) if watch.poll() is None else (watch.wait(), watch.stderr.read())
+        rc, err = self.ask(watch)
+        step.stdin.close()
+        self.assertEqual(step.wait(timeout=20), 143)
         self.assertEqual(rc, ios_sim_enospc.FULL, err)
         self.assertIn("MiB free on the volume", err)
 
