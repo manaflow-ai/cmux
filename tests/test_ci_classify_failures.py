@@ -1206,7 +1206,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_attributes_timed_out_runs(self) -> None:
         # #15395: a CI run that concluded timed_out got no attribution at all.
-        (only,) = self.workflow["jobs"].values()
+        only = self.workflow["jobs"]["attribute"]
         allowed = re.search(r"fromJSON\('(\[[^']*\])'\), github\.event\.workflow_run\.conclusion", only["if"])
         self.assertIsNotNone(allowed, only["if"])
         self.assertIn('"timed_out"', allowed.group(1))
