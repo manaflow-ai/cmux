@@ -111,10 +111,21 @@ public struct ImmersiveOnboardingDebug {
             cueName: params["cue"]?.stringValue
         )
         let status = run(cmd, current: current, show: show, close: close)
+        // `handoff`: a reason (`accessibility`, `screenRecording`, `fullDiskAccess`, ...) begins that hand-off the way
+        // a step does (System Settings' pane opens; no grant is asked), `end` comes back; every call answers its status.
+        var handoff: CmuxNextSettings.JSONValue = .null
+        if let ctrl = current(), let value = params["handoff"]?.stringValue {
+            if value == "end" { ctrl.handoff.handoffReturn() }
+            if let reason = OnboardingHandoffReason(rawValue: value) { ctrl.handoff.debugBegin(reason) }
+            handoff = .object(ctrl.handoff.debugStatus.mapValues { .string($0) })
+        } else if let ctrl = current(), params["handoff_status"]?.boolValue == true {
+            handoff = .object(ctrl.handoff.debugStatus.mapValues { .string($0) })
+        }
         guard let stage = status.stageLabel, let idx = status.stageIndex, let beat = status.beatIndex else {
             return .object(["immersive_open": .bool(false)])
         }
         return .object([
+            "handoff": handoff,
             "immersive_open": .bool(status.isOpen),
             "stage": .string(stage),
             "stage_index": .number(Double(idx)),
