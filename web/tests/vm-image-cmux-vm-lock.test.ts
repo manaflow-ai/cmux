@@ -64,8 +64,10 @@ describe("images/cmux-vm/inputs.lock.json", () => {
   test("the checked-in lock is valid and lists every known program once", () => {
     const lock = readInputsLock();
     expect(lock.programs.map((p) => p.name).sort()).toEqual([...KNOWN_PROGRAMS, "cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"].sort());
-    expect(lock.apt.ubuntu.uri).toContain(lock.apt.ubuntu.snapshot);
-    expect(lock.apt.ubuntu.snapshot).toBe("20261122T000000Z");
+    // The snapshot moves with every relock (the bake's own relock commit included), so the test checks its
+    // shape and that the uri serves it, never one date: a pinned date here turned the image roll red after #77702.
+    expect(lock.apt.ubuntu.snapshot).toMatch(/^\d{8}T\d{6}Z$/);
+    expect(lock.apt.ubuntu.uri).toBe(`https://snapshot.ubuntu.com/ubuntu/${lock.apt.ubuntu.snapshot}/`);
     // An alias link (acpmux is the cmux-tui binary); CodeRouter's `cr` left the image (Leo, 2026-11-25:
     // "For cmux next, just rip it out for now then").
     const commands = profileLinks(lock).map((l) => l.command);
