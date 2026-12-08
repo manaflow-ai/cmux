@@ -156,8 +156,8 @@ public final class DesignSettings {
             motionChanges.post(.speed)
         }
     }
-    /// `ui.haptics.dragReorder`: whether dragging to reorder items plays a trackpad tick each
-    /// time the live drop slot moves (`DragReorderHaptics`). On by default.
+    /// `ui.haptics.dragReorder`: whether dragging to rearrange tabs in the vertical left sidebar
+    /// plays a trackpad tick (`DragReorderHaptics`). On by default.
     public var dragReorderHaptics = true
     /// The categories whose `ui.animations.<category>` is false: their
     /// animations are instant (``MotionCategory``). Posts `Motion.speedDidChange`.
