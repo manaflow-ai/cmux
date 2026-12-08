@@ -7,7 +7,7 @@
 // When the host sends the providers' readiness (logins done right), the same list signs them in in
 // place: Claude Code and Codex take their provider's state, status and one action (the device card,
 // with the code, opens inside the row), and GitHub is one more row. Without it the list is as before.
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { StableLabel } from "../../ui/StableLabel";
 import { StatusGlyph } from "../../ui/StatusGlyph";
@@ -18,7 +18,8 @@ import type { AgentRow, AgentsState } from "./ops";
 import { OPS } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import { agentDetail, agentsStatus } from "./text";
-import { FAMILY_BRAND } from "../shared/signIn/accountSignIn";
+import { FAMILY_BRAND, type AccountFamily, type AccountRunParams } from "../shared/signIn/accountSignIn";
+import { useAccountSignIn } from "../shared/signIn/useAccountSignIn";
 import { DeviceSignInCard, ProviderMark } from "../shared/signIn/DeviceSignInCard";
 import {
   READINESS_ACTION_KEY,
@@ -47,8 +48,32 @@ export function trailingFor(row: AgentRow): Trailing {
   return row.offersSignIn ? "signIn" : "none";
 }
 
+/** The agents whose CLI's own login the in-place card signs in, as their Settings > Harnesses rows do
+ * (#77484): Sign In opens the device card inside the row, no terminal. An older daemon that answers
+ * the start without a sign-in gets the terminal tab (`OPS.signIn`), as before. */
+const OWN_LOGIN_AGENTS = new Set<string>(["antigravity", "gemini", "grok", "cursor"]);
+
+/** The row's in-place sign-in for an `OWN_LOGIN_AGENTS` agent, through the page's one sign-in op. */
+function useOwnLogin(agentId: string) {
+  const { store } = useOnboarding();
+  const transport = useMemo(() => ({ run: (params: AccountRunParams) => store.runAccountSignIn(params) }), [store]);
+  const signIn = useAccountSignIn(transport);
+  const family = OWN_LOGIN_AGENTS.has(agentId) ? (agentId as AccountFamily) : null;
+  return {
+    family,
+    signIn,
+    start: () => {
+      if (!family) return false;
+      signIn.start(family, null, undefined, () => store.call(OPS.signIn, { id: agentId }));
+      return true;
+    },
+  };
+}
+
 function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
   const { strings, store } = useOnboarding();
+  const own = useOwnLogin(row.id);
+  const ownView = own.family && own.signIn.running?.family === own.family ? own.signIn.running.view : null;
   const trailing = trailingFor(row);
   const install = row.install;
   const failed = install?.state === "failed";
@@ -99,13 +124,21 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
                     ? strings.format("onboarding.agents.install.named", row.name)
                     : undefined,
               onClick: () => {
-                if (action === "signIn") store.call(OPS.signIn, { id: row.id });
-                else store.call(OPS.install, { id: row.id });
+                if (action === "signIn") {
+                  if (!own.start()) store.call(OPS.signIn, { id: row.id });
+                } else store.call(OPS.install, { id: row.id });
               },
             }
           : { label, labels, onClick: null }
       }
       spinner={trailing === "installing"}
+      below={
+        own.family && ownView ? (
+          <div className="onb-agent-signin">
+            <DeviceSignInCard family={own.family} view={ownView} look="inline" {...own.signIn.card} />
+          </div>
+        ) : null
+      }
     />
   );
 }
