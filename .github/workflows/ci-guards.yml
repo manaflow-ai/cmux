@@ -2471,6 +2471,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merged_before_compile.py
 
+      - name: Validate a gate that cannot read GitHub reports unknown, never red
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_gate_read_errors.py
+
       - name: Validate landers compile the merge commit before a feat-cmux-next merge
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_merged_compile_gate.py
