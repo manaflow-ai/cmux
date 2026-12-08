@@ -11,8 +11,9 @@ ActionCatalogRust.swift without listing them; the Linux exporter failed from the
 This reads the sources the way the Linux build sees them: `#if` branches are taken for Linux
 (canImport(AppKit|UIKit|SwiftUI|Darwin|os|...) and os(macOS|iOS) are false, os(Linux) and
 CMUX_LINUX_EXPORT true; an unknown condition keeps both branches). It flags a top-level type that a listed
-file names and only an unlisted file declares, and a listed file that does not exist. No Swift toolchain
-needed: it runs in the guards, where a pull request that breaks the Linux build fails at once.
+file names and only an unlisted file declares, and a listed file that does not exist. Linux-visible
+ActionID+ extensions belong to the shared action model too. The type check alone cannot see a missing
+member such as ActionID.isPaletteOnly. No Swift toolchain needed: this runs in the guards.
 
 Usage: check-linux-export-sources.py [PACKAGE_DIR]   (default Packages/macOS/CmuxNext)
 """
@@ -24,6 +25,9 @@ LINUX_FALSE_IMPORTS = {"AppKit", "UIKit", "SwiftUI", "Darwin", "os", "Cocoa", "C
                        "CoreGraphics", "QuartzCore", "Combine", "IOKit", "CoreServices", "WebKit"}
 DECL = re.compile(r"^(?:(?:public|internal|package|fileprivate|private|nonisolated|final|indirect|open)\s+|@\w+(?:\([^)]*\))?\s+)*"
                   r"(?:enum|struct|class|actor|protocol|typealias)\s+([A-Z]\w*)", re.M)
+ACTION_ID_EXTENSION = re.compile(
+    r"^(?:(?:public|internal|package|fileprivate|private|nonisolated)\s+)*extension\s+ActionID\b", re.M
+)
 
 
 def atom(cond):
@@ -97,11 +101,15 @@ def main():
             seen[r] = linux_view((src / r).read_text(errors="replace"))
     declared_listed = {n for t in seen.values() for n in DECL.findall(t)}
     declared_elsewhere = {}
+    unlisted_action_id_extensions = []
     for f in sorted(src.rglob("*.swift")):
         rel = f.relative_to(src).as_posix()
         if rel in listed_set:
             continue
-        for name in DECL.findall(f.read_text(errors="replace")):
+        swift = f.read_text(errors="replace")
+        if f.name.startswith("ActionID+") and ACTION_ID_EXTENSION.search(linux_view(swift)):
+            unlisted_action_id_extensions.append(rel)
+        for name in DECL.findall(swift):
             declared_elsewhere.setdefault(name, rel)
     bad = []
     for name, home in sorted(declared_elsewhere.items()):
@@ -112,12 +120,15 @@ def main():
             bad.append((name, home, users))
     for r in missing:
         print(f"::error file={pkg}/LinuxActionExports/sources.txt::{r} is listed but does not exist")
+    for rel in unlisted_action_id_extensions:
+        print(f"::error file={pkg}/LinuxActionExports/sources.txt::{rel} extends ActionID on Linux. "
+              f"List {rel} so the Linux action exporter can compile its members.")
     for name, home, users in bad:
         print(f"::error file={pkg}/LinuxActionExports/sources.txt::{', '.join(users[:3])} use {name}, declared in "
               f"{home}, which sources.txt does not list: the Linux action exporter cannot build and every pull "
               f"request's generated-files check falls back to a Mac. List {home} (or keep the use out of Linux "
               f"with #if canImport(AppKit)).")
-    if missing or bad:
+    if missing or bad or unlisted_action_id_extensions:
         return 1
     print(f"Linux action exporter sources: {len(listed)} files, every type they use is declared in one of them")
     return 0
