@@ -467,6 +467,10 @@ extension WorkspaceSync {
             guard let prefix, load.prefixCount > shown, load.prefixCount < load.order.count else { return }
             if let shownAt, ContinuousClock.now - shownAt < syncShowEvery { return }
             guard let part = try? load.prefixSnapshot() else { return }
+            // The rig times a drop from the first rows a sync read has to show.
+            if shown == 0 {
+                ConnectTimeline.shared.mark("workspaces_sync_first_part", detail: "\(load.prefixCount) of \(load.order.count) rows")
+            }
             shown = load.prefixCount
             shownAt = .now
             await prefix(part)

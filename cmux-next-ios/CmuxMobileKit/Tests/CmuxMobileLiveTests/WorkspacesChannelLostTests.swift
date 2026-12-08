@@ -1475,6 +1475,51 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.store.listsLoadingMore.contains("m1"))
     }
 
+    /// A Mac read by id that the phone shows nothing of, its sidebar arrangement not known yet (a
+    /// cold load): the first rows, which come with the order in the setup's own reply, show at once
+    /// with the loading line, before the sidebar document or any more rows (2026-12-08 rig at
+    /// 128 kbit/s: the skeleton stayed 14 s, then every row came at once).
+    @Test(.timeLimit(.minutes(2))) func aNewSyncMacShowsItsFirstRowsWithTheSetupsReply() async throws {
+        let rig = try await rig()
+        defer { rig.stop() }
+        WorkspaceSync.heldLists.forget("m1")
+        WorkspaceSync.noteSync(true, macID: "m1")
+        defer {
+            WorkspaceSync.noteSync(false, macID: "m1")
+            WorkspaceSync.heldLists.forget("m1")
+        }
+        let link = try #require(rig.session.currentLink)
+        rig.store.replaceWorkspaces(macID: "m1", with: [])
+        rig.session.showsFirstRows = false
+        rig.session.workspaces.forgetArrangementForTest()
+        let total = 1_500
+        rig.dialer.syncWorkspaces = total
+        rig.dialer.dripsDaemon = true
+        let opened = rig.dialer.daemonOpens
+        rig.dialer.closeDaemonChannels()
+        try await nextTry(rig, in: Self.tries[0], "the first try")
+        try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
+        let channel = try #require(rig.dialer.channels(on: link).last)
+        // The setup's five answers, the last with the order and its first 50 rows. Nothing after.
+        for line in 0..<5 {
+            try await eventually("setup answer \(line)") { channel.heldBytes > 0 }
+            channel.deliverLine()
+            try await letWokenTasksRun()
+        }
+        try await eventually("the first rows to show with the setup's reply") {
+            rig.store.workspaces.filter { $0.macID == "m1" }.count == 50
+        }
+        #expect(rig.store.listsLoadingMore.contains("m1"), "the loading line under them")
+        // The rest come: the list goes live whole.
+        channel.deliverAll()
+        try await eventually("the whole list") {
+            rig.phase == .live && !rig.session.showsFirstRows
+                && rig.store.workspaces.filter({ $0.macID == "m1" }).count == total
+        }
+        #expect(!rig.store.listsLoadingMore.contains("m1"))
+        #expect(!rig.saidNotAnswering)
+    }
+
     /// A large Mac the phone holds nothing of (no cache): its list reads live from the first pages,
     /// so the person sees rows at once, but those are not the whole list. A read that stalls at page
     /// 20 of 110 is still a list coming: its deadline ends the stalled try, and the next goes on from
