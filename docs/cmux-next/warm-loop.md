@@ -75,6 +75,23 @@ cmux35. `pick` prefers a free slot, then one already on the branch, then the lea
   artifacts workflow's build of the tree (`resolve-acpmux.sh`); only a tree no one published (a lane's own
   Rust) builds them with cargo, incrementally, in the slot.
 
+## Disk bounds
+
+`keep-warm` (every 10 minutes) trims before it builds:
+
+- **Cargo target** over `LOOP_CARGO_CAP_GB` (default 40): incremental sessions go first, then profiles the
+  loop does not build (a hand build's `debug` beside the loop's `try`), oldest first; never while a build
+  holds the target.
+- **CAS** over `LOOP_CAS_CAP_GB` (default 20): dropped whole while no build runs (an llvmcas store is one
+  database; removing single files corrupts it) and refilled by the next build.
+- **Try-out copies** (`cmux-side/builds/*`, `cmux-side/pr-*`, and `*.app` bundles built by hand into a slot's
+  cache) idle over `LOOP_TRY_KEEP_H` hours (default 24) and not running.
+- **Base snapshots**: the newest per seat stays.
+- **A failed tip** is not retried until the tip moves.
+- **Floor**: under `LOOP_DISK_FLOOR_GB` free (default 60) after trimming, keep-warm builds nothing, appends a
+  row to `~/Library/Caches/cmux-warm/disk-alarm.jsonl` and logs `DISK ALARM`; `loop status --json` carries
+  `disk: {free_gb, floor_gb, low}`.
+
 ## Never a whole Mac (RFD 0106)
 
 Builds run under `nice -n 10` (`LOOP_BACKGROUND=1` adds `taskpolicy -b`), xcodebuild with `-jobs` and
