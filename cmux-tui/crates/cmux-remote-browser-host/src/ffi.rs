@@ -97,6 +97,8 @@ pub struct RbCallbacks {
     pub on_dialog_dropped: Option<unsafe extern "C" fn(*mut c_void, c_int, i64)>,
     /// browser, match count, active match (1-based), final update.
     pub on_find_result: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int)>,
+    /// browser, the page's background facts as JSON (`page_color.rs`).
+    pub on_page_colors: Option<unsafe extern "C" fn(*mut c_void, c_int, *const c_char)>,
 }
 
 unsafe extern "C" {
