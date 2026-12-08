@@ -893,10 +893,14 @@ public final class ImmersiveOnboardingController {
 
         let screen = resolveLockedStageScreen()
         let screenFrame = screen?.frame ?? backdrop.frame
-        let visibleFrame = screen?.visibleFrame ?? screenFrame
         let notchTop = SplashStageGeometry.notchTop(for: screen)
         updateSafeInsetsAndShowcaseRect(screenFrame: screenFrame, notchTop: notchTop)
-        let (topRect, showcaseAppRect, bottomRect) = tourBandFrames(screenFrame: screenFrame, notchTop: notchTop)
+        let metrics = SplashStageGeometry.stageMetrics(screenFrame: screenFrame, notchTop: notchTop)
+        backdropContainerView?.updateStageGeometry(
+            winRectCSS: metrics.splashWindowCSSRect,
+            terminalRectAppKit: metrics.terminalRectAppKit
+        )
+        let (topRect, showcaseAppRect, bottomRect) = (metrics.topBandRect, metrics.showcaseAppRect, metrics.bottomBandRect)
 
         if stage != .tour || beat != .browser {
             calculatorDemo.dismiss(animated: true)
@@ -1018,7 +1022,7 @@ public final class ImmersiveOnboardingController {
                 opticalScaler.setTreeAlpha(1, window: appWindow)
                 appWindow.level = shouldFloatAboveDock ? StageLayer.app : .normal
                 if shouldFloatAboveDock { appWindow.order(.above, relativeTo: backdrop.windowNumber) }
-                let previewRect = personalizeAppFrame(for: visibleFrame)
+                let previewRect = personalizeAppFrame(screenFrame: screenFrame, notchTop: notchTop)
                 setLockedAppWindowFrame(
                     previewRect,
                     on: appWindow,
@@ -1279,7 +1283,7 @@ public final class ImmersiveOnboardingController {
             case "splitRight":
                 blockedScreenRect = appRect
                 wholeWindowDimOpacity = 0
-            case "openBrowser":
+            case "focusLocation":
                 blockedScreenRect = appRect
                 wholeWindowDimOpacity = 0
             case "visitWebsite":
@@ -1348,8 +1352,12 @@ public final class ImmersiveOnboardingController {
         switch beat {
         case .shortcuts:
             if state.nextRequiredShortcutID == "visitWebsite" {
-                let tabStripH: CGFloat = 40
-                topStripRect = NSRect(x: appRect.minX + rightHalfX, y: appRect.maxY - tabStripH, width: rightHalfW, height: tabStripH)
+                if OmnibarPlacement.current == .compact {
+                    topStripRect = nil
+                } else {
+                    let tabStripH: CGFloat = 36
+                    topStripRect = NSRect(x: appRect.minX + rightHalfX, y: appRect.maxY - tabStripH, width: rightHalfW, height: tabStripH)
+                }
                 bottomStripRect = nil
             } else if state.nextRequiredShortcutID == nil {
                 let tabStripH: CGFloat = 40
@@ -1445,8 +1453,17 @@ public final class ImmersiveOnboardingController {
             if showOmnibarCoachmark {
                 let winSize = NSSize(width: 448, height: 126)
                 let topShadowPad: CGFloat = 12
-                let x = max(appRect.minX + 8, min(appRect.maxX - winSize.width - 8, appRect.minX + coachmarkAnchorX - winSize.width * 0.5))
-                let y = max(appRect.minY + 12, appRect.maxY - 84 - winSize.height + topShadowPad)
+                var anchorX = appRect.minX + coachmarkAnchorX
+                var anchorBottomY = appRect.maxY - (OmnibarPlacement.current == .compact ? 46 : 84)
+                if let appWindow = featuredAppWindow,
+                   let field = findOmnibarField(in: appWindow.contentView, minMidX: rightHalfX) {
+                    let fieldInWin = field.convert(field.bounds, to: nil)
+                    let fieldOnScreen = appWindow.convertToScreen(fieldInWin)
+                    anchorX = fieldOnScreen.midX
+                    anchorBottomY = fieldOnScreen.minY - 4
+                }
+                let x = max(appRect.minX + 8, min(appRect.maxX - winSize.width - 8, anchorX - winSize.width * 0.5))
+                let y = max(appRect.minY + 12, anchorBottomY - winSize.height + topShadowPad)
                 let targetFrame = NSRect(origin: NSPoint(x: x, y: y), size: winSize)
                 lastCoachmarkFrame = targetFrame
                 cmWin.setFrame(targetFrame, display: true)
@@ -1806,15 +1823,18 @@ public final class ImmersiveOnboardingController {
         FocusRoute(.system, "immersive onboarding keep featured window key").makeKey(appWindow)
     }
 
-    private func findOmnibarField(in view: NSView?) -> NSTextField? {
+    private func findOmnibarField(in view: NSView?, minMidX: CGFloat = 0) -> NSTextField? {
         guard let view else { return nil }
         if let field = view as? NSTextField,
            String(describing: type(of: field)).contains("AddressField"),
            !field.isHiddenOrHasHiddenAncestor {
-            return field
+            let midX = field.convert(field.bounds, to: nil).midX
+            if midX >= minMidX {
+                return field
+            }
         }
         for subview in view.subviews {
-            if let found = findOmnibarField(in: subview) {
+            if let found = findOmnibarField(in: subview, minMidX: minMidX) {
                 return found
             }
         }
@@ -1977,12 +1997,17 @@ public final class ImmersiveOnboardingController {
         return (m.topBandRect, m.showcaseAppRect, m.bottomBandRect)
     }
 
-    private func personalizeAppFrame(for visible: NSRect) -> NSRect {
-        let width = min(1320, visible.width * 0.88)
-        let height = min(840, visible.height * 0.84)
+    private func personalizeAppFrame(screenFrame: NSRect, notchTop: CGFloat) -> NSRect {
+        let sideMargin = max(24, min(140, round(screenFrame.width * 0.06)))
+        let topMargin = max(max(48, notchTop + 18), round(screenFrame.height * 0.065))
+        let bottomMargin = max(72, round(screenFrame.height * 0.085))
+        let availH = max(520, screenFrame.height - topMargin - bottomMargin)
+        let availW = max(920, screenFrame.width - sideMargin * 2)
+        let width = round(min(2480, min(availW, max(min(availW, 1320), availH * 1.92))))
+        let height = round(min(availH, max(520, width / 1.48)))
         return NSRect(
-            x: visible.minX + (visible.width - width) / 2,
-            y: visible.minY + (visible.height - height) / 2,
+            x: round(screenFrame.minX + (screenFrame.width - width) * 0.5),
+            y: round(screenFrame.minY + bottomMargin + (availH - height) * 0.5),
             width: width,
             height: height
         )
@@ -2169,8 +2194,14 @@ public final class ImmersiveOnboardingController {
                     state.triggerTourShortcut("splitRight")
                     return true
                 }
-                if mods == [.command, .shift], (key == "l" || event.keyCode == 37) {
-                    state.triggerTourShortcut("openBrowser")
+                if mods == [.command], (key == "l" || event.keyCode == 37) {
+                    if state.nextRequiredShortcutID == "visitWebsite" {
+                        Task { [weak self] in
+                            self?.syncOmnibarCoachmarkVisibility()
+                        }
+                        return false
+                    }
+                    state.triggerTourShortcut("focusLocation")
                     return true
                 }
                 if mods == [.command, .shift], (key == "d" || event.keyCode == 2) {
@@ -2216,7 +2247,7 @@ public final class ImmersiveOnboardingController {
                 }
 
                 // Steps 1, 2, 4, 5 are pure shortcut steps: swallow ALL other keystrokes so stray
-                // typing, ⌘L, ⌃Tab, ⌃D, or Return can never leak into panes or corrupt the layout.
+                // typing, ⌃Tab, ⌃D, or Return can never leak into panes or corrupt the layout.
                 handleBlockedClick()
                 return true
             }
@@ -2259,6 +2290,10 @@ public final class ImmersiveOnboardingController {
                 }
                 state.advance(respectGate: true)
                 return true
+            case 53 where state.stage == .personalize:
+                guard !event.isARepeat else { return true }
+                overlayPage?.evaluate("window.__cmuxPersonalizeToggle ? window.__cmuxPersonalizeToggle() : null;")
+                return true
             case 124:
                 state.advance(respectGate: true)
                 return true
@@ -2276,7 +2311,8 @@ public final class ImmersiveOnboardingController {
                 case "r" where state.showDevBar:
                     state.replayCurrentBeat()
                     return true
-                case "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" where state.showDevBar:
+                case "1", "2", "3", "4", "5", "6", "7", "8", "9", "0":
+                    guard state.showDevBar else { break }
                     let digit = ch == "0" ? 10 : (Int(ch) ?? 0)
                     let stages = state.activeStages
                     if digit >= 1, digit <= stages.count {
@@ -2449,7 +2485,7 @@ private final class OnboardingSpotlightMaskView: NSView {
         keystrokeHUDHost.setState(visible: false, popped: false, duration: dur) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
     }
 
-    /// Hardware-synced instant shortcut confirmation (`⌘ D`, `⇧ ⌘ L`, `⇧ ⌘ D`, `⌃ \``, `⇧ ⌘ U`):
+    /// Hardware-synced instant shortcut confirmation (`⌘ D`, `⌘ L`, `⇧ ⌘ D`, `⌃ \``, `⇧ ⌘ U`):
     /// snaps onto screen on the exact `.keyDown` frame with a crisp tactile pop, holds until release
     /// plus a tight beat, then fades cleanly away.
     func flashKeystrokeHUD(keys: String, label: String, holdMs: Int = 560) {

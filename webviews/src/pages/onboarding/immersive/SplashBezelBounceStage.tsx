@@ -167,6 +167,16 @@ function computeSplashLayout(
   splashSidebarWidth: number | undefined,
   splashTabBarHeight: number | undefined,
 ): SplashLayout {
+  const fallbackTop = Math.round(Math.min(144, Math.max(108, (vh - safe.top) * 0.125)));
+  const fallbackBot = Math.round(Math.min(126, Math.max(98, (vh - safe.top) * 0.11)));
+  const fallbackRawH = Math.max(440, vh - safe.top - fallbackTop - fallbackBot - 24);
+  const fallbackSide = Math.max(24, Math.min(140, Math.round(vw * 0.06)));
+  const fallbackMaxW = Math.max(920, vw - fallbackSide * 2);
+  const fallbackW = Math.round(
+    Math.min(2480, Math.min(fallbackMaxW, Math.max(Math.min(fallbackMaxW, 1280), Math.round(fallbackRawH * 2.02)))),
+  );
+  const fallbackH = Math.round(Math.min(fallbackRawH, Math.max(440, fallbackW / 1.48)));
+
   const showcase =
     showcaseRect && showcaseRect.width > 300 && showcaseRect.height > 200
       ? {
@@ -176,10 +186,10 @@ function computeSplashLayout(
           height: showcaseRect.height,
         }
       : {
-          x: Math.round((vw - Math.min(1280, Math.max(960, vw * 0.86))) / 2),
-          y: Math.round(safe.top + 120),
-          width: Math.round(Math.min(1280, Math.max(960, vw * 0.86))),
-          height: Math.round(Math.max(440, vh - safe.top - safe.bottom - 240)),
+          x: Math.round((vw - fallbackW) / 2),
+          y: Math.round(safe.top + fallbackTop + 12 + (fallbackRawH - fallbackH) * 0.5),
+          width: fallbackW,
+          height: fallbackH,
         };
 
   const hasRealSplashRect = splashWindowRect && splashWindowRect.width > 300 && splashWindowRect.height > 200;
@@ -195,21 +205,23 @@ function computeSplashLayout(
   } else {
     const visH = Math.max(480, vh - safe.top - safe.bottom);
     const aspect = showcase.width / Math.max(1, showcase.height);
-    const maxW = Math.min(920, Math.max(760, showcase.width * 0.72));
-    const maxH = Math.min(492, Math.max(380, visH - 284));
+    const headerReserve = 178;
+    const footerReserve = 112;
+    const maxW = Math.min(1680, Math.max(760, showcase.width * 0.72));
+    const maxH = Math.min(920, Math.max(380, Math.min(showcase.height * 0.74, visH - headerReserve - footerReserve)));
     const width = Math.round(Math.min(maxW, maxH * aspect));
     const height = Math.round(width / aspect);
-    const minTop = safe.top + 178;
-    const maxTop = Math.max(minTop, vh - safe.bottom - height - 110);
-    const idealTop = Math.round(vh * 0.54 - height / 2 + 12);
+    const minTop = safe.top + headerReserve;
+    const maxTop = Math.max(minTop, vh - safe.bottom - height - footerReserve);
+    const idealTop = Math.round(minTop + (maxTop - minTop) * 0.5);
     const top = Math.round(Math.max(minTop, Math.min(maxTop, idealTop)));
     win = { x: Math.round((vw - width) / 2), y: top, width, height };
   }
 
-  // Exact OG `v74` compact cmux terminal window (`~584x358`) for `~ % cmux welcome` & bezel-bounce physics
+  // Exact compact cmux terminal window scaling proportionally on large displays
   // (matches `SplashStageGeometry.terminalRectAppKit` in Swift to 0.0 px; zero PNG images).
-  const introW = Math.round(Math.min(584, Math.max(500, win.width * 0.66)));
-  const introH = Math.round(Math.min(358, Math.max(326, win.height * 0.76)));
+  const introW = Math.round(Math.min(780, Math.max(500, win.width * 0.64)));
+  const introH = Math.round(Math.min(478, Math.max(326, Math.min(win.height * 0.74, introW * 0.613))));
   const introBox = {
     x: Math.round(win.x + (win.width - introW) / 2),
     y: Math.round(win.y + (win.height - introH) / 2),
@@ -471,7 +483,7 @@ export function SplashBezelBounceStage({
     const ty = curLayout.targetIconY;
 
     const rand = mulberry32(17441);
-    const fontSize = Math.round(Math.max(10.5, Math.min(11.5, r.height / 32)) * 2) / 2;
+    const fontSize = Math.round(Math.max(10.5, Math.min(13.5, r.height / 32)) * 2) / 2;
     const termFontFamily = `ui-monospace, "SF Mono", Menlo, monospace`;
     const measureCtx = canvasRef.current?.getContext("2d");
     let charW = fontSize * 0.602;

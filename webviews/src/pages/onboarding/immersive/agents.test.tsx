@@ -67,8 +67,8 @@ async function mount(state: AgentsState = agents) {
 test("lists each agent once with the card's trailing control", async () => {
   const { root } = await mount();
   const rows = [...root.querySelectorAll<HTMLElement>(".imm-agents .onb-agent")];
-  expect(rows.map((row) => row.dataset.agent)).toEqual(["claude", "codex", "gemini"]);
-  expect(rows.map((row) => row.dataset.trailing)).toEqual(["signIn", "install", "none"]);
+  expect(rows.map((row) => row.dataset.agent)).toEqual(["claude", "gemini", "codex"]);
+  expect(rows.map((row) => row.dataset.trailing)).toEqual(["signIn", "none", "install"]);
 });
 
 test("Sign In and Install send the card's ops", async () => {

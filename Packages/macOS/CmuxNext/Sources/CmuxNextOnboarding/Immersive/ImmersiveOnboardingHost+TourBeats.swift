@@ -117,6 +117,10 @@ extension ImmersiveOnboardingHostImpl {
         urlWatchTask = nil
         didSendTerminalWelcome = false
         guard adapter.realAppWindow() != nil else { return }
+        await ImmersiveDemoContent.writeTempText(
+            ImmersiveDemoContent.beat2TermScriptBody,
+            toPath: ImmersiveDemoContent.beat2TermScriptPath
+        )
         await applyTourDemoSettings()
         guard !Task.isCancelled else { return }
         ensureSidebarVisible()
@@ -132,7 +136,7 @@ extension ImmersiveOnboardingHostImpl {
 
         urlWatchTask = Task { [weak self] in
             var reportedSplitRight = false
-            var reportedBrowser = false
+            var reportedOmnibar = false
             var reportedWebsite = false
             var reportedSplitDown = false
             var reportedTerminal = false
@@ -147,18 +151,19 @@ extension ImmersiveOnboardingHostImpl {
                     onStepCompleted("splitRight")
                 }
 
-                if !reportedBrowser, self.adapter.findAnyBrowserTab(inWorkspace: webappID) != nil {
-                    if !reportedSplitRight {
-                        reportedSplitRight = true
-                        onStepCompleted("splitRight")
-                    }
-                    reportedBrowser = true
+                if reportedSplitRight, !reportedOmnibar, self.isOmnibarFocusedInRealWindow() {
+                    reportedOmnibar = true
                     self.didSplitBrowserForTour = true
-                    onStepCompleted("openBrowser")
+                    onStepCompleted("focusLocation")
                 }
 
-                if reportedBrowser, !reportedWebsite,
+                if reportedSplitRight, !reportedWebsite,
                    let match = self.adapter.findBrowserTabWithRealWebsite(inWorkspace: webappID) {
+                    if !reportedOmnibar {
+                        reportedOmnibar = true
+                        self.didSplitBrowserForTour = true
+                        onStepCompleted("focusLocation")
+                    }
                     reportedWebsite = true
                     self.tourBrowserTabID = match.tabID
                     if let surface = match.surfaceID {
@@ -547,9 +552,9 @@ extension ImmersiveOnboardingHostImpl {
                       workspaceIDByName["checkout-api"] == apiID,
                       adapter.mountedWorkspaceID() == apiID else { return }
 
-                await ImmersiveDemoContent.ensureTempScript(
+                await ImmersiveDemoContent.writeTempText(
                     ImmersiveDemoContent.checkoutApiTermScriptBody,
-                    atPath: ImmersiveDemoContent.checkoutApiTermScriptPath
+                    toPath: ImmersiveDemoContent.checkoutApiTermScriptPath
                 )
                 if await adapter.createDirectTerminalAndSplitDown(
                     inWorkspace: apiID,
@@ -676,9 +681,21 @@ extension ImmersiveOnboardingHostImpl {
         case "splitRight":
             didSplitBrowserForTour = true
             performInternalAction("splitRight")
-        case "openBrowser":
+        case "focusLocation":
             didSplitBrowserForTour = true
-            performInternalAction("openBrowser")
+            let chatPaneID = adapter.agentChatPaneID()
+            let rightPaneID = chatPaneID.flatMap { adapter.firstOtherPaneID(excluding: $0) }
+                ?? adapter.focusedOrFirstPaneID()
+            adapter.focusRealWindow()
+            if let rightPaneID {
+                adapter.focusPane(rightPaneID, refreshAttention: false)
+            }
+            performInternalAction("focusLocation", paneTargetID: rightPaneID)
+            Task { @MainActor [weak self] in
+                await OnboardingClock.pause(milliseconds: 60)
+                guard let self else { return }
+                self.performInternalAction("focusLocation", paneTargetID: rightPaneID)
+            }
         case "visitWebsite":
             if let url = URL(string: "https://cmux.com") {
                 if let match = adapter.findAnyBrowserTab(inWorkspace: webappID) {
@@ -686,7 +703,25 @@ extension ImmersiveOnboardingHostImpl {
                     tourBrowserTabID = match.tabID
                     if let s = match.surfaceID { tourBrowserSurface = s }
                 } else {
-                    performInternalAction("openBrowser", urlArgument: "https://cmux.com")
+                    let chatPaneID = adapter.agentChatPaneID()
+                    let rightPaneID = chatPaneID.flatMap { adapter.firstOtherPaneID(excluding: $0) }
+                        ?? adapter.focusedOrFirstPaneID()
+                    if let rightPaneID {
+                        adapter.focusPane(rightPaneID, refreshAttention: false)
+                    }
+                    let blankNewTabs = adapter.paneTabInfos(inPaneID: rightPaneID).tabs
+                        .filter(\.isNewTab)
+                        .map(\.id)
+                    performInternalAction("openBrowser", paneTargetID: rightPaneID, urlArgument: "https://cmux.com")
+                    if !blankNewTabs.isEmpty, let rightPaneID {
+                        Task { @MainActor [weak self] in
+                            await OnboardingClock.pause(milliseconds: 140)
+                            guard let self else { return }
+                            let now = self.adapter.paneTabInfos(inPaneID: rightPaneID)
+                            guard now.tabs.count + now.pageTabIDs.count > blankNewTabs.count else { return }
+                            self.adapter.closeTabs(blankNewTabs, inPaneID: rightPaneID)
+                        }
+                    }
                 }
             }
         case "splitDown":
@@ -701,7 +736,13 @@ extension ImmersiveOnboardingHostImpl {
             if let paneID = targetPaneID {
                 adapter.focusPane(paneID, refreshAttention: false)
                 didSendTerminalWelcome = true
-                adapter.openTerminalTab(inPaneID: paneID, typing: ImmersiveDemoContent.welcomeTerminalCommand)
+                Task { @MainActor [weak self] in
+                    await ImmersiveDemoContent.writeTempText(
+                        ImmersiveDemoContent.beat2TermScriptBody,
+                        toPath: ImmersiveDemoContent.beat2TermScriptPath
+                    )
+                    self?.adapter.openTerminalTab(inPaneID: paneID, typing: ImmersiveDemoContent.welcomeTerminalCommand)
+                }
             } else {
                 performInternalAction("newSurface")
             }
@@ -721,5 +762,14 @@ extension ImmersiveOnboardingHostImpl {
         default:
             performInternalAction(actionID)
         }
+    }
+
+    private func isOmnibarFocusedInRealWindow() -> Bool {
+        guard let appWindow = adapter.realAppWindow(),
+              let textView = appWindow.firstResponder as? NSTextView,
+              let delegate = textView.delegate else {
+            return false
+        }
+        return String(describing: type(of: delegate)).contains("AddressField")
     }
 }

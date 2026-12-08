@@ -54,7 +54,9 @@ public struct OnboardingAgent: Sendable, Equatable {
 
     /// Claude Code and Codex first, in that order, then the rest as given: one order for every list of agent rows.
     public static func claudeAndCodexFirst<Row>(_ rows: [Row], id: (Row) -> String) -> [Row] {
-        let rank = { (row: Row) in ["claude": 0, "codex": 1][id(row).lowercased()] ?? 2 }
+        func rank(_ row: Row) -> Int {
+            ["claude": 0, "codex": 1][id(row).lowercased()] ?? 2
+        }
         return rows.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 

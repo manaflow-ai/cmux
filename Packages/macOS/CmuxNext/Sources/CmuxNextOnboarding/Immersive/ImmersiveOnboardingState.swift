@@ -22,7 +22,7 @@ public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapabl
     /// Sweeps any leftover demo workspaces and prepares Beat 1 (`webapp` clean chat replay).
     /// Invokes `onCompleted` once every character and animation in Beat 1 has finished rendering.
     func runTourBeat1(onCompleted: (@MainActor () -> Void)?) async
-    /// Stays on `webapp` for Beat 2 (`⌘D` -> `⇧⌘L` -> any website -> `⇧⌘D` -> `⌃` terminal) and reports real
+    /// Stays on `webapp` for Beat 2 (`⌘D` -> `⌘L` -> any website -> `⇧⌘D` -> `⌃` terminal) and reports real
     /// state transitions regardless of whether triggered by keyboard shortcuts, menus, or HUD pills.
     func runTourBeat2(onStepCompleted: @escaping @MainActor (String) -> Void) async
     /// Stays on `webapp` for Beat 3: live-types `@browser-use ...` and drives `localhost:5173`, then
@@ -47,7 +47,7 @@ public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapabl
     func setPersonalizeBackgroundComposerHidden(_ hidden: Bool)
     /// Atomically sweeps every demo workspace and restores the user's original workspace selection.
     func cleanupTourWorkspaces() async
-    /// Runs a real cmux shortcut action (`splitRight`, `splitDown`, `openBrowser`) in the real window.
+    /// Runs a real cmux shortcut action (`splitRight`, `focusLocation`, `splitDown`, `newSurface`) in the real window.
     func performTourShortcut(_ actionID: String)
     /// Returns the live `OnboardingModel` wired to real `AppOnboardingServices` and `FirstRunChoicesSource`.
     func makeOnboardingModel() -> OnboardingModel
@@ -159,7 +159,7 @@ public enum TourBeat: Int, CaseIterable, Sendable, Identifiable {
     public var subtitle: String {
         switch self {
         case .chat: "Live thinking, tool calls, inline diffs, and streaming answers inside one focused workspace."
-        case .shortcuts: "Press ⌘D to split right, ⇧⌘L for a browser, ⇧⌘D to split down, then ⌃` for a terminal."
+        case .shortcuts: "Press ⌘D to split right, ⌘L for the omnibar, ⇧⌘D to split down, then ⌃` for a terminal."
         case .browser: "Mention @browser-use for the built-in browser and @computer-use to drive any native Mac app."
         case .jumpBack: "Background workspaces ping you when a task completes. Click checkout-api or press ⇧⌘U to view its finished reply."
         }
@@ -199,7 +199,7 @@ public final class ImmersiveOnboardingState {
     public var tourStatusHint: String?
     public var classicImport: ImmersiveClassicImportState { get { classicImportRunner.state } set { classicImportRunner.state = newValue } }
 
-    /// Sequential shortcuts completed during Beat 2 (`splitRight`, `splitDown`, `openBrowser`).
+    /// Sequential shortcuts completed during Beat 2 (`splitRight`, `focusLocation`, `visitWebsite`, `splitDown`, `newSurface`).
     public var completedShortcuts: Set<String> = []
     /// Incremented whenever the user tries to advance past a gated step before completing it.
     public var nudgeToken: Int = 0
@@ -260,7 +260,7 @@ public final class ImmersiveOnboardingState {
 
     public static let shortcutOrder: [(id: String, keys: String, label: String)] = [
         ("splitRight", "⌘D", "Split Right"),
-        ("openBrowser", "⇧⌘L", "Open Browser"),
+        ("focusLocation", "⌘L", "Focus Omnibar"),
         ("visitWebsite", "URL ↵", "Type any URL"),
         ("splitDown", "⇧⌘D", "Split Down"),
         ("newSurface", "⌃`", "Open Terminal"),
@@ -314,10 +314,10 @@ public final class ImmersiveOnboardingState {
         switch nextRequiredShortcutID {
         case "splitRight":
             return ["splitRight"]
-        case "openBrowser":
-            return ["openBrowser"]
+        case "focusLocation":
+            return ["focusLocation", "focusBrowserAddressBar"]
         case "visitWebsite":
-            return ["focusAddressBar", "browser.back", "browser.forward", "browser.reload"]
+            return ["focusLocation", "focusBrowserAddressBar", "focusAddressBar", "openBrowser", "newTab.submit", "browser.back", "browser.forward", "browser.reload"]
         case "splitDown":
             return ["splitDown"]
         case "newSurface":
@@ -350,7 +350,7 @@ public final class ImmersiveOnboardingState {
             guard let next = Self.shortcutOrder.first(where: { !completedShortcuts.contains($0.id) }) else { return nil }
             switch next.id {
             case "splitRight": return "Press ⌘D to split right"
-            case "openBrowser": return "Press ⇧⌘L to open the browser"
+            case "focusLocation": return "Press ⌘L to focus the omnibar"
             case "visitWebsite": return "Type any URL in the address bar and press ↵"
             case "splitDown": return "Press ⇧⌘D to split down"
             case "newSurface": return "Press ⌃` to open a terminal"
@@ -851,8 +851,8 @@ public final class ImmersiveOnboardingState {
             switch actionID {
             case "splitRight":
                 onShortcutHUDFlash?("⌘ D", "Split Right", 560)
-            case "openBrowser":
-                onShortcutHUDFlash?("⇧ ⌘ L", "Open Browser", 560)
+            case "focusLocation":
+                onShortcutHUDFlash?("⌘ L", "Focus Omnibar", 560)
             case "splitDown":
                 onShortcutHUDFlash?("⇧ ⌘ D", "Split Down", 560)
             case "newSurface":
@@ -876,7 +876,7 @@ public final class ImmersiveOnboardingState {
         guard stage == .tour, tourBeat == .shortcuts else { return }
         // Once all 5 steps are complete, ignore repeat shortcut presses so the workspace layout stays intact.
         guard let required = nextRequiredShortcutID else { return }
-        // Enforce exact single-step progression (⌘D -> ⇧⌘L -> URL -> ⇧⌘D -> ⌃`):
+        // Enforce exact single-step progression (⌘D -> ⌘L -> URL -> ⇧⌘D -> ⌃`):
         // reject BOTH out-of-order shortcuts AND accidental repeats of already-completed steps.
         guard required == actionID else {
             triggerGatedNudge()

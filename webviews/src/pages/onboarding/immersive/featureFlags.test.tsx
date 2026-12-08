@@ -1,8 +1,10 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { PageClient } from "../../shared/pageClient";
 import { installDom } from "../../settings/testDom";
+import { createStrings } from "../../shared/i18n";
+import type { PageClient } from "../../shared/pageClient";
+import table from "../generated/strings.json";
 import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./ImmersiveOnboarding";
 
 const restore = installDom();
@@ -60,8 +62,8 @@ async function mount(payload: ImmersivePayload) {
       calls.push({ op, params });
       return {} as R;
     },
-    subscribe: async (_stream, cb) => {
-      push = cb as (next: ImmersivePayload) => void;
+    subscribe: async <E,>(_stream: string, cb: (val: E, seq: number) => void) => {
+      push = (next) => cb(next as unknown as E, 0);
       return () => {
         push = null;
       };
@@ -72,7 +74,11 @@ async function mount(payload: ImmersivePayload) {
   document.body.append(el);
   const reactRoot = createRoot(el);
   mounted.push({ root: reactRoot, el });
-  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} initial={payload} />));
+  await act(async () =>
+    reactRoot.render(
+      <ImmersiveOnboardingRoot client={client} initial={payload} strings={createStrings(table, ["en"])} />,
+    ),
+  );
   return { root: el, calls, push: (next: ImmersivePayload) => act(async () => push?.(next)) };
 }
 

@@ -282,7 +282,7 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
 
 const PRACTICE_SHORTCUTS = [
   { id: "splitRight", keys: "⌘ D", label: "Split Right" },
-  { id: "openBrowser", keys: "⇧ ⌘ L", label: "Open Browser" },
+  { id: "focusLocation", keys: "⌘ L", label: "Focus Omnibar" },
   { id: "splitDown", keys: "⇧ ⌘ D", label: "Split Down" },
   { id: "newSurface", keys: "⌃ `", label: "Open Terminal" },
 ] as const;
@@ -1533,8 +1533,6 @@ function TerminalFirstMiniUI() {
 function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   const activeBackgroundName =
     state.backgrounds.find((bg) => (bg.id ?? null) === (state.background ?? null))?.name ?? "None";
-  // Prefer the clean 3-option segmented bar (`Compact`, `Default`/`Standard`, `Comfortable`) when those
-  // presets exist, matching Settings and keeping the horizontal row balanced.
   const coreDensityIds = new Set(["compact", "cozy", "default", "standard", "comfortable"]);
   const filteredDensities = state.densities.filter((d) => coreDensityIds.has(d.id.toLowerCase()));
   const visibleDensities = filteredDensities.length >= 2 ? filteredDensities : state.densities;
@@ -1560,10 +1558,16 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
   const [panelHidden, setPanelHidden] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const [dropDir, setDropDir] = useState<"down" | "up">("down");
-  const [dropAlign, setDropAlign] = useState<"right" | "left">("right");
-  const handleRef = useRef<HTMLDivElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [growDir, setGrowDir] = useState<"down" | "up">("down");
+
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const bodyContentRef = useRef<HTMLDivElement | null>(null);
+  const dragOffsetRef = useRef(dragOffset);
+  dragOffsetRef.current = dragOffset;
+  const panelHiddenRef = useRef(panelHidden);
+  panelHiddenRef.current = panelHidden;
+
   const dragStateRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1575,88 +1579,119 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
     minY: number;
     maxY: number;
     moved: boolean;
-    fromHandle: boolean;
+    fromHeader: boolean;
     previewNotified: boolean;
   } | null>(null);
 
-  const computeDropPlacement = () => {
-    const handle = handleRef.current;
-    if (!handle) return;
-    const hRect = handle.getBoundingClientRect();
-    const menuW = menuRef.current?.offsetWidth || Math.min(640, window.innerWidth - 48);
-    const menuH = menuRef.current?.offsetHeight || 548;
-    const bottomLimit = window.innerHeight - Math.max(54, state.safeInsets.bottom + 48);
-    const nextDir: "down" | "up" =
-      hRect.bottom + 8 + menuH > bottomLimit && hRect.top - 8 - menuH >= Math.max(12, state.safeInsets.top + 8)
-        ? "up"
-        : "down";
-    const nextAlign: "right" | "left" = hRect.right - menuW < 16 ? "left" : "right";
-    setDropDir(nextDir);
-    setDropAlign(nextAlign);
+  const prepareExpandInPlace = () => {
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const barRect = anchor.getBoundingClientRect();
+    const expandedW = Math.min(600, window.innerWidth - 48);
+    const bodyH = bodyContentRef.current?.scrollHeight || 476;
+    const margin = 14;
+    const topLimit = Math.max(margin, state.safeInsets.top + 8);
+    const bottomLimit = window.innerHeight - Math.max(58, state.safeInsets.bottom + 52);
+    const spaceBelow = bottomLimit - barRect.bottom;
+    const spaceAbove = barRect.top - topLimit;
+
+    // Keep the expanded 600px panel inside left/right viewport margins when expanding from a corner-dragged header.
+    const centerX = barRect.left + barRect.width / 2;
+    let dx = 0;
+    if (centerX - expandedW / 2 < margin) {
+      dx = margin - (centerX - expandedW / 2);
+    } else if (centerX + expandedW / 2 > window.innerWidth - margin) {
+      dx = window.innerWidth - margin - (centerX + expandedW / 2);
+    }
+
+    let nextDir: "down" | "up" = "down";
+    let dy = 0;
+    if (spaceBelow >= bodyH) {
+      nextDir = "down";
+    } else if (spaceAbove >= bodyH) {
+      nextDir = "up";
+    } else {
+      nextDir = spaceBelow >= spaceAbove ? "down" : "up";
+      dy = nextDir === "down" ? -(bodyH - spaceBelow) : bodyH - spaceAbove;
+    }
+
+    setGrowDir(nextDir);
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+      setDragOffset((prev) => ({
+        x: Math.round(prev.x + dx),
+        y: Math.round(prev.y + dy),
+      }));
+    }
   };
 
   const handleTogglePanel = (nextHidden?: boolean) => {
-    setPanelHidden((prev) => {
-      const target = nextHidden ?? !prev;
-      if (target) {
-        send("setPersonalizePreviewOpen", { open: true });
-      } else {
-        computeDropPlacement();
-      }
-      send("playCue", { cue: "interact" });
-      return target;
-    });
+    const current = panelHiddenRef.current;
+    const target = nextHidden ?? !current;
+    if (target === current) return;
+    if (target) {
+      send("setPersonalizePreviewOpen", { open: true });
+    } else {
+      prepareExpandInPlace();
+    }
+    setPanelHidden(target);
+    send("playCue", { cue: "interact" });
   };
 
-  const handleHidePanel = () => handleTogglePanel(true);
+  const handleToggleRef = useRef(handleTogglePanel);
+  handleToggleRef.current = handleTogglePanel;
 
   useEffect(() => {
+    const w = window as { __cmuxPersonalizeToggle?: () => void };
+    w.__cmuxPersonalizeToggle = () => handleToggleRef.current();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      handleTogglePanel();
+      handleToggleRef.current();
     };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [send]);
+    return () => {
+      delete w.__cmuxPersonalizeToggle;
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
 
-  const beginDrag = (e: React.PointerEvent<HTMLDivElement>, fromHandle: boolean) => {
+  const recenterPanel = () => {
+    setDragOffset({ x: 0, y: 0 });
+    setGrowDir("down");
+    send("playCue", { cue: "interact" });
+  };
+
+  const beginDrag = (e: React.PointerEvent<HTMLDivElement>, fromHeader: boolean) => {
     if (e.button !== 0) return;
-    if (!fromHandle && (e.target as HTMLElement | null)?.closest("button, input, a, [role='radio']")) return;
-    const handle = handleRef.current;
-    if (!handle) return;
-    const hRect = handle.getBoundingClientRect();
-    const mRect = !panelHidden ? menuRef.current?.getBoundingClientRect() : null;
-    const boxLeft = mRect ? Math.min(hRect.left, mRect.left) : hRect.left;
-    const boxRight = mRect ? Math.max(hRect.right, mRect.right) : hRect.right;
-    const boxTop = mRect ? Math.min(hRect.top, mRect.top) : hRect.top;
-    const boxBottom = mRect ? Math.max(hRect.bottom, mRect.bottom) : hRect.bottom;
-    const baseLeft = boxLeft - dragOffset.x;
-    const baseTop = boxTop - dragOffset.y;
-    const boxW = boxRight - boxLeft;
-    const boxH = boxBottom - boxTop;
+    if ((e.target as HTMLElement | null)?.closest("button, input, a, [role='radio']")) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const rect = panel.getBoundingClientRect();
+    const cur = dragOffsetRef.current;
+    const baseLeft = rect.left - cur.x;
+    const baseTop = rect.top - cur.y;
     const margin = 14;
     const minX = margin - baseLeft;
-    const maxX = Math.max(minX, window.innerWidth - margin - boxW - baseLeft);
+    const maxX = Math.max(minX, window.innerWidth - margin - rect.width - baseLeft);
     const minY = Math.max(margin, state.safeInsets.top + 8) - baseTop;
-    const bottomPad = panelHidden
-      ? Math.max(96, state.safeInsets.bottom + 90)
-      : Math.max(50, state.safeInsets.bottom + 46);
-    const maxY = Math.max(minY, window.innerHeight - bottomPad - boxH - baseTop);
+    const bottomPad = panelHiddenRef.current
+      ? Math.max(96, state.safeInsets.bottom + 88)
+      : Math.max(52, state.safeInsets.bottom + 46);
+    const maxY = Math.max(minY, window.innerHeight - bottomPad - rect.height - baseTop);
     dragStateRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: dragOffset.x,
-      originY: dragOffset.y,
+      originX: cur.x,
+      originY: cur.y,
       minX,
       maxX,
       minY,
       maxY,
       moved: false,
-      fromHandle,
-      previewNotified: Math.abs(dragOffset.x) > 12 || Math.abs(dragOffset.y) > 12,
+      fromHeader,
+      previewNotified: Math.abs(cur.x) > 12 || Math.abs(cur.y) > 12,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -1684,7 +1719,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const wasDrag = drag.moved;
-    const fromHandle = drag.fromHandle;
+    const fromHeader = drag.fromHeader;
     dragStateRef.current = null;
     setIsDragging(false);
     try {
@@ -1692,7 +1727,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
     } catch {
       // ignore if already released
     }
-    if (fromHandle && !wasDrag) {
+    if (fromHeader && !wasDrag) {
       handleTogglePanel();
     }
   };
@@ -1705,310 +1740,317 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
       data-panel-hidden={panelHidden}
       onPointerDown={(e) => {
         if (!panelHidden && e.target === e.currentTarget) {
-          handleHidePanel();
+          handleTogglePanel(true);
         }
       }}
     >
       <div
-        className="imm-yours-curtain"
+        ref={anchorRef}
+        className="imm-yours-anchor"
         data-open={!panelHidden}
-        data-drop={dropDir}
-        data-align={dropAlign}
+        data-grow={growDir}
         data-dragging={isDragging}
         style={{ transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }}
       >
-        {/* tooltip-allow: tells how to use the handle (click to open or hide, drag to move) */}
-        <Tooltip
-          label={
-            panelHidden ? "Click to open Make cmux yours · Drag to move" : "Click to hide & preview cmux · Drag to move"
-          }
-        >
-          <div
-            ref={handleRef}
-            role="button"
-            tabIndex={0}
-            aria-expanded={!panelHidden}
-            aria-label={panelHidden ? "Open Make cmux yours" : "Hide Make cmux yours"}
-            className="imm-yours-handle"
-            data-dragging={isDragging}
-            onPointerDown={(e) => beginDrag(e, true)}
-            onPointerMove={moveDrag}
-            onPointerUp={endDrag}
-            onPointerCancel={endDrag}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              setDragOffset({ x: 0, y: 0 });
-              setDropDir("down");
-              setDropAlign("right");
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                handleTogglePanel();
-              }
-            }}
-          >
-            <span className="imm-yours-pill-grip" aria-hidden="true">
-              <svg width="8" height="12" viewBox="0 0 8 12" fill="none">
-                <circle cx="2" cy="2" r="1.05" fill="currentColor" />
-                <circle cx="6" cy="2" r="1.05" fill="currentColor" />
-                <circle cx="2" cy="6" r="1.05" fill="currentColor" />
-                <circle cx="6" cy="6" r="1.05" fill="currentColor" />
-                <circle cx="2" cy="10" r="1.05" fill="currentColor" />
-                <circle cx="6" cy="10" r="1.05" fill="currentColor" />
-              </svg>
-            </span>
-            <svg
-              className="imm-yours-pill-icon"
-              width="14"
-              height="14"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-              <circle cx="5.5" cy="4.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-              <circle cx="10.5" cy="8" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-              <circle cx="7" cy="11.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-            </svg>
-            <span className="imm-yours-pill-label">Customize cmux</span>
-            <span className="imm-yours-pill-badge">
-              <span>{panelHidden ? "Open" : "Hide"}</span>
-              <svg
-                className="imm-yours-pill-chev"
-                width="11"
-                height="11"
-                viewBox="0 0 12 12"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M2.5 4.5L6 8L9.5 4.5"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-          </div>
-        </Tooltip>
-
         <div
-          ref={menuRef}
-          className="imm-glass-card imm-yours-card imm-yours-menu"
+          ref={panelRef}
+          className="imm-glass-card imm-yours-panel"
           data-open={!panelHidden}
+          data-grow={growDir}
           data-dragging={isDragging}
-          aria-hidden={panelHidden}
           onPointerDown={(e) => beginDrag(e, false)}
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
         >
-          <div className="imm-yours-head">
-            <div className="imm-yours-head-row">
-              <div className="imm-yours-head-copy">
+          {/* tooltip-allow: tells how to use the handle (click to open or hide, drag to move) */}
+          <Tooltip
+            label={
+              panelHidden
+                ? "Click to expand · Drag to move · Double-click to recenter"
+                : "Click to collapse & preview cmux · Drag to move"
+            }
+          >
+            <div
+              className="imm-yours-bar"
+              data-open={!panelHidden}
+              data-dragging={isDragging}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                beginDrag(e, true);
+              }}
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                recenterPanel();
+              }}
+            >
+              <div className="imm-yours-bar-left">
+                <span className="imm-yours-bar-grip" aria-hidden="true">
+                  <svg width="8" height="12" viewBox="0 0 8 12" fill="none">
+                    <circle cx="2" cy="2" r="1.05" fill="currentColor" />
+                    <circle cx="6" cy="2" r="1.05" fill="currentColor" />
+                    <circle cx="2" cy="6" r="1.05" fill="currentColor" />
+                    <circle cx="6" cy="6" r="1.05" fill="currentColor" />
+                    <circle cx="2" cy="10" r="1.05" fill="currentColor" />
+                    <circle cx="6" cy="10" r="1.05" fill="currentColor" />
+                  </svg>
+                </span>
                 <h1 className="imm-yours-title">Make cmux yours</h1>
-                <p className="imm-yours-sub">You can change any of these later in Settings.</p>
               </div>
-              {isMovedFromCenter && (
-                <Tooltip label="Recenter panel">
+
+              <div className="imm-yours-bar-right">
+                {isMovedFromCenter && (
+                  <Tooltip label="Recenter panel">
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-yours-center-btn"
+                      aria-label="Recenter panel"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        recenterPanel();
+                      }}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+                        <path
+                          d="M8 2V4.2M8 11.8V14M2 8H4.2M11.8 8H14"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </Button>
+                  </Tooltip>
+                )}
+                <Button
+                  bare
+                  type="button"
+                  className="imm-yours-collapse-btn"
+                  data-open={!panelHidden}
+                  aria-expanded={!panelHidden}
+                  aria-label={panelHidden ? "Expand Make cmux yours" : "Collapse Make cmux yours"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleTogglePanel();
+                  }}
+                >
+                  {!panelHidden && <span className="imm-yours-collapse-label">Preview</span>}
+                  <svg
+                    className="imm-yours-bar-chev"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M2.5 4.5L6 8L9.5 4.5"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </Button>
+              </div>
+            </div>
+          </Tooltip>
+
+          <div
+            className="imm-yours-body-clip"
+            data-open={!panelHidden}
+            aria-hidden={panelHidden}
+            inert={panelHidden || undefined}
+          >
+            <div className="imm-yours-body-inner">
+              <div ref={bodyContentRef} className="imm-yours-body-content" data-open={!panelHidden} data-grow={growDir}>
+                <p className="imm-yours-sub">Changes apply live. You can adjust any of these later in Settings.</p>
+
+                <div className="imm-yours-section">
+                  <div className="imm-yours-label">Workflow</div>
+                  <div className="imm-wf-grid">
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-wf-card"
+                      data-active={state.workStyle === "gui"}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => send("setWorkStyle", { value: "gui" })}
+                    >
+                      <AgentsFirstMiniUI />
+                      <div className="imm-wf-copy">
+                        <div className="imm-wf-name">Agents First</div>
+                        <div className="imm-wf-desc">⌘T starts a new chat</div>
+                      </div>
+                    </Button>
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-wf-card"
+                      data-active={state.workStyle === "terminal"}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => send("setWorkStyle", { value: "terminal" })}
+                    >
+                      <TerminalFirstMiniUI />
+                      <div className="imm-wf-copy">
+                        <div className="imm-wf-name">Terminal First</div>
+                        <div className="imm-wf-desc">⌘T opens a terminal</div>
+                      </div>
+                    </Button>
+                  </div>
+                </div>
+
+                {visibleDensities.length > 0 && (
+                  <>
+                    <div className="imm-yours-divider" />
+                    <div className="imm-yours-inline-row">
+                      <div className="imm-yours-label">Density</div>
+                      <div className="imm-seg-control" role="radiogroup" aria-label="Density">
+                        {visibleDensities.map((d) => (
+                          <Button
+                            bare
+                            key={d.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={state.density === d.id}
+                            className="imm-seg-btn"
+                            data-active={state.density === d.id}
+                            tabIndex={panelHidden ? -1 : 0}
+                            onClick={() => send("setDensity", { value: d.id })}
+                          >
+                            {d.name === "Default" ? "Standard" : d.name}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="imm-yours-divider" />
+                <div className="imm-yours-inline-row">
+                  <div className="imm-yours-label">Text size</div>
+                  <div className="imm-textsize-slider-wrap">
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-textsize-a imm-textsize-a--sm"
+                      aria-label="Smaller text size"
+                      disabled={activeSizeIndex <= 0}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => selectSizeByIndex(activeSizeIndex - 1)}
+                    >
+                      A
+                    </Button>
+                    <div className="imm-textsize-track">
+                      <div className="imm-textsize-rail" aria-hidden="true" />
+                      <div className="imm-textsize-ticks" aria-hidden="true">
+                        {sizeChoices.map((choice, idx) => (
+                          <span key={choice.step} className="imm-textsize-tick" data-active={idx === activeSizeIndex} />
+                        ))}
+                      </div>
+                      <div
+                        className="imm-textsize-thumb"
+                        aria-hidden="true"
+                        style={{ left: `${(activeSizeIndex / Math.max(1, sizeChoices.length - 1)) * 100}%` }}
+                      />
+                      <input
+                        type="range"
+                        className="imm-textsize-input"
+                        aria-label="Text size"
+                        aria-valuetext={`${displayPoints} pt`}
+                        min={0}
+                        max={sizeChoices.length - 1}
+                        step={1}
+                        value={activeSizeIndex}
+                        tabIndex={panelHidden ? -1 : 0}
+                        onChange={(e) => selectSizeByIndex(Number(e.target.value))}
+                      />
+                    </div>
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-textsize-a imm-textsize-a--lg"
+                      aria-label="Larger text size"
+                      disabled={activeSizeIndex >= sizeChoices.length - 1}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => selectSizeByIndex(activeSizeIndex + 1)}
+                    >
+                      A
+                    </Button>
+                    <span className="imm-textsize-pt">{displayPoints} pt</span>
+                  </div>
+                </div>
+
+                <div className="imm-yours-divider" />
+
+                <div className="imm-yours-section">
+                  <div className="imm-yours-bg-head">
+                    <div className="imm-yours-label" style={{ marginBottom: 0 }}>
+                      Background
+                    </div>
+                    <div className="imm-yours-bg-current">{activeBackgroundName}</div>
+                  </div>
+                  <div className="imm-bg-strip">
+                    {state.backgrounds.map((bg) => {
+                      const active = (bg.id ?? null) === (state.background ?? null);
+                      return (
+                        <Tooltip
+                          key={bg.name}
+                          /* tooltip-allow: a tile shows its picture, not its name */ label={bg.name}
+                        >
+                          <Button
+                            bare
+                            type="button"
+                            className="imm-bg-tile-btn"
+                            data-active={active}
+                            tabIndex={panelHidden ? -1 : 0}
+                            onClick={() => send("setBackground", { value: bg.id ?? "" })}
+                          >
+                            <span className="imm-bg-tile">
+                              {bg.preview ? (
+                                <img src={bg.preview} alt={bg.name} />
+                              ) : (
+                                <span className="imm-bg-none-label">None</span>
+                              )}
+                            </span>
+                            <span className="imm-bg-dot" />
+                          </Button>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="imm-yours-actions">
                   <Button
                     bare
                     type="button"
-                    className="imm-yours-center-btn"
-                    aria-label="Recenter panel"
-                    onClick={() => {
-                      setDragOffset({ x: 0, y: 0 });
-                      setDropDir("down");
-                      setDropAlign("right");
-                    }}
+                    className="imm-primary-full"
+                    tabIndex={panelHidden ? -1 : 0}
+                    onMouseEnter={() => send("playCue", { cue: "hover" })}
+                    onClick={() => send("nextStage")}
                   >
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                      <circle cx="8" cy="8" r="2.2" fill="currentColor" />
-                      <path
-                        d="M8 2V4.2M8 11.8V14M2 8H4.2M11.8 8H14"
-                        stroke="currentColor"
-                        strokeWidth="1.4"
-                        strokeLinecap="round"
-                      />
-                    </svg>
+                    <span>Continue</span>
+                    <span className="imm-enter-cap" aria-hidden="true">
+                      ↵
+                    </span>
                   </Button>
-                </Tooltip>
-              )}
-            </div>
-          </div>
-
-          <div className="imm-yours-divider" />
-
-          <div className="imm-yours-section">
-            <div className="imm-yours-label">Workflow</div>
-            <div className="imm-wf-grid">
-              <Button
-                bare
-                type="button"
-                className="imm-wf-card"
-                data-active={state.workStyle === "gui"}
-                onClick={() => send("setWorkStyle", { value: "gui" })}
-              >
-                <AgentsFirstMiniUI />
-                <div className="imm-wf-copy">
-                  <div className="imm-wf-name">Agents First</div>
-                  <div className="imm-wf-desc">⌘T starts a new chat</div>
-                </div>
-              </Button>
-              <Button
-                bare
-                type="button"
-                className="imm-wf-card"
-                data-active={state.workStyle === "terminal"}
-                onClick={() => send("setWorkStyle", { value: "terminal" })}
-              >
-                <TerminalFirstMiniUI />
-                <div className="imm-wf-copy">
-                  <div className="imm-wf-name">Terminal First</div>
-                  <div className="imm-wf-desc">⌘T opens a terminal</div>
-                </div>
-              </Button>
-            </div>
-          </div>
-
-          {visibleDensities.length > 0 && (
-            <>
-              <div className="imm-yours-divider" />
-              <div className="imm-yours-inline-row">
-                <div className="imm-yours-label">Density</div>
-                <div className="imm-seg-control" role="radiogroup" aria-label="Density">
-                  {visibleDensities.map((d) => (
-                    <Button
-                      bare
-                      key={d.id}
-                      type="button"
-                      role="radio"
-                      // ui/Button's own tabIndex, said so jsx-a11y sees the radio is focusable through the component.
-                      tabIndex={0}
-                      aria-checked={state.density === d.id}
-                      className="imm-seg-btn"
-                      data-active={state.density === d.id}
-                      onClick={() => send("setDensity", { value: d.id })}
-                    >
-                      {d.name === "Default" ? "Standard" : d.name}
-                    </Button>
-                  ))}
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-quiet-link"
+                    tabIndex={panelHidden ? -1 : 0}
+                    onClick={() => send("resetMakeItYours")}
+                  >
+                    Reset to Defaults
+                  </Button>
                 </div>
               </div>
-            </>
-          )}
-
-          <div className="imm-yours-divider" />
-          <div className="imm-yours-inline-row">
-            <div className="imm-yours-label">Text size</div>
-            <div className="imm-textsize-slider-wrap">
-              <Button
-                bare
-                type="button"
-                className="imm-textsize-a imm-textsize-a--sm"
-                aria-label="Smaller text size"
-                disabled={activeSizeIndex <= 0}
-                onClick={() => selectSizeByIndex(activeSizeIndex - 1)}
-              >
-                A
-              </Button>
-              <div className="imm-textsize-track">
-                <div className="imm-textsize-rail" aria-hidden="true" />
-                <div className="imm-textsize-ticks" aria-hidden="true">
-                  {sizeChoices.map((choice, idx) => (
-                    <span key={choice.step} className="imm-textsize-tick" data-active={idx === activeSizeIndex} />
-                  ))}
-                </div>
-                <div
-                  className="imm-textsize-thumb"
-                  aria-hidden="true"
-                  style={{ left: `${(activeSizeIndex / Math.max(1, sizeChoices.length - 1)) * 100}%` }}
-                />
-                <input
-                  type="range"
-                  className="imm-textsize-input"
-                  aria-label="Text size"
-                  aria-valuetext={`${displayPoints} pt`}
-                  min={0}
-                  max={sizeChoices.length - 1}
-                  step={1}
-                  value={activeSizeIndex}
-                  onChange={(e) => selectSizeByIndex(Number(e.target.value))}
-                />
-              </div>
-              <Button
-                bare
-                type="button"
-                className="imm-textsize-a imm-textsize-a--lg"
-                aria-label="Larger text size"
-                disabled={activeSizeIndex >= sizeChoices.length - 1}
-                onClick={() => selectSizeByIndex(activeSizeIndex + 1)}
-              >
-                A
-              </Button>
-              <span className="imm-textsize-pt">{displayPoints} pt</span>
             </div>
-          </div>
-
-          <div className="imm-yours-divider" />
-
-          <div className="imm-yours-section">
-            <div className="imm-yours-bg-head">
-              <div className="imm-yours-label" style={{ marginBottom: 0 }}>
-                Background
-              </div>
-              <div className="imm-yours-bg-current">{activeBackgroundName}</div>
-            </div>
-            <div className="imm-bg-strip">
-              {state.backgrounds.map((bg) => {
-                const active = (bg.id ?? null) === (state.background ?? null);
-                return (
-                  <Tooltip key={bg.name} /* tooltip-allow: a tile shows its picture, not its name */ label={bg.name}>
-                    <Button
-                      bare
-                      type="button"
-                      className="imm-bg-tile-btn"
-                      data-active={active}
-                      onClick={() => send("setBackground", { value: bg.id ?? "" })}
-                    >
-                      <span className="imm-bg-tile">
-                        {bg.preview ? (
-                          <img src={bg.preview} alt={bg.name} />
-                        ) : (
-                          <span className="imm-bg-none-label">None</span>
-                        )}
-                      </span>
-                      <span className="imm-bg-dot" />
-                    </Button>
-                  </Tooltip>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="imm-yours-actions">
-            <Button
-              bare
-              type="button"
-              className="imm-primary-full"
-              onMouseEnter={() => send("playCue", { cue: "hover" })}
-              onClick={() => send("nextStage")}
-            >
-              <span>Continue</span>
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
-              </span>
-            </Button>
-            <Button bare type="button" className="imm-quiet-link" onClick={() => send("resetMakeItYours")}>
-              Reset to Defaults
-            </Button>
           </div>
         </div>
       </div>
