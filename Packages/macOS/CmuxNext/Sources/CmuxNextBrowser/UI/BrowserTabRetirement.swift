@@ -76,8 +76,7 @@ extension BrowserChromeTabState {
 
     /// The URL the omnibar shows for `live`: the held waking address while `live` has none yet, else `live`'s own.
     public func displayedURL(for live: BrowserTabState) -> URL? {
-        let held = chrome?.wakingAddress ?? wakingAddress
-        let shown = (held != nil && BrowserChromeView.isWakingAddress(live)) ? held! : live
+        let shown = if let held = chrome?.wakingAddress ?? wakingAddress, BrowserChromeView.isWakingAddress(live) { held } else { live }
         return BrowserChromeView.omnibarURL(for: shown)
     }
 
