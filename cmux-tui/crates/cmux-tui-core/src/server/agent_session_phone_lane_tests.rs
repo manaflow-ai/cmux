@@ -861,8 +861,9 @@ fn a_phones_own_link_verbs_say_why_acpmux_does_not_serve_its_lane() {
 }
 
 /// acpmux ends a phone's lane before answering its first line (restarting), or answers it with a
-/// line longer than any answer: it said nothing of the phone, so a start and a transfer on that
-/// lane are unavailable, as while acpmux is down, never refused as not trusted.
+/// line longer than any answer: it said nothing of the phone, so a start on that lane gets what
+/// it gets while acpmux is down (`acpmux_unavailable`) and a transfer is unavailable, neither ever
+/// refused as not trusted.
 #[test]
 fn a_lane_ended_before_its_answer_is_unavailable_never_refused() {
     for (label, served) in [("lane-closed", Served::Closed), ("lane-overlong", Served::Overlong)] {
@@ -870,7 +871,8 @@ fn a_lane_ended_before_its_answer_is_unavailable_never_refused() {
         mac.mark_phone(PHONE);
         let surface = mac.tab();
         let started = mac.start(surface, &folder(label));
-        assert_eq!(started["error_code"], json!("agent_session.unavailable"), "{label}: {started}");
+        let down = json!("agent_session.acpmux_unavailable");
+        assert_eq!(started["error_code"], down, "{label}: {started}");
         let transfer =
             mac.client.request(json!({"cmd": "agent-transfer-info", "sessionId": SESSION}));
         assert_eq!(transfer["error_code"], json!("agent_transfer.unavailable"), "{transfer}");

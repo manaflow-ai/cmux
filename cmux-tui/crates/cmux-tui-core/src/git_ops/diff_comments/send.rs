@@ -275,7 +275,8 @@ fn note(fields: &serde_json::Map<String, Value>) -> Result<Option<&str>, Resourc
     }
 }
 
-/// Why a paired phone's review waits, told to the phone (the same words as the phone's lane).
+/// Why a paired phone's review waits, told to the phone (pending: the words its lane says,
+/// `PHONE_LANE_PENDING`).
 fn waits_for(wait: PhoneWait) -> &'static str {
     match wait {
         PhoneWait::Pending => {

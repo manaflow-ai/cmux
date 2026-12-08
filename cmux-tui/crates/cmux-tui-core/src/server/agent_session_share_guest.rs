@@ -42,9 +42,11 @@ enum Grant {
     Unknown,
 }
 
-/// acpmux's latest answers, by its socket and the granting phone, with when each came.
-static GRANTS: LazyLock<Mutex<HashMap<(PathBuf, String), (Instant, Grant)>>> =
-    LazyLock::new(Mutex::default);
+/// acpmux's answers by its socket and the granting phone, each with when it came.
+type Answers = HashMap<(PathBuf, String), (Instant, Grant)>;
+
+/// acpmux's latest [`Answers`].
+static GRANTS: LazyLock<Mutex<Answers>> = LazyLock::new(Mutex::default);
 
 /// What acpmux at `path` says of `phone`: its answer from the last [`GRANT_FRESH`], else asked.
 fn grant(path: PathBuf, phone: String) -> Grant {

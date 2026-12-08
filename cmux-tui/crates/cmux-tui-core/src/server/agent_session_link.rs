@@ -109,14 +109,10 @@ impl AcpmuxSocket {
         self.phone.as_deref()
     }
 
-    /// Whether acpmux serves a link to this socket as the Mac app: the daemon's own, or a phone's
-    /// while its Full access is on. A phone held to the Web's rules, a removed one, one this
-    /// acpmux cannot serve, and a socket that does not answer are not.
-    pub(crate) fn served_as_the_mac(&self) -> bool {
-        self.serves_as_the_mac().is_ok()
-    }
-
-    /// [`AcpmuxSocket::served_as_the_mac`], and why not when it is not ([`NotMac`]).
+    /// Whether acpmux serves a link to this socket as the Mac app, and why not when it does not
+    /// ([`NotMac`]): the daemon's own, or a phone's while its Full access is on. A phone held to
+    /// the Web's rules, a removed one, one this acpmux cannot serve, and a socket that does not
+    /// answer are not.
     pub(crate) fn serves_as_the_mac(&self) -> Result<(), NotMac> {
         let Some(phone) = self.phone() else { return Ok(()) };
         let asked = UnixStream::connect(&self.path).and_then(|mut stream| {
