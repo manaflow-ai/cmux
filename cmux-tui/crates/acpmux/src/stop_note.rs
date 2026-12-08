@@ -256,7 +256,7 @@ pub fn census<'a>(
 
 /// `acpmux __stop-misreads [--projects DIR] [--hours N] [--log FILE]...`: the [`census`] of
 /// subagent transcripts under DIR (default `~/.claude/projects`) changed in the last N hours
-/// (default 24), against the daemon logs given (default `~/.acpmux/daemon.log` and `.1`), as JSON.
+/// (default 24), against the daemon logs given (default the daemon home's `daemon.log` and `.1`), as JSON.
 pub fn census_main(args: &[String]) -> anyhow::Result<()> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let mut projects = home.join(".claude/projects");
@@ -272,7 +272,8 @@ pub fn census_main(args: &[String]) -> anyhow::Result<()> {
         }
     }
     if logs.is_empty() {
-        logs = vec![home.join(".acpmux/daemon.log"), home.join(".acpmux/daemon.log.1")];
+        let daemon = crate::config::home();
+        logs = vec![daemon.join("daemon.log"), daemon.join("daemon.log.1")];
     }
     let since = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
     let stops: Vec<i64> = logs
