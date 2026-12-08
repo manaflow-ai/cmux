@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.grantCloud" : {
+    "settingsPage.vault.showValue" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "جهاز سحابي"
+            "value" : "إظهار القيمة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud mašina"
+            "value" : "Prikaži vrijednost"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud-maskine"
+            "value" : "Vis værdi"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud-Rechner"
+            "value" : "Wert einblenden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud machine"
+            "value" : "Show value"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máquina en Cloud"
+            "value" : "Mostrar valor"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Machine Cloud"
+            "value" : "Afficher la valeur"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Macchina Cloud"
+            "value" : "Mostra valore"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud マシン"
+            "value" : "値を表示"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ម៉ាស៊ីន Cloud"
+            "value" : "បង្ហាញតម្លៃ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 머신"
+            "value" : "값 보기"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud-maskin"
+            "value" : "Vis verdi"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Maszyna Cloud"
+            "value" : "Pokaż wartość"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máquina do Cloud"
+            "value" : "Mostrar valor"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Машина Cloud"
+            "value" : "Показать значение"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เครื่อง Cloud"
+            "value" : "แสดงค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud makinesi"
+            "value" : "Değeri göster"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Машина Cloud"
+            "value" : "Показати значення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máy Cloud"
+            "value" : "Hiện giá trị"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 机器"
+            "value" : "显示值"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 機器"
+            "value" : "顯示值"
           }
         }
       }

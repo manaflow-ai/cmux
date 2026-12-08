@@ -34,6 +34,21 @@ test("a plain name is not a .env", () => {
   expect(parseDotenv("# only a comment\n")).toBeNull();
 });
 
+test("parseDotenv splits TextEdit / rich-text line separators, bare CR, BOM, and smart quotes", () => {
+  expect(
+    parseDotenv(
+      "\ufeffAUSTIN=1\nLAWRENCE=cringe\u2028LEO=troll\u2028LUCAS=joker\rEXTRA=\u201csmart\u201d\u2029SINGLE=\u2018ok\u2019",
+    ),
+  ).toEqual([
+    { name: "AUSTIN", value: "1" },
+    { name: "LAWRENCE", value: "cringe" },
+    { name: "LEO", value: "troll" },
+    { name: "LUCAS", value: "joker" },
+    { name: "EXTRA", value: "smart" },
+    { name: "SINGLE", value: "ok" },
+  ]);
+});
+
 test("pasteVariables fills the pasted row, adds rows under it and updates keys already listed", () => {
   const rows = [
     { name: "KEEP", value: "1" },
@@ -82,6 +97,33 @@ describe("mergeDotenv", () => {
       { id: "c", name: "C", value: "3" },
     ];
     expect(mergeDotenv(rows, 0, parseDotenv("B=2\nD=4")!, make).map((row) => row.name)).toEqual(["A", "B", "D", "C"]);
+  });
+  test("a replaceAt paste overrides an unrelated row and keeps order when updating contiguous matched keys", () => {
+    const unrelated = [
+      { id: "a", name: "OLD", value: "0" },
+      { id: "b", name: "KEEP", value: "9" },
+    ];
+    expect(
+      mergeDotenv(unrelated, 0, parseDotenv("AUSTIN=1\nLAWRENCE=cringe")!, make, true).map((r) => [r.name, r.value]),
+    ).toEqual([
+      ["AUSTIN", "1"],
+      ["LAWRENCE", "cringe"],
+      ["KEEP", "9"],
+    ]);
+    const matching = [
+      { id: "a", name: "AUSTIN", value: "old" },
+      { id: "b", name: "LAWRENCE", value: "old" },
+    ];
+    expect(
+      mergeDotenv(matching, 0, parseDotenv("AUSTIN=1\nLAWRENCE=cringe\nLEO=troll\nLUCAS=joker")!, make, true).map(
+        (r) => [r.name, r.value],
+      ),
+    ).toEqual([
+      ["AUSTIN", "1"],
+      ["LAWRENCE", "cringe"],
+      ["LEO", "troll"],
+      ["LUCAS", "joker"],
+    ]);
   });
 });
 

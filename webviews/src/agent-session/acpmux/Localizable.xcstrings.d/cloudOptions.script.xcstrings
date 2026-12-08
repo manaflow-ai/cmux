@@ -1,133 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsPage.vault.addVariable" : {
+    "cloudOptions.script" : {
+      "comment" : "Agent pane: Cloud options, setup script",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إضافة متغير"
+            "value" : "برنامج الإعداد"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodaj varijablu"
+            "value" : "Skripta za postavljanje"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tilføj variabel"
+            "value" : "Opsætningsscript"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Variable hinzufügen"
+            "value" : "Setup-Skript"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add Variable"
+            "value" : "Setup script"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Añadir variable"
+            "value" : "Script de configuración"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ajouter une variable"
+            "value" : "Script de configuration"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aggiungi variabile"
+            "value" : "Script di configurazione"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "変数を追加"
+            "value" : "セットアップスクリプト"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "បន្ថែមអថេរ"
+            "value" : "ស្គ្រីបដំឡើង"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "변수 추가"
+            "value" : "설정 스크립트"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Legg til variabel"
+            "value" : "Oppsettskript"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodaj zmienną"
+            "value" : "Skrypt konfiguracji"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adicionar variável"
+            "value" : "Script de configuração"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавить переменную"
+            "value" : "Скрипт настройки"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เพิ่มตัวแปร"
+            "value" : "สคริปต์ตั้งค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Değişken ekle"
+            "value" : "Kurulum betiği"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Додати змінну"
+            "value" : "Скрипт налаштування"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thêm biến"
+            "value" : "Tập lệnh thiết lập"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "添加变量"
+            "value" : "设置脚本"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新增變數"
+            "value" : "設定指令碼"
           }
         }
       }

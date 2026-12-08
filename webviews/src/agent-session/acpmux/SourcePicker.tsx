@@ -141,6 +141,15 @@ export function SourcePicker({
       icon: "github",
       onAction: () => goTo("github"),
     });
+  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, ranked ahead of Cloud machine folders.
+  if (onBrowse)
+    sources.push({
+      id: "browse",
+      label: t("source.folders"),
+      status: t("source.choose"),
+      icon: "folder",
+      onAction: () => finish(onBrowse),
+    });
   if (cloudFolders)
     sources.push({
       id: "folders",
@@ -149,17 +158,8 @@ export function SourcePicker({
       icon: "folder",
       onAction: () => goTo("machines"),
     });
-  // Cloud picked on this Mac: a folder of this Mac goes to Cloud as itself, so the panel chooses one here too.
-  if (cloudFolders && onBrowse)
-    sources.push({
-      id: "browse",
-      label: t("source.folders"),
-      status: t("source.choose"),
-      icon: "folder",
-      onAction: () => finish(onBrowse),
-    });
   // Cloud: a pasted GitHub URL is the chat's repository, cloned on the machine (cloudGitURLFolder).
-  if (cloudFolders)
+  if (cloudFolders || onClone)
     sources.push({
       id: "url",
       label: t("project.gitURL"),
@@ -167,24 +167,6 @@ export function SourcePicker({
       icon: "link",
       onAction: () => goTo("url"),
     });
-  else {
-    if (onBrowse)
-      sources.push({
-        id: "browse",
-        label: t("source.folders"),
-        status: t("source.choose"),
-        icon: "folder",
-        onAction: () => finish(onBrowse),
-      });
-    if (onClone)
-      sources.push({
-        id: "url",
-        label: t("project.gitURL"),
-        status: t("source.clone"),
-        icon: "link",
-        onAction: () => goTo("url"),
-      });
-  }
   if (onEmpty)
     sources.push({
       id: "empty",
