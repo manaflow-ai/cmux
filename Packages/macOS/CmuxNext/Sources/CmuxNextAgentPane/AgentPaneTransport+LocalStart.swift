@@ -74,6 +74,58 @@ extension AgentPaneTransport {
         return canonicalCwd
     }
 
+    /// Methods that a broad folder above `~` (such as `/`) explicitly confirmed via "Trust folder"
+    /// (`confirmedStartFolders`) may target at its exact canonical `cwd`, without widening
+    /// `addedRoots` for arbitrary file-open or preview reads across the disk.
+    private nonisolated static let confirmedStartMethods: Set<String> = [
+        "session/new", "acp.trust.get", "acp.trust.set", "_acpmux/harnesses",
+    ]
+
+    /// Returns the canonical `cwd` when the user explicitly confirmed this broad folder (such as `/`)
+    /// via the "Trust folder" prompt (`workspace.useFolder` with `confirm: true` + gesture).
+    /// On `session/new`, requires no `additionalDirectories` so confirming `/` never lets unrelated
+    /// extra directories bypass root checks.
+    @concurrent nonisolated static func confirmedStartCwd(
+        rawCwd: String?,
+        refusedPath: String? = nil,
+        facts: Facts,
+        remoteWire: Bool,
+        hasAdditionalDirectories: Bool,
+        confirmedStartFolders: Set<String>
+    ) async -> String? {
+        guard !remoteWire, !confirmedStartFolders.isEmpty, !facts.harnessEnable,
+              let method = facts.method, confirmedStartMethods.contains(method),
+              method != "session/new" || !hasAdditionalDirectories,
+              let rawCwd, let canonicalCwd = AcpmuxPathPolicy.canonical(rawCwd),
+              confirmedStartFolders.contains(canonicalCwd) else {
+            return nil
+        }
+        if let refusedPath, canonicalCwd != refusedPath { return nil }
+        return canonicalCwd
+    }
+
+    /// Records a broad folder above `~` (such as `/`) that the person explicitly confirmed via
+    /// "Trust folder", authorizing `session/new` / trust / harness listing at that exact `cwd`
+    /// without widening `addedRoots` for arbitrary file-open or preview reads across the disk.
+    func grantConfirmedStartFolder(_ folder: String, carryGesture: Bool = true) {
+        confirmedStartFolders.insert(folder)
+        if carryGesture, socket != nil { pickCredit.give(connection: current, at: gestures.uptime) }
+    }
+
+    /// Resolves either an un-gestured subfolder under `~` (`session/new`) or a broad folder above `~`
+    /// explicitly confirmed via "Trust folder" (`confirmedStartFolders`).
+    func extraStartRoot(for box: FrameBox, refusedPath: String, facts: Facts) async -> String? {
+        let rawCwd = box.param("cwd")
+        if let free = await Self.localStartFreeCwd(rawCwd: rawCwd, refusedPath: refusedPath, facts: facts,
+                                                   remoteWire: remoteWire, home: homeFolder) {
+            return free
+        }
+        let hasExtraDirs = box.withParam("additionalDirectories") { ($0 as? [Any])?.isEmpty == false }
+        return await Self.confirmedStartCwd(rawCwd: rawCwd, refusedPath: refusedPath, facts: facts,
+                                            remoteWire: remoteWire, hasAdditionalDirectories: hasExtraDirs,
+                                            confirmedStartFolders: confirmedStartFolders)
+    }
+
     /// Whether `facts` still requires a live user gesture or ticket under the first-party pane
     /// security model. High-impact operations (permission approvals, presets, folder trust, plan
     /// build, customize run, remote shell execution, queue approval, persistent memory/context

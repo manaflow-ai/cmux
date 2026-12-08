@@ -374,8 +374,7 @@ extension AgentPaneTransport {
             // still require an existing root or a real gesture).
             var localStartRoot: String?
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, let folder = refusal.outsidePath,
-               let freeCwd = await Self.localStartFreeCwd(rawCwd: box.param("cwd"), refusedPath: folder, facts: facts,
-                                                          remoteWire: remoteWire, home: homeFolder) {
+               let freeCwd = await extraStartRoot(for: box, refusedPath: folder, facts: facts) {
                 guard id == current, self.socket === socket else { return .stop(.staleConnection) }
                 localStartRoot = freeCwd
                 result = await checkPathsInScope(box, extraStartRoot: freeCwd)

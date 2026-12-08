@@ -256,3 +256,45 @@ test("Pinned artifact from another session or missing sourceSessionId fails clos
   }
   expect(ranRenders.size).toBeLessThanOrEqual(256);
 });
+
+test("Root folder pick offers Trust folder confirmation instead of hard refusal", async () => {
+  const { pickFolder, confirmFolder } = await import("../src/agent-session/acpmux/startFolderModel");
+  const { StartFolderAsk } = await import("../src/agent-session/acpmux/startFolder");
+
+  const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+  const callNative = async (method: string, params?: Record<string, unknown>) => {
+    calls.push([method, params]);
+    if (method === "workspace.useFolder" && params?.confirm) return { status: "ok", cwd: params.cwd };
+    return { status: "confirm", reason: "root", cwd: params?.cwd };
+  };
+
+  const used: string[] = [];
+  const ask = await pickFolder(callNative, "/", (cwd) => used.push(cwd));
+  expect(used).toEqual([]);
+  expect(ask).toEqual({ cwd: "/", reason: "root", confirmable: true });
+
+  let confirmed = false;
+  act(() => {
+    root!.render(
+      <StartFolderAsk
+        ask={ask!}
+        current="/Users/me/repo"
+        onUse={() => {
+          confirmed = true;
+        }}
+        onCancel={() => undefined}
+      />,
+    );
+  });
+  const trustBtn = [...host.querySelectorAll("button")].find((b) => /Trust folder/i.test(b.textContent ?? ""));
+  expect(trustBtn).toBeDefined();
+  act(() => trustBtn!.click());
+  expect(confirmed).toBe(true);
+
+  await confirmFolder(callNative, ask!, (cwd) => used.push(cwd));
+  expect(used).toEqual(["/"]);
+  expect(calls).toEqual([
+    ["workspace.useFolder", { cwd: "/" }],
+    ["workspace.useFolder", { cwd: "/", confirm: true }],
+  ]);
+});

@@ -115,7 +115,7 @@ extension AgentPaneModel {
         // The reply to the person's click waits for it.
         let canonical = await Task.detached(priority: .userInitiated) { AcpmuxPathPolicy.canonical(cwd) }.value
         guard pick == pickSequence else { return reply }
-        let allowed = transport.roots() + transport.addedRoots
+        let allowed = transport.roots() + transport.addedRoots + Array(transport.confirmedStartFolders)
         // An agent-home pick replaces an earlier project: it gives no terminal folder (``folderForOtherTabs(_:)``).
         let usable = isAgentHome(cwd) || allowed.contains(cwd) || canonical.map(allowed.contains) == true
         pickedFolder = usable ? cwd : nil
@@ -140,12 +140,17 @@ extension AgentPaneModel {
                 (AcpmuxPathPolicy.canonical(folder), homeFolder.flatMap(AcpmuxPathPolicy.canonical))
             }.value
             guard pick == pickSequence else { return AgentPaneReply.success() }
-            guard let picked, !AgentHome.isHomeOrAbove(picked, home: home ?? homeFolder) else {
-                return AgentPaneReply.failure(code: AgentPaneFolderChoice.unavailableCode, message: "Choose a subfolder instead of the home or root folder.")
+            guard let picked else {
+                return AgentPaneReply.failure(code: AgentPaneFolderChoice.unavailableCode, message: "Choose an existing folder.")
             }
-            chosenFolder = folder
-            pickedFolder = nil
-            await transport.grantPicked(picked)
+            // Normal project folders grant immediately from the native Open sheet; `~` and `/`
+            // return without widening `addedRoots` so `workspace.useFolder` shows the inline
+            // "Trust / Use this folder" confirmation first.
+            if !AgentHome.isHomeOrAbove(picked, home: home ?? homeFolder) {
+                chosenFolder = folder
+                pickedFolder = nil
+                await transport.grantPicked(picked)
+            }
             return AgentPaneReply.success(["cwd": folder])
         case .cancelled:
             return AgentPaneReply.success()
@@ -177,8 +182,11 @@ extension AgentPaneModel {
                 let (picked, home) = await Task.detached(priority: .userInitiated) {
                     (AcpmuxPathPolicy.canonical(cwd), homeFolder.flatMap(AcpmuxPathPolicy.canonical))
                 }.value
-                guard let picked, !AgentHome.isHomeOrAbove(picked, home: home ?? homeFolder) else {
-                    return AgentPaneReply.failure(code: AgentPaneFolderChoice.unavailableCode, message: "Choose a subfolder instead of the home or root folder.")
+                guard let picked else {
+                    return AgentPaneReply.failure(code: AgentPaneFolderChoice.unavailableCode, message: "Choose an existing folder.")
+                }
+                if AgentHome.isHomeOrAbove(picked, home: home ?? homeFolder) {
+                    transport.grantConfirmedStartFolder(picked, carryGesture: false)
                 }
                 seed?.folderNeeded = nil
                 handshakeCwd = cwd

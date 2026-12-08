@@ -132,12 +132,44 @@ struct AgentPaneSecurityModelTests {
         #expect(await model.respond(to: .chooseAttachments)["ok"] as? Bool != true)
         #expect(!opened, "hidden background pane must not pop NSOpenPanel")
 
-        // Picking ~ itself fails rather than returning ok: true with cwd: ~
+        // Picking ~ or / in NSOpenPanel returns cwd without widening addedRoots so workspace.useFolder
+        // prompts the user with the inline "Trust / Use this folder" confirmation instead of hard-blocking.
         model.modalHost.isShownForModal = { true }
         model.onChooseFolder = { .chosen(env.home) }
         let homePick = await model.respond(to: .chooseFolder)
-        #expect(homePick["ok"] as? Bool != true)
+        #expect(homePick["ok"] as? Bool == true)
+        #expect((homePick["value"] as? [String: Any])?["cwd"] as? String == env.home)
         #expect(model.chosenFolder == nil)
+        #expect(model.transport.addedRoots.isEmpty)
+
+        // Explicit `/` pick asks for confirmation, requires a gesture on confirm, and records `/` in
+        // confirmedStartFolders (NOT addedRoots) so session/new works in `/` without widening file.open.
+        let rootAsk = await model.respond(to: .useFolder("/", confirm: false))
+        let rootAskVal = rootAsk["value"] as? [String: Any]
+        #expect(rootAskVal?["status"] as? String == "confirm")
+        #expect(rootAskVal?["reason"] as? String == "root")
+        #expect(model.transport.confirmedStartFolders.isEmpty)
+        #expect(model.transport.addedRoots.isEmpty)
+
+        let rootNoGesture = await model.respond(to: .useFolder("/", confirm: true))
+        #expect(rootNoGesture["ok"] as? Bool != true)
+        #expect(model.transport.confirmedStartFolders.isEmpty)
+
+        model.transport.gestures.record(click: true)
+        let rootConfirmed = await model.respond(to: .useFolder("/", confirm: true))
+        #expect((rootConfirmed["value"] as? [String: Any])?["status"] as? String == "ok")
+        #expect(model.transport.confirmedStartFolders.contains("/"))
+        #expect(!model.transport.addedRoots.contains("/"))
+
+        let newFacts = AgentPaneTransport.Facts(isFirst: false, method: "session/new", pageID: "1")
+        #expect(await AgentPaneTransport.confirmedStartCwd(
+            rawCwd: "/", refusedPath: "/", facts: newFacts, remoteWire: false,
+            hasAdditionalDirectories: false, confirmedStartFolders: model.transport.confirmedStartFolders
+        ) == "/")
+        #expect(await AgentPaneTransport.confirmedStartCwd(
+            rawCwd: "/", refusedPath: "/", facts: newFacts, remoteWire: false,
+            hasAdditionalDirectories: true, confirmedStartFolders: model.transport.confirmedStartFolders
+        ) == nil, "confirming / must never authorize un-gestured additionalDirectories")
     }
 
     @Test func previewURLsBlockSensitiveLoopbackPortsAndRequireGestureAndLocalChat() async throws {

@@ -2,31 +2,18 @@ import CmuxNextPages
 import Darwin
 public import Foundation
 
-/// Hosts modal re-entrancy guards, visibility checks, and generative UI confirmation hooks so
-/// `AgentPaneModel` stays lean.
+/// Modal re-entrancy guards, visibility checks, and generative UI confirmation hooks.
 @MainActor
 public final class AgentPaneModalHost {
-    /// Unified re-entrancy guard preventing concurrent/stacked `NSOpenPanel` pickers across
-    /// `workspace.chooseFolder`, `chat.folder.choose`, and `chat.attach.choose`.
     var pickerInFlight = false
-    /// Re-entrancy guard allowing at most one generative UI confirmation sheet at a time.
     var renderActionInFlight = false
-    /// Returns whether this pane is currently shown to the person; wired by `AgentPaneView` so
-    /// hidden background tabs cannot pop native pickers or confirmation sheets.
     public var isShownForModal: (@MainActor () -> Bool)?
-    /// Presents the native AppKit confirmation sheet for a generative UI action; nil refuses.
     public var onConfirmRenderAction: (@MainActor (AgentPaneRenderActionConfirmation) async -> Bool)?
-    /// Opens an `http(s)` URL confirmed from a generative UI action.
     public var onOpenRenderURL: (@MainActor (URL) -> Void)?
-    /// Opens a read-only `cmux://` app link confirmed from a generative UI action; tests replace it.
     public var openRenderAppLink: @MainActor (URL) -> Bool = { LinkRouter.shared.appLink($0, .init()) }
-    /// Dismisses any active generative UI confirmation panel (called when the pane closes or detaches).
     var onDismissRenderAction: (@MainActor () -> Void)?
 
-    public func dismissActiveConfirmation() {
-        onDismissRenderAction?()
-    }
-
+    public func dismissActiveConfirmation() { onDismissRenderAction?() }
     public init() {}
 }
 

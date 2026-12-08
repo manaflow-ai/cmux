@@ -52,12 +52,17 @@ export function StartFolderAsk({
   onCancel(): void;
 }) {
   const t = useT();
+  const canConfirm = ask.reason === "home" || ask.confirmable === true;
   return (
     <output className="acpmux-switch-notice acpmux-folder-choice acpmux-start-folder-ask" aria-live="polite">
-      {ask.reason === "home" ? t("startFolder.homeQuestion") : t("startFolder.root", { folder: ask.cwd })}{" "}
-      {ask.reason === "home" && (
+      {ask.reason === "home"
+        ? t("startFolder.homeQuestion")
+        : canConfirm
+          ? t("trust.askFolder", { folder: ask.cwd })
+          : t("startFolder.root", { folder: ask.cwd })}{" "}
+      {canConfirm && (
         <button type="button" className="acpmux-folder-choice-button" disabled={confirming} onClick={onUse}>
-          {t("startFolder.useHome")}
+          {ask.reason === "home" ? t("startFolder.useHome") : t("trust.trustFolder")}
         </button>
       )}{" "}
       <button type="button" className="acpmux-folder-choice-button" onClick={onCancel}>
