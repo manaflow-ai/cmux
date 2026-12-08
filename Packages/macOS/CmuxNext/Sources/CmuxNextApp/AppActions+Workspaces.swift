@@ -162,10 +162,6 @@ extension AppActions {
         if decision.inheritsCwd, let focused {
             spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
         }
-        // The Cloud toggle (#26062): a person's new workspace gets its own new Cloud machine.
-        // Only a window shows the machine's progress; without one, or without Cloud, it opens here and says so.
-        let cloudRoute = CloudHandlers.startNewWorkspaceInCloud(invocation, cwd: spawn.cwd ?? spawn.inheritedCwd, window: focus.shows ? sourceWindow?.state : nil, services)
-        guard case .thisMac(let cloudNotice) = cloudRoute else { return }
 
         // Shown: the active window, or a new one when none is open. Not
         // shown (the CLI default): the most recent window lists it, or a new
@@ -211,10 +207,6 @@ extension AppActions {
                     }
                 } else if quiet == nil, focus.activatesApp, let target {
                     focusWindow(windows, target)
-                }
-                // In the window the workspace opened in (with every window closed, the new one).
-                if let cloudNotice, let window = target.flatMap(windows.controller(for:))?.window ?? windows.active?.window {
-                    CmuxToastCenter.shared.show(CmuxToast(id: "cloud-new-workspace-here", message: cloudNotice, duration: .seconds(8)), in: window)
                 }
                 return nil
             } catch is CancellationError {
@@ -297,11 +289,6 @@ extension AppActions {
                     if failure == nil, let connection = daemon.connection { await daemon.appliedThroughReply(on: connection, after: "close workspace") }
                     if failure == nil, let personalGroup {
                         PersonalGroupLife(machines: services.machines).deleteIfEmpty(personalGroup, failed: { _ in controller?.sidebar.resync() })
-                    }
-                    // A person's close of a Cloud workspace keeps its machine (Leo, 2026-11-08): say so, and until when, once per machine.
-                    if failure == nil, invocation.origin == .user, let session = services.machines.session(daemon.machineID), !session.toldKeptOnClose, let shown = controller?.window ?? services.windows.active?.window {
-                        session.toldKeptOnClose = true
-                        CmuxToastCenter.shared.show(CmuxToast(id: "cloud-close-keeps-machine", message: CloudStrings.closeKeepsMachine(until: session.machine.evictAt), duration: .seconds(8)), in: shown)
                     }
                     if hidden, failure == nil { ClosingWorkspaces.shared.end(id, refused: false, in: nil) } // refused: the effect's `takeBack`
                     return failure

@@ -67,7 +67,6 @@ src/pages/changelog/UpdatedNotes.tsx	1
 src/pages/chief-usage/charts.tsx	2
 src/pages/chief-usage/parts.tsx	4
 src/pages/chief-views/parts.tsx	4
-src/pages/cloud-progress/CloudProgressPage.tsx	1
 src/pages/cloud/MachineList.tsx	1
 src/pages/cloud/Notices.tsx	2
 src/pages/cloud/Storefront.tsx	1

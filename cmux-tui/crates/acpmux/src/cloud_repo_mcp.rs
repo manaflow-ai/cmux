@@ -345,19 +345,7 @@ where
     };
     let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
     match name {
-        "this_folder" => {
-            let Some(path) = args
-                .get("path")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|path| path.starts_with('/'))
-            else {
-                return error_result("path is required: an absolute folder path".to_owned());
-            };
-            let answer = crate::cloud_folder::describe(path);
-            let text = answer["summary"].as_str().unwrap_or_default().to_owned();
-            json!({"content":[{"type":"text","text":text}],"structuredContent":answer,"isError":false})
-        }
+        "this_folder" => error_result("this_folder is retired".to_owned()),
         "list_repos" => {
             let mut req = json!({"session": session});
             if let Some(query) =

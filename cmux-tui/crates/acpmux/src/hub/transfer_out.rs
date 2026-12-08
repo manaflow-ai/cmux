@@ -367,9 +367,6 @@ pub(super) fn moving_begin_token(transfer_id: &str) -> Option<String> {
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
-#[path = "auto_startup_tests.rs"]
-mod auto_startup_tests;
-#[cfg(all(test, acpmux_tests_hub))]
 #[path = "move_out_unlist_tests.rs"]
 mod move_out_unlist_tests;
 #[cfg(all(test, acpmux_tests_hub))]
@@ -651,22 +648,6 @@ impl Hub {
         // does again.
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(moved_error(&to));
-        }
-        // An Auto chat changes machine only as a holder change in the Cloud store
-        // (`move_authority.rs`, RFD 0172): a bundle moved here would run it on another host
-        // while the store still names this machine its holder.
-        if let super::move_authority::Authority::Store { .. } = self.move_authority(session) {
-            let name = session.read_meta(|m| m.name.clone());
-            let to_cloud =
-                crate::chat_place::person_command(&name, crate::chat_place::Place::Cloud);
-            return Err(transfer_error(
-                "auto",
-                format!(
-                    "this is an Auto chat, so the Cloud store moves it, not a session move; \
-                     `{to_cloud}` sends it to the Cloud and `--on local` brings it home"
-                ),
-            )
-            .with_data(json!({"reason": "auto_chat"})));
         }
         // Taken before the freeze, so nothing is refused while the turn finishes: its
         // permission answers, steering and new prompts go in as usual.
