@@ -82,6 +82,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
 import proof_record  # noqa: E402
+import ui_shot_check  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
 GATE_JOB = "ui proof status"
@@ -797,6 +798,18 @@ def load_check(out: Path) -> tuple[list[str], list[str]]:
     return failures, unverified
 
 
+def chief_only(receipt: dict) -> str | None:
+    """Why the look's shots are the Chief intro screen and not the change's (scripts/ci/ui_shot_check.py), or None.
+    Only a look that knew the `cmux ui goto` routes (its receipt has `route`) is held to it: an older hot-verify never
+    tried to open the screen."""
+    if not isinstance(receipt, dict) or "route" not in receipt:
+        return None
+    try:
+        return ui_shot_check.problem(list((receipt.get("plan") or {}).get("changed") or []), receipt)
+    except ui_shot_check.ui_routes.RouteError:
+        return None
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -841,6 +854,9 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
     broken, unverified = load_check(out)
+    stuck = chief_only(receipt)
+    if stuck:
+        broken.append(stuck)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
     runs = [{"name": "look", "result": "pass" if looked else "fail", "mode": ",".join(plan.get("layers") or []),
