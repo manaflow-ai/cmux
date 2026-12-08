@@ -207,8 +207,16 @@
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  background: linear-gradient(#42464b, #2b2e34);
-  transition: background 200ms ease;
+  background: linear-gradient(#3d4147, #2b2e34);
+  box-shadow:
+    inset 0 0.75px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -0.75px 0 rgba(255, 255, 255, 0.34);
+  transition:
+    background 200ms ease,
+    box-shadow 200ms ease;
+}
+.cmux-demo .lights.on span {
+  box-shadow: none;
 }
 .cmux-demo .lights.on span:nth-child(1) {
   background: #ff5f57;
@@ -225,7 +233,7 @@
   color: #a3a7ad;
 }
 .cmux-demo .tb-icon.dim {
-  color: #5b5f64;
+  color: #777b80;
 }
 .cmux-demo .rows {
   padding: 0 7px 0 2px;
@@ -254,12 +262,12 @@
 .cmux-demo .chief-icon {
   position: relative;
   top: 2px;
-  color: #a3a7ad;
+  color: #8a8e94;
 }
 .cmux-demo .chief-label {
-  color: #d4d9df;
+  color: #d6dbe1;
   position: relative;
-  top: 1px;
+  top: 0.5px;
   margin-left: 11px;
 }
 .cmux-demo .group-pill {
@@ -292,7 +300,7 @@
   right: 0;
   top: 1px;
   bottom: 1px;
-  border-radius: 6px;
+  border-radius: 9px;
   background: var(--sel);
   opacity: 0;
   transition: opacity 150ms ease;
@@ -306,11 +314,11 @@
   left: 5.6px;
 }
 .cmux-demo .ws-label {
-  font-weight: 500;
+  font-weight: 450;
   position: relative;
-  top: -1px;
+  top: -0.5px;
   margin-left: 12px;
-  color: #cbd0d5;
+  color: #d3d9de;
 }
 .cmux-demo .ring-dot {
   position: absolute;
@@ -344,15 +352,17 @@
 }
 .cmux-demo .avatar {
   position: absolute;
-  left: 14px;
-  top: 13px;
-  width: 18px;
-  height: 18px;
+  left: 14.5px;
+  top: 13.5px;
+  width: 16.5px;
+  height: 16.5px;
   border-radius: 50%;
-  background: #c7cdd2;
-  color: #111;
-  font-size: 10px;
+  background: #cfd4d9;
+  color: #0d1116;
+  font-size: 9px;
   font-weight: 700;
+  line-height: 1;
+  padding-top: 0.5px;
   display: grid;
   place-items: center;
 }
@@ -369,14 +379,14 @@
   flex: 0 0 100%;
   min-width: 0;
 }
-/* The strip, measured off the spaces capture: a 24 pt selection chip, 9 pt dots 28 pt apart, "+". */
+/* The strip, measured off the spaces capture: a 24 pt selection chip (rowCornerRadius = 8), 9 pt dots 28 pt apart, "+". */
 .cmux-demo .space-chip {
   position: absolute;
   left: 88px;
   top: 10px;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: 8px;
   background: #1f2228;
   transition: transform 640ms var(--space-spring);
 }
@@ -389,14 +399,14 @@
 }
 .cmux-demo .space-plus {
   position: absolute;
-  left: 146px;
-  top: 12px;
-  color: #606369;
+  left: 147px;
+  top: 13px;
+  color: #8b8f94;
 }
 .cmux-demo .sb-search {
   position: absolute;
   top: 16px;
-  color: #a3a7ad;
+  color: #9b9fa5;
 }
 
 /* ---------- content ---------- */
@@ -1109,8 +1119,11 @@
 }
 
 /* Inter stand-in (not a Mac): tracking measured against the SF Pro captures. */
+.cmux-demo[data-ui="inter"] {
+  --ui: "Inter Variable", system-ui, sans-serif;
+}
 .cmux-demo[data-ui="inter"] .ws-label {
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
 }
 
 /* ---------- list sidebar (New Tab capture) ---------- */

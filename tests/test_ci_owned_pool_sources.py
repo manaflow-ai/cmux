@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -97,7 +98,12 @@ def fetch(ref: str) -> None:
     # GitHub can stall before it sends the pack ("expected 'packfile'", 2026-11-27 21:3x-22:0xZ: two guard runs lost
     # the branch after about 140 s on one stalled try). A try that moves under 1 KB/s for 20 s ends, and up to three
     # are made.
-    for _ in range(3):
+    # Another git in the same checkout (a guard test running alongside) can hold .git/shallow.lock: run 48045446729
+    # lost the branch twice to "Unable to create '.git/shallow.lock': File exists" on fresh Blacksmith runners, its
+    # three tries made within the same second. A lock refusal waits and tries again (about 30 s in all); it does not
+    # count as one of the three network tries.
+    tries, waits = 0, [1, 2, 4, 8, 15]
+    while tries < 3:
         tried = git("-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=20", "fetch", "--no-tags", "--depth=1",
                     "--filter=blob:none", "origin", f"+refs/heads/{name}:refs/remotes/{ref}")
         if has_ref(ref):
@@ -105,6 +111,10 @@ def fetch(ref: str) -> None:
         # Kept for the failure message: a PR run (47897481883) lost the branch in 5 s on two runner kinds while
         # main's runs fetched it, and the message gave no reason.
         FETCH_ERRORS.append(f"exit {tried.returncode}: {tried.stderr.strip()[-400:]}")
+        if ".lock': File exists" in tried.stderr and waits:
+            time.sleep(waits.pop(0))
+            continue
+        tries += 1
     listing = git("ls-tree", ref, f"{sources.WORKFLOWS_DIR}/", "scripts/ci/")
     blobs = [line.split()[2] for line in listing.stdout.splitlines() if line.split()[1:2] == ["blob"]]
     if blobs:
