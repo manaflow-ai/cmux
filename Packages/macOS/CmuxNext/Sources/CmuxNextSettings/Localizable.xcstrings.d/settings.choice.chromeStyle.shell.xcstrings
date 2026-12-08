@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.choice.chromeStyle.cardOutlined" : {
+    "settings.choice.chromeStyle.shell" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Card with Outlines"
+            "value" : "Shell"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "بطاقة بحدود"
+            "value" : "غلاف"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kartica s obrubima"
+            "value" : "Okvir"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kort med konturer"
+            "value" : "Skal"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karte mit Umrissen"
+            "value" : "Rahmen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tarjeta con contornos"
+            "value" : "Marco"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Carte avec contours"
+            "value" : "Cadre"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scheda con contorni"
+            "value" : "Guscio"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "カード（枠線あり）"
+            "value" : "シェル"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "កាតមានគែម"
+            "value" : "សំបក"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "윤곽선 있는 카드"
+            "value" : "셸"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kort med omriss"
+            "value" : "Skall"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta z obramowaniem"
+            "value" : "Powłoka"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cartão com contornos"
+            "value" : "Moldura"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Карточка с контурами"
+            "value" : "Оболочка"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "การ์ดมีเส้นขอบ"
+            "value" : "เชลล์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çerçeveli kart"
+            "value" : "Kabuk"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Картка з контурами"
+            "value" : "Оболонка"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thẻ có viền"
+            "value" : "Khung"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "带轮廓的卡片"
+            "value" : "外壳"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "帶輪廓的卡片"
+            "value" : "外殼"
           }
         }
       }

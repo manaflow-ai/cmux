@@ -1,20 +1,20 @@
 // P4: a narrower scope's theme shows inline on the theme setting ("Overridden in this workspace by
-// Dracula · Reset") instead of space/workspace/terminal tabs. The scopes are the host's theme
-// levels of the active window; Reset runs the level's clear action (the palette's path). A space or
-// workspace theme colors its window's chrome too, so with an App Theme set its note says it replaces
-// that as well (a terminal's own theme colors only the terminal).
+// Dracula · Reset") instead of space/workspace tabs. The scopes are the host's theme levels of the
+// active window; Reset runs the level's clear action (the palette's path). A space or workspace
+// theme colors its window's chrome too, so with an App Theme set its note says it replaces that as
+// well. A terminal has no theme of its own: it takes its workspace's.
 import { Button } from "../../../ui/Button";
 import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
+import type { ThemeLevel } from "../ops";
 import { valueOf } from "../store";
 import { t } from "../strings";
 
-function overriddenText(level: string, theme: string, appTheme: boolean): string | null {
+function overriddenText(level: ThemeLevel, theme: string, appTheme: boolean): string | null {
   if (level === "room")
     return t(appTheme ? "settingsPage.theme.overriddenSpaceApp" : "settingsPage.theme.overriddenSpace", theme);
   if (level === "workspace")
     return t(appTheme ? "settingsPage.theme.overriddenWorkspaceApp" : "settingsPage.theme.overriddenWorkspace", theme);
-  if (level === "terminal") return t("settingsPage.theme.overriddenTerminal", theme);
   return null;
 }
 
