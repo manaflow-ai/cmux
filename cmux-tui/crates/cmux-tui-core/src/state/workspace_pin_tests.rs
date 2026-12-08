@@ -7,12 +7,15 @@ use super::tests::{Session, empty_workspace, error_code, mutate, read, send};
 use crate::mux::*;
 use crate::surface::SurfaceOptions;
 
+/// The workspace's item in the document, and whether it is pinned there: a row of
+/// the Pinned band, or a member pinned inside its group.
 fn item(mux: &Arc<Mux>, workspace: &str) -> (String, bool) {
     mux.read_registry_state(|connection| {
         let local = super::values::local_registry_id(connection)?;
         super::sidebar_doc_store::with_doc(connection, |doc| {
             let item = doc.workspace_item(&WorkspaceRef::new(&local, workspace)).unwrap();
-            Ok((item.id.clone(), item.section == PINNED_SECTION_ID && item.parent.is_none()))
+            let band = item.section == PINNED_SECTION_ID && item.parent.is_none();
+            Ok((item.id.clone(), band || item.pinned_in_group()))
         })
     })
     .unwrap()
@@ -47,11 +50,12 @@ fn workspace_pin_reads_sidebar_action_and_unpin_changes_the_document() {
     assert_eq!(row(&mux, &workspace)["group_name"], "Work");
 
     // The palette uses sidebar.pin; its legacy flag mirror is a separate write.
+    // A member is pinned inside its group: it stays a member (pinning-DESIGN.md rule 3).
     let sidebar_item = item(&mux, &workspace).0;
     mutate(&mux, "sidebar.pin", json!({"items": [sidebar_item]}), "palette-pin");
     assert_eq!(row(&mux, &workspace)["pinned"], true);
-    assert_eq!(row(&mux, &workspace)["group_id"], Value::Null);
-    assert_eq!(row(&mux, &workspace)["sidebar_position"], 0);
+    assert_eq!(row(&mux, &workspace)["group_id"], group);
+    assert_eq!(row(&mux, &workspace)["group_name"], "Work");
     let filtered = read(&mux, "workspace.list", json!({"pinned": true}));
     assert_eq!(filtered.as_array().unwrap().len(), 1);
 
@@ -104,6 +108,9 @@ fn workspace_pin_reads_sidebar_action_and_unpin_changes_the_document() {
     drop(mux);
     let mux = session.open();
     assert_eq!(row(&mux, &workspace)["pinned"], true);
+    assert_eq!(row(&mux, &workspace)["group_id"], group, "pinned inside its group after a reopen");
+    assert_eq!(row(&mux, &first)["pinned"], true);
+    assert_eq!(row(&mux, &first)["group_id"], Value::Null);
     mux.shutdown();
 }
 
@@ -134,8 +141,8 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
     let listed = read(&mux, "workspace.list", json!({}));
     let row = listed.as_array().unwrap().iter().find(|value| value["id"] == workspace).unwrap();
     assert_eq!(row["pinned"], true, "workspace list must expose the pin: {row}");
-    assert_eq!(row["group_id"], Value::Null);
-    assert_eq!(row["group_name"], Value::Null);
+    assert_eq!(row["group_id"], group_id, "a pinned member stays in its group: {row}");
+    assert_eq!(row["group_name"], "Work");
     assert!(row.get("sidebar_position").is_some());
     assert!(row.get("group_id").is_some());
     assert!(row.get("group_name").is_some());

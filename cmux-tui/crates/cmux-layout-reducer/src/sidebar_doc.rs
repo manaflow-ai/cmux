@@ -42,6 +42,8 @@ pub mod model;
 mod nested_pin_tests;
 pub mod order_key;
 #[cfg(test)]
+mod pin_in_group_tests;
+#[cfg(test)]
 mod pin_tests;
 pub mod plan;
 pub mod project;

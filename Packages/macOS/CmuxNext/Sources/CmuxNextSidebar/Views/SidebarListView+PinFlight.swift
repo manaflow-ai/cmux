@@ -149,7 +149,8 @@ extension SidebarListViewComponents {
         var shown = inPinned.union(drawn)
         for key in rowViews.keys { if case let .workspace(id) = key { shown.insert(id) } }
         return shown.filter { id in
-            guard let pins = isPinned(id) else { return false }
+            // A member pinned inside its group stays listed: it is no half of a pin to the band.
+            guard let pins = isPinned(id), model.workspace(id)?.isPinnedInGroup != true else { return false }
             let (listed, pinned) = (model.workspace(id) != nil, inPinned.contains(id))
             return pins ? listed || !pinned : pinned ? listed : !listed && drawn.contains(id)
         }
