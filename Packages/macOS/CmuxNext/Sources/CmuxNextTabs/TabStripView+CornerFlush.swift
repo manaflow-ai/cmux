@@ -115,7 +115,7 @@ extension TabStripView: TabStripCorner {
         defer { updateInCardTone() }
         let on = CornerFlush.current.isOn
         var leads = false
-        if on, tabsClip.frame.minX <= 0.5, let id = model.selectedID, let cell = cells[id], let place = placed[id] {
+        if on, !PaneTabRowFieldRow.followsField(self), tabsClip.frame.minX <= 0.5, let id = model.selectedID, let cell = cells[id], let place = placed[id] {
             let frame = cellFrame(place, isPinned: cell.item.isPinned)
             leads = frame.minX <= 0.5 && frame.maxX > 0.5
         }

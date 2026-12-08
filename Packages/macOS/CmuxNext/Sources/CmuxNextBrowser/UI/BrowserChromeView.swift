@@ -332,10 +332,10 @@ public final class BrowserChromeView: NSView {
 
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands; 0 on New Tab, Flat, and compact mode.
+            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands whenever it sits in its own row below the tabs.
             density.bind(separator.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in
                 guard let self, !hosted.rowField.isNewTabRow, !hosted.rowField.inRow, !isToolbarHidden,
-                      OmnibarPlacement.current == .separate, CornerFlush.isShellActive else { return 0 }
+                      CornerFlush.isShellActive else { return 0 }
                 return Metrics.lineWidth(1 / max(scale(), 1))
             },
 
@@ -368,8 +368,7 @@ public final class BrowserChromeView: NSView {
         addressBar.onAnnotatePage = { [weak self] in self?.toolbarButtons.onPress?(.designMode) }
         toolbarButtons.onFacts = { [weak self] facts in
             guard let self else { return }
-            let scheme = tab.state.url?.scheme?.lowercased()
-            addressBar.setAnnotatePage(available: ["http", "https", "file"].contains(scheme ?? ""), on: facts.designMode)
+            BrowserWakingAddress.syncAnnotatePage(on: self, tab: toolbarButtons.tab ?? tab, designMode: facts.designMode)
         }
         addressBar.onEvent = { [weak self] event in self?.omnibarEvent(event) }
         addressBar.pageTitle = { [weak self] in self?.tab.state.title ?? self?.wakingAddress?.title }
@@ -384,13 +383,13 @@ public final class BrowserChromeView: NSView {
         if let onOmnibarEvent { return onOmnibarEvent(event) }
         switch event {
         case .didEndEditing(.commit), .didEndEditing(.open), .didEndEditing(.cancel), .didEndEditing(.keyword): returnFocusToPage()
-        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab): break
+        case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab), .didOpenInBackground, .didEnterKeywordInBackground: break
         }
     }
 
-    @objc private func goBack() { tab.goBack() }
-    @objc private func goForward() { tab.goForward() }
-    @objc private func reloadOrStop() { showsStop ? tab.stop() : tab.reload() }
+    @objc private func goBack() { addressBar.revert(); tab.goBack() }
+    @objc private func goForward() { addressBar.revert(); tab.goForward() }
+    @objc private func reloadOrStop() { if showsStop { tab.stop() } else { addressBar.revert(); tab.reload() } }
 
     // MARK: Tab binding
 
@@ -451,8 +450,8 @@ public final class BrowserChromeView: NSView {
             showsStop = loading
             reloadButton.setIcon(loading ? .browserToolbarStop : .browserToolbarReload, label: loading ? Strings.stop : Strings.reload)
         }
-        updateAddress(for: state)
-        updateMachineBadge()
+        let shown = updateAddress(for: state)
+        BrowserWakingAddress.syncTrailingControls(on: self, shown: shown)
         // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
         progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 

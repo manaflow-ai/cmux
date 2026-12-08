@@ -238,7 +238,6 @@
               "appearance.metrics.chromeFontSize",
               "appearance.fontSmoothing",
               "appearance.appFont",
-              "appearance.borders",
               "appearance.liquidGlass",
               "appearance.focusIndicator",
               "focus.inactiveTabStyle",
@@ -777,7 +776,8 @@
             "rows" : [
               "layout.newPanePlacement",
               "layout.tileBrowsers",
-              "layout.linkPlacement"
+              "layout.linkPlacement",
+              "appearance.borders"
             ],
             "title" : {
               "key" : "settings.pageGroup.newPanes",
@@ -33907,6 +33907,13 @@
       "key" : "appearance.theme",
       "keywords" : [
         "theme",
+        "default",
+        "global",
+        "change",
+        "switch",
+        "choose",
+        "pick",
+        "select",
         "color",
         "colors",
         "color scheme",
@@ -50102,7 +50109,6 @@
     {
       "accepts" : [
         "flat",
-        "flat-no-border",
         "shell",
         "connected-tab-sheet"
       ],
@@ -50115,13 +50121,6 @@
             "text" : "Flat"
           },
           "value" : "flat"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.flatNoBorder",
-            "text" : "Flat (No Border)"
-          },
-          "value" : "flat-no-border"
         },
         {
           "title" : {
@@ -50158,8 +50157,6 @@
         "style",
         "chrome",
         "flat",
-        "borderless",
-        "no border",
         "shell",
         "connected",
         "tab",
