@@ -171,9 +171,9 @@ enum SettingsHandlers {
         try openAsText(url, context)
     }
 
-    /// Writes the report as sorted, indented JSON and returns its file.
-    static func writeGhosttyDiagnostics(control: GhosttyDiagnosticsControl,
-                                        to url: URL = FileManager.default.temporaryDirectory.appending(path: "cmux-ghostty-diagnostics.json")) async throws -> URL {
+    /// Writes the report as sorted, indented JSON and returns its file; off the main actor (encode and write).
+    @concurrent nonisolated static func writeGhosttyDiagnostics(control: GhosttyDiagnosticsControl,
+                                                                to url: URL = FileManager.default.temporaryDirectory.appending(path: "cmux-ghostty-diagnostics.json")) async throws -> URL {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(await control.report()).write(to: url, options: .atomic)
