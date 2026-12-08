@@ -37,7 +37,8 @@ extension SidebarViewComponents {
             if free(profileBar) { profileBar.animator().alphaValue = target.spaces }
             if free(aboveFade) { aboveFade.animator().alphaValue = target.topBand }
             // On the sidebar document the sections pinned above the workspaces draw in the list, as blocks.
-            list.fadeAboveBlocks(to: target.topBand)
+            list.aboveBlocksAlpha = target.topBand
+            for region in list.aboveBlockRegions { region.animator().alphaValue = target.topBand }
             if free(belowFade) { belowFade.animator().alphaValue = belowRegion.restAlpha(hiddenByMode: target.bottomBand == 0) }
             footerRegion.animator().alphaValue = target.footer
             searchButton.animator().alphaValue = target.footer

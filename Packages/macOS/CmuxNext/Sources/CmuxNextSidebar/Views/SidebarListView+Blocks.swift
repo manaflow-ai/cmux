@@ -270,13 +270,13 @@ extension SidebarListViewComponents {
         blocks?.isAbove(id) == true ? aboveBlocksAlpha : 1
     }
 
-    /// Sets ``aboveBlocksAlpha`` and gives every block in the list its opacity; called inside the hover fade's
-    /// animation, so the blocks fade with the bands. A block configured later takes it in `configure`.
-    func fadeAboveBlocks(to alpha: CGFloat) {
-        aboveBlocksAlpha = alpha
-        for case let view as SidebarBlockRowView in rowViews.values {
-            guard case let .block(id) = view.key else { continue }
-            view.region.animator().alphaValue = blockAlpha(id)
+    /// The regions of the blocks pinned above the workspaces now in the list: the hover fade
+    /// (`SidebarView.setChromeRevealed`) animates them with the band, inside its Motion gate. A block
+    /// configured later takes ``aboveBlocksAlpha`` in `configure`.
+    var aboveBlockRegions: [SidebarRegionView] {
+        rowViews.values.compactMap { view in
+            guard let view = view as? SidebarBlockRowView, case let .block(id) = view.key, blocks?.isAbove(id) == true else { return nil }
+            return view.region
         }
     }
 

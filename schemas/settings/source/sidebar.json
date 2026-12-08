@@ -1732,7 +1732,7 @@
         },
         {
           "key": "sidebar.minimalMode",
-          "note": "Which parts of the sidebar hide until the pointer is over it (R54). top: the sections pinned above the workspace list (by default Chief and the App Store; on the sidebar document they draw as list blocks, SidebarListView.fadeAboveBlocks). bottom: the band below the list and the footer row (the account button, Search). Each choice's summary names what it hides (user 2026-12-08: 'what is top and bottom?').",
+          "note": "Which parts of the sidebar hide until the pointer is over it (R54). top: the sections pinned above the workspace list (by default Chief and the App Store; on the sidebar document they draw as list blocks, SidebarListView.aboveBlockRegions). bottom: the band below the list and the footer row (the account button, Search). Each choice's summary names what it hides (user 2026-12-08: 'what is top and bottom?').",
           "title": {
             "key": "settings.sidebar.minimalMode",
             "text": "Hide Sidebar Parts Until Hover"
