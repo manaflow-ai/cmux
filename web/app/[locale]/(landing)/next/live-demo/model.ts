@@ -489,10 +489,10 @@ export function initialState(run = 0): State {
  * green) and slides its chip to the shown one.
  */
 export const SPACES = [
-  { id: "work", color: "#5ba3fc", rows: SIDEBAR_ORDER, home: "web" },
+  { id: "work", color: "#61a8fe", rows: SIDEBAR_ORDER, home: "web" },
   {
     id: "home",
-    color: "#1bbf5c",
+    color: "#1fc461",
     rows: [{ id: "dotfiles" }, { id: "blog" }] as typeof SIDEBAR_ORDER,
     home: "blog",
   },
