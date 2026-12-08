@@ -121,7 +121,7 @@ jobs:
   land:
     needs: find
     if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' && (needs.find.outputs.culprit != '' || needs.find.outputs.patched == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     environment:
       name: ci-routing-agent

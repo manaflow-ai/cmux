@@ -914,6 +914,8 @@ final class MeasureCache: @unchecked Sendable {
         case let .link(url, title, site, image, theme): h.combine(url); h.combine(title); h.combine(site); h.combine(image); h.combine(theme)
         case let .attachment(a): h.combine(a.kind); h.combine(a.asset); h.combine(a.poster); h.combine(a.width); h.combine(a.height)
             h.combine(a.fileName); h.combine(a.byteSize); h.combine(a.mimeType) // cmux: a file card's width follows its text (#26395)
+            // cmux: a web video's card says what a click does by its state (HomeWebVideos.detail): its width follows it.
+            if HomeWebVideos.source(a.id) != nil { h.combine(a.transfer) }
         default: return 0
         }
         return h.finalize()

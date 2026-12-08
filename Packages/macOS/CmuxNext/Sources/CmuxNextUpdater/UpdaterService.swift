@@ -530,12 +530,7 @@ public final class UpdaterService {
             return
         }
         controller.actionDelegate = self
-        // A found build known pulled never downloads, even when downloads are automatic.
-        controller.refusesUpdate = { [weak self] in self?.isKnownPulled($0) ?? false }
-        controller.prepareUpdate = { [weak self] in
-            guard let self else { return }
-            await self.pulledWatch.refresh().value
-        }
+        wireSparkleUpdateGates(on: controller)
         let pulledListReady = pulledWatch.start(controller: controller)
         // Do not let Sparkle's launch/background check race the pulled-build list. Until that
         // read completes, a pulled appcast item is not yet known to ``refusesUpdate`` and could

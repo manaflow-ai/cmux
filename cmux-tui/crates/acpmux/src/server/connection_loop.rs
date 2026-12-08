@@ -88,8 +88,7 @@ pub(super) async fn serve_connection_from(
         sent_rows: StdMutex::default(),
         omit_time_breakdown: AtomicBool::new(false),
         rows_left_out: AtomicU64::new(0),
-        page_hidden: AtomicBool::new(false),
-        list_hidden_at: AtomicU64::new(0),
+        hidden: Default::default(),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
@@ -398,6 +397,10 @@ pub(super) async fn serve_connection_from(
                     // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
                     let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
                     let serve = crate::caller_stats::polled(serve, &busy);
+                    // Named while polled: a stalled runtime's watch names the request a worker
+                    // is stuck inside (`cmux_scope::polling`, `daemon/runtime_stall.rs`).
+                    let serve =
+                        cmux_scope::polling::named(std::sync::Arc::from(format!("rpc {m}")), serve);
                     let handler_from = std::time::Instant::now();
                     // A cancel of its copy on another connection stops it too (`dual_requests.rs`).
                     let also = first.as_mut().and_then(dual_requests::First::take_stop);

@@ -61,6 +61,16 @@ cat > "$FAKE_BIN/xcrun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'xcrun %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# CMUX_TEST_STAPLE_FAILS=N: the first N `stapler staple` calls fail with Error 73, the way stapler
+# answers when Apple accepted the submission but its ticket is not readable yet (run 47269332043).
+if [ -n "${CMUX_TEST_STAPLE_FAILS:-}" ] && [ "${1:-} ${2:-}" = "stapler staple" ]; then
+  n=$(( $(cat "$CMUX_TEST_STAPLE_COUNT" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$CMUX_TEST_STAPLE_COUNT"
+  if [ "$n" -le "$CMUX_TEST_STAPLE_FAILS" ]; then
+    echo "The staple and validate action failed! Error 73." >&2
+    exit 73
+  fi
+fi
 if [ "${1:-}" = "notarytool" ]; then
   key="" key_id="" issuer="" prev=""
   for arg in "$@"; do
@@ -316,6 +326,39 @@ if grep -Fq 'xcrun stapler staple' "$LOG"; then
   echo "FAIL: a timed-out DMG must not be stapled" >&2
   exit 1
 fi
+
+# Apple can answer Accepted before its ticket is readable: sign-live-code-variant in nightly-next
+# run 47269332043 (2026-12-04) printed "accepted ticket covers arm64 CDHash ..." and then lost the
+# build to "The staple and validate action failed! Error 73." A staple is retried, bounded.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$TMP_DIR/staple-count" "$IMMUTABLE" \
+  "$DMG.notarization.state" "$DMG.notarization.log"
+if ! CMUX_TEST_STAPLE_FAILS=2 CMUX_TEST_STAPLE_COUNT="$TMP_DIR/staple-count" CMUX_STAPLE_RETRY_SECONDS=0 \
+  run_helper >/dev/null 2>"$TMP_DIR/staple-retry.err"; then
+  echo "FAIL: a staple that fails twice before the ticket is readable must still notarize" >&2
+  cat "$TMP_DIR/staple-retry.err" >&2
+  exit 1
+fi
+if [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" != 3 ] || [ ! -f "$IMMUTABLE" ]; then
+  echo "FAIL: the app staple must be tried three times and the DMG then published" >&2
+  exit 1
+fi
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$TMP_DIR/staple-count" "$IMMUTABLE" \
+  "$DMG.notarization.state" "$DMG.notarization.log"
+if CMUX_TEST_STAPLE_FAILS=99 CMUX_TEST_STAPLE_COUNT="$TMP_DIR/staple-count" CMUX_STAPLE_RETRY_SECONDS=0 \
+  CMUX_STAPLE_ATTEMPTS=3 run_helper >/dev/null 2>"$TMP_DIR/staple-never.err"; then
+  echo "FAIL: a staple that never succeeds must fail the notarization" >&2
+  exit 1
+fi
+if [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" != 3 ] || [ -e "$IMMUTABLE" ] \
+  || grep -Fq "xcrun stapler staple $DMG" "$LOG" || ! grep -q "failed 3 times" "$TMP_DIR/staple-never.err"; then
+  echo "FAIL: a staple that never succeeds must stop after CMUX_STAPLE_ATTEMPTS and publish nothing" >&2
+  cat "$TMP_DIR/staple-never.err" >&2
+  exit 1
+fi
+rm -f "$TMP_DIR/staple-count"
+echo "PASS: a staple that fails before Apple's ticket is readable is retried, bounded"
 
 # Apple's timestamp service failing for a moment costs a second signature, not
 # the nightly: nightly-next run 46975378741 (2026-12-02 21:51Z) signed its app
