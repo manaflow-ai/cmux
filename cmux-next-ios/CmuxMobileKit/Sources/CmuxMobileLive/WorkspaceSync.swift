@@ -378,7 +378,8 @@ public final class WorkspaceSync {
             await channel.close(code: "eof", reason: "binding superseded")
             return
         }
-        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID))
+        let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
+                                          known: Self.pagedBefore(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -408,7 +409,7 @@ public final class WorkspaceSync {
     /// as fast for 1,000 workspaces as for 10, and the list draws its first rows from it while
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
-        _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false,
+        _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -424,7 +425,7 @@ public final class WorkspaceSync {
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? ["known": [String: Any](), "limit": Self.wholeListPageLimit] : [:]),
+                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true) : [:]),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
@@ -1171,7 +1172,8 @@ public final class WorkspaceSync {
             if let whole = Page(first), whole.next == nil { return first }
             return try await client.requestReceiving("list-workspaces").data
         }
-        let params = try JSONSerialization.data(withJSONObject: ["known": [String: Any]()])
+        let takesKnown = daemonCapabilities?.contains(Self.knownCapability) == true
+        let params = try JSONSerialization.data(withJSONObject: takesKnown ? ["known": [String: Any]()] : [String: Any]())
         return try await Self.wholeList(params: params, pages: true, first: first, resume: freshResume, macID: macID,
                                         saved: resumeSaver(for: client), firstRows: firstRowsHandler(for: client)) { json in
             let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
@@ -1199,6 +1201,19 @@ public final class WorkspaceSync {
         let defaults = UserDefaults.standard
         guard defaults.string(forKey: "devswitch.workspaces.firstList") != "whole" else { return false }
         return defaults.stringArray(forKey: unpagedMacsKey)?.contains(macID) != true
+    }
+
+    /// Whether `macID`'s daemon paged at an earlier setup, so it takes `known` too (a daemon that pages
+    /// is new enough). A Mac not seen yet is asked for its first page with `limit` alone: an older
+    /// daemon refuses `known` (its Mac lane does not take the field from a phone), and a setup is sent
+    /// before the Mac says what it serves (`WorkspaceSyncKnownTests.anOlderDaemonNeverGetsKnown`).
+    nonisolated static func pagedBefore(_ macID: String) -> Bool {
+        UserDefaults.standard.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
+    }
+
+    /// The setup's `list-workspaces` for its first page.
+    nonisolated static func firstPageParams(known: Bool) -> [String: Any] {
+        known ? ["known": [String: Any](), "limit": wholeListPageLimit] : ["limit": wholeListPageLimit]
     }
 
     nonisolated static func notePages(_ pages: Bool, macID: String) {
