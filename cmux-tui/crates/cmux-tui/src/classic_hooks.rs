@@ -31,7 +31,9 @@ fn native_events(agent: &str, subcommand: &str) -> &'static [&'static str] {
         ("gemini", "stop") => &["AfterAgent"],
         ("cursor", "stop") => &["stop"],
         ("copilot" | "codebuddy" | "factory", "stop") => &["Stop", "Notification"],
-        ("codex" | "grok" | "antigravity" | "qoder" | "kimi" | "muse" | "kiro", "stop") => &["Stop"],
+        ("codex" | "grok" | "antigravity" | "qoder" | "kimi" | "muse" | "kiro", "stop") => {
+            &["Stop"]
+        }
         ("kimi" | "muse", "notification") => &["Notification", "StopFailure"],
         ("grok" | "antigravity", "notification") => &["Notification"],
         (
