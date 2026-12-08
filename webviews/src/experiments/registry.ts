@@ -153,6 +153,7 @@ import { toastsV2 } from "../ui/toastsV2.experiment";
 import { toastGlass } from "../ui/toastGlass.experiment";
 import { findGlass } from "../ui/findGlass.experiment";
 import { diffViewedProgress } from "../diff-viewer/viewedProgress.experiment";
+import { composerOutcomeHints } from "../agent-session/acpmux/composerOutcomeHints.experiment";
 import type { Experiment } from "./experiment";
 
 export const EXPERIMENTS: readonly Experiment[] = [
@@ -313,6 +314,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
   toastsV2,
   toastGlass,
   findGlass,
+  composerOutcomeHints,
 ];
 
 export function experimentById(id: string): Experiment | undefined {
