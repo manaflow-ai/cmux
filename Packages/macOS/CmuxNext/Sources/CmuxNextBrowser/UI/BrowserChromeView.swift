@@ -54,6 +54,10 @@ public final class BrowserChromeView: NSView {
 
     /// The arrow over the whole row (`OmnibarPointer`).
     let toolbar = ArrowCursorView()
+    /// Fired when ``activeSiteChromeARGB`` changes; stays nil while adaptive site coloring is disabled.
+    public var onSiteChromeARGBChange: ((UInt32?) -> Void)?
+    /// Always nil: the toolbar keeps the theme's card ground instead of adopting website colors.
+    public var activeSiteChromeARGB: UInt32? { nil }
     let separator = NSView()
     /// Holds an optional bar under the toolbar (the bookmarks bar); zero high when empty.
     let accessoryBar = NSView()
@@ -328,8 +332,12 @@ public final class BrowserChromeView: NSView {
 
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // No line between the omnibar and the page (Lawrence 2026-10-16): the separator is only an anchor.
-            separator.heightAnchor.constraint(equalToConstant: 0),
+            // Subtle 1 px hairline under the omnibar on real web pages in Shell Islands; 0 on New Tab, Flat, and compact mode.
+            density.bind(separator.heightAnchor.constraint(equalToConstant: 0)) { [weak self] in
+                guard let self, !hosted.rowField.isNewTabRow, !hosted.rowField.inRow, !isToolbarHidden,
+                      OmnibarPlacement.current == .separate, CornerFlush.isShellActive else { return 0 }
+                return Metrics.lineWidth(1 / max(scale(), 1))
+            },
 
             progressLine.leadingAnchor.constraint(equalTo: leadingAnchor),
             progressLine.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -340,7 +348,12 @@ public final class BrowserChromeView: NSView {
         ])
         pageBars.onCloseFind = { [weak self] in self?.hideFindBar() }
         // Re-read when an observed token changes (the flush corner's value among them).
-        density.update { [weak self] in self?.updateColors() }
+        density.update { [weak self] in
+            guard let self else { return }
+            updateColors()
+            // A New Tab page places its hosted omnibar row from `toolbarRowHeight`, so ask it to re-lay out on density changes.
+            (superview as? NewTabOmnibarRow)?.superview?.needsLayout = true
+        }
         density.start()
     }
 
@@ -501,6 +514,9 @@ public final class BrowserChromeView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
 
+    func reparentToolbarScope() {}
+    func syncToolbarChromeTheme(animated: Bool) { _ = animated }
+
     /// Surface token in an opaque window, clear over a see-through one (windows.md);
     /// the toolbar takes `appearance.surfaces.browserChrome` over that (R55).
     func updateColors() {
@@ -509,12 +525,10 @@ public final class BrowserChromeView: NSView {
             let paints = WindowBackdrop.current(themeTokens).panesPaintBackground
             let surface = paints ? Palette.surfaceBackground.cgColor : nil
             layer?.backgroundColor = surface
-            // The flush corner (`chrome.cornerFlush`): the card's own color, the selected tab's, so the tab,
-            // the toolbar and the page read as one surface.
-            let card = paints && CornerFlush.current.isOn ? Palette.windowBackground.cgColor : surface
-            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? card
+            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? surface
             // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
             accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
+            separator.layer?.backgroundColor = themeTokens.textPrimary.withAlpha(0.08).cgColor
             contentContainer.layer?.borderColor = Palette.separator.cgColor
         }
     }

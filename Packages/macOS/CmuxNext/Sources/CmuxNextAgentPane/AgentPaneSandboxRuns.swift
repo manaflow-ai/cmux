@@ -101,3 +101,26 @@ public final class AgentPaneSandboxRuns {
         return AgentPaneReply.success(["task": last.task, "key": last.key, "reply": last.reply])
     }
 }
+
+extension AgentPaneModel {
+    /// `sandbox.run`: drains the send line, guards against concurrent/spent runs, consumes the person's gesture,
+    /// and executes `onSandboxRun` while holding `transport.replacements`.
+    func runSandbox(task: String, agent: String?, key: String) async -> [String: Any] {
+        guard let run = onSandboxRun, sessionId == nil else { return Self.unsupported("sandbox.run") }
+        let incognito = sendIsIncognito?() ?? true
+        let notNow = AgentPaneReply.failure(code: "unavailable_now", message: "unavailable_now")
+        let gesture = transport.gestures.consume()
+        guard await transport.lineDrained(quiet: .seconds(5), limit: .seconds(60)) else { return notNow }
+        if let refusal = sandboxRuns.refusal { return AgentPaneReply.failure(code: refusal, message: refusal) }
+        let replacements = transport.replacements
+        guard replacements.beginSandbox(replacingOpened: false) else { return notNow }
+        guard gesture else {
+            replacements.endSandbox()
+            return Self.transportFailure(.gestureRequired)
+        }
+        return await sandboxRuns.run(task: task, key: key) {
+            defer { replacements.endSandbox() }
+            return await run(task, agent, key, incognito)
+        }
+    }
+}
