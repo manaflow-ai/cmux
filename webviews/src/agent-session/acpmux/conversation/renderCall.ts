@@ -6,7 +6,8 @@
 import { createContext } from "react";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { documentName, type Artifact } from "./artifactPreview";
-import { readAnswer } from "./cmuxExec";
+import { isCmuxExec, readAnswer } from "./cmuxExec";
+import { mcpCall } from "./mcpCalls";
 import { PrefixFlatCache, type PrefixFlat } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -53,24 +54,37 @@ export function renderCall(tool: Tool): RenderCall | undefined {
 
 function readCall(tool: Tool): RenderCall | undefined {
   if (NOT_RENDERED.has(tool.status ?? "")) return undefined;
+  const call = mcpCall(tool);
+  if (call && isCmuxExec(call)) return readExecRender(tool.output);
+  if (call && /^(?:html_)?render$/i.test(call.tool)) {
+    if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
+    return buildRenderCall(isRecord(call.args) ? call.args : undefined);
+  }
   const title = tool.title.trim();
   if (NAME.test(title)) {
     if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
     return buildRenderCall(parseInput(tool.inputSummary));
   }
-  if (EXEC_NAME.test(title) && tool.output) {
-    const answer = readAnswer(tool.output);
-    const log = answer?.callLog;
-    if (!log) return undefined;
-    for (let i = log.length - 1; i >= 0; i -= 1) {
-      const entry = log[i];
-      if (entry?.name === "render" && entry.ok && entry.shown) {
-        const call = buildRenderCall(entry.shown);
-        if (call) return call;
-      }
+  if (EXEC_NAME.test(title)) return readExecRender(tool.output);
+  return undefined;
+}
+
+function readExecRender(output: string | undefined): RenderCall | undefined {
+  if (!output) return undefined;
+  const log = readAnswer(output)?.callLog;
+  if (!log) return undefined;
+  for (let i = log.length - 1; i >= 0; i -= 1) {
+    const entry = log[i];
+    if (entry?.name === "render" && entry.ok && entry.shown) {
+      const call = buildRenderCall(entry.shown);
+      if (call) return call;
     }
   }
   return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function buildRenderCall(input: Record<string, unknown> | undefined): RenderCall | undefined {

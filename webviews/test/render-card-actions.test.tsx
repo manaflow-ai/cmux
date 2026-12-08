@@ -320,4 +320,46 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
   expect(call?.title).toBe("Action Test");
   expect(call?.html).toBe(html);
   expect(typeof call?.id).toBe("string");
+
+  const codexExec = renderCall({
+    id: "codex-exec-render-1",
+    title: "cmux.cmux_exec call",
+    kind: "execute",
+    status: "completed",
+    inputSummary: JSON.stringify({
+      server: "cmux",
+      tool: "cmux_exec",
+      arguments: { script: "return await cmux.render({ html, title: 'Action Test' });" },
+    }),
+    output: JSON.stringify({
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({
+            calls: 1,
+            call_log: [{ name: "render", ok: true, shown: { html, title: "Action Test" } }],
+            logs: [],
+            result: { rendered: true, id: "r1", title: "Action Test" },
+          }),
+        },
+      ],
+    }),
+  });
+  expect(codexExec?.title).toBe("Action Test");
+  expect(codexExec?.html).toBe(html);
+
+  const codexDirect = renderCall({
+    id: "codex-direct-render-1",
+    title: "cmux.render call",
+    kind: "execute",
+    status: "completed",
+    inputSummary: JSON.stringify({
+      server: "cmux",
+      tool: "render",
+      arguments: { html, title: "Action Test" },
+    }),
+    output: JSON.stringify({ rendered: true, id: "r1", title: "Action Test" }),
+  });
+  expect(codexDirect?.title).toBe("Action Test");
+  expect(codexDirect?.html).toBe(html);
 });
