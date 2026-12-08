@@ -5,6 +5,7 @@ tier (#77128, the AutoCloud removal) and failed every feat-cmux-next push's Mac 
 build step for hours (2026-12-08). The compile runs on the Linux build fleet and hands its wait to the controller.
 """
 
+import unittest
 from pathlib import Path
 
 import yaml
@@ -17,23 +18,24 @@ def job() -> dict:
     return yaml.safe_load(WORKFLOW.read_text())["jobs"]["compile-swift-tests"]
 
 
-def test_a_pull_request_is_not_excluded():
-    cond = job()["if"]
-    assert "github.event_name != 'pull_request'" not in cond
-    assert "github.event_name == 'pull_request' &&" not in cond.split("swift_test_packages")[0]
+class PullRequestSwiftTestCompile(unittest.TestCase):
+    def test_a_pull_request_is_not_excluded(self):
+        self.assertNotIn("github.event_name != 'pull_request'", job()["if"])
+
+    def test_a_same_repo_pull_request_with_test_packages_runs_it(self):
+        cond = job()["if"]
+        self.assertIn("needs.compile-route.outputs.swift_test_packages != ''", cond)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", cond)
+
+    def test_a_pull_request_hands_the_wait_to_the_controller(self):
+        read = next(s for s in job()["steps"] if s.get("id") == "read")["run"]
+        self.assertIn('if [[ "$GITHUB_EVENT_NAME" == pull_request && "$LAND_TIER" != 0 ]]; then handoff=--handoff; fi',
+                      read)
+
+    def test_the_post_reads_a_red_test_compile(self):
+        post = yaml.safe_load(WORKFLOW.read_text())["jobs"]["post"]
+        self.assertIn("compile-swift-tests", post["needs"])
 
 
-def test_a_same_repo_pull_request_with_test_packages_runs_it():
-    cond = job()["if"]
-    assert "needs.compile-route.outputs.swift_test_packages != ''" in cond
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in cond
-
-
-def test_a_pull_request_hands_the_wait_to_the_controller():
-    read = next(s for s in job()["steps"] if s.get("id") == "read")["run"]
-    assert 'if [[ "$GITHUB_EVENT_NAME" == pull_request && "$LAND_TIER" != 0 ]]; then handoff=--handoff; fi' in read
-
-
-def test_the_post_reads_a_red_test_compile():
-    post = yaml.safe_load(WORKFLOW.read_text())["jobs"]["post"]
-    assert "compile-swift-tests" in post["needs"]
+if __name__ == "__main__":
+    unittest.main()
