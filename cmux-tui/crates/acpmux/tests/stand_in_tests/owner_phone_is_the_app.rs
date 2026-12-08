@@ -726,6 +726,49 @@ async fn turning_full_access_off_or_removing_the_phone_ends_its_running_turn() {
     }
 }
 
+/// A prompt the phone queued while served as the app runs as the app only while its Full access
+/// holds: turned off, or the phone removed, before its turn comes, it is refused at its dispatch
+/// (`Hub::phone_as_app_ended`) and its agent never reads it. Nothing changed, it runs.
+#[tokio::test]
+async fn a_prompt_the_phone_queued_runs_as_the_app_only_while_its_full_access_holds() {
+    for (tag, change) in
+        [("queue-kept", None), ("queue-off", Some(false)), ("queue-gone", Some(true))]
+    {
+        let mut f = fixture(tag).await;
+        let s = f.phone.started(&f.d, "fagent").await;
+        let fifo = f.d.join("gate");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let gate = format!("gate: {}", fifo.display());
+        let busy = f.person.send(method::SESSION_PROMPT, prompt(&s, &gate)).await;
+        wait_events(&mut f.person, &s, "before-gate").await;
+        let queued = f.phone.send(method::SESSION_PROMPT, prompt(&s, "queued-from-phone")).await;
+        wait_events(&mut f.person, &s, "queued-from-phone").await;
+        let r = match change {
+            None => json!({}),
+            Some(true) => f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.phone_id})).await,
+            Some(false) => {
+                let off = json!({"id": f.phone_id, "fullAccess": false});
+                f.person.call(method::MUX_PAIR_SET, off).await
+            }
+        };
+        assert!(r.get("error").is_none(), "{tag}: {r}");
+        tokio::task::spawn_blocking(move || std::fs::write(fifo, "go")).await.unwrap().unwrap();
+        assert!(f.person.reply(busy).await.get("error").is_none(), "{tag}");
+        let r = f.phone.reply(queued).await;
+        let events = f.person.call("_acpmux/events", json!({"sessionId": s, "limit": 500})).await;
+        let read = events.to_string().contains("echo: queued-from-phone");
+        if change.is_none() {
+            assert_eq!(r["result"]["stopReason"], "end_turn", "{tag}: {r}");
+            assert!(read, "{tag}: its agent read it: {events}");
+        } else {
+            assert_eq!(reason(&r), "remote.full_access_ended", "{tag}: {r}");
+            assert!(!read, "{tag}: its agent read it: {events}");
+        }
+        f.hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&f.d);
+    }
+}
+
 /// MDM (or the team policy) turning `sessions.allowFullAccess` off holds the owner's phone as it
 /// holds the Mac app: no switch into a mode that skips approvals, no approve-all start.
 #[tokio::test]
