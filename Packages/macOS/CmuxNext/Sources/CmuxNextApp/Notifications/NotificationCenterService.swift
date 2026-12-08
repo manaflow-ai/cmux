@@ -183,7 +183,8 @@ final class NotificationCenterService {
         }
         followApprovals(services)
         let store = services.daemon.store, arrived: @MainActor (DaemonNotification, DaemonService) -> Void = { [weak self] in self?.arrived($0, from: $1) }
-        followers.sync([services.daemon], arrived: arrived)
+        // Every machine's notifications (local, SSH, servers) are heard as this Mac's are (cmux#66086).
+        tasks.append(Task { [followers] in for await _ in ObservationStream({ services.machines.daemons.map { ObjectIdentifier($0) } }) { followers.sync(services.machines.daemons, arrived: arrived) } })
         tasks.append(followViewedProgramStatus(store))
         tasks.append(followStatusRuns(store))
         tasks.append(followNotificationLedger(services.daemon))
@@ -525,13 +526,12 @@ final class NotificationCenterService {
         var arrival = NotificationPolicy.Arrival(source: source)
         arrival.bannerAllowed = notification.desktop
         arrival.appActive = services?.appActiveSource() ?? false
-        let keys = (located?.workspace ?? workspace).map { notificationKeys(of: $0) }
+        let keys = (located?.workspace ?? workspace).map { notificationKeys(of: $0, machine: machine) }
         arrival.workspaceMuted = keys?.muted ?? false
-        (arrival.soundEvent, arrival.soundScope) = soundGate.classify(level: notification.level.rawValue, source: source,
-                                                                     agent: located?.tab.agentSession?.harness ?? located?.tab.agent?.agent, workspace: keys?.soundRule)
+        (arrival.soundEvent, arrival.soundScope) = soundGate.classify(level: notification.level.rawValue, source: source, agent: located?.tab.agentSession?.harness ?? located?.tab.agent?.agent, workspace: keys?.soundRule)
         if let located {
-            arrival.paneIsViewed = isViewed(located.tab.id)
-            arrival.typedAgo = typedAgo(tabID: located.tab.id, onMachine: machine ?? services?.machines.local.machineID ?? "local")
+            let m = machine ?? services?.machines.local.machineID ?? MachineRegistry.localID
+            arrival.paneIsViewed = isViewed(located.tab.id, onMachine: m); arrival.typedAgo = typedAgo(tabID: located.tab.id, onMachine: m)
         }
         let components = Calendar.current.dateComponents([.hour, .minute], from: Date())
         arrival.minuteOfDay = (components.hour ?? 0) * 60 + (components.minute ?? 0)
@@ -541,13 +541,9 @@ final class NotificationCenterService {
         guard let located else {
             guard desktopPostingEnabled else { return note("desktop posting suppressed") }
             feedDriver?.run()
-            if let workspace, decision.attention { moveToTop(workspace, finishedTurn: notification.isFinishedTurn) }
+            if let workspace, decision.attention { moveToTop(workspace, finishedTurn: notification.isFinishedTurn, daemon: machine.flatMap { services?.machines.daemon(machine: $0) } ?? services?.machines.local) }
             soundGate.admit(&decision, cooldownSeconds: preferences.sounds.cooldownSeconds)
-            if decision.desktop {
-                // A workspace's notification names its workspace in the title, as a terminal's does.
-                post(notification, tab: nil, workspace: workspace?.id, workspaceName: workspace?.displayName,
-                     sound: decision.sound, volume: decision.soundVolume, machine: machine)
-            }
+            if decision.desktop { post(notification, tab: nil, workspace: workspace?.id, workspaceName: workspace?.displayName, sound: decision.sound, volume: decision.soundVolume, machine: machine) }
             recordDelivery(notification, suppressed: suppressed, incognito: workspace.map { services?.windows.isIncognito(workspace: $0.id) == true } ?? false)
             if !notification.desktop, let sound = decision.sound { soundGate.player.play(sound, volume: decision.soundVolume, banner: false) }
             if let mode = decision.bounce { dockAttention.bounce(untilActive: mode == .untilActive) }
@@ -563,7 +559,7 @@ final class NotificationCenterService {
         // are in (`isWatched`) under `focus`. One only on screen (a split, Home's terminals beside its chat) keeps its dot
         // and ring until gone into (cmux#66250), as does any under `click`. An ask or error, or an earlier one the tab
         // still holds, stays unread even there (acknowledging reads the whole tab).
-        let shown = visibility ?? self.visibility(of: located)
+        let shown = visibility ?? self.visibility(of: located, machine: machine)
         if notification.isFinishedTurn, shown.isVisible, !located.tab.holdsUnreadAsk(besides: notification) {
             recordDelivery(notification, suppressed: .viewed)
             guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
@@ -603,7 +599,7 @@ final class NotificationCenterService {
         var decision = held
         // An OSC 7501 done for a terminal the user can see posts nothing (cx-kxa2); read at once only in the pane they
         // are in under `focus`, else it keeps its ring until gone into (cmux#66250).
-        if let program, case let shown = visibility ?? self.visibility(of: located), !program.notifies(visibility: shown) {
+        if let program, case let shown = visibility ?? self.visibility(of: located, machine: machine), !program.notifies(visibility: shown) {
             recordDelivery(notification, suppressed: .viewed)
             guard shown.isWatched, NotificationPolicy(prefs: preferences).clears(.focus, for: source) else {
                 return keepSeenUnread(located, decision: decision, note: "program status \(program.reason.rawValue) visible: kept unread, no banner")
@@ -616,7 +612,7 @@ final class NotificationCenterService {
         // The feed (and the iPhone push) gets only what would alert on this Mac: the
         // driver's pass applies the policy to the daemon's item, and a notice that did
         // not alert here (pane in view, app active, banners off) stays local.
-        moveToTop(located.workspace, finishedTurn: notification.isFinishedTurn)
+        moveToTop(located.workspace, finishedTurn: notification.isFinishedTurn, daemon: machine.flatMap { services?.machines.daemon(machine: $0) } ?? owner(of: located.tab))
         notifyChiefPet(notification, located: located, decision: decision, program: program)
         // Showcase captures read and order rows as the app does, and post nothing.
         guard desktopPostingEnabled else {
@@ -643,8 +639,8 @@ final class NotificationCenterService {
             recordDelivery(notification, suppressed: suppressed ?? .desktopNever)
         }
         if !decision.desktop, let sound = decision.sound { soundGate.player.play(sound, volume: decision.soundVolume, banner: notification.desktop) }
-        if let kind = desktop.announce(notification, decision: decision, appActive: services?.appActiveSource() ?? false, paneIsViewed: isViewed(located.tab.id),
-                                       name: services?.windows.isIncognito(workspace: located.workspace.id) == true ? nil : shownName(of: located.tab)) { note("announced \(kind) tab=\(located.tab.id)") }
+        let viewedMachine = machine ?? services?.machines.local.machineID ?? MachineRegistry.localID
+        if let kind = desktop.announce(notification, decision: decision, appActive: services?.appActiveSource() ?? false, paneIsViewed: isViewed(located.tab.id, onMachine: viewedMachine), name: services?.windows.isIncognito(workspace: located.workspace.id) == true ? nil : shownName(of: located.tab)) { note("announced \(kind) tab=\(located.tab.id)") }
         if let seconds = decision.timeout { scheduleTimeout(seconds, tabID: located.tab.id) }
         if let mode = decision.bounce { dockAttention.bounce(untilActive: mode == .untilActive) }
     }
@@ -718,7 +714,7 @@ extension NotificationCenterService: AttentionBannerHost {
     /// Tab `tabID` of machine `machine` is the focused content of the key window while cmux is
     /// active (``isViewed(_:)`` on that machine only).
     func isViewed(_ tabID: String, onMachine machine: String) -> Bool {
-        guard let services, NSApp.isActive else { return false }
-        return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID && $0.content?.daemon.machineID == machine }
+        guard let services, services.appActiveSource() else { return false }
+        return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID && ($0.content?.daemon.machineID ?? MachineRegistry.localID) == machine }
     }
 }

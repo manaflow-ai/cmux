@@ -47,9 +47,9 @@ extension NotificationCenterService {
     /// This Mac's daemon notification `id`'s banner id, or `machine`'s (DesktopNotifier.tabBannerID).
     func bannerID(of id: NotificationID, machine: String? = nil) -> String { DesktopNotifier.tabBannerID(id.rawValue, daemonPID: machine == nil ? services?.daemon.store.identity?.pid : nil, machine: machine) }
     /// The machine a tab banner of another machine names (`cmux-notification-<id>@<machine>`, cmux#66086); nil: this Mac's.
-    static func bannerMachine(_ id: String?) -> String? { id.flatMap { $0.hasPrefix(DesktopNotifier.tabBannerPrefix) ? $0.split(separator: "@", maxSplits: 1).dropFirst().first.map(String.init) : nil } }
+    static func bannerMachine(_ id: String?) -> String? { NotificationHelpers.bannerMachine(id) }
     /// A tab's banners, by machine: tab ids are each daemon's (a forked machine shares them).
-    static func bannerKey(_ tab: String, machine: String?) -> String { machine.map { "\($0)/\(tab)" } ?? tab }
+    static func bannerKey(_ tab: String, machine: String?) -> String { NotificationHelpers.bannerKey(tab, machine: machine) }
     /// The store a banner's tab is in: its machine's (nil once that machine left), else this Mac's.
     func store(ofBanner id: String?) -> DaemonStore? { Self.bannerMachine(id).map { services?.machines.daemon(machine: $0)?.store } ?? services?.daemon.store }
 
@@ -109,41 +109,14 @@ extension NotificationCenterService {
             since: Self.handoffSince)
     }
 
-    /// The first time the driver ran for `install` (ms), kept per Mac: open
-    /// items from before it stay local, so nothing the removed step-1 bridge
-    /// already posted is adopted a second time.
-    static func handoffSince(_ install: String) -> UInt64 {
-        let key = "feed.handoff.since.\(install)"
-        if let stored = UserDefaults.standard.object(forKey: key) as? NSNumber { return stored.uint64Value }
-        let now = UInt64(Date().timeIntervalSince1970 * 1000)
-        UserDefaults.standard.set(NSNumber(value: now), forKey: key)
-        return now
-    }
+    static func handoffSince(_ install: String) -> UInt64 { NotificationHelpers.handoffSince(install) }
 
-    /// The handoff rules under the current settings. Muted workspaces are
-    /// matched by durable key and by public id (`ws_…`, an item's context).
-    /// Only the workspaces in normal windows now (not `WindowManager.isIncognito`)
-    /// hand off, matched by key, public id or terminal (#31210).
     func feedHandoffPolicy() -> FeedHandoffPolicy {
-        var muted = preferences.mutedWorkspaces, normal = Set<String>()
-        for workspace in services?.daemon.store.workspaces ?? [] {
-            if muted.contains(workspace.id), let resource = workspace.resourceID { muted.insert(resource.rawValue) }
-            guard services?.windows.isIncognito(workspace: workspace.id) == false else { continue }
-            let terminals = workspace.screens.flatMap(\.panes).flatMap(\.tabs).compactMap { $0.terminalResourceID?.rawValue }
-            normal.formUnion([workspace.id] + [workspace.resourceID?.rawValue].compactMap { $0 } + terminals)
-        }
-        // Classified once the windows restored (crash leftovers discarded, ephemeral flags awaited) and the flags are known.
-        let classified = services.map { services in
-            (services.windows.restored || services.windows.restoreGaveUp)
-                && (services.daemon.connection?.mirrorsSessionState != true || services.daemon.store.session.known)
-        } ?? true
-        return FeedHandoffPolicy(preferences: preferences, mutedWorkspaces: muted, normalWindows: services == nil ? nil : normal,
-                                 classified: classified)
+        let classified = services.map { ($0.windows.restored || $0.windows.restoreGaveUp) && ($0.daemon.connection?.mirrorsSessionState != true || $0.daemon.store.session.known) } ?? true
+        return NotificationHelpers.feedHandoffPolicy(preferences: preferences, workspaces: services?.daemon.store.workspaces ?? [], hasServices: services != nil, isIncognito: { services?.windows.isIncognito(workspace: $0) != false }, classified: classified)
     }
 
-    static func seconds(_ duration: Duration) -> Double {
-        Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
-    }
+    static func seconds(_ duration: Duration) -> Double { NotificationHelpers.seconds(duration) }
 
     /// Whether `workspace` is muted, and the key its sound rule is read under, on the machine that
     /// holds it (`machine`, else found by identity): a remote workspace's keys are qualified by
@@ -188,16 +161,9 @@ extension NotificationCenterService {
                 if let chat = shown.agentSession, AgentTurnStateStore.shared.runsTurn(chat, isChatMachine: { self.services?.machines.machineID(peer: $0) == key.machine }) { continue }
                 let agentChatLook = shown.agentSession != nil && attention.rings(agentChat: true)
                 if agentChatLook, key.machine == MachineRegistry.localID, let finished = agentFinished[shown.id] {
-                    marks[LayoutPaneID(pane.id)] = AttentionMark(color: preferences.sources[.agent]?.color, generation: finished,
-                                                                 agentChat: true, quiet: quietAgentFinishes.contains(shown.id))
-                    continue
+                    marks[LayoutPaneID(pane.id)] = AttentionMark(color: preferences.sources[.agent]?.color, generation: finished, agentChat: true, quiet: quietAgentFinishes.contains(shown.id)); continue
                 }
-                // An unread tab rings whatever kind it is, as its dot shows (cmux#34447): the
-                // agent chat setting covers the turn-end ring above, never an owner-held unread
-                // mark. A chat draws its own look when that is on, else the terminal look.
-                guard attention.rings(agentChat: agentChatLook),
-                      let generation = unreadRing(of: shown, dismissed: dismissed) else { continue }
-                // A marked tab with no notification has no source: the ring's own color.
+                guard attention.rings(agentChat: agentChatLook), let generation = unreadRing(of: shown, dismissed: dismissed) else { continue }
                 let color = shown.hasUnread ? preferences.sources[source(of: shown)]?.color : nil
                 marks[LayoutPaneID(pane.id)] = AttentionMark(color: color, generation: generation, agentChat: agentChatLook)
             }
@@ -205,35 +171,23 @@ extension NotificationCenterService {
         return marks
     }
 
-    /// The generation of `tab`'s unread ring, or nil when it draws none: derived from the tab's
-    /// unread state alone, so Mark as Unread rings and every read clears with no ring code of
-    /// their own. An unread notification rings unless Dismiss Highlight hid it (`dismissed`, the
-    /// workspace's newest dismissed notification id); a manual mark rings unless this mark was
-    /// dismissed. A mark's generation sits above every notification id, so its ring restarts.
     func unreadRing(of tab: TabModel, dismissed: UInt64) -> UInt64? {
-        guard tab.showsUnread else { return nil }
-        if tab.hasUnread {
-            let generation = tab.notification?.notification.rawValue ?? 1
-            if generation > dismissed { return generation }
-        }
-        if tab.markedUnread, tab.markedUnreadGeneration > (dismissedMarks[highlightKey(for: tab)] ?? 0) {
-            return Self.markRingBase | tab.markedUnreadGeneration
-        }
-        // An agent's "needs you here" mark (tab-attention-v1) rings until Dismiss Highlight hides
-        // that request; a different owner-issued request rings again.
-        guard tab.attention != nil, !ringHides.isHidden(tab, owner: highlightKey(for: tab)) else { return nil }
-        return Self.markRingBase | Self.attentionRingBase | (tab.attentionGeneration & ~(Self.markRingBase | Self.attentionRingBase))
+        let key = highlightKey(for: tab)
+        return NotificationHelpers.unreadRing(of: tab, dismissed: dismissed, dismissedMark: dismissedMarks[key] ?? 0, isAttentionHidden: ringHides.isHidden(tab, owner: key))
     }
 
-    /// The bit a marked tab's ring generation carries, apart from notification ids.
-    static let markRingBase: UInt64 = 1 << 63
-    /// The bit an agent's attention ring carries, apart from manual marks.
-    static let attentionRingBase: UInt64 = 1 << 62
+    static let markRingBase: UInt64 = NotificationHelpers.markRingBase
+    static let attentionRingBase: UInt64 = NotificationHelpers.attentionRingBase
 
     /// A viewed tab reads its notifications and needs-you requests at once (cmux#42210), so it draws no ring (a mark stays). A tab a strip press holds is no look yet: it rings until the click's mouse-up blinks it out (cmux#46908).
-    func readsOnSight(_ t: TabModel) -> Bool { reads(.focus, t) && isViewed(t.id) && !viewHolds.contains(t.id) }
+    func readsOnSight(_ t: TabModel) -> Bool {
+        let machine = owner(of: t)?.machineID ?? services?.machines.local.machineID ?? MachineRegistry.localID
+        return reads(.focus, t) && isViewed(t.id, onMachine: machine) && !viewHolds.contains(t.id)
+    }
     /// Going into `t`'s pane by `trigger` reads its ring: it clears every reason the ring draws for, an unread notification, a needs-you request, a mark (a click) and a finished turn (`turn`), by the policy.
-    func reads(_ trigger: NotificationTrigger, _ t: TabModel, turn: Bool = false) -> Bool { let p = NotificationPolicy(prefs: preferences), finished = turn && agentFinished[t.id] != nil && t.agentSession != nil && DesignSettings.shared.attention.rings(agentChat: true); return (t.hasUnread || t.attention != nil || t.markedUnread || finished) && (!t.hasUnread || p.clears(trigger, for: source(of: t))) && (!t.markedUnread || trigger == .click) && (t.attention == nil || p.clears(trigger, for: .agent)) && (!finished || p.clears(trigger, for: .agent)) }
+    func reads(_ trigger: NotificationTrigger, _ t: TabModel, turn: Bool = false) -> Bool {
+        NotificationHelpers.reads(trigger, t, source: source(of: t), preferences: preferences, finished: turn && agentFinished[t.id] != nil && t.agentSession != nil && DesignSettings.shared.attention.rings(agentChat: true))
+    }
     /// The person went into ringing `pane` (a focus, a click) in the window they look at, its keys or a loading chat's page not attached yet: read it now (cmux#46908). A press on this pane reads it by its click, after a strip press holds it; one elsewhere (a sidebar row) is no look at it.
     func readOnEntry(_ pane: LayoutPaneID, click: Bool, in content: WorkspaceContentController) -> Bool {
         guard let services, services.appActiveSource(), click || NSApp?.currentEvent.map({ [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) && clickedTab(in: $0.window, at: $0.locationInWindow)?.pane == pane }) != true,
