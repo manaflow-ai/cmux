@@ -8,11 +8,6 @@ public import CmuxNextDaemon
 /// place in one apply (``ProvisionalTab/matched(_:in:)``), whether its `tab-added` or the reply
 /// comes first. Nothing on the key path waits for the daemon (it took 114 ms p50 and 660 ms p95
 /// on a loaded Mac, plans/cmux-next/instant-new-surfaces.md).
-///
-/// Nor does the next New Terminal Tab wait for this one's reply (create-burst, 2026-12-07): the daemon makes a
-/// connection's tabs in the order of their `new-tab` requests, so the next one is sent as soon as this one's request
-/// went to the socket (``Pending/written``). Each create stands alone: a refused one takes back its own stand-in,
-/// and the ones sent after it are made all the same.
 public struct NewTerminalTabCommand: Sendable {
     /// The pane the tab goes in.
     public let pane: PaneID
@@ -39,9 +34,6 @@ public struct NewTerminalTabCommand: Sendable {
         public let tab: String
         /// Its surface.
         public let surface: SurfaceID
-        /// Signalled when this create's request went to the daemon's socket, or never will: what the next New Terminal
-        /// Tab waits for before it sends, in place of this one's reply (``RequestWritten``).
-        public let written: RequestWritten
         /// Sends the request; returns the daemon's tab. Throws the request's own failure when it
         /// failed (the daemon's answer or a lost connection; the stand-in is gone then), ``NewTerminalTabCancelled``
         /// when the person closed the stand-in first, `PendingPaneNotCreated` when its pane's own create failed (never
@@ -68,15 +60,12 @@ public struct NewTerminalTabCommand: Sendable {
         // flight (a split's, Cmd-N's first pane) waits for it and names the daemon's pane that took it over, never the
         // stand-in (``DaemonStore/daemonTarget(_:)``). P0 STATUS 2080: refused there before, no terminal.
         let target: @MainActor @Sendable () async throws -> PaneID = { try await daemon.store.daemonTarget(pane) }
-        let written = RequestWritten()
         let send = daemon.intendNowReporting("new-tab", intent, transaction: transaction) { connection in
-            defer { written.signal() } // a request that failed before its write (a pane that never came) keeps no later one
             var sent = sent
             if let cwd, let start = await cwd.value { sent.cwd = start }
-            return try await connection.newTab(in: try await target(), options: sent, written: written)
+            return try await connection.newTab(in: try await target(), options: sent)
         }
-        return Pending(tab: provisional.id, surface: provisional.surface, written: written) {
-            defer { written.signal() } // not connected: no request was made
+        return Pending(tab: provisional.id, surface: provisional.surface) {
             // A failure is the real one (the stand-in is gone then): the daemon's own answer, a lost connection, a pane
             // still opening (``PaneNotReady``) or a stand-in whose create failed (``PendingPaneNotCreated``). FC-1: a
             // fixed "the daemon refused the new tab" for all of them hid why the first new tab after launch failed.

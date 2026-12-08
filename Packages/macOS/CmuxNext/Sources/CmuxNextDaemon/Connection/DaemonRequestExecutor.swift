@@ -4,8 +4,7 @@ import Foundation
 struct DaemonRequestExecutor: Sendable {
     let transport: LineTransport
 
-    /// `written`: signalled inside the write, when the request has its place in the connection's order (``RequestWritten``).
-    func perform<R: DaemonRequest>(_ request: R, timeout: Duration?, written: RequestWritten? = nil) async throws -> R.Response {
+    func perform<R: DaemonRequest>(_ request: R, timeout: Duration?) async throws -> R.Response {
         let response = try await transport.request(cmd: R.command, timeout: timeout) { id in
             let line = try WireCoding.encodeRequest(request, id: id)
             // Rule (b): a request that names a stand-in is never sent, from any sender. The creates that know how
@@ -15,7 +14,6 @@ struct DaemonRequestExecutor: Sendable {
             if Self.mayNameStandIn(line), let leak = Self.standInReference(inLine: line) {
                 throw PaneNotReady(command: R.command, reference: leak)
             }
-            written?.signal()
             return line
         }
         return try WireCoding.decodeResponse(R.Response.self, from: response.line)

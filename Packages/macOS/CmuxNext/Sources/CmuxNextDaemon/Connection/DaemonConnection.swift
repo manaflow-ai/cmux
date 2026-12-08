@@ -207,8 +207,8 @@ public actor DaemonConnection {
     /// a silent daemon whose process lives is the Restart offer's (``DaemonRecovery``, and the unresponsive-owner
     /// watch restarts a stuck owner), and that restart's close ends this wait; a dead or bridged daemon's
     /// connection closes at the verdict itself (``ConnectionHeartbeat``).
-    func requestAwaitingStart<R: TerminalSpawningRequest>(_ request: R, written: RequestWritten? = nil) async throws -> R.Response {
-        try await self.request(withShellIntegration(request), timeout: nil, on: nil, written: written)
+    func requestAwaitingStart<R: TerminalSpawningRequest>(_ request: R) async throws -> R.Response {
+        try await self.request(withShellIntegration(request), timeout: nil)
     }
 
     /// `request` with Ghostty's shell-integration arguments when this daemon serves them.
@@ -226,7 +226,7 @@ public actor DaemonConnection {
     /// `request` on the transport of connection `serial` (``DaemonEventEnvelope/connectionSerial``) only, when given:
     /// a write its caller checked against that connection's tree (a surface it names) fails as not connected once
     /// another transport, maybe to a daemon that numbers surfaces anew, took its place.
-    func request<R: DaemonRequest>(_ request: R, timeout: Duration?, on serial: UInt64?, written: RequestWritten? = nil) async throws -> R.Response {
+    func request<R: DaemonRequest>(_ request: R, timeout: Duration?, on serial: UInt64?) async throws -> R.Response {
         await waitOutHandoff()
         guard let ready, serial.map({ $0 == ready.serial }) ?? true else { throw DaemonError.notConnected }
         requestStarted()
@@ -234,7 +234,7 @@ public actor DaemonConnection {
         try R.requireServed(by: identity)
         let response: R.Response
         do {
-            response = try await Self.perform(request, on: ready.transport, timeout: timeout, written: written)
+            response = try await Self.perform(request, on: ready.transport, timeout: timeout)
         } catch let refused as PaneNotReady {
             throw reported(refused)
         } catch {
@@ -299,8 +299,8 @@ public actor DaemonConnection {
     }
 
     static func perform<R: DaemonRequest>(_ request: R, on transport: LineTransport,
-                                          timeout: Duration? = defaultRequestTimeout, written: RequestWritten? = nil) async throws -> R.Response {
-        try await DaemonRequestExecutor(transport: transport).perform(request, timeout: timeout, written: written)
+                                          timeout: Duration? = defaultRequestTimeout) async throws -> R.Response {
+        try await DaemonRequestExecutor(transport: transport).perform(request, timeout: timeout)
     }
 
     // MARK: - Connect / reconnect

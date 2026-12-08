@@ -210,13 +210,13 @@ extension PaneController {
         let pending = BenchSpans.measure("newTerminal.intend") { command.intendNow(on: daemon, cwd: agentCwd) }
         let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, machine: daemon.machineID, newTerminal: true, standInSends: daemon.queuesCreatingInput, staysInPane: selectHere && !homePlacement)
         if selectHere { selectWhenReported(surface: pending.surface) }
-        // After the workspace's create before it (a Ctrl-` on a split still in flight names that split's pane once the daemon made it), as Cmd-D, New Column and New Row go (`WorkspaceContentController.pendingCreate`).
-        // After a New Terminal Tab it waits only until that one's request went to the daemon, never for its reply: the daemon makes the tabs in the order of their requests, so a burst of keys costs no round trip for each tab (create-burst).
-        let previous = self.workspace?.pendingCreate, sentBefore = self.workspace?.pendingNewTerminal.flatMap { $0.work == previous ? $0.written : nil }
+        // After the workspace's create before it (a Ctrl-` on a split still in flight names that split's pane once the
+        // daemon made it), as Cmd-D, New Column and New Row go (`WorkspaceContentController.pendingCreate`).
+        let previous = self.workspace?.pendingCreate
         let work: ActionWork = Task { [services, daemon] in
             var made: SurfaceID?
             defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
-            if let sentBefore { await sentBefore.settled() } else { await previous?.value }
+            await previous?.value
             do {
                 let created = try await pending.send(); BenchSpans.mark("daemon.newTab.returned")
                 // The swap moved the selection already (NewTabSuccession); a pane still on the stand-in follows it (its `successor`'s).
@@ -234,7 +234,7 @@ extension PaneController {
                 return .create("new-tab", error)
             }
         }
-        self.workspace?.pendingCreate = work; self.workspace?.pendingNewTerminal = (work, pending.written)
+        self.workspace?.pendingCreate = work
         // A refusal never vanishes: the stand-in rolls back and the refusal shows where refusals show (rule a).
         services.registry.trackRollingBack("newSurface", work)
     }

@@ -147,12 +147,12 @@ extension DaemonConnection {
     /// request waits for its reply or the connection's end, never for a client deadline: cmux-tui runs a connection's
     /// requests in order and makes the tab however late it answers, and it does not replay a `new-tab` sent again. A
     /// deadline here took the stand-in back while the daemon still made the tab (P0 2026-10-30: behind a slow
-    /// `new-conversation-tab`, Ctrl-` made no terminal and its keys went to the old one; principled-audit R5). `written`: signalled when that request goes to the socket (``RequestWritten``).
+    /// `new-conversation-tab`, Ctrl-` made no terminal and its keys went to the old one; principled-audit R5).
     @discardableResult
-    public func newTab(in pane: PaneID?, options: SpawnOptions = SpawnOptions(), written: RequestWritten? = nil) async throws -> SurfaceCreated {
+    public func newTab(in pane: PaneID?, options: SpawnOptions = SpawnOptions()) async throws -> SurfaceCreated {
         if supportsPlacementEnv {
             let options = await placed(options)
-            return Self.created(try await requestAwaitingStart(NewTabRequest(pane: pane, options: options), written: written), options: options)
+            return Self.created(try await requestAwaitingStart(NewTabRequest(pane: pane, options: options)), options: options)
         }
         if let pane, let placed = try await spawnPlacedByMove(options, into: .tab(pane)) { return placed }
         var options = served(options)
