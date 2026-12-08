@@ -270,4 +270,21 @@ printf 'md\n<!-- generated: action surfaces -->\ny\n<!-- /generated -->\n' > pla
 [[ "$(bash "$script" --inputs-key HEAD)" == "$key" ]] || fail "(l) the generated block of actions.md moved the key"
 printf 'md2\n<!-- generated: action surfaces -->\ny\n<!-- /generated -->\n' > plans/cmux-next/actions.md && git commit -qam hand
 [[ "$(bash "$script" --inputs-key HEAD)" != "$key" ]] || fail "(l) the hand-written part of actions.md kept the key"
+# The Mac stale-file retry reads the already-built action bundle, so SwiftPM never
+# discovers unrelated bundles. The unscoped callers retain their existing command.
+swift() {
+  printf '%s\n' "$CMUX_UPDATE_ACTION_SURFACES" "$@"
+  return "${REGEN_SWIFT_STATUS:-0}"
+}
+export -f swift
+regenerate="$here/../regenerate-action-contracts.sh"
+CMUX_ACTION_EXPORTS_REGEN_PRODUCT="" bash "$regenerate" "$pkg" > "$tmp/swift-args"
+printf '%s\n' 1 test --skip-build --filter ActionSurfaceParityTests | diff -u - "$tmp/swift-args"
+retry_status=0
+CMUX_ACTION_EXPORTS_REGEN_PRODUCT=CmuxNextActionsTests REGEN_SWIFT_STATUS=23 \
+  bash "$regenerate" "$pkg" > "$tmp/swift-args" || retry_status=$?
+[[ "$retry_status" -eq 23 ]] || fail "the retry hid the Swift test failure"
+printf '%s\n' 1 test --build-system swiftbuild --test-product CmuxNextActionsTests \
+  --skip-build --filter ActionSurfaceParityTests | diff -u - "$tmp/swift-args"
+unset -f swift
 echo "judge-action-exports: ok"

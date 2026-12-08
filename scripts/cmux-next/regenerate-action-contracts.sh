@@ -11,5 +11,9 @@ repo_root="$(git rev-parse --show-toplevel)"
 package_root="${1:-$repo_root/Packages/macOS/CmuxNext}"
 cd "$package_root"
 
+test_args=()
+if [[ -n "${CMUX_ACTION_EXPORTS_REGEN_PRODUCT:-}" ]]; then
+  test_args=(--build-system swiftbuild --test-product "$CMUX_ACTION_EXPORTS_REGEN_PRODUCT")
+fi
 CMUX_UPDATE_ACTION_SURFACES=1 \
-  swift test --skip-build --filter ActionSurfaceParityTests
+  swift test ${test_args[@]+"${test_args[@]}"} --skip-build --filter ActionSurfaceParityTests
