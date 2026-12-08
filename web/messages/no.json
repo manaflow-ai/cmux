@@ -3646,6 +3646,18 @@
           "caption": "En Chromium-fane ved siden av en terminal, med utvidelsesknappen i verktøylinjen.",
           "alt": "En kolonne med en Ghostty-terminal ved siden av en kolonne med Chromium-nettleser som viser Ghostty-dokumentasjonen, med utvidelsesknappen og profilmerket i nettleserens verktøylinje"
         },
+        "agentsSide": {
+          "caption": "En chat ved siden av Claude Code og Codex, hver i sin egen Ghostty-terminal.",
+          "alt": "Et cmux-vindu med en agentchat til venstre og Claude Code og Codex kjørende i to terminalpaneler til høyre"
+        },
+        "diff": {
+          "caption": "En agents chat ved siden av diffen den lager.",
+          "alt": "Et cmux-vindu med en agentchat til venstre og en Swift-diff med tillagte og fjernede linjer til høyre"
+        },
+        "newTab": {
+          "caption": "Ny fane: ett felt for et spørsmål, en kommando eller en URL.",
+          "alt": "Et cmux-vindu som viser Ny fane over en Starry Night-bakgrunn, med ett felt for å skrive et spørsmål, en kommando eller en URL og prosjekt- og maskinvelgere over"
+        },
         "screens": {
           "caption": "Flere skjermer i ett arbeidsområde, i skjermlinjen.",
           "alt": "Et arbeidsområde med tre skjermer vist som faner i skjermlinjen"

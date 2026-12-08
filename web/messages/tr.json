@@ -3647,6 +3647,18 @@
           "caption": "Bir terminalin yanında bir Chromium sekmesi; araç çubuğunda uzantılar düğmesi var.",
           "alt": "Ghostty belgelerini gösteren bir Chromium tarayıcı sütununun yanında bir Ghostty terminal sütunu; tarayıcı araç çubuğunda uzantılar düğmesi ve profil rozeti var"
         },
+        "agentsSide": {
+          "caption": "Claude Code ve Codex’in yanında bir sohbet; her biri kendi Ghostty terminalinde.",
+          "alt": "Solda bir ajan sohbeti, sağda iki terminal bölmesinde çalışan Claude Code ve Codex bulunan bir cmux penceresi"
+        },
+        "diff": {
+          "caption": "Ajanın oluşturduğu diff’in yanında sohbeti.",
+          "alt": "Solda bir ajan sohbeti, sağda eklenen ve kaldırılan satırları gösteren bir Swift diff’i bulunan cmux penceresi"
+        },
+        "newTab": {
+          "caption": "Yeni Sekme: soru, komut veya URL için tek kutu.",
+          "alt": "Starry Night duvar kâğıdı üzerinde Yeni Sekme’yi gösteren bir cmux penceresi; soru, komut veya URL yazmak için bir kutu ve üstünde proje ve makine seçicileri"
+        },
         "screens": {
           "caption": "Tek çalışma alanında birden çok ekran, ekran çubuğunda.",
           "alt": "Ekran çubuğunda sekme olarak gösterilen üç ekranlı bir çalışma alanı"

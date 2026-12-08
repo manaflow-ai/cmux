@@ -3649,6 +3649,18 @@
           "caption": "Karta Chromium obok terminala, z przyciskiem rozszerzeń na pasku narzędzi.",
           "alt": "Kolumna z terminalem Ghostty obok kolumny z przeglądarką Chromium, w której otwarta jest dokumentacja Ghostty, z przyciskiem rozszerzeń i plakietką profilu na pasku narzędzi przeglądarki"
         },
+        "agentsSide": {
+          "caption": "Czat obok Claude Code i Codex, każdy we własnym terminalu Ghostty.",
+          "alt": "Okno cmux z czatem agenta po lewej oraz Claude Code i Codex uruchomionymi w dwóch panelach terminala po prawej"
+        },
+        "diff": {
+          "caption": "Czat agenta obok tworzonego przez niego diffa.",
+          "alt": "Okno cmux z czatem agenta po lewej i diffem Swift z dodanymi i usuniętymi wierszami po prawej"
+        },
+        "newTab": {
+          "caption": "Nowa karta: jedno pole na pytanie, polecenie lub URL.",
+          "alt": "Okno cmux pokazujące Nową kartę na tle Starry Night, z jednym polem do wpisania pytania, polecenia lub URL-a oraz selektorami projektu i maszyny powyżej"
+        },
         "screens": {
           "caption": "Kilka ekranów w jednej przestrzeni roboczej, na pasku ekranów.",
           "alt": "Przestrzeń robocza z trzema ekranami widocznymi jako karty na pasku ekranów"

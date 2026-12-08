@@ -3,7 +3,12 @@ import { useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
-import { nextEditionHref, nextEditionLaunched } from "@/app/lib/next-edition";
+import {
+  nextEditionHref,
+  nextEditionLaunched,
+  nextEditionShortName,
+  withNextEditionName,
+} from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
@@ -15,6 +20,7 @@ import {
   ctaButtonStyle,
 } from "@/app/[locale]/components/cta-styles";
 import { NextShot } from "./next-shot";
+import { LiveDemo } from "./live-demo/live-demo";
 
 export async function generateMetadata({
   params,
@@ -24,8 +30,8 @@ export async function generateMetadata({
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "next" });
   const alternates = buildAlternates(locale, nextEditionHref("/"));
-  const title = t("metaTitle");
-  const description = t("metaDescription");
+  const title = withNextEditionName(t("metaTitle"));
+  const description = withNextEditionName(t("metaDescription"));
   return {
     title,
     description,
@@ -36,7 +42,12 @@ export async function generateMetadata({
       description,
       url: alternates.canonical,
       images: [
-        { url: "/next/hero-dark.webp", width: 1100, height: 720, alt: t("landing.heroAlt") },
+        {
+          url: "/next/hero-dark.webp",
+          width: 1100,
+          height: 720,
+          alt: withNextEditionName(t("landing.heroAlt")),
+        },
       ],
     },
     twitter: twitterSummary(locale, title, description),
@@ -87,6 +98,11 @@ const MORE = [
 // fleet capture rig; `shot` is the file stem under /public/next.
 const DEMOS = [
   { key: "browser", shot: "browser" },
+  // Real use, from the team's own screenshots: agents beside their terminals,
+  // a chat beside the diff it makes, and the New Tab box.
+  { key: "agentsSide", shot: "agents-side" },
+  { key: "diff", shot: "diff" },
+  { key: "newTab", shot: "newtab" },
   { key: "screens", shot: "screens" },
   { key: "groups", shot: "groups" },
   { key: "spaces", shot: "spaces" },
@@ -219,7 +235,7 @@ export default function NextLandingPage() {
     "@type": "FAQPage",
     mainEntity: FAQ.map((key) => ({
       "@type": "Question",
-      name: t(`landing.faq.${key}.q`),
+      name: withNextEditionName(t(`landing.faq.${key}.q`)),
       acceptedAnswer: {
         "@type": "Answer",
         text: stripTags(t.raw(`landing.faq.${key}.a`) as string),
@@ -235,7 +251,7 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader section="NEXT" edition="next" />
+      <SiteHeader section={nextEditionShortName()} edition="next" />
 
       <main className="w-full max-w-2xl mx-auto px-6 py-16 sm:py-24">
         <div className="flex items-center gap-4 mb-10">
@@ -247,7 +263,7 @@ export default function NextLandingPage() {
             height={48}
             className="rounded-xl"
           />
-          <h1 className="text-2xl font-semibold tracking-tight">cmux NEXT</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">{`cmux ${nextEditionShortName()}`}</h1>
         </div>
 
         <p className="text-lg leading-relaxed mb-3 text-foreground text-balance">
@@ -275,10 +291,17 @@ export default function NextLandingPage() {
           </Link>
         </p>
 
-        {/* Wide product shot: bleeds past the text column like the home page
-            screenshot, capped at the capture's native 1100px width. */}
+        {/* Wide live demo: bleeds past the text column like the home page
+            screenshot, capped at the capture's native 1100px width. It is
+            the hero capture, drawn live and animated; without JavaScript the
+            capture itself shows. */}
         <div className="mt-10 mb-12 relative left-1/2 -translate-x-1/2 w-[min(1100px,100vw_-_3rem)]">
-          <NextShot name="hero" alt={t("landing.heroAlt")} eager />
+          <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
+          <noscript>
+            <div className="absolute inset-0">
+              <NextShot name="hero" alt={withNextEditionName(t("landing.heroAlt"))} eager />
+            </div>
+          </noscript>
         </div>
 
         <section className="mb-10">
@@ -344,7 +367,7 @@ export default function NextLandingPage() {
         </section>
 
         <section className="mb-12">
-          <SectionTitle>{t("landing.featuresTitle")}</SectionTitle>
+          <SectionTitle>{withNextEditionName(t("landing.featuresTitle"))}</SectionTitle>
           <ul className="grid gap-x-8 gap-y-3 text-[14px] sm:grid-cols-2" style={{ lineHeight: 1.35 }}>
             {MORE.map((key) => (
               <li key={key}>
@@ -360,7 +383,7 @@ export default function NextLandingPage() {
           <div className="space-y-5 text-[15px]" style={{ lineHeight: 1.5 }}>
             {FAQ.map((key) => (
               <div key={key}>
-                <p className="font-medium mb-1">{t(`landing.faq.${key}.q`)}</p>
+                <p className="font-medium mb-1">{withNextEditionName(t(`landing.faq.${key}.q`))}</p>
                 <p className="text-muted">{t.rich(`landing.faq.${key}.a`, faqTags)}</p>
               </div>
             ))}

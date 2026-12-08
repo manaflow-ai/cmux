@@ -1433,8 +1433,12 @@ jobs:
 
   web:
     # Beside static-preflight for the same reason as guards.
+    # Runs on every pull request, so `web / Web status` always reports and
+    # can be a required check: with no web change every job inside skips and
+    # Web status passes in seconds. Skipping this call left no check at all,
+    # so a required check would wait forever, and without one GitHub
+    # auto-merge merged web pull requests before web CI finished.
     needs: [changes]
-    if: ${{ needs.changes.outputs.web != 'false' || needs.changes.outputs.agent_session_web != 'false' }}
     uses: ./.github/workflows/ci-web.yml
     with:
       web: ${{ needs.changes.outputs.web }}

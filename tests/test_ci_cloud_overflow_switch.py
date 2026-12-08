@@ -732,9 +732,9 @@ class MainTests(unittest.TestCase):
         started = {**probe_job(6, runner_name="bs-1", status="in_progress")}
         stalled = probe_job(6)
         extra = [label for label in switch.HEALTH_LABELS if label not in switch.PROBE_LABELS]
-        self.assertIn("blacksmith-32vcpu-ubuntu-2404", extra)
+        stalled_labels = {"blacksmith-32vcpu-ubuntu-2404", "nscloud-ubuntu-24.04-amd64-4x8"}
         jobs = [{**started, "name": switch.probe_job_name(label)} for label in switch.PROBE_LABELS]
-        jobs += [{**(stalled if label == "blacksmith-32vcpu-ubuntu-2404" else started),
+        jobs += [{**(stalled if label in stalled_labels else started),
                   "name": switch.probe_job_name(label)} for label in extra]
         record = {"since": ago(60), "probe": "blacksmith-4vcpu-ubuntu-2404", "changed": {
             "MACOS_RUNNER_PR": {"before": "blacksmith-6vcpu-macos-26", "after": "glaeda-std-xcode-26.6"}}}
@@ -743,11 +743,12 @@ class MainTests(unittest.TestCase):
         writer = FakeSwitch()
         code, out, _ = run_main(env, FakeActions(jobs), writer)
         self.assertEqual(code, 0)
-        # The decision probes all started: overflow comes back on, whatever 32 vCPU does.
+        # A stalled health probe on either provider leaves the Blacksmith decision intact.
         self.assertIn("outcome=started", out)
         self.assertEqual(writer.writes, [("MACOS_RUNNER_PR", "blacksmith-6vcpu-macos-26"),
                                          ("CI_CLOUD_OVERFLOW_SAVED", None)])
-        self.assertEqual(writer.health[-1]["labels"]["blacksmith-32vcpu-ubuntu-2404"], "stalled")
+        self.assertEqual({label for label, health in writer.health[-1]["labels"].items() if health == "stalled"},
+                         stalled_labels)
         self.assertEqual(writer.health[-1]["labels"]["blacksmith-8vcpu-ubuntu-2404"], "started")
         # A probe is still queued, so the run must end itself and free the concurrency group.
         self.assertIn("all_started=false", out)
