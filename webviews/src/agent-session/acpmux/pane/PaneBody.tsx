@@ -257,7 +257,6 @@ export type PaneBodyDeps = NewTabShown &
       React.SetStateAction<"checking" | { refusal: string; prompt: string; cwd?: string | undefined } | undefined>
     >;
     openCloudChatWith: (start: { prompt?: string | undefined; cwd?: string | undefined }) => Promise<unknown>;
-    answerCloudStart: (id: string, button: string) => Promise<boolean>;
     retryCloudStart: () => void;
     cloudSignInRetry: CloudSignInRetry;
     cloudPlanStore: ReturnType<typeof createCloudPlanSubscribe>;
@@ -453,6 +452,8 @@ export type PaneBodyDeps = NewTabShown &
     forkPendingLine: React.JSX.Element | undefined;
     composer: false | React.JSX.Element;
     artifact: OpenedArtifact | undefined;
+    /** The open side panel covers the whole pane (a narrow pane, App.tsx `artifactCovers`). */
+    artifactCovers: boolean;
     liveArtifact: Artifact | undefined;
     artifactVersionList: readonly Artifact[] | undefined;
     setArtifact: React.Dispatch<React.SetStateAction<OpenedArtifact | undefined>>;
@@ -594,7 +595,6 @@ export function drawPaneBody({
   cloudHeld,
   setCloudHeld,
   openCloudChatWith,
-  answerCloudStart,
   retryCloudStart,
   cloudSignInRetry,
   cloudPlanStore,
@@ -759,6 +759,7 @@ export function drawPaneBody({
   forkPendingLine,
   composer,
   artifact,
+  artifactCovers,
   liveArtifact,
   artifactVersionList,
   setArtifact,
@@ -836,6 +837,8 @@ export function drawPaneBody({
         data-tab-row={inTabRow ? "" : undefined}
         data-solo-tab={soloTab ? "" : undefined}
         data-background-pane={ownBackgroundPane ? "" : undefined}
+        // The side panel covers the pane: what it covers is hidden (conversation.css).
+        data-artifact-covers={artifactCovers && liveArtifact ? "" : undefined}
         aria-label={composerSnapshot.summary?.title || t("header.agentChat")}
         style={inTabRow ? tabRowStyle(tabRow) : undefined}
       >
@@ -1028,7 +1031,6 @@ export function drawPaneBody({
                                     <CloudStartView
                                       start={cloudStart}
                                       bubble={cloudStart.state === "starting"}
-                                      onAnswer={answerCloudStart}
                                       onRetry={retryCloudStart}
                                       onSignIn={cloudSignInRetry}
                                       planStore={cloudPlanStore}
@@ -1716,7 +1718,6 @@ export function drawPaneBody({
                 ) : cloudStartShown ? (
                   <CloudStartView
                     start={cloudStart}
-                    onAnswer={answerCloudStart}
                     onRetry={retryCloudStart}
                     onSignIn={cloudSignInRetry}
                     planStore={cloudPlanStore}
