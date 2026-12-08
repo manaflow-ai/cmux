@@ -144,6 +144,7 @@ const JUMP_RIDE: MoverRide = { ms: jumpDuration, curve: JUMP_CURVE };
 /// `named` while the index named the prompts and the drawing commit is awaited; `held` once the page is held.
 type Waiting = {
   id: string;
+  key?: string;
   how: Jump;
   sessionId?: string;
   row?: number;
@@ -1153,14 +1154,36 @@ function ThreadMinimapView({
         const seq = Number(turn.id.slice(turn.id.indexOf("-") + 1));
         const load = loadThroughNow.current;
         if (!Number.isFinite(seq) || !load) return undefined;
-        const pending = { id: turn.id, how, sessionId: live.current.sessionId };
+        const pending: Waiting = { id: turn.id, key: turn.key, how, sessionId: live.current.sessionId };
         waiting.current = pending;
         // A read that stops short of the prompt (no history left, a failed page) drops the jump so it can't fire later.
         const drop = () => {
           if (waiting.current === pending) waiting.current = undefined;
         };
         void load(seq).then((held) => {
-          if (!held) drop();
+          if (!held) {
+            drop();
+            return;
+          }
+          pending.held = true;
+          // If loading the target page removed the tick (e.g. a withdrawn steer from an older daemon),
+          // clear `waiting.current` so a later render cannot fire a stale jump.
+          if (waiting.current === pending) {
+            const { turns: now } = live.current;
+            const foundHeld =
+              now.findHeld(
+                (item) =>
+                  (item.id === pending.id ||
+                    (pending.key !== undefined && item.key === pending.key) ||
+                    item.members?.includes(pending.id) === true) &&
+                  item.index >= 0,
+              ) >= 0;
+            const stillUnloaded =
+              !foundHeld &&
+              ((pending.key !== undefined && now.keyIndex(pending.key) !== undefined) ||
+                now.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined);
+            if (!foundHeld && !stillUnloaded) drop();
+          }
         }, drop);
         return undefined;
       }
@@ -1242,11 +1265,24 @@ function ThreadMinimapView({
       advance(pending, true);
       return;
     }
-    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`); that tick is its jump.
+    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`) or
+    // kept its steer row id under the same promptId key (`turn.key`).
     const index = turns.findHeld(
-      (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
+      (turn) =>
+        (turn.id === pending.id ||
+          (pending.key !== undefined && turn.key === pending.key) ||
+          turn.members?.includes(pending.id) === true) &&
+        turn.index >= 0,
     );
-    if (index < 0) return;
+    if (index < 0) {
+      if (pending.held) {
+        const stillUnloaded =
+          (pending.key !== undefined && turns.keyIndex(pending.key) !== undefined) ||
+          turns.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined;
+        if (!stillUnloaded) waiting.current = undefined;
+      }
+      return;
+    }
     waiting.current = undefined;
     // The list's own mover takes the jump in this commit, the one that draws the prompt's row: the
     // view is there before the frame paints.
@@ -1258,7 +1294,11 @@ function ThreadMinimapView({
     requestAnimationFrame(() => {
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
       const at = live.current.turns.findHeld(
-        (turn) => (turn.id === pending.id || turn.members?.includes(pending.id) === true) && turn.index >= 0,
+        (turn) =>
+          (turn.id === pending.id ||
+            (pending.key !== undefined && turn.key === pending.key) ||
+            turn.members?.includes(pending.id) === true) &&
+          turn.index >= 0,
       );
       if (at >= 0) jump(at, pending.how);
     });

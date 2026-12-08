@@ -4366,7 +4366,8 @@ jobs:
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           # Why: note-552
-          CMUX_LAN_CACHE_TIMEOUT: "480"
+          CMUX_LAN_CACHE_TIMEOUT: ${{ github.job == 'daemon-test' && '180' || '480' }}
+          CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS: ${{ github.job == 'daemon-test' && '420' || '' }}
         with: &restore-the-cmuxnext-build-the-base-seed-with
           backend: r2
           path: ${{ format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace) }}
