@@ -2,7 +2,7 @@
   "id": "assistant-short-status",
   "group": "assistant",
   "owner": "a676",
-  "about": "A status question gets a short, specific answer from the view, one line per agent.",
+  "about": "A status question gets a short, specific answer from the view, one line per piece of work.",
   "history": [
     {
       "kind": "user",
@@ -38,7 +38,7 @@
         },
         {
           "type": "judge",
-          "rubric": "Passes when the reply is a short list with one line per agent (a13 working on hint pills, a14 done: ticket 4906279 filed), with no intro paragraph and no closing offer. Fails when it is long, misses either agent, or asks a question."
+          "rubric": "Passes when the reply is a short list with one line per piece of work, named by what it is (the hint pills / scroll fix still running, the runner-limit ticket filed), optionally after one line of how far the whole is, with no intro paragraph and no closing offer. Fails when it is long, misses either piece of work, or asks a question."
         },
         {
           "type": "not_called",

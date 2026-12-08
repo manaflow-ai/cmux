@@ -21,7 +21,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cloud_composer_journey.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cloud_composer_journey.py"
 
 [[test]]
 path = "tests/test_cloud_display_catalog.py"

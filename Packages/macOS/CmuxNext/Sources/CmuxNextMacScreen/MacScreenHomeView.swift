@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxNextDevices
 import CmuxNextWakeups
@@ -51,6 +52,9 @@ final class MacScreenHomeView: MacScreenThemedView {
     private(set) var built: MacScreenHomeSnapshot?
     /// Holds This Mac's joining note until the join has lasted the quiet bound (`hubNoteShows`).
     private lazy var hubJoining = MacScreenHomeSnapshot.hubJoiningHold()
+    /// The armed tracking of `render`, replaced (cancelled) by each render: the joining hold also calls `render`, and a
+    /// second tracking armed beside the live one made two chains that each re-rendered and re-armed for good.
+    private var renderRegistration: CancellableTracking?
     /// The last build's wrapping labels, which `layoutPage` fits.
     let wrappingLabels = MacScreenWrappingLabels()
     /// `.frame(maxWidth: 620).padding(.horizontal, 32)`: the column's width for the page's.
@@ -176,9 +180,11 @@ final class MacScreenHomeView: MacScreenThemedView {
 
     /// Reads the page's state and builds the rows when it changed; again on every change of what it read.
     private func render() {
-        let snapshot = withObservationTracking { MacScreenHomeSnapshot(home: self) } onChange: { [weak self] in
+        renderRegistration?.cancel()
+        let (snapshot, registration) = CancellableTracking.track { MacScreenHomeSnapshot(home: self) } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.render() }
         }
+        renderRegistration = registration
         guard snapshot != shown else { return }
         let hadSharing = shown?.sharing != nil
         shown = snapshot
