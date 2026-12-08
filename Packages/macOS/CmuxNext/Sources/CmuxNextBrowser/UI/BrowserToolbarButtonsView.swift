@@ -119,8 +119,8 @@ public final class BrowserToolbarButtonsView: NSStackView {
         view.setAccessibilityIdentifier(button.identifier)
         view.rightClickPresses = button.opensMenu
         view.opensOnPress = button.followsPress
-        // One ⋮ in the pane: uses the 45%-ink toolbar icon table when active, else the tab bar's glyph size.
-        if button == .overflow { view.iconSide = { OmnibarStyle.moreIconSize ?? OverflowButton.paneGlyphSize } }
+        // One ⋮ in the pane: More draws the tab bar's glyph at Chrome's 20 pt box / 12 pt ink size (Lawrence msg 19627).
+        if button == .overflow { view.iconSide = { OverflowButton.paneGlyphSize } }
         let order = BrowserToolbarButton.allCases
         view.tag = order.firstIndex(of: button) ?? 0
         buttons[button] = view
