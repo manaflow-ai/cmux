@@ -24,11 +24,11 @@ manifest=cmux-tui/Cargo.toml
 src=cmux-tui/crates/acpmux/src
 rounds=2; bin_pkg=acpmux; bin=acpmux
 areas=(base hub server daemon cli)
-declare -A path=(
-  [base]=$src/config.rs [hub]=$src/hub/mod.rs [server]=$src/server/mod.rs
-  [daemon]=$src/daemon.rs [cli]=$src/cli/mod.rs
-)
-declare -A test_pkg=()
+# Per-area settings as plain variables (path__AREA, test_pkg__AREA): macOS's bash 3.2 has no associative arrays.
+setv() { printf -v "$1__$2" '%s' "$3"; }
+getv() { local name="$1__$2"; printf '%s' "${!name:-}"; }
+setv path base "$src/config.rs"; setv path hub "$src/hub/mod.rs"; setv path server "$src/server/mod.rs"
+setv path daemon "$src/daemon.rs"; setv path cli "$src/cli/mod.rs"
 for arg in "$@"; do
   key="${arg%%=*}"; val="${arg#*=}"
   case "$key" in
@@ -36,7 +36,7 @@ for arg in "$@"; do
     *)
       [[ "$arg" == *=* ]] || { echo "acpmux-incremental-rebuild: bad argument $arg" >&2; exit 2; }
       [[ " ${areas[*]} " == *" $key "* ]] || areas+=("$key")
-      path[$key]="${val%%:*}"; [[ "$val" == *:* ]] && test_pkg[$key]="${val#*:}" ;;
+      setv path "$key" "${val%%:*}"; [[ "$val" == *:* ]] && setv test_pkg "$key" "${val#*:}" ;;
   esac
 done
 
@@ -46,10 +46,12 @@ owner_pkg() { # the package whose Cargo.toml is nearest above $1
   sed -n '/^\[package\]/,/^\[/{s/^name *= *"\(.*\)"/\1/p;}' "$d/Cargo.toml" | head -n 1
 }
 for a in "${areas[@]}"; do
-  [ -f "${path[$a]}" ] || { echo "acpmux-incremental-rebuild: $a: no file ${path[$a]}" >&2; exit 2; }
-  [ -n "${test_pkg[$a]:-}" ] || test_pkg[$a]="$(owner_pkg "${path[$a]}")"
-  git diff --quiet -- "${path[$a]}" || { echo "acpmux-incremental-rebuild: ${path[$a]} has local changes" >&2; exit 2; }
+  f="$(getv path "$a")"
+  [ -f "$f" ] || { echo "acpmux-incremental-rebuild: $a: no file $f" >&2; exit 2; }
+  [ -n "$(getv test_pkg "$a")" ] || setv test_pkg "$a" "$(owner_pkg "$f")"
+  git diff --quiet -- "$f" || { echo "acpmux-incremental-rebuild: $f has local changes" >&2; exit 2; }
 done
+all_test_pkgs() { local a; for a in "${areas[@]}"; do getv test_pkg "$a"; echo; done | sort -u; }
 
 out="$(mktemp -d "${TMPDIR:-/tmp}/acpmux-rebuild.XXXXXX")"
 edited=""
@@ -67,7 +69,7 @@ timed() {
   local log="$out/$area-$round-$kind.log" t0 t1 rc=0
   t0=$(now); "$@" >"$log" 2>&1 || rc=$?; t1=$(now)
   [ "$rc" = 0 ] || { tail -n 30 "$log" >&2; echo "acpmux-incremental-rebuild: $kind build failed ($area)" >&2; exit 1; }
-  python3 -I - "$kind" "$area" "$round" "$t0" "$t1" "$log" "${path[$area]}" "${test_pkg[$area]}" <<'PY'
+  python3 -I - "$kind" "$area" "$round" "$t0" "$t1" "$log" "$(getv path "$area")" "$(getv test_pkg "$area")" <<'PY'
 import json, re, sys
 kind, area, rnd, t0, t1, log, path, pkg = sys.argv[1:]
 crates = sorted(set(re.findall(r"^\s+Compiling (\S+) ", open(log, errors="replace").read(), re.M)))
@@ -78,24 +80,24 @@ PY
 
 rows="$out/rows"; : >"$rows"
 echo "ACPMUX-REBUILD-MACHINE host=$(hostname) $(uname -sm) cpus=$(getconf _NPROCESSORS_ONLN) sha=$(git rev-parse HEAD) rustc=\"$(rustc --version)\" load=\"$(uptime | sed 's/.*load averages*: //')\" RUSTC_WRAPPER=${RUSTC_WRAPPER:-none}"
-echo "warm: $bin_pkg --bin $bin and the lib tests of: $(printf '%s\n' "${test_pkg[@]}" | sort -u | tr '\n' ' ')"
+echo "warm: $bin_pkg --bin $bin and the lib tests of: $(all_test_pkgs | tr '\n' ' ')"
 t0=$(now)
 bin_build >"$out/warm.log" 2>&1 || { tail -n 40 "$out/warm.log" >&2; exit 1; }
-for p in $(printf '%s\n' "${test_pkg[@]}" | sort -u); do
+for p in $(all_test_pkgs); do
   test_build "$p" >>"$out/warm.log" 2>&1 || { tail -n 40 "$out/warm.log" >&2; exit 1; }
 done
 echo "warm: $(python3 -c "print(round($(now) - $t0, 1))") s"
 
 for a in "${areas[@]}"; do
-  f="${path[$a]}"
+  f="$(getv path "$a")"
   for r in $(seq 1 "$rounds"); do
     edited="$f"
     # A new item each round (a different array length), so every round changes the file's bytes and its hash.
     printf '\nconst _: [u8; %d] = [0; %d];\n' "$r" "$r" >>"$f"
     timed bin "$a" "$r" bin_build | tee -a "$rows"
-    timed lib_test "$a" "$r" test_build "${test_pkg[$a]}" | tee -a "$rows"
+    timed lib_test "$a" "$r" test_build "$(getv test_pkg "$a")" | tee -a "$rows"
     restore
-    bin_build >/dev/null 2>&1; test_build "${test_pkg[$a]}" >/dev/null 2>&1
+    bin_build >/dev/null 2>&1; test_build "$(getv test_pkg "$a")" >/dev/null 2>&1
   done
 done
 
