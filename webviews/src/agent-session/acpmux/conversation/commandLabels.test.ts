@@ -119,6 +119,7 @@ const CASES: [command: string, label: string][] = [
   ["lane-gh search manaflow-ai/cmux is:pr command label", "Searched GitHub for “is:pr command label”"],
   ["glaeda-gh wait pr manaflow-ai/cmux#123 --until done --timeout 30m", "Waited on manaflow-ai/cmux#123"],
   ["wt new cmux lane/command-row-labels --from origin/feat-cmux-next", "Created worktree lane/command-row-labels"],
+  ["wt new lane/prism-dogfood", "Created worktree lane/prism-dogfood"],
   // A compound command reads as its whole line, not its first step and " …" (2026-11-14 change).
   ["git add -A && git commit -m wip && git push", "Ran git add -A && git commit -m wip && git push"],
   // The tray recognizes make as a build, including with an output filter.

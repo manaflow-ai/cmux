@@ -1014,9 +1014,10 @@ const PROGRAMS: Record<string, Rule> = {
       "--files",
       "--prior-art-ack",
     ]);
-    return args[0] === "new" && positional[1]
-      ? { key: "command.wt.new", values: { branch: positional[1] } }
-      : undefined;
+    // `wt new lane/name` uses the current repository. Keep recognizing the
+    // branch in that shorthand as well as the explicit `wt new repo lane/name` form.
+    const branch = positional[1] ?? (positional.length === 1 ? positional[0] : undefined);
+    return args[0] === "new" && branch ? { key: "command.wt.new", values: { branch } } : undefined;
   },
 };
 
