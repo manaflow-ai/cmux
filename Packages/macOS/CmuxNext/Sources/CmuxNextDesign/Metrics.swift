@@ -199,9 +199,8 @@ public struct Metrics {
     /// `sidebar.borderWidth`); 0 when off or under `appearance.borders` none.
     public static var sidebarBorderWidth: CGFloat {
         let border = DesignSettings.shared.sidebarBorder
-        // The flush corner picked in Debug Settings parts the sidebar from the card by the frame's
-        // tone, not a straight line; by default `sidebar.border` still decides.
-        if CornerFlush.isChosen { return 0 }
+        // The rounded shell (or an explicit flush corner pick) parts the sidebar from the content card by tone, not a straight line.
+        if CornerFlush.isShellActive || CornerFlush.isChosen { return 0 }
         return border.shows ? lineWidth(border.width.map(scale) ?? dividerThickness) : 0
     }
     public static var dividerHitWidth: CGFloat { MetricTunables.dividerHitWidth.value }
@@ -286,9 +285,12 @@ public struct Metrics {
         // A density's own end gap (the Density Playground's Strip end insets).
         return densityToken("tabStripEndGap") ?? PaneChromeMetrics.currentResolved(scale: 2).pillTop
     }
-    /// Where the first tab's icon starts in a pane's strip: the strip's end gap plus the icon's inset in its pill.
-    /// The browser's back arrow starts its ink there (`OmnibarStyle.toolbarInset`).
-    public static var firstTabIconLeading: CGFloat { tabStripEndGap + tabContentLeadingInset }
+    /// Where the first tab's icon starts in a pane's strip: the strip's leading inset (0 under the flush
+    /// shell, where tab 1 aligns flush with the card's leading edge, else ``tabStripEndGap``) plus the
+    /// icon's inset in its pill. The browser's back arrow starts its ink there (`OmnibarStyle.toolbarInset`).
+    public static var firstTabIconLeading: CGFloat {
+        (CornerFlush.isShellActive ? 0 : tabStripEndGap) + tabContentLeadingInset
+    }
     /// The opt-in tight tab strip (`ChromeTunables.compactTabs`), at compact density only.
     public static var compactTabs: Bool { density == .compact && ChromeTunables.compactTabs.value }
     /// The chrome line: tab pills and toolbar button shapes, from the
