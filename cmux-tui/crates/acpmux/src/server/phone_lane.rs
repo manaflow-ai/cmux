@@ -15,8 +15,9 @@
 //!   mobile host serves the phone's acpmux channel until its credential comes.
 //!
 //! The answer says which (`{origin, fullAccess}`). A change of that (the person's switch, a
-//! removal, the phone's first record) ends the connection, and refuses each request read before
-//! it ended (`pairing::gate`); cmux-tui connects again and is served by the new state. A new
+//! removal, the phone's first record) ends the connection, and refuses each request and Stop read
+//! before it ended (`pairing::device_refusal`); cmux-tui connects again and is served by the new
+//! state. A new
 //! credential alone (the Mac app's at each launch, which keeps the setting) is no change
 //! (`PhoneLane::served_as`): an off lane keeps naming the id it was served under, which
 //! `Pairing::current_phone` reads as the phone's record now.

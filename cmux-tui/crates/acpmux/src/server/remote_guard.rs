@@ -386,13 +386,24 @@ pub(super) fn attest_owner_phone(
     forwarded: &mut Value,
 ) {
     let web = control_of(conn.origin, conn.auth, params) == crate::hub::Control::Web;
-    let Some(device) = sending_device(conn, params).filter(|d| web && hub.pairing.own_phone(d))
-    else {
+    let Some(device) = sending_device(conn, params).filter(|_| web) else {
         return;
     };
     // The clock before the setting: a claim read before a narrowing is older than it.
     let epoch = crate::store::now_ms();
-    let full = hub.pairing.full_access(&device);
+    // A phone paired here is claimed only on its own live credential (`Pairing::phone_credential`):
+    // a replaced one is closing, and the peers were told it ended (`pairing.rs` `issue`).
+    let special = device == crate::pairing::CLOUD_MOBILE_OWNER
+        || device.starts_with(crate::pairing::VOUCHED_PHONE_PREFIX);
+    let full = if special {
+        if !hub.pairing.own_phone(&device) {
+            return;
+        }
+        hub.pairing.full_access(&device)
+    } else {
+        let Some(full) = hub.pairing.phone_credential(&device) else { return };
+        full
+    };
     crate::hub::merge_mux_meta(
         forwarded,
         serde_json::json!({OWNER_PHONE: {"device": device, "fullAccess": full, "epoch": epoch}}),
