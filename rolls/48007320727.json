@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48007320727",
+  "recorded_at": "2026-12-08T07:20:07Z",
+  "reason": "cmux-tui 9f79b764cede changes the image's cmux-tui (pinned 05f8058cb852)",
+  "dry_run": false,
+  "cmux_tui": "9f79b764cede0ece368f5718b15139ceed907c7c",
+  "fixes": [
+    {
+      "sha": "9f79b764cede0ece368f5718b15139ceed907c7c",
+      "mergedAt": "2026-12-07T22:40:11-08:00",
+      "subject": "fix(next keys): no Cmd-[ / Cmd-] pane defaults; a Command hold shows no bracket chip (#76434)"
+    },
+    {
+      "sha": "4d3e09b160033552bc5d42a2fa05af55999f2232",
+      "mergedAt": "2026-12-08T06:38:49Z",
+      "subject": "Share terminal frame encoding primitives (#76972)"
+    },
+    {
+      "sha": "e9ddf12a16a1154a827ba85ac02ed6d655326235",
+      "mergedAt": "2026-12-08T06:29:49Z",
+      "subject": "claude-code-app: keep the foot avatar and search row in view (controlsOnHover off) (#76996)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-08T07:20:07Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
