@@ -12,6 +12,8 @@ import type { Step } from "./cloud-journey";
 export type JourneyFixture = {
   spare?: "report" | "none";
   exec?: "ok" | "unavailable";
+  restartWatch?: "recorded" | "unreadable";
+  failAgentStart?: boolean;
   /** --preclaim-login with a fake cmux-tui; `receipt` is what its loginReceipt answer says. */
   preclaim?: { receipt: boolean };
   /** CLAUDE_CODE_OAUTH_TOKEN; without one the login step is skipped. */
@@ -101,6 +103,17 @@ const exec = (command: string) => {
   const answer = (stdout: string, exitCode = 0) => json({ ok: true, value: { exitCode, stdout, stderr: "" } });
   // The guest's boot 10 minutes ago and its bind 5 s before create was sent: a claimed spare.
   if (command.includes("guest_now")) return answer("guest_now " + Date.now() + " 600000\\nwall bound.json " + (createdAt - 5000) + "\\n");
+  if (command.includes("cmux-restart-watch-")) {
+    const reading = command.startsWith("head");
+    log("restart watch " + (reading ? "read" : "start"));
+    if (!reading) return answer("");
+    if (fixture.restartWatch === "unreadable") return answer("", 1);
+    return answer("123 1700000000000 <- 123:acpmux <- 42:worker\\n");
+  }
+  if (fixture.failAgentStart && command.includes("CMUX_JOURNEY_START")) {
+    log("start agent fails");
+    return answer("daemon unavailable", 1);
+  }
   if (command.includes("CMUX_FIRST_TEXT")) return answer("@@first-text\\n");
   // The owner read (OWNER_KIND_PROGRAM): the fixture's machine is an owner machine from its first exec. A start gated
   // behind it (ownerKindGated) is one exec: the read's lines, then the start's own answer, as the guest prints them.
@@ -228,6 +241,7 @@ process.exit(await main(${JSON.stringify(args)}));
         CMUX_DOGFOOD_STACK_PASSWORD: "fixture-password",
         // The fake has no platform spans to wait for: the journey's 5 s send-trace settle would eat bun's 5 s test budget.
         CMUX_JOURNEY_SEND_TRACE_SETTLE_MS: "0",
+        ...(fixture.restartWatch ? { CMUX_JOURNEY_RESTART_WATCH: fixture.failAgentStart ? "names" : "1" } : {}),
         ...(fixture.login ? { CLAUDE_CODE_OAUTH_TOKEN: fixture.login } : {}),
         ...(fixture.pool ? { CMUX_JOURNEY_CLAUDE_OAUTH_POOL: fixture.pool } : {}),
         ...(fixture.teamFallback !== undefined ? { CMUX_JOURNEY_TEAM_FALLBACK: fixture.teamFallback } : {}),
