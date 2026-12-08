@@ -538,18 +538,18 @@ async fn a_chat_opened_for_the_person_starts_on_their_new_tab_pick() {
     std::fs::create_dir_all(dir.join("picked")).unwrap();
     let picked = dir.join("picked").canonicalize().unwrap();
     let other = dir.canonicalize().unwrap();
-    app.call(
-        "_acpmux/new_chat_picks_set",
-        json!({
+    // The picks the person's app pushes (`_acpmux/new_chat_picks_set`, the person only).
+    daemon
+        .person
+        .set_new_chat_picks(&json!({
             "global": {"harness": "codex", "model": "gpt-6-astra"},
             "folders": [{"folder": picked, "harness": "claude", "model": "claude-sonnet-5-5"}],
             "harnesses": [
                 {"harness": "claude", "model": "claude-sonnet-5-5"},
                 {"harness": "codex", "model": "gpt-6-astra"},
             ],
-        }),
-    )
-    .await;
+        }))
+        .unwrap();
     let on = |h: &str, m: &str| (h.to_owned(), Some(m.to_owned()));
 
     // The folder's own pick, then the pick anywhere.
