@@ -7,7 +7,12 @@ fn bwrap_command_scrubs_loader_env() {
         .env("MALLOC_CHECK_", "3")
         .env("PATH", "/usr/bin");
     crate::linux_sandbox::scrub_loader_env(&mut cmd);
-    let env = crate::agent::command_env(&cmd);
+    // What the child gets on top of the inherited environment: a removed key maps to None.
+    let env: Vec<(String, String)> = cmd
+        .as_std()
+        .get_envs()
+        .filter_map(|(k, v)| Some((k.to_string_lossy().into_owned(), v?.to_string_lossy().into_owned())))
+        .collect();
     assert!(
         !env.iter().any(|(k, _)| matches!(
             k.as_str(),

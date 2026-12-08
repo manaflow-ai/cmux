@@ -13,7 +13,7 @@
 //! Collection loops stop at finite input exhaustion.
 //! Service loops stop on child exit, cancellation, or runtime teardown; the
 //! supervisor thread stops on its eventfd or listener hangup.
-pub(crate) use crate::linux_sandbox::loader_env_key;
+pub use crate::linux_sandbox::loader_env_key;
 
 use super::{bwrap, proxy, rules, supervisor};
 use bwrap::Paths;
@@ -92,7 +92,7 @@ impl Drop for SupervisorHandle {
 }
 /// Hidden canary helper; the parent's 20-second canary deadline bounds connect.
 /// Only an explicit permission denial proves the Unix-socket boundary held.
-pub(crate) fn canary_unix(args: &[OsString]) -> Result<()> {
+pub fn canary_unix(args: &[OsString]) -> Result<()> {
     let [path] = args else {
         return Err("expected one Unix socket path".into());
     };
@@ -106,7 +106,7 @@ pub(crate) fn canary_unix(args: &[OsString]) -> Result<()> {
 
 /// Hidden canary helper; rename(2) runs exactly once for the supplied pair.
 /// It reports only the two supervisor denial errnos; all other errors refuse.
-pub(crate) fn canary_rename(args: &[OsString]) -> Result<()> {
+pub fn canary_rename(args: &[OsString]) -> Result<()> {
     let [source, destination] = args else {
         return Err("expected source and destination paths".into());
     };
@@ -654,7 +654,7 @@ fn init_prefix(
 /// The remote chain's parsed write policy and its full read-deny list for
 /// `paths`. The keeper's plan and the hub's canary alias probe both use it, so
 /// the probe looks up exactly the names the plan hides.
-pub(crate) fn remote_policy(paths: &Paths) -> Result<(rules::WritePolicy, Vec<PathBuf>)> {
+pub fn remote_policy(paths: &Paths) -> Result<(rules::WritePolicy, Vec<PathBuf>)> {
     let params = [
         ("CWD", &paths.cwd),
         ("TMPDIR", &paths.tmp),
@@ -673,7 +673,7 @@ pub(crate) fn remote_policy(paths: &Paths) -> Result<(rules::WritePolicy, Vec<Pa
 }
 
 /// The canary's alias probe for a remote chain bound to `paths`.
-pub(crate) fn remote_alias_probe(paths: &Paths) -> Result<bwrap::AliasProbe> {
+pub fn remote_alias_probe(paths: &Paths) -> Result<bwrap::AliasProbe> {
     let (_, denies) = remote_policy(paths)?;
     bwrap::alias_probe(paths, &denies)
 }
@@ -800,7 +800,7 @@ async fn run(options: Options) -> Result<i32> {
     }
     result
 }
-pub(crate) fn main(args: Vec<OsString>) -> ! {
+pub fn main(args: Vec<OsString>) -> ! {
     let result = parse(args).and_then(|options| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -820,6 +820,6 @@ pub(crate) fn main(args: Vec<OsString>) -> ! {
 }
 /// Table loops stop at finite input exhaustion. Socket connects have a two-second
 /// deadline; listeners are only inspected, never accepted, and all fds are RAII-owned.
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "keeper_tests.rs"]
 mod tests;

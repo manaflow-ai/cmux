@@ -16,7 +16,7 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 
 /// HOME-relative Linux additions; the shared deny list comes from Seatbelt.
-pub(crate) const LINUX_READ_DENIES: &[&str] = &[
+pub const LINUX_READ_DENIES: &[&str] = &[
     ".local/share/keyrings",
     ".password-store",
     ".mozilla",
@@ -36,19 +36,19 @@ use home::{denied_paths_pinned, home_view_pinned, home_view_pinned_at};
 /// Canonical absolute UTF-8 paths, validated and created by the caller.
 /// `claude_project/memory` must already exist, too.
 #[derive(Debug, Clone)]
-pub(crate) struct Paths {
-    pub(crate) cwd: PathBuf,
-    pub(crate) tmp: PathBuf,
-    pub(crate) home: PathBuf,
-    pub(crate) claude_tmp_project: PathBuf,
-    pub(crate) claude_project: PathBuf,
+pub struct Paths {
+    pub cwd: PathBuf,
+    pub tmp: PathBuf,
+    pub home: PathBuf,
+    pub claude_tmp_project: PathBuf,
+    pub claude_project: PathBuf,
 }
 
 /// The argv and source descriptors needed to invoke bubblewrap.
 ///
 /// Callers must keep the descriptors alive until bwrap has started and clear
 /// `FD_CLOEXEC` before spawning it (G1 does this in `pre_exec`).
-pub(crate) type BwrapPlan = (Vec<String>, Vec<OwnedFd>);
+pub type BwrapPlan = (Vec<String>, Vec<OwnedFd>);
 
 /// Build bubblewrap argv and open every bind source with `openat2`.
 /// The loop ends after four writable roots. Supplied masks are applied first.
@@ -298,14 +298,14 @@ fn join_rest(base: &Path, rest: &Path) -> PathBuf {
 /// `read_only` one fresh path below each view and below each writable root's
 /// image at every view it is not writable at (each write must fail).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct AliasProbe {
-    pub(crate) absent: Vec<PathBuf>,
-    pub(crate) read_only: Vec<PathBuf>,
+pub struct AliasProbe {
+    pub absent: Vec<PathBuf>,
+    pub read_only: Vec<PathBuf>,
 }
 
 /// Compute the canary's alias probe from the live mount table, the same way
 /// the keeper's plan finds the views. No second view: an empty probe.
-pub(crate) fn alias_probe(paths: &Paths, read_denies: &[PathBuf]) -> Result<AliasProbe, String> {
+pub fn alias_probe(paths: &Paths, read_denies: &[PathBuf]) -> Result<AliasProbe, String> {
     let mountinfo = fs::read_to_string("/proc/self/mountinfo")
         .map_err(|e| format!("cannot read mountinfo: {e}"))?;
     let home_mount = aliases::resolved_mount_id(&paths.home)?;
@@ -360,7 +360,7 @@ fn alias_probe_for(
 /// The returned descriptors must be inherited by bwrap with CLOEXEC cleared.
 /// Caller supplies fresh mountinfo; mount IDs are resolved here in the keeper.
 /// Validation loops stop after the fixed roots and supplied deny list.
-pub(crate) fn plan(
+pub fn plan(
     paths: &Paths,
     read_denies: &[PathBuf],
     mountinfo: &str,
@@ -450,7 +450,7 @@ fn plan_with_mount_id(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Unavailable {
+pub enum Unavailable {
     NotInstalled,
     TooOld,
     UserNamespacesRestricted,
@@ -505,7 +505,7 @@ fn classify(status: Option<i32>, stderr: &str) -> Result<(), Unavailable> {
 /// Stop after the probe exits or 10 seconds elapse; kill and reap on timeout
 /// or wait failure. Stderr reads end at EOF, WouldBlock, or 16 KiB: even an
 /// inherited stderr writer cannot hold the probe open after its child exits.
-pub(crate) fn probe(bwrap: &Path) -> Result<(), Unavailable> {
+pub fn probe(bwrap: &Path) -> Result<(), Unavailable> {
     let probe_root = fs::File::open("/")
         .map_err(|e| Unavailable::Other(format!("bwrap probe could not open /: {e}")))?;
     let probe_readonly = probe_root
@@ -554,6 +554,6 @@ pub(crate) fn probe(bwrap: &Path) -> Result<(), Unavailable> {
     classify(status.code(), &String::from_utf8_lossy(&bytes))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "bwrap_tests.rs"]
 mod tests;
