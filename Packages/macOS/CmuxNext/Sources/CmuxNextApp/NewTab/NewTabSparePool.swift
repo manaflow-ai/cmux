@@ -14,9 +14,9 @@ import CmuxNextWakeups
 /// the parked page moves there (a reparent, no reload). Opening the new tab page in any window adopts it in the same main-actor
 /// turn (no load, no React mount on the open path); the next spare starts ``openSettle`` after a handout (else once input is
 /// quiet for ``idleInput``), so making a web view never lands in an open's frames (nor, when idle, in typing). The spare is
-/// parked at the size of the pane content Cmd-T fills (the target window's focused pane) and follows it in one fit once the
-/// layout is still, never in a motion's frames (RESIZE MAIN BUDGET: in a key resize's spring that fit cost a frame); a Cmd-T
-/// during a motion puts it in its pane, whose layout sizes it (`debug.new_tab` records that as `Opening.refit`). Memory
+/// parked at the size of the pane content Cmd-T fills (the target window's focused pane) and follows it in one fit in a turn
+/// at rest (``parked``, `AgentPaneParkedSpares`: never in the turn or the frames of a tab open, a close, a split or a motion); a
+/// Cmd-T before that fit puts it in its pane, whose layout sizes it (`debug.new_tab` records that as `Opening.refit`). Memory
 /// pressure drops the spare; each warm asks the app's events first (``MemoryPressureEvents/allowsWarming()``). A spare exists while the new tab page is likely: a person's Cmd-T always opens it.
 @MainActor
 final class NewTabSparePool {
@@ -75,7 +75,7 @@ final class NewTabSparePool {
     /// spare is parked, held empty, pressured, or no window is the target). The warm timer calls it; tests call it directly.
     func warmNative() {
         guard wantsNative, nativeSpare == nil, !pressured, !held, let content = target?.contentView else { return }
-        park(in: content)
+        parked.park(in: content, forPage: true)
         let host = BenchSpans.measure("pool.makeNativeSpare") { NativeNewTabView.hosted(NativeNewTabModel(page: NewTabPage.sparePage(services), actions: NativeNewTabActions())) }
         host.frame = parking.bounds; host.autoresizingMask = [.width, .height]
         parking.addSubview(host); host.layoutSubtreeIfNeeded(); nativeSpare = host
@@ -182,19 +182,10 @@ final class NewTabSparePool {
         target = window
         guard let content = window.contentView else { return }
         let start = ContinuousClock.now
-        park(in: content)
+        parked.park(in: content) // no layout in a key window change's turn: the pages take the pane's size at rest
+        schedulePrepare()
         if !slot.all.isEmpty { lastRetargetMilliseconds = Self.milliseconds(since: start) } // the parked pages moved
         scheduleWarm()
-    }
-
-    /// Parks the parking view in `content`, at the target pane's size (``fitParked()``). It follows neither the window's
-    /// size nor the pane's while hidden.
-    private func park(in content: NSView) {
-        if parking.superview !== content {
-            parking.autoresizingMask = []
-            content.addSubview(parking, positioned: .below, relativeTo: nil)
-        }
-        fitParked()
     }
 
     /// The size of the pane content a Cmd-T in the target window fills: its focused pane's.
@@ -221,12 +212,13 @@ final class NewTabSparePool {
         for view in slot.all where view.superview === parking {
             if case .ready(let prepared) = BenchSpans.measure("pool.prepare", { preparer.prepare(view, page: page) { [weak self] in self?.schedulePrepare() } }) {
                 if view === slot.peek { preparedFor = targetIdentity }
-                if prepared { view.redraw.afterNextFrame { [weak self, weak view] in view.map { self?.snapshotParked($0) } } }
+                if prepared { parked.coversChanged() } // it draws another screen: its cover is taken again at rest
             } else { deferredPrepares += 1 }
         }
     }
 
-    lazy var fits = FrameBatchQueue(owner: "NewTabSparePool.fit", budgeted: .background, on: services.mainWork)
+    /// The parked pages' layouts, covers and split frames: in turns at rest, none in an action's turn.
+    private(set) lazy var parked = AgentPaneParkedSpares(parking: parking, covers: covers, on: services.mainWork, host: parkedHost)
 
     /// The spare for a new tab page in `window`, or nil (the page loads cold).
     /// A spare parked in another window is adopted all the same (a reparent).
@@ -239,7 +231,7 @@ final class NewTabSparePool {
         if target == nil, let window { retarget(window) }
         let fits: (AgentPaneView) -> Bool = { view in size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } ?? false }
         guard let view = (serving.map { serves in slot.take(serving: serves, preferring: fits) } ?? slot.take(preferring: fits)) as AgentPaneView? else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
-        spareFrames.cancel()
+        parked.acted() // no layout: a page a split prefetch left at a split's size is sized by its pane (`refit`)
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.
         defer {
@@ -262,7 +254,7 @@ final class NewTabSparePool {
 
     /// Spares handed out and the size each opening shows it at, keyed by view identity until claimed or retired.
     private var opening: [ObjectIdentifier: NSSize] = [:]
-    let covers = AgentPaneSpareCovers(), spareFrames = AgentPaneNewTabSpareFrames()
+    let covers = AgentPaneSpareCovers()
     func openingSize(of view: AgentPaneView) -> NSSize? { opening.removeValue(forKey: ObjectIdentifier(view)) }
     /// A closed new tab page that never became a chat or a terminal: reset to
     /// the spare context (the page remounts its screen) and parked as the
@@ -274,12 +266,11 @@ final class NewTabSparePool {
     func recycle(_ view: AgentPaneView) -> Bool {
         lastRecycleRefusal = refusal(of: view)
         guard lastRecycleRefusal == nil else { slot.note("refused: \(lastRecycleRefusal ?? "")"); return false }
-        spareFrames.cancel()
-        if let content = parking.superview { parking.fit(to: targetPaneSize ?? content.bounds.size) }
+        parked.acted() // a close's own turn: the page keeps its pane's size until a turn at rest
         guard returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = "not in the window"; slot.note("refused: not in the window"); return false }
         opening.removeValue(forKey: ObjectIdentifier(view))
         BenchSpans.measure("pool.recycle") { view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.parked(view, as: "recycled"); view.parkOpenTiming() }
-        schedulePrepare(); view.redraw.afterNextFrame { [weak self, weak view] in guard let self, let view, !self.refills.isOpening, view.superview === self.parking else { return }; self.snapshotParked(view) }; scheduleWarm()
+        schedulePrepare(); parked.coversChanged(); scheduleWarm()
         return true
     }
     private let returns = AgentPaneSpareReturns()
@@ -309,7 +300,7 @@ final class NewTabSparePool {
         for host in nativeAdoptions.values { host.removeFromSuperview() }; nativeAdoptions.removeAll()
         returns.dropAll(in: parking)
         for view in slot.dropAll() { covers.forget(view); view.removeFromSuperview(); view.close() }
-        spareFrames.cancel()
+        parked.forget()
     }
 
     static func milliseconds(since start: ContinuousClock.Instant) -> Double { AgentPaneSpareOpening.milliseconds(since: start) }
@@ -362,14 +353,14 @@ final class NewTabSparePool {
         // builds a `BrowserChromeView` during `presentation.showNow` (~7 ms) nor shrinks the Chromium
         // page area on first show (which previously forced an offscreen resize wait even on exact-size hits).
         view.attachOmnibarRow(key: "", machine: nil, services: services)
-        park(in: content)
+        parked.park(in: content, forPage: true)
         view.frame = parking.bounds
         view.autoresizingMask = [.width, .height]
         parking.addSubview(view)
         view.layoutSubtreeIfNeeded()
         slot.parked(view); view.model.whenPainted { [weak self] in self?.slot.note("painted") }
         view.parkOpenTiming() // a spare is no chat's open until a tab takes it
-        snapshotParked(view)
+        parked.snapshot(view)
         schedulePrepare()
         if wantsPage { scheduleWarm() }
     }

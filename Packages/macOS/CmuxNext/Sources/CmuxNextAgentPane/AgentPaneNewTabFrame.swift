@@ -131,6 +131,11 @@ public final class AgentPaneNewTabFrame {
     /// time, never of a hidden page (perf-tabs I6).
     public func capture(_ view: AgentPaneView, in host: NSView) {
         let redraw = view.redraw
+        // A page out of sight in the spare pool's parking gives no frame from here. Each one cost a show and a hide of
+        // the page and a picture, and a parked page hears every change of the chat list: while chats streamed, the
+        // pool took a frame and three split renders per change. Its owner hears that its cover may be old
+        // (``AgentPaneSpareCovers``) and takes it again in a turn at rest.
+        if host is PageOffscreenParking { redraw.newTabFrameCaptureChanged?(false); return }
         guard !redraw.givesNewTabFrame else { return }
         redraw.givesNewTabFrame = true
         view.model.whenPainted { [weak self, weak view, weak host, weak redraw] in

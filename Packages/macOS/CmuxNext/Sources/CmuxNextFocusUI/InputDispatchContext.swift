@@ -40,6 +40,15 @@ public final class InputDispatchContext {
     private let uptime: () -> TimeInterval
     /// When the last scroll event was dispatched here, on ``uptime``.
     private var lastScroll: TimeInterval?
+    /// When the last event a person acts with (a key, a button, a drag, a scroll, a gesture) was dispatched here, on
+    /// ``uptime``.
+    private var lastInput: TimeInterval?
+    /// How many such events were dispatched here. Work that is only for a person who acts (the New Tab pool's pictures
+    /// of its parked pages) compares it with the count it last worked at: none came, nobody acted.
+    public private(set) var inputCount = 0
+    /// Called at each such event, before it is dispatched (one owner: the New Tab pool, which then asks for a turn at
+    /// rest when the pictures of its parked pages are old). It runs in every key's turn: a compare, nothing more.
+    public var onInput: (@MainActor () -> Void)?
     #if DEBUG || CMUX_BENCH_HOOKS
     /// The events dispatched here since launch (``debugReport``).
     public private(set) var debugCounts = DebugCounts()
@@ -79,6 +88,22 @@ public final class InputDispatchContext {
     /// dispatch is not covered: a key has no event that says its frame was shown.
     public var inputUnderWay: Bool { event != nil || scrollUnderWay }
 
+    /// Whether the person's input has rested for `rest`: none is under way (``inputUnderWay``) and no key, button,
+    /// drag, scroll or gesture event was dispatched here in that time (a real one, or one the App routes itself:
+    /// `debug.key`, `debug.mouse`). Work on content nobody sees that would hold the main thread for a frame or more
+    /// (the New Tab pool's parked pages) waits for it, so it lands in no frame of what the person is doing.
+    public func inputQuiet(for rest: Duration) -> Bool {
+        guard !inputUnderWay else { return false }
+        let (seconds, attoseconds) = rest.components
+        return lastInput.map { uptime() - $0 >= Double(seconds) + Double(attoseconds) / 1e18 } ?? true
+    }
+
+    /// The event types that count as the person acting (``inputQuiet(for:)``). A pointer that only moves does not.
+    private static let actingTypes: Set<NSEvent.EventType> = [
+        .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseDragged, .rightMouseDragged,
+        .otherMouseDragged, .scrollWheel, .magnify, .swipe, .rotate, .smartMagnify,
+    ]
+
     /// Runs `body` with `event` as the event being dispatched. A scroll event is timed to the frame that shows
     /// it (`key.scroll_frame`): from its dispatch to the commit that ends the turn, with who took it.
     ///
@@ -92,6 +117,11 @@ public final class InputDispatchContext {
         if isScroll {
             scrollFrames.begin(phase: scrollFramePhase(of: event), eventTimestamp: event.timestamp)
             lastScroll = uptime()
+        }
+        if isScroll || Self.actingTypes.contains(event.type) {
+            lastInput = uptime()
+            inputCount &+= 1
+            onInput?()
         }
         stack.append(Dispatch(event: event, isScroll: isScroll))
         defer {

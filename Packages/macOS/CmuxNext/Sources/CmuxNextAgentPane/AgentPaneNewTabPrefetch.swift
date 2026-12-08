@@ -4,8 +4,18 @@ import CmuxNextWakeups
 
 /// Renders a parked New Tab page at exact split sizes on its one renderer. The App supplies
 /// geometry and ownership checks; this target owns the frame scheduling and cancellation.
+///
+/// Each render fits the parked page to another size: a layout of a page nobody sees, and for a Chromium page a
+/// show and a hide (its view and child window unhidden for the frame). So a render runs only in a turn its owner
+/// gives it (`turn`: the pool's turns at rest, ``AgentPaneParkedWork``), one render per turn, and ending a prefetch
+/// lays nothing out: the page keeps the size of its last render until the owner's next turn at rest fits it back,
+/// or until a pane takes it and sizes it. Before, ``cancel()`` fitted the page back in its caller's turn, which was
+/// a Cmd-T's own turn when the key came during a prefetch (64 to 90 ms of it, scroll lane 2026-12-08).
 @MainActor
 public final class AgentPaneNewTabPrefetch {
+    /// Runs its work in a later turn the owner picks (the pool: a turn at rest), or never when the owner dropped it.
+    public typealias Turn = @MainActor (@escaping @MainActor () -> Void) -> Void
+
     enum Step: Equatable {
         case render(CGSize)
         case restore
@@ -26,7 +36,8 @@ public final class AgentPaneNewTabPrefetch {
         public var starts = 0
         /// Renders: the parked page fitted to a split size (one layout of a page out of sight each).
         public var renders = 0
-        /// Times an ended prefetch fitted the parked page back to its own size (one more such layout).
+        /// Prefetches that ended with the parked page at a split size: its owner's next turn at rest fits it back
+        /// (one more such layout), unless a pane took the page first.
         public var restores = 0
         /// Prefetches that rendered their whole plan.
         public var finished = 0
@@ -40,19 +51,20 @@ public final class AgentPaneNewTabPrefetch {
 
     private var token: UUID?
     private let deadline = DemandTimer(owner: "NewTabSparePool.prefetch")
-    private var restoreParking: (@MainActor () -> Void)?
+    /// The running prefetch left the parked page at a split size.
+    private var rendered = false
 
     public init() {}
 
     public var active: Bool { token != nil }
 
+    /// Ends the prefetch. Lays nothing out (see the type's note): safe in any turn, a key's too.
     public func cancel() {
+        guard token != nil else { return }
         token = nil
         deadline.cancel()
-        let restore = restoreParking
-        restoreParking = nil
-        if restore != nil { counts.restores += 1 }
-        restore?()
+        if rendered { counts.restores += 1 }
+        rendered = false
     }
 
     public func start(
@@ -64,6 +76,7 @@ public final class AgentPaneNewTabPrefetch {
         generation: UInt64,
         full: CGSize,
         plan: [CGSize],
+        turn: @escaping Turn = { $0() },
         valid: @escaping @MainActor () -> Bool,
         finished: @escaping @MainActor () -> Void,
         invalidated: @escaping @MainActor () -> Void = {}
@@ -72,7 +85,7 @@ public final class AgentPaneNewTabPrefetch {
         let current = UUID()
         token = current
         counts.starts += 1
-        restoreParking = { [weak parking] in parking?.fit(to: full) }
+        rendered = false
         deadline.schedule(after: .seconds(3)) { @MainActor [weak self] in
             guard let self, self.token == current else { return }
             self.cancel()
@@ -97,10 +110,12 @@ public final class AgentPaneNewTabPrefetch {
                 return
             }
             self.counts.renders += 1
+            self.rendered = size != full // the plan's last render is the page's own size again
             view.isHidden = false
             view.redraw.when(view) { [weak self, weak view] in
                 guard let self, let view, self.token == current, view.superview === parking else { return }
-                view.redraw.rememberFrame(of: view, appearance: appearance) { render(index + 1) }
+                // The next size, or the end, in a later turn of the owner's: never in this frame's callback.
+                view.redraw.rememberFrame(of: view, appearance: appearance) { turn { render(index + 1) } }
             }
             parking.fit(to: size)
         }
@@ -121,11 +136,19 @@ public final class AgentPaneSplitPrefetch {
     public var active: Bool { renderer.active }
     public var counts: AgentPaneNewTabPrefetch.Counts { renderer.counts }
 
-    public func cancel() {
+    /// Ends a running prefetch (no layout). Its attempt stays noted: the same page, sizes, appearance and content
+    /// are not rendered again, so a prefetch that input or a deadline ended costs its renders once, not once per
+    /// turn at rest. A change of any of them is another attempt.
+    public func cancel() { renderer.cancel() }
+
+    /// The pool dropped its pages: the next page starts with no attempt noted.
+    public func forget() {
         lastAttempt = nil
         renderer.cancel()
     }
 
+    /// Whether a prefetch started.
+    @discardableResult
     public func start(
         view: AgentPaneView,
         parking: PageOffscreenParking,
@@ -136,96 +159,17 @@ public final class AgentPaneSplitPrefetch {
         full: CGSize,
         plan: [CGSize],
         attempt: [AnyHashable],
+        turn: @escaping AgentPaneNewTabPrefetch.Turn = { $0() },
         valid: @escaping @MainActor () -> Bool,
         finished: @escaping @MainActor () -> Void,
         invalidated: @escaping @MainActor () -> Void = {}
-    ) {
-        guard !plan.isEmpty, frames.image(size: full, appearance: appearance) != nil,
-              lastAttempt != attempt else { return }
+    ) -> Bool {
+        guard !renderer.active, !plan.isEmpty, frames.image(size: full, appearance: appearance) != nil,
+              lastAttempt != attempt else { return false }
         lastAttempt = attempt
         renderer.start(view: view, parking: parking, covers: covers, frames: frames,
                        appearance: appearance, generation: generation, full: full,
-                       plan: plan, valid: valid, finished: finished, invalidated: invalidated)
-    }
-}
-
-/// Frame operations shared by an app's parked New Tab spare and split prefetch.
-@MainActor
-public final class AgentPaneNewTabSpareFrames {
-    private let splitPrefetch = AgentPaneSplitPrefetch()
-
-    public init() {}
-
-    public var active: Bool { splitPrefetch.active }
-    /// What the split prefetch did since the pool was made.
-    public var prefetchCounts: AgentPaneNewTabPrefetch.Counts { splitPrefetch.counts }
-
-    /// What was done to the pages out of sight in `parking` since launch, for `debug.new_tab state` (`parked`):
-    /// ``PageOffscreenParking/Counts``, ``AgentPaneNewTabPrefetch/Counts`` and the refills' makes and holds
-    /// (``AgentPaneSpareRefiller/Counts``), with the size of the pane a Cmd-T fills now (`target`; 0 for none). A bench
-    /// reads it before and after an action: the difference is that action's layouts of pages nobody sees and its
-    /// Chromium show and hide flips.
-    public func parkedReport(_ parking: PageOffscreenParking, refills: AgentPaneSpareRefiller.Counts, target: CGSize?) -> [String: Double] {
-        let parked = parking.counts, splits = prefetchCounts
-        return [
-            "refill_makes": Double(refills.makes), "refill_held_input": Double(refills.heldForInput),
-            "refill_held_open": Double(refills.heldForOpen), "target_width": Double(target?.width ?? 0), "target_height": Double(target?.height ?? 0),
-            "pages": Double(parking.subviews.count), "fits": Double(parked.fits), "resizes": Double(parked.resizes),
-            "pages_resized": Double(parked.pagesResized), "page_layouts": Double(parked.pageLayouts),
-            "visibility_flips": Double(parked.visibilityFlips), "visibility_hides": Double(parked.hides),
-            "chrome_layouts": Double(parked.chromeLayouts), "fit_ms": parked.fitMilliseconds, "flip_ms": parked.flipMilliseconds,
-            "prefetch_starts": Double(splits.starts), "prefetch_renders": Double(splits.renders),
-            "prefetch_restores": Double(splits.restores), "prefetch_finished": Double(splits.finished),
-            "prefetch_invalidated": Double(splits.invalidated), "frame_generation": Double(AgentPaneNewTabFrame.shared.generation),
-        ]
-    }
-
-    public func cancel() { splitPrefetch.cancel() }
-
-    public func fit(
-        parking: PageOffscreenParking,
-        content: NSView,
-        size: CGSize,
-        opening: Bool,
-        views: [AgentPaneView],
-        snapshot: (AgentPaneView) -> Void
-    ) {
-        guard parking.frame == PageOffscreenParking.frame(in: content.bounds, size: size) else {
-            parking.fit(to: size)
-            if !opening { views.forEach(snapshot) }
-            return
-        }
-        if !opening { views.filter { $0.redraw.newTabFrameCaptureChanged == nil }.forEach(snapshot) }
-    }
-
-    public func snapshot(
-        _ view: AgentPaneView,
-        parking: PageOffscreenParking,
-        covers: AgentPaneSpareCovers,
-        parked: @escaping () -> Bool,
-        after: @escaping () -> Void
-    ) {
-        guard !active else { return }
-        covers.capture(view, parked: { _ in parked() }) { after() }
-    }
-
-    public func prefetch(
-        view: AgentPaneView,
-        parking: PageOffscreenParking,
-        covers: AgentPaneSpareCovers,
-        frames: AgentPaneNewTabFrame,
-        appearance: NSAppearance.Name?,
-        generation: UInt64,
-        full: CGSize,
-        plan: [CGSize],
-        attempt: [AnyHashable],
-        valid: @escaping @MainActor () -> Bool,
-        finished: @escaping @MainActor () -> Void,
-        invalidated: @escaping @MainActor () -> Void = {}
-    ) {
-        splitPrefetch.start(view: view, parking: parking, covers: covers, frames: frames,
-                            appearance: appearance, generation: generation, full: full,
-                            plan: plan, attempt: attempt, valid: valid,
-                            finished: finished, invalidated: invalidated)
+                       plan: plan, turn: turn, valid: valid, finished: finished, invalidated: invalidated)
+        return renderer.active
     }
 }

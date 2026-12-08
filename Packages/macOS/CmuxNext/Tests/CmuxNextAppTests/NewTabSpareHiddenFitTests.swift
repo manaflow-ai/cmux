@@ -13,7 +13,8 @@ import Testing
 /// (`fitSettle`); a key resize's spring outlasts that, so the fit (a hidden web page laid out at the new size,
 /// `PageOffscreenParking.fit`) ran in a motion frame: 3.6 ms of main thread in the p99 frames of the 4-terminal key resize
 /// (Time Profiler of job ed08902c). A spare that keeps its old size instead shows no cover on the next Cmd-T (review of
-/// #36266). Now the spare takes its pane's size in one background fit once the window's layout is still.
+/// #36266). Now the spare takes its pane's size in one background fit once the app rested (`AgentPaneParkedSpares`: the pool's
+/// quiet after the last layout change, with no input, open or layout motion under way).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"),
                   .closesItsWindows)
 struct NewTabSpareHiddenFitTests {
@@ -62,7 +63,7 @@ struct NewTabSpareHiddenFitTests {
             }
             #expect(sawMotion, "no frame of the springs was seen")
             #expect(sizesInMotion.isEmpty, "the hidden spare was laid out while the layout moved: \(start) -> \(sizesInMotion); \(steps)")
-            try await PasswordManagerRouteTests.until({ spare.frame.size == NewTabSparePool.newTabContentSize(in: pane) }, within: .seconds(2),
+            try await PasswordManagerRouteTests.until({ spare.frame.size == NewTabSparePool.newTabContentSize(in: pane) }, within: .seconds(6),
                                                       report: { "after the landing the spare is \(spare.frame.size), its pane's content is \(NewTabSparePool.newTabContentSize(in: pane)); \(steps)" })
         }
     }
@@ -93,7 +94,7 @@ struct NewTabSpareHiddenFitTests {
             content.layoutSubtreeIfNeeded()
             let size = NewTabSparePool.newTabContentSize(in: pane)
             try #require(size != spare.frame.size, "the pane kept the spare's size (\(size)): nothing to follow")
-            try await PasswordManagerRouteTests.until({ spare.frame.size == size }, within: .seconds(2),
+            try await PasswordManagerRouteTests.until({ spare.frame.size == size }, within: .seconds(6),
                                                       report: { "the spare is \(spare.frame.size), its pane's content is \(size)" })
             let openings = pool.openings.count
             if !used {
@@ -150,7 +151,7 @@ struct NewTabSpareHiddenFitTests {
                 note()
             }
             let final = NewTabSparePool.newTabContentSize(in: pane)
-            try await PasswordManagerRouteTests.until({ note(); return spare.frame.size == final }, within: .seconds(2),
+            try await PasswordManagerRouteTests.until({ note(); return spare.frame.size == final }, within: .seconds(6),
                                                       report: { "the spare is \(spare.frame.size), its pane's content is \(final)" })
             #expect(sizes.count == 2, "the hidden spare was laid out \(sizes.count - 1) times for one series of steps: \(sizes)")
         }

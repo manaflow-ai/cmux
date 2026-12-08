@@ -82,7 +82,7 @@ enum DebugNewTab {
             "openings": .array(pool.openings.map(opening)), "pictures": .object(AgentPaneNewTabFrame.shared.report.mapValues { .number($0) }), "web_setup": .string("\(pool.webKit.state)"),
             "capacity": .number(Double(pool.capacity)), "events": .array(pool.slot.journal.lines.map(JSONValue.string)), // what the queue did, in order
             "target_window": pool.target.map { .number(Double($0.windowNumber)) } ?? .null,
-            "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null, "parked": .object(pool.spareFrames.parkedReport(pool.parking, refills: pool.refills.counts, target: pool.targetPaneSize).mapValues { .number($0) }), // parked pages' layouts and flips
+            "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null, "parked": .object(pool.parked.report(refills: pool.refills.counts).mapValues { .number($0) }), // parked pages' layouts and flips
             "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null, "memory_pressure": .bool(pool.pressured), // no spare until a warm reads normal
             "cef_pages_total": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef }.count)),
             "cef_pages_with_webkit": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef && $0.webKitViewIfLoaded != nil }.count)),
