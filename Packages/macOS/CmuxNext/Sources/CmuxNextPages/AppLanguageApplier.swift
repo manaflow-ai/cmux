@@ -108,7 +108,6 @@ public final class AppLanguageApplier {
     /// script because the same URL now resolves to the downloaded pack through the scheme handler.
     private static func refreshToPages(_ code: String?) {
         DesignSettings.shared.appLanguage = code
-        LanguagePackRevision.shared.count &+= 1
         for page in PageRegistry.pages() { page.applyLanguage(refresh: true) }
     }
 }

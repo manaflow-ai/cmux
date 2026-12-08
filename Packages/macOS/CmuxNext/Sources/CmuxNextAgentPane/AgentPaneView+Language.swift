@@ -16,7 +16,7 @@ extension AgentPaneView {
 
     /// The old host only: `AppLanguageApplier` pushes every change to the registered pages, which
     /// the page host's ``PageWebView`` is and the old host's web view is not. A language pack that
-    /// becomes active (``LanguagePackRevision``) refreshes the document's locale
+    /// becomes active (it swaps the bundle that answers this module's strings) refreshes the document's locale
     /// table too: a NIGHTLY's chats restored at launch load before the pack is in, and without it
     /// they stayed in English while Settings, a registered page, switched (`Working for`, `Thinking`,
     /// the composer's placeholder in a Japanese or Chinese app).
@@ -24,11 +24,12 @@ extension AgentPaneView {
         guard page == nil else { return }
         // task-owner: this pane (cancelled in close() and deinit); event-driven (Observation).
         languageObservation = Task { [weak self] in
-            var revision = LanguagePackRevision.shared.count
-            for await change in ObservationStream({ LanguageFollow(DesignSettings.shared, LanguagePackRevision.shared) }) {
+            var last = LanguageFollow()
+            for await change in ObservationStream({ LanguageFollow() }) {
                 guard let self else { return }
-                let packChanged = change.packRevision != revision
-                revision = change.packRevision
+                // The same language read from another bundle: a pack became active (or went away).
+                let packChanged = change.code == last.code && change.strings != last.strings
+                last = change
                 self.applyLanguage(refresh: packChanged)
             }
         }
@@ -50,13 +51,15 @@ extension AgentPaneView {
     }
 }
 
-/// What the old host's document follows: the app's language and the active pack's revision.
+/// What the old host's document follows: the app's language, and the bundle that answers this
+/// module's strings in it. ``AppLanguage`` reports a pack activation to Observation like a language
+/// change, and the answer moves from the app's bundle to the pack's copy.
 private struct LanguageFollow: Equatable, Sendable {
     let code: String?
-    let packRevision: Int
+    let strings: String
 
-    @MainActor init(_ settings: DesignSettings, _ packs: LanguagePackRevision) {
-        code = settings.appLanguage
-        packRevision = packs.count
+    @MainActor init() {
+        code = DesignSettings.shared.appLanguage
+        strings = Bundle.localizedModule.bundlePath
     }
 }

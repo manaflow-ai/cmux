@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
 import Foundation
@@ -51,6 +52,23 @@ struct AgentPaneLanguageTests {
         let before = DesignSettings.shared.appLanguage
         defer { DesignSettings.shared.appLanguage = before }
         DesignSettings.shared.appLanguage = "zh-Hans"
+        // This module's bundle in Chinese, as the app's AppLanguageApplier adopts it, and a pack that
+        // holds the module's zh-Hans table (a NIGHTLY's download).
+        let module = Bundle.moduleResources
+        let root = FileManager.default.temporaryDirectory.appending(path: "pane-pack-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let lproj = root.appending(path: module.bundleURL.lastPathComponent, directoryHint: .isDirectory)
+            .appending(path: "zh-Hans.lproj", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
+        try Data("\"agentPane.acpmuxDaemon.title\" = \"cmux 守护进程\";".utf8).write(to: lproj.appending(path: "Localizable.strings"))
+        let language = AppLanguage()
+        language.adopt(module)
+        language.set("zh-Hans")
+        defer {
+            Bundle.deactivateLanguagePack()
+            language.languagePackChanged()
+            language.set(nil)
+        }
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
         defer { view.close() }
         var scripts: [String] = []
@@ -58,7 +76,8 @@ struct AgentPaneLanguageTests {
         let refreshed = PageWebView.languageScript("zh-Hans", refresh: true)
         #expect(!scripts.contains(refreshed))
 
-        LanguagePackRevision.shared.count &+= 1
+        Bundle.activateLanguagePack(root: root)
+        language.languagePackChanged()
         try await Self.until { scripts.contains(refreshed) }
         #expect(scripts.contains(refreshed))
     }
