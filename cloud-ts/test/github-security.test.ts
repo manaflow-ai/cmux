@@ -5,7 +5,9 @@ import { join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import type { CreateThreadRequest, FromControl, MachineInfo, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
 import {
+  GITHUB_ENV,
   GITHUB_NS,
+  GITHUB_PROXY_PLACEHOLDER_TOKEN,
   type GithubMachineStatus,
   type GithubProxyRequest,
   type GithubProxyResponse,
@@ -23,7 +25,8 @@ import {
   useMyGitHubLogin,
 } from "../apps/cmux-bridge/src/github.ts";
 import { CloudClient as RealCloudClient } from "../packages/client/src/index.ts";
-import { githubFeature, type GithubTokenSource } from "../server/control/src/features/github.ts";
+import { githubFeature, isTransparentEgress, type GithubTokenSource } from "../server/control/src/features/github.ts";
+import { gitCredential } from "../server/control/src/features/repos.ts";
 import { snapshotHooks } from "../server/control/src/features/snapshot-hooks.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest } from "../server/control/src/features/types.ts";
 import { start } from "../server/control/src/main.ts";
@@ -812,6 +815,212 @@ describe("security: PlatformEdge (CLOUD_TS_GITHUB_EDGE_URL) zero-token zero-expi
     } finally {
       app.stop();
       edgeServer.stop(true);
+    }
+  }, 60_000);
+});
+
+describe("security: transparent network-boundary GitHub egress (CLOUD_TS_GITHUB_TRANSPARENT_EGRESS=1)", () => {
+  test("isTransparentEgress parses truthy flags, machineEnv forwards it, and provider suppresses raw App tokens for repo.ensure", async () => {
+    expect(isTransparentEgress({ [GITHUB_ENV.transparentEgress]: "1" })).toBe(true);
+    expect(isTransparentEgress({ [GITHUB_ENV.transparentEgress]: "true" })).toBe(true);
+    expect(isTransparentEgress({ [GITHUB_ENV.transparentEgress]: "ON" })).toBe(true);
+    expect(isTransparentEgress({ [GITHUB_ENV.transparentEgress]: "0" })).toBe(false);
+    expect(isTransparentEgress({ [GITHUB_ENV.transparentEgress]: "false" })).toBe(false);
+    expect(isTransparentEgress({})).toBe(false);
+
+    const makeHarness = async (transparent: boolean) => {
+      const gh = fakeGithub(() => Date.parse("2026-12-01T00:00:00Z"));
+      const feature = githubFeature({ fetch: gh.fetch, now: () => Date.parse("2026-12-01T00:00:00Z") });
+      const sql = new BunSql(":memory:");
+      const ctx = {
+        sql,
+        env: {
+          ...ENV,
+          ...(transparent ? { [GITHUB_ENV.transparentEgress]: "1" } : {}),
+        },
+        control: {
+          getThread: () => undefined,
+          listThreads: () => [],
+          getMachine: () => undefined,
+        },
+        sendToMachine: () => true,
+        requestMachine: async () => ({}),
+        routeTag: () => "",
+        waitUntil: () => {},
+      } as unknown as FeatureCtx;
+      await feature.init!(ctx);
+      const routes = feature.routes!(ctx);
+      const call = async (key: string, url = "http://cloud.test/x") => {
+        const u = new URL(url);
+        const r = routes[key]!;
+        const handler: RouteHandler = typeof r === "function" ? r : r.handler;
+        const principal = typeof r === "function" ? { kind: "user" as const, userId: "u1", teamId: "t1", role: "admin" as const } : null;
+        const req = new Request(u, { method: key.split(" ")[0], headers: { accept: "application/json" } }) as RouteRequest;
+        Object.defineProperty(req, "params", { value: {} });
+        return handler(req, { principal, url: u });
+      };
+      const conn = (await (await call("POST /v1/github/connect")).json()) as { state: string };
+      const cb = await call("GET /v1/github/callback", `http://cloud.test/v1/github/callback?installation_id=101&setup_action=install&state=${conn.state}&code=good-code`);
+      expect(cb.status).toBe(200);
+      return { feature, ctx };
+    };
+
+    const transparentH = await makeHarness(true);
+    const normalH = await makeHarness(false);
+    const dummyMachine: MachineInfo = { id: "m1", name: "m1", size: "sm", state: "ready", driver: "local", createdAt: 0, lastActiveAt: 0, pooled: false, teamId: "t1" };
+    try {
+      const transparentEnv = await transparentH.feature.machineEnv!(dummyMachine, transparentH.ctx);
+      expect(transparentEnv).toMatchObject({
+        [GITHUB_ENV.transparentEgress]: "1",
+      });
+      const normalEnv = await normalH.feature.machineEnv!(dummyMachine, normalH.ctx);
+      expect(normalEnv[GITHUB_ENV.transparentEgress]).toBeUndefined();
+
+      // With transparent egress enabled, provider returns null so repo.ensure sends ZERO raw App tokens into the VM.
+      const transparentCred = await gitCredential(transparentH.ctx, {
+        url: `${WEB}/acme/app.git`,
+        teamId: "t1",
+        userId: "u1",
+      });
+      expect(transparentCred).toBeNull();
+
+      // With transparent egress disabled, provider returns the App token as before.
+      const normalCred = await gitCredential(normalH.ctx, {
+        url: `${WEB}/acme/app.git`,
+        teamId: "t1",
+        userId: "u1",
+      });
+      expect(normalCred?.token).toStartWith("ghs_101_app_");
+    } finally {
+      transparentH.feature.shutdown?.(transparentH.ctx);
+      normalH.feature.shutdown?.(normalH.ctx);
+    }
+  });
+
+  test("VM leaves https://github.com/ unrewritten, suppresses git credential get, passes sentinel GH_TOKEN in gh wrapper, and coexists with Mac proxy per-repo", async () => {
+    const dataDir = join(tmp, "transparent-egress-data");
+    let tokenSourceCalls = 0;
+    const app = await start({
+      port: 0,
+      dataDir,
+      pool: {},
+      warmAgents: "",
+      idlePauseMs: 0,
+      development: false,
+      features: [
+        githubFeature({
+          fetch: fakeGithub(Date.now).fetch,
+          tokenSource: async () => {
+            tokenSourceCalls++;
+            return { token: "ghs_should_never_enter_vm", expiresAt: Date.now() + 3600_000 };
+          },
+        }),
+      ],
+      env: {
+        ...process.env,
+        CLOUD_TS_GITHUB_WEB_URL: "https://github.com",
+        [GITHUB_ENV.transparentEgress]: "1",
+      },
+    });
+
+    try {
+      const mRes = (await fetch(`${app.url}/v1/machines`, { method: "POST", body: JSON.stringify({ size: "sm" }) }).then((r) => r.json())) as { machine: MachineInfo };
+      const deadline = Date.now() + 20_000;
+      while (!app.control.isLinked(mRes.machine.id)) {
+        if (Date.now() > deadline) throw new Error("machine did not link");
+        await Bun.sleep(10);
+      }
+
+      const mStatus = await app.control.ctx.requestMachine<GithubMachineStatus>(mRes.machine.id, GITHUB_NS, "status");
+      // 1. No loopback proxy started when no Mac proxy session is active.
+      expect(mStatus.proxyUrl).toBeNull();
+      expect(existsSync(join(mStatus.ghConfigDir, "hosts.yml"))).toBe(false);
+
+      const home = (await app.control.exec(mRes.machine.id, ["/bin/sh", "-c", 'echo "$CLOUD_TS_HOME"'])).stdout.trim();
+      const gitConfigPath = join(home, ".cloud-ts", "github", "gitconfig");
+      expect(readFileSync(gitConfigPath, "utf8")).not.toContain("insteadOf");
+
+      // 2. git-credential-cloud-ts get returns empty and NEVER pulls a raw token from the control plane.
+      const credGet = await app.control.exec(mRes.machine.id, [
+        "/bin/sh",
+        "-c",
+        `printf 'protocol=https\\nhost=github.com\\npath=acme/app.git\\n\\n' | "${mStatus.binDir}/git-credential-cloud-ts" get`,
+      ]);
+      expect(credGet.code).toBe(0);
+      expect(credGet.stdout.trim()).toBe("");
+      expect(tokenSourceCalls).toBe(0);
+
+      // 3. gh wrapper passes ONLY the non-secret sentinel GH_TOKEN=cmux-egress-proxy and preserves args untouched.
+      const fakeBin = join(dataDir, "fakebin-transparent");
+      mkdirSync(fakeBin, { recursive: true });
+      writeFileSync(
+        join(fakeBin, "gh"),
+        `#!/bin/sh\necho "GH_TOKEN=$GH_TOKEN API=$GITHUB_API_URL ARGS=$*"\n`,
+      );
+      chmodSync(join(fakeBin, "gh"), 0o755);
+
+      const runGh = (args: string, extraEnv = "") =>
+        app.control.exec(mRes.machine.id, [
+          "/bin/sh",
+          "-c",
+          `unset GH_TOKEN GITHUB_TOKEN GITHUB_API_URL; ${extraEnv} export GH_CONFIG_DIR=/nonexistent PATH="${mStatus.binDir}:${fakeBin}:/usr/bin:/bin"; gh ${args}`,
+        ]);
+
+      const prCreate = await runGh('pr create --title "Ship it" --body "Transparent" -R acme/app');
+      expect(prCreate.code).toBe(0);
+      expect(prCreate.stdout.trim()).toBe(`GH_TOKEN=${GITHUB_PROXY_PLACEHOLDER_TOKEN} API= ARGS=pr create --title Ship it --body Transparent -R acme/app`);
+      expect(prCreate.stdout).not.toMatch(/gh[ps]_/);
+
+      const issueList = await runGh("issue list -R acme/app --state open");
+      expect(issueList.code).toBe(0);
+      expect(issueList.stdout.trim()).toBe(`GH_TOKEN=${GITHUB_PROXY_PLACEHOLDER_TOKEN} API= ARGS=issue list -R acme/app --state open`);
+
+      const ghApi = await runGh("api repos/acme/app/pulls");
+      expect(ghApi.code).toBe(0);
+      expect(ghApi.stdout.trim()).toBe(`GH_TOKEN=${GITHUB_PROXY_PLACEHOLDER_TOKEN} API= ARGS=api repos/acme/app/pulls`);
+      expect(tokenSourceCalls).toBe(0);
+
+      // 4. Coexistence with Mac reverse proxy: ONLY alice/mac-repo gets rewritten in p.gitConfig; acme/app stays direct!
+      await app.control.ctx.requestMachine(mRes.machine.id, GITHUB_NS, "proxy.session", {
+        sessionId: "sess_mac_coexist",
+        repo: "alice/mac-repo",
+        user: "alice",
+        host: "github.com",
+        enabled: true,
+      });
+
+      const coexistStatus = await app.control.ctx.requestMachine<GithubMachineStatus>(mRes.machine.id, GITHUB_NS, "status");
+      expect(coexistStatus.proxyUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+
+      const coexistGitCfg = readFileSync(gitConfigPath, "utf8");
+      expect(coexistGitCfg).toContain(`[url "${coexistStatus.proxyUrl}/git/github.com/alice/mac-repo.git"]`);
+      expect(coexistGitCfg).toContain('insteadOf = "https://github.com/alice/mac-repo.git"');
+      expect(coexistGitCfg).toContain(`[url "${coexistStatus.proxyUrl}/git/github.com/alice/mac-repo"]`);
+      expect(coexistGitCfg).toContain('insteadOf = "https://github.com/alice/mac-repo"');
+      // Must NOT write a blanket https://github.com/ rewrite!
+      expect(coexistGitCfg).not.toContain('insteadOf = "https://github.com/"');
+      expect(coexistGitCfg).not.toContain("acme/app");
+
+      // Inside the Mac proxy session: alice/mac-repo uses Mac proxy, while acme/app still uses transparent egress!
+      const macGh = await runGh("api repos/alice/mac-repo/pulls -R alice/mac-repo", "export CLOUD_TS_GITHUB_SESSION=sess_mac_coexist;");
+      expect(macGh.code).toBe(0);
+      expect(macGh.stdout).toContain(`API=${coexistStatus.proxyUrl}/api`);
+      expect(macGh.stdout).toContain(`ARGS=api ${coexistStatus.proxyUrl}/api/repos/alice/mac-repo/pulls -R alice/mac-repo`);
+
+      const appGh = await runGh("pr list -R acme/app", "export CLOUD_TS_GITHUB_SESSION=sess_mac_coexist;");
+      expect(appGh.code).toBe(0);
+      expect(appGh.stdout.trim()).toBe(`GH_TOKEN=${GITHUB_PROXY_PLACEHOLDER_TOKEN} API= ARGS=pr list -R acme/app`);
+
+      // Disabling the Mac proxy session tears down the loopback rewrite cleanly.
+      await app.control.ctx.requestMachine(mRes.machine.id, GITHUB_NS, "proxy.session", {
+        sessionId: "sess_mac_coexist",
+        enabled: false,
+      });
+      const afterDisable = await app.control.ctx.requestMachine<GithubMachineStatus>(mRes.machine.id, GITHUB_NS, "status");
+      expect(afterDisable.proxyUrl).toBeNull();
+      expect(readFileSync(gitConfigPath, "utf8")).not.toContain("insteadOf");
+    } finally {
+      app.stop();
     }
   }, 60_000);
 });

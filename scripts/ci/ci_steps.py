@@ -432,6 +432,15 @@ def named_input(glob: str) -> bool:
     return "**" not in glob
 
 
+def input_lines_to_add(inputs: list[str] | tuple[str, ...], files: list[str]) -> list[str]:
+    """The exact `inputs = [...]` lines (one `DIR/*` per directory, sorted) a step needs so every file in FILES matches
+    one of its named inputs. `**` is not an option: a `**` input leaves the step to the post-merge batch (named_input).
+    Empty when every file is already routed."""
+    named = [glob_pattern(g) for g in inputs if named_input(g)]
+    dirs = sorted({f.rsplit("/", 1)[0] + "/*" for f in files if not any(p.match(f) for p in named)})
+    return [f'  "{d}",' for d in dirs]
+
+
 def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
