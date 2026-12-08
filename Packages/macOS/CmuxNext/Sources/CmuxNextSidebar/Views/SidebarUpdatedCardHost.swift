@@ -62,7 +62,7 @@ final class SidebarUpdatedCardHost: NSView {
     /// material: the compact surface or page paints the tint over it.
     let glass = GlassPanelView(cornerRadius: LayoutGrid.composerRadius) // glass-level-allow: the material only; the page paints the composer's popover-level tint over it
     /// The compact card's only fill and rim, sized by sidebar layout with the workspace group cards.
-    let compactSurface = CardSurfaceView(cornerRadius: LayoutGrid.composerRadius)
+    let nativeCardSurface = CardSurfaceView(cornerRadius: LayoutGrid.composerRadius)
     /// The glass's frame for the preview height it was last laid out at.
     private(set) var glassFrame = NSRect.zero
     /// The glass's frame before a close that is still running: the preview still shows there, so the
@@ -262,7 +262,7 @@ final class SidebarUpdatedCardHost: NSView {
             // Inside the setting's write: the layout and display this asks for read the new values.
             MainDelivery().run {
                 guard let self, self.card != nil else { return }
-                self.compactSurface.needsDisplay = true
+                self.nativeCardSurface.needsDisplay = true
                 self.needsLayout = true
                 self.onHeightChange?()
             }
@@ -338,10 +338,10 @@ final class SidebarUpdatedCardHost: NSView {
         pictureLayer.contentsGravity = .resize
         pictureLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
         addSubview(glass)
-        compactSurface.takesThemeTint = true
-        compactSurface.usesWebAppearance = true
-        compactSurface.isHidden = true
-        addSubview(compactSurface)
+        nativeCardSurface.takesThemeTint = true
+        nativeCardSurface.usesWebAppearance = true
+        nativeCardSurface.isHidden = true
+        addSubview(nativeCardSurface)
         pictureView.setAccessibilityElement(false)
         pictureView.wantsLayer = true
         pictureView.autoresizingMask = [.width, .height]
@@ -500,9 +500,9 @@ final class SidebarUpdatedCardHost: NSView {
         let rect = cardRect
         let paintsSurface = drawn ? island?.nativeCardSurface == true : showsPicture && pictureNeedsSurface
         Motion.withoutAnimation {
-            compactSurface.isHidden = !paintsSurface || rect.isEmpty
-            compactSurface.cornerRadius = glass.cornerRadius
-            compactSurface.frame = rect
+            nativeCardSurface.isHidden = !paintsSurface || rect.isEmpty
+            nativeCardSurface.cornerRadius = glass.cornerRadius
+            nativeCardSurface.frame = rect
         }
         // On the title line, at the corner's trailing inset (the glass laid out first: its corner follows the zoom).
         let corner = Metrics.cornerControl(outerRadius: glass.cornerRadius, side: Self.closeSide)

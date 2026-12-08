@@ -108,8 +108,8 @@ struct UpdatedCardKeptPictureTests {
         host.pictures.save(png: png, for: key, needsSurface: true)
         host.layout()
         #expect(host.showsPicture)
-        #expect(!host.compactSurface.isHidden)
-        #expect(host.compactSurface.frame == host.cardRect)
+        #expect(!host.nativeCardSurface.isHidden)
+        #expect(host.nativeCardSurface.frame == host.cardRect)
 
         let island = try #require(surfaces.islands.last)
         island.nativeCardSurface = true
@@ -118,8 +118,8 @@ struct UpdatedCardKeptPictureTests {
         for width in widths {
             host.setFrameSize(NSSize(width: width, height: Self.size.height))
             host.layoutSubtreeIfNeeded()
-            #expect(host.compactSurface.frame.width == width)
-            #expect(!host.compactSurface.isHidden)
+            #expect(host.nativeCardSurface.frame.width == width)
+            #expect(!host.nativeCardSurface.isHidden)
             #expect(host.glass.isHidden)
         }
         #expect(!host.showsPicture)
