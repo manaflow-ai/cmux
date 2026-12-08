@@ -58,7 +58,7 @@ fn errno() -> i32 {
 /// Classify one directory's filesystem from its magic, inode flags, and XFS
 /// geometry result. Errors include the magic so refusal diagnostics identify
 /// the unverified filesystem. `flags` and `xfs_geometry` use errno values.
-pub(crate) fn classify(
+pub fn classify(
     magic: u64,
     flags: Result<c_long, i32>,
     xfs_geometry: Result<u32, i32>,
@@ -86,7 +86,7 @@ pub(crate) fn classify(
 
 /// Verify the filesystem mounted at a held directory fd. The fd is borrowed
 /// only for these bounded fstatfs/ioctl calls; no path is reconstructed here.
-pub(crate) fn verify_dir(fd: BorrowedFd<'_>) -> Result<(), String> {
+pub fn verify_dir(fd: BorrowedFd<'_>) -> Result<(), String> {
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::fstatfs(fd.as_raw_fd(), &mut fs) } < 0 {
         return Err(format!("fstatfs failed for directory: errno {}", errno()));
@@ -135,6 +135,6 @@ pub(crate) fn verify_dir(fd: BorrowedFd<'_>) -> Result<(), String> {
 
 /// The classifier tests use finite tables; the real checks cover tmpfs and
 /// ext4 when available on the runner and report unsupported runner mounts.
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "lookup_tests.rs"]
 mod tests;

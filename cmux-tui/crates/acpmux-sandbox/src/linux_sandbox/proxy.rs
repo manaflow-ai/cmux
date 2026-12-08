@@ -27,9 +27,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_TUNNELS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NetPolicy {
+pub struct NetPolicy {
     /// API port and whether its route is loopback (never opens external egress).
-    pub(crate) api: Option<(u16, bool)>,
+    pub api: Option<(u16, bool)>,
 }
 
 fn normalized(ip: IpAddr) -> IpAddr {
@@ -42,7 +42,7 @@ fn normalized(ip: IpAddr) -> IpAddr {
 /// Seatbelt port policy, tightened for metadata and non-unicast destinations.
 /// The loopback API exception describes only `serve_forward`; the proxy excludes it.
 /// Embedded-address iteration stops after four candidates; recursion ends at IPv4.
-pub(crate) fn allowed(policy: &NetPolicy, addr: SocketAddr) -> bool {
+pub fn allowed(policy: &NetPolicy, addr: SocketAddr) -> bool {
     if let IpAddr::V6(v6) = addr.ip() {
         let s = v6.segments();
         let b = v6.octets();
@@ -94,7 +94,7 @@ pub(crate) fn allowed(policy: &NetPolicy, addr: SocketAddr) -> bool {
 
 /// Stop condition: `stop` cancellation or accept failure, including every tunnel.
 /// Accepts at most 256 live connections; headers are limited to 16 KiB and 30 s.
-pub(crate) async fn serve_proxy(
+pub async fn serve_proxy(
     listener: std::net::TcpListener,
     policy: NetPolicy,
     stop: CancellationToken,
@@ -110,7 +110,7 @@ pub(crate) async fn serve_proxy(
 /// Forward raw TCP to exactly the supplied loopback API endpoint, never a hostname.
 /// Stop condition: `stop` cancellation or accept failure, including every tunnel.
 /// The caller supplies the API port; no other loopback destination is reachable.
-pub(crate) async fn serve_forward(
+pub async fn serve_forward(
     listener: std::net::TcpListener,
     target: SocketAddr,
     stop: CancellationToken,
@@ -359,6 +359,6 @@ where
 
 /// Table loops stop at their finite inputs. Test services stop on cancellation
 /// (or runtime teardown after a panic); test waits have the `bounded` deadline.
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "proxy_tests.rs"]
 mod tests;
