@@ -102,6 +102,10 @@ path = "tests/test_nightly_git_token_env.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_golden.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_guard_steps.py"
 lane = "linux-guard"
 
@@ -282,8 +286,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_same_sha.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_next_same_sha.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_next_rolling_dmg_identity.py"
@@ -362,6 +365,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_promotion_admission.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_prebuild.py"
 lane = "linux-guard"
 
 [[test]]
