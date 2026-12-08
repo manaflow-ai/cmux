@@ -6,7 +6,7 @@ nonisolated extension SidebarLayout {
         var members: [String: [Int]] = [:]
         for (index, node) in nodes.enumerated() {
             guard case let .workspace(ws) = node else { continue }
-            let folder = ws.folder ?? ""
+            let folder = ws.groupingFolder ?? ""
             if members[folder] == nil { folders.append(folder) }
             members[folder, default: []].append(index)
         }

@@ -168,7 +168,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         // workspaces' second line; the computer itself lives in Cloud/machines.
         // An empty computer shows nothing, unless no computer has a row (the
         // first one keeps its empty placeholder, a drop target).
-        let listsAnyMachineRow = sections.contains { $0.machine != nil && !$0.nodes.isEmpty }
+        let machinesWithRows = sections.reduce(0) { $0 + ($1.machine != nil && !$1.nodes.isEmpty ? 1 : 0) }
         var previousWasMachine = false
         // After a document section with no groups, what the next section adds: the row spacing under its block, or
         // nothing under its drop zone (or the drop's gap there), whose row already ends with it. nil: a section gap.
@@ -273,7 +273,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             let flat = o.flattensMachines && section.machine != nil && !Self.keepsHeaderInOneList(section)
             // Projects and Recents: a computer whose rows all went to Recents lists nothing here.
             if recents != nil && section.machine != nil && nodes.isEmpty && !gapHere { continue }
-            if flat && nodes.isEmpty && !gapHere && (listsAnyMachineRow || shownEmptyMachine) { continue }
+            if flat && nodes.isEmpty && !gapHere && (machinesWithRows > 0 || shownEmptyMachine) { continue }
             if flat && nodes.isEmpty { shownEmptyMachine = true }
             // A Cloud machine with no workspace (paused, or still connecting) lists nothing in one list, as before it had a header;
             // a remote group the person made keeps its header empty.
@@ -384,7 +384,7 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                 if case .workspace = entry.node { false } else { true }
             }
 
-            let byFolder = o.groupsByFolder && section.machine != nil && machineCount == 1 && !filtering
+            let byFolder = o.groupsByFolder && section.machine != nil && machinesWithRows <= 1 && !filtering
             guard byFolder else {
                 let fold = SidebarDoneFoldID(section: section.id, group: nil)
                 let tree = Self.treeRows(nodes.map { $0.node }, tree: o.sessionTree, filtering: filtering)
