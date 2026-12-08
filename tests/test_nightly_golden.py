@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -49,7 +51,7 @@ class RecordTest(unittest.TestCase):
         with mock.patch.object(golden, "gh_call", side_effect=lambda *a, **k: calls.append(a) or True), \
                 mock.patch.object(golden, "move_golden") as move, \
                 mock.patch.object(golden, "alert", return_value=0) as alert:
-            golden.record("o/r", "a" * 40, result, golden.error_line(log), "https://run")
+            golden.record("o/r", "a" * 40, result, log, "https://run")
         return calls, move, alert
 
     def test_success_sets_the_status_and_moves_the_ref(self):
@@ -74,29 +76,7 @@ class RecordTest(unittest.TestCase):
         with mock.patch.object(golden, "gh_call", return_value=False), \
                 mock.patch.object(golden, "move_golden"), mock.patch.object(golden, "alert", return_value=0):
             self.assertEqual(golden.record("o/r", "a" * 40, "success", "", "https://run"), 1)
-            self.assertEqual(golden.record("o/r", "a" * 40, "failure", "", "https://run"), 1)
-
-    def test_verdict_can_replay_a_green_compile_after_a_lost_status(self):
-        sha = "c" * 40
-        args = ["record", "--repo", "o/r", "--sha", sha, "--result", "success",
-                "--diagnostic", "", "--run-url", "https://run"]
-        with mock.patch.object(golden, "gh_call", side_effect=[False, True]) as gh, \
-                mock.patch.object(golden, "move_golden", return_value=True) as move:
-            self.assertEqual(golden.main(args), 1)
-            self.assertEqual(golden.main(args), 0)
-        self.assertEqual(gh.call_args_list[0], gh.call_args_list[1])
-        self.assertEqual(gh.call_args.args[0], f"repos/o/r/statuses/{sha}")
-        self.assertEqual(move.call_args_list, [mock.call("o/r", sha)] * 2)
-
-    def test_the_compact_diagnostic_is_used_without_a_log(self):
-        line = "-" + golden.error_line(SWIFT_ERROR)
-        sha = "a" * 40
-        with mock.patch.object(golden, "gh_call", return_value=True) as gh, \
-                mock.patch.object(golden, "alert", return_value=0) as alert:
-            self.assertEqual(golden.main(["record", "--repo", "o/r", "--sha", sha, "--result", "failure",
-                                          f"--diagnostic={line}", "--run-url", "https://run"]), 0)
-        self.assertIn("state=failure", gh.call_args.args)
-        alert.assert_called_once_with("o/r", sha, line, "golden compile", "https://run")
+            self.assertEqual(golden.record("o/r", "a" * 40, "failure", NOISE, "https://run"), 1)
 
 
 class MoveGoldenTest(unittest.TestCase):
@@ -194,16 +174,18 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
-        fetch, push = [c.args[0] for c in run.call_args_list]
-        # the shallow checkout learns the ref's commit first, so the push sends the difference, not the tree
-        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
-        cmd, kw = push, run.call_args.kwargs
+        # one git call, the push: no fetch first (run 47938801110: a fetch killed at 90 s left .git/shallow.lock and
+        # every later fetch died on it), and push.negotiate keeps the depth-1 checkout from sending sha's whole tree
+        self.assertEqual(run.call_count, 1)
+        cmd, kw = run.call_args.args[0], run.call_args.kwargs
         self.assertEqual(cmd[:2], ["git", "push"])
         self.assertIn(f"--force-with-lease=refs/golden/compile:{self.A}", cmd)
         self.assertEqual(cmd[-2:], ["https://github.com/o/r.git", f"{self.B}:refs/golden/compile"])
         self.assertFalse(any("tok-secret" in part or part.startswith("+") for part in cmd))
-        self.assertEqual(kw["env"]["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
-        self.assertTrue(kw["env"]["GIT_CONFIG_VALUE_0"].startswith("AUTHORIZATION: basic "))
+        env = kw["env"]
+        config = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        self.assertEqual(config.get("push.negotiate"), "true")
+        self.assertTrue(config["http.https://github.com/.extraheader"].startswith("AUTHORIZATION: basic "))
 
     def test_push_ref_fails_soft(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
@@ -217,11 +199,6 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden.subprocess, "run") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
             run.assert_not_called()
-        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
-                mock.patch.object(golden.subprocess, "run",
-                                  return_value=subprocess.CompletedProcess([], 128, "", "fatal: 503")) as run:
-            self.assertFalse(golden.push_ref("o/r", self.B, self.A))
-            self.assertEqual(run.call_count, 1)  # a failed fetch never pushes the whole tree
         with mock.patch.object(golden.subprocess, "run") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, ""))
             run.assert_not_called()
@@ -231,6 +208,74 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden, "move_golden", return_value=False), \
                 mock.patch.object(golden, "alert", return_value=0):
             self.assertEqual(golden.record("o/r", self.B, "success", "", "https://run"), 1)
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class PushRefRealGitTest(unittest.TestCase):
+    """push_ref against a real bare repo, from a depth-1 checkout like the golden job's (run 47938801110)."""
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="golden-push-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        src = self.tmp / "src"
+        self.git("init", "-q", "-b", "main", str(src))
+        for k, v in (("user.email", "t@t"), ("user.name", "t")):
+            self.git("config", k, v, cwd=src)
+        (src / "d").mkdir()
+        for i in range(60):
+            (src / "d" / f"f{i}").write_text(f"{i}\n" * 200)
+        self.git("add", "-A", cwd=src)
+        self.git("commit", "-qm", "base", cwd=src)
+        self.old = self.git("rev-parse", "HEAD", cwd=src)
+        (src / "d" / "f1").write_text("changed\n")
+        self.git("commit", "-qam", "new", cwd=src)
+        self.new = self.git("rev-parse", "HEAD", cwd=src)
+        (src / "d" / "f2").write_text("tip\n")
+        self.git("commit", "-qam", "tip", cwd=src)  # the branch has moved past the compiled commit
+        self.server = self.tmp / "server.git"
+        self.git("clone", "-q", "--bare", str(src), str(self.server))
+        self.git("update-ref", "refs/golden/compile", self.old, cwd=self.server)
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true", cwd=self.server)
+        self.checkout = self.tmp / "co"
+        self.git("init", "-q", str(self.checkout))
+        self.git("fetch", "-q", "--no-tags", "--depth=1", f"file://{self.server}", self.new, cwd=self.checkout)
+        self.git("checkout", "-q", "--detach", self.new, cwd=self.checkout)
+        self.real_run = subprocess.run
+
+    def push_ref(self, expect):
+        url = f"file://{self.server}"
+
+        def run(cmd, **kw):  # the job's checkout and GitHub, made local: same argv after the insteadOf
+            assert cmd[0] == "git", cmd
+            kw["cwd"] = str(self.checkout)
+            return self.real_run(["git", "-c", f"url.{url}.insteadOf=https://github.com/o/r.git", *cmd[1:]], **kw)
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden.subprocess, "run", side_effect=run):
+            return golden.push_ref("o/r", self.new, expect)
+
+    def server_objects(self):
+        out = self.git("count-objects", "-v", cwd=self.server)
+        return {k: int(v) for k, v in (line.split(": ") for line in out.splitlines()) if k in ("count", "in-pack")}
+
+    def test_a_leftover_shallow_lock_never_blocks_the_move(self):
+        (self.checkout / ".git" / "shallow.lock").write_text("")  # what the killed fetch of run 47938801110 left
+        self.assertTrue(self.push_ref(self.old))
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.server), self.new)
+
+    def test_the_push_sends_no_objects_the_server_has(self):
+        before = self.server_objects()
+        self.assertTrue(self.push_ref(self.old))
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.server), self.new)
+        self.assertEqual(self.server_objects(), before)  # an empty pack, not the 60-file tree
+
+    def test_the_lease_refuses_a_ref_another_writer_moved(self):
+        tip = self.git("rev-parse", "main", cwd=self.server)
+        self.git("update-ref", "refs/golden/compile", tip, cwd=self.server)
+        self.assertFalse(self.push_ref(self.old))
+        self.assertEqual(self.git("rev-parse", "refs/golden/compile", cwd=self.server), tip)
 
 
 class GhCallTest(unittest.TestCase):
@@ -317,7 +362,7 @@ class AlertTest(unittest.TestCase):
         with mock.patch.object(golden, "last_golden", return_value="9" * 40), \
                 mock.patch.object(golden, "gh_json", side_effect=[{"commits": commits}, {"total_count": 0}]), \
                 mock.patch.object(golden, "gh_call", side_effect=lambda *a, **k: posted.append(a) or True):
-            golden.alert("o/r", "2" * 40, golden.error_line(SWIFT_ERROR), "golden compile", "https://run")
+            golden.alert("o/r", "2" * 40, SWIFT_ERROR, "golden compile", "https://run")
         body = next(a for a in posted if "issues" in a[0])
         text = " ".join(body)
         self.assertIn("#74123", text)
@@ -345,11 +390,6 @@ class WatchPrimaryTest(unittest.TestCase):
 
 
 class WorkflowWiringTest(unittest.TestCase):
-    def workflow(self):
-        import yaml  # noqa: PLC0415
-
-        return yaml.safe_load((ROOT / ".github/workflows/nightly-golden-compile.yml").read_text())
-
     def test_promote_reads_the_golden_status_the_workflow_records(self):
         request = (ROOT / "scripts/cmux-next/request-nightly-next.sh").read_text()
         self.assertIn(f'"{golden.STATUS_CONTEXT}"', request)
@@ -363,57 +403,23 @@ class WorkflowWiringTest(unittest.TestCase):
         # different commits and the tick, which needs both on one commit, promoted nothing for 8 h.
         import yaml  # noqa: PLC0415
 
-        job = self.workflow()["jobs"]["verdict"]
+        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly-golden-compile.yml").read_text())
+        job = workflow["jobs"]["compile"]
         self.assertEqual(job["permissions"].get("actions"), "write")
         names = [step.get("name", "") for step in job["steps"]]
         asks = [i for i, step in enumerate(job["steps"]) if "cmux-tui-tree-request.yml" in step.get("run", "")]
         self.assertEqual(len(asks), 1, names)
-        self.assertGreater(asks[0], names.index("Record the verdict and alert on a failure"))
+        self.assertGreater(asks[0], names.index("Release compile (the nightly's Xcode, defines and settings)"))
         step = job["steps"][asks[0]]
         self.assertIn('-f commit="$BUILD_SHA"', step["run"])
         self.assertIn("--ref feat-cmux-next", step["run"])
-        self.assertIn("needs.compile.outputs.result == 'success'", step["if"])
-        self.assertIn("steps.identity.outcome == 'success'", step["if"])
-        self.assertIn("refs/heads/feat-cmux-next", job["if"])  # never from a PR branch's proof dispatch
+        self.assertIn("steps.compile.outcome == 'success'", step["if"])
+        self.assertIn("refs/heads/feat-cmux-next", step["if"])  # never from a PR branch's proof dispatch
         self.assertTrue(step.get("continue-on-error"))  # a refused request never reds the compile
         request = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-tree-request.yml").read_text())
         # One group per commit that never cancels the running request: a later ask waits behind it.
         self.assertIn("inputs.commit", request["concurrency"]["group"])
         self.assertIs(request["concurrency"]["cancel-in-progress"], False)
-
-    def test_verdict_only_reuses_outputs_and_leaves_the_compile_job_complete(self):
-        workflow = self.workflow()
-        compile_job = workflow["jobs"]["compile"]
-        verdict = workflow["jobs"]["verdict"]
-        self.assertEqual(verdict["needs"], "compile")
-        self.assertNotIn("needs", compile_job)
-        self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
-        self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
-        self.assertEqual(compile_job["permissions"], {"contents": "read", "statuses": "write"})
-        for step in compile_job["steps"]:
-            self.assertNotIn("nightly_golden.py record", step.get("run", ""))
-            self.assertNotIn("create-github-app-token", step.get("uses", ""))
-        self.assertIn("!cancelled()", verdict["if"])
-        self.assertIn("needs.compile.outputs.result == 'failure'", verdict["if"])
-        self.assertEqual(compile_job["outputs"]["result"], "${{ steps.compile.outcome }}")
-        self.assertEqual(compile_job["outputs"]["sha"], "${{ steps.compile.outputs.sha }}")
-        self.assertEqual(compile_job["outputs"]["diagnostic"], "${{ steps.diagnostic.outputs.line }}")
-        self.assertEqual(verdict["env"]["BUILD_SHA"], "${{ needs.compile.outputs.sha }}")
-        self.assertEqual(verdict["env"]["RESULT"], "${{ needs.compile.outputs.result }}")
-        checkout = next(step for step in verdict["steps"] if "actions/checkout" in step.get("uses", ""))
-        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-        record = next(step for step in verdict["steps"] if "nightly_golden.py record" in step.get("run", ""))
-        self.assertEqual(record["env"]["DIAGNOSTIC"], "${{ needs.compile.outputs.diagnostic }}")
-        self.assertIn('--diagnostic="$DIAGNOSTIC"', record["run"])
-
-    def test_verdict_rejects_a_different_or_missing_compiled_sha_before_checkout(self):
-        verify = self.workflow()["jobs"]["verdict"]["steps"][0]
-        expected = "A" * 40
-        for sha, status in [("a" * 40, 0), ("b" * 40, 1), ("", 1), ("a" * 12, 1)]:
-            with self.subTest(sha=sha):
-                run = subprocess.run(["bash", "-ec", verify["run"]], check=False, capture_output=True,
-                                     env={"BUILD_SHA": sha, "EXPECTED_SHA": expected})
-                self.assertEqual(run.returncode, status)
 
 if __name__ == "__main__":
     unittest.main()
