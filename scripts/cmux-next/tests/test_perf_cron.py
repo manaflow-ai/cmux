@@ -5286,8 +5286,8 @@ class PartRowsStoredAtOnceTests(unittest.TestCase):
             self.assertNotIn("motion", state["part_stored"])
 
     def test_each_stored_row_names_the_step_that_measured_it(self):
-        # NOW's idle GPU and disk capture counts only rows that name one run; a reader's copy (replay-results) stores
-        # with no run URL, so the step is the receipt (2026-12-06: the cmux20-bench capture read as none).
+        # A paired idle GPU and disk capture counts only rows that name one run; a reader's copy (replay-results)
+        # stores with no run URL, so the step is the receipt.
         for step_id, want in (("ab" * 12, "ab" * 12), ("../x", None), (None, None)):
             with tempfile.TemporaryDirectory() as d:
                 state = self.state_with(["stress", "motion"])

@@ -5949,8 +5949,8 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     store = state.setdefault("part_rows", {})
     keep = ("p50", "p95", "unit", "refresh_ms", "macos", "measure_version", "part_config")
     # The fleet step that measured the part is the rows' receipt: a reader's copy (replay-results) has no run URL, and
-    # NOW's paired rows (idle GPU and disk) count only a capture whose rows name one run (a step or a run URL). Without
-    # it the only complete idle capture, cmux20-bench 2026-12-06, read as none.
+    # paired rows (idle GPU and disk) count only a capture whose rows name one run (a step or a run URL); without it a
+    # complete replayed capture read as none.
     step = step_receipt(p.get("step_id"))
     for row_name, row in named.items():
         if isinstance(row, dict) and isinstance(row.get("p95"), (int, float)):
