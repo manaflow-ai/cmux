@@ -25,7 +25,7 @@ public final class HomeNativeFixture {
     /// No latency; the Chief types for 1.5 s before it answers (the typing
     /// indicator shows, as in MessagesLab's script).
     private let source = MockHomeSource(options: .init(chiefHistory: 300, latency: .zero, replyDelay: .milliseconds(1500)))
-    private let store: HomeStore
+    let store: HomeStore
     private var view: HomeNativeTranscriptView?
     /// Each transcript this fixture shows (the one shown now too), once its `onStartAgent` is set: the fixture page and
     /// the Agent Messages Playground hand it the pill menu's registered Start now row (HomeChiefHomes's `startsOwnAgents`).
@@ -64,7 +64,6 @@ public final class HomeNativeFixture {
     public convenience init(playground: (style: HomeAgentFoldStyle, expanded: Bool, team: Bool)) {
         self.init()
         self.playground = playground
-        self.store.showsAgentMessageRows = true
     }
     #endif
 
