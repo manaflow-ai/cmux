@@ -1530,6 +1530,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-store-shelf"
+version = "0.0.0"
+dependencies = [
+ "cmux-layout-reducer",
+ "cmux-link",
+ "cmux-local-auth",
+ "libc",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "cmux-app-workspace-creation"
 version = "0.1.0"
 dependencies = [

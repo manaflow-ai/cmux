@@ -2669,23 +2669,37 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
           clean: false
+      - name: Try the attested daemon for the build commit
+        id: shelf-artifact
+        if: github.repository == 'manaflow-ai/cmux'
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+        run: bash scripts/ci/prepare-app-store-shelf-artifact.sh "$BUILD_SHA"
       - name: Install Linux build dependencies
+        if: steps.shelf-artifact.outputs.path == ''
         run: |
           # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then echo "clang libclang-dev pkg-config: already installed"; else sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config; fi
       - name: Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)
+        if: steps.shelf-artifact.outputs.path == ''
         run: bash scripts/ci/init-submodule.sh ghostty-next
       - name: Install zig
+        if: steps.shelf-artifact.outputs.path == ''
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
+        if: steps.shelf-artifact.outputs.path == ''
         timeout-minutes: 8
         continue-on-error: true
         uses: ./.github/actions/shelf-cargo-seed
       - name: Every Discover listing installs and shows something, on the build commit
         id: shelf
+        env:
+          CMUX_SHELF_DAEMON: ${{ steps.shelf-artifact.outputs.path }}
         run: bash scripts/ci/app-store-shelf-check.sh
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-27-check-nightly-app-store-shelf-1.md
