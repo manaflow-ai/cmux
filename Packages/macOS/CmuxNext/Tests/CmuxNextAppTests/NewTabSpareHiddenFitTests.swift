@@ -172,14 +172,31 @@ struct NewTabSpareHiddenFitTests {
             let queue = FrameBatchQueue(owner: "NewTabSpareHiddenFitTests.still", budgeted: .background, on: services.mainWork)
             var ranInMotion = false
             var ran = false
-            #expect(services.registry.perform("resizePaneLeft", invocation: ActionInvocation(origin: .user)), "the press was refused")
-            try await PasswordManagerRouteTests.until({ layout.isInLayoutMotion }, within: .seconds(2), report: { "the press did not spring" })
-            layout.whenStill("NewTabSpareHiddenFitTests.still", on: queue) {
-                ran = true
-                ranInMotion = layout.isInLayoutMotion
+            // The spring's own start and landing, as the layout says them (`observeLayoutMotion`), never a clock: a poll
+            // every 50 ms missed a whole spring on a loaded Mac ("the press did not spring", load 44, 2026-12-08). The
+            // work is asked in the turn the motion starts, so it is held by this spring whatever the Mac's load.
+            var sprang = false
+            var landed = false
+            var askedInMotion = false
+            let motion = layout.observeLayoutMotion { moving in
+                if moving, !sprang {
+                    sprang = true
+                    askedInMotion = layout.isInLayoutMotion
+                    layout.whenStill("NewTabSpareHiddenFitTests.still", on: queue) {
+                        ran = true
+                        ranInMotion = layout.isInLayoutMotion
+                    }
+                } else if !moving, sprang {
+                    landed = true
+                }
             }
-            try await PasswordManagerRouteTests.until({ !layout.isInLayoutMotion }, within: .seconds(3), report: { "the press never landed" })
-            try await PasswordManagerRouteTests.until({ ran }, within: .seconds(2), report: { "the held work never ran after the landing" })
+            defer { motion.cancel() }
+            #expect(services.registry.perform("resizePaneLeft", invocation: ActionInvocation(origin: .user)), "the press was refused")
+            // Upper limits only: each wait ends at the layout's own word.
+            try await PasswordManagerRouteTests.until({ sprang }, within: .seconds(30), report: { "the press did not spring" })
+            try #require(askedInMotion, "fixture: the work was asked while the layout was still, so no spring held it")
+            try await PasswordManagerRouteTests.until({ landed }, within: .seconds(30), report: { "the press never landed" })
+            try await PasswordManagerRouteTests.until({ ran }, within: .seconds(30), report: { "the held work never ran after the landing" })
             #expect(!ranInMotion, "the held work ran while the layout moved")
         }
     }
