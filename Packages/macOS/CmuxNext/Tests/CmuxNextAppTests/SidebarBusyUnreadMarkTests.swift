@@ -189,6 +189,23 @@ import Testing
             }
         }
 
+        // Resizing from .zero to 12x12 must refresh glyph stroke color from blue fallback back to neutral spinner ink,
+        // and shrinking below the 5 pt inner-hole threshold must fall back cleanly to blue tint.
+        let resizeLayer = StatusIndicatorLayer()
+        resizeLayer.contentsScale = 2
+        let resizeColors = StatusIndicatorLayer.Colors.status(loading: nil)
+        resizeLayer.colors = resizeColors
+        let resizePlan = StatusIndicatorPlan.make(.working, style: .arc, animates: true, set: .codex)
+        resizeLayer.apply(resizePlan, config: StatusIndicatorConfig())
+        resizeLayer.unreadOverlay = .centerDot
+        #expect(resizeLayer.centerDotLayer == nil && resizeLayer.tintsGlyphUnread)
+        resizeLayer.frame = CGRect(x: 0, y: 0, width: 12, height: 12)
+        #expect(resizeLayer.centerDotLayer != nil && !resizeLayer.tintsGlyphUnread)
+        #expect(resizeLayer.glyphLayer?.strokeColor == resizeColors.color(for: resizePlan.tint))
+        resizeLayer.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
+        #expect(resizeLayer.centerDotLayer == nil && resizeLayer.tintsGlyphUnread)
+        #expect(resizeLayer.glyphLayer?.strokeColor == resizeColors.color(for: .unread))
+
         // Braille has no hollow center: falls back to blue tint with no overlapping center dot.
         let brailleLayer = StatusIndicatorLayer()
         brailleLayer.contentsScale = 2

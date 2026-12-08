@@ -209,7 +209,7 @@ public final class StatusIndicatorLayer {
         if layer.isGeometryFlipped != flipped { layer.isGeometryFlipped = flipped }
         // A host lays out after every apply (a sidebar row's status flip); at the frame, scale and
         // flip the glyph was built for, building it again only drew the same shape again.
-        if built != buildInputs { rebuild() }
+        if built != buildInputs { rebuild(); applyColors() }
         updateAnimation()
     }
 
