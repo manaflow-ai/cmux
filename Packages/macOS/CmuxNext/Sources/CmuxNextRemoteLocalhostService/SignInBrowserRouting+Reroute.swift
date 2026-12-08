@@ -79,18 +79,23 @@ extension SignInBrowserRouting {
                     return
                 }
                 let old = closesImmediately ? nil : hooks.entry()
+                let sameHost = held?.url?.host()?.lowercased() == previousState.url?.host()?.lowercased()
                 if let carriedChrome, page.pageChromeARGB == nil { page.seedPageChromeARGB(carriedChrome) }
+                if let old { BrowserChromeTabState.seedReroutePage(page, from: old.tab, sameHost: sameHost) }
                 guard let installed = hooks.install(page, old != nil) else {
                     page.close()
                     return
                 }
                 if let carriedChrome { installed.state.rememberSiteChrome(carriedChrome, for: held?.url) }
+                if let old { installed.state.carryPresentation(from: old, targetURL: held?.url) }
                 if let held {
                     installed.state.holdAddress(whileWaking: held)
                     installed.state.onPageURLChange?(held.url)
                 }
+                let handoff = held != nil ? old.map { BrowserPageSwapHandoff(outgoing: $0) } : nil
+                installed.state.pendingPageSwap = handoff
                 hooks.ready()
-                old?.close()
+                if let handoff { handoff.closeIfUnclaimed() } else { old?.close() }
             }
         }
     }

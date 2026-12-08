@@ -3,11 +3,12 @@ import Foundation
 /// Resolves the address and trailing omnibar controls while a woken or recreated page still reports no live load.
 @MainActor
 enum BrowserWakingAddress {
-    /// True while a woken or recreated page has no live load yet: none, a blank or New Tab page,
-    /// Chromium's placeholder navigation, or its initial `.addressPending` state before a load starts.
+    /// True while a woken or recreated page has no committed live load yet: none, a blank or New Tab page,
+    /// Chromium's placeholder navigation, or its initial `.addressPending` / `.provisional` load of the held URL
+    /// before its first commit (while `state.security` is still `.none` and would flash `Not secure` away).
     nonisolated static func holds(_ live: BrowserTabState, holding held: BrowserTabState) -> Bool {
         if isWakingAddress(live) { return true }
-        return live.phase == .idle && live.commits == 0 && live.loadError == nil
+        return (live.phase == .idle || live.phase == .provisional) && live.commits == 0 && live.loadError == nil
             && live.processExit == nil && live.url == held.url
     }
 

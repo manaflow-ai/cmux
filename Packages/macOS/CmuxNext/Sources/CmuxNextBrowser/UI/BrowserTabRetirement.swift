@@ -45,6 +45,7 @@ extension BrowserChromeTabSwitch {
         let bar = chrome.addressBar
         if bar.field.currentEditor() != nil, let window = chrome.window { FocusRoute(.system, "a closing tab's omnibar edit ends").moveKeyboard(in: window, to: nil) }
         if bar.controller.state.hasFocus { bar.controller.send(.focusLost) }
+        chrome.pageSwapHold.cancel()
         chrome.extensionToolbar.hidePopups()
         chrome.pageInfoIfMade?.close()
         chrome.hideNotice()

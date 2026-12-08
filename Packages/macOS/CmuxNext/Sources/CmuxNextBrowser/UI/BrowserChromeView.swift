@@ -95,7 +95,7 @@ public final class BrowserChromeView: NSView {
     }
     private var observation: ObservationLoop?
     var boundState: BrowserChromeTabState?  // the tab state shown now (`bind(_:state:)`); nil: one page only
-    var parksLeavingPage = false  // while `bind(_:state:)` switches: the leaving page stays, hidden
+    var parksLeavingPage = false; let pageSwapHold = BrowserPageSwapHold() // leaving page parks on switch; same-tab swap holds it painted
     /// A new tab of the pane waits for its page (`awaitNewTab()`): the bound tab's state is saved and its page hidden.
     public internal(set) var isAwaitingTab = false
     /// Prompts have their own loop: a state change (a title, progress) does not re-render the prompt
@@ -402,15 +402,8 @@ public final class BrowserChromeView: NSView {
         if let old, old !== tab, !parksLeavingPage { wakingAddress = nil }
         siteZoom.follow(tab)
         if boundState == nil { loads.follow(tab) }  // a bound tab's loads follow it (`BrowserChromeTabState.loads`)
-        let area = BrowserPageArea(container: contentContainer)
-        if let old, old !== tab {
-            area.leave(old.contentView, parks: parksLeavingPage)
-            // A parked page carries no key-resize hold: the hold's end reaches only the shown page (one chrome per
-            // pane), and the line below holds this page again if it shows while the hold still runs.
-            (old.contentView as? any BrowserPagePaneMotionHolding)?.holdPage(for: nil)
-        }
         pageInfoIfMade?.tabDidChange()
-        area.show(tab.contentView)
+        BrowserPageSwapHold.attach(tab, replacing: old, on: self)
         // A page that comes in while the chrome follows its pane through a key hold keeps the pane's page size too.
         if let paneMotionHold { (tab.contentView as? any BrowserPagePaneMotionHolding)?.holdPage(for: paneMotionHold) }
         pageBars.findBarIfMade?.tab = tab
@@ -455,6 +448,7 @@ public final class BrowserChromeView: NSView {
         // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
         progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 
+        pageSwapHold.noteIncomingState(state)
         pageStatus.render(state)
 
         setToolbarHidden(wantsToolbarHidden)
@@ -494,10 +488,10 @@ public final class BrowserChromeView: NSView {
     /// holes (`BrowserRoundedOcclusionHosting`) gets each bar's glass with its
     /// corner radius, so the page shows around the corners instead of a square
     /// of pane ground (Lawrence 2026-10-27, the save-password bar).
-    private func updateOcclusion() {
+    func updateOcclusion() {
         guard let occluded = tab as? any BrowserOcclusionHosting else { return }
         let bars = pageBars.shown
-        var squares = pageStatus.shown
+        var squares = pageStatus.shown + (pageSwapHold.occludesIncomingChildWindow ? [contentContainer] : [])
         if let rounded = occluded as? any BrowserRoundedOcclusionHosting {
             let holes = bars.map { bar, glass in
                 glass.map { CEFClipShape.RoundedRect(rect: $0.convert($0.bounds, to: tab.contentView), radius: $0.cornerRadius) }
