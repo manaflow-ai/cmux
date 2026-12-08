@@ -410,9 +410,9 @@ public final class ImmersiveLaunchCurtain {
         container.layer?.add(fade, forKey: "curtainEaseOutFadeIn")
 
         if savedPresentationOptions == nil {
-            savedPresentationOptions = NSApp.presentationOptions
+            savedPresentationOptions = StagePresentation.personal(from: NSApp.presentationOptions)
         }
-        NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+        NSApp.presentationOptions = StagePresentation.stage
         curtain.displayIfNeeded()
         curtain.orderFrontRegardless()
         FocusRoute(.person, "immersive launch curtain").activateApp()

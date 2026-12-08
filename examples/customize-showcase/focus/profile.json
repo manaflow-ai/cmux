@@ -13,7 +13,7 @@
     "sidebar.hoverCards.enabled": false,
     "layout.rows": false,
     "layout.paneSeparation": "none",
-    "appearance.chromeStyle": "bare",
+    "appearance.chromeStyle": "flat",
     "appearance.focusIndicator": "none",
     "ui.calm": "still"
   }
