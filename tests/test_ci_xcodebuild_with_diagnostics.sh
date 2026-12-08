@@ -372,6 +372,18 @@ fi
 echo "** BUILD SUCCEEDED **"
 EOF
 chmod +x "$TMP_DIR/fake-service-crash.sh"
+# Baseline: the media path used to invoke xcodebuild directly, so one service
+# crash failed the build after its first attempt.
+set +e
+FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-raw.count" FAKE_CRASH_TIMES=1 \
+  "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-raw.log" 2>&1
+raw_status=$?
+set -e
+if [[ "$raw_status" -ne 65 || "$(cat "$TMP_DIR/crash-raw.count")" != 1 ]]; then
+  echo "FAIL: the raw xcodebuild baseline must fail after one service-crash attempt" >&2
+  cat "$TMP_DIR/crash-raw.log" >&2
+  exit 1
+fi
 set +e
 FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-once.count" FAKE_CRASH_TIMES=1 \
   "$WRAPPER" -- "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-once.log" 2>&1
@@ -383,6 +395,7 @@ if [[ "$status" -ne 0 || "$(cat "$TMP_DIR/crash-once.count")" != 2 ]] \
   cat "$TMP_DIR/crash-once.log" >&2
   exit 1
 fi
+echo "metric: raw xcodebuild crash fixture = 1 attempt, exit 65; diagnostics wrapper = 2 attempts, exit 0"
 set +e
 FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-twice.count" FAKE_CRASH_TIMES=9 \
   "$WRAPPER" -- "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-twice.log" 2>&1
