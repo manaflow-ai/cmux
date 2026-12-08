@@ -1,3 +1,4 @@
+public import CoreGraphics
 import Foundation
 import CmuxNextSettings
 
@@ -57,10 +58,39 @@ public nonisolated struct AgentProjectPalettePage: Decodable, Equatable, Sendabl
     public let rows: [Row]
 }
 
+/// Anchor control rect in CSS viewport pixels, so the native project palette stays anchored to the composer's folder pill.
+public nonisolated struct AgentProjectPaletteAnchor: Decodable, Equatable, Sendable {
+    public nonisolated enum Side: String, Decodable, Sendable {
+        case top, bottom
+    }
+
+    public let left: Double
+    public let top: Double
+    public let right: Double
+    public let bottom: Double
+    public let side: Side
+
+    public init(left: Double, top: Double, right: Double, bottom: Double, side: Side) {
+        self.left = left
+        self.top = top
+        self.right = right
+        self.bottom = bottom
+        self.side = side
+    }
+
+    public var isFinite: Bool {
+        left.isFinite && top.isFinite && right.isFinite && bottom.isFinite
+    }
+
+    public var rect: CGRect {
+        CGRect(x: left, y: top, width: max(0, right - left), height: max(0, bottom - top))
+    }
+}
+
 /// Messages from the trusted agent pane, scoped to one opening of the project picker.
 public nonisolated struct AgentProjectPaletteRequest: Sendable {
     public nonisolated enum Operation: Sendable {
-        case show(AgentProjectPalettePage)
+        case show(AgentProjectPalettePage, anchor: AgentProjectPaletteAnchor? = nil)
         case update(AgentProjectPalettePage, push: Bool)
         case close
     }
@@ -82,9 +112,17 @@ public nonisolated struct AgentProjectPaletteRequest: Sendable {
                   let page = try? JSONDecoder().decode(AgentProjectPalettePage.self, from: data),
                   (page.page == .add) == (page.scope == nil),
                   Set(page.rows.map(\.id)).count == page.rows.count else { return nil }
-            operation = method == "projectPalette.show"
-                ? .show(page)
-                : .update(page, push: params["push"]?.boolValue == true)
+            if method == "projectPalette.show" {
+                let anchor: AgentProjectPaletteAnchor? = params["anchor"].flatMap { value in
+                    guard let anchorData = try? JSONEncoder().encode(value),
+                          let decoded = try? JSONDecoder().decode(AgentProjectPaletteAnchor.self, from: anchorData),
+                          decoded.isFinite else { return nil }
+                    return decoded
+                }
+                operation = .show(page, anchor: anchor)
+            } else {
+                operation = .update(page, push: params["push"]?.boolValue == true)
+            }
         default:
             return nil
         }
