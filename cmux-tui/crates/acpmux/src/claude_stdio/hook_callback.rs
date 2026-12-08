@@ -76,9 +76,10 @@ pub(super) fn add_tool_hooks(request: &mut Value) {
     let matcher = format!("Bash|{mcp}");
     #[cfg(not(unix))]
     let pre_matcher = format!(
-        "{matcher}|{}|{}",
+        "{matcher}|{}|{}|{}",
         crate::model_router::SUBAGENT_TOOLS.join("|"),
-        crate::bg_hook::TASK_STOP_TOOL
+        crate::bg_hook::TASK_STOP_TOOL,
+        crate::stop_note::SEND_MESSAGE_TOOL
     );
     for (event, tools) in [
         // Unix already registers a repo-sync callback for every tool. Its successful
@@ -133,6 +134,7 @@ impl Translator {
                         == Some("PreToolUse")
                         && (tool == "Bash"
                             || tool == crate::bg_hook::TASK_STOP_TOOL
+                            || tool == crate::stop_note::SEND_MESSAGE_TOOL
                             || crate::bg_hook::MCP_CALLS.contains(&tool)
                             || crate::model_router::SUBAGENT_TOOLS.contains(&tool));
                     output = plugin_answer(tool_callback, home, &session, &input).await;
@@ -209,7 +211,8 @@ async fn plugin_answer(
         && (input["agent_id"].is_string()
             || input["hook_event_name"] == "PreToolUse"
                 && (input["tool_name"] == "Bash"
-                    || input["tool_name"] == crate::bg_hook::TASK_STOP_TOOL)
+                    || input["tool_name"] == crate::bg_hook::TASK_STOP_TOOL
+                    || input["tool_name"] == crate::stop_note::SEND_MESSAGE_TOOL)
             || crate::model_router::starts_subagent(input))
         && let Some(home) = home
     {

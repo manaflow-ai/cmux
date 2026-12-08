@@ -23,6 +23,13 @@
 //! Either way Claude Code words the move as the person's ("manually backgrounded by user", "The
 //! user doesn't want to proceed"), so every blocker steer carries [`URGENT_STEER_NOTE`]
 //! (`steer_end.rs`), which names this rule.
+//!
+//! A subagent's step is never cut by this rule: `_acpmux/step_now` stops nothing while a
+//! foreground subagent runs (`claude_stdio` `interrupt_ends_work`), and a background one runs on
+//! through the lead's interrupt (`perTaskStopAffordance`); the subagent calls cut on 2026-12-08
+//! were the lead's own `TaskStop` or Stop, none this rule's. A subagent stopped either way
+//! still reads Claude Code's wording as the person's order, so the lead's next message to it
+//! says otherwise (`stop_note.rs`).
 
 use super::*;
 use std::time::Duration;
