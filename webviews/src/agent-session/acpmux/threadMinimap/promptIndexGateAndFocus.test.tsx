@@ -41,6 +41,7 @@ Object.assign(scope, replacements);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ThreadMinimap } = await import("./ThreadMinimap");
+const { drawWaitingTicksForTests } = await import("./ticksFrame");
 const { FOCUS_MODALITY_ATTRIBUTE } = await import("../../../ui/focusModality");
 const { PromptHeads } = await import("../promptHeads");
 
@@ -64,8 +65,6 @@ function makeLayout(count: number) {
   const heights = Array.from({ length: count }, () => 40);
   return { tops, heights, totalHeight: count * 200 };
 }
-
-const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
 
 test("ThreadMinimap stays unmounted while promptIndexPending is true and mounts once when ready", async () => {
   const host = dom.window.document.createElement("div");
@@ -112,8 +111,9 @@ test("ThreadMinimap stays unmounted while promptIndexPending is true and mounts 
         promptIndexPending={false}
       />,
     );
-    await nextFrame();
-    await nextFrame();
+  });
+  await act(async () => {
+    drawWaitingTicksForTests();
   });
   const ticks = host.querySelectorAll("[data-tick]");
   expect(ticks.length).toBe(6);
@@ -144,11 +144,12 @@ test("non-keyboard focus restoration never sticks a tick in active/focused magni
         sessionId="sess-focus"
       />,
     );
-    await nextFrame();
-    await nextFrame();
+  });
+  await act(async () => {
+    drawWaitingTicksForTests();
   });
 
-  const secondTick = host.querySelectorAll<HTMLButtonElement>("[data-tick]")[1] ?? null;
+  const secondTick = host.querySelector<HTMLButtonElement>('[data-tick="1"]');
   expect(secondTick).not.toBeNull();
   await act(async () => {
     secondTick!.focus();

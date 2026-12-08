@@ -925,7 +925,6 @@ struct SubagentStart {
 
 #[path = "prompt_index.rs"]
 mod prompt_index;
-#[cfg(all(test, acpmux_tests_hub))]
 pub(super) use prompt_index::PROMPT_INDEX_TEXT_CHARS;
 use prompt_index::{PROMPT_INDEX_REPLY_CHARS, prompt_index_msg};
 
