@@ -255,9 +255,15 @@ def compare(small: dict, large: dict) -> list:
 
 # ---------------------------------------------------------------- the rows (they drive the app)
 
+def uptime_clock(clocks=time) -> int:
+    """The clock of the app's own stamps (key events, a page's first paint): macOS's `CLOCK_UPTIME_RAW`. Where
+    `clocks` has none (the unit tests on Linux; no app runs there to compare with) the monotonic clock stands in."""
+    return getattr(clocks, "CLOCK_UPTIME_RAW", clocks.CLOCK_MONOTONIC)
+
+
 def uptime() -> float:
-    """Seconds since boot on the clock of key events (`CLOCK_UPTIME_RAW`): the request's `sent_at`."""
-    return time.clock_gettime(time.CLOCK_UPTIME_RAW)
+    """Seconds since boot on the clock of key events (`uptime_clock`): the request's `sent_at`."""
+    return time.clock_gettime(uptime_clock())
 
 
 class Driver:
