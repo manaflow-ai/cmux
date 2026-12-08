@@ -41,7 +41,7 @@
   "appearance.glassTransparency": 0.3,
 
   // A plum sidebar with a hairline edge, its sections as lines with icons.
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.sidebarSurface": "separate",
   "appearance.surfaces.sidebar.color": "#12090f",
   "appearance.surfaces.sidebar.opacity": 0.8,

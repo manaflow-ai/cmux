@@ -188,7 +188,7 @@ public final class TitlebarBandButton: ClickableButton {
     public var pressMenu: (() -> NSMenu?)?
     /// Shows a menu under the button (tests record it instead).
     public var presentMenu: @MainActor (NSMenu, TitlebarBandButton) -> Void = { menu, button in
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: Metrics.space1), in: button)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: PopupPlacement.defaultGap), in: button)
     }
 
     /// The right-click (and Control-click) menu opens while the button is disabled too (Back

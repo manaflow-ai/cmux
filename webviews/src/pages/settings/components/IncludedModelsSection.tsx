@@ -12,15 +12,18 @@ import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
+import { INCLUDED_MARK } from "../../../agent-session/acpmux/cloudV2Inference";
 import { consentView, type ConsentPort, type InferenceTiers } from "../../../agent-session/acpmux/inferenceConsent";
 import { InferenceConsentDialog } from "../../../agent-session/acpmux/InferenceConsentDialog";
 import { intl } from "../../../ui/intl";
 import { Switch } from "../../../ui/Switch";
 import { useStore } from "../context";
 import type { CloudInferenceChange } from "../ops";
+import { keepCloudIncluded } from "../../../agent-session/acpmux/cloudIncludedKept";
 import { settingsKeys } from "../queries";
 import { locale } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { ModelProviderMark } from "./ModelProviderMark";
 
 const INCLUDED_MODELS_KEY = [...settingsKeys.all, "cloudInference"] as const;
 
@@ -45,7 +48,11 @@ export function IncludedModelsSection() {
   const [asking, setAsking] = useState(false);
   const tiers = query.data ?? undefined;
   if (!tiers || tiers.state === "unavailable") return null;
-  const heard = (next: InferenceTiers) => store.queryClient.setQueryData(INCLUDED_MODELS_KEY, next);
+  // A chat that is open follows the change: it reads the answer kept here (cloudIncludedKept.ts).
+  const heard = (next: InferenceTiers) => {
+    store.queryClient.setQueryData(INCLUDED_MODELS_KEY, next);
+    keepCloudIncluded(next);
+  };
   const change = async (to: CloudInferenceChange) => {
     setBusy(true);
     setFailed(false);
@@ -118,6 +125,21 @@ export function IncludedModelsView({
   const offer = [...(tiers.offer ?? [])].sort((left, right) => left.rank - right.rank);
   const r = tiers.retention;
   if (offer.length === 0 && !r?.available) return null;
+  // One row per provider (e.g. "Particle" covering all of Particle's models) rather than one row per model.
+  const providers: { id: string; name: string; tier: "zdr" | "retained" }[] = [];
+  const seenProviders = new Map<string, number>();
+  for (const entry of offer) {
+    const key = entry.provider.toLowerCase();
+    const rowTier: "zdr" | "retained" =
+      r?.available && r.active && r.models.some((model) => model.id === entry.model) ? "retained" : entry.tier;
+    const existing = seenProviders.get(key);
+    if (existing === undefined) {
+      seenProviders.set(key, providers.length);
+      providers.push({ id: key, name: entry.provider, tier: rowTier });
+    } else if (rowTier === "retained") {
+      providers[existing] = { ...providers[existing]!, tier: "retained" };
+    }
+  }
   const tier = tiers.tier ?? tiers.default?.tier ?? "zdr";
   const times =
     r && typeof r.retained_multiplier === "number" && r.retained_multiplier > 1
@@ -129,12 +151,18 @@ export function IncludedModelsView({
   const provider = r?.providers.join(", ") ?? "";
   return (
     <section className="group" data-card="cloudIncluded" data-included-tier={tier} aria-busy={busy}>
-      <GroupHeader title={t("cloudIncluded.settings.title")} help={t("cloudIncluded.settings.help")} />
+      <GroupHeader
+        title={t("cloudIncluded.settings.title")}
+        help={t(r?.free ? "cloudIncluded.settings.helpFree" : "cloudIncluded.settings.help")}
+      />
       <div className="rows">
-        {offer.map((entry) => (
+        {providers.map((entry) => (
           <div className="row" key={entry.id} data-included-model={entry.id}>
             <div className="flex items-center justify-between gap-4">
-              <span>{entry.name}</span>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <ModelProviderMark mark={{ agent: INCLUDED_MARK }} />
+                <span>{entry.name}</span>
+              </div>
               <span className="row-help m-0" data-included-model-tier={entry.tier}>
                 {t(entry.tier === "retained" ? "cloudIncluded.settings.tierShared" : "cloudIncluded.settings.tierZdr")}
               </span>
@@ -151,9 +179,11 @@ export function IncludedModelsView({
                     ? t("cloudIncluded.settings.teamOff")
                     : r.active
                       ? t("cloudIncluded.settings.zdrOff", { provider })
-                      : times
-                        ? t("cloudIncluded.settings.zdrOnMore", { times })
-                        : t("cloudIncluded.settings.zdrOn")}
+                      : r.free
+                        ? t("cloudIncluded.settings.zdrOnFree", { provider })
+                        : times
+                          ? t("cloudIncluded.settings.zdrOnMore", { times })
+                          : t("cloudIncluded.settings.zdrOn")}
                 </p>
               </div>
               <Switch
