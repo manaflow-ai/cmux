@@ -136,10 +136,11 @@ jobs:
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
             const { owner, repo } = context.repo;
             // `api` (the App token when minted) for reads and the publisher
-            // dispatch. The DEV build dispatch below stays on GITHUB_TOKEN
-            // (`github`): cmux-next.yml routes re-runs on
-            // triggering_actor == 'github-actions[bot]', and a run another token
-            // dispatches would start workflow_run listeners of cmux-next.
+            // dispatch. The DEV build dispatch starts on GITHUB_TOKEN
+            // (`github`) so normal runs keep their existing actor and routing.
+            // When that shared installation budget is exhausted, the dispatcher
+            // uses the already-minted App token as a write fallback so a quota
+            // outage does not turn the scheduled tick red.
             const appApi = process.env.APP_TOKEN ? getOctokit(process.env.APP_TOKEN) : github;
             let api = appApi;
             // Reads go on the CI pool token when one was picked; a refused or rate-limited
@@ -192,6 +193,18 @@ jobs:
                 core.warning(`The App token is rate limited (${error.message}); GITHUB_TOKEN takes the rest of this tick`);
                 api = github;
                 return await request(api);
+              }
+            };
+            const dispatchSource = async (request) => {
+              try {
+                return await retryTransient(() => request(github), 'DEV source dispatch');
+              } catch (error) {
+                const limited = [403, 429].includes(error.status) &&
+                  (String(error.response?.headers?.['x-ratelimit-remaining']) === '0' ||
+                   /rate limit/i.test(error.message || ''));
+                if (!limited || !process.env.APP_TOKEN) throw error;
+                core.warning(`GITHUB_TOKEN is rate limited (${error.message}); the dispatcher App takes the source dispatch`);
+                return await retryTransient(() => request(appApi), 'DEV source dispatch via App token');
               }
             };
             const source = 'feat-cmux-next';
@@ -357,14 +370,14 @@ jobs:
               core.notice(`feat-cmux-next moved from ${sha} to ${fresh.object.sha} during this tick; asking for ${fresh.object.sha}`);
               sha = fresh.object.sha;
             }
-            await github.rest.actions.createWorkflowDispatch({
+            await dispatchSource((client) => client.rest.actions.createWorkflowDispatch({
               owner,
               repo,
               workflow_id: workflow,
               // Fully qualified: a tag named feat-cmux-next must never be picked.
               ref: `refs/heads/${source}`,
               inputs: { dev_daily: 'true', dev_daily_sha: sha },
-            });
+            }));
             core.notice(`Requested cmux NEXT DEV Release build for feat-cmux-next ${sha}`);
 
       # This tick's spend: the pool again and the difference from the reading above, when both

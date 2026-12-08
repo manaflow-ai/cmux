@@ -36,16 +36,18 @@ text = WORKFLOW.read_text()
 schedule = re.findall(r'^    - cron: "([^"]+)"$', text, re.MULTILINE)
 check(schedule == ["2-59/5 * * * *"],
       f"the dev dispatcher must run every five minutes, got {schedule}")
-# The dispatcher failed on its first read whenever the shared GITHUB_TOKEN
-# budget was spent (2026-10-26 15:47Z, 16:03Z): reads and the publisher dispatch
-# take the manaflow-glaeda-route App's budget, the DEV build dispatch stays on
-# GITHUB_TOKEN (cmux-next.yml routes re-runs on its triggering actor).
+# The dispatcher failed when the shared GITHUB_TOKEN budget was spent
+# (run 48053007278, 2026-12-08 11:46Z): reads and the publisher dispatch take
+# the manaflow-glaeda-route App's budget, and the source dispatch now falls back
+# to that App only when GITHUB_TOKEN is rate limited.
 check("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in text and "APP_TOKEN: ${{ steps.app-token.outputs.token }}" in text,
       "the dispatcher must read with the manaflow-glaeda-route App token when it can mint one")
 check("github.rest.git.getRef" not in text and "github.rest.actions.list" not in text,
       "every dispatcher read must go through the App token client")
-check(re.search(r"await github\.rest\.actions\.createWorkflowDispatch\(\{\s*owner,\s*repo,\s*workflow_id: workflow,", text) is not None,
-      "the DEV build dispatch must stay on GITHUB_TOKEN")
+check("dispatchSource" in text and re.search(r"request\(github\).*DEV source dispatch", text, re.DOTALL) is not None,
+      "the DEV build dispatch must start on GITHUB_TOKEN")
+check("the dispatcher App takes the source dispatch" in text,
+      "a rate-limited GITHUB_TOKEN must fall back to the dispatcher App for the DEV build dispatch")
 check(re.search(r"await call\(\(client\) => client\.rest\.actions\.createWorkflowDispatch\(\{\s*owner,\s*repo,\s*workflow_id: 'cmux-next-dev-daily.yml'", text) is not None,
       "the publisher dispatch must use the App token client")
 check("api.rest." not in text,
@@ -276,7 +278,15 @@ const github = { rest: {
       calls.push(['jobs', run_id]);
       return { data: { jobs: fixture.jobs[String(run_id)] || [] } };
     },
-    createWorkflowDispatch: async (args) => { calls.push(['dispatch', args.workflow_id, args.inputs]); },
+    createWorkflowDispatch: async (args) => {
+      if (!args._app && fixture.sourceDispatch === 'limited' && args.workflow_id === 'cmux-next.yml') {
+        const error = new Error('API rate limit exceeded for installation.');
+        error.status = 403;
+        error.response = { headers: { 'x-ratelimit-remaining': '0' } };
+        throw error;
+      }
+      calls.push(['dispatch', args.workflow_id, args.inputs]);
+    },
   },
 } };
 // fixture.app: 'ok' (an App client that answers like github), 'limited' (every
@@ -284,7 +294,7 @@ const github = { rest: {
 const appClient = { rest: {
   git: { getRef: async (args) => app('getRef', () => github.rest.git.getRef(args)) },
   actions: Object.fromEntries(Object.entries(github.rest.actions).map(([name, fn]) =>
-    [name, async (args) => app(name, () => fn(args))])),
+    [name, async (args) => app(name, () => fn(name === 'createWorkflowDispatch' ? {...args, _app: true} : args))])),
 } };
 async function app(name, answer) {
   calls.push(['app', name]);
@@ -323,9 +333,9 @@ def app_job(conclusion):
             {"name": "cmux-next path routing", "conclusion": "success"}]
 
 
-def run(source_runs, jobs, publish_runs=(), app=None, expect_failure=False, tips=None):
+def run(source_runs, jobs, publish_runs=(), app=None, expect_failure=False, tips=None, source_dispatch=None):
     fixture = {"tip": TIP, "tips": tips, "sourceRuns": list(source_runs), "publishRuns": list(publish_runs),
-               "jobs": {str(k): v for k, v in jobs.items()}, "app": app}
+               "jobs": {str(k): v for k, v in jobs.items()}, "app": app, "sourceDispatch": source_dispatch}
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS.replace("SCRIPT", script_body()))
@@ -446,6 +456,13 @@ check(published(calls) == ["10"] and built(calls) == [TIP],
       f"a rate-limited App token must fall back to GITHUB_TOKEN, got {calls}")
 check([c for c in calls if c[0] == "app"] == [["app", "getRef"]],
       f"after one rate-limited call the rest of the tick must skip the App token, got {calls}")
+
+# The scheduled tick's shared installation token can be spent after its reads
+# succeed. The source dispatch must then use the still-available dispatcher App
+# token, keeping the DEV build request alive for this tip.
+calls = run([], {}, app="ok", source_dispatch="limited")
+check(built(calls) == [TIP],
+      f"a rate-limited source dispatch must fall back to the dispatcher App, got {calls}")
 
 # A 403 that is not a rate limit (a permission problem) still fails the tick.
 check(run([], {}, app="broken", expect_failure=True) is True,
