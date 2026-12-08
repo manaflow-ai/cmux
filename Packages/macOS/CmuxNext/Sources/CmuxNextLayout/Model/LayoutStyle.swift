@@ -84,9 +84,10 @@ public nonisolated struct LayoutStyle: Hashable, Sendable {
     public var focusIndicator: FocusIndicator = .tabs
     public var inactiveTabStyle: InactiveTabStyle = .fade
     public var inactiveTabStrength: CGFloat = 0.4
-    /// Fraction of a pane's extent that counts as an edge drop zone
-    /// (DESIGN.md (c)2: a quarter, half of the half a split gives).
-    public var dropEdgeFraction: CGFloat = 0.25
+    /// Fraction of a pane's extent that counts as an edge drop zone: a
+    /// third, the most the rules allow (`band` keeps a center of a third), so
+    /// a drop past the middle third of a pane splits it.
+    public var dropEdgeFraction: CGFloat = 1.0 / 3.0
     /// Floor and cap of the edge band (drop-zones DESIGN.md): 64 pt keeps an
     /// edge easy to hit on a small pane, and there is no cap, so the outer
     /// quarter of a big pane splits as in classic cmux (a 120 pt cap made the

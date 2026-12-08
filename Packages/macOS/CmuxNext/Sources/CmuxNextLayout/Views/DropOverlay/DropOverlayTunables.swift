@@ -93,7 +93,7 @@ public nonisolated enum DropOverlayTunables {
 public nonisolated enum LayoutTunables {
     public static let dropEdgeFraction = Tunable<CGFloat>.number(
         "drop.edgeFraction", .tabDrag, "Edge zone share", help: "Share of a pane's extent that counts as an edge (split) drop zone.",
-        default: 0.25, range: 0.05...0.5, step: 0.01, unit: .fraction, code: "LayoutTunables.dropEdgeFraction")
+        default: 1.0 / 3.0, range: 0.05...0.5, step: 0.01, unit: .fraction, code: "LayoutTunables.dropEdgeFraction")
     public static let dropEdgeMinimum = Tunable<CGFloat>.number(
         "drop.edgeMinimum", .tabDrag, "Edge zone minimum", help: "The edge band is at least this wide (classic: 80).", default: 64, range: 4...200, step: 1,
         unit: .points, code: "LayoutTunables.dropEdgeMinimum")
