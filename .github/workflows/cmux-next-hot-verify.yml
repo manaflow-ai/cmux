@@ -842,6 +842,7 @@ jobs:
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ui_proof_verdict.py
             scripts/ci/proof_record.py
+            scripts/ci/gate_read.py
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
@@ -869,6 +870,7 @@ jobs:
             scripts/ci/gh_budget_wait.sh
             scripts/ci/ui_proof_verdict.py
             scripts/ci/proof_record.py
+            scripts/ci/gate_read.py
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py

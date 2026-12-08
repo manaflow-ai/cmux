@@ -1409,7 +1409,6 @@
               "agentPane.display.trayHandle",
               "agentPane.display.headerBreadcrumb",
               "agentPane.display.subagentOf",
-              "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
               "agentPane.display.changesPill",
@@ -75190,7 +75189,6 @@
     {
       "accepts" : [
         "compact",
-        "full",
         "off"
       ],
       "agent_refusal" : null,
@@ -75202,13 +75200,6 @@
             "text" : "Rail"
           },
           "value" : "compact"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.agentChatMinimapFull",
-            "text" : "Full Map"
-          },
-          "value" : "full"
         },
         {
           "title" : {
@@ -80047,171 +80038,6 @@
       "title" : {
         "key" : "settings.experiments.chat_render_pipeline",
         "text" : "Chat Render Pipeline"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "bubbles",
-        "flat",
-        "card"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.bubbles",
-            "text" : "Bubbles"
-          },
-          "value" : "bubbles"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.flat",
-            "text" : "Flat Rows"
-          },
-          "value" : "flat"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.card",
-            "text" : "Cards"
-          },
-          "value" : "card"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "bubbles",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.layout.messages.help",
-        "text" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.layout.messages",
-      "keywords" : [
-        "agent",
-        "chat",
-        "display",
-        "layout",
-        "look",
-        "messages",
-        "bubbles",
-        "flat",
-        "cards",
-        "prompt"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "layout",
-        "messages"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.layout.messages"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.layout.messages",
-        "text" : "Message Layout"
       },
       "validation" : "portable"
     },
