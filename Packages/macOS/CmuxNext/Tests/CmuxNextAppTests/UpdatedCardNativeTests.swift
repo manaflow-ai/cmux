@@ -54,6 +54,30 @@ struct UpdatedCardNativeTests {
         #expect(covers.isEmpty, "an unmasked filled sublayer would cover the title and change line")
     }
 
+    /// The change line is laid out and drawn: it wraps 120 pt wide and draws ink below the title (the
+    /// fleet run's card had a blank second row when its text storage was freed under the layout manager).
+    @Test func theChangeLineWrapsAndDraws() throws {
+        let view = UpdatedCardView(frame: NSRect(x: 0, y: 0, width: 120, height: 60))
+        view.appearance = NSAppearance(named: .darkAqua)
+        view.text = UpdatedCardText(Self.highlights(), background: false)
+        let narrow = view.fittingHeight(width: 120), wide = view.fittingHeight(width: 2000)
+        #expect(narrow > wide, "a long change line takes more lines at 120 pt than at 2000 pt")
+        view.setFrameSize(NSSize(width: 120, height: narrow))
+        view.layout()
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        // The note's first line, from below the title's descenders down: some pixel there carries ink.
+        let l = view.layout(width: 120)
+        let first = try #require(l.noteBaselines.first)
+        #expect(l.noteBaselines.count > 1)
+        let top = Int(max(first - 4, l.titleBaseline + 4) * CGFloat(rep.pixelsHigh) / view.bounds.height)
+        var inked = false
+        for y in top..<rep.pixelsHigh where !inked {
+            for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 { inked = true; break }
+        }
+        #expect(inked, "the change line draws under the title")
+    }
+
     /// At rest the card is the page's one surface: the host's frost stays hidden (Leo 2026-11-27: "there's a glass
     /// back that shouldnt be there") and shows only while the card stands over rows.
     @Test func aRestingNativeCardShowsNoSecondGlass() throws {
