@@ -17,6 +17,7 @@ import type {
 import type { HarnessInfo, PromptPart, SessionResume, LinkSeq } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { binFrame, binParse } from "@cloud-ts/protocol/ext/bin";
+import { LIMIT_CODES } from "@cloud-ts/protocol/ext/pricing";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver, MachineOwner } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
@@ -467,8 +468,23 @@ export class Control {
     if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
+    // The agent dials as soon as its VM runs, so its link is waited for from the provider's answer to the wake on,
+    // beside the rest of the resume (the boot write), not after it. Each part is timed apart for the log.
+    const asked = performance.now();
+    let startMs: number | null = null;
+    let onStarted!: () => void;
+    const started = new Promise<void>((r) => (onStarted = r));
+    const linked = started.then(() =>
+      this.links.has(m.id) ? undefined : Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]),
+    );
+    linked.catch(() => {});
     try {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+        started: (ms) => {
+          startMs = ms;
+          onStarted();
+        },
+      });
     } catch (e) {
       // The provider no longer has the VM: the machine is gone, and its chats are told so.
       if (await this.vmGone(m, e)) throw machineDeleted();
@@ -480,7 +496,14 @@ export class Control {
     // A memory-resumed agent may keep its socket; one that closed it before the pause, or that
     // booted from disk, says hello again (and that hello sets the state). A resume is done when
     // the machine can be used, so wait for the link, but not forever on a machine that never dials.
-    if (!this.links.has(m.id)) await Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]);
+    const resumedMs = performance.now() - asked;
+    onStarted(); // a driver that cannot say when the VM ran: the wait begins now, as before
+    await linked;
+    const ms = (n: number) => Math.round(n);
+    this.log(
+      `machine ${m.id} resumed: start ${startMs === null ? "?" : ms(startMs)} ms, ` +
+        `boot write ${startMs === null ? "?" : ms(resumedMs - startMs)} ms, linked ${ms(performance.now() - asked)} ms`,
+    );
     if (this.links.has(m.id) && (m.state as MachineInfo["state"]) === "resuming") this.setMachine(m, { state: "ready" });
   }
 
@@ -691,6 +714,12 @@ export class Control {
         this.log(`machine ${machineId}: not woken: ${(e as Error).message}`);
         // The provider no longer has the VM: whoever waits for its link is told the machine is gone.
         await this.vmGone(m, e);
+        // A limit will not pass by waiting: whoever waits for the link is told it now, not "did not answer" later.
+        if (limitRefusal(e)) {
+          const waiters = this.linkWaiters.get(machineId) ?? [];
+          this.linkWaiters.delete(machineId);
+          for (const w of waiters) w.rej(e);
+        }
       } finally {
         this.waking.delete(machineId);
       }
@@ -1014,6 +1043,7 @@ export class Control {
       } catch (e) {
         this.log(`machine ${m.id}: not woken: ${(e as Error).message}`);
         if (await this.vmGone(m, e)) throw machineDeleted();
+        if (limitRefusal(e)) throw e;
         throw unreachable(`The machine could not be woken: ${(e as Error).message}`);
       }
     }
@@ -1666,5 +1696,10 @@ export class NotMade extends Error {
 export const MACHINE_DELETED = "cloud_machine_deleted";
 /** What a command may run for on a machine before the machine ends it. */
 const EXEC_TIMEOUT_MS = 120_000;
+/**
+ * A wake the provider refused for a limit of the person's plan (machine minutes used, a spend cap): said as it is,
+ * with its details, so the chat shows the limit and the ways past it instead of "the machine did not answer".
+ */
+const limitRefusal = (e: unknown): e is Refused => e instanceof Refused && (LIMIT_CODES as readonly string[]).includes(e.code);
 const unreachable = (message = "The machine did not answer. Try again in a moment.") => new Refused("cloud_machine_unreachable", message, { retryable: true }, 503);
 const machineDeleted = () => new Refused(MACHINE_DELETED, "This chat's machine was deleted, and the chat ended with it. Start a new chat to go on.", undefined, 410);

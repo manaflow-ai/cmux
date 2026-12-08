@@ -295,7 +295,7 @@ test("a plan refusal shows the pricing card: cmux NEXT Plus, Pro and Max with Su
   // Smallest first: Plus, then Pro, then Max.
   expect(html).toMatch(/data-plan="next_plus"[\s\S]*data-plan="next_pro"[\s\S]*data-plan="next_max"/);
   expect(html).toContain("cmux NEXT Plus");
-  expect(html).toContain("$20 / month");
+  expect(html).toContain("$10 / month");
   expect(html).toContain("Machines up to 4 vCPU and 16 GB memory");
   expect(html).toContain("cmux NEXT Pro");
   expect(html).toContain("$50 / month");
