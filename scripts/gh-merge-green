@@ -1051,17 +1051,16 @@ merged_compile_check() {
         'run gh-merge-green again on the current head and tip'
       ;;
     *)
-      local why tries
+      local why
+      # The gate's why ends in "(after N tries)" when it retried.
       why=$(jq -r '.why // ""' < <(printf '%s\n' "$verdict") 2>/dev/null || true)
-      tries=$(jq -r 'if .retried then " after \(.retried | length + 1) tries" else "" end' \
-        < <(printf '%s\n' "$verdict") 2>/dev/null || true)
       if [ "$why" = "no cmux-ci client on PATH" ]; then
         refuse \
           "not merged: the merge commit of $ref was not compiled: this lander has no cmux-ci client" \
           'install the cmux-ci client or name it in GH_MERGE_GREEN_CMUX_CI, and retry'
       fi
       refuse \
-        "not merged: the merge commit of $ref was not compiled (exit $status, no verdict$tries): $why" \
+        "not merged: the merge commit of $ref was not compiled (exit $status, no verdict): $why" \
         'run gh-merge-green again later; no verdict is an infra fault for the build fleet owner (cmux-ci-feedback), never a reason to override'
       ;;
   esac

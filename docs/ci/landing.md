@@ -194,7 +194,8 @@ Where things are:
   `scripts/ci/merge_freeze.py check --repo manaflow-ai/cmux --pr N --base feat-cmux-next` and merge only
   on exit 0 (1 is frozen, 2 is unknown, which counts as frozen). Then compile the merge commit with the
   current tip: `python3 scripts/ci/merged_compile_gate.py --repo manaflow-ai/cmux --pr N --head <full head sha>
-  --base feat-cmux-next` (the build fleet, up to about 13 min; it skips a PR with no Swift or Rust compile input).
+  --base feat-cmux-next` (the build fleet, about 13 min, up to about 80 min with its own retries: run it in
+  the background; it skips a PR with no Swift or Rust compile input).
   Merge on exit 0; 1 is a merge commit that does not compile, 3 is stale (the tip changed compile inputs, or
   this PR's files during the compile: run it again), 75 is no verdict after the gate's own retries (it runs
   a fleet job with no verdict, or a merge commit it could not make or push, again, 3 tries in all): don't
