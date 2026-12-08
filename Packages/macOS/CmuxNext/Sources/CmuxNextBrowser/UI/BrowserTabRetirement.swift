@@ -69,8 +69,25 @@ extension BrowserChromeTabState {
         loads.markRestored(url)
     }
 
-    /// Shows `asleep`'s address while the tab's page wakes from hibernation (`BrowserChromeView.holdAddress`).
+    /// Shows `asleep`'s address while the tab's page wakes from hibernation or a store reroute (`BrowserChromeView.holdAddress`).
     public func holdAddress(whileWaking asleep: BrowserTabState) {
         if let chrome { chrome.holdAddress(whileWaking: asleep) } else if asleep.url != nil { wakingAddress = asleep }
+    }
+
+    /// The URL the omnibar shows for `live`: the held waking address while `live` has none yet, else `live`'s own.
+    public func displayedURL(for live: BrowserTabState) -> URL? {
+        let held = chrome?.wakingAddress ?? wakingAddress
+        let shown = (held != nil && BrowserChromeView.isWakingAddress(live)) ? held! : live
+        return BrowserChromeView.omnibarURL(for: shown)
+    }
+
+    /// The state to hold in the omnibar while replacing `live` with a page loading `url`, so the omnibar keeps
+    /// its address and icons until the new page commits; nil when the destination is blank.
+    public func wakingState(for live: BrowserTabState, target url: URL?) -> BrowserTabState? {
+        guard let url, !BrowserNewTabPage.isNewTabPage(url) else { return nil }
+        let held = chrome?.wakingAddress ?? wakingAddress
+        if let held, BrowserChromeView.omnibarURL(for: held) == url { return held }
+        if BrowserChromeView.omnibarURL(for: live) == url { return live }
+        return BrowserTabState(url: url, title: nil)
     }
 }

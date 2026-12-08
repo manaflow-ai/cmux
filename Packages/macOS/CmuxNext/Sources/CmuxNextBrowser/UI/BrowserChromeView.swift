@@ -353,11 +353,7 @@ public final class BrowserChromeView: NSView {
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
         // The omnibar's Annotate Page button runs the toolbar button's action and follows its state.
         addressBar.onAnnotatePage = { [weak self] in self?.toolbarButtons.onPress?(.designMode) }
-        toolbarButtons.onFacts = { [weak self] facts in
-            guard let self else { return }
-            let scheme = tab.state.url?.scheme?.lowercased()
-            addressBar.setAnnotatePage(available: ["http", "https", "file"].contains(scheme ?? ""), on: facts.designMode)
-        }
+        toolbarButtons.onFacts = { [weak self] facts in self?.syncAnnotatePage(designMode: facts.designMode) }
         addressBar.onEvent = { [weak self] event in self?.omnibarEvent(event) }
         addressBar.pageTitle = { [weak self] in self?.tab.state.title ?? self?.wakingAddress?.title }
         addressBar.onTypedHTTPSUpgrade = { [weak self] url in
@@ -438,8 +434,7 @@ public final class BrowserChromeView: NSView {
             showsStop = loading
             reloadButton.setIcon(loading ? .browserToolbarStop : .browserToolbarReload, label: loading ? Strings.stop : Strings.reload)
         }
-        updateAddress(for: state)
-        updateMachineBadge()
+        updateShownAddress(for: state)
         // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
         progressLine.set(progress: state.progress, visible: loading && design.browserShowsLoadingBar)
 

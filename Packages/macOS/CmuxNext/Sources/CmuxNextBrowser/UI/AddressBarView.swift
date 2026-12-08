@@ -683,6 +683,6 @@ public final class AddressBarView: NSView {
     func repaintInk() {
         field.repaintInk()
         chip.repaintInk()
-        for view in [starButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
+        for view in [starButton, annotateButton, egressButton, machineBadgeView] as [NSView] { view.needsDisplay = true }
     }
 }

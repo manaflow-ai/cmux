@@ -91,4 +91,91 @@ import Testing
         state.egressSwitch = nil
         #expect(chrome.addressBar.egressButton.isHidden)
     }
+
+    @Test func togglingEgressAndRebindingPreservesAnnotateAndBookmarkIcons() async throws {
+        let url = try #require(URL(string: "https://example.com/"))
+        let (chrome, window) = chrome(url: url.absoluteString)
+        defer { window.close() }
+        let bar = chrome.addressBar
+        var choice = BrowserEgressSwitch.Choice.cloud
+        func makeState() -> BrowserChromeTabState {
+            let state = BrowserChromeTabState()
+            state.egressSwitch = { pageURL in
+                BrowserEgressSwitch(
+                    choice: choice,
+                    leavesFromCloud: choice == .cloud || (choice == .automatic && pageURL?.host() == "localhost"),
+                    machineName: "Cloud"
+                )
+            }
+            state.onPageURLChange = { pageURL in
+                let canBookmark = pageURL.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") } ?? false
+                state.bookmarkStar = canBookmark ? .off : .hidden
+            }
+            return state
+        }
+
+        let oldTab = chrome.tab
+        let oldState = makeState()
+        oldState.bookmarkStar = .off
+        chrome.bind(oldTab, state: oldState)
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .cloud)
+        #expect(!bar.annotateButton.isHidden)
+        #expect(!bar.starButton.isHidden)
+
+        // Simulate store recreate (swapPage / reroute): retiring the old entry releases chrome to a blank tab
+        // before binding the replacement tab whose Chromium page starts blank/about:blank while waking.
+        choice = .local
+        let waking = try #require(oldState.wakingState(for: oldTab.state, target: url))
+        BrowserTabRetirement(tab: oldTab, state: oldState).retire()
+        let replacement = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let newState = makeState()
+        newState.holdAddress(whileWaking: waking)
+        chrome.bind(replacement, state: newState)
+
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .machineLocal)
+        #expect(!bar.annotateButton.isHidden, "Annotate Page must stay visible after egress toggle rebind")
+        #expect(!bar.starButton.isHidden, "Bookmark star must stay visible after egress toggle rebind")
+        #expect(bar.displayedText == "example.com")
+
+        // A transient about:blank while the recreated page boots keeps the held URL and all three icons.
+        replacement.load(try #require(URL(string: "about:blank")))
+        for _ in 0..<8 { await Task.yield() }
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .machineLocal)
+        #expect(!bar.annotateButton.isHidden)
+        #expect(!bar.starButton.isHidden)
+        #expect(bar.displayedText == "example.com")
+
+        // Once the recreated page commits the real URL, the waking hold clears and all three icons stay shown.
+        replacement.load(url)
+        for _ in 0..<8 { await Task.yield() }
+        #expect(chrome.wakingAddress == nil)
+        #expect(!bar.egressButton.isHidden && bar.egressButton.shownIcon == .machineLocal)
+        #expect(!bar.annotateButton.isHidden)
+        #expect(!bar.starButton.isHidden)
+    }
+
+    @Test func switchingFromBlankTabToLoadedTabRestoresAnnotateAndBookmarkIcons() throws {
+        let (chrome, window) = chrome(url: "https://example.com/")
+        defer { window.close() }
+        let bar = chrome.addressBar
+        let engine = MockBrowserEngine(kind: .cef)
+        let blankTab = engine.makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let loadedTab = engine.makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com/")))
+
+        let blankState = BrowserChromeTabState()
+        blankState.egressSwitch = { _ in BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud") }
+        let loadedState = BrowserChromeTabState()
+        loadedState.egressSwitch = { _ in BrowserEgressSwitch(choice: .cloud, leavesFromCloud: true, machineName: "Cloud") }
+        loadedState.bookmarkStar = .off
+
+        chrome.bind(blankTab, state: blankState)
+        #expect(!bar.egressButton.isHidden)
+        #expect(bar.annotateButton.isHidden)
+        #expect(bar.starButton.isHidden)
+
+        chrome.bind(loadedTab, state: loadedState)
+        #expect(!bar.egressButton.isHidden)
+        #expect(!bar.annotateButton.isHidden, "Annotate Page must show for the incoming loaded tab, not stay hidden from the leaving blank tab")
+        #expect(!bar.starButton.isHidden)
+    }
 }

@@ -16,6 +16,35 @@ extension BrowserChromeView {
         guard asleep.url != nil else { return }
         wakingAddress = asleep
         updateAddress(for: tab.state)
+        let shown = effectiveState(for: tab.state)
+        updateMachineBadge(for: shown)
+        updateAnnotatePage(for: shown, designMode: toolbarButtons.modes.designMode)
+    }
+
+    /// The state the omnibar shows for `live`: the held waking address while `live` has none yet.
+    func effectiveState(for live: BrowserTabState) -> BrowserTabState {
+        guard let held = wakingAddress, Self.isWakingAddress(live) else { return live }
+        return held
+    }
+
+    /// Updates the omnibar's address, machine badge, egress switch and Annotate Page button for `live`.
+    func updateShownAddress(for live: BrowserTabState) {
+        updateAddress(for: live)
+        let shown = effectiveState(for: live)
+        updateMachineBadge(for: shown)
+        updateAnnotatePage(for: shown, designMode: toolbarButtons.modes.designMode)
+    }
+
+    /// Syncs the omnibar's Annotate Page button from `toolbarButtons`'s bound tab (never a stale leaving tab).
+    func syncAnnotatePage(designMode: Bool) {
+        let live = toolbarButtons.tab?.state ?? tab.state
+        updateAnnotatePage(for: effectiveState(for: live), designMode: designMode)
+    }
+
+    /// Updates the omnibar's Annotate Page button for the displayed state `state`.
+    func updateAnnotatePage(for state: BrowserTabState, designMode: Bool) {
+        let scheme = Self.omnibarURL(for: state)?.scheme?.lowercased()
+        addressBar.setAnnotatePage(available: ["http", "https", "file"].contains(scheme ?? ""), on: designMode)
     }
 
     /// Writes the omnibar's address and lock for the page's `live` state, or the held one

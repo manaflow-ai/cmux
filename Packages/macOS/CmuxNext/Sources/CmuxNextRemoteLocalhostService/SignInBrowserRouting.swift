@@ -10,6 +10,7 @@ package final class SignInBrowserRouting {
 
     private let localhost: RemoteLocalhostService?
     private let offTheRecord: OffTheRecordProfiles
+    private var queuedReroutes: [String: URL?] = [:]
     package private(set) lazy var callbackProfile = offTheRecord.begin()
 
     package init(localhost: RemoteLocalhostService?, offTheRecord: OffTheRecordProfiles) {
@@ -72,5 +73,15 @@ package final class SignInBrowserRouting {
 
     package func adopt(_ page: any BrowserTab, for key: String) {
         localhost?.adoptPage(page, key: key)
+    }
+
+    /// Keeps the latest reroute target requested while a replacement page for `key` is already in flight.
+    package func queueReroute(for key: String, url: URL?) {
+        queuedReroutes[key] = url
+    }
+
+    /// Takes any reroute queued while `key`'s replacement was in flight (`.some(nil)` is a queued blank tab).
+    package func takeQueuedReroute(for key: String) -> URL?? {
+        queuedReroutes.removeValue(forKey: key)
     }
 }

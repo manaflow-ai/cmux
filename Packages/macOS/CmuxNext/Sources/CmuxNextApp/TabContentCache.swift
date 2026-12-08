@@ -301,20 +301,14 @@ final class TabContentCache {
     /// with `url` (its navigation left the store; `BrowserTabIntent.rerouteStore`).
     /// The daemon record keeps the tab; the new page writes its URL back.
     func reroute(_ key: String, to url: URL?) {
-        guard let tab = tabModel(key), let entry = browsers[key], entry.tab.engineKind == .cef,
-              pendingBrowsers.insert(key).inserted else { return }
-        browserTabs.untrack(key)
-        browsers.removeValue(forKey: key)?.close()
+        guard let tab = tabModel(key), let entry = browsers[key], entry.tab.engineKind == .cef else { return }
+        guard pendingBrowsers.insert(key).inserted else { return browserRouting.queueReroute(for: key, url: url) }
+        let waking = entry.state.wakingState(for: entry.tab.state, target: url)
         Task {
-            defer { pendingBrowsers.remove(key) }
+            defer { pendingBrowsers.remove(key); if let next = browserRouting.takeQueuedReroute(for: key) { reroute(key, to: next) } }
             await browserRouting.replace(for: key, url: url, tabExists: { tabModel(key) != nil }) {
-                let configuration = await chromiumConfiguration(for: tab, key: key, url: url)
-                return try await makeCEFTab(configuration)
-            } install: { page in
-                install(page, for: key)
-                browserTabs.track(page, tabID: key)
-                onBrowserReady?(key)
-            }
+                try await makeCEFTab(await chromiumConfiguration(for: tab, key: key, url: url))
+            } install: { page in swapPage(key, with: page, asleep: waking) }
         }
     }
 

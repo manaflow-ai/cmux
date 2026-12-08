@@ -159,4 +159,51 @@ struct CloudBrowserEgressServiceTests {
         #expect(await relaunched.configuration(for: tab, url: github, base: BrowserTabConfiguration()) == nil)
         #expect(await relaunched.configuration(for: tab, url: localhost, base: BrowserTabConfiguration()) == nil)
     }
+
+    @Test func togglingEgressWhileTabIsWakingPreservesHeldURL() async throws {
+        _ = NSApplication.shared
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_waking"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_007, username: "v2-op", password: Self.secret, everyHost: true)
+        Self.bind(service, tab: "tab-waking", machine: machine)
+        await service.setCloudBrowserEgress(.cloud, machine: machine)
+
+        let loadedURL = try #require(URL(string: "https://example.com/"))
+        let wakingTab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: nil))
+        let entry = BrowserEntry(tab: wakingTab)
+        entry.state.holdAddress(whileWaking: BrowserTabState(url: loadedURL, title: "Example"))
+        var recreated: [(String, URL?)] = []
+
+        // Live URL is still nil while the recreated Chromium page boots; toggling egress again must keep the held URL.
+        await service.chooseEgress(.local, fromTab: "tab-waking", browser: { $0 == "tab-waking" ? entry : nil },
+                                   recreate: { recreated.append(($0, $1)) })?.value
+        #expect(recreated.count == 1)
+        #expect(recreated.first?.0 == "tab-waking")
+        #expect(recreated.first?.1 == loadedURL)
+
+        // Switching back to .cloud then .automatic (same store) still reloads the waking tab.
+        await service.setCloudBrowserEgress(.cloud, machine: machine)
+        await service.chooseEgress(.automatic, fromTab: "tab-waking", browser: { $0 == "tab-waking" ? entry : nil },
+                                   recreate: { recreated.append(($0, $1)) })?.value
+        #expect(wakingTab.commands == [.reload])
+    }
+
+    @Test func queuedReroutesPreserveLatestTargetIncludingBlankTab() throws {
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        let routing = SignInBrowserRouting(localhost: service, offTheRecord: OffTheRecordProfiles())
+        let first = try #require(URL(string: "https://first.example/"))
+        let second = try #require(URL(string: "https://second.example/"))
+
+        #expect(routing.takeQueuedReroute(for: "tab-q") == nil)
+        routing.queueReroute(for: "tab-q", url: first)
+        routing.queueReroute(for: "tab-q", url: second)
+        #expect(routing.takeQueuedReroute(for: "tab-q") == .some(second))
+        #expect(routing.takeQueuedReroute(for: "tab-q") == nil)
+
+        // A queued nil target (blank New Tab) is distinct from no queued reroute.
+        routing.queueReroute(for: "tab-q", url: nil)
+        let blank = routing.takeQueuedReroute(for: "tab-q")
+        #expect(blank != nil)
+        #expect(blank == .some(nil))
+    }
 }
