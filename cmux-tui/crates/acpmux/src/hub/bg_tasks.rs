@@ -333,7 +333,7 @@ impl Hub {
         ended.sort_by_key(|t| (t.record.ended_at, t.record.started_at));
         let past = ended.len() - BG_KEEP_ENDED;
         let mut removed = 0;
-        for task in &ended[..past] {
+        for task in ended.iter().take(past) {
             let id = &task.record.id;
             let told = !task.record.notify || bg_run::notified_path(dir, id).exists();
             let old =

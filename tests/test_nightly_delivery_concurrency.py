@@ -334,14 +334,16 @@ def test_a_tolerated_need_never_skips_its_dependents() -> None:
     assert not found, ("a timed-out continue-on-error ancestor skips these jobs; give their `if` "
                        f"!cancelled() and the needs' results: {found}")
 
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    test_delivery_workflows_never_cancel_in_progress_work()
-    test_a_conditional_group_is_not_run_scoped()
-    test_nightly_builds_and_signers_never_share_an_evicting_group()
-    test_a_publish_never_shares_a_group_with_a_non_publish_job()
-    test_next_feed_writers_share_no_group_on_nightly_next()
-    test_next_feed_writers_take_the_r2_lease()
-    test_delivery_coalescers_have_fixed_backstops_and_non_cancelling_groups()
-    test_the_tolerated_ancestor_check_catches_the_2026_11_12_shape()
-    test_a_tolerated_need_never_skips_its_dependents()
-    print("PASS: nightly and DEV delivery never cancel or replace waiting builds")
+    import unittest
+
+    unittest.main()

@@ -312,7 +312,8 @@ pub(super) async fn move_steps(
     if let (Some(data), Some(c)) = (&mut lane_data, &checkout) {
         let stage = std::time::Instant::now();
         let finishing = async {
-            let there = record["cwd"].as_str().context("move target has no folder")?;
+            let there =
+                record.get("cwd").and_then(Value::as_str).context("move target has no folder")?;
             let mut top = PathBuf::from(there);
             for _ in cwd
                 .strip_prefix(&c.top)
@@ -341,7 +342,7 @@ pub(super) async fn move_steps(
     let source_top = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
     let readback = async {
         let mut destination_top =
-            PathBuf::from(record["cwd"].as_str().context("target has no cwd")?);
+            PathBuf::from(record.get("cwd").and_then(Value::as_str).context("target has no cwd")?);
         if let Some(c) = &checkout {
             for _ in cwd.strip_prefix(&c.top)?.components() {
                 destination_top.pop();
@@ -414,7 +415,7 @@ pub(super) async fn move_steps(
             let there = o.there.as_deref().context("committed target has no session id")?;
             let info =
                 dst_end.client().request(method::MUX_INFO, json!({"sessionId": there})).await?;
-            if info["cwd"].as_str() != o.cwd.as_deref() {
+            if info.get("cwd").and_then(Value::as_str) != o.cwd.as_deref() {
                 bail!("committed target cwd did not read back; source retained");
             }
             if !cleanup::exclusive(src, &id, &source_top).await? {
