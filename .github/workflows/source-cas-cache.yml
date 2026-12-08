@@ -22,8 +22,9 @@ env:
 jobs:
   superseded:
     if: github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: billing-e2e environment and a Cloudflare token keep the owned label, never the overflow
+    environment: billing-e2e
+    timeout-minutes: 10
     steps:
       - name: Report superseded mint path
         run: echo "Direct source-cache credential mint is superseded; no credentials were issued."
