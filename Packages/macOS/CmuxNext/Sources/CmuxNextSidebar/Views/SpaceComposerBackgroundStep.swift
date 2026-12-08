@@ -6,7 +6,8 @@ public import CmuxNextPalette
 /// collection (the bundled art, the person's own images, the macOS wallpapers), each with its thumbnail in the row's
 /// tile and a check on the space's own pick. A value is one `appearance.background` takes, or `inherit` for Same as
 /// App. Moving pictures, living and live wallpapers stay in Settings. The App shows the step and runs the picks.
-public enum SpaceComposerBackgroundStep {
+public struct SpaceComposerBackgroundStep {
+    public init() {}
     /// The value of Same as App: the space has no background of its own.
     public static let inheritValue = "inherit"
     /// The value of None: no picture behind the space's windows.
