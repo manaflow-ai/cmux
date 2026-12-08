@@ -99,7 +99,7 @@ fn a_listed_folders_activity_is_walked_once_until_its_own_time_moves() {
     let store = scratch("memo-activity-store");
     let root = scratch("memo-activity");
     std::fs::write(root.join("a"), b"a").unwrap();
-    let walks = std::cell::Cell::new(0u32);
+    let walks = Cell::new(0u32);
     let ask = |now: u64, answer: u64| {
         activity(&root, mtime_of(&root), now, || {
             walks.set(walks.get() + 1);
@@ -134,7 +134,7 @@ fn a_listed_folders_activity_is_walked_once_until_its_own_time_moves() {
 fn without_an_open_memo_activity_always_walks() {
     reset_for_test();
     let root = scratch("memo-activity-closed");
-    let walks = std::cell::Cell::new(0u32);
+    let walks = Cell::new(0u32);
     for now in [1, 2] {
         activity(&root, mtime_of(&root), now, || {
             walks.set(walks.get() + 1);

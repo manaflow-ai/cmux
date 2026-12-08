@@ -474,7 +474,7 @@ fn tmp_listing_cost() {
     }
     let family = Family {
         name: "tmp-files",
-        root: root.clone(),
+        root,
         per_child: true,
         idle_hours: [Some(1), Some(1), Some(1)],
         kind: Kind::Regenerable,
@@ -484,7 +484,7 @@ fn tmp_listing_cost() {
     let mut lines = Vec::new();
     for pass in ["cold", "memo"] {
         crate::walk_memo::open(&store);
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let mut found = Vec::new();
         tmp_entries(0, &family, &mut found);
         let took = started.elapsed();
