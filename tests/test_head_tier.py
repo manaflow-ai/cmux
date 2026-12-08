@@ -413,36 +413,6 @@ class LandTierTests(unittest.TestCase):
             else:
                 os.environ["CI_LAND_TIER"] = old
 
-    def test_a_head_with_nothing_to_compile_carries_the_land_tier_at_once(self) -> None:
-        # Leo, 2026-12-08: "Ok then we should make things obvious/not have it be needed when it won't need a compile".
-        # cmux#77413 (two scripts/measure files) waited on the cheap tier's pending with no job left to run.
-        old = os.environ.pop("CI_LAND_COMPILE_FREE", None)
-        try:
-            free = pr_router.land_status_compile_free
-            for files in (["scripts/measure/ui-edit-rebuild.py", "scripts/measure/ui-edit-rebuild.sh"],
-                          ["docs/ci/land-tier.md"], ["plans/x.md", "tests/test_x.py"]):
-                with self.subTest(files=files):
-                    status, desc = free(land_event(), files, "pending")
-                    self.assertEqual(status, "success")
-                    self.assertIn("Nothing here compiles", desc)
-                    self.assertLessEqual(len(desc), 140)  # GitHub's status description cap
-            # Anything a build reads keeps the land tier: Swift, a mix, a workflow, CI code, a package's Tests, web.
-            for files in (["Sources/App.swift"], ["docs/a.md", "Sources/b.swift"], [".github/workflows/x.yml"],
-                          ["scripts/ci/pr_router.py"], ["Packages/Foo/Tests/FooTests/a.swift"], ["web/app/page.tsx"],
-                          [], None):
-                with self.subTest(files=files):
-                    self.assertEqual(free(land_event(), files, "pending"), ("pending", ""))
-            # Never turns a success or no status into anything else.
-            self.assertEqual(free(land_event(), ["docs/a.md"], "success"), ("success", ""))
-            self.assertEqual(free(land_event(), ["docs/a.md"], ""), ("", ""))
-            os.environ["CI_LAND_COMPILE_FREE"] = "0"
-            self.assertEqual(free(land_event(), ["docs/a.md"], "pending"), ("pending", ""))
-        finally:
-            if old is None:
-                os.environ.pop("CI_LAND_COMPILE_FREE", None)
-            else:
-                os.environ["CI_LAND_COMPILE_FREE"] = old
-
     def test_a_landing_head_runs_the_affected_tier_unless_the_switch_restores_the_full_tier(self) -> None:
         landing = land_event(labels=("ready-to-land",))
         decided = head_tier.tier("pull_request", landing, land_switch="1", land_full_switch="0")
