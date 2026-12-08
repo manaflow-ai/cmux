@@ -615,11 +615,16 @@ pub fn capturing() -> bool {
     false
 }
 
-/// A builder with the capture CA trusted when capture is on (feature `capture`).
+/// A builder with the capture CA trusted when capture is on (feature `capture`),
+/// otherwise wired to `cmux-proxy`'s system TLS verifier (OS roots + SPKI
+/// revocation + embedded RFC 6962 CT SCT enforcement on cmux domains, CMUX-2529).
 fn trusting_capture(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     #[cfg(feature = "capture")]
     if let Some(root) = capture::root() {
         return builder.add_root_certificate(root);
+    }
+    if let Ok(tls) = cmux_proxy::tls::client_config(&cmux_proxy::TlsTrust::System) {
+        return builder.use_preconfigured_tls((*tls).clone());
     }
     builder
 }
@@ -754,6 +759,9 @@ pub fn blocking_client_builder(site: &'static str) -> reqwest::blocking::ClientB
     if let Some(root) = capture::root() {
         return builder.add_root_certificate(root);
     }
+    if let Ok(tls) = cmux_proxy::tls::client_config(&cmux_proxy::TlsTrust::System) {
+        return builder.use_preconfigured_tls((*tls).clone());
+    }
     builder
 }
 
@@ -867,6 +875,11 @@ pub mod ws {
             )
             .await;
         }
+        let connector = connector.or_else(|| {
+            cmux_proxy::tls::client_config(&cmux_proxy::TlsTrust::System)
+                .ok()
+                .map(Connector::Rustls)
+        });
         tokio_tungstenite::connect_async_tls_with_config(request, config, disable_nagle, connector)
             .await
     }
