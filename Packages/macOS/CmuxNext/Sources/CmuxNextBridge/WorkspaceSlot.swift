@@ -34,7 +34,24 @@ public enum WorkspaceSlot: Hashable, Sendable {
     /// The drop position that puts `moving` at this slot of `section` in
     /// `sections`, counted after `moving`'s own rows are removed
     /// (`DropPosition`). Nil when the anchor or group is not listed there.
+    ///
+    /// A slot inside a group of the Pinned band resolves there from a machine's section: a pinned group lists its
+    /// members in the band, and a member of one is a row of its group like any other, so a new workspace made from
+    /// it, or in the group, joins the group. Never at the band's top level: a row placed there is pinned, and only
+    /// Pin pins.
     public func position(moving: Set<String>, section: SectionID, in sections: [SidebarRowSection]) -> DropPosition? {
+        if case .first(let slots) = self {
+            return slots.lazy.compactMap { $0.position(moving: moving, section: section, in: sections) }.first
+        }
+        if case .machine = section,
+           let inBand = position(moving: moving, within: .custom(SidebarDocStore.pinnedSection), in: sections), inBand.group != nil {
+            return inBand
+        }
+        return position(moving: moving, within: section, in: sections)
+    }
+
+    /// ``position(moving:section:in:)`` in `section` alone.
+    private func position(moving: Set<String>, within section: SectionID, in sections: [SidebarRowSection]) -> DropPosition? {
         guard let listed = sections.first(where: { $0.id == section }) else { return nil }
         let nodes = listed.nodes.filter { node in
             if case let .workspace(workspace) = node { return !moving.contains(workspace.id.rawValue) }
@@ -64,7 +81,7 @@ public enum WorkspaceSlot: Hashable, Sendable {
             guard let node = nodes.lazy.compactMap(\.group).first(where: { $0.id == group }) else { return nil }
             return DropPosition(section: section, group: group, index: Self.members(node, moving).count)
         case .first(let slots):
-            return slots.lazy.compactMap { $0.position(moving: moving, section: section, in: sections) }.first
+            return slots.lazy.compactMap { $0.position(moving: moving, within: section, in: sections) }.first
         }
     }
 
