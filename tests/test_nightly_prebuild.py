@@ -78,6 +78,29 @@ class Take(unittest.TestCase):
     def test_compile_when_api_down(self):
         self.assertEqual(self.run_take(fetcher(fail=True))[0], "compile")
 
+    def test_off_signer_build_failure_compiles_at_once(self):
+        verdict, why = self.run_take(fetcher([job(pb.BUILD_JOB, "completed", "failure"), job(pb.PREBUILD_JOB, "completed", "skipped")]))
+        self.assertEqual(verdict, "compile")
+        self.assertIn("failure", why)
+
+    def test_skipped_off_signer_build_falls_back_to_the_guest(self):
+        verdict, _ = self.run_take(fetcher([job(pb.BUILD_JOB, "completed", "skipped"), job(pb.PREBUILD_JOB, "queued")]))
+        self.assertEqual(verdict, "compile")
+
+
+class OffSignerBuild(unittest.TestCase):
+    def test_signer_needs_the_off_signer_build_and_reuses_the_prebuild_steps(self):
+        import yaml
+        root = Path(__file__).resolve().parents[1]
+        jobs = yaml.safe_load((root / ".github/workflows/nightly.yml").read_text())["jobs"]
+        build, one, guest = jobs[pb.BUILD_JOB], jobs[pb.CONSUMER_JOB], jobs[pb.PREBUILD_JOB]
+        self.assertIn(pb.BUILD_JOB, one["needs"])
+        self.assertNotIn(pb.BUILD_JOB, one["if"])  # a failed or skipped build never skips the signer
+        self.assertEqual(build["steps"], guest["steps"])
+        self.assertNotIn("trusted-next-signing", build["runs-on"])
+        self.assertNotIn("secrets.APPLE", yaml.safe_dump(build))
+        self.assertIn("vars.NIGHTLY_NEXT_PREBUILD != 'on'", build["if"])  # never both upload the same artifact
+
     def test_wait_is_bounded(self):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
 
