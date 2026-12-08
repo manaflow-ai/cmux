@@ -9,15 +9,12 @@ extension AgentTabStore {
     func wireHeader(_ model: AgentPaneModel, key provisional: String, machine: String? = nil) {
         let scoped = tabKey(provisional, machine: machine)
         let actions = AgentChatTabActions(tab: { [weak self] in self?.resolve(provisional, machine: scoped.machine) ?? provisional }, machine: scoped.machine.isEmpty ? nil : scoped.machine,
-                                          registry: { [weak self] in self?.actionRegistry }, files: { [weak self] in self?.openFiles?(self?.resolvedKey(scoped) ?? scoped, $0, $1) }, hidden: { [weak self] in guard let self else { return [] }; return CloudMove.hiddenMenuItems(self.record(for: self.resolvedKey(scoped))?.record) }, local: { [weak self] in self?.gitLinkScoped?(self?.resolvedKey(scoped) ?? scoped)?.isLocal == true }, openTool: { [weak self] kind, cwd in guard let self else { return false }; return self.openToolScoped?(self.resolvedKey(scoped), kind, cwd) ?? false }, cloudTerminal: { [weak self] cwd in guard let self else { return false }; return self.openCloudTerminalScoped?(self.resolvedKey(scoped), cwd) ?? false })
+                                          registry: { [weak self] in self?.actionRegistry }, files: { [weak self] in self?.openFiles?(self?.resolvedKey(scoped) ?? scoped, $0, $1) }, hidden: { [] }, local: { [weak self] in self?.gitLinkScoped?(self?.resolvedKey(scoped) ?? scoped)?.isLocal == true }, openTool: { [weak self] kind, cwd in guard let self else { return false }; return self.openToolScoped?(self.resolvedKey(scoped), kind, cwd) ?? false }, cloudTerminal: { _ in false })
         let toggles = AgentChatSplitToggles(), pullRequest = AgentChatPullRequest()
         let watch = AgentChatHeaderWatch(state: { [weak self] in
             guard let self else { return AgentPaneHeaderState() }
             let chat = resolve(provisional, machine: scoped.machine)
-            var state = toggles.headerState(chat: chat, store: record(for: resolvedKey(scoped))?.store, pullRequest: gitLinkScoped?(resolvedKey(scoped))?.isLocal == true ? pullRequest : nil)
-            state.placeData = placeState(resolvedKey(scoped)) // read here, so every step of a move pushes
-            state.evacuateData = evacuateState()
-            return state
+            return toggles.headerState(chat: chat, store: record(for: resolvedKey(scoped))?.store, pullRequest: gitLinkScoped?(resolvedKey(scoped))?.isLocal == true ? pullRequest : nil)
         }, push: { [weak self] state in
             guard let view = self?.existingView(provisional, machine: scoped.machine) else { return }
             AgentPaneHeaderState.push(state, to: view)

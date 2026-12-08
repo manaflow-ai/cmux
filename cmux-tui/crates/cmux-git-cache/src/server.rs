@@ -106,6 +106,9 @@ pub struct Stats {
     /// Upstream packs written into the mirror as they streamed to a clone (`Mirrors::keep`).
     pub kept_packs: AtomicU64,
     pub kept_bytes: AtomicU64,
+    /// Requests answered with another identical request's upstream answer (`share`) instead of
+    /// one of their own.
+    pub shared: AtomicU64,
     /// `blob:none` fetches in flight per repo, capped and bounded (`crate::lazy`).
     pub lazy: crate::lazy::LazyFetches,
 }
@@ -128,6 +131,7 @@ impl Stats {
             "misses": n(&self.misses),
             "keptPacks": n(&self.kept_packs),
             "keptBytes": n(&self.kept_bytes),
+            "shared": n(&self.shared),
         });
         if let (Some(out), serde_json::Value::Object(lazy)) = (out.as_object_mut(), self.lazy.json())
         {
@@ -184,6 +188,8 @@ pub struct State {
     via_edge: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Owns each local upload-pack's stdin writer and reaper.
     pub(crate) scope: cmux_scope::Scope,
+    /// One upstream answer for identical requests.
+    pub(crate) shared: Arc<crate::share::Shared>,
 }
 
 impl State {
@@ -235,6 +241,7 @@ impl State {
             http,
             via_edge: std::sync::Mutex::new(std::collections::HashSet::new()),
             scope: cmux_scope::Scope::new("git-cache server"),
+            shared: crate::share::Shared::new(crate::share::ENTRY_CAP, crate::share::TOTAL_CAP),
         }))
     }
 
@@ -435,6 +442,101 @@ async fn passthrough(
     forward(state, base, route, method, tail, query, headers, body, None).await
 }
 
+/// `passthrough`, answered once for identical requests (`share`): the first goes upstream and
+/// the others that come while it runs, or within `fresh` after it, get its answer. The key holds
+/// everything that shapes the answer, the caller's credential hash included, so an answer only
+/// ever reaches the caller it was for.
+#[allow(clippy::too_many_arguments)]
+async fn shared_passthrough(
+    state: &State,
+    base: &str,
+    route: &Route,
+    method: Method,
+    tail: &str,
+    query: Option<&str>,
+    headers: &HeaderMap,
+    body: Bytes,
+    fresh: Duration,
+) -> (Response, StatusCode) {
+    use crate::share::Turn;
+    let caller = caller_key(authorization(headers).as_deref());
+    let header = |name: &str| headers.get(name).map_or(&b""[..], HeaderValue::as_bytes);
+    let key = crate::share::Shared::key(&[
+        method.as_str().as_bytes(),
+        base.as_bytes(),
+        route.key().as_bytes(),
+        tail.as_bytes(),
+        query.unwrap_or("").as_bytes(),
+        caller.as_bytes(),
+        header("git-protocol"),
+        header("content-type"),
+        header("content-encoding"),
+        header("accept"),
+        header("accept-encoding"),
+        &body,
+    ]);
+    let leader = match state.shared.turn(key, fresh) {
+        Turn::Ready(answer) => return shared_answer(state, &answer),
+        Turn::Follow(follower) => {
+            if let Some(answer) = follower.wait(crate::share::FOLLOW_WAIT).await {
+                return shared_answer(state, &answer);
+            }
+            return passthrough(state, base, route, method, tail, query, headers, body.into())
+                .await;
+        }
+        Turn::Lead(leader) => leader,
+    };
+    let (resp, status) =
+        passthrough(state, base, route, method, tail, query, headers, body.into()).await;
+    let (parts, body) = resp.into_parts();
+    let kept: Vec<(String, Bytes)> = parts
+        .headers
+        .iter()
+        .map(|(k, v)| (k.as_str().to_owned(), Bytes::copy_from_slice(v.as_bytes())))
+        .collect();
+    let code = status.as_u16();
+    // The leader's own caller reads the answer as it streams; the copy is the waiters'.
+    let stream = futures_util::stream::unfold(
+        (body.into_data_stream(), Some(leader), kept),
+        move |(mut inner, mut leader, kept)| async move {
+            match inner.next().await {
+                Some(Ok(chunk)) => {
+                    if let Some(l) = leader.as_mut() {
+                        l.push(&chunk);
+                    }
+                    Some((Ok(chunk), (inner, leader, kept)))
+                }
+                // Cut short: `leader` drops here and its waiters ask upstream themselves.
+                Some(Err(e)) => Some((Err(std::io::Error::other(e)), (inner, None, kept))),
+                None => {
+                    if let Some(l) = leader.take() {
+                        l.publish(code, kept);
+                    }
+                    None
+                }
+            }
+        },
+    );
+    (Response::from_parts(parts, Body::from_stream(stream)), status)
+}
+
+fn shared_answer(state: &State, answer: &crate::share::Answer) -> (Response, StatusCode) {
+    state.stats.shared.fetch_add(1, Ordering::Relaxed);
+    state.write_stats();
+    let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    let mut out = Response::builder().status(status);
+    for (name, value) in &answer.headers {
+        if let Ok(value) = HeaderValue::from_bytes(value) {
+            out = out.header(name.as_str(), value);
+        }
+    }
+    (
+        out.body(Body::from(answer.body.clone()))
+            .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response()),
+        status,
+    )
+}
+
 /// `passthrough`, and with `tee` a copy of a 200 answer's bytes goes there as they stream by
 /// (the copy never slows the caller: when the mirror's writer falls 64 chunks behind, the copy
 /// stops there and the writer sees a short pack, which index-pack refuses, so nothing partial is
@@ -530,6 +632,21 @@ async fn info_refs(
     let upload = query.is_some_and(|q| q.split('&').any(|kv| kv == "service=git-upload-pack"));
     let caller = caller_key(authorization(headers).as_deref());
     let get = |base: String| async move {
+        if upload {
+            // Identical ref advertisements that come together share one upstream request.
+            return shared_passthrough(
+                state,
+                &base,
+                route,
+                Method::GET,
+                "/info/refs",
+                query,
+                headers,
+                Bytes::new(),
+                crate::share::REFS_FRESH,
+            )
+            .await;
+        }
         passthrough(
             state,
             &base,
@@ -648,10 +765,20 @@ async fn upload_pack_inner(
     };
     let auth = authorization(headers);
     let caller = caller_key(auth.as_deref());
+    let v2 =
+        headers.get("git-protocol").is_some_and(|v| v.to_str().unwrap_or("").contains("version=2"));
+    let decoded = decode(headers, &raw, state.cfg.max_body);
+    // A fetch names its objects by id, so its answer holds for a while; anything else
+    // (`ls-refs`, `want-ref`) names refs, which move.
+    let fresh = match decoded.as_deref().map(|d| pkt::classify(d, v2)) {
+        Some(pkt::Request::Fetch { .. }) => crate::share::FETCH_FRESH,
+        _ => crate::share::REFS_FRESH,
+    };
+    // Identical requests github.com answers share one upstream request (`share`).
     let upstream = |raw: Bytes| {
         let base = state.base(route, &caller).to_owned();
         async move {
-            passthrough(
+            shared_passthrough(
                 state,
                 &base,
                 route,
@@ -659,15 +786,14 @@ async fn upload_pack_inner(
                 "/git-upload-pack",
                 None,
                 headers,
-                reqwest::Body::from(raw),
+                raw,
+                fresh,
             )
             .await
             .0
         }
     };
-    let v2 =
-        headers.get("git-protocol").is_some_and(|v| v.to_str().unwrap_or("").contains("version=2"));
-    let Some(decoded) = decode(headers, &raw, state.cfg.max_body) else {
+    let Some(decoded) = decoded else {
         return upstream(raw).await;
     };
     let pkt::Request::Fetch { wants } = pkt::classify(&decoded, v2) else {
@@ -680,6 +806,17 @@ async fn upload_pack_inner(
         *lazy = Some(state.stats.lazy.enter(&key).await);
     }
     let started = std::time::Instant::now();
+    let dir = state.mirrors.dir(&state.cfg.tenant, &key);
+    if state.cfg.peers.is_empty() && Mirrors::partial_only(&dir) && !Mirrors::filled(&dir) {
+        // A repository cloned partially here is never mirrored, so github.com answers every
+        // fetch of it: straight there, without an access check or a mirror lookup whose answer
+        // is known (each one an upstream request or two gits, past the 20 s bound on a loaded
+        // machine). The answer is the caller's own, shared only with its identical requests.
+        state.stats.misses.fetch_add(1, Ordering::Relaxed);
+        state.write_stats();
+        eprintln!("git-cache: {key} served by github.com (cloned partially here: no mirror)");
+        return upstream(raw).await;
+    }
     // Tenant safety: nothing from the cache before upstream said yes to this caller.
     let confirmed = confirm(state, route, headers, &caller).await;
     if confirmed != StatusCode::OK {
@@ -689,7 +826,6 @@ async fn upload_pack_inner(
         }
         return upstream(raw).await;
     }
-    let dir = state.mirrors.dir(&state.cfg.tenant, &key);
     let upstream_url = route.url(state.base(route, &caller), "");
     if pkt::filtered(&decoded) {
         Mirrors::mark_partial_only(&dir);
@@ -745,7 +881,13 @@ async fn upload_pack_inner(
         eprintln!(
             "git-cache: {key} served by github.com (mirror short of {} wants; {})",
             wants.len(),
-            if keeper.is_some() { "keeping its pack" } else { "filling behind it" }
+            if keeper.is_some() {
+                "keeping its pack"
+            } else if Mirrors::partial_only(&dir) {
+                "cloned partially here: no fill"
+            } else {
+                "filling behind it"
+            }
         );
         let Some(guard) = keeper else {
             state.mirrors.fill_later(dir, upstream_url, auth);
