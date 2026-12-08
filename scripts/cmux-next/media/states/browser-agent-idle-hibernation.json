@@ -1,0 +1,197 @@
+{
+  "title": "Agent-opened browser tabs hibernate after ten idle minutes",
+  "engine": "chromium",
+  "steps": [
+    {
+      "cmux": [
+        "tab",
+        "create",
+        "browser",
+        "--url",
+        "https://example.com/?idle-proof=1",
+        "--name",
+        "Idle page one"
+      ],
+      "record": true
+    },
+    {
+      "cmux": [
+        "tab",
+        "Idle page one",
+        "focus"
+      ]
+    },
+    {
+      "wait": 5
+    },
+    {
+      "cmux": [
+        "tab",
+        "create",
+        "browser",
+        "--url",
+        "https://example.org/?idle-proof=2",
+        "--name",
+        "Idle page two",
+        "--pane",
+        "focused"
+      ],
+      "record": true
+    },
+    {
+      "cmux": [
+        "tab",
+        "Idle page two",
+        "focus"
+      ]
+    },
+    {
+      "wait": 5
+    },
+    {
+      "cmux": [
+        "tab",
+        "create",
+        "browser",
+        "--url",
+        "https://example.net/?idle-proof=3",
+        "--name",
+        "Neighbor page",
+        "--pane",
+        "focused"
+      ],
+      "record": true
+    },
+    {
+      "cmux": [
+        "tab",
+        "Neighbor page",
+        "focus"
+      ]
+    },
+    {
+      "wait": 5
+    },
+    {
+      "cmux": [
+        "tab",
+        "create",
+        "browser",
+        "--url",
+        "https://example.com/?idle-proof=active",
+        "--name",
+        "Active page",
+        "--pane",
+        "focused"
+      ],
+      "record": true
+    },
+    {
+      "cmux": [
+        "tab",
+        "Active page",
+        "focus"
+      ]
+    },
+    {
+      "wait": 5
+    },
+    {
+      "shot": "tabs-before-idle"
+    },
+    {
+      "rpc": "snapshot.get"
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "wait": 30
+    },
+    {
+      "shot": "tabs-after-eleven-idle-minutes"
+    },
+    {
+      "cmux": [
+        "tab",
+        "list",
+        "--json"
+      ],
+      "record": true
+    },
+    {
+      "cmux": [
+        "tab",
+        "Idle page one",
+        "focus"
+      ]
+    },
+    {
+      "wait": 5
+    },
+    {
+      "shot": "idle-page-restored"
+    }
+  ],
+  "description": "Create and focus Idle page one to establish a browser pane, then open the remaining tabs in that focused pane. Explicitly show every page before hiding it. Idle page one and Idle page two are agent-opened, hidden, and outside the selected tab neighbor radius. Wait eleven minutes at the default ten-minute threshold, capture their hibernated indicators, then focus Idle page one to verify restoration."
+}
