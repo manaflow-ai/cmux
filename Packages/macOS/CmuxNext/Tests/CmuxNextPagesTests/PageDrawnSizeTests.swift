@@ -35,6 +35,11 @@ import Testing
         }
     }
 
+    /// The page's words that its route is drawn, answered by the test.
+    private final class Routes {
+        var asked: [@MainActor () -> Void] = []
+    }
+
     private struct Shown {
         let window: NSWindow
         let page: PageWebView
@@ -364,18 +369,18 @@ import Testing
         defer { shown.close() }
         shown.page.notePainted()
         shown.frames.answer()
-        var routes: [@MainActor () -> Void] = []
-        shown.page.drawn.routeWait = { routes.append($0) }
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
         shown.page.removeFromSuperview()
 
         shown.page.reopen(route: "#/other")
         #expect(!shown.page.hasPainted, "a page that holds another route's frame still counted as painted")
-        #expect(routes.isEmpty && shown.frames.asked.isEmpty, "a page nobody can see was asked for a frame")
+        #expect(routes.asked.isEmpty && shown.frames.asked.isEmpty, "a page nobody can see was asked for a frame")
         shown.window.contentView?.addSubview(shown.page)
         shown.page.drawn.reconcile()
-        #expect(routes.count == 1)
+        #expect(routes.asked.count == 1)
         #expect(shown.frames.asked.isEmpty, "a frame was asked for before the page said its route is drawn")
-        routes.removeFirst()()
+        routes.asked.removeFirst()()
         #expect(shown.frames.sizes == [wide])
         #expect(!shown.page.hasPainted)
         shown.frames.answer()
@@ -392,12 +397,12 @@ import Testing
         defer { shown.close() }
         shown.page.notePainted()
         shown.frames.answer()
-        var routes = 0
-        shown.page.drawn.routeWait = { _ in routes += 1 }
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
 
         shown.page.reopen(route: "#/other")
         #expect(shown.page.hasPainted, "a route change the reader watches took the page's paint back")
-        #expect(routes == 0)
+        #expect(routes.asked.isEmpty)
         #expect(shown.page.drawn.lastArrival == nil)
     }
 
@@ -408,20 +413,20 @@ import Testing
         defer { shown.close() }
         shown.page.notePainted()
         shown.frames.answer()
-        var routes: [@MainActor () -> Void] = []
-        shown.page.drawn.routeWait = { routes.append($0) }
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
         shown.page.isHidden = true
         shown.page.reopen(route: "#/other")
         shown.page.isHidden = false
         shown.page.drawn.reconcile()
-        #expect(routes.count == 1 && !shown.page.hasPainted)
+        #expect(routes.asked.count == 1 && !shown.page.hasPainted)
         try await shown.clock.waitForSleeper()
         shown.clock.advance(by: PageDrawnSize.giveUp)
         await until { shown.page.hasPainted }
         #expect(shown.page.drawn.lastArrival?.gaveUp == true)
         #expect(shown.page.drawn.lastArrival?.cause == .route)
         let asked = shown.frames.asked.count
-        routes.removeFirst()()
+        routes.asked.removeFirst()()
         #expect(shown.frames.asked.count == asked, "a route's word after the bound asked for a frame of the old wait")
     }
 
