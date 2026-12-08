@@ -7,15 +7,15 @@ sign groups for hours with every remaining job queued on a runner label that had
 can just be like 'ok just get this one in asap'".
 
 The rule reads main's scripts/ci/delivery_workflows.py (the stale rule's one definition): NIGHTLY_RULES_PY
-names a copy of it (ci-guards.yml fetches main's), else `git show origin/main:` from this checkout.
+names a copy of it (ci-guards.yml fetches main's), else origin/main's copy, fetched when the checkout lacks the ref (tests/git_history.py branch_file).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -26,13 +26,18 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import nightly_next_supersede as sup  # noqa: E402
 import nightly_now  # noqa: E402
 
+_spec = importlib.util.spec_from_file_location("git_history", ROOT / "tests" / "git_history.py")
+GIT_HISTORY = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(GIT_HISTORY)
+
 
 def rules_path() -> str:
     given = os.environ.get("NIGHTLY_RULES_PY")
     if given:
         return given
-    text = subprocess.run(["git", "-C", str(ROOT), "show", "origin/main:scripts/ci/delivery_workflows.py"],
-                          capture_output=True, text=True, check=True).stdout
+    text, reason = GIT_HISTORY.branch_file(ROOT, "main", "scripts/ci/delivery_workflows.py")
+    if text is None:
+        raise SystemExit(f"FAIL: {reason}")
     handle = tempfile.NamedTemporaryFile("w", suffix="_delivery_workflows.py", delete=False)
     handle.write(text)
     handle.close()
