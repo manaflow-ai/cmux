@@ -278,6 +278,15 @@ pub(super) async fn handle_notification(
     mut params: Value,
 ) {
     super::remote_guard::note_vouched_phone(hub, conn, &params);
+    // A paired phone's connection that runs nothing more (a replaced credential, a removed phone,
+    // its Full access gone off): its notifications neither, as its requests (`pairing.rs` `gate`).
+    if let Some(refusal) = super::pairing::device_refusal(hub, conn) {
+        if m == method::SESSION_CANCEL {
+            let sent = params.get("sessionId").cloned().unwrap_or(Value::Null);
+            cancel_refused::tell(hub, conn, &sent, &refusal);
+        }
+        return;
+    }
     match m {
         method::SESSION_CANCEL => {
             // Notifications have no response channel, but they still cross
@@ -3082,9 +3091,7 @@ async fn dispatch_method(
         | method::MUX_CHAT_MOVE
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
-        | method::MUX_AUTO_SESSION_TRANSCRIPT => {
-            Err(RpcError::method_not_found(m))
-        }
+        | method::MUX_AUTO_SESSION_TRANSCRIPT => Err(RpcError::method_not_found(m)),
         // One tag with a session as its value: never another tag (`_acpmux/tag`).
         method::MUX_SIDE => {
             let s = hub.resolve(session_key(&params)?)?;
@@ -3205,7 +3212,18 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("machine is required"))?;
             let generation =
                 generation.ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let _ = (s, prompt_id, workspace, machine, generation, attempt_id, budget, expires, cancellation, ended);
+            let _ = (
+                s,
+                prompt_id,
+                workspace,
+                machine,
+                generation,
+                attempt_id,
+                budget,
+                expires,
+                cancellation,
+                ended,
+            );
             Err(RpcError::invalid_params("cloud turn preparation is retired"))
         }
         method::AGENT_SESSION_TURN_ABANDON => {
