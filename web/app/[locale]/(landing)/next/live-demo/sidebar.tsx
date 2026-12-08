@@ -86,6 +86,9 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
                   {space.rows.map((r) => {
                     if (r.header) {
                       const g = GROUPS[r.id as keyof typeof GROUPS];
+                      const groupRing = space.rows.some(
+                        (row) => !row.header && row.group === r.id && s.workspaces[row.id]?.ring,
+                      );
                       return (
                         <div
                           key={r.id}
@@ -93,7 +96,11 @@ export function Sidebar({ s, width }: { s: State; width: number }) {
                           style={{ background: g.pill, color: g.text, ...delay() }}
                         >
                           <span>{r.header}</span>
-                          <ChevronDown className="group-chev" size={18} strokeWidth={2.2} />
+                          {groupRing ? (
+                            <span className="group-ring-dot" />
+                          ) : (
+                            <ChevronDown className="group-chev" size={18} strokeWidth={2.2} />
+                          )}
                         </div>
                       );
                     }
