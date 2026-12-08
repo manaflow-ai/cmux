@@ -1004,7 +1004,7 @@ def test_ephemeral_guard_admits_the_routed_runner() -> None:
     import re
 
     job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["complexity"]
-    assert "cmux-gcp-pr-control-jit-x64" in job["runs-on"], job["runs-on"]
+    assert any(label in job["runs-on"] for label in ("cmux-gcp-pr-control-jit-x64", "cmux-owned-pr-control-jit-x64")), job["runs-on"]
     guard = next(step for step in job["steps"] if step.get("name") == "Require an ephemeral runner")
     allowed = re.findall(r"!startsWith\(runner\.name, '([^']+)'\)", guard["if"])
     infixes = re.findall(r"!contains\(runner\.name, '([^']+)'\)", guard["if"])

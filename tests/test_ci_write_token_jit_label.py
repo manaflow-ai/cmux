@@ -33,7 +33,7 @@ SWITCHES = {
     "CI_SECRET_SKIP_FLEET": "cmux-gcp-secret-jit-x64",
 }
 LEAD = re.compile(
-    r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-gcp-[a-z-]+-jit-x64)' \|\| "
+    r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-(?:gcp|owned)-[a-z-]+-jit-x64)' \|\| "
 )
 # The queue-management jobs (sweeps, janitors, rescues) may put one operand before their JIT label: an on switch for
 # the reserved queue label, which only they name, so no PR job can take its runners (Leo-ask c-b672a25975: "what do we
@@ -43,7 +43,7 @@ QUEUE_OPERAND = "vars.CI_QUEUE_RESERVED == '1' && 'cmux-gcp-queue-jit-x64' || "
 # The same jobs with the switch's value written out: the queue label alone.
 QUEUE_LITERAL = FORK_BRANCH + "'cmux-gcp-queue-jit-x64' }}"
 # A job whose switch was written out: one literal one-job label after the fork branch.
-LITERAL_LEAD = re.compile(r"'(cmux-gcp-[a-z-]+-jit-x64|blacksmith-\dvcpu-ubuntu-2404)' }}$")
+LITERAL_LEAD = re.compile(r"'(cmux-(?:gcp|owned)-[a-z-]+-jit-x64|blacksmith-\dvcpu-ubuntu-2404)' }}$")
 QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
 QUEUE_WORKFLOWS = frozenset({
     "ci-cla-quota-rerun.yml",

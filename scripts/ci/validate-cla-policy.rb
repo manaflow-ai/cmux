@@ -213,8 +213,15 @@ CLA_GATE_ONLY_RUNNER_EXPRESSION = "${{ github.repository_owner != 'manaflow-ai' 
 # CLA_GATE_ONLY_RUNNER_EXPRESSION.
 CLA_NEED_GATE_LABEL = "cmux-need-gate".freeze
 CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '#{CLA_NEED_GATE_LABEL}' }}".freeze
+# The gate label under its provider-neutral spelling (2026-12-08, Leo: "why
+# are you still labelling them as gcp"): the pool serves both spellings, so
+# the validator admits both until every workflow has moved to this one.
+CLA_GATE_LABEL_OWNED = CLA_GATE_LABEL.sub("cmux-gcp-", "cmux-owned-").freeze
+CLA_GATE_RUNNER_EXPRESSION_OWNED = CLA_GATE_RUNNER_EXPRESSION.sub(CLA_GATE_LABEL, CLA_GATE_LABEL_OWNED).freeze
+CLA_GATE_ONLY_RUNNER_EXPRESSION_OWNED = CLA_GATE_ONLY_RUNNER_EXPRESSION.sub(CLA_GATE_LABEL, CLA_GATE_LABEL_OWNED).freeze
 CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION,
-  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION].freeze
+  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION, CLA_GATE_RUNNER_EXPRESSION_OWNED,
+  CLA_GATE_ONLY_RUNNER_EXPRESSION_OWNED].freeze
 # The owned one-job containers (cmuxterm-hq build-fleet/owned-ci): each
 # cmux-owned-ci@N slot runs `docker run --rm` of a pinned image with a
 # single-use JIT config, one job, then the container is removed. The
@@ -365,7 +372,7 @@ EXPECTED_GUARD_WORKFLOW_DIGEST = "cf76988e8189c87443815d582bc00dea25f469e3b43864
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "a67e78daf6d46c2cd9e27988cd2f4fe0ab30c721be84f79776aa203b51617bab"
+EXPECTED_GUARD_SCRIPT_DIGEST = "99abf607e80b17704b3d91f468427dd3a89482782f6b0e169e60e0851491bbf5"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
@@ -2779,6 +2786,8 @@ def run_runner_regression_matrix!
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_SKIP_FLEET != '1' && 'cmux-gcp-gate-jit-x64' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}",
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate' }}",
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_SKIP_FLEET != '1' && 'cmux-owned-gate-jit-x64' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-gate-jit-x64' }}",
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-owned-ci-x64' }}"
   ]
   fail!("CLA runner allowlist regression failed") unless accepted_runners == CLA_RUNNERS

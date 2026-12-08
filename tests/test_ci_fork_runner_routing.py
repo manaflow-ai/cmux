@@ -197,7 +197,7 @@ PR_CONTROL_JIT_LINE = re.compile(
 # literal (OWNED_EPHEMERAL_LABELS, checked where it is used), and no variable.
 LITERAL_EPHEMERAL_LINE = re.compile(
     r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
-    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-gcp-[a-z-]+-jit-x64)' \}\}\s*(?:#.*)?$")
+    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-(?:gcp|owned)-[a-z-]+-jit-x64)' \}\}\s*(?:#.*)?$")
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
 TRUSTED_RUNNER_JOBS = (
     ("backend-migrations.yml", "plan"),
@@ -294,6 +294,9 @@ OWNED_EPHEMERAL_LABELS = frozenset({
     # The required merge gates' label (GATE_JIT_LABEL): the same one-job JIT VMs, which backend-migrations' trusted
     # jobs now name as a literal.
     "cmux-gcp-gate-jit-x64",
+    # The provider-neutral spellings of the same one-job labels (served by the same pool).
+    "cmux-owned-nightly-jit-x64", "cmux-owned-repair-jit-x64", "cmux-owned-pr-control-jit-x64",
+    "cmux-owned-deploy-jit-x64", "cmux-owned-queue-jit-x64", "cmux-owned-secret-jit-x64", "cmux-owned-gate-jit-x64",
 })
 # Values the selector test tries for LINUX_RUNNER: owned and hosted labels, case and list forms.
 ADVERSARIAL_VARIABLE_VALUES = (
@@ -1736,8 +1739,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 if workflow in {"cla.yml", "cla-policy-guard.yml", "backend-migrations.yml"}:
                     # The required gates' reserved label leads (test_ci_required_gate_label.py).
                     # Written out as a literal, the label the gate switch and trusted selector resolved to.
-                    self.assertEqual(runs_on[0].split(" #", 1)[0].strip(),
-                                     "runs-on: " + FORK_BRANCH_PREFIX + "'" + GATE_JIT_LABEL + "' }}")
+                    self.assertIn(runs_on[0].split(" #", 1)[0].strip(),
+                                  ["runs-on: " + FORK_BRANCH_PREFIX + "'" + label + "' }}"
+                                   for label in (GATE_JIT_LABEL, GATE_JIT_LABEL.replace("cmux-gcp-", "cmux-owned-"))])
 
     def test_a_generic_size_tier_cannot_run_a_job_that_needs_a_fresh_machine(self) -> None:
         tier = "cmux-linux-4vcpu"
