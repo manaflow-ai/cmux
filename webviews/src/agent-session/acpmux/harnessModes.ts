@@ -3,7 +3,8 @@
 
 import type { StringKey } from "./i18n";
 
-export type ModeIconName = "hand" | "terminal-shield" | "shield-alert";
+/// `lock`: the generic Full access chip (chatDisplay.ts GENERIC_FULL_ACCESS_CHIP_KEY), never a harness row's own.
+export type ModeIconName = "hand" | "terminal-shield" | "shield-alert" | "lock";
 
 export type HarnessModeRow = {
   /** Mode id reported over ACP (`availableModes[].id`). */
