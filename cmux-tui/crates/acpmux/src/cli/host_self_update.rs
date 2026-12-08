@@ -67,7 +67,7 @@ mod profile_token;
 mod web_fetch;
 pub(super) use controller::Controller;
 use controller::marker_skip;
-use web_fetch::{CONTROLLER_FETCH, R2_FETCH, WebFetch};
+use web_fetch::{CONTROLLER_FETCH, R2_FETCH};
 
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
@@ -192,7 +192,7 @@ pub(crate) fn channel_url(channel: &str) -> Result<String> {
     Ok(format!("{FILES}/channels/{channel}.json"))
 }
 
-/// Reads a URL. The command uses [`WebFetch`]; tests pass fakes, so they
+/// Reads a URL. The command uses [`web_fetch::WebFetch`]; tests pass fakes, so they
 /// need no network.
 pub(super) trait Fetch: Send + Sync {
     /// The body of `url`, at most `max` bytes.
