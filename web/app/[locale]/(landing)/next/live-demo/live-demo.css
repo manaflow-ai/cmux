@@ -1015,8 +1015,8 @@
 
 /* ---------- command palette ---------- */
 /* feat-cmux-next PaletteLayout: a 750 x 475 pt card (58 pt field, 417 pt body with a 50 pt foot),
-   26 pt corners, centered and 18% down the window (cardTop); 38 pt rows, 10 pt row corners, 22 pt
-   icon tiles at the 16 pt gutter, 12 pt gaps; ThemeTokens colors for GitHub Dark Default. */
+   26 pt corners, centered and 18% down the window (cardTop); 8 pt list inset, 38 pt rows, 10 pt row
+   corners, 22 pt icon tiles at the 16 pt gutter, 12 pt gaps; ThemeTokens colors for GitHub Dark Default. */
 .cmux-demo .cp {
   position: absolute;
   left: 175px;
@@ -1027,49 +1027,81 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: rgba(35, 39, 44, 0.86);
+  background: rgba(30, 34, 40, 0.84);
   -webkit-backdrop-filter: blur(28px) saturate(1.6);
   backdrop-filter: blur(28px) saturate(1.6);
   box-shadow:
-    inset 0 0 0 1px rgba(230, 237, 243, 0.12),
-    0 0 0 1px rgba(0, 0, 0, 0.5),
-    0 24px 70px rgba(0, 0, 0, 0.55);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 0 0 0.5px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.11),
+    0 20px 56px rgba(0, 0, 0, 0.45);
   color: #e6edf3;
   z-index: 5;
   opacity: 0;
-  transform: scale(0.985);
-  transition:
-    opacity 120ms ease,
-    transform 120ms ease;
+  visibility: hidden;
   pointer-events: none;
 }
 .cmux-demo .cp.open {
   opacity: 1;
-  transform: none;
+  visibility: visible;
 }
 .cmux-demo .cp-field {
   flex: 0 0 58px;
   display: flex;
   align-items: center;
-  border-bottom: 1px solid rgba(230, 237, 243, 0.08);
 }
 .cmux-demo .cp-mag {
   margin-left: 17px;
   color: #94999f;
 }
 .cmux-demo .cp-input {
+  position: relative;
   margin-left: 13px;
   font-size: 20px;
+  line-height: 24px;
   letter-spacing: -0.2px;
   white-space: pre;
 }
 .cmux-demo .cp-input.ph {
   color: #94999f;
 }
+.cmux-demo .cp-input .caret {
+  height: 22px;
+  vertical-align: -4px;
+}
+.cmux-demo .cp-input .caret.empty {
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-left: 0;
+}
 .cmux-demo .cp-list {
   flex: 0 0 367px;
   overflow: hidden;
-  padding: 0 8px;
+  padding: 8px 8px;
+}
+/* ScrollEdgeFadeView: smoothstep bottom fade (44 pt) when rows overflow below the list band. */
+.cmux-demo .cp-list.fade-bottom {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 44px),
+    rgba(0, 0, 0, 0.84) calc(100% - 33px),
+    rgba(0, 0, 0, 0.5) calc(100% - 22px),
+    rgba(0, 0, 0, 0.16) calc(100% - 11px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 44px),
+    rgba(0, 0, 0, 0.84) calc(100% - 33px),
+    rgba(0, 0, 0, 0.5) calc(100% - 22px),
+    rgba(0, 0, 0, 0.16) calc(100% - 11px),
+    transparent 100%
+  );
 }
 .cmux-demo .cp-header {
   padding: 12px 8px 6px;
@@ -1097,7 +1129,7 @@
   display: grid;
   place-items: center;
   background: rgba(230, 237, 243, 0.05);
-  box-shadow: inset 0 0 0 1px rgba(230, 237, 243, 0.08);
+  box-shadow: inset 0 0 0 0.5px rgba(230, 237, 243, 0.08);
 }
 .cmux-demo .cp-title {
   margin-left: 12px;
@@ -1119,20 +1151,22 @@
 .cmux-demo .cp-key {
   min-width: 20px;
   height: 20px;
-  padding: 0 4px;
+  padding: 0;
   box-sizing: border-box;
   border-radius: 5px;
   display: grid;
   place-items: center;
-  background: rgba(230, 237, 243, 0.05);
+  background: rgba(230, 237, 243, 0.14);
   color: #94999f;
-  font-size: 12px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1;
 }
 .cmux-demo .cp-foot {
   position: relative;
   flex: 0 0 50px;
 }
-/* The empty root's scope hints: each prefix medium in the secondary ink, its title in the tertiary, 4 apart,
+/* The empty root's scope hints: each prefix emphasized in the secondary ink, its title in the tertiary, 4 apart,
    14 between hints, 12 pt (PaletteFooterView.hintText). */
 .cmux-demo .cp-hints {
   position: absolute;
@@ -1147,9 +1181,29 @@
 }
 .cmux-demo .cp-hints i {
   font-style: normal;
-  font-weight: 500;
+  font-weight: 600;
   color: #94999f;
   margin-right: 4px;
+}
+/* The active page's symbol and title when a query replaces the root scope hints (PaletteFooterView). */
+.cmux-demo .cp-page {
+  position: absolute;
+  left: 16px;
+  top: 0;
+  height: 50px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: #94999f;
+}
+.cmux-demo .cp-page-ic {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  line-height: 1;
 }
 /* The foot's capsule: 34 high, 8 from the card's right and bottom, 2 around its buttons (Yab's glass pill). */
 .cmux-demo .cp-pill {
@@ -1162,7 +1216,9 @@
   display: flex;
   border-radius: 17px;
   background: rgba(230, 237, 243, 0.06);
-  box-shadow: inset 0 0 0 1px rgba(230, 237, 243, 0.08);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 0 0.5px rgba(230, 237, 243, 0.08);
 }
 .cmux-demo .cp-button {
   display: flex;
