@@ -37,6 +37,7 @@ import {
   RESIZE_HANDLE_ATTRIBUTE,
 } from "../../scrollers";
 import { watchPress } from "../../ui/pressRelease";
+import { chordKey } from "../../ui/keyStyle";
 
 /**
  * Column widths, in CSS pixels, for each table of the open file. A table is known by its index in
@@ -642,7 +643,7 @@ export function tableKeyDown(view: EditorView, event: KeyboardEvent, schema: Sch
   }
   if (!isInTable(state) || !schema) return false;
 
-  if (event.key === "a" && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
+  if (chordKey(event) === "a" && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
     if (state.selection instanceof CellSelection) {
       const rect = selectedRect(state);
       if (!(rect.left === 0 && rect.top === 0 && rect.right === rect.map.width && rect.bottom === rect.map.height))

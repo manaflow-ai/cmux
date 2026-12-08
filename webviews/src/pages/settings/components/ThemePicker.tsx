@@ -23,6 +23,7 @@ import { managedOf, valueOf } from "../store";
 import { t } from "../strings";
 import { CONFIG_ROW as CONFIG, pickerRows, rowGroupStart, rowTheme, toggledFavorites } from "../themePickerModel";
 import { FAVORITE_THEMES_KEY } from "../cardRows";
+import { chordKey } from "../../../ui/keyStyle";
 /** How long the pointer rests on a row before that row previews. */
 export const DWELL_MS = 450;
 export { FAVORITE_THEMES_KEY };
@@ -233,7 +234,7 @@ export function ThemePicker({
           onHighlight={highlight}
           onCommand={(event) => {
             const name = highlighted.current;
-            if (!onToggleFavorite || !name || !event.metaKey || event.key.toLowerCase() !== "s") return;
+            if (!onToggleFavorite || !name || !event.metaKey || chordKey(event) !== "s") return;
             event.preventDefault();
             event.preventBaseUIHandler?.();
             onToggleFavorite(name);

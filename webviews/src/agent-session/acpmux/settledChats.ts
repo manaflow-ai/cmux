@@ -7,6 +7,7 @@
 import { type StringKey, type Translate, translate } from "./i18n";
 import { replacedSince, sessionIndex } from "./sessionIndex";
 import { activityTime, type AcpmuxSessionEntry, listed, type SettleReason } from "./sessionList";
+import { chordKey } from "../../ui/keyStyle";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -91,7 +92,7 @@ export function settledToastText(entry: AcpmuxSessionEntry, now = Date.now(), t:
 /// field. In one it stays the field's own undo, even when the field is empty: deleting all its text
 /// leaves that text to undo.
 export function isSettleUndoKey(event: KeyboardEvent): boolean {
-  if (event.key.toLowerCase() !== "z" || event.shiftKey || event.altKey || event.repeat) return false;
+  if (chordKey(event) !== "z" || event.shiftKey || event.altKey || event.repeat) return false;
   if (event.metaKey === event.ctrlKey) return false;
   const target = event.target as HTMLElement | null;
   if (!target || typeof target.closest !== "function") return true;

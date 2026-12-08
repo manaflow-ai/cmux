@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 /// Commands the browser chrome can perform. The App layer registers these
 /// as palette actions and menu items and calls `BrowserChromeView.perform`,
@@ -39,7 +40,7 @@ public nonisolated enum BrowserChromeCommand: String, Hashable, Sendable, CaseIt
     /// The command bound to `event` by default, if any.
     public static func matching(_ event: NSEvent) -> BrowserChromeCommand? {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        guard let key = event.charactersIgnoringModifiers?.lowercased() else { return nil }
+        guard let key = event.shortcutCharactersIgnoringModifiers?.lowercased() else { return nil }
         if key == "+", modifiers.contains(.command) { return .zoomIn }
         return allCases.first { command in
             let shortcut = command.defaultShortcut

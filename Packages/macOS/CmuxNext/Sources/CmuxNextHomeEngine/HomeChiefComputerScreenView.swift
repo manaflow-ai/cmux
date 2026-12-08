@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The Chief's screen (a frame drawn aspect-fit in the layer). While the person holds control of a
@@ -140,7 +141,7 @@ final class HomeChiefComputerScreenView: NSView, TypedKeysOwner {
     /// browser), not to cmux's menus, when no cmux shortcut took it first. Quit, Hide and Minimize stay the
     /// Mac's; Command-V pastes the Mac's clipboard (``paste(_:)``).
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let bare = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let bare = event.shortcutCharactersIgnoringModifiers?.lowercased() ?? ""
         let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
         let mac = event.modifierFlags.contains(.command) && ["q", "h", "m"].contains(bare)
         guard input != nil, !mac, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }

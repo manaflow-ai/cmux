@@ -34,6 +34,9 @@ public nonisolated final class NSEvent: Sendable {
     private init() {
         type = .keyDown; modifierFlags = []; characters = nil; charactersIgnoringModifiers = nil; keyCode = 0; isARepeat = false
     }
+
+    /// `ShortcutKeyCharacters.swift` (CmuxNextCompat) on the Mac. Linux never reads a key event.
+    public var shortcutCharactersIgnoringModifiers: String? { charactersIgnoringModifiers }
 }
 
 // AppKit's function-key characters (NSEvent.h), private-use code points from U+F700.

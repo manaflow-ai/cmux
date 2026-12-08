@@ -60,7 +60,12 @@
       "KeyN": ["n", "N"], "KeyM": ["m", "M"], "Comma": [",", ";"], "Period": [".", ":"], "Slash": ["-", "_"],
       "Digit1": ["1", "!"], "Digit2": ["2", "\""], "Digit3": ["3", "§"], "Digit0": ["0", "="],
       "Minus": ["ß", "?"], "Equal": ["Dead", "Dead"], "Backquote": ["<", ">"]
-    }
+    },
+    "zhuyin": { "KeyD": ["ㄎ", "ㄎ"], "KeyC": ["ㄏ", "ㄏ"], "KeyW": ["ㄊ", "ㄊ"], "Digit1": ["ㄅ", "ㄅ"] },
+    "russian": { "KeyC": ["с", "С"], "KeyD": ["в", "В"], "KeyW": ["ц", "Ц"], "Digit1": ["1", "!"] },
+    "kana": { "KeyD": ["し", "し"], "Digit1": ["ぬ", "ぬ"], "BracketRight": ["む", "」"] },
+    "hangul": { "KeyD": ["ㅇ", "ㅇ"], "KeyW": ["ㅈ", "ㅉ"] },
+    "pinyin": { "KeyD": ["d", "D"], "BracketRight": ["】", "」"], "Comma": ["，", "《"] }
   },
   "$shortcutComment": "followLayout: a shortcut is the character the layout types (today's behavior), with three fallbacks so every shortcut stays reachable: a digit-row key also counts as its digit (AZERTY's & key is 1), a key that types a non-ASCII character or is a dead key counts as its US position (QWERTZ's ü is [), and a character the layout only types with Shift matches a binding without Shift (AZERTY's / is Shift-:), but never a letter's capital (Cmd-Shift-Z stays Cmd-Shift-Z). qwertyPositions: a shortcut is the key at that US position, whatever the layout types (Dvorak's Cmd-; key is Cmd-Z).",
   "shortcuts": [
@@ -93,7 +98,21 @@
     { "name": "qwertz: cmd+- by character is US /", "layout": "qwertz", "code": "Slash", "mods": ["cmd"], "binding": "cmd+-", "followLayout": true, "qwertyPositions": false },
     { "name": "qwertz: cmd+- on the ß key by position", "layout": "qwertz", "code": "Minus", "mods": ["cmd"], "binding": "cmd+-", "followLayout": true, "qwertyPositions": true },
     { "name": "modifiers must match", "layout": "qwerty", "code": "KeyZ", "mods": ["cmd", "alt"], "binding": "cmd+z", "followLayout": false, "qwertyPositions": false },
-    { "name": "shift is not dropped for letters", "layout": "qwerty", "code": "KeyZ", "mods": ["cmd", "shift"], "binding": "cmd+z", "followLayout": false, "qwertyPositions": false }
+    { "name": "shift is not dropped for letters", "layout": "qwerty", "code": "KeyZ", "mods": ["cmd", "shift"], "binding": "cmd+z", "followLayout": false, "qwertyPositions": false },
+    { "name": "zhuyin: cmd+d on the ㄎ key", "layout": "zhuyin", "code": "KeyD", "mods": ["cmd"], "binding": "cmd+d", "followLayout": true, "qwertyPositions": true },
+    { "name": "zhuyin: cmd+shift+d on the ㄎ key", "layout": "zhuyin", "code": "KeyD", "mods": ["cmd", "shift"], "binding": "cmd+shift+d", "followLayout": true, "qwertyPositions": true },
+    { "name": "zhuyin: cmd+1 on the ㄅ key", "layout": "zhuyin", "code": "Digit1", "mods": ["cmd"], "binding": "cmd+1", "followLayout": true, "qwertyPositions": true },
+    { "name": "zhuyin: the ㄏ key is never cmd+d", "layout": "zhuyin", "code": "KeyC", "mods": ["cmd"], "binding": "cmd+d", "followLayout": false, "qwertyPositions": false },
+    { "name": "russian: cmd+c on the с key", "layout": "russian", "code": "KeyC", "mods": ["cmd"], "binding": "cmd+c", "followLayout": true, "qwertyPositions": true },
+    { "name": "russian: ctrl+d on the в key", "layout": "russian", "code": "KeyD", "mods": ["ctrl"], "binding": "ctrl+d", "followLayout": true, "qwertyPositions": true },
+    { "name": "russian: cmd+w on the ц key", "layout": "russian", "code": "KeyW", "mods": ["cmd"], "binding": "cmd+w", "followLayout": true, "qwertyPositions": true },
+    { "name": "kana: cmd+d on the し key", "layout": "kana", "code": "KeyD", "mods": ["cmd"], "binding": "cmd+d", "followLayout": true, "qwertyPositions": true },
+    { "name": "kana: cmd+shift+] on the む key", "layout": "kana", "code": "BracketRight", "mods": ["cmd", "shift"], "binding": "cmd+shift+]", "followLayout": true, "qwertyPositions": true },
+    { "name": "2-set korean: cmd+d on the ㅇ key", "layout": "hangul", "code": "KeyD", "mods": ["cmd"], "binding": "cmd+d", "followLayout": true, "qwertyPositions": true },
+    { "name": "2-set korean: cmd+shift+w on the ㅈ key", "layout": "hangul", "code": "KeyW", "mods": ["cmd", "shift"], "binding": "cmd+shift+w", "followLayout": true, "qwertyPositions": true },
+    { "name": "pinyin: cmd+d stays d", "layout": "pinyin", "code": "KeyD", "mods": ["cmd"], "binding": "cmd+d", "followLayout": true, "qwertyPositions": true },
+    { "name": "pinyin: cmd+shift+] on the 】 key", "layout": "pinyin", "code": "BracketRight", "mods": ["cmd", "shift"], "binding": "cmd+shift+]", "followLayout": true, "qwertyPositions": true },
+    { "name": "pinyin: cmd+, on the ， key", "layout": "pinyin", "code": "Comma", "mods": ["cmd"], "binding": "cmd+,", "followLayout": true, "qwertyPositions": true }
   ],
   "$listComment": "Each stroke is {layout, code, mods?} (a physical key) or {named} for escape, up, down, enter. inText says a text field has the keyboard. The keys are matched in the case's shortcutLayout mode (default followLayout).",
   "lists": [

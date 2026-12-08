@@ -5,6 +5,7 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 import { cx } from "./cx";
 import { KeyHint } from "./KeyHint";
+import { chordKey } from "./keyStyle";
 
 /** The key that presses a dialog button: Return, Escape, an arrow (viewers step with them), or
  * Command plus one character. */
@@ -60,7 +61,7 @@ export function DialogButton({
   useEffect(() => {
     if (!command) return;
     const press = (event: KeyboardEvent) => {
-      if (!event.metaKey || event.ctrlKey || event.altKey || event.key.toLowerCase() !== command) return;
+      if (!event.metaKey || event.ctrlKey || event.altKey || chordKey(event) !== command) return;
       const button = ref.current;
       if (!button || button.disabled) return;
       event.preventDefault();

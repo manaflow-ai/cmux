@@ -1,6 +1,7 @@
 package import AppKit
 package import Carbon.HIToolbox
 package import CmuxNextActions
+import CmuxNextCompat
 
 /// Maps a `Shortcut` key character to the virtual key code that types it.
 /// Carbon hot keys name physical keys, while shortcuts name characters, so
@@ -82,7 +83,10 @@ package struct KeyCodeLayout: Sendable {
     }
 
     /// What each main-row key types unshifted on the selected layout, by
-    /// ascending key code; empty when the layout cannot be read.
+    /// ascending key code; empty when the layout cannot be read. A non-ASCII
+    /// character (Zhuyin's `ㄎ`, Russian's `в`) is left out, so the key keeps
+    /// its ANSI name, the key a chord reads there
+    /// (`NSEvent.shortcutCharactersIgnoringModifiers`).
     private static func typedKeys() -> [(code: UInt16, key: String)] {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return [] }
@@ -101,7 +105,9 @@ package struct KeyCodeLayout: Sendable {
                     capacity, &length, &characters
                 )
                 guard status == noErr, length == 1, characters[0] > 0x20, characters[0] != 0x7F else { continue }
-                typed.append((code, String(utf16CodeUnits: characters, count: length).lowercased()))
+                let key = String(utf16CodeUnits: characters, count: length).lowercased()
+                guard !NSEvent.shortcutReadsUSPosition(key) else { continue }
+                typed.append((code, key))
             }
         }
         return typed

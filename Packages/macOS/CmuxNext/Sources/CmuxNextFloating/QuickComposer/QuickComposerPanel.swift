@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
 /// The Quick Agent Chat panel: a borderless composer floating over any app
@@ -131,7 +132,7 @@ public final class QuickComposerPanel: NSPanel, QuickComposerWindow, NSWindowDel
     override public func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return super.performKeyEquivalent(with: event) }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
-        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let key = event.shortcutCharactersIgnoringModifiers?.lowercased() ?? ""
         if flags == .command, key == "w" {
             onCancel?()
             return true

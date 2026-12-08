@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 /// One active extension keyboard shortcut (`chrome.commands`), as
 /// `cmux_ext_commands` (fork API v3) reports it. The app routes these keys
@@ -67,7 +68,7 @@ public nonisolated struct BrowserExtensionCommand: Hashable, Sendable {
         default: break
         }
         if let function = functionKey(Int(event.keyCode)) { return function }
-        return event.charactersIgnoringModifiers?.lowercased()
+        return event.shortcutCharactersIgnoringModifiers?.lowercased()
     }
 
     private static func functionKey(_ macKeyCode: Int) -> String? {

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 /// A held key as the daemon takes it for a terminal whose view is gone (a terminal far off screen, or another
 /// machine's): `text` is written as typed (`send`), `key` is a key chord the daemon encodes with that terminal's own
@@ -64,7 +65,7 @@ public enum HeldKeyInput: Equatable, Sendable {
             return
         }
         // A chord on a character key: the daemon names it by its unshifted character (`ctrl+c`).
-        guard let character = event.charactersIgnoringModifiers?.lowercased(), character.count == 1,
+        guard let character = event.shortcutCharactersIgnoringModifiers?.lowercased(), character.count == 1,
               character.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 0x20 }) else { return nil }
         self = .key((mods + [character]).joined(separator: "+"))
     }
