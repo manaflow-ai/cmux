@@ -134,7 +134,7 @@ class RetagTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "appcast-arm64.xml"
             path.write_text(text)
-            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
 
 
@@ -207,7 +207,7 @@ class LegacyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "appcast-arm64.xml"
             path.write_text(out)
-            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_refuses_a_new_appcast_with_no_items(self):
@@ -238,7 +238,7 @@ printf {live_code}
             new.write_text(feed(item("400", "cmux-next-dev")))
             env = {"PATH": f"{root}:/usr/bin:/bin", "DEV_RING": ring, "CHANNEL_FEED_BASE": "https://example.invalid/next",
                    "NIGHTLY_NEXT_VERDICTS_BASE": str(root), "RUNNER_TEMP": str(root), "GITHUB_RUN_ID": "1"}
-            result = subprocess.run(["bash", str(self.SCRIPT), str(new)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(self.SCRIPT), str(new)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return result, new.read_text()
 
     def test_the_live_nightly_item_is_kept(self):
@@ -330,7 +330,7 @@ cp "${url#file://}" "$out"
                    "GITHUB_STEP_SUMMARY": str(summary), "NIGHTLY_BUILD": build, "LEGACY_ACTION": action,
                    "LEGACY_APPCAST": "appcast-arm64.xml", "NIGHTLY_NEXT_LEGACY_FEED_BASE": f"file://{root}/old",
                    "NIGHTLY_NEXT_FEED_BASE": f"file://{root}/next"}
-            result = subprocess.run(["bash", str(self.SCRIPT)], cwd=ROOT, env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(self.SCRIPT)], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return result, output.read_text() if output.exists() else ""
 
     def test_a_build_newer_than_both_feeds_is_signed(self):
@@ -384,14 +384,14 @@ class LegacyTargetTests(unittest.TestCase):
             old_feed.write_text(feed(item("200")))
             result = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/ci/nightly-next-legacy-target.py"), str(next_feed), str(old_feed),
-                 "cmux-nightly-next-macos-arm64-"], capture_output=True, text=True)
+                 "cmux-nightly-next-macos-arm64-"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("action=new\nbuild=300\n", result.stdout)
 
 
 class CliTests(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_retag_reads_verdict_documents_and_counts_a_bad_one_as_none(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -514,7 +514,7 @@ class WorkflowTests(unittest.TestCase):
             guard = ROOT / "scripts/ci/nightly-next-guard.py"
             run = lambda base: subprocess.run(["python3", str(guard), "appcast", str(appcast)],  # noqa: E731
                                               env={"PATH": "/usr/bin:/bin", "NIGHTLY_NEXT_FEED_BASE": base},
-                                              capture_output=True, text=True)
+                                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run(bare).returncode, 0, run(bare).stderr)
             self.assertNotEqual(run(f"{bare}/next").returncode, 0)
 
