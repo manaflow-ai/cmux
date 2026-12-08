@@ -44,7 +44,7 @@ enum AgyTerminalRerouteCoordinator {
         let line = prepared.shellCommand + "\r"
         let placed: (@MainActor (SurfaceID) -> Void)? = NewTabSlot.placing(after: tab, services: services, then: nil)
         let work = services.registry.capturingWork {
-            controller.newTerminalTab(cwd: cwd, typing: line, placementOwner: placed != nil, then: placed)
+            controller.newTerminalTab(cwd: cwd, typing: line, then: placed)
         }
         guard !work.isEmpty else { return false }
         for task in work {
