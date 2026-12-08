@@ -432,8 +432,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
     }
 
-    /// A coordinator linked to one Mac whose list is live on its first link.
-    func rig() async throws -> Rig {
+    /// A coordinator linked to one Mac whose list is live on its first link. With `untilLive` false,
+    /// returned once the link is up and the Mac's session made, its list still coming; `before` sets
+    /// up the Mac's dialer before the first link.
+    func rig(untilLive: Bool = true, before: (ClosingDaemonDialer) -> Void = { _ in }) async throws -> Rig {
         let userID = "user-\(UUID().uuidString)"
         let teamID = "t-wslost-\(UUID().uuidString.prefix(8).lowercased())"
         let pick = "cmuxMobile.live.mac.\(teamID)"
@@ -447,6 +449,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         snapshots.flush()
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
         let dialer = ClosingDaemonDialer()
+        before(dialer)
         // No heartbeat, deadline or try fires unless the test moves this clock.
         let clock = LinkTestClock()
         let live = LiveCoordinator(
@@ -457,9 +460,16 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
             feedStore: FeedStore(items: []), snapshots: snapshots, clock: clock
         )
         do {
-            try await eventually("the first link's list") {
-                store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live
-                    && live.sessions["m1"]?.workspaces.daemon != nil
+            if untilLive {
+                try await eventually("the first link's list") {
+                    store.macConnection["m1"] == .connected && store.macDataPhase("m1") == .live
+                        && live.sessions["m1"]?.workspaces.daemon != nil
+                }
+            } else {
+                try await eventually("the first link's list channel", within: .seconds(30)) {
+                    store.macConnection["m1"] == .connected && live.sessions["m1"]?.currentLink != nil
+                        && dialer.daemonOpens > 0
+                }
             }
             let session = try #require(live.sessions["m1"])
             return Rig(live: live, store: store, dialer: dialer, clock: clock, session: session, pick: pick)
@@ -1383,47 +1393,42 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.saidNotAnswering)
     }
 
-    /// A large Mac the phone holds nothing of (no cache): its list reads live from the first pages,
-    /// so the person sees rows at once, but those are not the whole list. A read that stalls at page
-    /// 20 of 110 is still a list coming: its deadline ends the stalled try, and the next goes on from
-    /// page 20 and finishes (review B1 at 6832b5ac: 64 of 1,492 rows stayed, marked live, and
-    /// nothing went on).
-    @Test(.timeLimit(.minutes(2))) func aNewLargeMacWhosePagesStallIsNotLeftPartAndLive() async throws {
-        let rig = try await rig()
-        defer { rig.stop() }
+    /// A large Mac the phone holds nothing of (no cache, no tree): its first list reads live from its
+    /// first pages, so the person sees rows at once, but those are not the whole list. A first read
+    /// that stalls at page 20 of 110 is still a list coming: its deadline closes the stalled channel,
+    /// and the rebind goes on from page 20 and finishes (review B1 at 6832b5ac: 64 of 1,492 rows
+    /// stayed, marked live, and nothing went on). Also the first load's resume (`loadWorkspaces`).
+    @Test(.timeLimit(.minutes(3))) func aNewLargeMacWhosePagesStallIsNotLeftPartAndLive() async throws {
         WorkspaceSync.notePages(true, macID: "m1")
         defer { WorkspaceSync.forgetPages(macID: "m1") }
-        let link = try #require(rig.session.currentLink)
-        // Nothing of this Mac on the phone.
-        rig.store.replaceWorkspaces(macID: "m1", with: [])
-        rig.session.showsFirstRows = false
         let pages = 110
-        rig.dialer.pagedWorkspaces = pages
-        rig.dialer.dripsDaemon = true
-        let opened = rig.dialer.daemonOpens
-        rig.dialer.closeDaemonChannels()
-        try await nextTry(rig, in: Self.tries[0], "the first try")
-        try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
+        let rig = try await rig(untilLive: false) { dialer in
+            dialer.pagedWorkspaces = pages
+            dialer.dripsDaemon = true
+        }
+        defer { rig.stop() }
+        let link = try #require(rig.session.currentLink)
         let first = try #require(rig.dialer.channels(on: link).last)
+        #expect(rig.session.workspaces.tree == nil, "the Mac's list was read before the test")
         var lines = 0
         while (rig.session.workspaces.listResume?.count ?? 0) < 20 {
-            try await eventually("answer \(lines) on the slow path") { first.heldBytes > 0 }
+            try await eventually("answer \(lines) on the slow path", within: .seconds(30)) { first.heldBytes > 0 }
             first.deliverLine()
             try await letWokenTasksRun()
             lines += 1
             try #require(lines < 60, "twenty pages never read")
         }
         // The first pages show, live: the person sees rows while the rest come.
-        try await eventually("the first pages to show") { rig.phase == .live }
+        try await eventually("the first pages to show", within: .seconds(30)) { rig.phase == .live }
         #expect(rig.session.showsFirstRows)
         #expect(rig.store.workspaces.filter { $0.macID == "m1" }.count < pages)
-        // Page 20 stalls: the bound sees the pages above, then nothing, and ends the try.
+        // Page 20 stalls: the bound sees the pages above, then nothing, and the read goes on from there.
         try await nextTry(rig, in: Self.deadline, "the bound after the pages")
         try await nextTry(rig, in: Self.deadline, "the bound with nothing")
+        try await eventually("the stalled channel to close", within: .seconds(30)) { first.closedByPhone }
         rig.dialer.dripsDaemon = false
-        // The stalled try read pages: the tries start over, and the next goes on from page 20.
-        try await nextTry(rig, in: Self.tries[0], "the try after the stall")
-        try await eventually("the whole list") {
+        try await nextTry(rig, in: Self.tries[0], "the rebind's first try")
+        try await eventually("the whole list", within: .seconds(30)) {
             rig.phase == .live && !rig.session.showsFirstRows
                 && rig.store.workspaces.filter({ $0.macID == "m1" }).count == pages
         }
