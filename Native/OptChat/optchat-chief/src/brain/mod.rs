@@ -1954,12 +1954,14 @@ impl Brain {
                     .spawn_peer(peer.as_deref(), place.as_deref())
                     .and_then(|peers| {
                         let engine = self.spawn_engine();
-                        let family = self.family_of(
-                            harness
-                                .as_deref()
-                                .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
-                                .unwrap_or(&self.settings.harness),
-                        );
+                        // The harness the subagents start on: a peer that
+                        // cannot start it is no auto-placement candidate.
+                        let spawn_harness = harness
+                            .as_deref()
+                            .or_else(|| engine.as_ref().map(|e| e.harness.as_str()))
+                            .unwrap_or(&self.settings.harness)
+                            .to_owned();
+                        let family = self.family_of(&spawn_harness);
                         self.register_spawn_sized(
                             &tasks,
                             &peers,
@@ -1967,6 +1969,7 @@ impl Brain {
                             size.as_deref(),
                             &machines,
                             family,
+                            Some(&spawn_harness),
                             &taken,
                         )
                     })

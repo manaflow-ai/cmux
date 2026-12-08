@@ -161,8 +161,10 @@ impl Machine {
     }
 
     /// Whether this machine can start `harness` (unknown: yes).
-    pub fn has_harness(&self, _harness: &str) -> bool {
-        true
+    pub fn has_harness(&self, harness: &str) -> bool {
+        self.harnesses
+            .as_ref()
+            .is_none_or(|h| unavailable(&h.catalog, &h.health, harness).is_none())
     }
 }
 
@@ -205,7 +207,7 @@ pub fn pick_harness(
     task: &str,
     machines: &[Machine],
     family: Family,
-    _harness: Option<&str>,
+    harness: Option<&str>,
     place: Option<&str>,
 ) -> Result<Placement, String> {
     let need = Need::of(task);
@@ -276,6 +278,7 @@ pub fn pick_harness(
                 && m.connected
                 && m.pressure_ok
                 && m.logins.contains(&family)
+                && harness.is_none_or(|h| m.has_harness(h))
                 && (need == Need::Any || m.is_mac())
         })
         .min_by_key(|(index, m)| (m.live_sessions, *index));

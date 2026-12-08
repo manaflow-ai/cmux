@@ -294,11 +294,16 @@ pub fn family_preset(preset: &str, family: crate::acpmux::Family) -> Option<Stri
 /// takes beside the default subagent harness `default`; None: the default
 /// subagent preset.
 pub fn preset_family(
-    _families: &BTreeMap<String, crate::acpmux::Family>,
-    _default: &str,
+    families: &BTreeMap<String, crate::acpmux::Family>,
+    default: &str,
     engine: &SpawnEngine,
 ) -> Option<crate::acpmux::Family> {
-    engine.other_family
+    match (families.get(&engine.harness), families.get(default)) {
+        (Some(turn), Some(sub)) if turn == sub => None,
+        (Some(turn), Some(_)) => Some(*turn),
+        // Families unknown: the brain's answer stands.
+        _ => engine.other_family,
+    }
 }
 
 /// How subagent sessions start.
