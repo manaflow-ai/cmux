@@ -368,6 +368,22 @@
     "SIGNER_HANDOFF_RUNNER": {
       "fallback": "none by design: unset skips the one-shot job (its if: needs the variable), and the keys must land on the one signing Mac named, so no other pool may take it",
       "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_L": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_XL": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CMUX_TUI_NIGHTLY_RUNNER": {
+      "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-gcp-nightly-x64 pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CMUX_TUI_PUBLISH_RUNNER": {
+      "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-gcp-nightly-x64 pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
     }
   },
   "nightly_workflow_marker": "nightly",
