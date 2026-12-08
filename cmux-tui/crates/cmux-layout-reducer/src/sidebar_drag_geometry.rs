@@ -538,9 +538,13 @@ impl Geometry {
     /// clear move.
     ///
     /// - In, the card stays in while its centre is over the group's frame,
-    ///   which reaches to the gap's bottom: a full row of travel, and a card
-    ///   resting in the gap is in. Above the row's middle the row rule takes
-    ///   over (before the row).
+    ///   which reaches to the gap's bottom: a full row of travel coming down,
+    ///   and a card resting in the gap is in. Going up, the row rule takes
+    ///   over (before the row) once the card's top is over the row's middle,
+    ///   where every row of the list gives way: half a row. Held until the
+    ///   card's centre was there, the last member of a group needed a row and
+    ///   the spacing of travel before it moved, twice any other row's, with
+    ///   the gap still open under a row the card already covered.
     /// - Out, it stays out while its top is under the row's bottom edge, and
     ///   until its centre passes the middle of the row that follows: half a
     ///   row. Its top over the row again, it is back in. So a turn between
@@ -573,8 +577,10 @@ impl Geometry {
             return None;
         }
         let centre = (top + bottom) / 2.0;
-        // Over the row's middle the row rule decides, by an edge that is over the gap too.
-        if centre < row.frame.mid_y() && (moving_up || bottom < gap) {
+        // Over the row's middle the row rule decides: going up by the card's top, as for every row; else by
+        // its centre, with an edge that is over the gap too.
+        let mid = row.frame.mid_y();
+        if (moving_up && top < mid) || (centre < mid && bottom < gap) {
             return None;
         }
         let outdent = self.outdents(x);

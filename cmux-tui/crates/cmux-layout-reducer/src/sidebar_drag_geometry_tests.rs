@@ -592,6 +592,15 @@ impl<'a> Drag<'a> {
         Self { geometry, current: None, changed_up: None, top, up: false }
     }
 
+    /// A drag that holds `place` from its lift, as the app's does with its rows' own place: the card rests in
+    /// the gap that place shows.
+    fn held(geometry: &'a Geometry, place: Target) -> Self {
+        let mut drag = Self::new(geometry, 0.0);
+        drag.top = drag.gap(&place).expect("the place has a gap");
+        drag.current = Some(place);
+        drag
+    }
+
     /// Where the list opens the gap for `target`: over the row the drop is before, or `S` under the row (a
     /// group: its last member) the drop is after.
     fn gap(&self, target: &Target) -> Option<f64> {
@@ -697,16 +706,18 @@ fn coming_down_a_groups_end_is_last_in_the_group_for_a_row_then_after_it_for_hal
     }
 }
 
-/// The same boundary from below: "after the group" first, then "last in the group" for a full row.
+/// The same boundary from below: "after the group" first, then "last in the group" for half a row. Going up
+/// the last member gives way where every row does, with the card's top over its middle
+/// (`going_up_a_groups_last_member_gives_way_where_every_row_does`).
 #[test]
-fn coming_up_to_a_groups_end_is_after_it_for_half_a_row_then_last_in_it_for_a_row() {
+fn coming_up_to_a_groups_end_is_after_it_for_half_a_row_then_last_in_it_for_half_a_row() {
     for grab_x in [None, Some(100.0)] {
         let geometry = end_geometry(true, grab_x);
         let mut drag = Drag::new(&geometry, 150.0);
         let path = runs(&drag.sweep(30.0, 100.0));
         let (last, out) = (held(&path, "last"), held(&path, "after"));
         assert!(out as f64 >= H / 2.0, "after the group held {out} points: {path:?}");
-        assert!(last as f64 >= H, "last in the group held {last} points: {path:?}");
+        assert!(last as f64 >= H / 2.0, "last in the group held {last} points: {path:?}");
         let order: Vec<&str> =
             path.iter().map(|(name, _)| *name).filter(|name| *name != "else").collect();
         assert_eq!(order, ["after", "last"], "{path:?}");
@@ -756,10 +767,85 @@ fn a_turn_at_a_groups_end_flips_nothing() {
         assert!(places.iter().all(|place| *place == "after"), "to {top}: {:?}", runs(&places));
     }
     assert_eq!(drag.to(91.0, 100.0), "last");
-    for top in [109.0, 73.0, 109.0] {
+    // Up to the last member's middle (82): over it the row rule moves the member.
+    for top in [109.0, 82.0, 109.0] {
         let places = drag.sweep(top, 100.0);
         assert!(places.iter().all(|place| *place == "last"), "to {top}: {:?}", runs(&places));
     }
+}
+
+/// The midpoint rule (2026-10-20) is every row's: going up, a row gives way once the card's top is over its
+/// middle. At a group's end "last in the group" was held until the card's centre was there, so the last member
+/// moved after a row and the spacing of travel, twice any other row's, and in a group of two "first in the
+/// group" was a band of a few points (the app's `aMemberMovesUpInsideItsGroup`: the last member's top a point
+/// over the middle of the member above goes before that member).
+#[test]
+fn going_up_a_groups_last_member_gives_way_where_every_row_does() {
+    let geometry = end_geometry(true, None);
+    let first = Some(before("m2", Some("g")));
+    // How many points up from rest a card that holds `place` keeps it.
+    let travel = |place: Target| {
+        let mut drag = Drag::held(&geometry, place.clone());
+        let mut points = 0;
+        while drag.current.as_ref() == Some(&place) {
+            points += 1;
+            drag.to(drag.top - 1.0, 100.0);
+        }
+        (points, drag.current)
+    };
+    // The group's own last member (the base has it out; its place is after `m2`): half a row and the spacing,
+    // as for the list's last row going over the row above it.
+    let (own, then) = travel(after("m2", Some("g")));
+    assert_eq!((own as f64, then), (S + H / 2.0 + 1.0, first.clone()));
+    let (plain, _) = travel(after("z", None));
+    assert_eq!(own, plain);
+    // A row that comes up into the end: after the group, last in it, then before the last member.
+    let mut drag = Drag::new(&geometry, 150.0);
+    let path = runs(&drag.sweep(81.0, 100.0));
+    let order: Vec<&str> =
+        path.iter().map(|(name, _)| *name).filter(|name| *name != "else").collect();
+    assert_eq!(order, ["after", "last"], "{path:?}");
+    assert_eq!((held(&path, "after"), held(&path, "last")), (14, 10), "{path:?}");
+    assert_eq!(drag.current, first, "{path:?}");
+    // A member taken down to the end (lifted from before `m2`) and turned back: it stays the last until its
+    // top is over the member's middle by the turning-back margin (4 of the row's 20 points), then goes
+    // before it.
+    let mut drag = Drag::held(&geometry, before("m2", Some("g")));
+    drag.sweep(96.0, 100.0);
+    assert_eq!(drag.to(96.0, 100.0), "last");
+    let back = runs(&drag.sweep(78.0, 100.0));
+    assert_eq!(back, [("last", 18)], "{back:?}");
+    drag.to(77.0, 100.0);
+    assert_eq!(drag.current, first);
+    // A group of two with its last member lifted: `a`, `g` (24 to 44), `m1` (48 to 68), `w`, `z`. The card
+    // rests at 72. "First in the group" holds from its top a point over `m1`'s middle (57) to the header's
+    // lower quarter (40): half the member, the spacing and that quarter, 18 points. Held until the card's
+    // centre was over the middle, it was the 8 points from 47. At 39 the header's middle band takes the drop
+    // into the group.
+    let mut pair = Geometry::new(
+        &spaced(&[
+            ("a", SlotKind::Row, None),
+            ("g", SlotKind::Group, None),
+            ("m1", SlotKind::Row, Some("g")),
+            ("w", SlotKind::Row, None),
+            ("z", SlotKind::Row, None),
+        ]),
+        HashMap::new(),
+    );
+    pair.outline = Some(flat_outline());
+    let (last, first) = (after("m1", Some("g")), before("m1", Some("g")));
+    let mut drag = Drag::held(&pair, last.clone());
+    assert_eq!(drag.top, 72.0);
+    for top in (58..72).rev() {
+        drag.to(f64::from(top), 100.0);
+        assert_eq!(drag.current.as_ref(), Some(&last), "top {top}");
+    }
+    for top in (40..58).rev() {
+        drag.to(f64::from(top), 100.0);
+        assert_eq!(drag.current.as_ref(), Some(&first), "top {top}");
+    }
+    drag.to(39.0, 100.0);
+    assert_eq!(drag.current, Some(into("g")));
 }
 
 /// A group that ends the list: a full row for its last place, and everything below is after the group.
@@ -823,7 +909,7 @@ fn the_sideways_move_is_given_back_when_the_pointer_comes_back() {
     let mut drag = Drag::new(&geometry, 150.0);
     let path = runs(&drag.sweep(30.0, 86.0));
     assert!(held(&path, "after") as f64 >= H / 2.0, "{path:?}");
-    assert!(held(&path, "last") as f64 >= H, "{path:?}");
+    assert!(held(&path, "last") as f64 >= H / 2.0, "{path:?}");
     // Without the start x the pointer's distance from it means nothing.
     let plain = end_geometry(true, None);
     let mut drag = Drag::new(&plain, 20.0);
