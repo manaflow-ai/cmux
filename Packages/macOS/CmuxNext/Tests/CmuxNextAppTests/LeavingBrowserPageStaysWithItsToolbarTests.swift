@@ -55,6 +55,9 @@ import Testing
             pane.view.frame = NSRect(x: 0, y: 0, width: 900, height: 500)
             window.contentView = pane.view
             window.orderFrontRegardless()
+            // The layout reports the pane on screen, as it does in the app: a pane left hidden tells no page of its
+            // tabs shown at all, so nothing here would have a page on screen to keep or to hide.
+            pane.setPresence(.visible)
         }
 
         /// A browser tab in the pane whose page records the lifecycle's shows and hides.
