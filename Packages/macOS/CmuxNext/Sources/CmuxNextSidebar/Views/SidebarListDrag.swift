@@ -50,6 +50,9 @@ final class SidebarListDrag {
     /// (`ontoWorkspace`), the list keeps showing it, so nothing moves.
     private(set) var lastPosition: DropPosition?
     var lastWindowPoint: NSPoint = .zero
+    /// The list structure (`SidebarModel.sectionsRevision`) the pointer's last move read its drop against; nil before
+    /// the first move. A change of the rows under a still pointer leaves it behind (`SidebarListView.rebaseRowDrag`).
+    var readRevision: UInt64?
     /// A workspace drag's onto band (sticky edges).
     var band = SidebarGroupBand()
     /// Where the dragged workspaces started (what Cmd-Z puts them back to).
@@ -176,6 +179,11 @@ final class SidebarListDrag {
                                  fraction: hit.map { $0.height > 0 ? (y - $0.y) / $0.height : 0 },
                                  target: target.map { String(describing: $0) })
     }
+
+    /// The rows changed under the held drag (`SidebarListView.rebaseRowDrag`): nothing has turned back among the rows
+    /// the list shows now, so the read that follows meets no turning-back margin (the margin would keep a drop found
+    /// among the rows before).
+    func forgetTurn() { docTargetChangedUp = nil }
 
     @MainActor func isValid(in model: SidebarModel) -> Bool {
         switch payload {

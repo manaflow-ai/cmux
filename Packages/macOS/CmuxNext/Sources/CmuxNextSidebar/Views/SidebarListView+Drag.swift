@@ -129,6 +129,7 @@ extension SidebarListViewComponents {
         defer { lastDragWorkMs = (CACurrentMediaTime() - started) * 1000 }
         if SidebarListPinDrop.holds(self, drag, at: windowPoint) || offerHandoff(drag, windowPoint: windowPoint) || holdsDragOut(drag, windowPoint: windowPoint) { return }
         drag.lastWindowPoint = windowPoint
+        defer { drag.readRevision = model.sectionsRevision } // set after this move's read, which may still weigh the last one's rows
         let point = convert(windowPoint, from: nil)
         // The lifted row follows the pointer vertically; x stays locked. A tile has neighbours beside it: it follows both ways.
         if !drag.restShaped {
@@ -297,8 +298,10 @@ extension SidebarListViewComponents {
             return morphLift(drag, point: point)
         }
         // A refused place keeps the last open gap (the drop goes there): the rows do not spring shut and open
-        // again at every row the drop cannot take, and the card dims only while no gap shows.
-        if hit.target == nil, drag.docTarget != nil, drag.target != nil || drag.blockTarget != nil { return }
+        // again at every row the drop cannot take, and the card dims only while no gap shows. A gap opened among
+        // other rows is not kept (the rows changed since, `rebaseRowDrag`): its drop may name a row that is gone.
+        let readHere = (drag.readRevision ?? model.sectionsRevision) == model.sectionsRevision
+        if hit.target == nil, drag.docTarget != nil, readHere, drag.target != nil || drag.blockTarget != nil { return }
         drag.docTarget = hit.target
         drag.lift.setRefused(hit.target == nil)
         // A list row shows the list's gap or group fill; a block's item opens a gap among the block's items.
