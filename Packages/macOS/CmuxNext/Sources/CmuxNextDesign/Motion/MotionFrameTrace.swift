@@ -42,6 +42,7 @@ final class MotionFrameTrace {
     private let expiry = DemandTimer(owner: "debug.motion.trace.expiry")
     private weak var window: NSWindow?
     private var views: [Traced] = []
+    private var rescan: [Sampler]?
     private var targets: Set<String>?
     private var first: CFTimeInterval = 0
     private var refresh: Double = 0
@@ -59,6 +60,9 @@ final class MotionFrameTrace {
             window = windows[index]
             targets = (params["targets"] as? [String]).map(Set.init)
             views = Self.traced(under: content.superview ?? content, samplers)
+            // `rescan: true`: the views are found again at each tick, so a view made after the start (a split's new
+            // pane and its terminal) is in the trace from its first frame. One walk of the window's views per tick.
+            rescan = params["rescan"] as? Bool == true ? samplers : nil
             samples.removeAll(keepingCapacity: true)
             first = 0
             committed = nil
@@ -115,6 +119,7 @@ final class MotionFrameTrace {
     /// Every sampler's values now (and the window's size), by key.
     private func values() -> [String: Any] {
         var sample: [String: Any] = [:]
+        if let rescan, let content = window?.contentView { views = Self.traced(under: content.superview ?? content, rescan) }
         if let window, wanted("window") { sample["window"] = [Self.round(window.frame.width), Self.round(window.frame.height)] }
         for traced in views {
             guard let view = traced.view, let values = traced.sampler(view) else { continue }
