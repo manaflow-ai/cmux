@@ -1,5 +1,5 @@
-// The chat layout settings (chatLayout.ts: Settings > Agent Chat > Display and Layout > Message Layout,
-// Message Box Shape and Chat Header) change the drawn chat, not only the page's attributes: each arm's
+// The chat layout settings (chatLayout.ts: Settings > Agent Chat > Display and Layout > Message Box
+// Shape and Chat Header) change the drawn chat, not only the page's attributes: each arm's
 // rule in chatLayout.css wins over the pane's own stylesheets on the real composer and header, and the
 // default arm draws as before. test/chat-layout.test.tsx checks the attributes and that the rules exist;
 // this file checks what a reader sees. The gallery's agent-pane.chat-layout frames apply each arm
@@ -16,20 +16,16 @@ import { requireBrowserLane } from "./support/requireBrowserLane";
 type Drawn = {
   composerRadius: string;
   headerTools: string;
-  bubbleRadius: string;
-  bubbleRule: string;
   userAlign: string;
 };
 
 await requireBrowserLane("agent-pane-chat-layout-browser.test.ts", async () => {
-  /** Runs in the page: what the three slots draw. */
+  /** Runs in the page: what the two slots draw, and the prompt's side. */
   function measure(): Drawn {
     const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
     return {
       composerRadius: style(".acpmux-composer-box").borderTopLeftRadius,
       headerTools: style(".acpmux-header .acpmux-header-tools").opacity,
-      bubbleRadius: style(".cv-user__bubble").borderTopLeftRadius,
-      bubbleRule: style(".cv-user__bubble").boxShadow,
       userAlign: style(".cv-user").alignItems,
     };
   }
@@ -108,15 +104,5 @@ await requireBrowserLane("agent-pane-chat-layout-browser.test.ts", async () => {
 
   test("Chat Header: Quiet hides the header's tools until the pointer is over it", async () => {
     expect((await drawn("quiet")).headerTools).toBe("0");
-  });
-
-  test("Message Layout: Flat Rows and Cards move the prompt to the leading edge", async () => {
-    const flat = await drawn("flat");
-    expect(flat.userAlign).toBe("flex-start");
-    expect(flat.bubbleRadius).toBe("0px");
-    expect(flat.bubbleRule).toContain("inset");
-    const card = await drawn("card");
-    expect(card.userAlign).toBe("flex-start");
-    expect(card.bubbleRadius).not.toBe("0px");
   });
 });
