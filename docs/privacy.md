@@ -58,17 +58,24 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   account id only for cmux team accounts; for anyone else it keeps no account id, name or email with the record. When
   the app uploads while signed in it sends the account's bearer token so the server can verify the request; the server
   looks up the account's email to decide whether it is a cmux team account (which labels the record). The upload's
-  address is used only as a rate-limit key to limit abuse and is not stored with the record. cmux does not turn on
-  Sentry's "Prevent Storing of IP Addresses" for the iPhone project (for now), so Sentry receives, and may keep with
-  the report under its own retention, the network address of the connection that delivers a crash, hang or
-  out-of-memory report. No retention period is set for these records yet: the policy says "only as long as needed" and
-  honors a deletion request that quotes the diagnostic code (founders@cmux.com).
-  Crash, hang and out-of-memory reports go to the iPhone app's own Sentry project, whose address is a build setting
-  (`CMUX_SENTRY_DSN`, never in the repository), so it has no row below. A report holds stack traces, the app's state
-  (app, device and OS contexts), device model, OS version, the release (`cmux-ios@<version>+<build>`), the hang's
+  address is used only as a rate-limit key to limit abuse and is not stored with the record. Axiom deletes these
+  records automatically 30 days after they arrive (retention of `cmux-ios-telemetry-prod` and `-preview`, set
+  2026-12-08), and the policy says so; a deletion request that quotes the diagnostic code (founders@cmux.com) is
+  honored sooner.
+  Crash, hang and out-of-memory reports go to the iPhone app's own Sentry project (`manaflow/cmux-next-ios`), whose
+  address is a build setting (`CMUX_SENTRY_DSN`, never in the repository), so it has no row below. A report holds
+  stack traces, the app's state (the `app`, `device`, `os`, `culture` and `runtime` contexts), device model and
+  memory sizes, OS version, the language and region setting, the release (`cmux-ios@<version>+<build>`), the hang's
   duration and the app's own last connectivity steps (fixed codes; short added detail for team accounts only). The
+  `app` context holds `device_app_hash`, a hashed identifier for the app on that device that sentry-cocoa adds, so a
+  crash report is an install-level record too, though it carries neither the diagnostic code nor an account id. The
   user, message, extra data and request are removed (`MobileSentryEventGate`) and screenshots, view hierarchy, replay,
-  network breadcrumbs, tracing and logs are off. Copy Logs (Settings > About > Help > Diagnostics) copies the app's
+  network breadcrumbs, tracing and logs are off. cmux does not turn on Sentry's "Prevent Storing of IP Addresses"
+  for the iPhone project (for now), so Sentry receives, and may keep with the report under its own retention, the
+  network address of the connection that delivers a report. From that address Sentry also derives an approximate
+  location (country, region and city, the event's `user.geo`) and keeps it with the report, even though the
+  event's `user.ip_address` is empty (a test crash on 2026-12-08 showed US and a city). The policy says so, and the
+  App Store privacy label declares Coarse Location for it (linked, no tracking). Copy Logs (Settings > About > Help > Diagnostics) copies the app's
   log of the last hour of this run, its version, the iOS version and the connectivity journal to the clipboard; nothing
   is sent until the person shares it. The iPhone app sends no product analytics to PostHog.
 - A `cmux` CLI installed on its own (Linux, npm or PyPI; the copy inside the app sends nothing) sends its daemon's
