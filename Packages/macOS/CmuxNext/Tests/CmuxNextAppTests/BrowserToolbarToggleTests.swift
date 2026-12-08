@@ -109,4 +109,24 @@ import Testing
         #expect(!buttons.menuButtons.contains(.profile) && !buttons.menuButtons.contains(.devTools))
         #expect(buttons.menuButtons.contains(.theme))
     }
+
+    /// Pinned buttons stay longest as the pane narrows: at levels 1 and 2 the unpinned ones fold into
+    /// More and every pinned one stays; only level 3 folds the pinned ones too. Before, level 2 hid every
+    /// button but More, so a narrow pane lost the buttons a person switched on in Settings.
+    @Test func pinnedButtonsFoldIntoMoreLast() {
+        var busy = BrowserToolbarFacts(engine: .webkit, hostsDevTools: true)
+        busy.media.sessions = 1
+        busy.downloads.inProgress = true
+        let pinned: Set<BrowserToolbarButton> = [.devTools, .favorites, .profile]
+        let shown = { (level: Int) in Set(BrowserToolbarButton.allCases.filter { $0.isShown(at: level, busy, pinned: pinned) }) }
+        #expect(shown(0) == pinned.union([.media, .downloads, .overflow]))
+        // Level 1: the pinned DevTools stays (unpinned, it would hide here).
+        #expect(shown(1) == pinned.union([.media, .downloads, .overflow]))
+        #expect(BrowserToolbarButton.devTools.isCollapsed(at: 1))
+        // Level 2: the unpinned media hub and Downloads fold into More; the pins stay.
+        #expect(shown(2) == pinned.union([.overflow]))
+        // Level 3: only More.
+        #expect(shown(BrowserToolbarButton.pinnedCollapseLevel) == [.overflow])
+        #expect(BrowserToolbarButton.maxCollapseLevel == 3)
+    }
 }
