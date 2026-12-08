@@ -61,7 +61,7 @@ async function mount(payload: ImmersivePayload) {
       calls.push({ op, params });
       return {} as R;
     },
-    subscribe: async <T,>(_stream: string, cb: (val: T) => void) => {
+    subscribe: async (_stream, cb) => {
       push = cb as (next: ImmersivePayload) => void;
       return () => {
         push = null;
