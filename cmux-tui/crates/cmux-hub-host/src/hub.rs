@@ -21,16 +21,15 @@ const CMUX_VM_ID_VAR: &str = "CMUX_VM_ID";
 /// The device kind this host registers with (`POST /v1/devices` `kind`): `"cloud"` when running
 /// on a cmux Cloud VM, else the locally detected hardware kind (`macbook`, `linux-desktop`, …).
 pub(crate) fn registered_kind() -> &'static str {
-    static CLOUD: OnceLock<bool> = OnceLock::new();
-    let is_cloud = *CLOUD.get_or_init(|| {
+    static KIND: OnceLock<&'static str> = OnceLock::new();
+    *KIND.get_or_init(|| {
         let vm_id = std::env::var(CMUX_VM_ID_VAR).ok();
-        is_cloud_vm_in(Path::new(CLOUD_ETC), vm_id.as_deref())
-    });
-    if is_cloud {
-        cmux_device_kind::DeviceKind::Cloud.as_str()
-    } else {
-        cmux_device_kind::this_device().kind.as_str()
-    }
+        registered_kind_in(
+            Path::new(CLOUD_ETC),
+            vm_id.as_deref(),
+            cmux_device_kind::this_device().kind,
+        )
+    })
 }
 
 /// [`registered_kind`] for a given `/etc/cmux` directory, `CMUX_VM_ID` value, and detected kind.
