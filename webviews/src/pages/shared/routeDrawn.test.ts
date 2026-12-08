@@ -20,9 +20,9 @@ function fakeRouter() {
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function ask(target: Record<string, unknown>): { done: boolean } {
-  const state = { done: false };
-  void (target[ROUTE_DRAWN_NAME] as () => Promise<void>)().then(() => (state.done = true));
+function ask(target: Record<string, unknown>): { done: boolean; answer: Promise<void> } {
+  const state = { done: false, answer: Promise.resolve() };
+  state.answer = (target[ROUTE_DRAWN_NAME] as () => Promise<void>)().then(() => void (state.done = true));
   return state;
 }
 
@@ -65,7 +65,8 @@ test("a route whose reads never answer is given up at the page's bound, once", a
   let settled = 0;
   exposeRouteDrawn(router, () => (settled += 1), 20, target);
   const asked = ask(target);
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  // Its bound answers: without one this never returns.
+  await asked.answer;
   expect(asked.done).toBe(true);
   expect(listeners.size).toBe(0);
   router.resolve();
