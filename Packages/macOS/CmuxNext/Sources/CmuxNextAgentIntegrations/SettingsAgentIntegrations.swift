@@ -46,13 +46,13 @@ public final class SettingsAgentIntegrations: PageProvider {
     /// `unavailable` (this build carries no CLI) or `failed` (status did not answer).
     private(set) var problem: String?
     @ObservationIgnored private let cli: @MainActor () async -> URL?
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data)
     @ObservationIgnored private var generation = 0
     /// Settings > Agents > Agents on This Mac beside it (``SettingsAgentTools``): its ops reach it through this host.
     @ObservationIgnored private let agentTools: SettingsAgentTools?
 
     public init(cli: @escaping @MainActor () async -> URL?, agentTools: (any AgentToolsSource)? = nil,
-                runCLI: @escaping @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String]) async throws -> (Int32, Data, Data) = SettingsAgentIntegrations.run) {
         self.cli = cli
         self.runCLI = runCLI
         self.agentTools = agentTools.map(SettingsAgentTools.init(source:))
