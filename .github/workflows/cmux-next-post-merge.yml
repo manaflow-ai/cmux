@@ -538,6 +538,9 @@ jobs:
           path: ${{ runner.temp }}/gallery-reds
       - name: Judge the run
         id: judge
+        # A rate-limited judge leaves a marker and is retried by the next tick. Keep that handoff green so
+        # an expected resource deferral does not become a red-then-green flake in base-reds.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
@@ -677,6 +680,9 @@ jobs:
           path: ${{ runner.temp }}/gallery-reds
       - name: Judge the run
         id: judge
+        # A rate-limited judge leaves a marker and is retried by the next tick. Keep that handoff green so
+        # an expected resource deferral does not become a red-then-green flake in base-reds.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
@@ -722,12 +728,14 @@ jobs:
       # post_merge_batch.py DEFER_STEP: a judge rate limited past POST_MERGE_JUDGE_DEFER_SECONDS (default 180) gives
       # its runner back instead of sleeping on it up to 65 min; this step names that, and the tick reruns the judge alone.
       - name: Rerun this judge after the GitHub rate limit resets
-        if: ${{ failure() && steps.judge.outcome == 'failure' }}
+        if: ${{ always() && steps.judge.outcome == 'failure' }}
         run: |
           if [ -f "$RUNNER_TEMP/post-merge-judge-deferred" ]; then
-            echo "::error title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
-            exit 1
+            echo "::notice title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
+            exit 0
           fi
+          echo "::error title=Judge failed::The judge failed without a rate-limit deferral marker."
+          exit 1
       # The next batch starts as this one ends when the base has piled up NEXT_POST_MERGE_EVERY_MERGES merges since
       # this run's commit, so batches follow merges, not the 30-minute cron alone. It runs after a successful
       # judge only, and never fails it: a red here would make this batch read as untested.

@@ -2521,6 +2521,9 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertIn(pmb.DEFER_MARK, step["run"])
         judge = next(st for st in steps if st.get("id") == "judge")
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
+        self.assertTrue(judge["continue-on-error"])
+        self.assertIn("always()", step["if"])
+        self.assertIn("exit 0", step["run"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:
         posts = []
@@ -2555,3 +2558,10 @@ class JudgeDeferTest(unittest.TestCase):
         args = Namespace(repo="o/r", dry_run=True)
         got = pmb.rerun_deferred_judges(args, [old], datetime.now(timezone.utc), lambda rid: self.fail("read"))
         self.assertEqual(got, [old])
+
+    def test_a_green_deferred_judge_is_rerun_and_not_counted_as_tested(self) -> None:
+        deferred = {"id": 7, "name": "judge", "conclusion": "success", "steps": [
+            {"name": "Judge the run", "conclusion": "failure"},
+            {"name": pmb.DEFER_STEP, "conclusion": "success"},
+        ]}
+        self.assertIs(pmb.deferred_judge([deferred]), deferred)

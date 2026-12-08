@@ -941,10 +941,12 @@ def hourly_kick(args: argparse.Namespace, tip: str, now: datetime, api=None) -> 
 
 
 def deferred_judge(jobs: list[dict]) -> dict | None:
-    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None."""
+    """The run's judge job when it deferred on a rate limit, whether the handoff job is green or red."""
     for j in jobs:
-        if j.get("name") == "judge" and j.get("conclusion") == "failure" and any(
-                st.get("name") == DEFER_STEP and st.get("conclusion") == "failure" for st in j.get("steps") or []):
+        steps = j.get("steps") or []
+        judge_failed = any(st.get("name") == "Judge the run" and st.get("conclusion") == "failure" for st in steps)
+        deferred = any(st.get("name") == DEFER_STEP and st.get("conclusion") in ("failure", "success") for st in steps)
+        if j.get("name") == "judge" and judge_failed and deferred:
             return j
     return None
 
@@ -998,7 +1000,8 @@ def tick(args: argparse.Namespace) -> int:
     hourly_kick(args, tip, datetime.now(timezone.utc))
     runs = list_runs(args.repo, args.branch)
     def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in run_jobs(args.repo, run_id))
+        return any(j.get("name") == "judge" and j.get("conclusion") == "success" and not deferred_judge([j])
+                   for j in run_jobs(args.repo, run_id))
 
     self_run_id = int(getattr(args, "self_run_id", 0) or 0)
 
@@ -1221,7 +1224,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
         return run_jobs(args.repo, run_id)
 
     def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs_for(run_id))
+        return any(j.get("name") == "judge" and j.get("conclusion") == "success" and not deferred_judge([j])
+                   for j in jobs_for(run_id))
 
     runs: list[dict] = []
     try:
