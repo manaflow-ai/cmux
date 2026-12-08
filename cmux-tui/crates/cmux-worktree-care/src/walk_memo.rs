@@ -120,6 +120,9 @@ pub struct Cost {
     pub activity_walked: u64,
     #[serde(default)]
     pub activity_reused: u64,
+    /// Entries stat'ed by those activity walks.
+    #[serde(default)]
+    pub activity_stats: u64,
 }
 
 impl Cost {
@@ -133,6 +136,7 @@ impl Cost {
         facts_reused: 0,
         activity_walked: 0,
         activity_reused: 0,
+        activity_stats: 0,
     };
 }
 
@@ -294,7 +298,7 @@ pub(crate) fn activity(
     let (newest, spent) = walk();
     count(|c| {
         c.activity_walked += 1;
-        c.stats += spent;
+        c.activity_stats += spent;
     });
     with(|open| {
         let Some(open) = open.as_mut() else { return };

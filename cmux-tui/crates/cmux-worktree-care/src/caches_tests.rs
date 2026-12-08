@@ -493,7 +493,7 @@ fn tmp_listing_cost() {
         assert_eq!(found.len(), entries);
         lines.push(format!(
             "tmp_listing_cost {pass}: {entries} entries in {took:?}, {} stats, {} walked, {} reused",
-            cost.stats, cost.activity_walked, cost.activity_reused
+            cost.activity_stats, cost.activity_walked, cost.activity_reused
         ));
     }
     eprintln!("{}", lines.join("\n"));

@@ -115,7 +115,7 @@ fn a_listed_folders_activity_is_walked_once_until_its_own_time_moves() {
     assert_eq!(ask(61_000, 8), Some(7));
     assert_eq!(walks.get(), 1);
     let cost = take_cost();
-    assert_eq!((cost.activity_walked, cost.activity_reused, cost.stats), (1, 1, 10));
+    assert_eq!((cost.activity_walked, cost.activity_reused, cost.activity_stats), (1, 1, 10));
 
     // A new entry moves the folder's time: walked again at once.
     std::thread::sleep(Duration::from_millis(20));
