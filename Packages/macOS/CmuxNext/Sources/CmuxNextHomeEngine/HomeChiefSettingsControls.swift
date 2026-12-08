@@ -3,7 +3,7 @@ import CmuxNextDesign
 import UniformTypeIdentifiers
 
 /// The Chief's avatar in the settings card: its picture (or text) in a disc;
-/// a click opens the menu that changes it.
+/// a click opens the menu that changes it. Shows a subtle camera overlay on hover when enabled.
 @MainActor
 final class HomeChiefAvatarButton: NSButton {
     private let size: CGFloat
@@ -14,6 +14,12 @@ final class HomeChiefAvatarButton: NSButton {
 
     /// A picture file dropped on the avatar (one PNG, JPEG, HEIC, GIF or WebP, as Choose Picture… offers).
     var onDropPicture: ((URL) -> Void)?
+    private let cameraScrim = NSView()
+    private let cameraGlyph = NSImageView()
+    private var hover: PointerHover?
+    private var isHovering = false {
+        didSet { if isHovering != oldValue { updateHoverScrim() } }
+    }
 
     init(size: CGFloat) {
         self.size = size
@@ -29,12 +35,58 @@ final class HomeChiefAvatarButton: NSButton {
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: size), heightAnchor.constraint(equalToConstant: size)])
-        font = Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis)
+        font = Self.monogramFont(for: size)
+        setupCameraScrim()
+        hover = PointerHover(self) { [weak self] hovering in
+            self?.isHovering = hovering
+        }
+        hover?.isHoverable = { [weak self] in self?.isEnabled == true }
         applyTheme()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    override var isEnabled: Bool {
+        didSet {
+            hover?.refresh()
+            updateHoverScrim()
+        }
+    }
+
+    private static func monogramFont(for size: CGFloat) -> NSFont {
+        Typography.system(size: size <= 44 ? TypeScale.body : TypeScale.heading, weight: TypeScale.emphasis)
+    }
+
+    private func setupCameraScrim() {
+        cameraScrim.wantsLayer = true
+        cameraScrim.layer?.backgroundColor = NSColor(white: 0.05, alpha: 0.58).cgColor  // colour-allow: dark camera scrim over avatar photo in both themes
+        cameraScrim.isHidden = true
+        cameraScrim.translatesAutoresizingMaskIntoConstraints = false
+        cameraGlyph.image = NSImage(systemSymbolName: "camera", accessibilityDescription: nil)
+        cameraGlyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: size <= 44 ? 13 : 16, weight: TypeScale.regular)
+        cameraGlyph.contentTintColor = NSColor.white  // colour-allow: white camera icon over dark avatar hover scrim
+        cameraGlyph.setAccessibilityElement(false)
+        cameraGlyph.translatesAutoresizingMaskIntoConstraints = false
+        cameraScrim.addSubview(cameraGlyph)
+        addSubview(cameraScrim)
+        NSLayoutConstraint.activate([
+            cameraScrim.leadingAnchor.constraint(equalTo: leadingAnchor),
+            cameraScrim.trailingAnchor.constraint(equalTo: trailingAnchor),
+            cameraScrim.topAnchor.constraint(equalTo: topAnchor),
+            cameraScrim.bottomAnchor.constraint(equalTo: bottomAnchor),
+            cameraGlyph.centerXAnchor.constraint(equalTo: cameraScrim.centerXAnchor),
+            cameraGlyph.centerYAnchor.constraint(equalTo: cameraScrim.centerYAnchor),
+        ])
+    }
+
+    private func updateHoverScrim() {
+        cameraScrim.isHidden = !(isEnabled && isHovering)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        bounds.contains(convert(point, from: superview)) ? self : nil
+    }
 
     /// The one picture file a drag carries; nil for none, several, or another type.
     private func picture(in drag: any NSDraggingInfo) -> URL? {
@@ -67,8 +119,8 @@ final class HomeChiefAvatarButton: NSButton {
         image = picture
         imagePosition = picture == nil ? .noImage : .imageOnly
         title = picture == nil ? (text ?? "") : ""
-        font = showsEmoji ? Typography.system(size: size * Self.emojiScale, weight: .regular)
-            : Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis)
+        font = showsEmoji ? Typography.system(size: size * Self.emojiScale, weight: TypeScale.regular)
+            : Self.monogramFont(for: size)
         applyTheme()
     }
 
@@ -88,8 +140,11 @@ final class HomeChiefAvatarButton: NSButton {
     }
 
     private func applyTheme() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             layer?.backgroundColor = image == nil && !showsEmoji ? Palette.hoverFill.cgColor : nil
+            layer?.borderWidth = showsEmoji ? 0 : Metrics.lineWidth(1 / scale)
+            layer?.borderColor = showsEmoji ? nil : Palette.paneBorder.cgColor
             contentTintColor = Palette.textPrimary
         }
     }
@@ -106,6 +161,10 @@ final class HomeChiefLinkButton: NSButton {
     var ink: ThemeInk? { didSet { applyTitle() } }
     var textFont: NSFont = Typography.caption { didSet { applyTitle() } }
     private var text = ""
+    override var title: String {
+        get { text }
+        set { linkTitle = newValue }
+    }
     /// The link's words; a change redraws it (Connect, Disconnect).
     var linkTitle: String {
         get { text }
@@ -118,7 +177,7 @@ final class HomeChiefLinkButton: NSButton {
     private var isHovering = false { didSet { applyTitle() } }
     private var tracking: NSTrackingArea?
 
-    init(title: String, target: AnyObject, action: Selector) {
+    init(title: String, target: AnyObject? = nil, action: Selector) {
         super.init(frame: .zero)
         text = title
         self.target = target
