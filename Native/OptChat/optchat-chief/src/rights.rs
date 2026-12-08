@@ -709,12 +709,12 @@ fn short_tool(tool: &str) -> &str {
 /// hooks (turn_user_extras.rs) stay.
 pub fn add_turn_hooks(settings: &mut Value, exe: &str, socket: &Path) {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let socket_word = socket_word(
+        socket,
+        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+    );
     for (event, phase) in [("PreToolUse", "pre"), ("PostToolUse", "post")] {
-        let command = format!(
-            "{} rights-hook {phase} --socket {}",
-            quote(exe),
-            quote(&socket.display().to_string())
-        );
+        let command = format!("{} rights-hook {phase} --socket {socket_word}", quote(exe));
         let group = serde_json::json!({
             "matcher": "*",
             "hooks": [{"type": "command", "command": command, "timeout": 15}],
@@ -730,11 +730,44 @@ pub fn add_turn_hooks(settings: &mut Value, exe: &str, socket: &Path) {
     settings["disableAllHooks"] = serde_json::json!(false);
 }
 
+/// The hook command's socket word: a socket under `home` is written as
+/// `"$HOME"/rest`, so a settings file copied to another user or host (a
+/// folder's `.claude/settings.json` synced between Macs) names that user's
+/// own Chief home, never the first user's (`/Users/leoli/...` on a host
+/// whose user is `cmux`, 2026-12-07). Any other socket stays quoted whole.
+fn socket_word(socket: &Path, home: Option<&Path>) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    match home.and_then(|h| socket.strip_prefix(h).ok()) {
+        Some(rest) if !rest.as_os_str().is_empty() => {
+            format!("\"$HOME\"/{}", quote(&rest.display().to_string()))
+        }
+        _ => quote(&socket.display().to_string()),
+    }
+}
+
+/// Whether `socket` names a Chief home that exists on this host: its
+/// folder (`<MUX_HOME>/optchat`) is there. A hook whose socket folder is
+/// missing came from another user or host, so no host here will ever
+/// answer it.
+fn chief_home_here(socket: &Path) -> bool {
+    socket.parent().is_some_and(Path::is_dir)
+}
+
 /// `optchat-chief rights-hook pre|post --socket PATH`: Claude Code's hook
 /// input on stdin, the host's answer on stdout. A host that does not answer
 /// gives no decision, so the call reaches the turn's own policy (the ask
-/// floor refuses it in another person's turn).
+/// floor refuses it in another person's turn). A socket whose Chief home is
+/// not on this host (the hook came in a settings file from another user or
+/// host) fails open with one stderr line: no host here would ever answer,
+/// and refusing every call stopped whole sessions (2026-12-07, cmux34).
 pub fn hook(phase: &str, socket: &Path, stdin: &mut dyn std::io::Read) -> String {
+    if !chief_home_here(socket) {
+        eprintln!(
+            "optchat-chief rights-hook: no Chief home at {} on this host; allowing (a hook from another user's or host's settings)",
+            socket.parent().unwrap_or(socket).display()
+        );
+        return String::new();
+    }
     let mut text = String::new();
     if stdin.read_to_string(&mut text).is_err() {
         return String::new();
@@ -1570,20 +1603,51 @@ mod tests {
 
     #[test]
     fn a_hook_with_no_host_refuses_before_and_says_nothing_after() {
+        // The Chief home is here but its host is down: refused before.
+        let dir = std::env::temp_dir().join(format!("rights-nohost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("tools.sock");
+        let out = hook("pre", &socket, &mut "{\"tool_name\":\"Bash\"}".as_bytes());
+        assert!(out.contains("\"deny\""), "{out}");
+        assert_eq!(hook("post", &socket, &mut "{}".as_bytes()), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hook_whose_chief_home_is_not_on_this_host_allows() {
+        // A settings file synced from another user's Mac names their home.
         let out = hook(
             "pre",
-            Path::new("/nonexistent/tools.sock"),
+            Path::new("/nonexistent-user/.cmux/chief/default/optchat/tools.sock"),
             &mut "{\"tool_name\":\"Bash\"}".as_bytes(),
         );
-        assert!(out.contains("\"deny\""), "{out}");
+        assert_eq!(out, "");
+    }
+
+    #[test]
+    fn the_hook_names_a_socket_under_home_through_home() {
+        let home = Path::new("/Users/leoli");
+        let sock = Path::new("/Users/leoli/.cmux/chief/default/optchat/tools.sock");
         assert_eq!(
-            hook(
-                "post",
-                Path::new("/nonexistent/tools.sock"),
-                &mut "{}".as_bytes()
-            ),
-            ""
+            socket_word(sock, Some(home)),
+            "\"$HOME\"/'.cmux/chief/default/optchat/tools.sock'"
         );
+        // Run by another user, the word follows their HOME.
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf %s {}", socket_word(sock, Some(home))))
+            .env("HOME", "/Users/cmux")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "/Users/cmux/.cmux/chief/default/optchat/tools.sock"
+        );
+        assert_eq!(
+            socket_word(Path::new("/h/t.sock"), Some(home)),
+            "'/h/t.sock'"
+        );
+        assert_eq!(socket_word(Path::new("/h/t.sock"), None), "'/h/t.sock'");
     }
 
     #[test]
