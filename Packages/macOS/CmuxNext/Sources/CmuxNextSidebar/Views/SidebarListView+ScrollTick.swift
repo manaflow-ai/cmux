@@ -1,10 +1,16 @@
 import AppKit
+import CmuxNextWakeups
 
 /// What the list keeps between the two calls AppKit makes for one clip move, so a scroll tick does its work once.
 struct SidebarScrollTick {
     /// The clip's bounds `prepareContent(in:)` last realized rows for, until the clip's next bounds notification reads
     /// it (`clipMoved`): AppKit asks for a move's content before it posts the move.
     var clipRealizedByPrepare: NSRect?
+    /// Where on screen the pointer was at the last pointer event the list sent on to the hover cards; nil once the
+    /// pointer left the list.
+    var pointerSent: CGPoint?
+    /// Sends a still pointer on to the hover cards once the rows under it rest (`pointerEvent`).
+    let pointerRest = DemandTimer(owner: "SidebarListView.pointerRest")
 }
 
 // One scroll tick: AppKit's ask for the move's content, then the clip's bounds notification.
@@ -67,5 +73,39 @@ extension SidebarListViewComponents {
             guard let view = view as? WorkspaceRowView, view.superview === self, leaves(key, keepRect) else { return nil }
             return view
         }
+    }
+
+    // MARK: - A still pointer while the rows move
+
+    /// A mouse moved or entered event from the list's tracking area. One at a new place is the pointer's own move:
+    /// the hover and the hover cards follow it at once. One at the place of the last event is the rows moving under a
+    /// still pointer (a scroll: AppKit sends them as the content passes), so the hover pill follows from the list's
+    /// own geometry, as a realize's does, and the hover cards hear where the pointer is once, when the rows rest
+    /// (`scrollHoverSettle`, as the hovered row is forwarded). Sent on every tick, each event had the hover cards ask
+    /// the window server which window is on top there, a round trip the main thread waits on: 114 samples, 83 of them
+    /// blocked, of 1,847 while scrolling 1,450 workspaces (sample-scroll 2026-12-07). A scroll dismisses a pending or
+    /// shown card on its next wheel event anyway, so the card of the row the pointer rests on is the one that shows.
+    func pointerEvent(_ event: NSEvent) {
+        guard let window else { return updateHover(event.locationInWindow) }
+        let screen = window.convertPoint(toScreen: event.locationInWindow)
+        guard screen == scrollTick.pointerSent else {
+            scrollTick.pointerSent = screen
+            scrollTick.pointerRest.cancel()
+            return updateHover(event.locationInWindow)
+        }
+        let followed = hoverFollowsScroll
+        hoverFollowsScroll = true
+        defer { hoverFollowsScroll = followed }
+        updateHover()
+        scrollTick.pointerRest.schedule(after: scrollHoverSettle) { @MainActor [weak self] in
+            guard let self, let window = self.window, self.scrollTick.pointerSent == screen else { return }
+            self.updateHover(window.convertPoint(fromScreen: screen))
+        }
+    }
+
+    /// The pointer left the list: its next event, wherever it is, is a move.
+    func forgetStillPointer() {
+        scrollTick.pointerSent = nil
+        scrollTick.pointerRest.cancel()
     }
 }
