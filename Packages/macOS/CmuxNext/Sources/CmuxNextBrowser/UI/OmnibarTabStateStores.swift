@@ -39,8 +39,10 @@ public final class PaneOwnOmnibarStates {
                           liveTabKeys: @autoclosure () -> Set<String>, row: NewTabOmnibarRow?) {
         var cachedLive: Set<String>?
         switchTab(from: leavingKey, to: nextKey, standsInForNext: standsInForNext, isTabLive: { key in
-            if cachedLive == nil { cachedLive = liveTabKeys() }
-            return cachedLive!.contains(key)
+            if let cachedLive { return cachedLive.contains(key) }
+            let computed = liveTabKeys()
+            cachedLive = computed
+            return computed.contains(key)
         }, row: row)
     }
 

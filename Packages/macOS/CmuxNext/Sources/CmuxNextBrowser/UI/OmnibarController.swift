@@ -54,7 +54,7 @@ import Foundation
     private var queue: [OmnibarInput] = []
     private var isRunning = false
     /// A tab switch's resting state that came while a step ran (`restore`): put back once the step ends.
-    private var restoreAfterRun: (state: OmnibarState, forceChromeUpdate: Bool)?
+    private var restoreAfterRun: OmnibarState?
     private var queryTask: Task<Void, Never>?
     /// Monotonic floor across tab switches so an older tab's late suggestion delivery can never match a restored tab's generation.
     private var nextGenerationFloor: UInt64 = 0
@@ -122,7 +122,7 @@ import Foundation
         let normalized = restingState(from: resting)
         guard !isRunning else {
             queue.removeAll()
-            restoreAfterRun = (normalized, forceChromeUpdate || (restoreAfterRun?.forceChromeUpdate ?? false))
+            restoreAfterRun = normalized
             return
         }
         put(normalized, forceChromeUpdate: forceChromeUpdate)
@@ -149,7 +149,7 @@ import Foundation
             for effect in effects {
                 if case .keywordEnded = effect { onEffect?(effect) }
             }
-            if restoreAfterRun == nil { restoreAfterRun = (resting, false) }
+            if restoreAfterRun == nil { restoreAfterRun = resting }
             return resting
         }
         if isAlreadyResting(state) { return state }
@@ -213,9 +213,9 @@ import Foundation
     /// A restore made inside a step goes back before the inputs queued after it (they are the new tab's).
     /// Always forces `onStep?()` because `step(_:)` deferred its chrome update to this point.
     private func putRestored() {
-        guard let pending = restoreAfterRun else { return }
+        guard let resting = restoreAfterRun else { return }
         restoreAfterRun = nil
-        put(pending.state, forceChromeUpdate: true)
+        put(resting, forceChromeUpdate: true)
     }
 
     private func put(_ resting: OmnibarState, forceChromeUpdate: Bool = false) {
