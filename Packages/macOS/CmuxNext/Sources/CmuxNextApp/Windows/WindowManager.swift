@@ -367,7 +367,7 @@ final class WindowManager {
         states[front] = launch.state
         if let keptWorkspace { select(keptWorkspace, in: launch.state) }
         launch.sidebar.container.restoreIfChanged(width: record.sidebarWidth.map { CGFloat($0) }, presentation: record.sidebarHidden ? .hidden : .shown)
-        if services.environment.testWindow == nil, let frame = restored.window(front)?.frame { launchFrameGuard.placeIfAllowed(launch.window, restored: frame, display: restored.window(front)?.display, defaultSize: WindowController.defaultSize) }
+        if services.environment.testWindow == nil, let frame = restored.window(front)?.frame { launchFrameGuard.placeIfAllowed(launch.window, restored: frame, display: restored.window(front)?.display, defaultSize: WindowController.defaultSize, adoptedWindowID: front) }
         return launch
     }
 
@@ -392,7 +392,7 @@ final class WindowManager {
         let chosen = pendingFrames.removeValue(forKey: window.id), isLaunch = window.id == launchWindowID
         let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: isLaunch) : nil
         let launchFrame = isLaunch && chosen == nil && !restored ? plannedLaunchFrame : nil
-        let savedFrame = launchFrame ?? window.frame ?? chosen ?? cached.flatMap { layoutCache?.restoredFrame(for: $0.id) }; if isLaunch { launchFrameGuard.noteOpened(savedFrame: savedFrame != nil) }
+        let savedFrame = launchFrame ?? window.frame ?? chosen ?? cached.flatMap { layoutCache?.restoredFrame(for: $0.id) }; if isLaunch { launchFrameGuard.noteOpened(savedFrame: savedFrame != nil, windowID: (launchFrame != nil ? layoutCache?.front?.id : nil) ?? (window.frame != nil ? window.id : cached?.id)) }
         var frame = savedFrame.map { WindowPlacementFallback.visible($0, display: window.display) }
         let placement = WindowPlacement.testScreen == nil ? nil : services.environment.testWindow // nil once a parked copy is reopened
         if let placement, let placed = placement.windowFrame(ordinal: placedWindows, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {

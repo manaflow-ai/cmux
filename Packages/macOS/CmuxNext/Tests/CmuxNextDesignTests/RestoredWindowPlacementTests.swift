@@ -109,47 +109,66 @@ import Testing
         let dragged = CGRect(x: 1750, y: 180, width: 1100, height: 720)
         let staleDaemon = CGRect(x: 1580, y: 100, width: 1100, height: 720)
         let centered = CGRect(x: 170, y: 80, width: 1100, height: 720)
+        let onBuiltIn = CGRect(x: 100, y: 80, width: 900, height: 600)
 
         // User dragged the launch window before deferred restore finished: never yank it back.
         #expect(!LaunchWindowFrameGuard.shouldReposition(
             currentFrame: dragged, initialFrame: saved, targetFrame: saved,
             openedWithSavedFrame: true, movedByUser: true, inLiveResize: false,
-            hasLaunchDisplayOverride: false, screens: screens))
+            launchDisplayVisible: nil, screens: screens))
         // Even if the user dragged a cold-launch default window before the daemon replied.
         #expect(!LaunchWindowFrameGuard.shouldReposition(
             currentFrame: dragged, initialFrame: centered, targetFrame: saved,
             openedWithSavedFrame: false, movedByUser: false, inLiveResize: false,
-            hasLaunchDisplayOverride: false, screens: screens))
+            launchDisplayVisible: nil, screens: screens))
         // Mid live-resize: never snap back while the user holds a window edge.
         #expect(!LaunchWindowFrameGuard.shouldReposition(
             currentFrame: saved, initialFrame: saved, targetFrame: staleDaemon,
             openedWithSavedFrame: false, movedByUser: false, inLiveResize: true,
-            hasLaunchDisplayOverride: false, screens: screens))
-        // Already opened at a grabbable saved frame: ignore minor daemon drift instead of jumping 1s later.
+            launchDisplayVisible: nil, screens: screens))
+        // Already opened at a grabbable saved frame for the same window: ignore minor daemon drift.
         #expect(!LaunchWindowFrameGuard.shouldReposition(
             currentFrame: saved, initialFrame: saved, targetFrame: staleDaemon,
-            openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
-            hasLaunchDisplayOverride: false, screens: screens))
+            openedWithSavedFrame: true, openedWindowID: "w1", adoptedWindowID: "w1",
+            movedByUser: false, inLiveResize: false,
+            launchDisplayVisible: nil, screens: screens))
+        // Adopted a DIFFERENT window (e.g. W1 closed, W2 promoted) while untouched: apply W2's saved frame.
+        #expect(LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: saved, initialFrame: saved, targetFrame: staleDaemon,
+            openedWithSavedFrame: true, openedWindowID: "w1", adoptedWindowID: "w2",
+            movedByUser: false, inLiveResize: false,
+            launchDisplayVisible: nil, screens: screens))
         // Cold launch with default frame and untouched by user: adopt the daemon's saved frame.
         #expect(LaunchWindowFrameGuard.shouldReposition(
             currentFrame: centered, initialFrame: centered, targetFrame: saved,
             openedWithSavedFrame: false, movedByUser: false, inLiveResize: false,
-            hasLaunchDisplayOverride: false, screens: screens))
+            launchDisplayVisible: nil, screens: screens))
         // Untouched saved frame that ended up off every screen: still allow moving it back on screen.
         #expect(LaunchWindowFrameGuard.shouldReposition(
             currentFrame: CGRect(x: -5000, y: 3000, width: 800, height: 600),
             initialFrame: CGRect(x: -5000, y: 3000, width: 800, height: 600),
             targetFrame: saved,
             openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
-            hasLaunchDisplayOverride: false, screens: screens))
-        // LaunchDisplay override still applies if user did not move it, but never if user already moved it.
+            launchDisplayVisible: nil, screens: screens))
+        // Disconnected display with a 200pt overhang onto built-in: pull wholly onto built-in if untouched.
+        #expect(LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: CGRect(x: 1240, y: 100, width: 1100, height: 700),
+            initialFrame: CGRect(x: 1240, y: 100, width: 1100, height: 700),
+            targetFrame: CGRect(x: 340, y: 100, width: 1100, height: 700),
+            openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
+            launchDisplayVisible: nil, savedDisplayDisconnected: true, screens: [Self.builtIn.visible]))
+        // LaunchDisplay override: if already on the launch display, don't jump; if on another display and untouched, move; never if user dragged.
+        #expect(!LaunchWindowFrameGuard.shouldReposition(
+            currentFrame: onBuiltIn, initialFrame: onBuiltIn, targetFrame: centered,
+            openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
+            launchDisplayVisible: Self.builtIn.visible, screens: screens))
         #expect(LaunchWindowFrameGuard.shouldReposition(
             currentFrame: saved, initialFrame: saved, targetFrame: centered,
             openedWithSavedFrame: true, movedByUser: false, inLiveResize: false,
-            hasLaunchDisplayOverride: true, screens: screens))
+            launchDisplayVisible: Self.builtIn.visible, screens: screens))
         #expect(!LaunchWindowFrameGuard.shouldReposition(
             currentFrame: dragged, initialFrame: saved, targetFrame: centered,
             openedWithSavedFrame: true, movedByUser: true, inLiveResize: false,
-            hasLaunchDisplayOverride: true, screens: screens))
+            launchDisplayVisible: Self.builtIn.visible, screens: screens))
     }
 }

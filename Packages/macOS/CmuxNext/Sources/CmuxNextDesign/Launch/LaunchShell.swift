@@ -294,7 +294,7 @@ public final class LaunchShell {
             // initial frame and moves after (relaunch-shift window_moves 1 at 673ea3fe; Leo,
             // 2026-11-27: "look like as it was asap").
             if LaunchDisplay.current == nil, WindowPlacement.testScreen == nil,
-               let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0, real.frame != plannedFrame {
+               let plannedFrame, plannedFrame.width > 0, plannedFrame.height > 0, real.frame.integral != plannedFrame.integral {
                 real.setFrame(plannedFrame, display: false)
                 mark("launch_shell.frame_pinned")
             }
@@ -309,7 +309,7 @@ public final class LaunchShell {
             keyLeftForReal = false
             return replay(to: real)
         }
-        if real.frame != frame { real.setFrame(frame, display: false) }
+        if real.frame.integral != frame.integral { real.setFrame(frame, display: false) }
         // Over the saved image the real window waits below until what it shows
         // matches stage 0 (every visible region has its saved or live content: `contentReady`), at
         // most the Rust bound (cmux-layout-cache `swap_wait_ms`), so the swap shows no blank pane

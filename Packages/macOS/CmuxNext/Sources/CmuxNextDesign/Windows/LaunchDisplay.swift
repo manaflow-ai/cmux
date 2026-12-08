@@ -66,6 +66,14 @@ public enum LaunchDisplay: Sendable, Equatable {
         return current.frame(frame, defaultSize: defaultSize, cascade: cascade, screens: screens)
     }
 
+    /// Visible frame of ``current`` on today's displays; nil when ``current`` is nil or disconnected.
+    @MainActor public static var currentVisibleFrame: CGRect? {
+        guard let current else { return nil }
+        let screens = NSScreen.screens
+        guard let index = current.screenIndex(builtIn: screens.map(isBuiltIn)) else { return nil }
+        return screens[index].visibleFrame
+    }
+
     /// Whether `screen` is the Mac's own display.
     @MainActor public static func isBuiltIn(_ screen: NSScreen) -> Bool {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }

@@ -79,12 +79,14 @@ public import AppKit
 public struct LaunchWindowFrameGuard: Sendable {
     public var initialFrame: CGRect?
     public var openedWithSavedFrame = false
+    public var openedWindowID: String?
     public var movedByUser = false
 
     public init() {}
 
-    @MainActor public mutating func noteOpened(savedFrame: Bool) {
+    @MainActor public mutating func noteOpened(savedFrame: Bool, windowID: String? = nil) {
         openedWithSavedFrame = savedFrame
+        openedWindowID = windowID
         movedByUser = false
     }
 
@@ -99,20 +101,26 @@ public struct LaunchWindowFrameGuard: Sendable {
         _ window: NSWindow?,
         restored frame: CGRect,
         display: String?,
-        defaultSize: CGSize
+        defaultSize: CGSize,
+        adoptedWindowID: String? = nil
     ) -> Bool {
         guard let window else { return false }
         let visible = WindowPlacementFallback.visible(frame, display: display)
         let target = LaunchDisplay.placed(visible, defaultSize: defaultSize) ?? visible
+        let connected = NSScreen.screens
+        let displayGone = display.map { id in !connected.contains { WindowPlacementFallback.displayID(of: $0) == id } } ?? false
         guard Self.shouldReposition(
             currentFrame: window.frame,
             initialFrame: initialFrame,
             targetFrame: target,
             openedWithSavedFrame: openedWithSavedFrame,
+            openedWindowID: openedWindowID,
+            adoptedWindowID: adoptedWindowID,
             movedByUser: movedByUser,
             inLiveResize: window.inLiveResize,
-            hasLaunchDisplayOverride: LaunchDisplay.current != nil,
-            screens: NSScreen.screens.map(\.visibleFrame)
+            launchDisplayVisible: LaunchDisplay.currentVisibleFrame,
+            savedDisplayDisconnected: displayGone,
+            screens: connected.map(\.visibleFrame)
         ) else { return false }
         return LayoutCacheWindow.place(window, at: target)
     }
@@ -122,17 +130,26 @@ public struct LaunchWindowFrameGuard: Sendable {
         initialFrame: CGRect?,
         targetFrame: CGRect,
         openedWithSavedFrame: Bool,
+        openedWindowID: String? = nil,
+        adoptedWindowID: String? = nil,
         movedByUser: Bool,
         inLiveResize: Bool,
-        hasLaunchDisplayOverride: Bool,
+        launchDisplayVisible: CGRect?,
+        savedDisplayDisconnected: Bool = false,
         screens: [CGRect]
     ) -> Bool {
         if movedByUser || inLiveResize { return false }
         if let initialFrame, currentFrame.integral != initialFrame.integral { return false }
         if currentFrame.integral == targetFrame.integral { return false }
-        if openedWithSavedFrame, !hasLaunchDisplayOverride,
-           screens.isEmpty || screens.contains(where: { WindowPlacement.canGrabTitleBar(of: currentFrame, on: $0) }) {
-            return false
+        let sameWindow = openedWindowID == nil || adoptedWindowID == nil || openedWindowID == adoptedWindowID
+        if openedWithSavedFrame, sameWindow {
+            if let launchDisplayVisible {
+                if WindowPlacement.canGrabTitleBar(of: currentFrame, on: launchDisplayVisible) { return false }
+            } else if savedDisplayDisconnected {
+                if screens.contains(where: { $0.contains(currentFrame) }) { return false }
+            } else if screens.isEmpty || screens.contains(where: { WindowPlacement.canGrabTitleBar(of: currentFrame, on: $0) }) {
+                return false
+            }
         }
         return true
     }
