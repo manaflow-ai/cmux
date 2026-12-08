@@ -32,7 +32,7 @@ pub(in crate::server) fn dispatch(
                 "offering a chat is accepted only over the local unix socket",
             ))
         }
-    } else if !conn.is_person() {
+    } else if !conn.person_for(hub, m) {
         // The chip is the person's: never the agent that offered it.
         Err(crate::hub::person::person_required("answering a chat offer"))
     } else {

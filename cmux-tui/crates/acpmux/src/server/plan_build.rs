@@ -37,7 +37,7 @@ pub(super) async fn dispatch(
             "{m} (not served to a remote WebSocket connection or a peer)"
         ))));
     }
-    if !conn.is_person() {
+    if !conn.person_for(hub, m) {
         return Some(Err(crate::hub::person::person_required("building a plan")));
     }
     Some(handle(hub, conn, m, params).await)

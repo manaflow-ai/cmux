@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 /// The reply to `agent_home` or `agent_home_resolve`, or None for any other method.
 pub(super) async fn dispatch(
+    hub: &crate::hub::Hub,
     conn: &Arc<Conn>,
     m: &str,
     params: &Value,
@@ -18,7 +19,7 @@ pub(super) async fn dispatch(
     match m {
         method::MUX_AGENT_HOME => Some(listing(head_dir()).await),
         method::MUX_AGENT_HOME_RESOLVE => {
-            if conn.origin.web_class() || !conn.is_person() {
+            if conn.origin.web_class() || !conn.person_for(hub, m) {
                 return Some(Err(RpcError::invalid_params(
                     "only the person accepts or drops a change to their carried memory",
                 )));

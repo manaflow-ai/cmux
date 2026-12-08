@@ -72,7 +72,7 @@ async fn handle(
         method::MUX_CHAT_SECRETS_SET => {
             // The person's own connection only: an agent on this daemon never plants a value
             // in a chat, its own or another's.
-            if !conn.is_person() {
+            if !conn.person_for(hub, m) {
                 return Err(crate::hub::person::person_required("setting a chat secret"));
             }
             let secrets = params
@@ -101,7 +101,7 @@ async fn handle(
             Ok(json!({"sessionId": session.id, "names": names, "applied": applied}))
         }
         method::MUX_CHAT_SECRETS_CLEAR => {
-            if !conn.is_person() {
+            if !conn.person_for(hub, m) {
                 return Err(crate::hub::person::person_required("clearing a chat secret"));
             }
             let cleared = crate::chat_secrets::clear(&session.id);

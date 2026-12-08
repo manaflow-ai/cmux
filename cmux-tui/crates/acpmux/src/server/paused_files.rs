@@ -172,7 +172,7 @@ pub(super) fn diff_reply(routed: Routed<DiffOutcome>) -> Value {
 }
 
 pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
-    if !conn.is_person() {
+    if !conn.person_for(hub, method::MUX_PAUSED_FILES) {
         return Err(RpcError::method_not_found(method::MUX_PAUSED_FILES));
     }
     let io = |e: std::io::Error| RpcError::new(-32000, format!("paused files: {e}"));

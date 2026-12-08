@@ -83,7 +83,7 @@ pub(super) fn start_parent(
                 _ => Ok(caller),
             }
         }
-        (None, Some(key)) if conn.is_person() => hub.resolve(key),
+        (None, Some(key)) if conn.person_for(hub, method::MUX_SUBSESSION_START) => hub.resolve(key),
         (None, _) => Err(caller_required(hub, conn)),
     }
 }
@@ -112,7 +112,7 @@ async fn handle(
             return Err(RpcError::invalid_params("name a sessionId or a workspaceId, not both"));
         }
         if let Some(workspace) = str_param(params, "workspaceId") {
-            if !conn.is_person() {
+            if !conn.person_for(hub, m) {
                 return Err(crate::hub::person::person_required("changing a workspace's limits"));
             }
             return hub.set_workspace_run_limit(workspace, limit(params, "maxRunning")?);
@@ -120,7 +120,7 @@ async fn handle(
         let key = str_param(params, "sessionId")
             .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
         let target = hub.resolve(key)?;
-        let actor = if conn.is_person() {
+        let actor = if conn.person_for(hub, m) {
             LimitsActor::Person
         } else if let Some(caller) = conn.caller() {
             LimitsActor::Session(caller)

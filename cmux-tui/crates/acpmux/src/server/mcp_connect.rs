@@ -32,7 +32,7 @@ async fn handle(
     let session = hub.resolve(key)?;
     if m == method::MUX_MCP_CONNECT_ANSWER {
         // The card is the person's: never the agent that asked (T1, T2).
-        if !conn.is_person() {
+        if !conn.person_for(hub, m) {
             return Err(crate::hub::person::person_required("answering an MCP connect card"));
         }
         let id = str_param(params, "requestId")

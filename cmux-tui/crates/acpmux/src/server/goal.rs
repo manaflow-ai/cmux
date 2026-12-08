@@ -39,7 +39,7 @@ fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<Value,
         .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?;
     let session = hub.resolve(key)?;
     // The chat's own agent (its proven caller token) or the person; nothing else.
-    if conn.caller() != Some(session.id.as_str()) && !conn.is_person() {
+    if conn.caller() != Some(session.id.as_str()) && !conn.person_for(hub, m) {
         return Err(RpcError::invalid_params("a chat reaches only its own goal"));
     }
     match m {
