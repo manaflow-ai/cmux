@@ -5,9 +5,10 @@
 //!
 //! - The cutoff ([`start`]): when this machine's migration began, set before the daemon answers
 //!   anything. A chat with no pin made before it reads as pinned here, even while the migration
-//!   is still saving its pin; one made after it is new and reads as Auto: new chats always start
-//!   on Auto, and a pick never becomes the default. No cutoff (a memory store): every chat
-//!   with no pin is Auto.
+//!   is still saving its pin. One made after it is new and reads as pinned here too: a new chat
+//!   starts Local, on the machine it is on, and Auto is only ever a pick (Leo 2026-12-01: "we're
+//!   not putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE
+//!   AN OPTION."). A pick, Auto included, is stored and never becomes the default.
 //! - The migration ([`plan`]) gives every chat without a pin `Machine { here }`. A pick kept in
 //!   the older `place-modes.json` (the first `place_set`'s own file) wins over that, so no pick is
 //!   lost. A chat that has a pin keeps it. It runs once per daemon home: its marker
@@ -57,16 +58,17 @@ pub fn start(home: &Path, now: u64) -> Option<u64> {
     }
 }
 
-/// What a chat's mode is: its pin; with none, pinned to the machine it is on (`here`) when it
-/// was made before `cutoff` (every chat older than place modes), else Auto.
-pub fn effective(stored: Option<PlaceMode>, here: &str, created_at: u64, cutoff: u64) -> PlaceMode {
-    stored.unwrap_or_else(|| {
-        if created_at < cutoff {
-            PlaceMode::Machine { id: here.to_owned() }
-        } else {
-            PlaceMode::Auto
-        }
-    })
+/// What a chat's mode is: its pin; with none, pinned to the machine it is on (`here`), whether
+/// it was made before `cutoff` (every chat older than place modes) or after (a new chat starts
+/// Local; Auto only when picked). `created_at` and `cutoff` stay for the callers' migration
+/// reads; neither turns a chat with no pin into Auto.
+pub fn effective(
+    stored: Option<PlaceMode>,
+    here: &str,
+    _created_at: u64,
+    _cutoff: u64,
+) -> PlaceMode {
+    stored.unwrap_or_else(|| PlaceMode::Machine { id: here.to_owned() })
 }
 
 /// The pin the migration gives one chat, or None to leave it as it is: a pin it has stays; else

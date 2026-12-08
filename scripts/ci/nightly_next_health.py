@@ -32,7 +32,9 @@ The verdict (VERDICTS):
   pending  B has no session yet, or too few and too young for a pass.
   unknown  Sentry could not be read (the token, an HTTP error); the file says why. Nothing is pulled.
            The judge calls such a gate blind (it can never pull), and nightly-next-health.yml's job blind
-           opens one issue (BLIND_TITLE) and turns the run red until Sentry reads again.
+           keeps one issue (BLIND_TITLE) open and warns on every tick until Sentry reads again. It never turns
+           the run red: publishing never waits on this gate, and a red every 15 minutes for a missing token
+           scope (2026-11-22 to 2026-12-06: about 1,000 red runs, one open issue) only buried real reds.
 
 Nothing here waits for a soak: a fail acts on the tick that sees it, and a pass never holds a build.
 """
@@ -264,8 +266,8 @@ def blind_report(result: Dict[str, Any], run_url: str) -> Dict[str, str]:
             f"{h.get('build')} has the verdict unknown and a crashing build would stay on the feed.\n\n"
             f"Why: {result.get('why')}\n\nRun: {run_url}\n\n"
             "Fix: give the release-next environment's SENTRY_AUTH_TOKEN the org:read and event:read scopes "
-            "(org manaflow). Each tick turns red while the gate is blind; close this issue once a tick reads "
-            "Sentry again. This issue is opened once: an open one is never repeated.")
+            "(org manaflow). Each tick warns while the gate is blind and the build stays on the feed; close this "
+            "issue once a tick reads Sentry again. This issue is opened once: an open one is never repeated.")
     return {"title": BLIND_TITLE, "body": body}
 
 

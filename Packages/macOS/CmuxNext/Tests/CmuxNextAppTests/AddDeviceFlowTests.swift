@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextMobile
 @testable import CmuxNextServer
+import CmuxNextWakeupsTestSupport
 import Foundation
 import Testing
 
@@ -297,7 +298,8 @@ import Testing
         #expect(rows[0].subtitle == "Runs your agents · Connected")
         #expect(rows[1].state == "pending")
         #expect(rows[1].detail?.contains("has not approved") == true)
-        #expect(rows[2].subtitle == "Phone: approvals and terminals · Offline")
+        // T45: the row no longer says a phone is limited to approvals and terminals.
+        #expect(rows[2].subtitle == "Phone · Offline")
         #expect(directory.activityRows.first?.what == "Added")
         #expect(directory.activityRows.first?.subject == "mini-7")
         let page = try #require(try JSONSerialization.jsonObject(with: directory.pageData(phones: [])) as? [String: Any])
@@ -305,18 +307,30 @@ import Testing
         #expect((page["rows"] as? [[String: Any]])?.count == 2)
     }
 
+    /// The window runs on a manual clock, so a loaded runner's wall clock never decides the count.
     @Test func peerChangesShareOneSpacedReadAndEndOnTheLastState() async throws {
         let cli = FakeCLI()
-        let directory = DeviceDirectory(run: { cli.run($0) }, removePhone: { cli.removedPhones.append($0) })
+        let clock = ManualClock()
+        let directory = DeviceDirectory(run: { cli.run($0) }, removePhone: { cli.removedPhones.append($0) },
+                                        peerReadClock: clock)
         directory.peerReadEvery = .milliseconds(300)
         let lists = { cli.calls.filter { $0 == ["device", "list", "--json"] }.count }
         for _ in 0..<20 { directory.refreshForPeerChange() }
-        try await Task.sleep(for: .milliseconds(100))
+        let first = try #require(directory.peerRead)
+        await first.value
         #expect(lists() == 1, "a burst of peer changes starts one read")
         for _ in 0..<20 { directory.refreshForPeerChange() }
-        try await Task.sleep(for: .milliseconds(100))
+        #expect(directory.peerRead == first, "changes inside the window start no read of their own")
+        try await clock.waitForSleeper()
+        clock.advance(by: .milliseconds(299))
+        #expect(clock.sleeperCount == 1, "the window is still open")
         #expect(lists() == 1, "changes inside the window wait for the trailing read")
-        try await Task.sleep(for: .milliseconds(500))
+        clock.advance(by: .milliseconds(1))
+        // The trailing read opens the next window, so its timer sleeping on the clock means the read started.
+        try await clock.waitForSleeper()
+        let trailing = try #require(directory.peerRead)
+        #expect(trailing != first)
+        await trailing.value
         #expect(lists() == 2, "the trailing read runs once the window ends")
         await directory.refresh()
         #expect(lists() == 3, "a person's own refresh reads at once")
@@ -370,8 +384,10 @@ import Testing
 
     /// Leo: "#2 seems reasonable i think... it's a gate that you can enable for your phone, which
     /// is an attack vector you opt in to". A phone paired with this Mac has its own acpmux record
-    /// (role `phone`, named for the phone), and its row carries that record's switch, off by
-    /// default. The record is never a row of its own, and a phone without one has no switch.
+    /// (role `phone`, named for the phone), and its row carries that record's switch: on unless the
+    /// person turned it off (acpmux's default for a phone; T45, Aziz 2026-12-06: "everything should be
+    /// allowed by default"), and its help says so. The record is never a row of its own, and a phone
+    /// without one has no switch.
     @Test func aPairedPhoneHasTheFullAccessSwitchOfItsOwnRecord() async throws {
         let phone = "6A7B8C9D-0000-4000-8000-000000000002"
         let record = DeviceDirectory.phoneRecordName(phone)
@@ -392,8 +408,11 @@ import Testing
                                            (id: "not-issued", name: "Old iPhone", connected: false)])
         #expect(rows.map(\.id) == ["paired:dv_imposter", "phone:\(phone)", "phone:not-issued"],
                 "a phone's record is not a row of its own")
-        #expect(rows[1].fullAccess == false, "off by default")
-        #expect(rows[1].fullAccessHelp == AddDeviceStrings.fullAccessHelp)
+        #expect(rows[1].fullAccess == false, "the person turned it off")
+        #expect(rows[1].fullAccessHelp == AddDeviceStrings.phoneFullAccessHelp)
+        #expect(rows[1].fullAccessHelp == "Does anything you can do here. Turn off to have it ask")
+        #expect(AddDeviceStrings.phoneFullAccessHelp.count <= 60, "a description line")
+        #expect(rows[0].fullAccessHelp == AddDeviceStrings.fullAccessHelp, "a computer keeps its own help")
         #expect(rows[2].fullAccess == nil && rows[2].fullAccessHelp == nil, "no record yet: no switch")
 
         #expect(await directory.setFullAccess(id: "phone:\(phone)", on: true) == nil)

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use cmux_action_catalog::customize_elements::{
     BIG_SURFACES, ELEMENT_CASES, ELEMENTS, element, element_for_menu,
 };
-use cmux_action_catalog::{ArgKind, CONTEXT_MENU, find, strings};
+use cmux_action_catalog::{ArgKind, Decision, find, strings};
 
 // The settings export, not the defaults snapshot: the snapshot is bot-only (#21946), so a pull
 // request that adds a setting and names it here carries a fresh export but the base's snapshot.
@@ -65,12 +65,14 @@ fn every_element_names_real_settings_and_theme_tokens() {
 }
 
 #[test]
-fn every_menu_an_element_lists_offers_customize_for_it() {
+fn every_menu_an_element_lists_maps_uniquely_and_customize_stays_off_context_menus() {
     let action = find("customize.open").expect("the Customize… action");
-    assert_ne!(action.surfaces & CONTEXT_MENU, 0, "Customize… is not on right-click menus");
-    let placed: BTreeSet<_> = action.surface_plan.context_menus.iter().map(|p| p.context).collect();
+    assert!(
+        action.surface_plan.context_menus.is_empty(),
+        "Customize… was trimmed from right-click menus (stays in Settings & ⌘K)"
+    );
+    assert_eq!(action.surface_plan.context_menu(), Some(Decision::Exempt("pointerMenuTrim")));
     let listed: BTreeSet<_> = ELEMENTS.iter().flat_map(|e| e.menus.iter().copied()).collect();
-    assert_eq!(placed, listed, "Customize… menus and the element map's menus differ");
     for menu in &listed {
         let owners = ELEMENTS.iter().filter(|e| e.menus.contains(menu)).count();
         assert_eq!(owners, 1, "{menu} belongs to {owners} elements");
@@ -116,5 +118,5 @@ fn reset_takes_one_element_and_runs_from_the_palette_and_the_cli() {
         panic!("element is not an enumeration")
     };
     assert_eq!(cases, ELEMENT_CASES);
-    assert_eq!(action.surface_plan.cli, Some(cmux_action_catalog::Decision::Offered));
+    assert_eq!(action.surface_plan.cli, Some(Decision::Offered));
 }

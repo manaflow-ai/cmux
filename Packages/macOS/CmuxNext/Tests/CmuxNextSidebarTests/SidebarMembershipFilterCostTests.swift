@@ -106,10 +106,27 @@ import Testing
         #expect(!SidebarSection.lists(sections, outside: Self.every(sections)))
     }
 
-    /// Before/after in one harness, 11,000 rows: every member (one window) and nine in ten (two windows).
-    /// The every-member pass must cost at most a quarter of the old filter's (measured 7-8x cheaper on Linux, swift 6.1,
-    /// so the bound holds on a loaded runner; its storage identity is the no-allocation check); the subset pass no more
-    /// than half again the old.
+    /// The node arrays of `result` that are not `sections`' own storage (a section the pass built again), and the
+    /// workspace rows of `result` that are not copies of a row of `sections` (a row the pass made again).
+    static func rebuilt(_ sections: [SidebarSection], _ result: [SidebarSection]) -> (arrays: Int, rows: Int) {
+        var source: [WorkspaceID: SidebarWorkspace] = [:], nodes: [SectionID: [SidebarNode]] = [:]
+        for section in sections {
+            nodes[section.id] = section.nodes
+            for row in section.nodes.flatMap(\.workspaces) where source[row.id] == nil { source[row.id] = row }
+        }
+        var arrays = 0, rows = 0
+        for section in result {
+            if nodes[section.id].map({ $0.sharesStorage(with: section.nodes) }) != true { arrays += 1 }
+            for row in section.nodes.flatMap(\.workspaces) where source[row.id]?.isSameCopy(as: row) != true { rows += 1 }
+        }
+        return (arrays, rows)
+    }
+
+    /// Before/after in one harness, 11,000 rows: every member (one window) and nine in ten (two windows), by the work
+    /// done. The old filter built every section's nodes again for every member; the pass builds none and makes no row
+    /// again in either case. The times are printed, not asserted: with a row's fields in shared storage a copy of a
+    /// row is one reference, so the old filter's copies are no longer the cost they were (a ratio of the two times
+    /// held only while copying a row was expensive).
     @Test func filterCostBeforeAndAfter() {
         let sections = Self.sections(11000, seed: 5)
         let all = Self.every(sections)
@@ -121,9 +138,14 @@ import Testing
         let newAll = Self.microseconds(runs) { _ = SidebarSection.filter(sections, members: all) }
         let oldMost = Self.microseconds(runs) { _ = Self.before(sections, members: most) }
         let newMost = Self.microseconds(runs) { _ = SidebarSection.filter(sections, members: most) }
-        print("filter-cost rows=11000 every-member before_us=\(Int(oldAll)) after_us=\(Int(newAll)) nine-in-ten before_us=\(Int(oldMost)) after_us=\(Int(newMost))")
-        #expect(newAll * 4 <= oldAll, "every member: \(newAll) us vs \(oldAll) us before")
-        #expect(newMost <= oldMost * 1.5, "nine in ten: \(newMost) us vs \(oldMost) us before")
+        let before = Self.rebuilt(sections, Self.before(sections, members: all))
+        let after = Self.rebuilt(sections, SidebarSection.filter(sections, members: all))
+        let afterMost = Self.rebuilt(sections, SidebarSection.filter(sections, members: most))
+        print("filter-cost rows=11000 every-member before_us=\(Int(oldAll)) after_us=\(Int(newAll)) nine-in-ten before_us=\(Int(oldMost)) after_us=\(Int(newMost)) "
+            + "every-member sections_rebuilt before=\(before.arrays) after=\(after.arrays) rows_made_again after=\(after.rows) nine-in-ten rows_made_again=\(afterMost.rows)")
+        #expect(before.arrays > 0, "fixture: the old filter rebuilt no section")
+        #expect(after.arrays == 0 && after.rows == 0, "every member: \(after.arrays) sections rebuilt, \(after.rows) rows made again")
+        #expect(afterMost.rows == 0, "nine in ten: \(afterMost.rows) rows made again")
     }
 }
 

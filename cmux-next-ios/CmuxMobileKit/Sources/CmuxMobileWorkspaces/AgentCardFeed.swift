@@ -21,6 +21,9 @@ final class AgentCardFeed {
     private(set) var turns: [AgentTurn] = []
     /// The card's picture and what it was drawn from (`AgentCardRasterizer`).
     var raster: (key: AgentCardRasterKey, image: UIImage)?
+    /// A key whose rows a picture cannot draw (math, a web view: `AgentChatPreview.drawsAsStill`):
+    /// the card stays live for it, and the rasterizer does not try it again.
+    @ObservationIgnored var liveOnly: AgentCardRasterKey?
     @ObservationIgnored let store: AgentChatStore
     /// The chat changed since the last copy.
     @ObservationIgnored private(set) var stale = false

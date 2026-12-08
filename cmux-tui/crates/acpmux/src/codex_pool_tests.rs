@@ -292,6 +292,8 @@ fn unanswered_requests_are_sent_again_or_answered_with_an_error() {
     let (to_server, to_chat) = rejoin.server_ended(true);
     let sent: Vec<&Value> = to_server.iter().map(|m| &m["id"]).collect();
     assert_eq!(sent, [&json!(3), &json!(2)], "{to_server:?}");
+    // Client-originated resumes may request the transcript; keep their params intact.
+    assert_eq!(to_server[1], resume);
     let errored: Vec<&Value> = to_chat.iter().map(|m| &m["id"]).collect();
     assert_eq!(errored, [&json!(1), &json!(4)], "{to_chat:?}");
     assert!(to_chat.iter().all(|m| m["error"]["message"] == UNANSWERED));
@@ -309,11 +311,13 @@ fn resumes_on_a_new_server_carry_the_threads_params_and_env() {
     assert_eq!(t["params"]["cwd"], "/w");
     assert_eq!(t["params"]["sandbox"], "read-only");
     assert_eq!(t["params"]["approvalPolicy"], "never");
+    assert_eq!(t["params"]["excludeTurns"], true);
     assert!(t["params"].get("ephemeral").is_none());
     let set = &t["params"]["config"]["shell_environment_policy"]["set"];
     assert_eq!(set["S"], "1");
     assert_eq!(set["ACPMUX_SESSION_ID"], "chat");
     let sub = resumes.iter().find(|r| r["params"]["threadId"] == "sub").unwrap();
+    assert_eq!(sub["params"]["excludeTurns"], true);
     assert_eq!(
         sub["params"]["config"]["shell_environment_policy"]["set"]["ACPMUX_SESSION_ID"],
         "chat"
@@ -328,8 +332,14 @@ fn resumes_on_a_new_server_carry_the_threads_params_and_env() {
     assert_eq!(next["params"]["approvalPolicy"], "never");
 }
 
+/// Held by a test that frees a seat and by one that starts processes: a child between its fork
+/// and its exec still holds a copy of every lock this process has open, so a seat freed at that
+/// moment reads as taken until the exec.
+static SEATS_AND_SPAWNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("h");
     let mut seats: Vec<Seat> =
@@ -421,4 +431,166 @@ fn a_trip_holds_for_the_cooldown_and_then_lets_the_pool_back() {
     assert!(tripped(&home, now).is_some_and(|w| w.contains("9000 ms")));
     assert!(tripped(&home, now + TRIP_COOLDOWN.as_secs() + 1).is_none());
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// A live relay's `ACPMUX_CODEX_POOL_THREAD_ENV` (cmux NIGHTLY f41fd1174ed1, 2026-12-06): the
+/// daemon makes the list before the agent host adds its mark and before the profile's env adds
+/// the workspace, so neither is on it.
+const LISTED: &str = "ACPMUX_BIN,ACPMUX_ENV,ACPMUX_HOME,ACPMUX_SESSION_ID,ACPMUX_SESSION_NAME,\
+                      ACPMUX_SESSION_TMPDIR,ACPMUX_SESSION_TOKEN,ACPMUX_SESSION_TOKEN_SOCKET,\
+                      ACPMUX_SOCKET,CMUX_AGENT_SESSION,CMUX_BROWSER_HOST_SOCKET,TMPDIR,\
+                      XDG_RUNTIME_DIR";
+
+/// A chat's launch env as its relay gets it: every chat's account and config, and its own
+/// session, host mark and workspace.
+fn launch_of(session: &str, nonce: &str, workspace: &str) -> SplitEnv {
+    split_env(env(&[
+        ("CODEX_HOME", "/h/.codex"),
+        ("HOME", "/h"),
+        ("PATH", "/bin"),
+        ("ACPMUX_SESSION_ID", session),
+        ("ACPMUX_SESSION_NAME", session),
+        ("CMUX_AGENT_SESSION", session),
+        ("TMPDIR", "/tmp/its-own"),
+        ("ACPMUX_HOST_NONCE", nonce),
+        ("CMUX_WORKSPACE_ID", workspace),
+        (THREAD_ENV, LISTED),
+    ]))
+}
+
+/// 113 chats ran 113 servers: each launch's key held its host's mark and its workspace. The two
+/// are the chat's own, so launches that differ only there share a key, the server's env names
+/// neither (a server that carried one chat's mark would end with that chat's leftovers,
+/// `agent_host::end_left_behind`), and each chat's threads still carry its own.
+#[test]
+fn chats_that_differ_only_in_host_mark_and_workspace_share_a_server() {
+    let a = launch_of("chat-a", "nonce-a", "ws-a");
+    let b = launch_of("chat-b", "nonce-b", "ws-b");
+    assert_eq!(a.server, b.server);
+    let args = vec!["app-server".to_owned()];
+    assert_eq!(key(501, "codex", &args, &a.server), key(501, "codex", &args, &b.server));
+    assert_eq!(a.server, env(&[("CODEX_HOME", "/h/.codex"), ("HOME", "/h"), ("PATH", "/bin")]));
+    for (split, nonce, workspace) in [(&a, "nonce-a", "ws-a"), (&b, "nonce-b", "ws-b")] {
+        for method in ["thread/start", "thread/resume", "thread/fork"] {
+            let mut msg = json!({"id": 1, "method": method, "params": {"threadId": "t"}});
+            Filter::default().from_client(&mut msg, &split.thread);
+            let set = &msg["params"]["config"]["shell_environment_policy"]["set"];
+            assert_eq!(set["ACPMUX_HOST_NONCE"], nonce, "{method}: {msg}");
+            assert_eq!(set["CMUX_WORKSPACE_ID"], workspace, "{method}: {msg}");
+        }
+        // A rejoin's resumes on a new server too.
+        let threads: HashSet<String> = ["t".to_owned()].into();
+        let resumes = Rejoin::default().resumes(&threads, &split.thread);
+        let set = &resumes[0]["params"]["config"]["shell_environment_policy"]["set"];
+        assert_eq!(set["ACPMUX_HOST_NONCE"], nonce, "{resumes:?}");
+        assert_eq!(set["CMUX_WORKSPACE_ID"], workspace, "{resumes:?}");
+    }
+}
+
+/// The marks a chat's processes are found and ended by never reach a shared server, listed or
+/// not: a relay with no list at all (started another way) keeps them out of it too.
+#[test]
+fn a_chats_marks_are_its_own_whatever_the_list_says() {
+    let split = split_env(env(&[
+        ("CODEX_HOME", "/h/.codex"),
+        ("ACPMUX_HOST_NONCE", "nonce"),
+        ("ACPMUX_SESSION_ID", "chat"),
+        ("ACPMUX_SESSION_NAME", "name"),
+        ("ACPMUX_BG_TASK", "task"),
+        ("CMUX_WORKSPACE_ID", "ws"),
+    ]));
+    assert_eq!(split.server, env(&[("CODEX_HOME", "/h/.codex")]));
+    for mark in crate::daemon::STARTER_SESSION_MARKS {
+        assert!(chats_own(mark) && split.thread.contains_key(mark), "{mark}");
+    }
+    assert_eq!(split.thread.get("CMUX_WORKSPACE_ID").map(String::as_str), Some("ws"));
+    // The account and the launch still key the server.
+    assert!(!chats_own("CODEX_HOME") && !chats_own("PATH") && !chats_own("HOME"));
+}
+
+/// The keeper is no child of the relay (`codex_pool_start.rs`), so the relay knows it by the
+/// pid its starter prints: a starter that names none is an error (the next way to start is
+/// tried, or the chat runs its own), and a keeper that ended is heard by its pid.
+#[cfg(unix)]
+#[test]
+fn the_relay_knows_the_keeper_by_the_pid_its_starter_prints() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let starter = |script: &str| {
+        let mut cmd = cmux_process::Command::new("/bin/sh");
+        cmd.args(["-c", script])
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::null());
+        start::started(&mut cmd)
+    };
+    assert_eq!(starter("echo 4242").unwrap(), 4242);
+    assert!(starter("exit 3").is_err(), "a starter that failed named a keeper");
+    assert!(starter("echo no-scope").is_err(), "a starter that printed no pid named a keeper");
+    assert!(start::runs(std::process::id()));
+    let mut ended = cmux_process::Command::new("/bin/sh").args(["-c", "exit 0"]).spawn().unwrap();
+    let pid = ended.id();
+    ended.wait().unwrap();
+    assert!(!start::runs(pid), "a reaped process read as a running keeper");
+}
+
+/// On Linux without `pidfd_open` (before 5.3, or a sandbox that refuses it) `wait_timeout` has no
+/// exit event and errs: the version check then checks every 10 ms to the same 3 s bound, so a
+/// Codex that pools is still read as pooling (not "0", kept on disk for that binary for good) and
+/// one that hangs is killed at the bound. A seccomp filter refuses the call on this test's thread
+/// alone (and the children it starts).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_version_check_waits_on_a_host_without_pidfd_open() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, body: &str| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, body).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    };
+    let codex = write(
+        "codex-no-pidfd",
+        // Still running when the check starts waiting, so the wait is the one without an event.
+        "#!/bin/sh\nsleep 0.2\n[ \"$1\" = --version ] && echo 'codex-cli 0.174.0' || echo unix://\n",
+    );
+    let hangs = write("codex-no-pidfd-hangs", "#!/bin/sh\nexec sleep 30\n");
+    refuse_pidfd_open_on_this_thread();
+    let mut probe = cmux_process::Command::new("/bin/sleep").arg("5").spawn().unwrap();
+    assert!(probe.wait_timeout(Duration::from_millis(100)).is_err(), "pidfd_open is refused here");
+    drop(probe);
+    assert!(serves_unix(codex.to_str().unwrap(), None), "a pooling Codex read as not pooling");
+    let began = Instant::now();
+    assert_eq!(quick_output(&hangs, &["--version"]), None);
+    let took = began.elapsed();
+    assert!(took >= Duration::from_secs(3) && took < Duration::from_secs(5), "{took:?}");
+}
+
+/// A seccomp filter on the calling thread (and what it starts): `pidfd_open` fails with ENOSYS,
+/// as on a kernel before 5.3; every other call is let through.
+#[cfg(target_os = "linux")]
+fn refuse_pidfd_open_on_this_thread() {
+    // Classic BPF: load the call's number, refuse `pidfd_open`, allow the rest.
+    const LOAD_NR: u16 = 0x20; // BPF_LD | BPF_W | BPF_ABS, offset 0: seccomp_data.nr
+    const JUMP_EQ: u16 = 0x15; // BPF_JMP | BPF_JEQ | BPF_K
+    const RET: u16 = 0x06; // BPF_RET | BPF_K
+    let step = |code, jt, jf, k| libc::sock_filter { code, jt, jf, k };
+    let mut filter = [
+        step(LOAD_NR, 0, 0, 0),
+        step(JUMP_EQ, 0, 1, libc::SYS_pidfd_open as u32),
+        step(RET, 0, 0, libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32),
+        step(RET, 0, 0, libc::SECCOMP_RET_ALLOW),
+    ];
+    let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+    // SAFETY: prctl on this thread, with a filter that outlives the call (the kernel copies it).
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0, "no_new_privs");
+        assert_eq!(
+            libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program as *const _),
+            0,
+            "seccomp: {}",
+            std::io::Error::last_os_error()
+        );
+    }
 }

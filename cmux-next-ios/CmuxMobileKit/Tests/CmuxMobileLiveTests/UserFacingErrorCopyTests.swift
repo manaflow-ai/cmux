@@ -67,7 +67,12 @@ import Testing
 
     @MainActor @Test func rpcErrorsSayTheReasonOrTheMacsSentence() {
         typealias RPC = AcpmuxConnection.RPCError
-        #expect(RPC(code: -32000, message: "x", reason: "trust.pending").errorDescription == "Trust this folder on your Mac first.")
+        #expect(RPC(code: -32000, message: "x", reason: "trust.pending").errorDescription == "This folder isn't trusted for agents yet.")
+        // A refusal of the Mac's own remote rules says the Mac's sentence as it comes (T45): the
+        // phone adds no "on the Mac" copy of its own.
+        #expect(RPC(code: -32000, message: "Full access is off for this device: turn it on for this device in Settings > Devices on the Mac",
+                    reason: "remote.full_access_required").errorDescription
+            == "Full access is off for this device: turn it on for this device in Settings > Devices on the Mac")
         #expect(RPC(code: -32004, message: "no pending permission p1", reason: nil).errorDescription == "Already answered on your Mac.")
         #expect(RPC(code: 0, message: "Not connected to your Mac", reason: nil).errorDescription == "Not connected to your Mac")
         #expect(RPC(code: -32603, message: "internal error", reason: nil).errorDescription == "Your Mac couldn't do that. Try again.")

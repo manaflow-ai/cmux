@@ -22,9 +22,26 @@ public final class TerminalTabHost {
     private var controllerMade = false
     /// A place handed over before the controller was made.
     private var handedPlace: TerminalScrollPlace?
+    /// The pages that show the controller (`SharedContentHomes`).
+    private var pageHomes = SharedContentHomes<TerminalPageHome>()
 
     public init(model: TerminalModel) {
         self.model = model
+    }
+
+    /// A page's home was made: the controller moves into it (from a page being replaced).
+    func claimPage(_ home: TerminalPageHome) {
+        pageHomes.claim(home)
+        home.adopt(controller)
+    }
+
+    /// A page's home goes. If it held the controller, the newest page left takes it, so the
+    /// page that stays never ends up empty.
+    func releasePage(_ home: TerminalPageHome) {
+        guard controllerMade else { return }
+        if let next = pageHomes.release(home, held: controller.parent === home) {
+            next.adopt(controller)
+        }
     }
 
     /// Where the reader is in the scrollback, kept by the tab when the warm
@@ -73,7 +90,7 @@ public final class TerminalTabHost {
 /// the composer and its top is clipped under the status bar.
 public struct TerminalTabPage: View {
     let host: TerminalTabHost
-    /// Status bar (top) and toolbar (bottom) over the page.
+    /// Status bar (top) and toolbar (bottom) over the page, and the screen's side insets.
     let insets: EdgeInsets
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
@@ -138,8 +155,12 @@ public struct TerminalTabCard: View {
     /// the page at its real scale (Aziz, 2026-12-03: a 120-column Mac screen fitted to the phone's
     /// width drew the terminal tiny in the card's corner).
     let prefersFrame: Bool
+    /// The grid card's height over its width (TabsKit's `tabsKitCardAspect`): how much of the page it shows.
+    let cardAspect: CGFloat
 
-    public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false) {
+    public init(model: TerminalModel, insets: EdgeInsets, prefersFrame: Bool = false,
+                cardAspect: CGFloat = TerminalCardCrop.cardAspect) {
+        self.cardAspect = cardAspect
         self.model = model
         self.insets = insets
         self.prefersFrame = prefersFrame
@@ -167,7 +188,8 @@ public struct TerminalTabCard: View {
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)
                 case .screenText:
                     TerminalCardScreenText(text: model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
-                                           pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil)
+                                           pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
+                                           cardAspect: cardAspect, leading: insets.leading, trailing: insets.trailing)
                 case .snapshot, .savedFrame:
                     if let image = model.snapshot {
                     let scale = geo.size.width / max(1, image.size.width)
@@ -177,7 +199,7 @@ public struct TerminalTabCard: View {
                         lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
                         visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
                     let crop = TerminalCardCrop(width: geo.size.width, imageHeight: image.size.height * scale,
-                                                bottomTrim: max(0, insets.bottom + composer - 6) * scale)
+                                                bottomTrim: max(0, insets.bottom + composer - 6) * scale, aspect: cardAspect)
                     // The newest rows and the prompt at the card's bottom edge (V5-6). A frozen
                     // preview is the page as the page shows it: the frame's top on the card's top. Cut
                     // to the grid card's bottom, a fresh shell's prompt (on the page's first rows) went
@@ -227,6 +249,12 @@ struct TerminalCardScreenText: View {
     /// The page's height above its composer (a frozen preview laid out as the page): the rows that
     /// fit there show, not the grid card's share of it.
     var pageHeight: CGFloat? = nil
+    /// The grid card's height over its width (`TerminalCardCrop.aspect`).
+    var cardAspect: CGFloat = TerminalCardCrop.cardAspect
+    /// The page's side insets (iPhone Duo: the floating Workspaces list, the side strip): the rows
+    /// start and fit where the page's terminal does, which is what a card of the page's band shows.
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
 
     /// The font size the rows are drawn at: the page's (`pageFont`), else one that fits
     /// `columns` across `width` (a Menlo cell is about 0.6 em wide), between 5 and 13.
@@ -237,11 +265,11 @@ struct TerminalCardScreenText: View {
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
-        let size = Self.fontSize(width: width, columns: all.map(\.count).max() ?? 40, pageFont: pageFont)
+        let size = Self.fontSize(width: width - leading - trailing, columns: all.map(\.count).max() ?? 40, pageFont: pageFont)
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
         let lineHeight = UIFont.monospacedSystemFont(ofSize: size, weight: .regular).lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
-            visibleHeight: pageHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
+            visibleHeight: pageHeight ?? width * cardAspect, topInset: topInset, lineHeight: lineHeight))
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                 Text(String(line).isEmpty ? " " : String(line))
@@ -251,7 +279,8 @@ struct TerminalCardScreenText: View {
         }
         .font(.system(size: size, design: .monospaced))
         .foregroundStyle(Color.white.opacity(0.88))
-        .padding(.horizontal, 6)
+        .padding(.leading, 6 + leading)
+        .padding(.trailing, 6 + trailing)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .clipped()
@@ -263,20 +292,20 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
     let insets: EdgeInsets
     let isInteractive: Bool
 
-    func makeUIViewController(context: Context) -> TerminalViewController {
-        let controller = host.controller
-        // The same controller comes back when the tab is shown again; a page
-        // being replaced may still hold it for a moment.
-        if controller.parent != nil {
-            controller.willMove(toParent: nil)
-            controller.view.removeFromSuperview()
-            controller.removeFromParent()
-        }
-        return controller
+    func makeUIViewController(context: Context) -> TerminalPageHome {
+        // The same controller comes back when the tab is shown again, and a page being
+        // replaced may still hold it for a moment: each page is a home of its own, and the
+        // host moves the controller between them (`TerminalTabHost.claimPage`).
+        let home = TerminalPageHome(host: host)
+        host.claimPage(home)
+        return home
     }
 
-    func updateUIViewController(_ controller: TerminalViewController, context: Context) {
-        controller.setEmbeddedInsets(UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0))
+    func updateUIViewController(_ home: TerminalPageHome, context: Context) {
+        let controller = host.controller
+        // The side insets too (iPhone Duo's vertical bar): the rows, the grid the phone claims and
+        // the composer keep between them. The hosted controller has no safe area of its own.
+        controller.setEmbeddedInsets(UIEdgeInsets(insets, layoutDirection: context.environment.layoutDirection))
         // Zoomed into the grid or mid-swipe the page is a picture: SwiftUI's
         // `accessibilityHidden` does not reach a representable's UIKit views,
         // so its composer, Return and Scroll to bottom stayed exposed and took
@@ -304,7 +333,56 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         var wasInteractive: Bool?
     }
 
-    static func dismantleUIViewController(_ controller: TerminalViewController, coordinator: Coordinator) {}
+    static func dismantleUIViewController(_ home: TerminalPageHome, coordinator: Coordinator) {
+        home.host?.releasePage(home)
+    }
+}
+
+/// One page's place for its tab's terminal controller (see `TerminalTabHost.claimPage`).
+final class TerminalPageHome: UIViewController {
+    private(set) weak var host: TerminalTabHost?
+
+    init(host: TerminalTabHost) {
+        self.host = host
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (home: TerminalPageHome, _: UITraitCollection) in
+            home.passInterfaceStyle()
+        }
+    }
+
+    /// Takes the controller from wherever it is.
+    func adopt(_ controller: UIViewController) {
+        guard controller.parent !== self else { return }
+        if controller.parent != nil {
+            controller.willMove(toParent: nil)
+            controller.view.removeFromSuperview()
+            controller.removeFromParent()
+        }
+        addChild(controller)
+        passInterfaceStyle()
+        controller.view.frame = view.bounds
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(controller.view)
+        controller.didMove(toParent: self)
+    }
+
+    /// The page's light or dark goes to the controller over the controller's own terminal style, as
+    /// SwiftUI gives it to a controller it hosts with no home between them. With the controller's
+    /// style the page's top scroll edge drew dark over a light page: a 1 px line under the status
+    /// bar and a darker blur in light mode on iPhone.
+    private func passInterfaceStyle() {
+        let style = UITraitCollection(userInterfaceStyle: traitCollection.userInterfaceStyle)
+        for child in children {
+            setOverrideTraitCollection(style, forChild: child)
+        }
+    }
 }
 
 extension TerminalTabPage {

@@ -291,7 +291,7 @@ CmuxMobileRoot
 Pushed full-screen surfaces (a workspace and its tabs, Agent chat, Terminal, Browser, File preview,
 Diff viewer, a Home conversation) hide the tab bar. Composer screens never show a tab bar under
 the composer (Messages and every AI app agree: a conversation owns the bottom edge). One source of
-truth decides it: `ShellModel.showsTabBar(on:)` (anything pushed on Home, Workspaces or the Feed
+truth decides it: `ShellModel.showsTabBar(on:layout:)` (anything pushed on Home, Workspaces or the Feed
 hides it; Settings pages keep it), applied per tab by `TabBarVisibility`. Pushed screens never set
 it themselves: SwiftUI drops a pushed screen's hide when one update selects a tab and pushes on it
 (a link, a notification tap, the launch restore).
@@ -1005,6 +1005,11 @@ in the available area (above the composer when one exists): symbol 28 pt `label`
   (no local replay).
 - Toasts (`CmuxMobileToast`): glass capsule at the top under the toolbar, `footnote` text, optional
   leading symbol, 3 s, swipe up to dismiss; one at a time, newest replaces.
+- Toast symbols (T64): a toast, banner or page notice that says something went wrong or can't be
+  done leads with the outline `exclamationmark.triangle` (`ToastSymbol.warning`, read "Warning" by
+  VoiceOver): a failed send or request, a tab or workspace closed on the Mac, a Mac that can't be
+  reached. A state keeps its own symbol (`wifi.slash`, the Mac's offline reason, `stop.circle` for
+  an ended shell), and so do a success (`checkmark`) and a pointer to a next step (`desktopcomputer`).
 
 ---
 

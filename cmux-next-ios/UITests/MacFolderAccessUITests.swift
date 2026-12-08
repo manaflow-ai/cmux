@@ -2,11 +2,13 @@ import XCTest
 
 /// Browse Folders… on a Mac (Aziz, 2026-12-04: "make it so that the ios app can access all folders the
 /// mac can access but we should ask them for permission with a native alert the first time the folder
-/// information is needed"). The first use asks "Allow “cmux” to see folders on “<Mac>”?"; Allow opens
-/// the Mac's folders (credential folders locked, protected ones waiting on Full Disk Access) and a
-/// folder opens as a new workspace; Don't Allow keeps today's menu; Settings > Folders on Macs shows
-/// and changes the answer, which the next launch keeps. Mock data: the Mac Studio's mock folders
-/// (MockMacFolders.swift). Every step in light and dark.
+/// information is needed"). T45 (Aziz: "Everything should be allowed by default.") made that alert
+/// inform-only: the first use shows "“cmux” Can See Folders on “<Mac>”" with one button, OK, which
+/// opens the Mac's folders (every folder opens, `.ssh` and Library too; only the ones macOS protects
+/// wait on Full Disk Access) and a folder opens as a new workspace. Don't Allow is a choice in
+/// Settings > Folders on Macs only: it keeps today's menu, and Allow there opens the folders with no
+/// note; the next launch keeps it. Mock data: the Mac Studio's mock folders (MockMacFolders.swift).
+/// Every step in light and dark.
 final class MacFolderAccessUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -16,7 +18,7 @@ final class MacFolderAccessUITests: XCTestCase {
     private static let mac = "Aziz's Mac Studio"
 
     @MainActor
-    func testFirstUseAsksAndAllowOpensTheMacsFolders() {
+    func testFirstUseNoteOKOpensEveryFolderOfTheMac() {
         for look in Self.looks { allow(look) }
     }
 
@@ -26,23 +28,25 @@ final class MacFolderAccessUITests: XCTestCase {
         openBrowseFolders(app, look: look, capture: "0-menu-\(look)")
         let alert = expectAlert(app, look: look)
         attach(app, "1-alert-\(look)")
-        alert.buttons["Allow"].firstMatch.tap()
+        alert.buttons["OK"].firstMatch.tap()
 
         let developer = element(app, "folders.row.Developer")
-        XCTAssertTrue(developer.waitForExistence(timeout: 15), "\(look): Allow opens the Mac's home folder\n\(app.debugDescription)")
+        XCTAssertTrue(developer.waitForExistence(timeout: 15), "\(look): OK opens the Mac's home folder\n\(app.debugDescription)")
         XCTAssertTrue(element(app, "folders.locked.Documents").exists, "\(look): Documents waits on Full Disk Access")
-        XCTAssertTrue(element(app, "folders.locked.Library").exists, "\(look): Library never opens")
-        XCTAssertTrue(element(app, "folders.footer").exists, "\(look): the footer says why")
+        XCTAssertTrue(element(app, "folders.row.Library").exists, "\(look): Library opens (T45)")
+        XCTAssertFalse(element(app, "folders.locked.Library").exists, "\(look): Library is not locked")
+        XCTAssertTrue(element(app, "folders.footer").exists, "\(look): the footer says why Documents waits")
         attach(app, "2-home-\(look)")
 
-        // Hidden items: .ssh shows, locked.
+        // Hidden items: .ssh shows and opens, as any folder (T45).
         element(app, "folders.more").tap()
         let hidden = menuItem(app, "folders.showHidden", "Show Hidden Items")
         XCTAssertTrue(hidden.waitForExistence(timeout: 5), "\(look): Show Hidden Items\n\(app.debugDescription)")
         hidden.tap()
-        XCTAssertTrue(element(app, "folders.locked..ssh").waitForExistence(timeout: 10), "\(look): .ssh shows locked\n\(app.debugDescription)")
+        let ssh = element(app, "folders.row..ssh")
+        XCTAssertTrue(ssh.waitForExistence(timeout: 10), "\(look): .ssh shows, not locked\n\(app.debugDescription)")
         XCTAssertTrue(element(app, "folders.row..oh-my-zsh").exists, "\(look): a hidden folder that opens")
-        XCTAssertTrue(element(app, "folders.locked..config").exists, "\(look): .config never opens")
+        XCTAssertTrue(element(app, "folders.row..config").exists, "\(look): .config opens (T45)")
         attach(app, "3-home-hidden-\(look)")
 
         developer.tap()
@@ -55,7 +59,7 @@ final class MacFolderAccessUITests: XCTestCase {
 
         element(app, "folders.open").tap()
         let page = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.new-'")).firstMatch
-        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): Open in New Workspace pushes the new workspace\n\(app.debugDescription)")
+        XCTAssertTrue(page.waitForExistence(timeout: 20), "\(look): New Terminal pushes the new workspace\n\(app.debugDescription)")
         XCTAssertFalse(element(app, "folders.sheet").exists, "\(look): the browser closed")
         attach(app, "6-new-workspace-\(look)")
         app.terminate()
@@ -69,16 +73,27 @@ final class MacFolderAccessUITests: XCTestCase {
     }
 
     @MainActor
-    func testDontAllowKeepsTodaysMenuAndSettingsChangesIt() {
+    func testDontAllowChosenInSettingsKeepsTodaysMenuAndSettingsChangesIt() {
         for look in Self.looks { dontAllowThenSettings(look) }
     }
 
     @MainActor
     private func dontAllowThenSettings(_ look: String) {
-        let app = launch(["-cmux-mobile-reset-folder-access"], look: look)
-        openBrowseFolders(app, look: look)
-        expectAlert(app, look: look).buttons["Don't Allow"].firstMatch.tap()
-        XCTAssertFalse(element(app, "folders.sheet").waitForExistence(timeout: 2), "\(look): Don't Allow opens nothing")
+        // Don't Allow is the person's own choice in Settings; the note never offers it.
+        let choose = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "folderAccess"],
+                            look: look, list: false)
+        let studio = element(choose, "settings.folders.mac.mac-studio")
+        XCTAssertTrue(studio.waitForExistence(timeout: 20), "\(look): the Mac's row\n\(choose.debugDescription)")
+        XCTAssertTrue(studio.label.contains("Default"), "\(look): the row says Default: \(studio.label)")
+        studio.tap()
+        let deny = element(choose, "settings.folders.choice.deny")
+        XCTAssertTrue(deny.waitForExistence(timeout: 10), "\(look): the Mac's page\n\(choose.debugDescription)")
+        deny.tap()
+        XCTAssertTrue(deny.isSelected, "\(look): Don't Allow is checked")
+        attach(choose, "7a-settings-mac-dont-allow-\(look)")
+        choose.terminate()
+
+        let app = launch([], look: look)
         openMenu(app)
         XCTAssertTrue(menuItem(app, "workspaces.openFolder", "Open Folder…").waitForExistence(timeout: 5), "\(look): Open Folder… stays\n\(app.debugDescription)")
         XCTAssertFalse(menuItem(app, "workspaces.browseFolders", "Browse Folders…").exists, "\(look): Browse Folders… leaves the menu after Don't Allow")
@@ -112,7 +127,7 @@ final class MacFolderAccessUITests: XCTestCase {
         for look in Self.looks {
             let app = launch(["-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-off"], look: look)
             openBrowseFolders(app, look: look)
-            expectAlert(app, look: look).buttons["Allow"].firstMatch.tap()
+            expectAlert(app, look: look).buttons["OK"].firstMatch.tap()
             let off = element(app, "folders.error.off")
             XCTAssertTrue(off.waitForExistence(timeout: 15), "\(look): the Mac's switch is off\n\(app.debugDescription)")
             XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Let iPhones Browse Folders")).firstMatch.exists,
@@ -122,7 +137,7 @@ final class MacFolderAccessUITests: XCTestCase {
         }
     }
 
-    /// Allow All Macs (onboarding's up-front Allow, here from Settings): no alert on any Mac without a
+    /// Allow All Macs (onboarding's up-front Allow, here from Settings): no note on any Mac without a
     /// choice of its own; with Full Disk Access on the Mac, Documents opens. Also at the largest
     /// accessibility text size.
     @MainActor
@@ -153,7 +168,7 @@ final class MacFolderAccessUITests: XCTestCase {
             let documents = element(app, "folders.row.Documents")
             XCTAssertTrue(documents.waitForExistence(timeout: 15), "\(suffix): no alert, and Documents opens with Full Disk Access\n\(app.debugDescription)")
             XCTAssertFalse(app.alerts.firstMatch.exists)
-            XCTAssertTrue(element(app, "folders.locked.Library").exists, "\(suffix): Library stays locked with Full Disk Access")
+            XCTAssertTrue(element(app, "folders.row.Library").exists, "\(suffix): Library opens (T45)")
             attach(app, "15-home-full-disk-\(suffix)")
             documents.tap()
             XCTAssertTrue(element(app, "folders.row.Taxes").waitForExistence(timeout: 10), "\(suffix): ~/Documents\n\(app.debugDescription)")
@@ -209,9 +224,13 @@ final class MacFolderAccessUITests: XCTestCase {
     @discardableResult
     private func expectAlert(_ app: XCUIApplication, look: String) -> XCUIElement {
         let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 10), "\(look): the first use asks\n\(app.debugDescription)")
-        XCTAssertEqual(alert.label, "Allow \u{201C}cmux\u{201D} to see folders on \u{201C}\(Self.mac)\u{201D}?")
-        XCTAssertTrue(alert.buttons["Allow"].exists && alert.buttons["Don't Allow"].exists, "\(look): Allow and Don't Allow")
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "\(look): the first use shows the note\n\(app.debugDescription)")
+        XCTAssertEqual(alert.label, "\u{201C}cmux\u{201D} Can See Folders on \u{201C}\(Self.mac)\u{201D}")
+        // Inform-only (T45): one button, OK, and nothing that stops the flow.
+        // iOS 27 lists an alert's one action twice in the accessibility tree: the labels count.
+        XCTAssertEqual(Set(alert.buttons.allElementsBoundByIndex.map(\.label)), ["OK"], "\(look): one button")
+        XCTAssertTrue(alert.buttons["OK"].exists, "\(look): OK")
+        XCTAssertFalse(alert.buttons["Don't Allow"].exists, "\(look): no Don't Allow")
         return alert
     }
 

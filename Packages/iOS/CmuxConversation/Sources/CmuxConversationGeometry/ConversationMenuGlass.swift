@@ -48,8 +48,34 @@ public enum MessageMenuGeometry {
     /// The menu's x: under the bubble's trailing edge (outgoing) or leading
     /// edge (incoming), kept on screen.
     public static func menuX(previewMinX: Double, previewMaxX: Double, isOutgoing: Bool, width: Double, menuWidth: Double, inset: Double = defaultScreenInset) -> Double {
+        menuX(previewMinX: previewMinX, previewMaxX: previewMaxX, isOutgoing: isOutgoing, width: width, menuWidth: menuWidth,
+              leftInset: inset, rightInset: inset)
+    }
+
+    /// The same, kept `leftInset` from the left edge and `rightInset` from the
+    /// right one: each the screen inset plus that side's safe-area inset (a
+    /// Duo's vertical system bar is on one side only).
+    public static func menuX(previewMinX: Double, previewMaxX: Double, isOutgoing: Bool, width: Double, menuWidth: Double, leftInset: Double, rightInset: Double) -> Double {
         let x = isOutgoing ? previewMaxX - menuWidth : previewMinX
-        return min(max(inset, x), width - inset - menuWidth)
+        return min(max(leftInset, x), width - rightInset - menuWidth)
+    }
+
+    /// The lifted bubble's centre x: where it rests, moved only as far as
+    /// keeps the whole `liftedWidth` between the two insets (left as it is
+    /// when it is wider than that band).
+    public static func liftedCenterX(restMidX: Double, liftedWidth: Double, width: Double, leftInset: Double, rightInset: Double) -> Double {
+        let lo = leftInset + liftedWidth / 2
+        let hi = width - rightInset - liftedWidth / 2
+        return lo <= hi ? min(max(restMidX, lo), hi) : restMidX
+    }
+
+    /// The tapback capsule's x: it ends at the bubble's outer edge and runs
+    /// toward the far side, `barWidth` wide, never past either margin
+    /// (`leftMargin`, `rightMargin`: its own margin plus that side's safe inset).
+    public static func tapbackBarX(previewMinX: Double, previewMaxX: Double, isOutgoing: Bool, width: Double, barWidth: Double, leftMargin: Double, rightMargin: Double) -> Double {
+        isOutgoing
+            ? max(leftMargin, previewMaxX - barWidth)
+            : min(width - rightMargin - barWidth, previewMinX)
     }
 
     /// iOS 27's neutral black veil: light white -> 204; dark the transcript

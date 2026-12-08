@@ -28,9 +28,10 @@ use crate::rpc::{RpcError, method};
 use serde_json::Value;
 use std::sync::Arc;
 
-/// The connection is the person, on this machine.
-fn local_person(conn: &Conn) -> bool {
-    conn.is_person() && !conn.origin.web_class()
+/// The connection is the person, on this machine or on their phone with Full access on (T45,
+/// `remote_guard/owner_phone_app.rs`).
+fn local_person(hub: &Hub, conn: &Conn) -> bool {
+    (conn.is_person() && !conn.origin.web_class()) || conn.owner_phone_as_app(hub)
 }
 
 /// `_acpmux/prompt_withdraw`, `_acpmux/agent_pair_resume`, `_acpmux/retry` or
@@ -61,7 +62,7 @@ pub(super) async fn handle(
         };
     }
     // An agent may not resume its own pair, nor take a chat over or hand it back.
-    if !local_person(conn) {
+    if !local_person(hub, conn) {
         return Err(Hub::agent_pair_resume_refused());
     }
     let s = hub.resolve(session_key(params)?)?;
@@ -144,7 +145,7 @@ pub(super) fn person_prompt(hub: &Arc<Hub>, conn: &Conn, s: &Arc<Session>, agent
         // Only the person's own message brings a settled chat back (`hub/auto_settle.rs`).
         hub.unsettle_on_person_prompt(s);
     }
-    if !agent_message && local_person(conn) {
+    if !agent_message && local_person(hub, conn) {
         // After its log and its peers' load, which restore the pairs this resumes.
         let (owner, s) = (Arc::clone(hub), Arc::clone(s));
         let _resume = hub.scope.spawn_until_cancelled("person-prompt-pair-resume", async move {

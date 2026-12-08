@@ -116,9 +116,9 @@ public final class AppStore {
     }
     public var feed: [FeedEvent]
     /// The last tab the user had open per workspace on this device,
-    /// persisted across launches through `tabMemory`.
-    public private(set) var lastTabByWorkspace: [String: String] = [:]
-    @ObservationIgnored private let tabMemory: TabMemory
+    /// persisted across launches through `tabMemory` (a row a workspace, never the whole map).
+    public internal(set) var lastTabByWorkspace: [String: String] = [:]
+    @ObservationIgnored let tabMemory: TabMemory
     /// Load state of the active team's live data (skeletons until the first
     /// `hello` frame; a failure shows the list-level error state).
     public var teamDataState: LoadState = .loaded
@@ -142,6 +142,25 @@ public final class AppStore {
     public var macConnection: [String: MacConnection] = [:]
     /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
     public internal(set) var macStarting: [String: MacStarting] = [:]
+    /// Live mode: Macs whose workspace list is still being read (a bind, a rebind's try, a paged read
+    /// that goes on) and is not whole yet. The list says "Updating…" while one of its Macs is here,
+    /// whatever its data phase says: a long read over a slow relay, after a failure or under first
+    /// rows, is still coming (the TURN rig, 2026-12-08: dimmed rows for 70 s with nothing said).
+    public internal(set) var macListReading: Set<String> = []
+
+    /// Live mode: Macs showing part of their list (a long list's first pages, read on): "Updating…"
+    /// shows at once over them, with no slow-refresh wait, since the rows on screen are not the list.
+    public internal(set) var macListPartial: Set<String> = []
+
+    public func setMacListReading(_ reading: Bool, macID: String) {
+        guard macListReading.contains(macID) != reading else { return }
+        if reading { macListReading.insert(macID) } else { macListReading.remove(macID) }
+    }
+
+    public func setMacListPartial(_ partial: Bool, macID: String) {
+        guard macListPartial.contains(macID) != partial else { return }
+        if partial { macListPartial.insert(macID) } else { macListPartial.remove(macID) }
+    }
     /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
     public var macStarts = MacStarts()
     /// Asks a Mac to start cmux (the offline empty state's Start cmux); the live coordinator sets it.
@@ -170,6 +189,19 @@ public final class AppStore {
     public private(set) var groupFoldsRevision = 0
     /// The clock group edits are confirmed against (tests set it).
     @ObservationIgnored public var now: () -> Date = Date.init
+    /// What each Mac said it closed, and why (`ClosedLedger`): a screen showing it lands at once.
+    @ObservationIgnored public internal(set) var closedOnMac: [String: ClosedLedger] = [:]
+    /// The workspace whose page is on screen (its id), set by that page: a close of it keeps its
+    /// row until the page has gone, so the list shows the row leave (`releaseClosedRow`).
+    @ObservationIgnored public var workspaceOnScreen: String?
+    /// Closed workspaces whose rows stay until their page has left the screen.
+    @ObservationIgnored public internal(set) var heldClosedRows: Set<String> = []
+    /// Bumped by each close a Mac says (`noteClosed`): a page on what closed reads it to leave at
+    /// once, even when the list it sees has not changed (its own row is held, `heldClosedRows`).
+    public internal(set) var closedRevision = 0
+    /// The line for the screen the person was moved to after what they used closed, outside a
+    /// workspace page (the Workspaces list, a chat pushed from Home): shown once, then cleared.
+    public var closeNotice: CloseNotice?
 
     /// Forgets the group edits not yet shown back (sign-out, another account).
     public func resetGroupEdits() {
@@ -297,7 +329,8 @@ public final class AppStore {
         var next = next
         groupEdits.apply(to: &next, now: now())
         groupFolds.apply(to: &next)
-        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs)
+        if !heldClosedRows.isEmpty { heldClosedRows.subtract(next.map(\.id)) }
+        let merged = Self.reconciled(workspaces, macID: macID, with: next, keeping: pendingWorkspaceIDs.union(heldClosedRows))
         if merged != workspaces { workspaces = merged }
     }
 
@@ -506,7 +539,7 @@ public final class AppStore {
         lastActiveTabByWorkspace[workspaceID] = tabID
         guard lastTabByWorkspace[workspaceID] != tabID else { return }
         lastTabByWorkspace[workspaceID] = tabID
-        tabMemory.save(lastTabByWorkspace)
+        tabMemory.set(tabID, for: workspaceID)
     }
 
     /// The workspace `id`. One id can be listed under two of the team's Macs: a Mac that
@@ -610,7 +643,7 @@ public final class AppStore {
     public func removePending(_ placeholderID: String) {
         pendingWorkspaceIDs.remove(placeholderID)
         workspaces.removeAll { $0.id == placeholderID }
-        if lastTabByWorkspace.removeValue(forKey: placeholderID) != nil { tabMemory.save(lastTabByWorkspace) }
+        if lastTabByWorkspace.removeValue(forKey: placeholderID) != nil { tabMemory.set(nil, for: placeholderID) }
         lastActiveTabByWorkspace[placeholderID] = nil
         if requestedTabByWorkspace[placeholderID] != nil { requestedTabByWorkspace[placeholderID] = nil }
     }
@@ -633,7 +666,7 @@ public final class AppStore {
         let workspaceID = resolvedWorkspaceID(workspaceID)
         guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return nil }
         let removed = workspaces.remove(at: index)
-        if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
+        if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.set(nil, for: workspaceID) }
         lastActiveTabByWorkspace[workspaceID] = nil
         return (removed, index)
     }
@@ -708,7 +741,7 @@ public final class AppStore {
                 noteOpened(tabID: next.id, in: workspaceID)
             } else {
                 lastActiveTabByWorkspace[workspaceID] = nil
-                if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.save(lastTabByWorkspace) }
+                if lastTabByWorkspace.removeValue(forKey: workspaceID) != nil { tabMemory.set(nil, for: workspaceID) }
             }
         }
         return next

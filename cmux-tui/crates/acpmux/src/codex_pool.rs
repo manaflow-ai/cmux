@@ -12,8 +12,10 @@
 //!
 //! - **The pool key** is the launch's program, arguments and environment, less the per-chat
 //!   variables the daemon names in [`THREAD_ENV`] (the chat's `ACPMUX_*` caller context, its
-//!   temporary folder, ...). Two chats share a server only when everything else they would have
-//!   started Codex with is the same: one account (`CODEX_HOME`, credentials), one config.
+//!   temporary folder, ...) and those that are a chat's own whatever that list says
+//!   ([`chats_own`]: its host's mark, its workspace). Two chats share a server only when
+//!   everything else they would have started Codex with is the same: one account (`CODEX_HOME`,
+//!   credentials), one config.
 //! - **Per chat**: the cwd, approval policy, sandbox, model and the chat's own MCP servers were
 //!   already sent per thread (`thread/start`, `turn/start`); the per-chat variables go with each
 //!   `thread/start`, `thread/resume` and `thread/fork` as the thread's
@@ -26,8 +28,9 @@
 //!   before. The relay unsubscribes its threads first (closing the connection does too), and the
 //!   server unloads them after the delay. Wake is a new relay and `thread/resume` on a warm server.
 //! - **The server** is started by the first relay that finds none, as `acpmux codex-pool-serve`
-//!   in a session (and on Linux a scope) of its own, so it outlives the chat, the agent host and
-//!   the daemon. It ends after [`SERVER_IDLE`] with no loaded thread. A chat's thread id is what
+//!   in a session (and on Linux a scope) of its own and as no child of that relay
+//!   (`codex_pool_start.rs`), so it outlives the chat, the agent host and the daemon, and
+//!   carries no chat's marks. It ends after [`SERVER_IDLE`] with no loaded thread. A chat's thread id is what
 //!   the hub already stores to resume it, and the thread's state is its rollout file, so a new
 //!   server resumes every chat.
 //! - **Fallback**: when the shared server cannot be reached or started, the relay runs the chat's
@@ -109,6 +112,19 @@ const RESUME_WAIT: Duration = Duration::from_secs(30);
 #[path = "codex_pool_rejoin.rs"]
 mod rejoin;
 pub use rejoin::{INTERRUPTED, Rejoin, UNANSWERED};
+#[path = "codex_pool_children.rs"]
+mod children;
+use children::ended_within;
+#[cfg(unix)]
+use children::{ServerExit, end_server};
+#[path = "codex_pool_env.rs"]
+mod launch_env;
+pub use launch_env::{SplitEnv, changed_names, chats_own, key, split_env};
+#[cfg(unix)]
+#[path = "codex_pool_start.rs"]
+mod start;
+#[cfg(unix)]
+pub use start::START_ARG;
 
 /// Whether a chat's local Codex launch goes through the pool: on unless `ACPMUX_CODEX_POOL=0`
 /// in the profile's env or the daemon's.
@@ -199,31 +215,26 @@ fn pools(home: &Path, program: &str, binary: &str) -> bool {
         && let (Some(dir), Some(kept)) = (dir, kept)
         && private_dir(&dir).is_ok()
     {
-        let _ = std::fs::write(kept, if answer { "1" } else { "0" });
+        let _ = crate::home_fs::write(kept, if answer { "1" } else { "0" });
     }
     answer
 }
 
-/// `program ARGS`'s standard output, when it ends within 3 s.
+/// `program ARGS`'s standard output, when it ends within 3 s (a `cmux_process` child: killed and
+/// reaped here past that, ended by its drop on any other way out).
 fn quick_output(program: &Path, args: &[&str]) -> Option<String> {
-    let mut child = std::process::Command::new(program)
+    let mut child = cmux_process::Command::new(program)
         .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::piped())
+        .stderr(cmux_process::Stdio::null())
         .spawn()
         .ok()?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    loop {
-        if child.try_wait().ok()?.is_some() {
-            break;
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(10));
+    if !ended_within(&mut child, Duration::from_secs(3))? {
+        let _ = child.kill();
+        // bounded: reaps a child SIGKILLed on the line above; it cannot outlive the kill.
+        let _ = child.wait();
+        return None;
     }
     let mut text = String::new();
     std::io::Read::read_to_string(&mut child.stdout.take()?, &mut text).ok()?;
@@ -277,66 +288,6 @@ fn runs_acpmux(me: &crate::self_command::SelfCommand) -> bool {
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.starts_with("acpmux") || n.starts_with("cmux"))
-}
-
-/// The env names `after` sets that `before` does not, or sets to another value: the per-chat
-/// variables of a launch.
-pub fn changed_names(
-    before: &[(String, Option<String>)],
-    after: &[(String, Option<String>)],
-) -> Vec<String> {
-    let old: HashMap<&str, &Option<String>> = before.iter().map(|(k, v)| (k.as_str(), v)).collect();
-    let mut names: Vec<String> = after
-        .iter()
-        .filter(|(k, v)| v.is_some() && old.get(k.as_str()).is_none_or(|o| *o != v))
-        .map(|(k, _)| k.clone())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// The launch's split env: what the server runs with (and its key hashes), and what goes to
-/// the chat's threads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SplitEnv {
-    pub server: BTreeMap<String, String>,
-    pub thread: BTreeMap<String, String>,
-}
-
-/// Split `env` by the [`THREAD_ENV`] list it carries.
-pub fn split_env(env: impl IntoIterator<Item = (String, String)>) -> SplitEnv {
-    let env: BTreeMap<String, String> = env.into_iter().collect();
-    let names: HashSet<String> = env
-        .get(THREAD_ENV)
-        .map(|list| {
-            list.split(',').map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned).collect()
-        })
-        .unwrap_or_default();
-    let mut split = SplitEnv { server: BTreeMap::new(), thread: BTreeMap::new() };
-    for (k, v) in env {
-        if k == THREAD_ENV {
-            continue;
-        }
-        if names.contains(&k) {
-            split.thread.insert(k, v);
-        } else {
-            split.server.insert(k, v);
-        }
-    }
-    split
-}
-
-/// The pool's name for a launch: the same user, program, arguments and server env share one.
-pub fn key(
-    uid: u32,
-    program: &str,
-    args: &[String],
-    server_env: &BTreeMap<String, String>,
-) -> String {
-    let bytes = serde_json::to_vec(&json!([uid, program, args, server_env])).unwrap_or_default();
-    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
-    digest.as_ref().iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Where the pool's sockets are: `<home>/run/codex-pool`, or a short private folder under `/tmp`
@@ -460,12 +411,12 @@ pub fn trip(home: &Path, reason: &str) {
     );
     if let Some(f) = trip_file(home) {
         if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = crate::home_fs::create_dirs(dir);
         }
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let _ = std::fs::write(f, format!("{now}\n{reason}\n"));
+        let _ = crate::home_fs::write(f, format!("{now}\n{reason}\n"));
     }
 }
 
@@ -603,12 +554,14 @@ impl Filter {
 // ---------------------------------------------------------------------------------------------
 // The relay: `acpmux codex-link -- PROGRAM ARGS`.
 
-/// `acpmux codex-link -- PROGRAM ARGS` (and `codex-pool-serve`).
+/// `acpmux codex-link -- PROGRAM ARGS` (and `codex-pool-serve`, `codex-pool-start`).
 pub fn subcommand(args: &[OsString]) -> Option<Result<()>> {
     let rest = args.get(1..).unwrap_or_default();
     match args.first()?.to_str()? {
         LINK_ARG => Some(link_main(rest)),
         SERVE_ARG => Some(serve_main(rest)),
+        #[cfg(unix)]
+        START_ARG => Some(start::start_main(rest)),
         _ => None,
     }
 }
@@ -725,7 +678,7 @@ fn chat_memo(dir: &Path, key: &str, chat: &str) -> PathBuf {
 #[cfg(unix)]
 fn try_lock(path: &Path) -> Result<Option<std::fs::File>> {
     use std::os::fd::AsRawFd as _;
-    let file = std::fs::OpenOptions::new()
+    let file = crate::home_fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
@@ -756,7 +709,7 @@ pub fn take_seat(home: &Path, uid: u32, key: &str, chat: Option<&str>) -> Result
                 if let Some(memo) = &memo
                     && last != Some(shard)
                 {
-                    let _ = std::fs::write(memo, shard.to_string());
+                    let _ = crate::home_fs::write(memo, shard.to_string());
                 }
                 let socket = shard_socket(home, uid, key, shard);
                 return Ok(Seat { socket, shard, _lock: lock });
@@ -771,13 +724,12 @@ pub fn take_seat(_home: &Path, _uid: u32, _key: &str, _chat: Option<&str>) -> Re
     Err(crate::platform::unsupported("the shared Codex app-server"))
 }
 
-/// Run the chat's own `codex app-server` in this process's place.
+/// The chat's own `codex app-server` in this process's place ([`exec::exec_own`]).
 #[cfg(unix)]
-fn exec_own(program: &str, launch: &[String]) -> anyhow::Error {
-    use std::os::unix::process::CommandExt as _;
-    let error = std::process::Command::new(program).args(launch).env_remove(THREAD_ENV).exec();
-    anyhow!("could not run {program}: {error}")
-}
+#[path = "codex_pool_exec.rs"]
+mod exec;
+#[cfg(unix)]
+use exec::exec_own;
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
 
@@ -811,7 +763,7 @@ async fn connect_or_start(
     private_dir(dir)?;
     // One start at a time per key: the lock is held until the server listens.
     let lock_path = socket.with_extension("start.lock");
-    let lock = std::fs::OpenOptions::new()
+    let lock = crate::home_fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
@@ -827,7 +779,8 @@ async fn connect_or_start(
     if let Ok(ws) = connect(socket).await {
         return Ok(ws);
     }
-    let mut keeper = start_keeper(socket, program, launch, server_env)?;
+    // No child of this relay (`codex_pool_start.rs`): it lives on after this chat and its host.
+    let keeper = start::start_keeper(socket, program, launch, server_env)?;
     let deadline = tokio::time::Instant::now() + START_WAIT;
     let ws = loop {
         match connect(socket).await {
@@ -838,101 +791,27 @@ async fn connect_or_start(
             Err(e) => {
                 // A keeper that ended before it listened (a Codex too old for `--listen`): no
                 // wait for the deadline.
-                if let Ok(Some(status)) = keeper.try_wait() {
-                    return Err(e.context(format!("the shared Codex app-server ended: {status}")));
+                if !start::runs(keeper) {
+                    return Err(e.context("the shared Codex app-server ended before it listened"));
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         }
     };
     drop(lock);
-    // Reaped in the background: it lives on after this relay.
-    std::thread::spawn(move || {
-        let _ = keeper.wait();
-    });
     Ok(ws)
 }
 
 #[cfg(unix)]
 fn private_dir(dir: &Path) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    crate::home_fs::create_dir_all(dir, 0o700)?;
     let meta = std::fs::metadata(dir)?;
     anyhow::ensure!(meta.uid() == uid(), "{} is another user's", dir.display());
     if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        crate::home_fs::set_mode(dir, 0o700)?;
     }
     Ok(())
-}
-
-/// Start `acpmux codex-pool-serve SOCKET -- PROGRAM ARGS` with the server env only, in a
-/// session of its own (and on Linux a scope of its own in the sessions slice), so ending the
-/// chat that started it never ends it.
-#[cfg(unix)]
-fn start_keeper(
-    socket: &Path,
-    program: &str,
-    launch: &[String],
-    server_env: &BTreeMap<String, String>,
-) -> Result<std::process::Child> {
-    use std::os::unix::process::CommandExt as _;
-    let me = crate::self_command::SelfCommand::current()?;
-    let mut words: Vec<OsString> =
-        vec![SERVE_ARG.into(), socket.into(), "--".into(), program.into()];
-    words.extend(launch.iter().map(OsString::from));
-    let log =
-        std::fs::OpenOptions::new().create(true).append(true).open(socket.with_extension("log"))?;
-    let home = server_env.get("HOME").map(PathBuf::from).filter(|h| h.is_dir());
-    let build = |argv: Vec<OsString>| -> Result<std::process::Command> {
-        let (first, rest) = argv.split_first().ok_or_else(|| anyhow!("empty command"))?;
-        let mut cmd = std::process::Command::new(first);
-        cmd.args(rest)
-            .env_clear()
-            .envs(server_env)
-            .current_dir(home.clone().unwrap_or_else(|| PathBuf::from("/")))
-            .stdin(std::process::Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log.try_clone()?);
-        // SAFETY: setsid is async-signal-safe.
-        unsafe {
-            cmd.pre_exec(|| {
-                libc::setsid();
-                Ok(())
-            });
-        }
-        Ok(cmd)
-    };
-    let own = me.args(&words);
-    let own: Vec<OsString> = std::iter::once(me.exe.clone().into_os_string()).chain(own).collect();
-    #[cfg(target_os = "linux")]
-    if let Some(runner) = crate::session_scope::scope_runner() {
-        let unit = format!(
-            "acpmux-codex-pool-{}-{}",
-            socket.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
-            std::process::id()
-        );
-        let mut argv: Vec<OsString> = vec![
-            runner.into(),
-            "--user".into(),
-            "--scope".into(),
-            "--quiet".into(),
-            "--collect".into(),
-            format!("--slice={}", crate::session_scope::SESSIONS_SLICE).into(),
-            format!("--unit={unit}").into(),
-            "--".into(),
-        ];
-        argv.extend(own.iter().cloned());
-        // `systemd-run --scope` execs the keeper in the new scope: the same pid.
-        if let Ok(mut child) = build(argv).and_then(|mut c| Ok(c.spawn()?)) {
-            std::thread::sleep(Duration::from_millis(50));
-            match child.try_wait() {
-                // No scope (no user manager): start it without one.
-                Ok(Some(status)) if !status.success() => {}
-                _ => return Ok(child),
-            }
-        }
-    }
-    build(own)?.spawn().context("start the shared Codex app-server")
 }
 
 /// Copy the chat's stdio to the shared server through [`Filter`] until the chat goes. When the
@@ -1245,30 +1124,36 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
     loop {
         // Codex listens on a fresh path; a crashed one leaves its socket file behind.
         let _ = std::fs::remove_file(socket);
-        let mut cmd = tokio::process::Command::new(program);
+        let mut cmd = cmux_process::Command::new(program);
         cmd.args(launch);
         if !launch.iter().any(|a| a.contains(UNLOAD_DELAY_KEY)) {
             // An unsubscribed thread is let go of soon, so another server (an upgrade's, another
             // shard's) can take it when the chat wakes.
             cmd.arg("-c").arg(format!("{UNLOAD_DELAY_KEY}={}", UNLOAD_DELAY.as_secs()));
         }
+        // A `cmux_process` child: dropped while it runs, it and its group are ended and reaped.
         let mut child = cmd
             .arg("--listen")
             .arg(format!("unix://{}", socket.display()))
-            .stdin(std::process::Stdio::null())
+            .stdin(cmux_process::Stdio::null())
             // A group of its own: npm's `codex` is a node launcher with the native server as its
             // child, and a launcher killed outright leaves that child holding the threads.
             .process_group(0)
-            .kill_on_drop(true)
             .spawn()
             .with_context(|| format!("start {program}"))?;
-        let group = child.id();
-        eprintln!("acpmux codex-pool-serve: {} pid {:?}", socket.display(), child.id());
+        let group = Some(child.id());
+        let mut exit = ServerExit::watch(&child);
+        eprintln!("acpmux codex-pool-serve: {} pid {group:?}", socket.display());
         let mut tick = tokio::time::interval(watch);
         tick.tick().await;
         let stop = loop {
             tokio::select! {
-                status = child.wait() => {
+                () = exit.ended(&mut child) => {
+                    // What is left of it (the native server under a killed launcher) goes too,
+                    // so the next one holds every thread. Unreaped yet: the group is still its.
+                    signal_group(group, libc::SIGKILL);
+                    // bounded: `exit.ended` already saw it end and its group is SIGKILLed: only a reap.
+                    let status = child.wait();
                     let now = tokio::time::Instant::now();
                     ends.push_back(now);
                     while ends.front().is_some_and(|t| now.duration_since(*t) > RESTART_WINDOW) {
@@ -1276,13 +1161,10 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                     }
                     eprintln!("acpmux codex-pool-serve: app-server ended: {status:?}; {} in the last {}s",
                               ends.len(), RESTART_WINDOW.as_secs());
-                    // What is left of it (the native server under a killed launcher) goes too,
-                    // so the next one holds every thread.
-                    signal_group(group, libc::SIGKILL);
                     break ends.len() > RESTARTS;
                 }
                 _ = term.recv() => {
-                    end_server(&mut child, group).await;
+                    end_server(&mut child, &mut exit, group).await;
                     return Ok(());
                 }
                 _ = tick.tick() => {
@@ -1294,7 +1176,7 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
                     }
                     if idle >= server_idle {
                         eprintln!("acpmux codex-pool-serve: no loaded thread for {}s; ending", idle.as_secs());
-                        end_server(&mut child, group).await;
+                        end_server(&mut child, &mut exit, group).await;
                         forget_chats(socket);
                         return Ok(());
                     }
@@ -1308,16 +1190,6 @@ async fn serve(socket: &Path, program: &str, launch: &[String]) -> Result<()> {
             return Ok(());
         }
     }
-}
-
-/// End the server as Codex ends on its own (SIGTERM: it finishes what it writes), then kill it.
-#[cfg(unix)]
-async fn end_server(child: &mut tokio::process::Child, group: Option<u32>) {
-    signal_group(group, libc::SIGTERM);
-    if tokio::time::timeout(Duration::from_secs(10), child.wait()).await.is_err() {
-        let _ = child.kill().await;
-    }
-    signal_group(group, libc::SIGKILL);
 }
 
 /// Send `signal` to the server's process group (its id is the server's pid).

@@ -30,7 +30,7 @@ extension LiveWorkspaceCreationBackend {
     }
 
     /// Every tab of a Workspaces row `stamp` gives a time for, as a place. The Mac's Home
-    /// workspace is not a row on the phone (its Home tab is its own), so its tabs are left out.
+    /// workspace is not a row on the phone (its Chief tab is its own), so its tabs are left out.
     private nonisolated static func places(in tree: DaemonTree, _ stamp: (Int) -> (Date?, Int)?) -> [TabAttentionPlace] {
         tree.workspaces.flatMap { workspace in
             workspace.tabStubs.compactMap { tab -> TabAttentionPlace? in

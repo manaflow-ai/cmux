@@ -236,26 +236,30 @@ public struct TerminalCardLiveRefresh: Sendable {
 
 /// Where a terminal card's snapshot sits in its page-sized card view.
 /// TabsKit lays a card out at page size, top-aligned, and shows only the
-/// top `width * 249.3 / 177` points (its card aspect, `OverviewLayout`);
+/// top `width * aspect` points (its card aspect, `tabsKitCardAspect`);
 /// the snapshot moves up so its bottom, the newest rows and the prompt, is
 /// the card's bottom edge (VERIFY-round5 V5-6; the kit's hook for this is
 /// UPSTREAM-REQUESTS U4).
 public struct TerminalCardCrop: Equatable, Sendable {
+    /// TabsKit's card on iPhone (Safari's, 249.3 / 177); a regular width and height gives the page's own.
     public static let cardAspect: CGFloat = 249.3 / 177.0
     public var width: CGFloat
     public var imageHeight: CGFloat
     /// The blank band at the image's bottom (the page's toolbar inset, under
     /// the composer), left below the card's edge.
     public var bottomTrim: CGFloat
+    /// The card's height over its width (`tabsKitCardAspect`).
+    public var aspect: CGFloat
 
-    public init(width: CGFloat, imageHeight: CGFloat, bottomTrim: CGFloat = 0) {
+    public init(width: CGFloat, imageHeight: CGFloat, bottomTrim: CGFloat = 0, aspect: CGFloat = Self.cardAspect) {
         self.width = width
         self.imageHeight = imageHeight
         self.bottomTrim = bottomTrim
+        self.aspect = aspect
     }
 
     /// The part of the card view TabsKit shows.
-    public var visibleHeight: CGFloat { width * Self.cardAspect }
+    public var visibleHeight: CGFloat { width * aspect }
     /// The image's top in the card view (0 or negative).
     public var imageTop: CGFloat { min(0, visibleHeight - (imageHeight - max(0, bottomTrim))) }
 
@@ -290,7 +294,7 @@ public enum TerminalFrameSaveSchedule {
 }
 
 /// The Mac's screen text on a card (qa11 card-a-grid): TabsKit shows only the
-/// top `width * cardAspect` points of the page-sized card view, so a full
+/// top `width * aspect` points of the page-sized card view, so a full
 /// screen drawn from its top lost its last rows and the prompt. The card
 /// shows the last rows that fit (trailing blank rows are the empty screen
 /// below the prompt); a short screen stays at the top like the page.
