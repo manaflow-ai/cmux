@@ -27,7 +27,6 @@ private let settingsModelsLogger = Logger(subsystem: "com.cmuxterm.app.next", ca
 public final class SettingsModels {
     /// acpmux's connection kinds and providers the page draws (`ModelConnection`).
     nonisolated static let kinds: Set<String> = ["codex-login", "claude-login", "subscription", "native-login", "chatgpt-plan", "claude-token", "grok-plan", "copilot-plan", "kimi-plan", "api-key", "endpoint"]
-    nonisolated static let cloudToggleableKinds: Set<String> = ["api-key", "chatgpt-plan", "claude-token", "grok-plan", "copilot-plan", "kimi-plan"]
     nonisolated static let providers: Set<String> = ["openai", "anthropic", "openrouter", "google", "vertex-express", "xai"]
     /// `chatgpt.wait` rounds (each up to 25 s) before an attempt is given up: about 15 minutes.
     nonisolated static let chatgptRounds = 36
@@ -428,8 +427,7 @@ public final class SettingsModels {
                   let instance = params["instance"]?.stringValue,
                   let keyRevision = params["keyRevision"]?.stringValue,
                   connections.contains(where: {
-                      $0["id"]?.stringValue == id
-                          && Self.cloudToggleableKinds.contains($0["kind"]?.stringValue ?? "")
+                      $0["id"]?.stringValue == id && Self.cloudToggleableKinds.contains($0["kind"]?.stringValue ?? "")
                           && $0["credentialInstance"]?.stringValue == instance
                           && $0["keyRevision"]?.stringValue == keyRevision
                   }) else {
