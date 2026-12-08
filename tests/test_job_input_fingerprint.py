@@ -571,7 +571,9 @@ class MacJobInputs(unittest.TestCase):
         def norm(path: str) -> str:
             return path.rstrip("*").rstrip("/")
 
-        for job in MAC_JOBS:
+        # The Release compile lists its product closure's entries at the rev (every path but PRODUCT_EXCLUDES), not
+        # a declared list; test_the_release_compile_keys_the_product_closure_and_fails_closed covers it.
+        for job in WHOLE_TREE_JOBS:
             with self.subTest(job=job):
                 inputs = listed(job)
                 for path in route.FULL_INPUTS + route.VENDORED_PINS:
