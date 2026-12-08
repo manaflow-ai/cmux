@@ -1829,7 +1829,7 @@ class Arm:
                 # One question, two builds: the seeded session, the scroll-frames lane, the relaunch, nothing else.
                 self.report["scroll_only"] = True
                 self.call("perf.probes.enable", {"on": True, "ttl_s": 3600})
-                self.opts.only_lanes = "scroll_frames"
+                self.opts.only_lanes = self.opts.only_lanes or "scroll_frames"
                 self.ensure_targets("lanes")
                 self.lanes()
                 self.survived("lanes")
