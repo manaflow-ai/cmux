@@ -1966,17 +1966,13 @@ struct DaemonControl {
     /// The ticket this registered with, for its Standby sockets (relay_standby.rs).
     ticket: standby::StandbyTicket,
     /// When to register again with a fresh ticket, before this one expires:
-    /// [`RENEW_AT_LIFETIME_FRACTION`] of the ticket's lifetime after it was
+    /// [`cmux_deadline::RENEW_AT_LIFE`] of the ticket's lifetime after it was
     /// fetched (on this machine's monotonic clock, so a skewed wall clock does
     /// not move it). None when the source cannot give a new ticket or the
     /// ticket's lifetime is not readable: such a registration lasts as before.
     renew_at: Option<Instant>,
 }
 
-/// A registration renews when this share of its ticket's lifetime has passed
-/// (200 s of a platform ticket's 300 s), which leaves a third of it for a
-/// renewal that fails to be retried before the relay ends the registration.
-const RENEW_AT_LIFETIME_FRACTION: (u32, u32) = (2, 3);
 /// The wait before trying a failed renewal again.
 const RENEWAL_RETRY: Duration = Duration::from_secs(5);
 
@@ -1988,9 +1984,9 @@ fn renewal_time(
     if !credentials.renews() {
         return None;
     }
-    let (numerator, denominator) = RENEW_AT_LIFETIME_FRACTION;
-    let lifetime = credential.lifetime()?;
-    Some(fetched_at + lifetime * numerator / denominator)
+    // 200 s of a platform ticket's 300 s: a third is left for a renewal that fails to be
+    // retried before the relay ends the registration.
+    Some(cmux_deadline::renew_point(fetched_at, credential.lifetime()?))
 }
 
 async fn authenticate_daemon_control(
