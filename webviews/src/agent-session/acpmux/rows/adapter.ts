@@ -65,7 +65,7 @@ export class ChatAdapter {
         const row = entry.row;
         if (!row) continue;
         held.set(entry.id, row);
-        const body = row.body;
+        const body = row.body as Record<string, unknown> | undefined;
         if (row.kind === "user" && inlineQueueState(body?.inlineQueue) && typeof body?.promptId === "string") {
           inlineAnchors.set(body.promptId, `row-${row.id}`);
         }
@@ -78,7 +78,7 @@ export class ChatAdapter {
         if (!row) continue;
         // A turn's end and its replies read their group row (the turn header): its time, calls, start.
         const group = (row.kind === "notice" || row.kind === "text") && row.group ? held.get(row.group) : undefined;
-        const body = row.body;
+        const body = row.body as Record<string, unknown> | undefined;
         const anchor =
           row.kind === "user" && body?.inlineQueueDelivery === true && typeof body.promptId === "string"
             ? inlineAnchors.get(body.promptId)
