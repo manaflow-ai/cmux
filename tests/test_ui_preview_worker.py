@@ -83,6 +83,18 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
                          ["action-menus", "menu-bar"])
 
+    def test_the_apps_module_shoots_its_extension_scene_host(self):
+        # CmuxNextApps was 62 of the needs-app-build misses in the 11-29 receipts: every extension view draws through
+        # its native scene renderer, so one fixed scene shows a push to any of its files.
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextApps/NativeRender/AppSceneRowNSView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Widgets/AppWidgetTileView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/Localizable.xcstrings"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["apps-scene"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["apps-scene"], "cmux-ui-apps")
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiAppsHost/UiAppsHostMain.swift"])["swift"],
+                         ["apps-scene"])
+
     def test_the_accounts_module_shoots_its_section_host(self):
         for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
                   "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift",

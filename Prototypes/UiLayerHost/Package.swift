@@ -22,6 +22,7 @@ let package = Package(
         .executable(name: "cmux-ui-cloud", targets: ["UiCloudHost"]),
         .executable(name: "cmux-ui-actions", targets: ["UiActionsHost"]),
         .executable(name: "cmux-ui-accounts", targets: ["UiAccountsHost"]),
+        .executable(name: "cmux-ui-apps", targets: ["UiAppsHost"]),
     ],
     dependencies: [
         .package(path: "../../Packages/macOS/CmuxNext"),
@@ -110,6 +111,14 @@ let package = Package(
                 "UiShellShootKit",
             ],
             path: "Sources/UiAccountsHost"
+        ),
+        .executableTarget(
+            name: "UiAppsHost",
+            dependencies: [
+                .product(name: "CmuxNextUiAppsModules", package: "CmuxNext"),
+                "UiShellShootKit",
+            ],
+            path: "Sources/UiAppsHost"
         ),
         .executableTarget(name: "UiLayerSourceWatcher", path: "Sources/UiLayerSourceWatcher"),
         .testTarget(name: "UiLayerHostTests", dependencies: ["UiLayerHost", "UiShellShootKit"]),
