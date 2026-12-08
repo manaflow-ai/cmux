@@ -196,7 +196,7 @@ extension MainPaneGutterSuites {
             let surface = root.themeTokens.surfaceBackground.withAlpha(1)
             await settle(root) { same(sidebarBackground(root), surface) }
             #expect(same(sidebarBackground(root), surface), "\(style): the sidebar is \(sidebarBackground(root)), the window \(surface)")
-            if style == .flat || style == .flatNoBorder {
+            if style == .flat {
                 #expect(Metrics.sidebarBorderWidth > 0, "\(style): the sidebar shows no edge line")
                 #expect(Metrics.sidebarBorderWidth <= 1, "\(style): the sidebar line is \(Metrics.sidebarBorderWidth) pt, not a hairline")
             } else {
