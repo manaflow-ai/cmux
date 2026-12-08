@@ -43,6 +43,9 @@ if [ "$2" = rate_limit ]; then
   esac
   exit 0
 fi
+case "$*" in *"/commits/"*"/statuses"*)
+  echo "${CURRENT_STATE:-}"; exit 0;;
+esac
 case " $DEAD_TOKENS " in *" $GH_TOKEN "*)
   echo "gh: Bad credentials (HTTP 401)" >&2; exit 1;;
 esac
@@ -71,7 +74,8 @@ class LandTierStatusPost(unittest.TestCase):
     def run_post(self, app_token: str, fail: str, state: str = "success", rounds: str = "",
                  script: str = "", pools: str = "", failure: str = "gh: API rate limit exceeded for installation.",
                  max_wait: str = "0", reset: str = "4600", app_reset: str = "", recover: bool = False,
-                 deny: str = "", dead: str = "", limit_green: bool = False) -> tuple[int, list[str], str]:
+                 deny: str = "", dead: str = "", limit_green: bool = False, desc: str = "",
+                 current: str = "") -> tuple[int, list[str], str]:
         script = script or step("Post the land tier status")["run"]
         with tempfile.TemporaryDirectory() as tmp:
             for name, body in {
@@ -94,6 +98,10 @@ class LandTierStatusPost(unittest.TestCase):
                    "SLEEPS": str(Path(tmp, "sleeps")), "DENY_TOKENS": deny, "DEAD_TOKENS": dead}
             if limit_green:
                 env["LAND_STATUS_LIMIT_GREEN"] = "1"
+            if desc:
+                env["DESC"] = desc
+            if current:
+                env["CURRENT_STATE"] = current
             if rounds:
                 env["LAND_STATUS_ROUNDS"] = rounds
             done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30)
@@ -115,6 +123,31 @@ class LandTierStatusPost(unittest.TestCase):
             desc = calls[0].split("description=", 1)[1].rsplit(" -f target_url=", 1)[0]
             self.assertLessEqual(len(desc), 140, (state, desc))
             self.assertTrue(desc, state)
+
+    def test_the_routers_reason_is_the_description(self) -> None:
+        # pr_router.land_status_compile_free: a head with nothing to compile carries success and says why.
+        reason = "Nothing here compiles (docs, plans, prose, measure or test scripts): no land tier"
+        code, calls, out = self.run_post("app", fail="", state="success", desc=reason)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"description={reason}", calls[0])
+
+    def test_a_pending_names_what_starts_the_land_tier(self) -> None:
+        # cmux#77413 waited on a pending that named no next step.
+        code, calls, out = self.run_post("app", fail="", state="pending")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ready-to-land", calls[0])
+        self.assertIn("cmux-ci merge", calls[0])
+
+    def test_a_pending_never_replaces_a_success_at_the_head(self) -> None:
+        # cmux#75287: a slow earlier run's pending landed over the ready-to-land run's success (cmux#75247).
+        code, calls, out = self.run_post("app", fail="", state="pending", current="success")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, [])
+        self.assertIn("already success", out)
+        code, calls, out = self.run_post("app", fail="", state="pending", current="pending")
+        self.assertEqual(len(calls), 1, out)
+        code, calls, out = self.run_post("app", fail="", state="success", current="success")
+        self.assertEqual(len(calls), 1, out)
 
     def test_the_app_token_posts_first(self) -> None:
         code, calls, _ = self.run_post("app", fail="")
@@ -172,6 +205,7 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertFalse(job.get("continue-on-error"))
         self.assertEqual(post["run"], step("Post the land tier status")["run"], "one script for both posts")
         self.assertIn("needs.route.outputs.land_status", post["env"]["STATE"])
+        self.assertIn("needs.route.outputs.land_status_description", post["env"]["DESC"])
         rounds, wait = int(post["env"]["LAND_STATUS_ROUNDS"]), int(post["env"]["LAND_STATUS_RETRY_S"])
         max_wait = int(post["env"]["LAND_STATUS_MAX_WAIT_S"])
         self.assertGreaterEqual(rounds, 2, "transient failures get another attempt")
