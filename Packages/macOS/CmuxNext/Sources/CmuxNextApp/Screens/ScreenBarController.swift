@@ -117,6 +117,7 @@ final class ScreenBarController {
 
     private func handle(_ intent: TabStripIntent) {
         let daemon = content.daemon, services = content.services, workspace = content.workspace
+        recordScreenIntent(intent, services: services, workspace: workspace)
         switch intent {
         case .select(let id):
             ScreenCommands.select(LayoutScreenID(id.rawValue), in: content)
@@ -157,6 +158,32 @@ final class ScreenBarController {
         case .toggleGroupCollapsed, .moveGroup, .addToGroup, .removeFromGroup, .group, .createGroup:
             handleGroup(intent)
         case .moveToNewSplit, .moveToNewColumn, .reorderTabs, .toggleAudioMute, .toggleZoom:
+            break
+        }
+    }
+
+    private func recordScreenIntent(_ intent: TabStripIntent, services: AppServices, workspace: WorkspaceModel) {
+        let wsID = workspace.id
+        let wsKey = workspace.key?.rawValue
+        let winID = content.state.id
+        switch intent {
+        case .select:
+            services.actionJournal.recordUIEvent(kind: .focus, targetKind: "screen", actionID: "screenBar.select", workspaceID: wsID, workspaceKey: wsKey, windowID: winID)
+        case .close, .closeOthers, .closeToRight:
+            services.actionJournal.recordUIEvent(kind: .close, targetKind: "screen", actionID: "screenBar.close", workspaceID: wsID, workspaceKey: wsKey, windowID: winID)
+        case .reorder:
+            services.actionJournal.recordUIEvent(kind: .move, targetKind: "screen", actionID: "screenBar.reorder", workspaceID: wsID, workspaceKey: wsKey, windowID: winID)
+        case .newTab, .duplicate:
+            services.actionJournal.recordUIEvent(kind: .open, targetKind: "screen", actionID: "screenBar.newScreen", workspaceID: wsID, workspaceKey: wsKey, windowID: winID)
+        case .pin:
+            services.actionJournal.recordUIEvent(kind: .pin, targetKind: "screen", actionID: "screenBar.pin", workspaceID: wsID, workspaceKey: wsKey, windowID: winID)
+        case .unpin:
+            services.actionJournal.recordUIEvent(kind: .unpin, targetKind: "screen", actionID: "screenBar.unpin", workspaceID: wsID, workspaceKey: wsKey, windowID: winID)
+        case .renameCommitted(_, let name):
+            services.actionJournal.recordUIEvent(kind: .rename, targetKind: "screen", actionID: "screenBar.rename", workspaceID: wsID, workspaceKey: wsKey, windowID: winID, title: name)
+        case .toggleGroupCollapsed, .moveGroup, .addToGroup, .removeFromGroup, .group, .createGroup:
+            services.actionJournal.recordUIEvent(kind: .command, targetKind: "screenGroup", actionID: "screenBar.group", workspaceID: wsID, workspaceKey: wsKey, windowID: winID)
+        case .rename, .dragBegan, .groupDragBegan, .moveToNewSplit, .moveToNewColumn, .reorderTabs, .toggleAudioMute, .toggleZoom:
             break
         }
     }

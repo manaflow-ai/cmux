@@ -171,4 +171,45 @@ struct ActionJournalTests {
 
         journal.flushSync()
     }
+
+    @Test func userClosedSnapshotHydratesWithoutFullScanAndQueryStopsEarly() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-action-journal-snap-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let rotation = ActionJournalRotation(maxFileBytes: 1024, maxRotatedFiles: 4)
+        let first = ActionJournal(directory: tempDir, rotation: rotation)
+        first.record(ActionJournalRecord(
+            atMs: 1_700_000_000_000,
+            kind: .close,
+            targetKind: "workspace",
+            actionID: "closeWorkspace",
+            actor: "user",
+            actorKind: .user,
+            workspaceID: "ws_snap_1",
+            workspaceKey: "44444444-4444-4444-8444-444444444444"
+        ))
+        for idx in 1...40 {
+            first.record(ActionJournalRecord(
+                atMs: 1_700_000_000_000 + UInt64(idx) * 1000,
+                kind: .focus,
+                targetKind: "pane",
+                actionID: "layout.focusPane",
+                actor: "user",
+                actorKind: .user,
+                paneID: "pane_\(idx)"
+            ))
+        }
+        first.flushSync()
+
+        let reopened = ActionJournal(directory: tempDir, rotation: rotation)
+        reopened.startHydration()
+        reopened.flushSync()
+        #expect(reopened.wasWorkspaceClosedByUser(workspaceID: "ws_snap_1", workspaceKey: "44444444-4444-4444-8444-444444444444"))
+
+        let report = await reopened.flushAndQuery(ActionJournalQuery(limit: 5))
+        #expect(report.entries.count == 5)
+        #expect(report.entries.last?.paneID == "pane_40")
+        #expect(report.total <= 10)
+    }
 }

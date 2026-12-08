@@ -3,12 +3,14 @@ import CmuxNextControl
 import CmuxNextSettings
 import Foundation
 
-/// Control socket handler for `action_history.list` (`cmux history` and `action_history` MCP tool).
+/// Control socket handlers for `action_history.list` and O(1) `action_history.check_closed`.
 ///
-/// Runs completely off the main actor via `ControlMethod.async`: flushes the lock-free ring buffer
-/// on the journal's background queue and returns filtered records merged from app + daemon files.
+/// Runs completely off the main actor via `ControlMethod.async`:
+/// - `action_history.check_closed`: reads the in-memory `UserClosedState` directly (< 1 µs, 0 disk I/O).
+/// - `action_history.list`: flushes the lock-free ring off-main and scans newest-first with early stop.
 struct ActionJournalControl: Sendable {
     static let listMethod = "action_history.list"
+    static let checkClosedMethod = "action_history.check_closed"
 
     let journal: ActionJournal
 
@@ -18,7 +20,24 @@ struct ActionJournalControl: Sendable {
             ControlMethod.async(Self.listMethod) { call in
                 try await control.list(call.params)
             }.withDeadline(.fixed(.seconds(10))),
+            ControlMethod.async(Self.checkClosedMethod) { call in
+                control.checkClosed(call.params)
+            }.withDeadline(.fixed(.seconds(2))),
         ]
+    }
+
+    nonisolated func checkClosed(_ params: [String: JSONValue]) -> JSONValue {
+        let workspaceID = params["workspace"]?.stringValue
+        let workspaceKey = params["workspace_key"]?.stringValue
+        let tabID = params["tab"]?.stringValue
+        var closed = false
+        if workspaceID != nil || workspaceKey != nil {
+            closed = journal.wasWorkspaceClosedByUser(workspaceID: workspaceID, workspaceKey: workspaceKey)
+        }
+        if !closed, let tabID {
+            closed = journal.wasTabClosedByUser(tabID: tabID)
+        }
+        return .object(["closed_by_user": .bool(closed)])
     }
 
     func list(_ params: [String: JSONValue]) async throws -> JSONValue {

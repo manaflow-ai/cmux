@@ -393,3 +393,49 @@ fn relayed_app_agent_origins_are_attributed_as_agents_not_user() {
     );
     assert_eq!(classify_actor(&frontend, "cmux-next:cli"), (ActorKind::Cli, "cli".to_owned()));
 }
+
+#[test]
+fn user_closed_snapshot_and_newest_first_early_stop_query_work() {
+    let dir = TestTempDir::new("snap-early");
+    let config = RotationConfig { max_file_bytes: 512, max_rotated_files: 4 };
+    {
+        let journal = ActionJournal::open_with_config(Some(dir.path()), config);
+        // Close workspace 0 early, then write 40 newer records across multiple rotated segments.
+        let mut close_rec = sample_record(ActionKind::Close, "workspace", "user", ActorKind::User);
+        close_rec.at_ms = 1_700_000_000_000;
+        close_rec.workspace_id = Some("ws_early_closed".to_owned());
+        close_rec.workspace_key = Some("33333333-3333-4333-8333-333333333333".to_owned());
+        assert!(journal.record(close_rec));
+
+        for i in 1..=40u64 {
+            let mut rec = sample_record(ActionKind::Focus, "pane", "user", ActorKind::User);
+            rec.at_ms = 1_700_000_000_000 + i * 1_000;
+            rec.pane_id = Some(format!("pane_{i}"));
+            assert!(journal.record(rec));
+        }
+        journal.flush();
+    }
+
+    // Verify compact user-closed.json snapshot exists (< 4 KiB).
+    let snap_path = store::user_closed_snapshot_path(&dir.path().join(JOURNAL_DIR_NAME));
+    assert!(snap_path.is_file(), "user-closed.json snapshot should exist");
+    let snap_len = std::fs::metadata(&snap_path).map(|m| m.len()).unwrap_or(0);
+    assert!(snap_len > 0 && snap_len < 4096, "snapshot should be tiny, got {snap_len} bytes");
+
+    // Reopen hydrates from user-closed.json in O(1) and remembers ws_early_closed even after rotation.
+    let reopened = ActionJournal::open_with_config(Some(dir.path()), config);
+    assert!(reopened.was_workspace_closed_by_user(
+        Some("ws_early_closed"),
+        Some("33333333-3333-4333-8333-333333333333")
+    ));
+
+    // Newest-first early-stop query for limit=5 returns the newest 5 records without scanning all 41!
+    let resp = reopened.query(&ActionQuery { limit: Some(5), ..ActionQuery::default() });
+    assert_eq!(resp.entries.len(), 5);
+    assert!(
+        resp.total <= 10,
+        "early-stop query should scan far fewer than 41 records, scanned {}",
+        resp.total
+    );
+    assert_eq!(resp.entries.last().and_then(|e| e.pane_id.as_deref()), Some("pane_40"));
+}

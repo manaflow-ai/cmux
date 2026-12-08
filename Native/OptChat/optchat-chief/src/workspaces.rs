@@ -685,11 +685,8 @@ impl Workspaces for AppWorkspaces {
         if key.is_none() && ws_id.is_none() {
             return false;
         }
+        // Fast O(1) in-memory check on the app control socket (0 disk reads).
         let mut params = serde_json::Map::new();
-        params.insert("kind".into(), json!("close"));
-        params.insert("actor".into(), json!("user"));
-        params.insert("target_kind".into(), json!("workspace"));
-        params.insert("limit".into(), json!(1));
         if let Some(k) = key {
             params.insert("workspace_key".into(), json!(k));
         }
@@ -698,14 +695,11 @@ impl Workspaces for AppWorkspaces {
         }
         let req = json!({
             "id": "optchat-check-closed",
-            "method": "action_history.list",
+            "method": "action_history.check_closed",
             "params": Value::Object(params),
         });
         if let Ok(result) = control_call(&self.control, &req, Duration::from_secs(2))
-            && result
-                .get("entries")
-                .and_then(Value::as_array)
-                .is_some_and(|entries| !entries.is_empty())
+            && result.get("closed_by_user").and_then(Value::as_bool) == Some(true)
         {
             return true;
         }

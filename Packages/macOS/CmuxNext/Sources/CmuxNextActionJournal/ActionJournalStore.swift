@@ -13,13 +13,47 @@ public struct ActionJournalRotation: Equatable, Sendable {
     }
 }
 
-/// File-backed JSONL store for `app-actions*.jsonl` (writer) and merged reader
-/// across both `app-actions*.jsonl` and `daemon-actions*.jsonl`.
+/// Compact persisted snapshot of currently user-closed workspaces and tabs (< 4 KiB)
+/// so launch hydrates in < 1 ms without scanning rotated JSONL segments.
+public struct UserClosedSnapshot: Codable, Equatable, Sendable {
+    public var maxSeq: UInt64
+    public var workspaceIDs: [String]
+    public var workspaceKeys: [String]
+    public var tabIDs: [String]
+    public var surfaceIDs: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case maxSeq = "max_seq"
+        case workspaceIDs = "workspace_ids"
+        case workspaceKeys = "workspace_keys"
+        case tabIDs = "tab_ids"
+        case surfaceIDs = "surface_ids"
+    }
+
+    public init(
+        maxSeq: UInt64 = 0,
+        workspaceIDs: [String] = [],
+        workspaceKeys: [String] = [],
+        tabIDs: [String] = [],
+        surfaceIDs: [String] = []
+    ) {
+        self.maxSeq = maxSeq
+        self.workspaceIDs = workspaceIDs
+        self.workspaceKeys = workspaceKeys
+        self.tabIDs = tabIDs
+        self.surfaceIDs = surfaceIDs
+    }
+}
+
+/// File-backed JSONL store for `app-actions*.jsonl` (writer) and newest-first early-stop
+/// reader across both `app-actions*.jsonl` and `daemon-actions*.jsonl`.
 ///
 /// Keeps a persistent POSIX append file descriptor, tracked byte size, and reusable
 /// `JSONEncoder` on the background writer queue so each flush batch performs a single
 /// `write()` syscall with zero per-batch `stat`/`open`/`seek`/`close` churn.
 public final class ActionJournalStore: Sendable {
+    public static let userClosedSnapshotFile = "user-closed.json"
+
     public let directory: URL
     public let rotation: ActionJournalRotation
     public let fileStem: String
@@ -61,6 +95,28 @@ public final class ActionJournalStore: Sendable {
         directory.appendingPathComponent("\(stem ?? fileStem).\(index).jsonl")
     }
 
+    public func userClosedSnapshotURL() -> URL {
+        directory.appendingPathComponent(Self.userClosedSnapshotFile)
+    }
+
+    public func readUserClosedSnapshot() -> UserClosedSnapshot? {
+        guard let data = try? Data(contentsOf: userClosedSnapshotURL()) else { return nil }
+        return try? JSONDecoder().decode(UserClosedSnapshot.self, from: data)
+    }
+
+    public func writeUserClosedSnapshot(_ snapshot: UserClosedSnapshot) {
+        let url = userClosedSnapshotURL()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(snapshot)
+            let tmp = directory.appendingPathComponent("\(Self.userClosedSnapshotFile).tmp.\(getpid())")
+            try data.write(to: tmp, options: .atomic)
+            _ = Darwin.rename(tmp.path, url.path)
+        } catch {
+            // Best-effort snapshot; JSONL remains authoritative.
+        }
+    }
+
     /// Existing segments for `stem`, oldest first.
     public func segmentsOldestFirst(stem: String) -> [URL] {
         let fm = FileManager.default
@@ -78,6 +134,11 @@ public final class ActionJournalStore: Sendable {
             urls.append(active)
         }
         return urls
+    }
+
+    /// Existing segments for `stem`, newest first.
+    public func segmentsNewestFirst(stem: String) -> [URL] {
+        segmentsOldestFirst(stem: stem).reversed()
     }
 
     /// Formats missing UTC timestamps off-main and appends `records` as NDJSON to the
@@ -204,18 +265,62 @@ public final class ActionJournalStore: Sendable {
         }
     }
 
+    /// Newest-first early-stopping query across `app-actions*.jsonl` and `daemon-actions*.jsonl`.
+    /// Stops scanning older segments as soon as `query.limit` matches are collected or `sinceMs` is passed.
+    public func queryNewestFirst(_ query: ActionJournalQuery) -> (entries: [ActionJournalRecord], scanned: Int) {
+        let decoder = JSONDecoder()
+        let cap = query.limit
+        var merged: [ActionJournalRecord] = []
+        var scanned = 0
+
+        for stem in ["app-actions", "daemon-actions"] {
+            var stemMatches: [ActionJournalRecord] = []
+            for url in segmentsNewestFirst(stem: stem) {
+                guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
+                var hitBeforeSince = false
+                for line in data.split(separator: 0x0A, omittingEmptySubsequences: true).reversed() {
+                    guard let record = try? decoder.decode(ActionJournalRecord.self, from: Data(line)) else {
+                        continue
+                    }
+                    scanned &+= 1
+                    let sanitized = record.sanitized()
+                    if let sinceMs = query.sinceMs, sanitized.atMs < sinceMs {
+                        hitBeforeSince = true
+                        break
+                    }
+                    if query.matches(sanitized) {
+                        stemMatches.append(sanitized)
+                        if stemMatches.count >= cap {
+                            break
+                        }
+                    }
+                }
+                if hitBeforeSince || stemMatches.count >= cap {
+                    break
+                }
+            }
+            merged.append(contentsOf: stemMatches)
+        }
+
+        merged.sort { ($0.atMs, $0.seq) < ($1.atMs, $1.seq) }
+        if merged.count > cap {
+            merged.removeFirst(merged.count - cap)
+        }
+        return (merged, scanned)
+    }
+
     /// Reads and merges all valid records from both `app-actions*.jsonl` and `daemon-actions*.jsonl`.
+    /// Used only as a one-time fallback when `user-closed.json` does not exist yet.
     public func readAll() -> [ActionJournalRecord] {
         let decoder = JSONDecoder()
         var out: [ActionJournalRecord] = []
         for stem in ["app-actions", "daemon-actions"] {
             for url in segmentsOldestFirst(stem: stem) {
-                guard let data = try? Data(contentsOf: url),
-                      let text = String(data: data, encoding: .utf8) else { continue }
-                for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-                    guard let lineData = line.data(using: .utf8),
-                          let record = try? decoder.decode(ActionJournalRecord.self, from: lineData)
-                    else { continue }
+                guard let data = try? Data(contentsOf: url), !data.isEmpty else { continue }
+                for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
+                    guard let record = try? decoder.decode(ActionJournalRecord.self, from: Data(line)) else {
+                        continue
+                    }
                     out.append(record.sanitized())
                 }
             }

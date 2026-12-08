@@ -84,74 +84,29 @@ pub(super) fn begin(mux: &Mux, client: u64, cmd: &Command) -> Option<TrackedV12C
             (ActionKind::Close, "tab", "close-surface")
         }
         Command::RenameSurface { surface, name } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             title = Some(name.clone());
             (ActionKind::Rename, "tab", "rename-surface")
         }
         Command::SetTabPinned { surface, pinned } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (
                 if *pinned { ActionKind::Pin } else { ActionKind::Unpin },
                 "tab",
                 if *pinned { "set-tab-pinned" } else { "set-tab-unpinned" },
             )
         }
-        Command::SelectTab { pane, .. } => {
-            if let Some(p) = pane {
-                resolve_pane_ids(mux, *p, &mut workspace_id, &mut workspace_key, &mut pane_id);
-            }
-            (ActionKind::Focus, "tab", "select-tab")
-        }
+        Command::SelectTab { .. } => (ActionKind::Focus, "tab", "select-tab"),
         Command::MoveTab { surface, .. } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (ActionKind::Move, "tab", "move-tab")
         }
         Command::MoveTabToWorkspace { surface, .. } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (ActionKind::Move, "tab", "move-tab-to-workspace")
         }
         Command::MoveTabToNewWorkspace { surface, name, .. } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             title.clone_from(name);
             (ActionKind::Move, "tab", "move-tab-to-new-workspace")
         }
@@ -172,11 +127,8 @@ pub(super) fn begin(mux: &Mux, client: u64, cmd: &Command) -> Option<TrackedV12C
             (ActionKind::Reopen, "tabGroup", "reopen-saved-tab-group")
         }
 
-        // Panes & layout
-        Command::NewPane { pane, .. } => {
-            resolve_pane_ids(mux, *pane, &mut workspace_id, &mut workspace_key, &mut pane_id);
-            (ActionKind::Split, "pane", "new-pane")
-        }
+        // Panes & layout (avoid extra session lock on non-close ops)
+        Command::NewPane { .. } => (ActionKind::Split, "pane", "new-pane"),
         Command::NewPaneRight(_) => (ActionKind::Split, "pane", "new-pane-right"),
         Command::Split(_) => (ActionKind::Split, "pane", "split"),
         Command::NewRow(_) => (ActionKind::Split, "pane", "new-row"),
@@ -184,33 +136,15 @@ pub(super) fn begin(mux: &Mux, client: u64, cmd: &Command) -> Option<TrackedV12C
             resolve_pane_ids(mux, *pane, &mut workspace_id, &mut workspace_key, &mut pane_id);
             (ActionKind::Close, "pane", "close-pane")
         }
-        Command::RenamePane { pane, name } => {
-            resolve_pane_ids(mux, *pane, &mut workspace_id, &mut workspace_key, &mut pane_id);
+        Command::RenamePane { name, .. } => {
             title = Some(name.clone());
             (ActionKind::Rename, "pane", "rename-pane")
         }
-        Command::FocusPane { pane } => {
-            resolve_pane_ids(mux, *pane, &mut workspace_id, &mut workspace_key, &mut pane_id);
-            (ActionKind::Focus, "pane", "focus-pane")
-        }
-        Command::FocusDirection { pane, .. } => {
-            if let Some(p) = pane {
-                resolve_pane_ids(mux, *p, &mut workspace_id, &mut workspace_key, &mut pane_id);
-            }
-            (ActionKind::Focus, "pane", "focus-direction")
-        }
-        Command::SwapPane { pane, .. } => {
-            resolve_pane_ids(mux, *pane, &mut workspace_id, &mut workspace_key, &mut pane_id);
-            (ActionKind::Move, "pane", "swap-pane")
-        }
-        Command::ZoomPane { pane, .. } => {
-            if let Some(p) = pane {
-                resolve_pane_ids(mux, *p, &mut workspace_id, &mut workspace_key, &mut pane_id);
-            }
-            (ActionKind::Command, "pane", "zoom-pane")
-        }
-        Command::SetColumnDock { pane, dock, .. } => {
-            resolve_pane_ids(mux, *pane, &mut workspace_id, &mut workspace_key, &mut pane_id);
+        Command::FocusPane { .. } => (ActionKind::Focus, "pane", "focus-pane"),
+        Command::FocusDirection { .. } => (ActionKind::Focus, "pane", "focus-direction"),
+        Command::SwapPane { .. } => (ActionKind::Move, "pane", "swap-pane"),
+        Command::ZoomPane { .. } => (ActionKind::Command, "pane", "zoom-pane"),
+        Command::SetColumnDock { dock, .. } => {
             (if *dock { ActionKind::Pin } else { ActionKind::Unpin }, "pane", "set-column-dock")
         }
         Command::ApplyLayout { .. } => (ActionKind::Command, "layout", "apply-layout"),
@@ -255,65 +189,25 @@ pub(super) fn begin(mux: &Mux, client: u64, cmd: &Command) -> Option<TrackedV12C
             (ActionKind::Typing, "surface", "terminal.send_key")
         }
 
-        // Daemon browser commands
+        // Daemon browser commands (no extra session lock)
         Command::BrowserNavigate { surface, .. } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (ActionKind::Command, "browser", "browser-navigate")
         }
         Command::BrowserBack { surface } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (ActionKind::Command, "browser", "browser-back")
         }
         Command::BrowserForward { surface } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (ActionKind::Command, "browser", "browser-forward")
         }
         Command::BrowserReload { surface } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (ActionKind::Command, "browser", "browser-reload")
         }
         Command::BrowserActivate { surface } => {
-            resolve_surface_ids(
-                mux,
-                *surface,
-                &mut workspace_id,
-                &mut workspace_key,
-                &mut tab_id,
-                &mut pane_id,
-                &mut surface_id,
-            );
+            surface_id = Some(format!("surface_{surface}"));
             (ActionKind::Focus, "browser", "browser-activate")
         }
         Command::Notify { .. } => (ActionKind::Command, "notification", "notify"),

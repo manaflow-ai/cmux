@@ -319,14 +319,25 @@ impl ActionJournal {
         let mut next_seq = 1u64;
         let mut app_tail = store::AppTailState::default();
         if let Some(journal_dir) = dir.as_deref() {
-            let existing = store::read_all_from_dir(journal_dir, rotation.max_rotated_files);
-            for record in &existing {
-                closed_index.apply(record);
-                if record.seq >= next_seq {
-                    next_seq = record.seq.saturating_add(1);
+            if let Some(snap) = store::read_user_closed_snapshot(journal_dir) {
+                // O(1) startup: < 4 KiB snapshot instead of scanning up to 40 MiB of JSONL.
+                closed_index.workspace_ids.extend(snap.workspace_ids);
+                closed_index.workspace_keys.extend(snap.workspace_keys);
+                closed_index.tab_ids.extend(snap.tab_ids);
+                closed_index.surface_ids.extend(snap.surface_ids);
+                next_seq = snap.max_seq.saturating_add(1).max(1);
+                // Pick up any app-actions written after the snapshot.
+                app_tail = store::init_app_tail_to_current(journal_dir);
+            } else {
+                let existing = store::read_all_from_dir(journal_dir, rotation.max_rotated_files);
+                for record in &existing {
+                    closed_index.apply(record);
+                    if record.seq >= next_seq {
+                        next_seq = record.seq.saturating_add(1);
+                    }
                 }
+                app_tail = store::init_app_tail_to_current(journal_dir);
             }
-            app_tail = store::init_app_tail_to_current(journal_dir);
         }
         let shared = Arc::new(Shared {
             ring: LockFreeRing::new(),
@@ -559,22 +570,28 @@ impl ActionJournal {
     }
 
     /// Queries the journal (flushing any buffered daemon entries first and
-    /// merging both app and daemon JSONL files).
+    /// scanning app + daemon JSONL files newest-first with early termination).
     pub fn query(&self, query: &ActionQuery) -> ActionQueryResponse {
         self.flush();
-        let (records, disk_bytes, dir) = match self.shared.dir.as_deref() {
-            Some(dir) => (
-                store::read_all_from_dir(dir, self.shared.rotation.max_rotated_files),
-                store::disk_bytes_in_dir(dir, self.shared.rotation.max_rotated_files),
-                Some(dir.display().to_string()),
-            ),
+        let (entries, total, disk_bytes, dir) = match self.shared.dir.as_deref() {
+            Some(dir) => {
+                let (entries, scanned) = store::query_dir_newest_first(
+                    dir,
+                    self.shared.rotation.max_rotated_files,
+                    query,
+                );
+                let disk_bytes =
+                    store::disk_bytes_in_dir(dir, self.shared.rotation.max_rotated_files);
+                (entries, scanned, disk_bytes, Some(dir.display().to_string()))
+            }
             None => {
                 let mem = self.shared.in_memory.lock().recover_poison();
-                (mem.iter().cloned().collect(), 0, None)
+                let all: Vec<ActionRecord> = mem.iter().cloned().collect();
+                let total = all.len();
+                let entries = store::filter_records(all, query);
+                (entries, total, 0, None)
             }
         };
-        let total = records.len();
-        let entries = store::filter_records(records, query);
         ActionQueryResponse { dir, disk_bytes, dropped: self.shared.ring.dropped(), total, entries }
     }
 
@@ -623,15 +640,38 @@ fn writer_loop(shared: Arc<Shared>) {
         };
         shared.flush_pending.store(false, Ordering::Release);
 
+        let mut closed_dirty = false;
+        let mut max_seq = 0u64;
         loop {
             batch.clear();
             let drained = shared.ring.drain_into(&mut batch);
             if drained == 0 {
                 break;
             }
+            for rec in &batch {
+                if rec.seq > max_seq {
+                    max_seq = rec.seq;
+                }
+                if rec.is_user() && matches!(rec.kind.as_str(), "close" | "reopen" | "open") {
+                    closed_dirty = true;
+                }
+            }
             if let Some(writer) = writer.as_mut() {
                 let _ = writer.append_batch(&mut batch);
             }
+        }
+        if closed_dirty
+            && let Some(dir) = shared.dir.as_deref()
+            && let Ok(index) = shared.closed_index.read()
+        {
+            let _ = store::write_user_closed_snapshot(
+                dir,
+                max_seq,
+                &index.workspace_ids,
+                &index.workspace_keys,
+                &index.tab_ids,
+                &index.surface_ids,
+            );
         }
 
         let mut wake = shared.wake_lock.lock().recover_poison();

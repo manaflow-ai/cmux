@@ -1,16 +1,20 @@
 //! Append-only JSONL file writer with size rotation, persistent append handle,
-//! incremental cross-process tailing, and merged reader across
-//! `daemon-actions*.jsonl` and `app-actions*.jsonl`.
+//! tiny `user-closed.json` O(1) startup snapshot, incremental cross-process tailing,
+//! and newest-first early-stop reader across `daemon-actions*.jsonl` and `app-actions*.jsonl`.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use serde::{Deserialize, Serialize};
+
 use super::{ActionQuery, ActionRecord, format_iso8601_utc_ms};
 
 pub const DAEMON_FILE_STEM: &str = "daemon-actions";
 pub const APP_FILE_STEM: &str = "app-actions";
+pub const USER_CLOSED_SNAPSHOT_FILE: &str = "user-closed.json";
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 pub const DEFAULT_MAX_ROTATED_FILES: usize = 4;
 
@@ -27,6 +31,54 @@ impl Default for RotationConfig {
             max_rotated_files: DEFAULT_MAX_ROTATED_FILES,
         }
     }
+}
+
+/// Compact persisted snapshot of user-closed workspaces/tabs/surfaces so daemon
+/// and app startup load in < 1 ms (< 4 KiB) without scanning 40 MiB of JSONL.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UserClosedSnapshot {
+    #[serde(default)]
+    pub max_seq: u64,
+    #[serde(default)]
+    pub workspace_ids: Vec<String>,
+    #[serde(default)]
+    pub workspace_keys: Vec<String>,
+    #[serde(default)]
+    pub tab_ids: Vec<String>,
+    #[serde(default)]
+    pub surface_ids: Vec<String>,
+}
+
+pub fn user_closed_snapshot_path(dir: &Path) -> PathBuf {
+    dir.join(USER_CLOSED_SNAPSHOT_FILE)
+}
+
+pub fn read_user_closed_snapshot(dir: &Path) -> Option<UserClosedSnapshot> {
+    let bytes = fs::read(user_closed_snapshot_path(dir)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub fn write_user_closed_snapshot(
+    dir: &Path,
+    max_seq: u64,
+    workspace_ids: &HashSet<String>,
+    workspace_keys: &HashSet<String>,
+    tab_ids: &HashSet<String>,
+    surface_ids: &HashSet<String>,
+) -> std::io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let snap = UserClosedSnapshot {
+        max_seq,
+        workspace_ids: workspace_ids.iter().cloned().collect(),
+        workspace_keys: workspace_keys.iter().cloned().collect(),
+        tab_ids: tab_ids.iter().cloned().collect(),
+        surface_ids: surface_ids.iter().cloned().collect(),
+    };
+    let encoded = serde_json::to_vec(&snap).map_err(std::io::Error::other)?;
+    let tmp = dir.join(format!("{USER_CLOSED_SNAPSHOT_FILE}.tmp.{}", std::process::id()));
+    fs::write(&tmp, &encoded)?;
+    fs::rename(&tmp, user_closed_snapshot_path(dir))?;
+    Ok(())
 }
 
 pub fn active_path(dir: &Path, stem: &str) -> PathBuf {
@@ -50,6 +102,13 @@ pub fn segments_oldest_first(dir: &Path, stem: &str, max_rotated: usize) -> Vec<
     if active.is_file() {
         paths.push(active);
     }
+    paths
+}
+
+/// Returns existing segment files for `stem` from newest to oldest.
+pub fn segments_newest_first(dir: &Path, stem: &str, max_rotated: usize) -> Vec<PathBuf> {
+    let mut paths = segments_oldest_first(dir, stem, max_rotated);
+    paths.reverse();
     paths
 }
 
@@ -287,7 +346,7 @@ pub fn read_app_records_incremental(
 }
 
 /// Initializes `tail` to the current end of `app-actions.jsonl` after an
-/// initial full-directory load on daemon startup.
+/// initial load on daemon startup.
 pub fn init_app_tail_to_current(dir: &Path) -> AppTailState {
     let active = active_path(dir, APP_FILE_STEM);
     let Ok(meta) = fs::metadata(&active) else {
@@ -335,8 +394,71 @@ fn read_file_counting_complete(path: &Path, out: &mut Vec<ActionRecord>) -> u64 
     parse_complete_lines(&buf, out) as u64
 }
 
+/// Newest-first early-stopping query across `app-actions*.jsonl` and `daemon-actions*.jsonl`.
+///
+/// Walks each stem from its active segment backwards and stops reading older
+/// segments as soon as `limit` matching records are collected for that stem or
+/// records fall below `query.since_ms`. Returns `(entries_oldest_first, scanned_count)`.
+pub fn query_dir_newest_first(
+    dir: &Path,
+    max_rotated: usize,
+    query: &ActionQuery,
+) -> (Vec<ActionRecord>, usize) {
+    let cap = query.limit.unwrap_or(200).clamp(1, 5000);
+    let mut merged = Vec::new();
+    let mut scanned = 0usize;
+
+    for stem in [APP_FILE_STEM, DAEMON_FILE_STEM] {
+        let mut stem_matches = Vec::new();
+        for path in segments_newest_first(dir, stem, max_rotated) {
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            let mut hit_before_since = false;
+            for line in bytes.rsplit(|&b| b == b'\n') {
+                let Ok(text) = std::str::from_utf8(line) else {
+                    continue;
+                };
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(record) = serde_json::from_str::<ActionRecord>(trimmed) else {
+                    continue;
+                };
+                scanned = scanned.saturating_add(1);
+                let record = record.sanitized();
+                if let Some(since_ms) = query.since_ms
+                    && record.at_ms < since_ms
+                {
+                    hit_before_since = true;
+                    break;
+                }
+                if query.matches(&record) {
+                    stem_matches.push(record);
+                    if stem_matches.len() >= cap {
+                        break;
+                    }
+                }
+            }
+            if hit_before_since || stem_matches.len() >= cap {
+                break;
+            }
+        }
+        merged.extend(stem_matches);
+    }
+
+    merged.sort_by_key(|record| (record.at_ms, record.seq));
+    if merged.len() > cap {
+        let drain_end = merged.len().saturating_sub(cap);
+        merged.drain(..drain_end);
+    }
+    (merged, scanned)
+}
+
 /// Reads and parses all valid JSONL records from both `app-actions*.jsonl` and
-/// `daemon-actions*.jsonl` in `dir`. Corrupt or truncated lines are skipped.
+/// `daemon-actions*.jsonl` in `dir`. Used only as a one-time migration fallback
+/// when `user-closed.json` does not exist yet.
 pub fn read_all_from_dir(dir: &Path, max_rotated: usize) -> Vec<ActionRecord> {
     let mut out = Vec::new();
     for stem in [APP_FILE_STEM, DAEMON_FILE_STEM] {

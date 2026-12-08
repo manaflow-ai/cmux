@@ -27,6 +27,9 @@ final class ActionJournalService {
     private var lastTypingUptimeNs: UInt64 = 0
     private var lastTypingWindowID: ObjectIdentifier?
     private var lastTypingResponderID: ObjectIdentifier?
+    /// O(1) MainActor cache for `ActionID -> (kind, targetKind)` so hot shortcuts
+    /// (`nextSurface`, `focusRight`, `tab.focus`) allocate zero `lowercased()` strings.
+    private var classifiedActionCache: [ActionID: (ActionJournalKind, String)] = [:]
 
     init(environment: AppEnvironment) {
         let dir = Self.resolveDirectory(environment: environment)
@@ -106,8 +109,13 @@ final class ActionJournalService {
 
     /// Records real user clicks on native AppKit controls (`NSControl`) and responder-chain
     /// menu items (`NSMenuItem` not already owned by `ActionRegistry`) via `NSApplication.sendAction`.
-    /// Zero view-tree `hitTest`, never reads control text values.
+    /// Zero view-tree `hitTest`, skips 120 Hz scroller/slider drags and private `_` selectors,
+    /// and never reads control text values.
     func noteSendAction(action: Selector, sender: Any?, services: AppServices) {
+        if NSApp.currentEvent?.type == .leftMouseDragged { return }
+        let selectorName = NSStringFromSelector(action)
+        if selectorName.hasPrefix("_") { return }
+
         let kind: ActionJournalKind
         let targetKind: String
         let actionID: String
@@ -119,14 +127,15 @@ final class ActionJournalService {
             if ActionRegistry.menuRun(of: menuItem) != nil { return }
             kind = .command
             targetKind = "menu"
-            actionID = "menu.\(NSStringFromSelector(action))"
+            actionID = "menu.\(selectorName)"
             entrypoint = "menu"
             window = NSApp.keyWindow
         } else if let control = sender as? NSControl {
-            if control is NSSecureTextField || control is NSTextField { return }
+            if control is NSScroller || control is NSSecureTextField || control is NSTextField { return }
             kind = .click
             targetKind = "control"
-            actionID = Self.controlActionID(for: control, selector: action)
+            let identifier = control.accessibilityIdentifier()
+            actionID = identifier.isEmpty ? "control.\(selectorName)" : "control.\(identifier)"
             entrypoint = "pointer"
             window = control.window ?? NSApp.keyWindow
         } else {
@@ -135,7 +144,6 @@ final class ActionJournalService {
 
         let controller = window.flatMap { win in services.windows.controllers.first { $0.window === win } }
         let workspaceID = controller?.state.workspaceID
-        let workspaceKey = workspaceID.flatMap { services.machines.workspace(id: $0)?.0.key?.rawValue }
 
         journal.record(ActionJournalRecord(
             kind: kind,
@@ -146,7 +154,6 @@ final class ActionJournalService {
             source: "app",
             entrypoint: entrypoint,
             workspaceID: workspaceID,
-            workspaceKey: workspaceKey,
             windowID: controller?.state.id
         ))
     }
@@ -209,10 +216,18 @@ final class ActionJournalService {
     }
 
     private func recordActionRun(id: ActionID, invocation: ActionInvocation, services: AppServices) {
-        let canonical = services.registry.canonicalID(for: id).rawValue
+        let canonicalID = services.registry.canonicalID(for: id)
+        let canonical = canonicalID.rawValue
         let (actorKind, actorName) = Self.classifyActor(invocation: invocation)
         let entrypoint = Self.classifyEntrypoint(invocation: invocation, registry: services.registry)
-        let (kind, targetKind) = Self.classifyAction(canonicalID: canonical)
+        let (kind, targetKind): (ActionJournalKind, String)
+        if let cached = classifiedActionCache[canonicalID] {
+            (kind, targetKind) = cached
+        } else {
+            let computed = Self.classifyAction(canonicalID: canonical)
+            classifiedActionCache[canonicalID] = computed
+            (kind, targetKind) = computed
+        }
 
         let activeWindow = services.windows.active
         let windowID: String? = if case .window = invocation.target?.kind {
@@ -225,7 +240,8 @@ final class ActionJournalService {
         } else {
             activeWindow?.state.workspaceID
         }
-        let workspaceInfo = workspaceID.flatMap { services.machines.workspace(id: $0)?.0 }
+        // Only perform store lookup for workspace-targeted actions (skip on tab/pane hot paths).
+        let workspaceInfo = targetKind == "workspace" ? workspaceID.flatMap { services.machines.workspace(id: $0)?.0 } : nil
         let workspaceKey = workspaceInfo?.key?.rawValue
         let workspaceTitle = workspaceInfo?.title
         let paneID: String? = if case .pane = invocation.target?.kind {
@@ -252,7 +268,7 @@ final class ActionJournalService {
             tabID: tabID,
             paneID: paneID,
             windowID: windowID,
-            title: targetKind == "workspace" ? workspaceTitle : nil
+            title: workspaceTitle
         ))
     }
 
@@ -480,13 +496,5 @@ final class ActionJournalService {
         case .conversation: return "chat"
         case .other(let name): return name.isEmpty ? "surface" : name
         }
-    }
-
-    private static func controlActionID(for control: NSControl, selector: Selector) -> String {
-        let identifier = control.accessibilityIdentifier()
-        if !identifier.isEmpty {
-            return "control.\(identifier)"
-        }
-        return "control.\(NSStringFromSelector(selector))"
     }
 }

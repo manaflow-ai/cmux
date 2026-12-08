@@ -30,15 +30,22 @@ private struct UserClosedState: Sendable {
 /// Non-blocking, lock-free user and agent action journal for the macOS app.
 ///
 /// - Producers call ``record(_:)`` or ``recordTyping(surfaceID:surfaceKind:workspaceID:tabID:paneID:windowID:isSecureInput:)``
-///   from the main thread (or any thread) with zero file I/O and zero mutex contention on the ring buffer.
-/// - Flushing happens strictly off-main on a demand-driven serial `DispatchQueue` woken only when new
-///   records enter the ring (zero periodic timers, zero idle wakeups).
+///   from the main thread (or any thread) with zero file I/O, zero UTC string formatting,
+///   and zero mutex contention on the ring buffer.
+/// - Flushing happens strictly off-main on a demand-driven serial `DispatchQueue` woken only when
+///   new records enter the ring, coalescing normal bursts (250 ms one-shot) while flushing user
+///   closes immediately (zero periodic timers, zero idle wakeups).
+/// - Startup hydration is deferred via ``startHydration()`` (called after the first window frame)
+///   and loads the tiny `user-closed.json` snapshot (< 4 KiB) instead of scanning JSONL logs.
 /// - Privacy rule: typing events record only surface identity + timestamp, never typed text, and are
 ///   suppressed completely whenever secure input / password entry is active.
 public final class ActionJournal: Sendable {
+    private static let coalesceFlushMs = 250
+
     public let store: ActionJournalStore?
     private let ring: LockFreeActionRing<ActionJournalRecord>
     private let flushScheduled = Atomic<Bool>(false)
+    private let hydrated = Atomic<Bool>(false)
     private let nextSeq = Atomic<UInt64>(1)
     private let lastTypingNs = Atomic<UInt64>(0)
     private let lastTypingSurfaceHash = Atomic<UInt64>(0)
@@ -48,6 +55,7 @@ public final class ActionJournal: Sendable {
     private let typingCoalesceNs: UInt64
 
     /// Opens an action journal writing to `<directory>/app-actions.jsonl` (or in-memory if `directory == nil`).
+    /// Does zero disk I/O during `init` so launch TTI is unaffected; call ``startHydration()`` after first frame.
     public init(
         directory: URL?,
         rotation: ActionJournalRotation = ActionJournalRotation(),
@@ -57,32 +65,52 @@ public final class ActionJournal: Sendable {
         self.store = directory.map { ActionJournalStore(directory: $0, rotation: rotation) }
         self.ring = LockFreeActionRing(capacity: ringCapacity)
         self.typingCoalesceNs = UInt64(max(0, typingCoalesceInterval) * 1_000_000_000)
+    }
 
-        if let store = self.store {
-            // Hydrate sequence + user-closed set off-main so launch adds 0ms to MainActor.
-            flushQueue.async { [weak self] in
-                guard let self else { return }
-                let existing = store.readAll()
-                var maxSeq: UInt64 = 0
-                self.closedState.withLock { state in
-                    for record in existing {
-                        state.apply(record)
-                        if record.seq > maxSeq { maxSeq = record.seq }
-                    }
+    /// Hydrates the user-closed set and sequence counter off-main after launch settles.
+    /// Reads only the compact `user-closed.json` snapshot (< 4 KiB) when present.
+    public func startHydration() {
+        guard let store else { return }
+        let (exchanged, _) = hydrated.compareExchange(
+            expected: false,
+            desired: true,
+            ordering: .acquiringAndReleasing
+        )
+        guard exchanged else { return }
+        flushQueue.async { [weak self] in
+            self?.hydrateOnFlushQueue(store: store)
+        }
+    }
+
+    private func hydrateOnFlushQueue(store: ActionJournalStore) {
+        var maxSeq: UInt64 = 0
+        if let snap = store.readUserClosedSnapshot() {
+            maxSeq = snap.maxSeq
+            closedState.withLock { state in
+                state.workspaceIDs.formUnion(snap.workspaceIDs)
+                state.workspaceKeys.formUnion(snap.workspaceKeys)
+                state.tabIDs.formUnion(snap.tabIDs)
+            }
+        } else {
+            let existing = store.readAll()
+            closedState.withLock { state in
+                for record in existing {
+                    state.apply(record)
+                    if record.seq > maxSeq { maxSeq = record.seq }
                 }
-                if maxSeq > 0 {
-                    var current = self.nextSeq.load(ordering: .relaxed)
-                    // wakeup-allow: bounded CAS loop to advance sequence above hydrated max
-                    while current <= maxSeq {
-                        let (ok, observed) = self.nextSeq.weakCompareExchange(
-                            expected: current,
-                            desired: maxSeq &+ 1,
-                            ordering: .relaxed
-                        )
-                        if ok { break }
-                        current = observed
-                    }
-                }
+            }
+        }
+        if maxSeq > 0 {
+            var current = nextSeq.load(ordering: .relaxed)
+            // wakeup-allow: bounded CAS loop to advance sequence above hydrated max
+            while current <= maxSeq {
+                let (ok, observed) = nextSeq.weakCompareExchange(
+                    expected: current,
+                    desired: maxSeq &+ 1,
+                    ordering: .relaxed
+                )
+                if ok { break }
+                current = observed
             }
         }
     }
@@ -101,10 +129,10 @@ public final class ActionJournal: Sendable {
         if record.source == nil {
             record.source = "app"
         }
-        if record.isUser && (record.kind == ActionJournalKind.close.rawValue
+        let affectsClosedState = record.isUser && (record.kind == ActionJournalKind.close.rawValue
             || record.kind == ActionJournalKind.reopen.rawValue
             || record.kind == ActionJournalKind.open.rawValue)
-        {
+        if affectsClosedState {
             closedState.withLock { $0.apply(record) }
         }
         if store == nil {
@@ -121,7 +149,7 @@ public final class ActionJournal: Sendable {
         }
         let accepted = ring.push(record)
         if accepted {
-            scheduleFlushIfNeeded()
+            scheduleFlushIfNeeded(immediate: affectsClosedState)
         }
         return accepted
     }
@@ -156,6 +184,7 @@ public final class ActionJournal: Sendable {
             actionID: "surface.typing",
             actor: "user",
             actorKind: .user,
+            source: "app",
             entrypoint: "key",
             workspaceID: workspaceID,
             workspaceKey: workspaceKey,
@@ -203,14 +232,27 @@ public final class ActionJournal: Sendable {
         }
     }
 
-    private func scheduleFlushIfNeeded() {
+    private func scheduleFlushIfNeeded(immediate: Bool) {
         let (exchanged, _) = flushScheduled.compareExchange(
             expected: false,
             desired: true,
             ordering: .acquiringAndReleasing
         )
-        if exchanged {
+        guard exchanged else {
+            if immediate {
+                flushQueue.async { [weak self] in
+                    self?.drainToDisk()
+                }
+            }
+            return
+        }
+        if immediate {
             flushQueue.async { [weak self] in
+                self?.drainLoop()
+            }
+        } else {
+            // Demand-driven one-shot coalesce: 50 rapid actions -> 1 wakeup + 1 write; 0 wakeups when idle.
+            flushQueue.asyncAfter(deadline: .now() + .milliseconds(Self.coalesceFlushMs)) { [weak self] in
                 self?.drainLoop()
             }
         }
@@ -239,39 +281,61 @@ public final class ActionJournal: Sendable {
         guard let store else { return }
         var batch: [ActionJournalRecord] = []
         batch.reserveCapacity(64)
+        var closedDirty = false
+        var maxSeq: UInt64 = 0
         // wakeup-allow: drains currently published slots then exits immediately
         while true {
             batch.removeAll(keepingCapacity: true)
             let count = ring.drain(into: &batch)
             if count == 0 { break }
+            for rec in batch {
+                if rec.seq > maxSeq { maxSeq = rec.seq }
+                if rec.isUser && (rec.kind == ActionJournalKind.close.rawValue
+                    || rec.kind == ActionJournalKind.reopen.rawValue
+                    || rec.kind == ActionJournalKind.open.rawValue)
+                {
+                    closedDirty = true
+                }
+            }
             try? store.appendBatch(batch)
+        }
+        if closedDirty {
+            let snap = closedState.withLock { state in
+                UserClosedSnapshot(
+                    maxSeq: maxSeq,
+                    workspaceIDs: Array(state.workspaceIDs),
+                    workspaceKeys: Array(state.workspaceKeys),
+                    tabIDs: Array(state.tabIDs)
+                )
+            }
+            store.writeUserClosedSnapshot(snap)
         }
     }
 
     private func buildReport(query: ActionJournalQuery) -> ActionJournalReport {
-        let all: [ActionJournalRecord]
-        let diskBytes: UInt64
-        let dirPath: String?
         if let store {
-            all = store.readAll()
-            diskBytes = store.diskBytes()
-            dirPath = store.directory.path
+            let (entries, scanned) = store.queryNewestFirst(query)
+            return ActionJournalReport(
+                dir: store.directory.path,
+                diskBytes: store.diskBytes(),
+                dropped: ring.droppedCount,
+                total: scanned,
+                entries: entries
+            )
         } else {
-            all = inMemory.withLock { $0 }
-            diskBytes = 0
-            dirPath = nil
+            let all = inMemory.withLock { $0 }
+            var filtered = all.filter { query.matches($0) }
+            if filtered.count > query.limit {
+                filtered.removeFirst(filtered.count - query.limit)
+            }
+            return ActionJournalReport(
+                dir: nil,
+                diskBytes: 0,
+                dropped: ring.droppedCount,
+                total: all.count,
+                entries: filtered
+            )
         }
-        var filtered = all.filter { query.matches($0) }
-        if filtered.count > query.limit {
-            filtered.removeFirst(filtered.count - query.limit)
-        }
-        return ActionJournalReport(
-            dir: dirPath,
-            diskBytes: diskBytes,
-            dropped: ring.droppedCount,
-            total: all.count,
-            entries: filtered
-        )
     }
 
     private static func nowUnixMs() -> UInt64 {
