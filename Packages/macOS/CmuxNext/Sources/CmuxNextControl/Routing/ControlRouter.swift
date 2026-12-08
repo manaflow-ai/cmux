@@ -2,6 +2,42 @@ public import CmuxNextSettings
 import Foundation
 import CmuxNextCompat
 
+/// Summary of a completed mutating control-socket call (off-main), for action journaling.
+/// Never carries typed text, form values, passwords, or script contents.
+public struct ControlMethodEvent: Sendable {
+    public var method: String
+    public var origin: String
+    public var callerAgentSession: String?
+    public var callerApp: String?
+    public var callerTerminal: String?
+    public var callerHomeChat: Bool
+    public var tabID: String?
+    public var workspaceID: String?
+    public var paneID: String?
+
+    public init(
+        method: String,
+        origin: String,
+        callerAgentSession: String? = nil,
+        callerApp: String? = nil,
+        callerTerminal: String? = nil,
+        callerHomeChat: Bool = false,
+        tabID: String? = nil,
+        workspaceID: String? = nil,
+        paneID: String? = nil
+    ) {
+        self.method = method
+        self.origin = origin
+        self.callerAgentSession = callerAgentSession
+        self.callerApp = callerApp
+        self.callerTerminal = callerTerminal
+        self.callerHomeChat = callerHomeChat
+        self.tabID = tabID
+        self.workspaceID = workspaceID
+        self.paneID = paneID
+    }
+}
+
 /// Answers control-socket methods. Transport and authorization live in
 /// `ControlSocketServer`; this type is request -> response, so tests drive
 /// it without a socket.
@@ -101,6 +137,9 @@ public final class ControlRouter: Sendable {
         var targetResolver: TargetResolver?
         /// The local daemon's event sequence after a round trip (`after: "sync"`).
         var syncBarrier: (@Sendable () async throws -> UInt64)?
+        /// Off-main observer for completed mutating control-socket methods (e.g. `browser.page.*`,
+        /// `settings.set`, `notifications.*`) not already recorded by `ActionRegistry`.
+        var methodObserver: (@Sendable (ControlMethodEvent) -> Void)?
     }
 
     /// Maps a validated target to the App's model id, or throws a typed
@@ -152,6 +191,11 @@ public final class ControlRouter: Sendable {
     /// daemon committed before it (the App's `DaemonConnection.eventSequence`).
     public func registerSyncBarrier(_ barrier: @escaping @Sendable () async throws -> UInt64) {
         state.withLock { $0.syncBarrier = barrier }
+    }
+
+    /// Installs an off-main observer notified after mutating control-socket methods succeed.
+    public func setMethodObserver(_ observer: (@Sendable (ControlMethodEvent) -> Void)?) {
+        state.withLock { $0.methodObserver = observer }
     }
 
     var syncBarrier: (@Sendable () async throws -> UInt64)? { state.withLock { $0.syncBarrier } }
@@ -280,7 +324,13 @@ public final class ControlRouter: Sendable {
             var call = ControlCall(request: request, snapshot: snapshot, connection: connection,
                                    deadline: deadline, startsTerminal: startsTerminal, progress: progress, engineStartMark: engineStartMark)
             call.owner = method.owner
-            return .success(try await Self.run(method, call, queue: workQueue))
+            let result = try await Self.run(method, call, queue: workQueue)
+            if let observer = state.withLock({ $0.methodObserver }),
+               Self.shouldObserveControlMethod(method, name: request.method)
+            {
+                observer(Self.makeMethodEvent(request: request, result: result))
+            }
+            return .success(result)
         } catch let error as ControlError {
             return .failure(error.annotated(progress: progress))
         } catch is SettingsWriterDisconnected {
@@ -288,6 +338,42 @@ public final class ControlRouter: Sendable {
         } catch {
             return .failure(ControlError(code: "internal_error", message: String(describing: error)))
         }
+    }
+
+    private static func shouldObserveControlMethod(_ method: ControlMethod, name: String) -> Bool {
+        if case .snapshot = method.body { return false }
+        if name.hasPrefix("debug.") || name.hasPrefix("perf.") || name.hasPrefix("system.")
+            || name.hasPrefix("action_history.") || name == "action.run" || name == "action.batch"
+            || name == "tab.focus" || name == "browser.open_split" || name == "file.open"
+            || name == "resources" || name == "renderers.list" || name == "renderers.profile"
+        {
+            return false
+        }
+        let readSuffixes = [".list", ".get", ".state", ".snapshot", ".read", ".status", ".describe", ".schema", ".search", ".history"]
+        for suffix in readSuffixes where name.hasSuffix(suffix) {
+            return false
+        }
+        return true
+    }
+
+    private static func makeMethodEvent(request: ControlRequest, result: JSONValue) -> ControlMethodEvent {
+        let params = request.params
+        let caller = try? ControlCaller(params)
+        let origin = params["origin"]?.stringValue ?? "cli"
+        let tabID = params["tab"]?.stringValue ?? result["tab"]?.stringValue
+        let workspaceID = params["workspace"]?.stringValue ?? result["workspace"]?.stringValue
+        let paneID = params["pane"]?.stringValue ?? result["pane"]?.stringValue
+        return ControlMethodEvent(
+            method: request.method,
+            origin: origin,
+            callerAgentSession: caller?.agentSession,
+            callerApp: request.callerApp,
+            callerTerminal: caller?.terminalID,
+            callerHomeChat: caller?.homeChat ?? false,
+            tabID: tabID,
+            workspaceID: workspaceID,
+            paneID: paneID
+        )
     }
 
     /// `method_not_found`. An unknown method most often comes from an older

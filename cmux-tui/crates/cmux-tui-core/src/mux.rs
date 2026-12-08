@@ -627,6 +627,8 @@ pub struct Mux {
     /// The history search index (`history-search-v1`), installed by the
     /// binary with its feeds; absent otherwise.
     history_search: OnceLock<crate::history_search::HistorySearch>,
+    /// Lock-free user and agent action journal (persisted to `<session_dir>/action-journal/`).
+    pub action_journal: crate::action_journal::ActionJournal,
     #[cfg(test)]
     client_resize_before_apply: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     #[cfg(test)]

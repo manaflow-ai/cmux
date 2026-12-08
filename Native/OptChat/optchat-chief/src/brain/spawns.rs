@@ -1042,6 +1042,21 @@ impl Brain {
         self.save();
     }
 
+    /// The user explicitly closed workspace `key` (confirmed by the action
+    /// journal): clear live workspace refs and mark `workspace_closed_by_user`
+    /// so neither Chief nor recovery paths silently recreate it.
+    pub(super) fn sub_workspace_user_closed(&mut self, id: &str, key: &str) {
+        if let Some(sub) = self.state.sub_mut(id) {
+            if sub.workspace.as_deref() == Some(key) {
+                sub.workspace = None;
+                sub.ws_id = None;
+            }
+            sub.workspace_closed_by_user = true;
+        }
+        self.save();
+        self.rewatch_permission(id);
+    }
+
     /// Workspace `key` is gone (opening it failed at spawn or on `control
     /// show`, or the user closed it): it has none now, and the next `show` or `hide` opens under a fresh key (a half-made
     /// workspace was closed under this one, and the daemon replays its
@@ -1994,6 +2009,15 @@ impl Brain {
             harness: Some(harness.to_owned()),
             model: None,
         };
+        let was_user_closed = sub.workspace_closed_by_user
+            || self.workspaces.as_ref().is_some_and(|ws| {
+                ws.was_closed_by_user(
+                    sub.workspace
+                        .as_deref()
+                        .or_else(|| sub.workspace_slot.as_ref().map(|s| s.key.as_str())),
+                    sub.ws_id.as_deref(),
+                )
+            });
         if let Some(sub) = self.state.sub_mut(id) {
             sub.status = SubStatus::Queued;
             sub.queued_launch = Some(launch);
@@ -2003,6 +2027,11 @@ impl Brain {
             sub.floor = 0;
             sub.report = None;
             sub.stopped = false;
+            if was_user_closed {
+                sub.workspace_closed_by_user = true;
+                sub.workspace = None;
+                sub.ws_id = None;
+            }
         }
         self.save();
         self.trace.emit(
@@ -2235,8 +2264,9 @@ impl Brain {
                 let report = s.report.as_deref().unwrap_or("");
                 let footer = crate::agent_chat::footer(&s.id);
                 // What the work left to show, for the "After work" rule; a
-                // stopped run's quiet report shows nothing.
-                let block = (show && !s.stopped)
+                // stopped run's quiet report or a workspace the user closed shows nothing
+                // (never tell Chief to recreate a workspace the user explicitly closed).
+                let block = (show && !s.stopped && !s.workspace_closed_by_user)
                     .then(|| crate::show::block_in(report, s.ws_id.as_deref()))
                     .flatten()
                     .map(|b| format!("\n{b}"))
@@ -3441,6 +3471,7 @@ impl Brain {
             launch: s.queued_launch.clone(),
             engine: None,
             extra: (!s.inbox.is_empty()).then(|| inbox_text(&s.inbox)),
+            skip_workspace: s.workspace_closed_by_user,
         };
         queued.engine = match queued.launch.as_ref().and_then(|l| l.harness.as_deref()) {
             Some(harness) => Some(self.engine_on(harness)),
@@ -4075,7 +4106,20 @@ impl Brain {
             || sub.workspace.is_some()
             || sub.session_id.is_none()
             || sub.policy.as_deref() == Some(crate::approval::ASK)
+            || sub.workspace_closed_by_user
         {
+            return;
+        }
+        let slot_key = sub.workspace_slot.as_ref().map(|s| s.key.as_str());
+        if self
+            .workspaces
+            .as_ref()
+            .is_some_and(|w| w.was_closed_by_user(slot_key, sub.ws_id.as_deref()))
+        {
+            if let Some(s) = self.state.sub_mut(id) {
+                s.workspace_closed_by_user = true;
+            }
+            self.save();
             return;
         }
         let (reply, answer) = std::sync::mpsc::channel();

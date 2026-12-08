@@ -73,6 +73,12 @@ pub trait Workspaces: Send + Sync {
     fn locate(&self, _key: &str) -> Option<WorkspaceRef> {
         None
     }
+    /// Whether the user explicitly closed this workspace (checked against the
+    /// cmux action journal). When true, Chief and recovery must not reopen or
+    /// recreate it without an explicit user ask.
+    fn was_closed_by_user(&self, _key: Option<&str>, _ws_id: Option<&str>) -> bool {
+        false
+    }
 }
 
 /// A subagent workspace as the cmux CLI and MCP address it.
@@ -674,6 +680,40 @@ impl Workspaces for AppWorkspaces {
     fn place(&self) -> String {
         "the cmux app on this Mac".to_owned()
     }
+
+    fn was_closed_by_user(&self, key: Option<&str>, ws_id: Option<&str>) -> bool {
+        if key.is_none() && ws_id.is_none() {
+            return false;
+        }
+        let mut params = serde_json::Map::new();
+        params.insert("kind".into(), json!("close"));
+        params.insert("actor".into(), json!("user"));
+        params.insert("target_kind".into(), json!("workspace"));
+        params.insert("limit".into(), json!(1));
+        if let Some(k) = key {
+            params.insert("workspace_key".into(), json!(k));
+        }
+        if let Some(id) = ws_id {
+            params.insert("workspace".into(), json!(id));
+        }
+        let req = json!({
+            "id": "optchat-check-closed",
+            "method": "action_history.list",
+            "params": Value::Object(params),
+        });
+        if let Ok(result) = control_call(&self.control, &req, Duration::from_secs(2))
+            && result
+                .get("entries")
+                .and_then(Value::as_array)
+                .is_some_and(|entries| !entries.is_empty())
+        {
+            return true;
+        }
+        if let Ok(mut client) = LineClient::connect(&self.daemon) {
+            return was_closed_by_user_on_daemon(&mut client, key, ws_id);
+        }
+        false
+    }
 }
 
 /// The daemon capability of workspace groups.
@@ -1100,6 +1140,20 @@ impl Workspaces for DaemonWorkspaces {
         self.holders().find_map(|daemon| locate_by_key(daemon, key))
     }
 
+    fn was_closed_by_user(&self, key: Option<&str>, ws_id: Option<&str>) -> bool {
+        if key.is_none() && ws_id.is_none() {
+            return false;
+        }
+        for daemon in self.holders() {
+            if let Ok(mut client) = LineClient::connect(daemon)
+                && was_closed_by_user_on_daemon(&mut client, key, ws_id)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     fn move_to(&self, key: &str, into_chief_group: bool) -> Result<(), String> {
         match self.target() {
             (daemon, true) => move_personal(daemon, key, into_chief_group),
@@ -1391,6 +1445,12 @@ pub fn adopt_owner_workspaces(owner: &Path, app: &Path) -> Result<usize, String>
             );
             continue;
         }
+        if was_closed_by_user_on_daemon(&mut to, Some(key), ws["id"].as_str()) {
+            eprintln!(
+                "optchat: workspace {key} was closed by the user; skipping adoption so it is not reopened"
+            );
+            continue;
+        }
         match copy_workspace(&mut to, app, ws, key, &group) {
             Ok(()) => {
                 let closed = from.call(json!({"cmd": "close-workspace", "key": key,
@@ -1413,6 +1473,32 @@ pub fn adopt_owner_workspaces(owner: &Path, app: &Path) -> Result<usize, String>
         }
     }
     Ok(moved)
+}
+
+/// Queries the session daemon's action journal (`action-history-check-closed`)
+/// to test whether the user closed this workspace. Returns `false` if the daemon
+/// does not yet support the command or cannot be reached.
+fn was_closed_by_user_on_daemon(
+    client: &mut LineClient,
+    key: Option<&str>,
+    ws_id: Option<&str>,
+) -> bool {
+    if key.is_none() && ws_id.is_none() {
+        return false;
+    }
+    let mut req = serde_json::Map::new();
+    req.insert("cmd".into(), json!("action-history-check-closed"));
+    if let Some(k) = key {
+        req.insert("workspace_key".into(), json!(k));
+    }
+    if let Some(id) = ws_id {
+        req.insert("workspace".into(), json!(id));
+    }
+    client
+        .call(Value::Object(req))
+        .ok()
+        .and_then(|data| data.get("closed_by_user").and_then(Value::as_bool))
+        .unwrap_or(false)
 }
 
 /// Makes tree workspace `ws` (key `key`) in the user's session at `app` (connection `to`) with

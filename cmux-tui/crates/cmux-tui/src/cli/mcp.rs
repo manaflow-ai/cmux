@@ -62,6 +62,7 @@ mod tool_list;
 mod transport;
 mod upstream;
 use scope::{ALLOWED_TOOLS_ENV, allowed_tools};
+mod action_history_tool;
 mod upstream_listing;
 mod usage_insights_tool;
 mod v2_tools;
@@ -1480,6 +1481,9 @@ impl<B: Backend> Server<B> {
             return Ok(result);
         }
         if let Some(result) = usage_insights_tool::call(name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = action_history_tool::call(&self.backend, name, &arguments) {
             return Ok(result);
         }
         if let Some(result) = token_tools::call(name, &arguments) {

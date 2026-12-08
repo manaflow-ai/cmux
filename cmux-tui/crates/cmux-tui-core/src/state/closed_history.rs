@@ -411,6 +411,37 @@ impl Mux {
             None => request.members.clone(),
         };
         let (restore, _) = choose(members, chosen.as_deref())?;
+        // A closed workspace or tab explicitly closed by the user is never reopened by
+        // an agent, CLI script, or automatic recovery without an explicit user ask.
+        if !crate::action_journal::is_user_mutation(mutation) {
+            for member in &restore {
+                let ws_id = member.get("closed_workspace_id").and_then(Value::as_str);
+                let ws_key = member.get("workspace_key").and_then(Value::as_str);
+                if self.action_journal.was_workspace_closed_by_user(ws_id, ws_key) {
+                    anyhow::bail!(
+                        "refused: workspace was closed by the user; agents and recovery may not reopen it without an explicit user ask"
+                    );
+                }
+                if let Some(tab_id) = member.get("tab_id").and_then(Value::as_str)
+                    && self.action_journal.was_tab_closed_by_user(tab_id)
+                {
+                    anyhow::bail!(
+                        "refused: tab {tab_id} was closed by the user; agents and recovery may not reopen it without an explicit user ask"
+                    );
+                }
+                for closed_tab in crate::state::closed_history_query::closed_tabs(
+                    &serde_json::json!({ "members": [member] }),
+                ) {
+                    if let Some(tab_id) = closed_tab.get("tab_id").and_then(Value::as_str)
+                        && self.action_journal.was_tab_closed_by_user(tab_id)
+                    {
+                        anyhow::bail!(
+                            "refused: tab {tab_id} was closed by the user; agents and recovery may not reopen it without an explicit user ask"
+                        );
+                    }
+                }
+            }
+        }
         // A closed pane split off another pane of the same gesture comes back after it.
         let restore = super::closed_pane_split::neighbors_first(restore);
         let all_members = record["members"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -473,6 +504,28 @@ impl Mux {
         )?;
         // Each reopened workspace keeps its agent-home folder (chat files), before its first chat.
         super::agent_home_moves::follow_reopen(&reopened.placements);
+        for member in &restore {
+            let kind_str = member.get("kind").and_then(Value::as_str).unwrap_or("workspace");
+            let ws_id =
+                member.get("closed_workspace_id").and_then(Value::as_str).map(str::to_owned);
+            let ws_key = member.get("workspace_key").and_then(Value::as_str).map(str::to_owned);
+            let tab_id = member.get("tab_id").and_then(Value::as_str).map(str::to_owned);
+            let title = member.get("name").and_then(Value::as_str).map(str::to_owned);
+            self.action_journal.record_mutation(
+                crate::action_journal::ActionKind::Reopen,
+                kind_str,
+                "closed.reopen",
+                &mutation.actor,
+                &mutation.origin,
+                ws_id,
+                ws_key,
+                tab_id,
+                None,
+                None,
+                title,
+                None,
+            );
+        }
         Ok(commit)
     }
 

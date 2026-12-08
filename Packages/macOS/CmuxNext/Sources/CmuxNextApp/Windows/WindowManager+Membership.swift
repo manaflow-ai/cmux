@@ -344,6 +344,14 @@ extension WindowManager {
         }
         guard let controller = controller(for: id) else { return nil }
         if let frame { controller.window?.setFrame(frame, display: true) }
+        services.actionJournal.recordUIEvent(
+            kind: .open,
+            targetKind: "window",
+            actionID: "window.open",
+            workspaceID: workspaces.first,
+            windowID: id,
+            entrypoint: "app"
+        )
         return controller
     }
 
@@ -366,6 +374,13 @@ extension WindowManager {
     /// workspaces then move to the most recent other window, as before.
     /// An incognito window closes for good: its workspaces close too.
     func userClosed(_ id: String) {
+        services.actionJournal.recordUIEvent(
+            kind: .close,
+            targetKind: "window",
+            actionID: "window.close",
+            windowID: id,
+            entrypoint: "pointer"
+        )
         if restoring || !restored { restoreClosed.closed(id) } // the restore must not open it again
         let snapshots = services.sidebarSnapshots
         Task { await snapshots.forget(window: id) }
@@ -385,6 +400,13 @@ extension WindowManager {
             return WindowRegistry.Changes()
         }
         guard let reopened, let controller = controller(for: reopened) else { return false }
+        services.actionJournal.recordUIEvent(
+            kind: .reopen,
+            targetKind: "window",
+            actionID: "window.reopen",
+            windowID: reopened,
+            entrypoint: "app"
+        )
         bringToFront(controller)
         return true
     }

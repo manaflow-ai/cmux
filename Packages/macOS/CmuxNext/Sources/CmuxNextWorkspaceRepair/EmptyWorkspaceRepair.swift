@@ -319,11 +319,16 @@ public final class EmptyWorkspaceRepair {
         if decisions.count > 32 { decisions.removeFirst(decisions.count - 32) }
     }
 
+    /// Optional guard returning true if the user closed `key` in the action journal.
+    /// Prevents reconnect-time refill from resurrecting a user-closed workspace.
+    public var isWorkspaceClosedByUser: ((WorkspaceKey) -> Bool)?
+
     /// Checks `workspace` after a store change. A populated workspace whose last tab closed is closed; a previously
     /// populated one whose host died is refilled. A new empty one gets its first tab (`createFirst`) when `opensFirstTab`
     /// (its window shows it on this Mac), else `WorkspaceContentController` shows its empty page; never after a failure.
     public func check(_ workspace: WorkspaceModel, opensFirstTab: Bool = false, created: @escaping @MainActor (SurfaceID) -> Void) {
         guard let key = workspace.key, isLive(), !Self.isHome(workspace) else { return }
+        if isWorkspaceClosedByUser?(key) == true { return }
         guard !Self.hasPane(workspace) else { return notePopulated(key) }
         if let failed = failureEpochs[key], failed != epoch(), everPopulated.contains(key) { clearFailure(key) }
         guard states[key] == nil, !closeIfEmptied(key), failures[key] == nil, everPopulated.contains(key) || opensFirstTab else { return }

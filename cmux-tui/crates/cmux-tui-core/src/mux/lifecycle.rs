@@ -134,6 +134,7 @@ impl Mux {
         }
         laps.lap("shutdown.host_closes");
         self.config_reload_changed.notify_all();
+        self.action_journal.shutdown();
         self.journal_plugin.shutdown();
         self.journal_kernel.wake_waiters();
         let hook_deadline = Instant::now() + crate::journal_hooks::SHUTDOWN_WAIT;

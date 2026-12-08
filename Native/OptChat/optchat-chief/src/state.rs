@@ -460,6 +460,11 @@ pub struct SubRecord {
         skip_serializing_if = "Option::is_none"
     )]
     pub ws_id: Option<String>,
+    /// True once the action journal or control path confirms the user closed
+    /// this subagent's workspace: Chief and recovery paths must not reopen or
+    /// recreate it without an explicit user ask.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workspace_closed_by_user: bool,
     /// The acpmux peer (a cloud VM) it runs on; None: this machine. Only
     /// local subagents count against the live cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]

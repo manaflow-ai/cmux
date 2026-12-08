@@ -591,6 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cloudBootstrap = nil
         services?.crashRecovery.applicationWillTerminate()
         services?.windows.recordSaver.layoutCache.flushNow() // what the quit's awaited flushes missed: one write, on this thread
+        services?.actionJournal.flushSync()
         services?.crashReporting.reporter.stallSummary.close()  // the open hour's stall counts
         // The release push's socket closes and nothing reconnects (ReleasePushListener).
         services?.updater.stopReleasePush()

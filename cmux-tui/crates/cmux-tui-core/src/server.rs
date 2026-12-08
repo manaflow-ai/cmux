@@ -109,11 +109,13 @@ pub use apps::start_apps_when_ready;
 pub use cmd_workspaces::WORKSPACE_NAME_SOURCE_CAPABILITY;
 pub use conversation_scheduled::start_scheduled_sender;
 #[cfg(unix)]
+mod action_history;
+#[cfg(unix)]
 mod browser_runtime;
 #[path = "server/image_paste.rs"]
 mod image_paste;
-#[cfg(unix)]
 mod scripts;
+mod v12_action_record;
 #[cfg(unix)]
 pub use browser_runtime::BROWSER_RUNTIME_CAPABILITY;
 #[path = "server/window_title.rs"]
