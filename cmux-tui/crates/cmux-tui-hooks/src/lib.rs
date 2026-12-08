@@ -50,6 +50,7 @@ use windows_sys::Win32::System::Threading::{
 #[cfg(test)]
 mod claude_worktree_tests;
 mod codex_trust;
+mod kiro_global;
 mod message_hooks;
 mod resume_offer;
 mod status_conflict;
@@ -275,8 +276,7 @@ const GROK_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
-const KIRO_EVENTS: &[&str] =
-    &["agentSpawn", "userPromptSubmit", "stop", "preToolUse", "postToolUse"];
+const KIRO_EVENTS: &[&str] = &["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"];
 const ANTIGRAVITY_EVENTS: &[&str] =
     &["SessionStart", "PreInvocation", "Stop", "turn-completion", "Notification", "SessionEnd"];
 const ROVODEV_EVENTS: &[&str] = &["on_complete", "on_error", "on_tool_permission"];
@@ -324,6 +324,7 @@ enum Format {
     RovoYaml,
     KimiToml,
     AntigravityJson,
+    KiroGlobalJson { timeout: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -441,10 +442,10 @@ const PROVIDERS: &[Provider] = &[
     Provider {
         id: "kiro",
         binary: "kiro-cli",
-        default_path: ".kiro/agents/cmux.json",
+        default_path: ".kiro/hooks/cmux.json",
         override_env: Some("KIRO_HOME"),
-        override_relative_path: "agents/cmux.json",
-        format: Format::Flat { timeout: COMMAND_HOOK_TIMEOUT_SECONDS },
+        override_relative_path: "hooks/cmux.json",
+        format: Format::KiroGlobalJson { timeout: COMMAND_HOOK_TIMEOUT_SECONDS },
         events: KIRO_EVENTS,
     },
     Provider {
@@ -1580,6 +1581,10 @@ fn install_provider(
             }
             Ok(("installed", changed))
         }
+        Format::KiroGlobalJson { timeout } => {
+            ensure_replaceable_target(path)?;
+            kiro_global::install(path, timeout)
+        }
     }
 }
 
@@ -1697,6 +1702,10 @@ fn uninstall_provider(
             }
             Ok(("absent", changed))
         }
+        Format::KiroGlobalJson { timeout } => {
+            ensure_replaceable_target(path)?;
+            kiro_global::uninstall(path, timeout)
+        }
     }
 }
 
@@ -1771,6 +1780,7 @@ fn provider_status(
             Ok(root) if root.contains_key("cmux") => "installed",
             _ => "absent",
         },
+        Format::KiroGlobalJson { .. } => return kiro_global::status(path),
     };
     Ok((state, false))
 }
