@@ -2303,6 +2303,8 @@ public final class ImmersiveOnboardingController {
 final class ImmersiveStageWindow: NSWindow {
     var acceptsKey: Bool
     var onResignKey: (@MainActor () -> Void)?
+    /// Set by the hand-off while it runs: a stage window taking key is the person back on onboarding.
+    var onBecomeKey: (@MainActor () -> Void)?
 
     init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool, acceptsKey: Bool) {
         self.acceptsKey = acceptsKey
@@ -2314,6 +2316,10 @@ final class ImmersiveStageWindow: NSWindow {
     override func resignKey() {
         super.resignKey()
         onResignKey?()
+    }
+    override func becomeKey() {
+        super.becomeKey()
+        onBecomeKey?()
     }
 }
 
