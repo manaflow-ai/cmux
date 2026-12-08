@@ -1090,16 +1090,12 @@ html.cmux-immersive cmux-live-note {
   font-size: 13.5px;
   font-weight: 500;
 }
-.imm-agents .onb-agent-detail {
-  margin-top: 1px;
+.imm-agents .onb-agents-more {
+  margin: 14px 0 8px;
+  padding-inline: 2px;
   font-size: 11.5px;
-}
-.imm-agents .onb-agent[data-auth="signedIn"]:not([data-install]) .onb-agent-detail,
-.imm-agents .onb-agent[data-ready-state="ready"] .onb-agent-detail {
-  color: #6ce094; /* colour-allow: approved immersive onboarding studio palette */
-}
-.imm-agents .onb-agent-detail.is-error {
-  color: #ff8a80; /* colour-allow: approved immersive onboarding studio palette */
+  font-weight: 500;
+  color: var(--page-text-2);
 }
 .imm-agents .onb-capsule.ui-btn {
   height: 26px;
