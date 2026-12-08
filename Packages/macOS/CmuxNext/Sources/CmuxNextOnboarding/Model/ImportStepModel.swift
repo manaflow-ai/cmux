@@ -249,16 +249,19 @@ public final class ImportStepModel {
             targetChoices = choices
             let destinationIDs = Set(choices.map(\.id))
             // Use saved destinations for new rows. An existing row's missing target means New Profile.
-            targets.merge(earlier.filter { newProfileIDs.contains($0.key) }) { current, _ in current }
-            targets = targets.filter { profileIDs.contains($0.key) && destinationIDs.contains($0.value) }
+            // Built aside and written once, only on a change: a rescan that moves nothing wakes no view.
+            let keptTargets = targets
+                .merging(earlier.filter { newProfileIDs.contains($0.key) }) { current, _ in current }
+                .filter { profileIDs.contains($0.key) && destinationIDs.contains($0.value) }
+            if keptTargets != targets { targets = keptTargets }
             awaitingAccess = awaiting
             // Checked like the rest the first time it is offered; Import asks before anything is read.
             if store, !passwordStore, presetKinds?.contains(.passwords) ?? true { kinds.insert(.passwords) }
             if !store { kinds.remove(.passwords) }
             passwordStore = store
             // A folder grant or rescan can discover new profiles without changing existing selections.
-            selectedProfiles.formIntersection(profileIDs)
-            selectedProfiles.formUnion(newProfileIDs)
+            let keptSelection = selectedProfiles.intersection(profileIDs).union(newProfileIDs)
+            if keptSelection != selectedProfiles { selectedProfiles = keptSelection }
             phase = .ready
         }
     }
