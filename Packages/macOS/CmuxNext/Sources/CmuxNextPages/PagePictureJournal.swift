@@ -9,7 +9,8 @@ import CmuxNextBrowserCore
 /// ```swift
 /// PagePictureJournal.note("kept-picture found")
 /// ```
-public enum PagePictureJournal {
+public struct PagePictureJournal {
+    public init() {}
     /// Writes `line` under the journal's `page-picture` name. The line is not built in a Release build.
     public static func note(_ line: @autoclosure () -> String) {
         #if DEBUG || CMUX_BENCH_HOOKS
