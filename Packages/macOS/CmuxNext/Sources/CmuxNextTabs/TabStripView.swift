@@ -60,7 +60,7 @@ public final class TabStripView: NSView {
     /// A separate pane-type chooser beside +; the plus keeps its default-tab action.
     public var showsNewTabMenuButton = false {
         didSet {
-            newTabMenuButton.isHidden = !showsTypeChooser || !model.showsNewTabButton
+            syncNewTabControlsVisibility()
             applyTokens(animated: false)
         }
     }
@@ -277,13 +277,13 @@ public final class TabStripView: NSView {
 
     typealias Drag = TabStripDrag
     var press: TabStripPress?
-    var drag: TabStripDrag?
+    var drag: TabStripDrag? { didSet { syncNewTabControlsVisibility() } }
     /// Order shown after a local reorder until the model's order changes.
     var orderOverride: [TabID]?
     let reorderSettle = DemandTimer(owner: "TabStrip.reorderSettle")  // ends a reorder the model never shows
     /// Tab torn out of this strip and handed to the App's drag session. Its
     /// slot stays collapsed until the model drops it or the App restores it.
-    var detachedID: TabID?
+    var detachedID: TabID? { didSet { syncNewTabControlsVisibility() } }
     /// The other selected tabs of a multi-tab drag: hidden while it runs (stacked under the
     /// dragged tab), shown again at the drop.
     var dragCompanions: Set<TabID> = []
@@ -291,9 +291,9 @@ public final class TabStripView: NSView {
     var multiReorderTarget: [TabID]?
     private(set) lazy var selectionEscape = TabSelectionEscapeMonitor(strip: self)
     /// Display index of the phantom gap shown for an external drag.
-    var dropPlaceholderIndex: Int?
+    var dropPlaceholderIndex: Int? { didSet { syncNewTabControlsVisibility() } }
     /// Pointer of the external drag, in view coordinates, for edge autoscroll.
-    var phantomPoint: CGPoint?
+    var phantomPoint: CGPoint? { didSet { syncNewTabControlsVisibility() } }
     private(set) lazy var escapeMonitor = TabDragEscapeMonitor(strip: self)
     /// A dropped tab keeps the placeholder's geometry when it arrives.
     var pendingDrop: (id: TabID, x: CGFloat, width: CGFloat)?
@@ -584,7 +584,7 @@ public final class TabStripView: NSView {
         newTabButton.hoverStyle = trailingButtons.hoverStyle
         newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split
         newTabMenuButton.style = trailingButtons
-        newTabMenuButton.isHidden = !showsTypeChooser || !model.showsNewTabButton
+        syncNewTabControlsVisibility()
         updateChooserReveal()
         hoverCard.tokensChanged()
         geometryDidChange()

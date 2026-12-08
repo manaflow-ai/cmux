@@ -1314,6 +1314,67 @@ html.cmux-immersive cmux-live-note {
   overflow-y: auto;
 }
 
+.imm-classic-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: calc(var(--ds-radius-control, 8px) + 4px);
+  background: rgba(255, 255, 255, 0.075);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.imm-classic-card[data-phase="available"] {
+  border-color: rgba(124, 178, 255, 0.34);
+  background: linear-gradient(180deg, rgba(124, 178, 255, 0.11) 0%, rgba(255, 255, 255, 0.06) 100%);
+}
+
+.imm-classic-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.imm-classic-import-btn {
+  background: rgba(255, 255, 255, 0.92);
+  color: #111318;
+  border-color: rgba(255, 255, 255, 0.96);
+  font-weight: 600;
+}
+
+.imm-classic-import-btn:hover {
+  background: #ffffff;
+}
+
+.imm-classic-consent {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.imm-classic-warn {
+  color: #ffb870;
+}
+
+.imm-classic-err {
+  color: #ff8e8e;
+}
+
+.imm-classic-progress {
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.imm-classic-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(124, 178, 255, 0.92);
+  transition: width 180ms ease;
+}
+
 .imm-import-profile-row[data-interactive="true"] {
   transition: background-color 140ms ease, border-color 140ms ease;
 }
