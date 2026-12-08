@@ -105,6 +105,8 @@ enum PageImageBackground {
         if opaque {
             context.setFillColor(color.cgColor)
             context.fill(bounds)
+        } else {
+            context.clear(bounds) // the picture's clear pixels stay clear, whatever the new bitmap held
         }
         context.draw(image, in: bounds)
         return (context.makeImage() ?? image, onMain)
