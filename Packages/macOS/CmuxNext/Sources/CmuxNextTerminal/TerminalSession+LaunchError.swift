@@ -4,7 +4,8 @@ public import Foundation
 /// launch its shell/command, matching `ghostty-next/src/termio/Thread.zig` (lines 158–232):
 /// hide cursor (`\e[?25l`), erase display and home cursor (`\e[2J\e[H`), and print a plain-language
 /// explanation directly inside the terminal surface instead of leaving a silently blank tab.
-public nonisolated enum TerminalLaunchErrorMessage {
+public nonisolated struct TerminalLaunchErrorMessage {
+    public nonisolated init() {}
     /// DECTCEM off (hide cursor) + ED complete (erase display) + CUP home.
     private static let screenPrelude = "\u{1b}[?25l\u{1b}[2J\u{1b}[H"
 
