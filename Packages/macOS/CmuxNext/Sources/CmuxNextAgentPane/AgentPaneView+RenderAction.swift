@@ -131,7 +131,7 @@ extension AgentPaneView {
             let totalChars = folderLine.count + commandLines.reduce(0) { $0 + $1.count }
             if (totalLines > AgentPaneRenderActionValidator.dialogScrollLineThreshold
                 || totalChars > AgentPaneRenderActionValidator.dialogScrollCharThreshold),
-               !commandLines.contains(where: { $0.contains("scroll to inspect") }) {
+               commandLines.first?.hasPrefix("Long command (") != true {
                 lines.append("Long command — scroll to inspect all of it before clicking Run:")
             }
             lines.append(contentsOf: commandLines)

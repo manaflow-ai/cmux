@@ -240,16 +240,26 @@ nonisolated enum AgentPaneRenderActionValidator {
                   let encodedHost = components.percentEncodedHost, !encodedHost.isEmpty else { return nil }
             // Reject percent-encoding in hosts (e.g. `127%2e0%2e0%2e1` or IPv6 zone IDs `%25en0`).
             let rawIsASCII = rawHost.unicodeScalars.allSatisfy(\.isASCII)
-            if rawIsASCII && encodedHost.contains("%") { return nil }
-            var normalized = encodedHost.lowercased()
-            if normalized.hasPrefix("[") && normalized.hasSuffix("]") {
-                normalized = String(normalized.dropFirst().dropLast())
+            if rawHost.contains("%") || (rawIsASCII && encodedHost.contains("%")) { return nil }
+            func stripHost(_ host: String) -> String {
+                var value = host.lowercased()
+                if value.hasPrefix("[") && value.hasSuffix("]") {
+                    value = String(value.dropFirst().dropLast())
+                }
+                while value.hasSuffix(".") { value.removeLast() }
+                return value
             }
-            while normalized.hasSuffix(".") { normalized.removeLast() }
-            guard !normalized.isEmpty, !isObfuscatedIPv4Host(normalized) else { return nil }
+            let normalized = stripHost(encodedHost)
+            let compatHost = rawHost.precomposedStringWithCompatibilityMapping
+                .replacingOccurrences(of: "\u{3002}", with: ".")
+                .replacingOccurrences(of: "\u{FF0E}", with: ".")
+                .replacingOccurrences(of: "\u{FF61}", with: ".")
+            let compatNormalized = stripHost(compatHost)
+            guard !normalized.isEmpty, !compatNormalized.isEmpty,
+                  !isObfuscatedIPv4Host(normalized), !isObfuscatedIPv4Host(compatNormalized) else { return nil }
 
             let display = components.string ?? url.absoluteString
-            let isLoopback = isLoopbackHost(normalized)
+            let isLoopback = isLoopbackHost(normalized) || isLoopbackHost(compatNormalized)
             var warnings: [String] = []
             if isLoopback && components.port == 17320 {
                 let tag = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

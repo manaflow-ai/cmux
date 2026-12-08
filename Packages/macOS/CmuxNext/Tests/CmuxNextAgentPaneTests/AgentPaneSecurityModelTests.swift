@@ -343,6 +343,8 @@ struct AgentPaneSecurityModelTests {
             "http://[::1]:17320/pr-74866",
             "http://[::ffff:127.0.0.1]:17320/pr-74866",
             "http://0.0.0.0:17320/pr-74866",
+            "http://127\u{3002}0\u{3002}0\u{3002}1:17320/pr-74866",
+            "http://\u{FF4C}\u{FF4F}\u{FF43}\u{FF41}\u{FF4C}\u{FF48}\u{FF4F}\u{FF53}\u{FF54}:17320/pr-74866",
         ] {
             if case .openUrl(_, _, let warning, false)? = AgentPaneRenderActionValidator.validateURL(loopbackAlias, linkScheme: "cmux") {
                 #expect(warning?.contains("Tag Opener") == true, "\(loopbackAlias) must trigger Tag Opener warning")

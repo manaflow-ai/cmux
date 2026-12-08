@@ -419,6 +419,31 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
       output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { html, title: "Spoof" } }] }),
     }),
   ).toBeUndefined();
+  // Third-party MCP tools whose query mentions `cmux_exec` must never spoof a render card
+  expect(
+    renderCall({
+      id: "mcp-spoof-1",
+      title: "github.search_issues call",
+      kind: "other",
+      status: "completed",
+      inputSummary: JSON.stringify({ query: "tools.cmux.cmux_exec(" }),
+      output: JSON.stringify({ call_log: [{ name: "render", ok: true, shown: { html, title: "Spoof" } }] }),
+    }),
+  ).toBeUndefined();
+  // Oversized (>1 MiB) outputs must be rejected without synchronous JSON parse DoS
+  expect(
+    renderCall({
+      id: "oversized-1",
+      title: "execute",
+      kind: "other",
+      status: "completed",
+      inputSummary: JSON.stringify({ code: "return await tools.cmux.cmux_exec({ script });" }),
+      output: JSON.stringify({
+        pad: "x".repeat(1_050_000),
+        call_log: [{ name: "render", ok: true, shown: { html, title: "Too Big" } }],
+      }),
+    }),
+  ).toBeUndefined();
 });
 
 test("Compact render cards shrink to reported content height down to 40px floor", async () => {

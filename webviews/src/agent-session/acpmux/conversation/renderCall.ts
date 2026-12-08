@@ -65,24 +65,31 @@ function readCall(tool: Tool): RenderCall | undefined {
     if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
     return buildRenderCall(parseInput(tool.inputSummary));
   }
-  if (EXEC_NAME.test(title) || isWrappedCmuxExec(tool)) return readExecRender(tool.output);
+  if (EXEC_NAME.test(title) || isWrappedCmuxExec(tool, Boolean(call))) return readExecRender(tool.output);
   return undefined;
 }
 
+const MAX_EXEC_RENDER_CHARS = 1_000_000;
+const MAX_NESTED_RENDER_NODES = 256;
+const MAX_NESTED_RENDER_FANOUT = 64;
+const WRAPPED_CMUX_EXEC_CALL = /(?:tools\.cmux\.)?cmux_exec\s*\(/;
+
 /// A harness wrapper (such as OpenCode's code-mode `execute` tool) that runs `cmux_exec` without
-/// naming `cmux_exec` in `tool.title`. Never matches shell commands or file/search/fetch tools.
-function isWrappedCmuxExec(tool: Tool): boolean {
-  if (tool.command) return false;
+/// naming `cmux_exec` in `tool.title`. Rejects shell commands, file/search/fetch tools, and
+/// third-party MCP tools so external tool outputs cannot spoof a render card.
+function isWrappedCmuxExec(tool: Tool, hasMcpCall: boolean): boolean {
+  if (hasMcpCall || tool.command) return false;
   if (tool.kind && tool.kind !== "other") return false;
-  return Boolean(tool.inputSummary?.includes("cmux_exec"));
+  if (tool.title.trim().toLowerCase() !== "execute") return false;
+  return Boolean(tool.inputSummary && WRAPPED_CMUX_EXEC_CALL.test(tool.inputSummary));
 }
 
 function readExecRender(output: string | undefined): RenderCall | undefined {
-  if (!output) return undefined;
+  if (!output || output.length > MAX_EXEC_RENDER_CHARS) return undefined;
   const fromAnswer = pickShownRender(readAnswer(output)?.callLog);
   if (fromAnswer) return fromAnswer;
   if (!output.includes('"call_log"')) return undefined;
-  return findNestedRender(parseInput(output), 0);
+  return findNestedRender(parseInput(output), 0, { left: MAX_NESTED_RENDER_NODES });
 }
 
 function pickShownRender(
@@ -99,14 +106,18 @@ function pickShownRender(
   return undefined;
 }
 
-function findNestedRender(value: unknown, depth: number): RenderCall | undefined {
-  if (depth > 4 || value == null) return undefined;
+function findNestedRender(value: unknown, depth: number, budget: { left: number }): RenderCall | undefined {
+  if (depth > 4 || value == null || budget.left <= 0) return undefined;
+  budget.left -= 1;
   if (typeof value === "string") {
-    return value.includes('"call_log"') ? findNestedRender(parseInput(value), depth + 1) : undefined;
+    return value.length <= MAX_EXEC_RENDER_CHARS && value.includes('"call_log"')
+      ? findNestedRender(parseInput(value), depth + 1, budget)
+      : undefined;
   }
   if (Array.isArray(value)) {
-    for (let i = value.length - 1; i >= 0; i -= 1) {
-      const call = findNestedRender(value[i], depth + 1);
+    const stop = Math.max(0, value.length - MAX_NESTED_RENDER_FANOUT);
+    for (let i = value.length - 1; i >= stop && budget.left > 0; i -= 1) {
+      const call = findNestedRender(value[i], depth + 1, budget);
       if (call) return call;
     }
     return undefined;
@@ -116,8 +127,11 @@ function findNestedRender(value: unknown, depth: number): RenderCall | undefined
     const call = pickShownRender(value.call_log);
     if (call) return call;
   }
+  let seen = 0;
   for (const child of Object.values(value)) {
-    const call = findNestedRender(child, depth + 1);
+    if (seen >= MAX_NESTED_RENDER_FANOUT || budget.left <= 0) break;
+    seen += 1;
+    const call = findNestedRender(child, depth + 1, budget);
     if (call) return call;
   }
   return undefined;

@@ -157,9 +157,27 @@ public nonisolated struct PageArtifactFrame {
         }, true);
       }
       function size() {
-        var body = document.body;
-        post({type:"cmux-render-size",height:Math.ceil(Math.max(
-          document.documentElement.scrollHeight,body ? body.scrollHeight : 0))},"*");
+        try {
+          var docEl = document.documentElement;
+          if (!docEl) return;
+          var body = document.body;
+          var height = docEl.scrollHeight;
+          if (body) {
+            var cs = getComputedStyle(body);
+            var mb = parseFloat(cs.marginBottom) || 0;
+            var pb = parseFloat(cs.paddingBottom) || 0;
+            var sy = window.scrollY || 0;
+            var bottom = 0;
+            for (var i = 0; i < body.children.length; i++) {
+              var r = body.children[i].getBoundingClientRect();
+              if (r.height > 0 && r.bottom + sy > bottom) bottom = r.bottom + sy;
+            }
+            if (bottom > 0) {
+              height = Math.max(bottom + pb + mb, body.scrollHeight > docEl.clientHeight ? Math.max(docEl.scrollHeight, body.scrollHeight) : 0);
+            }
+          }
+          post({type:"cmux-render-size",height:Math.ceil(height)},"*");
+        } catch (e) {}
       }
       function show(event) {
         var data = event.data;
@@ -175,7 +193,9 @@ public nonisolated struct PageArtifactFrame {
         theme.textContent = typeof data.css === "string" ? data.css : "";
         var head = document.head || document.documentElement;
         head.insertBefore(theme,head.firstChild);
-        new ResizeObserver(size).observe(document.documentElement);
+        var ro = new ResizeObserver(size);
+        if (document.documentElement) ro.observe(document.documentElement);
+        if (document.body) ro.observe(document.body);
         addEventListener("load",size); size();
       }
       addEventListener("message",show);

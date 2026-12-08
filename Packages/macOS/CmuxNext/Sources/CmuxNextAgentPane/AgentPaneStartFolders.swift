@@ -136,10 +136,13 @@ public final class AgentPaneStartFolders {
                 guard let home, picked == home else { return AgentPaneModel.transportFailure(.pathInvalid) }
                 return await Self.answerHome(home, confirm: confirm, transport: transport)
             case .aboveHome:
-                let folder = await Task.detached(priority: .userInitiated) {
-                    AcpmuxPathPolicy.canonical(path).flatMap { AcpmuxPathPolicy.isDirectory($0) ? $0 : nil }
+                let (folder, home) = await Task.detached(priority: .userInitiated) {
+                    (AcpmuxPathPolicy.canonical(path).flatMap { AcpmuxPathPolicy.isDirectory($0) ? $0 : nil },
+                     homeFolder.flatMap(AcpmuxPathPolicy.canonical))
                 }.value
-                guard let folder else { return AgentPaneModel.transportFailure(.pathInvalid) }
+                guard let folder, AgentHome.isHomeOrAbove(folder, home: home) else {
+                    return AgentPaneModel.transportFailure(.pathInvalid)
+                }
                 return Self.answerRoot(folder, confirm: confirm, transport: transport)
             case .agentHome: return AgentPaneReply.success(["status": "ok", "cwd": answer.agentHome ?? path])
             case .missing, nil: return AgentPaneModel.folderMissing(path)
@@ -183,12 +186,9 @@ public final class AgentPaneStartFolders {
             transport.remoteHomeChosen.insert(home)
             return AgentPaneReply.success(["status": "ok", "cwd": home])
         case .aboveHome:
-            let rootFolder = answer.skipped?.cwd ?? path
-            if transport.remoteHomeChosen.contains(rootFolder) { return AgentPaneReply.success(["status": "ok", "cwd": rootFolder]) }
-            guard confirm else { return AgentPaneReply.success(["status": "confirm", "reason": "root", "cwd": rootFolder]) }
-            guard transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
-            transport.remoteHomeChosen.insert(rootFolder)
-            return AgentPaneReply.success(["status": "ok", "cwd": rootFolder])
+            // Remote daemons unconditionally reject `agent_session.above_home`, so refuse up front instead of
+            // offering a confirmation that will fail on session start.
+            return AgentPaneReply.success(["status": "refused", "reason": "root", "cwd": answer.skipped?.cwd ?? path])
         case .missing: return AgentPaneModel.folderMissing(path)
         case .agentHome, nil: return AgentPaneReply.success(["status": "ok", "cwd": answer.kind == .seed ? answer.cwd ?? path : path])
         }
