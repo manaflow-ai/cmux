@@ -159,7 +159,10 @@ WAITS = ("mach_msg2_trap", "mach_msg_overwrite", "__psynch_cvwait", "__psynch_mu
 COUNTERS = ("rows_made", "rows_walked", "row_configures", "scroll_realizes", "row_maps", "row_patches", "row_invalidations",
             "ffi_calls", "list_reloads", "section_sets", "rebuilds", "layout_rows", "row_cache_rows", "row_frames",
             "row_views_made", "row_contents_made", "stuck_header_updates", "viewport_rows", "layout_rows_sent",
-            "layout_rows_read", "layout_seeds", "main_ns", "mirror_ns")
+            "layout_rows_read", "layout_seeds", "main_ns", "mirror_ns",
+            # Kept beside the others, read by no row: of the row maps how many gave an equal row, and in how many frame
+            # batches they came; the last three only where the app counts them (an app without one keeps none).
+            "row_maps_unchanged", "row_flushes", "row_batch_runs", "snapshot_rows", "snapshot_rows_main")
 # What a summary and a gate read of a scenario (large_session_summary.flatten): higher is worse for every one.
 GATED = ("dropped_pct", "long_frames_pct", "very_long_frames", "worst_ms", "frame_p95_ms", "main_p95_ms", "main_ms_per_frame",
          "stall_ms", "rows_made_per_frame", "rows_walked_per_frame", "row_configures_per_frame", "ffi_calls_per_frame",
