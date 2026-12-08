@@ -165,6 +165,13 @@ export class ChatSource {
     return true;
   }
 
+  /// Drops every kept/shown v2 window for `chat` so a cold reload reads from the daemon again.
+  evict(chat: string): void {
+    this.kept.delete(chat);
+    if (this.drawing?.chat === chat) this.drawing = undefined;
+    if (this.shown?.chat === chat) this.close();
+  }
+
   /// Opens the chat on the store, or says it is v1: true when its rows come from the store. One
   /// chat at a time, so any other is closed first; a chat already on it stays (a reconnect).
   async choose(chat: string, capabilities: ReadonlySet<string> | undefined): Promise<boolean> {

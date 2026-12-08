@@ -20858,6 +20858,9 @@
       "/_meta/acpmux/worktree": {
         "ty": "json"
       },
+      "/cold": {
+        "ty": "json"
+      },
       "/sessionId": {
         "ty": "json"
       }

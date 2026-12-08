@@ -7573,6 +7573,7 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "cold": true,
         "sessionId": true
       },
       "type": "object"

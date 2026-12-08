@@ -274,7 +274,7 @@ keyed! {
     /// `_acpmux/native_history`.
     NativeHistoryParams: ["sessionId", "before", "mark"];
     /// `_acpmux/prompt_index`.
-    PromptIndexParams: ["sessionId"];
+    PromptIndexParams: ["sessionId", "cold"];
     /// `_acpmux/offer_respond`.
     OfferRespondParams: ["sessionId", "offerId", "outcome", "childSessionId"];
     /// `_acpmux/peer_reconnect`.

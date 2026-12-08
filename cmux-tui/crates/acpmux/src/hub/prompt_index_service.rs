@@ -209,6 +209,14 @@ pub(crate) struct PromptIndexService {
 }
 
 impl PromptIndexService {
+    /// Evicts a session's in-memory prompt index entry and reclaims capacity when empty.
+    pub(crate) fn evict(&self, session_id: &str) {
+        self.memory
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove_id(session_id);
+    }
+
     /// Schedules a self-terminating idle reaper task if one is not already active.
     /// Exits completely (0 timers, 0 bytes) as soon as the hot cache drains.
     fn ensure_reaper(&self) {
@@ -347,10 +355,21 @@ struct NativeFileOutcome {
 }
 
 /// RPC handler for `_acpmux/prompt_index`.
+/// When `cold: true` is passed, evicts the session's in-memory and on-disk prompt-index caches
+/// (plus cached closed summary) and performs a full cold parallel streaming scan.
 pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let session = hub.resolve(crate::server::session_key(params)?)?;
     if session.purged.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(RpcError::invalid_params("no such chat"));
+    }
+    let cold = params.get("cold").and_then(Value::as_bool).unwrap_or(false);
+    let session_dir = hub.store.session_dir(&session.id);
+    if cold {
+        hub.prompt_index_service.evict(&session.id);
+        hub.remove_cached_closed_summary(&session.id);
+        if let Some(dir) = session_dir.as_deref() {
+            let _ = std::fs::remove_file(dir.join(CACHE_FILENAME));
+        }
     }
     let meta = session.meta();
     let last_seq = meta.last_seq;
@@ -370,7 +389,33 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
 
     let hub_ref = Arc::clone(hub);
     let session_id = session.id.clone();
-    let session_dir = hub.store.session_dir(&session.id);
+
+    if cold {
+        let _permit = INDEX_SCANS
+            .acquire()
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        let sid = session_id.clone();
+        let value = tokio::task::spawn_blocking(move || {
+            build_prompt_index(&hub_ref, &sid, session_dir.as_deref(), &native_sources, true)
+        })
+        .await
+        .map_err(|e| RpcError::internal(e.to_string()))??;
+        let arc = Arc::new(value);
+        hub.prompt_index_service
+            .memory
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(
+                session_id,
+                fingerprint,
+                Arc::clone(&arc),
+                Instant::now(),
+                MEMORY_CACHE_IDLE_TTL,
+            );
+        hub.prompt_index_service.ensure_reaper();
+        return Ok((*arc).clone());
+    }
 
     let result = hub
         .prompt_index_service
@@ -380,7 +425,7 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
                 .await
                 .map_err(|e| RpcError::internal(e.to_string()))?;
             tokio::task::spawn_blocking(move || {
-                build_prompt_index(&hub_ref, &session_id, session_dir.as_deref(), &native_sources)
+                build_prompt_index(&hub_ref, &session_id, session_dir.as_deref(), &native_sources, false)
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
@@ -494,13 +539,18 @@ fn build_prompt_index(
     session_id: &str,
     session_dir: Option<&Path>,
     native_sources: &[NativeSourceSpec],
+    cold: bool,
 ) -> Result<Value, RpcError> {
     let started = Instant::now();
     let cache_path = session_dir.map(|d| d.join(CACHE_FILENAME));
-    let mut disk_cache = cache_path
-        .as_deref()
-        .and_then(load_disk_cache)
-        .unwrap_or(DiskPromptCache { schema: CACHE_SCHEMA, files: HashMap::new() });
+    let mut disk_cache = if cold {
+        DiskPromptCache { schema: CACHE_SCHEMA, files: HashMap::new() }
+    } else {
+        cache_path
+            .as_deref()
+            .and_then(load_disk_cache)
+            .unwrap_or(DiskPromptCache { schema: CACHE_SCHEMA, files: HashMap::new() })
+    };
 
     // Run native file scans AND `events-index` read concurrently!
     let (native_outcomes, events_res) = std::thread::scope(|scope| {
@@ -631,6 +681,7 @@ fn build_prompt_index(
             "nativeBytesScanned": total_native_bytes_scanned,
             "cacheHits": cache_hits,
             "durationMs": duration_ms,
+            "cold": cold,
         }
     }))
 }

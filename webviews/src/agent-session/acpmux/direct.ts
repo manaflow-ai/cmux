@@ -15047,6 +15047,65 @@ export class AcpmuxDirectClient {
   /// that fails to attach keeps its drawn tail for `adoptSession` to explain or drop.
   /// Shows and attaches `sessionId`: the chat once attached, undefined when another chat's
   /// selection won. A newer select of this same chat (store sub fell, `chatRows.fell`; re-pick)
+  /// Evicts every client, host, and daemon cache for the currently selected chat and runs a true
+  /// cold initial open from scratch, returning wall-clock timing for benchmarking initial load.
+  async coldReload(): Promise<
+    | {
+        totalMs: number;
+        attachMs: number;
+        promptIndexMs?: number;
+        prompts?: number;
+        nativeBytesScanned?: number;
+        nativeFiles?: number;
+      }
+    | undefined
+  > {
+    const sessionId = this.selectedSessionId;
+    if (!sessionId || this.closed) return undefined;
+    const startedAt = performance.now();
+
+    // 1. Evict all frontend and host caches for this session.
+    forgetTail(sessionId);
+    this.chatRows.evict(sessionId);
+    this.readingAhead.delete(sessionId);
+    this.leftTail = undefined;
+    this.drawn = undefined;
+    this.promptIndex?.cancel?.();
+    this.promptIndex = undefined;
+    this.earlierShown = undefined;
+    this.laterShown = undefined;
+    this.lastPromptIndexStats = undefined;
+    this.coldPromptIndexSessionId = sessionId;
+
+    // 2. Detach cleanly and clear the rendered pane so `select()` runs the true cold initial path.
+    await this.typed("_acpmux/detach", { sessionId }).catch(() => undefined);
+    this.selectedSessionId = undefined;
+    this.resetSessionState("select");
+    this.emit();
+
+    // 3. Re-open from scratch and measure attach + full cold prompt-index completion.
+    const attachStartedAt = performance.now();
+    await this.select(sessionId);
+    const attachMs = Math.round(performance.now() - attachStartedAt);
+
+    // Wait for the cold prompt index read (started during attach/emit) to finish if applicable.
+    const indexRead = this.promptIndex?.sessionId === sessionId ? this.promptIndex.read : undefined;
+    if (indexRead) await indexRead.catch(() => undefined);
+
+    const totalMs = Math.round(performance.now() - startedAt);
+    const stats = this.lastPromptIndexStats;
+    const metrics = {
+      totalMs,
+      attachMs,
+      ...(stats?.durationMs !== undefined ? { promptIndexMs: stats.durationMs } : {}),
+      ...(stats?.prompts !== undefined ? { prompts: stats.prompts } : {}),
+      ...(stats?.nativeBytesScanned !== undefined ? { nativeBytesScanned: stats.nativeBytesScanned } : {}),
+      ...(stats?.nativeFiles !== undefined ? { nativeFiles: stats.nativeFiles } : {}),
+    };
+    console.info("[acpmux] cold reload complete", { sessionId, ...metrics });
+    return metrics;
+  }
+
   /// decides for this one: never undefined while that open attached it (issue 44964: a New Tab's
   /// first send read the superseded open as "cmux did not start a session").
   select(sessionId: string, adopting = false, keepHold?: { key?: number }): Promise<string | undefined> {
@@ -17843,6 +17902,17 @@ export class AcpmuxDirectClient {
   /// Whether the daemon serves the dedicated `_acpmux/prompt_index` endpoint (parallel native +
   /// events-index scanner with singleflight + disk caching); falls back cleanly to `_acpmux/events`.
   private promptIndexEndpointSupported = true;
+  /// When set to a sessionId by `coldReload()`, the next `_acpmux/prompt_index` call passes
+  /// `{ cold: true }` so the daemon evicts in-memory and on-disk caches before scanning.
+  private coldPromptIndexSessionId?: string;
+  /// Stats from the most recent `_acpmux/prompt_index` response (used by `coldReload()` timing).
+  private lastPromptIndexStats?: {
+    durationMs?: number;
+    nativeBytesScanned?: number;
+    nativeFiles?: number;
+    prompts?: number;
+    cold?: boolean;
+  };
 
   /// Reads the full prompt index into `entry`: prefers the dedicated `_acpmux/prompt_index`
   /// endpoint (one call covering both unadopted native transcripts and `events-index`), falling
@@ -17975,7 +18045,12 @@ export class AcpmuxDirectClient {
     };
 
     if (whole && !partial && this.promptIndexEndpointSupported) {
-      void this.request("_acpmux/prompt_index", { sessionId: entry.sessionId }, PROMPT_INDEX_DEADLINE_MS)
+      const cold = this.coldPromptIndexSessionId === entry.sessionId;
+      if (cold) this.coldPromptIndexSessionId = undefined;
+      const params: Record<string, unknown> = cold
+        ? { sessionId: entry.sessionId, cold: true }
+        : { sessionId: entry.sessionId };
+      void this.request("_acpmux/prompt_index", params, PROMPT_INDEX_DEADLINE_MS)
         .then((result: any) => {
           if (this.closed || this.promptIndex !== entry) {
             settle(false);
@@ -17986,6 +18061,16 @@ export class AcpmuxDirectClient {
             readPage(cursor);
             return;
           }
+          const stats = result?.stats;
+          this.lastPromptIndexStats = {
+            ...(typeof stats?.durationMs === "number" ? { durationMs: stats.durationMs } : {}),
+            ...(typeof stats?.nativeBytesScanned === "number"
+              ? { nativeBytesScanned: stats.nativeBytesScanned }
+              : {}),
+            ...(typeof stats?.nativeFiles === "number" ? { nativeFiles: stats.nativeFiles } : {}),
+            prompts: rawPrompts.length,
+            ...(stats?.cold === true ? { cold: true } : {}),
+          };
           const heads: InternalPromptHead[] = [];
           for (const item of rawPrompts) {
             const seq = Number(item?.seq);
