@@ -14,6 +14,9 @@
 #                        (NIGHTLY_NEXT_PREBUILD_GRACE_SECONDS, 150) so the feed's first item carries its deltas,
 #                        then stops it; the post-feed delta step then does its work itself
 #   one-job.sh final-dmg the final DMG where verify-final-dmg.sh, the launch smoke and the size budget read it
+#   one-job.sh final-dmg-verify-start   the final DMG, attached once (final-dmg-mount.sh) for every check
+#                        after it, and verify-final-dmg.sh in the background beside the matrix hand-off upload
+#   one-job.sh final-dmg-verify-join    before the launch smoke: waits for that verify; a failure fails the step
 #   one-job.sh final-feed after the keyed appcast step: this build's appcast and deltas beside it
 #   one-job.sh source    publish-nightly's "Select the build to publish", for this job's own build only
 #   one-job.sh wipe      last: this job's temp files and copies, and its hold on the kept tree; the workspace
@@ -109,10 +112,31 @@ case "${1:-}" in
         echo "::warning title=nightly-next $name::the background $name did not finish; the step that did it before does it"
       fi
     done
+    # The size budget was the last reader of the final DMG's one mount (final-dmg-verify-start); the keyed appcast
+    # step attaches the DMG itself, so the mount goes before it.
+    bash "$(dirname "$0")/final-dmg-mount.sh" detach
     ;;
   final-dmg)
     mkdir -p final-dmg
     cp "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/
+    ;;
+  final-dmg-verify-start)
+    # One attach of the final DMG (and one hdiutil checksum pass) for the verify, the launch smoke, the acpmux soak
+    # and the size budget: each attached it again, and the size budget's attach beside the smoke's was refused
+    # ("attach failed - Resource busy", run 47706480801). The verify (about 1 min of codesign, spctl and notice
+    # reads, no network) runs beside the matrix hand-off upload (about 1.5 min of network), not before it.
+    bash "$0" final-dmg
+    lines="$(bash "$(dirname "$0")/final-dmg-mount.sh" attach "final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg")"
+    while IFS= read -r line; do
+      export "${line?}"
+      printf '%s\n' "$line" >> "${GITHUB_ENV:-/dev/null}"
+    done <<< "$lines"
+    python3 "$(dirname "$0")/../background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
+      -- bash "$(dirname "$0")/verify-final-dmg.sh"
+    ;;
+  final-dmg-verify-join)
+    python3 "$(dirname "$0")/../background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
+      --timeout "${VERIFY_JOIN_SECONDS:-900}"
     ;;
   final-feed)
     cp appcast*.xml final-dmg/

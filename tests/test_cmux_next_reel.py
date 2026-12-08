@@ -341,7 +341,7 @@ class SignatureTests(unittest.TestCase):
             key, public = keypair(tmp)
             notes = write(tmp / "100.json", NOTES)
             subprocess.run([sys.executable, str(RELEASE_NOTES), "sign", "--key", str(key), str(notes)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             done = reel("--build", "100", "--notes", str(notes), "--public-key", public,
                         "--tree", str(write(tmp / "t.json", TREE)), "--out", str(tmp / "out"), "--dry-run")
             self.assertEqual(done.returncode, 0, done.stderr)
@@ -355,7 +355,7 @@ class SignatureTests(unittest.TestCase):
             key, _ = keypair(tmp)
             notes = write(tmp / "100.json", NOTES)
             subprocess.run([sys.executable, str(RELEASE_NOTES), "sign", "--key", str(key), str(notes)],
-                           check=True, capture_output=True)
+                           check=True, capture_output=True, stdin=subprocess.DEVNULL)
             done = reel("--build", "100", "--notes", str(notes), "--tree", str(write(tmp / "t.json", TREE)),
                         "--out", str(tmp / "out"), "--dry-run")
             self.assertEqual(done.returncode, 1)
