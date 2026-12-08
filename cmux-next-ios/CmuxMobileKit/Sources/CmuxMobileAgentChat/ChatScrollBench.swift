@@ -765,8 +765,9 @@ final class ChatScrollBench: NSObject {
                     stats.traveled += Double(abs(target - offset))
                 }
             } else {
-                if shown.isEmpty {
-                    // Nothing to hold in place yet.
+                if shown.isEmpty || !list.placeSettled {
+                    // Nothing to hold in place yet (or the rows on screen are the ones the reader
+                    // left, kept until the page at the place is in).
                     checksAnchors = false
                     landRun = 0
                     landAt = nil

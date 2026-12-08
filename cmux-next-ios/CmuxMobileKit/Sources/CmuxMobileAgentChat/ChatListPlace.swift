@@ -150,9 +150,16 @@ extension ChatTranscriptList {
         placeSeeks = false
         guard let wanted = wantedPlace, let geometry = placeGeometry(), geometry.row > 0 else { return show(rowsFrom: 0) }
         let scrolled = wanted * geometry.range - geometry.row * CGFloat(geometry.before)
-        placeReached = scrolled >= -0.5 && scrolled <= max(0, geometry.content - geometry.visible) + 0.5
+        // The page holds the place (pages are whole, and its first turns go in before the rest
+        // have their heights): the nearest of its rows is the place, and the rows that follow go
+        // in under the reader without moving them. A finger that moved on since is followed.
+        let page = CGFloat(Self.seekPageTurns) * geometry.row
+        placeReached = scrolled >= -0.5 && scrolled <= geometry.content + page
         show(rowsFrom: scrolled)
     }
+
+    /// The list is where the indicator sent it (the bench waits for this before it reads the place).
+    var placeSettled: Bool { !placeSeeks && (wantedPlace == nil || placeReached) }
 
     /// After a reload: a place the list has not reached yet is gone to with the rows now held,
     /// while a finger holds it there. A place reached is left alone (the reload held the reader's
