@@ -978,17 +978,159 @@ def install_keep_warm() -> None:
     run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], check=False)
 
 
+# Disk bounds: a slot's Mac filled to its last few hundred MiB and broke every build and test on it. Nothing the
+# slot wrote had a size bound: the cargo target (two profiles, most of it incremental sessions), the per-Mac CAS,
+# side-instance try-out copies (cmux-side/builds/*, pr-*) after their app quit, and a failed tip build retried
+# every 10 minutes, each retry adding incremental sessions. keep-warm runs `trim_disk` first, every 10 minutes,
+# and builds nothing while the volume is under the floor.
+GIB = 1 << 30
+DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
+CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
+CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
+TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
+SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
+ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
+
+
+def free_gb(path: Path = Path.home()) -> float:
+    return shutil.disk_usage(path).free / GIB
+
+
+def tree_bytes(path: Path) -> int:
+    """Allocated bytes under path (du -sk: APFS clones and sparse files counted as du counts them)."""
+    if not path.exists():
+        return 0
+    try:
+        out = run(["du", "-sk", str(path)], check=False, timeout=900)
+        return int(out.stdout.split()[0]) * 1024
+    except (IndexError, ValueError, subprocess.TimeoutExpired):
+        return 0
+
+
+def held(path: Path) -> bool:
+    """A process runs from under path or has a file open there (unsure counts as held)."""
+    if run(["pgrep", "-f", str(path)], check=False).returncode == 0:
+        return True
+    try:
+        r = run(["lsof", "-t", "+D", str(path)], check=False, timeout=300)
+    except subprocess.TimeoutExpired:
+        return True
+    return bool(r.stdout.strip()) or r.returncode not in (0, 1)
+
+
+def builds_running() -> bool:
+    return run(["pgrep", "-x", "cargo|rustc|xcodebuild|swift-frontend|clang"], check=False).returncode == 0
+
+
+def drop(path: Path, why: str, report: list) -> None:
+    """Delete a cache dir the slot made: renamed aside first, so a reader never sees half a tree."""
+    size = tree_bytes(path)
+    aside = path.with_name(f".{path.name}.trim-{os.getpid()}")
+    try:
+        path.rename(aside)
+    except OSError as e:
+        report.append({"path": str(path), "error": str(e)})
+        return
+    shutil.rmtree(aside, ignore_errors=True)
+    report.append({"path": str(path), "gb": round(size / GIB, 2), "why": why})
+    log(f"trim: {path} ({size / GIB:.1f} GiB): {why}")
+
+
+def trim_cargo(p, report: list) -> None:
+    """Over LOOP_CARGO_CAP_GB: incremental sessions go first (cargo redoes them), then profiles the loop does not
+    build (a hand build's `debug` beside the loop's `try`), oldest first."""
+    target = p["cargo"]
+    if not target.is_dir() or tree_bytes(target) <= CARGO_CAP_GB * GIB:
+        return
+    own = cargo_out(p).name
+    incr = sorted(target.glob("*/incremental"), key=lambda d: d.stat().st_mtime)
+    others = sorted((d for d in target.iterdir() if d.is_dir() and d.name != own and (d / "deps").is_dir()),
+                    key=lambda d: d.stat().st_mtime)
+    for d in incr + others:
+        if tree_bytes(target) <= CARGO_CAP_GB * GIB:
+            return
+        if d.exists():
+            drop(d, f"cargo target over {CARGO_CAP_GB:g} GiB", report)
+
+
+def trim_snapshots(p, report: list) -> None:
+    """Keep the newest DerivedData base snapshot per seat; older ones are superseded."""
+    snaps = p["cache"] / "snapshots"
+    for seat in ("dd-live", "dd-debug"):
+        old = sorted(snaps.glob(f"base-{seat}-*"), key=lambda d: d.stat().st_mtime)[:-1]
+        for d in old:
+            drop(d, "superseded base snapshot", report)
+
+
+def trim_cas(report: list) -> None:
+    """The per-Mac compilation CAS over LOOP_CAS_CAP_GB is dropped whole while no build runs (an llvmcas store is
+    one database; removing single files from it corrupts it). Every slot refills it on its next build."""
+    if not CAS_ROOT.is_dir() or tree_bytes(CAS_ROOT) <= CAS_CAP_GB * GIB:
+        return
+    if builds_running():
+        report.append({"path": str(CAS_ROOT), "skipped": "a build is running"})
+        return
+    drop(CAS_ROOT, f"CAS over {CAS_CAP_GB:g} GiB", report)
+    CAS_ROOT.mkdir(parents=True, exist_ok=True)
+    try:
+        CAS_ROOT.chmod(0o2775)
+    except OSError:
+        pass
+
+
+def trim_tries(slots: list, report: list) -> None:
+    """Try-out copies whose app is not running and that nobody touched for LOOP_TRY_KEEP_H hours: side-instance
+    copies (cmux-side/builds/*, cmux-side/pr-*) and app bundles built by hand into a slot's cache beside its own
+    app/ (the integration builds). Slot side instances (warm-*), named ones and the slot's app/ are left alone."""
+    cutoff = time.time() - TRY_KEEP_H * 3600
+    cands = [a for p in slots if p["cache"].is_dir() for a in p["cache"].glob("*.app")]
+    if SIDE_ROOT.is_dir():
+        cands += list((SIDE_ROOT / "builds").glob("*")) + list(SIDE_ROOT.glob("pr-*"))
+    for d in sorted(cands, key=lambda d: d.stat().st_mtime):
+        if d.is_dir() and d.stat().st_mtime < cutoff and not held(d):
+            drop(d, f"try-out copy idle over {TRY_KEEP_H:g} h, not running", report)
+
+
+def disk_alarm(free: float, report: list) -> None:
+    """Under the floor after trimming: one line in disk-alarm.jsonl and on stderr (the keep-warm log), and the
+    slot's state carries it, so `loop status` shows it."""
+    row = {"ts": time.time(), "host": os.uname().nodename, "free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB,
+           "trimmed": report}
+    ALARM_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with ALARM_LOG.open("a") as fh:
+        fh.write(json.dumps(row) + "\n")
+    log(f"DISK ALARM: {free:.1f} GiB free, under the {DISK_FLOOR_GB:g} GiB floor; keep-warm builds nothing")
+
+
+def trim_disk(slots: list) -> dict:
+    report: list = []
+    for p in slots:
+        trim_snapshots(p, report)
+        if not held(p["cargo"]):
+            trim_cargo(p, report)
+    trim_cas(report)
+    trim_tries(slots, report)
+    free = free_gb()
+    if free < DISK_FLOOR_GB:
+        disk_alarm(free, report)
+    return {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB, "trimmed": report}
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
     seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority."""
     root = Path.home() / "Library/Caches/cmux-warm"
     report = []
+    disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
         state = load_state(p)
         if not state.get("ready"):
+            continue
+        if disk["low"]:
+            report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
             continue
         last = max((state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
         if time.time() - last < args.idle_after:
@@ -1000,12 +1142,16 @@ def remote_keep_warm(args) -> int:
         if not tip or tip == state.get("built_sha"):
             report.append({"slot": slot, "skipped": "at tip"})
             continue
+        # A tip that already failed here fails again: retrying it every 10 minutes only adds incremental sessions.
+        if (state.get("last") or {}).get("sha") == tip and (state.get("last") or {}).get("ok") is False:
+            report.append({"slot": slot, "skipped": "tip failed here"})
+            continue
         os.environ["LOOP_BACKGROUND"] = "1"
         res = remote_apply(argparse.Namespace(slot=slot, sha=tip, fetch=None, want_sha=None, branch="feat-cmux-next",
                                               rebuild=True, background=True, json=True,
                                               allow_clean=True))
         report.append({"slot": slot, "tip": tip, "exit": res})
-    print(json.dumps({"ts": time.time(), "slots": report}))
+    print(json.dumps({"ts": time.time(), "disk": disk, "slots": report}))
     return 0
 
 
@@ -1034,7 +1180,9 @@ def remote_status(args) -> int:
         stamp = (state.get("last") or {}).get("ts") or (state.get("setup") or {}).get("ts")
         state["updated_at"] = stamp
         slots.append(state)
-    out = {"host": os.uname().nodename, "load": list(os.getloadavg()), "cores": os.cpu_count(), "slots": slots}
+    free = free_gb()
+    out = {"host": os.uname().nodename, "load": list(os.getloadavg()), "cores": os.cpu_count(), "slots": slots,
+           "disk": {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB}}
     print(json.dumps(out) if args.json else json.dumps(out, indent=2))
     return 0
 
