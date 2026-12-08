@@ -1,12 +1,12 @@
 // Settings > Chief > Chat: the Chief Chat card draws the chat's Bubble Style (`home.chiefBubbleStyle`)
 // and Show the Feed in Chief (`home.feedInChief`) as plain rows. The bubble colors every chat starts
-// with (`home.bubbleColors.*`) sit behind the card's More Options (rowLevelsData.ts), and search finds them.
+// with (`home.bubbleColors.*`) show in the same card, after them.
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, renderPage, settle } = await import("./testing");
+const { changeValue, renderPage, settle } = await import("./testing");
 
 const CHIEF_PAGE = "/settings/chief";
 const CHAT_GROUP = '[data-group="settings.group.chiefChat"]';
@@ -27,15 +27,11 @@ test("Chief Chat draws Bubble Style, then Show the Feed in Chief, once each", as
   page.unmount();
 });
 
-test("Chief Chat's More Options opens the four bubble colors", async () => {
+test("Chief Chat draws the four bubble colors in the card, with no More Options", async () => {
   const page = await renderPage({ path: CHIEF_PAGE });
   await settle();
   const group = page.container.querySelector<HTMLElement>(`.content ${CHAT_GROUP}`)!;
-  const more = group.querySelector<HTMLButtonElement>(".more-options")!;
-  expect(more).not.toBeNull();
-  expect(more.querySelector(".more-options-count")?.textContent).toBe(String(BUBBLE_COLORS.length));
-  await click(more);
-  await settle();
+  expect(group.querySelector(".more-options")).toBeNull();
   for (const key of BUBBLE_COLORS) expect(group.querySelector(`[data-row-key="${key}"]`)).not.toBeNull();
   page.unmount();
 });

@@ -99,87 +99,93 @@ export function ChiefBackendPicker({
   const ids = { backend: useId(), model: useId(), effort: useId() };
   return (
     <div className="ce-field ce-backend" data-chief-backend="">
-      <label className="ce-label" htmlFor={ids.backend}>
-        {t("chief.backend.title")}
-      </label>
-      <span className="ce-row ce-backend-row">
-        <select
-          id={ids.backend}
-          className="ce-input ce-select"
-          aria-label={t("chief.backend.title")}
-          disabled={disabled}
-          value={engine.harness}
-          onChange={(event) => {
-            if (event.target.value === BYO) return setBringing(true);
-            onChange({ harness: event.target.value, model: "", effort: "" });
-          }}
-        >
-          <option value="">{t("chief.backend.default")}</option>
-          {options.map((backend) => (
-            <option key={backend.id} value={backend.id}>
-              {"unavailable" in backend && backend.unavailable
-                ? format("chief.backend.unavailable", backend.name)
-                : backend.name}
-            </option>
-          ))}
-          <option value={BYO}>{t("chief.backend.byo")}</option>
-        </select>
-        <label className="ce-sublabel" htmlFor={ids.model}>
-          {t("chief.backend.model")}
-        </label>
-        {models.length > 0 ? (
+      <div className="ce-backend-row">
+        <div className="ce-field ce-backend-col">
+          <label className="ce-label" htmlFor={ids.backend}>
+            {t("chief.backend.title")}
+          </label>
           <select
-            id={ids.model}
+            id={ids.backend}
             className="ce-input ce-select"
-            aria-label={t("chief.backend.model")}
-            disabled={disabled || !engine.harness}
-            value={engine.model}
-            onChange={(event) => onChange({ ...engine, model: event.target.value, effort: "" })}
+            aria-label={t("chief.backend.title")}
+            disabled={disabled}
+            value={engine.harness}
+            onChange={(event) => {
+              if (event.target.value === BYO) return setBringing(true);
+              onChange({ harness: event.target.value, model: "", effort: "" });
+            }}
           >
-            <option value="">{t("chief.backend.usual")}</option>
-            {models.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {entry.name}
+            <option value="">{t("chief.backend.default")}</option>
+            {options.map((backend) => (
+              <option key={backend.id} value={backend.id}>
+                {"unavailable" in backend && backend.unavailable
+                  ? format("chief.backend.unavailable", backend.name)
+                  : backend.name}
               </option>
             ))}
-            {engine.model && !model && (
-              <option value={engine.model}>{chiefModelName(engine.model, models, strings)}</option>
+            <option value={BYO}>{t("chief.backend.byo")}</option>
+          </select>
+        </div>
+        <div className="ce-field ce-backend-col">
+          <label className="ce-label" htmlFor={ids.model}>
+            {t("chief.backend.model")}
+          </label>
+          {models.length > 0 ? (
+            <select
+              id={ids.model}
+              className="ce-input ce-select"
+              aria-label={t("chief.backend.model")}
+              disabled={disabled || !engine.harness}
+              value={engine.model}
+              onChange={(event) => onChange({ ...engine, model: event.target.value, effort: "" })}
+            >
+              <option value="">{t("chief.backend.usual")}</option>
+              {models.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.name}
+                </option>
+              ))}
+              {engine.model && !model && (
+                <option value={engine.model}>{chiefModelName(engine.model, models, strings)}</option>
+              )}
+            </select>
+          ) : (
+            <input
+              id={ids.model}
+              className="ce-input"
+              aria-label={t("chief.backend.model")}
+              disabled={disabled || !engine.harness}
+              value={engine.model}
+              placeholder={t("chief.backend.usual")}
+              maxLength={128}
+              onChange={(event) => onChange({ ...engine, model: event.target.value.trim() })}
+            />
+          )}
+        </div>
+        <div className="ce-field ce-backend-col">
+          <label className="ce-label" htmlFor={ids.effort}>
+            {t("chief.backend.effort")}
+          </label>
+          <select
+            id={ids.effort}
+            className="ce-input ce-select"
+            aria-label={t("chief.backend.effort")}
+            disabled={disabled || !engine.harness || (efforts.length === 0 && !engine.effort)}
+            value={engine.effort}
+            onChange={(event) => onChange({ ...engine, effort: event.target.value })}
+          >
+            <option value="">{t("chief.backend.usual")}</option>
+            {efforts.map((effort) => (
+              <option key={effort} value={effort}>
+                {chiefEffortName(effort, strings)}
+              </option>
+            ))}
+            {engine.effort && !efforts.includes(engine.effort) && (
+              <option value={engine.effort}>{chiefEffortName(engine.effort, strings)}</option>
             )}
           </select>
-        ) : (
-          <input
-            id={ids.model}
-            className="ce-input"
-            aria-label={t("chief.backend.model")}
-            disabled={disabled || !engine.harness}
-            value={engine.model}
-            placeholder={t("chief.backend.usual")}
-            maxLength={128}
-            onChange={(event) => onChange({ ...engine, model: event.target.value.trim() })}
-          />
-        )}
-        <label className="ce-sublabel" htmlFor={ids.effort}>
-          {t("chief.backend.effort")}
-        </label>
-        <select
-          id={ids.effort}
-          className="ce-input ce-select"
-          aria-label={t("chief.backend.effort")}
-          disabled={disabled || !engine.harness || (efforts.length === 0 && !engine.effort)}
-          value={engine.effort}
-          onChange={(event) => onChange({ ...engine, effort: event.target.value })}
-        >
-          <option value="">{t("chief.backend.usual")}</option>
-          {efforts.map((effort) => (
-            <option key={effort} value={effort}>
-              {chiefEffortName(effort, strings)}
-            </option>
-          ))}
-          {engine.effort && !efforts.includes(engine.effort) && (
-            <option value={engine.effort}>{chiefEffortName(engine.effort, strings)}</option>
-          )}
-        </select>
-      </span>
+        </div>
+      </div>
       <span className="ce-note">
         {backends === undefined
           ? t("chief.backend.loading")

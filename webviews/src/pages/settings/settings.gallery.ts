@@ -2145,19 +2145,8 @@ variants["devices-screen-sharing-offline"] = variant("devices", {
 
 for (const { name, scale } of pageDensities) {
   variants[`density-${name}`] = variant("appearance", {
-    note: `${name}: scaled content, controls and navigation, with centered disclosure content and concentric corners on hover.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.hover({ selector: ".content .more-options" });
-    },
-  });
-  variants[`density-${name}-disclosure-open`] = variant("appearance", {
-    note: `${name}: centered disclosure content with its rows open.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.click({ selector: ".content .more-options" });
-      await ctx.hover({ selector: ".content .more-options" });
-    },
+    note: `${name}: scaled content, controls and navigation.`,
+    play: pageDensityPlay(scale),
   });
 }
 
@@ -2202,7 +2191,6 @@ export default settingsPageEntry({
     "pages/settings/components/Highlight.tsx",
     "pages/settings/components/HostCards.tsx",
     "pages/settings/components/HostSections.tsx",
-    "pages/settings/components/MoreOptions.tsx",
     "pages/settings/components/PlaceholderSection.tsx",
     "pages/settings/components/ReadOnlyBanner.tsx",
     "pages/settings/components/RowNotice.tsx",

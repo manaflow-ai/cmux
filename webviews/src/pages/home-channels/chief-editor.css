@@ -1,14 +1,17 @@
 /* The Chief editor page (ChiefPage.tsx), in Home's right side and in Settings > Chief > Chiefs.
-   Self-contained: its colors come from the shared web theme (`--cmux-*`), with system fallbacks,
-   so it draws the same on both pages. No blue: hover and selection are the foreground at low alpha. */
+   Self-contained: its colors come from the shared web theme (`--cmux-*`, `--ds-*`), with system
+   fallbacks, so it draws the same on both pages. No blue: hover and selection are the foreground
+   at low alpha. */
 .chief-editor {
   --ce-text: var(--cmux-text, CanvasText);
   --ce-text-2: var(--cmux-text-secondary, color-mix(in srgb, CanvasText 70%, transparent));
   --ce-text-3: var(--cmux-text-tertiary, color-mix(in srgb, CanvasText 50%, transparent));
   --ce-line: var(--cmux-separator, color-mix(in srgb, CanvasText 10%, transparent));
-  --ce-line-strong: color-mix(in srgb, var(--ce-text) 24%, transparent);
+  --ce-line-hover: color-mix(in srgb, var(--ce-text) 16%, transparent);
+  --ce-line-strong: color-mix(in srgb, var(--ce-text) 26%, transparent);
   --ce-hover: var(--cmux-hover, color-mix(in srgb, CanvasText 6%, transparent));
-  --ce-fill: color-mix(in srgb, var(--ce-text) 4%, transparent);
+  --ce-fill: color-mix(in srgb, var(--ce-text) 3%, transparent);
+  --ce-avatar-bg: var(--ds-surface-inset, color-mix(in srgb, var(--ce-text) 9%, transparent));
   --ce-danger: var(--cmux-app-danger, #e5484d);
   --ce-good: var(--cmux-app-success, #30a46c);
   --ce-on-text: var(--cmux-surface-solid, Canvas);
@@ -34,46 +37,75 @@
   flex: none;
   display: flex;
   align-items: flex-start;
-  gap: var(--ds-space-fixed-2);
-  padding: 16px 20px 8px 12px;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-4) var(--ds-space-5) var(--ds-space-3);
+  border-bottom: 1px solid var(--ce-line);
 }
 .ce-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--ds-space-1) / 2);
   min-width: 0;
 }
 .ce-title {
-  margin: 2px 0 0;
+  margin: 0;
   font-size: var(--text-title);
   line-height: var(--text-title--line-height);
-  font-weight: 700;
+  font-weight: var(--weight-emphasis);
   letter-spacing: var(--text-title--letter-spacing);
 }
 .ce-lead {
-  margin: var(--ds-space-fixed-1) 0 0;
+  margin: 0;
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  letter-spacing: var(--text-detail--letter-spacing);
   color: var(--ce-text-2);
 }
 .ce-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--ds-space-4);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px 20px 12px 44px;
-  max-width: 720px;
+  padding: var(--ds-space-4) var(--ds-space-5) var(--ds-space-5);
+  max-width: 680px;
+}
+.ce-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+.ce-section + .ce-section {
+  padding-top: var(--ds-space-4);
+  border-top: 1px solid var(--ce-line);
 }
 .ce-actions {
   flex: none;
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
-  padding: 12px 20px 16px;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3) var(--ds-space-5) var(--ds-space-4);
   border-top: 1px solid var(--ce-line);
+}
+/* Inside Settings > Chief > Chiefs, the card already provides inline margin and vertical padding. */
+.chiefs-card.editing .chief-editor .ce-head {
+  padding: var(--ds-space-1) 0 var(--ds-space-3);
+}
+.chiefs-card.editing .chief-editor .ce-body {
+  overflow: visible;
+  max-width: none;
+  padding: var(--ds-space-4) 0;
+}
+.chiefs-card.editing .chief-editor .ce-actions {
+  padding: var(--ds-space-3) 0 var(--ds-space-1);
 }
 .ce-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--ds-space-1);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -82,14 +114,14 @@
 .ce-label {
   padding: 0;
   font-size: var(--text-detail);
-  font-weight: 600;
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-emphasis);
   color: var(--ce-text-2);
   letter-spacing: var(--text-detail--letter-spacing);
 }
-.ce-sublabel {
-  font-size: var(--text-detail);
-  color: var(--ce-text-2);
-  letter-spacing: var(--text-detail--letter-spacing);
+fieldset.ce-field > legend.ce-label,
+.ce-byo > legend.ce-label {
+  margin-bottom: var(--ds-space-1);
 }
 .ce-note {
   font-size: var(--text-caption);
@@ -97,8 +129,13 @@
   color: var(--ce-text-3);
   letter-spacing: var(--text-caption--letter-spacing);
 }
+.ce-note:empty,
+.ce-error:empty {
+  display: none;
+}
 .ce-error {
   font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
   color: var(--ce-danger);
   letter-spacing: var(--text-detail--letter-spacing);
 }
@@ -106,7 +143,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: var(--ds-space-2);
 }
 .ce-grow {
   flex: 1;
@@ -117,51 +154,96 @@
 .ce-input {
   box-sizing: border-box;
   width: 100%;
-  height: 30px;
-  padding: 0 10px;
+  min-width: 0;
+  height: var(--ds-control-primary);
+  padding: 0 var(--ds-space-3);
   border: 1px solid var(--ce-line);
-  border-radius: 6px;
+  border-radius: var(--ds-radius-md);
   background: var(--ce-fill);
   color: var(--ce-text);
   font: inherit;
   outline: none;
+  transition: border-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+.ce-input::placeholder {
+  color: var(--ce-text-3);
+  opacity: 1;
+}
+.ce-input:hover:not(:disabled):not(:focus-visible) {
+  border-color: var(--ce-line-hover);
 }
 .ce-input:focus-visible {
   border-color: var(--ce-line-strong);
 }
 .ce-input:disabled {
   color: var(--ce-text-3);
+  opacity: var(--ds-disabled-opacity, 0.6);
 }
 .ce-text.ce-input {
   height: auto;
-  min-height: 56px;
-  padding: 6px 10px;
+  min-height: var(--ds-space-fixed-56);
+  padding: var(--ds-space-2) var(--ds-space-3);
   resize: vertical;
 }
-.ce-select.ce-input {
-  width: auto;
-  min-width: 120px;
-  max-width: 260px;
-  padding: 0 6px;
+.ce-text-tall.ce-input {
+  min-height: calc(var(--ds-space-fixed-56) + var(--ds-space-fixed-6));
 }
-.ce-backend-row .ce-input:not(.ce-select) {
-  width: 180px;
+.ce-select.ce-input {
+  padding: 0 var(--ds-space-2);
+}
+.ce-backend-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--ds-space-3);
+}
+.ce-backend-col {
+  min-width: 0;
 }
 .ce-button {
-  height: 28px;
-  padding: 0 var(--ds-space-fixed-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--ds-control-row);
+  padding: 0 var(--ds-space-3);
   border: 1px solid var(--ce-line);
   border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--ce-text);
   font: inherit;
   font-size: var(--text-detail);
-  font-weight: 600;
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-emphasis);
   cursor: default;
+  white-space: nowrap;
   letter-spacing: var(--text-detail--letter-spacing);
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    border-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+.ce-button:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
+  outline-offset: 1px;
 }
 .ce-button:not(.primary):hover:not(:disabled) {
   background: var(--ce-hover);
+  border-color: var(--ce-line-hover);
+}
+.ce-button-compact {
+  height: var(--ds-control-compact);
+  padding: 0 var(--ds-space-2);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+.ce-button-quiet {
+  border-color: transparent;
+  color: var(--ce-text-2);
+  font-weight: var(--weight-regular);
+}
+.ce-button-quiet:hover:not(:disabled) {
+  border-color: transparent;
+  color: var(--ce-text);
 }
 .ce-button.primary {
   border-color: transparent;
@@ -172,52 +254,128 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ce-text) 28%, transparent);
 }
 .ce-button:disabled {
-  opacity: 0.4;
+  opacity: var(--ds-disabled-opacity, 0.5);
 }
 .ce-icon-button {
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: var(--ds-control-row);
+  height: var(--ds-control-row);
   padding: 0;
   border: 0;
   border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--ce-text-2);
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 .ce-icon-button:hover {
   background: var(--ce-hover);
   color: var(--ce-text);
 }
+.ce-icon-button:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
+  outline-offset: 1px;
+}
 .ce-identity {
   display: flex;
-  gap: var(--ds-space-fixed-4);
+  flex-wrap: wrap;
+  gap: var(--ds-space-4);
   align-items: flex-start;
+}
+.ce-avatar-col {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding-top: calc(var(--text-detail--line-height) + var(--ds-space-1));
 }
 .ce-picture {
   flex: none;
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
-  margin-top: 22px;
-  border-radius: 12px;
+  width: var(--ds-space-fixed-56);
+  height: var(--ds-space-fixed-56);
+  padding: 0;
+  border: 1px solid var(--ce-line);
+  border-radius: 50%;
+  background: var(--ce-avatar-bg);
+  color: var(--ce-text);
   overflow: hidden;
+  cursor: default;
+  transition:
+    border-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+.ce-picture:hover:not(:disabled) {
+  border-color: var(--ce-line-strong);
+  background: color-mix(in srgb, var(--ce-text) 13%, transparent);
+}
+.ce-picture[data-dragging] {
+  border-style: dashed;
+  border-color: var(--ce-text);
+  background: color-mix(in srgb, var(--ce-text) 14%, transparent);
+}
+.ce-picture:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
+  outline-offset: 2px;
+}
+.ce-picture:disabled {
+  opacity: var(--ds-disabled-opacity, 0.5);
 }
 .ce-picture img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  pointer-events: none;
+}
+/* Self-contained round monogram disc: Settings does not load home-channels/styles.css, and Home's
+   agent avatar draws a rounded square; both render the Chief's 56 px circular avatar here. */
+.chief-editor .ce-picture .hc-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ce-text);
+  font-size: var(--text-heading);
+  line-height: 1;
+  font-weight: var(--weight-strong);
+  letter-spacing: -0.02em;
+  pointer-events: none;
+}
+.ce-picture-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-1);
 }
 .ce-names {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-3);
-  flex: 1;
+  gap: var(--ds-space-3);
+  flex: 1 1 200px;
   min-width: 0;
 }
-.ce-grant-items,
+.ce-grant-items {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  /* Tools and Agent harnesses share one column grid (the same width gives the same columns),
+     so their checkboxes line up; 200px fits the longest tool name. */
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--ds-space-1) var(--ds-space-4);
+}
 .ce-byo-kinds {
   min-width: 0;
   margin: 0;
@@ -225,16 +383,18 @@
   border: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-4);
+  gap: var(--ds-space-1) var(--ds-space-4);
 }
 .ce-grant-item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
+  gap: var(--ds-space-2);
+  min-height: var(--ds-control-row);
+  min-width: 0;
   color: var(--ce-text);
 }
 .ce-grant-item input {
+  flex: none;
   margin: 0;
 }
 .ce-grant:disabled .ce-grant-item {
@@ -244,7 +404,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: var(--ds-space-1) var(--ds-space-2);
   font-size: var(--text-detail);
   color: var(--ce-text-2);
   letter-spacing: var(--text-detail--letter-spacing);
@@ -263,12 +423,12 @@
 .ce-byo {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: var(--ds-space-fixed-1) 0 0;
-  padding: 12px 14px;
+  gap: var(--ds-space-3);
+  margin: var(--ds-space-2) 0 0;
+  padding: var(--ds-space-3) var(--ds-space-4);
   border: 1px solid var(--ce-line);
-  border-radius: 8px;
-  max-width: 480px;
+  border-radius: var(--ds-radius-lg);
+  background: var(--ce-fill);
 }
 .ce-byo-actions {
   justify-content: flex-end;
@@ -276,17 +436,18 @@
 .ce-switch-row {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-4);
-  max-width: 560px;
+  justify-content: space-between;
+  gap: var(--ds-space-4);
 }
 .ce-switch-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--ds-space-1) / 2);
   flex: 1;
+  min-width: 0;
 }
 .ce-switch-title {
-  font-weight: 600;
+  font-weight: var(--weight-emphasis);
 }
 .ce-switch {
   flex: none;
@@ -298,14 +459,13 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  max-width: 560px;
 }
 .ce-history-row {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-3);
-  min-height: 40px;
-  padding: var(--ds-space-fixed-1) 0;
+  gap: var(--ds-space-3);
+  min-height: var(--ds-space-fixed-40);
+  padding: var(--ds-space-2) 0;
   border-bottom: 1px solid var(--ce-line);
 }
 .ce-history-row:last-child {
@@ -314,7 +474,7 @@
 .ce-history-text {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(var(--ds-space-1) / 2);
   flex: 1;
   min-width: 0;
 }
@@ -325,8 +485,8 @@
 .chief-editor .lg-picture-crop {
   display: flex;
   flex-direction: column;
-  gap: var(--ds-space-fixed-2);
-  margin-top: var(--ds-space-fixed-2);
+  gap: var(--ds-space-2);
+  margin-top: var(--ds-space-2);
 }
 .chief-editor .lg-picture-crop-view {
   position: relative;
@@ -344,4 +504,19 @@
   max-width: none;
   user-select: none;
   pointer-events: none;
+}
+.chief-editor .lg-picture-crop .lg-form-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+.chief-editor .lg-picture-crop .lg-form-label {
+  font-size: var(--text-detail);
+  font-weight: var(--weight-emphasis);
+  color: var(--ce-text-2);
+}
+.chief-editor .lg-picture-crop .lg-form-note {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--ce-text-3);
 }

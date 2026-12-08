@@ -93,6 +93,7 @@ export function ChiefPage({
     { file: File; url: string; size: { width: number; height: number } } | undefined
   >();
   const [crop, setCrop] = useState<Crop>(CENTERED);
+  const [draggingPicture, setDraggingPicture] = useState(false);
   const [imageError, setImageError] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -278,78 +279,99 @@ export function ChiefPage({
           </div>
         </header>
         <div className="ce-body">
-          <div className="ce-identity lg-chief-identity">
-            <span className="ce-picture">
-              {shownPicture ? (
-                <img src={shownPicture} alt={t("chief.field.picture")} />
-              ) : (
-                <Avatar participant={{ id: "", kind: "agent", name: profile.name || "?", chief: true }} size={56} />
-              )}
-            </span>
-            <div className="ce-names">
-              <label className="ce-field">
-                <span className="ce-label">{t("chief.field.name")}</span>
-                <input
-                  ref={first}
-                  className="ce-input"
-                  aria-label={t("chief.field.name")}
-                  value={profile.name}
-                  maxLength={100}
-                  required
-                  disabled={!chief && readOnly}
-                  placeholder={t("chief.field.namePlaceholder")}
-                  onChange={(event) => field("name")(event.target.value)}
-                />
-              </label>
-              <label className="ce-field">
-                <span className="ce-label">{t("chief.field.role")}</span>
-                <input
-                  className="ce-input"
-                  aria-label={t("chief.field.role")}
-                  value={profile.role}
-                  maxLength={200}
-                  disabled={!chief && readOnly}
-                  placeholder={t("chief.field.rolePlaceholder")}
-                  onChange={(event) => field("role")(event.target.value)}
-                />
-              </label>
-            </div>
-          </div>
-          <div className="ce-field">
-            <span className="ce-label">{t("chief.field.picture")}</span>
-            <span className="ce-row">
-              <button
-                type="button"
-                className="ce-button"
-                disabled={!chief && readOnly}
-                onClick={() => fileInput.current?.click()}
-              >
-                {t(shownPicture || placing ? "chief.picture.change" : "chief.picture.choose")}
-              </button>
-              {(shownPicture || placing) && (
+          <div className="ce-section">
+            <div className="ce-identity lg-chief-identity">
+              <div className="ce-avatar-col">
                 <button
                   type="button"
-                  className="ce-button"
+                  className="ce-picture"
+                  data-dragging={draggingPicture || undefined}
+                  aria-label={t("chief.field.picture")}
+                  title={t(shownPicture || placing ? "chief.picture.change" : "chief.picture.choose")}
                   disabled={!chief && readOnly}
-                  onClick={() => {
-                    setPlacing(undefined);
-                    setImageError(undefined);
-                    setImage(chief?.avatar ? null : undefined);
+                  onClick={() => fileInput.current?.click()}
+                  onDragOver={(event) => {
+                    if (!chief && readOnly) return;
+                    event.preventDefault();
+                    if (!draggingPicture) setDraggingPicture(true);
+                  }}
+                  onDragLeave={() => setDraggingPicture(false)}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDraggingPicture(false);
+                    if (!chief && readOnly) return;
+                    void choose(event.dataTransfer.files?.[0]);
                   }}
                 >
-                  {t("chief.picture.useDefault")}
+                  {shownPicture ? (
+                    <img src={shownPicture} alt={t("chief.field.picture")} />
+                  ) : (
+                    <Avatar participant={{ id: "", kind: "agent", name: profile.name || "?", chief: true }} size={56} />
+                  )}
                 </button>
-              )}
-              <input
-                ref={fileInput}
-                className="ce-hidden"
-                type="file"
-                accept="image/png,image/jpeg,image/gif,image/webp"
-                aria-label={t("chief.field.picture")}
-                onChange={(event) => void choose(event.target.files?.[0])}
-              />
-              {imageError && <span className="ce-error">{imageError}</span>}
-            </span>
+                <span className="ce-picture-actions">
+                  <button
+                    type="button"
+                    className="ce-button ce-button-compact"
+                    disabled={!chief && readOnly}
+                    onClick={() => fileInput.current?.click()}
+                  >
+                    {t(shownPicture || placing ? "chief.picture.change" : "chief.picture.choose")}
+                  </button>
+                  {(shownPicture || placing) && (
+                    <button
+                      type="button"
+                      className="ce-button ce-button-compact ce-button-quiet"
+                      disabled={!chief && readOnly}
+                      onClick={() => {
+                        setPlacing(undefined);
+                        setImageError(undefined);
+                        setImage(chief?.avatar ? null : undefined);
+                      }}
+                    >
+                      {t("chief.picture.useDefault")}
+                    </button>
+                  )}
+                </span>
+              </div>
+              <div className="ce-names">
+                <label className="ce-field">
+                  <span className="ce-label">{t("chief.field.name")}</span>
+                  <input
+                    ref={first}
+                    className="ce-input"
+                    aria-label={t("chief.field.name")}
+                    value={profile.name}
+                    maxLength={100}
+                    required
+                    disabled={!chief && readOnly}
+                    placeholder={t("chief.field.namePlaceholder")}
+                    onChange={(event) => field("name")(event.target.value)}
+                  />
+                </label>
+                <label className="ce-field">
+                  <span className="ce-label">{t("chief.field.role")}</span>
+                  <input
+                    className="ce-input"
+                    aria-label={t("chief.field.role")}
+                    value={profile.role}
+                    maxLength={200}
+                    disabled={!chief && readOnly}
+                    placeholder={t("chief.field.rolePlaceholder")}
+                    onChange={(event) => field("role")(event.target.value)}
+                  />
+                </label>
+              </div>
+            </div>
+            <input
+              ref={fileInput}
+              className="ce-hidden"
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              aria-label={t("chief.field.picture")}
+              onChange={(event) => void choose(event.target.files?.[0])}
+            />
+            {imageError && <span className="ce-error">{imageError}</span>}
             {placing && (
               <PictureCrop
                 url={placing.url}
@@ -360,105 +382,117 @@ export function ChiefPage({
               />
             )}
           </div>
-          <label className="ce-field">
-            <span className="ce-label">{t("chief.field.personality")}</span>
-            <textarea
-              className="ce-input ce-text"
-              aria-label={t("chief.field.personality")}
-              rows={2}
-              maxLength={4000}
-              disabled={readOnly}
-              value={profile.personality}
-              placeholder={t("chief.field.personalityPlaceholder")}
-              onChange={(event) => field("personality")(event.target.value)}
-            />
-          </label>
-          <label className="ce-field">
-            <span className="ce-label">{t("chief.field.instructions")}</span>
-            <textarea
-              className="ce-input ce-text"
-              aria-label={t("chief.field.instructions")}
-              rows={5}
-              maxLength={32000}
-              disabled={readOnly}
-              value={profile.instructions}
-              onChange={(event) => field("instructions")(event.target.value)}
-            />
-            <span className="ce-note">
-              {t("chief.field.instructionsNote")}
-              {readOnly ? ` ${t("chief.appOnly")}` : ""}
-            </span>
-          </label>
-          <ChiefBackendPicker
-            service={service}
-            strings={strings}
-            engine={engine}
-            disabled={readOnly}
-            check={check}
-            onChange={pickEngine}
-            onRecheck={() => runCheck(engine.harness)}
-            onBrought={brought}
-          />
-          <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
-            <legend className="ce-label">{t("chief.field.tools")}</legend>
-            <span className="ce-grant-items">
-              {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS.filter((tool) => tool !== "chiefs")).map((tool) => (
-                <label key={tool} className="ce-grant-item">
-                  <input
-                    type="checkbox"
-                    aria-label={t(`chief.tool.${tool}`)}
-                    checked={grant.tools.includes(tool)}
-                    onChange={() => toggle("tools", tool)}
-                  />
-                  <span>{t(`chief.tool.${tool}`)}</span>
-                </label>
-              ))}
-            </span>
-          </fieldset>
-          <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
-            <legend className="ce-label">{t("chief.field.harnesses")}</legend>
-            <span className="ce-grant-items">
-              {CHIEF_HARNESSES.map((harness) => (
-                <label key={harness} className="ce-grant-item">
-                  <input
-                    type="checkbox"
-                    aria-label={harness}
-                    checked={grant.harnesses.includes(harness)}
-                    onChange={() => toggle("harnesses", harness)}
-                  />
-                  <span>{harness}</span>
-                </label>
-              ))}
-            </span>
-            <span className={noHarness ? "ce-error" : "ce-note"}>
-              {readOnly ? t("chief.appOnly") : noHarness ? t("chief.harnesses.pick") : ""}
-            </span>
-          </fieldset>
-          <label className="ce-switch-row" htmlFor={lockId}>
-            <span className="ce-switch-text">
-              <span className="ce-switch-title">{t("chief.lock.title")}</span>
-              <span className="ce-note">{t("chief.lock.note")}</span>
-            </span>
-            <Switch
-              id={lockId}
-              className="ce-switch"
-              data-chief-lock=""
-              aria-label={t("chief.lock.title")}
-              checked={locked}
-              disabled={readOnly}
-              onCheckedChange={setLocked}
-            />
-          </label>
-          {chief && (
-            <ChiefHistory
-              key={historyStamp}
+          <div className="ce-section">
+            <label className="ce-field">
+              <span className="ce-label">{t("chief.field.personality")}</span>
+              <textarea
+                className="ce-input ce-text"
+                aria-label={t("chief.field.personality")}
+                rows={2}
+                maxLength={4000}
+                disabled={readOnly}
+                value={profile.personality}
+                placeholder={t("chief.field.personalityPlaceholder")}
+                onChange={(event) => field("personality")(event.target.value)}
+              />
+            </label>
+            <label className="ce-field">
+              <span className="ce-label">{t("chief.field.instructions")}</span>
+              <textarea
+                className="ce-input ce-text ce-text-tall"
+                aria-label={t("chief.field.instructions")}
+                rows={4}
+                maxLength={32000}
+                disabled={readOnly}
+                value={profile.instructions}
+                onChange={(event) => field("instructions")(event.target.value)}
+              />
+              <span className="ce-note">
+                {t("chief.field.instructionsNote")}
+                {readOnly ? ` ${t("chief.appOnly")}` : ""}
+              </span>
+            </label>
+          </div>
+          <div className="ce-section">
+            <ChiefBackendPicker
               service={service}
               strings={strings}
-              chief={chief}
+              engine={engine}
               disabled={readOnly}
-              chiefName={(id) => (id === chief.id ? chief.name : chiefName?.(id))}
-              onUndo={(toRev) => void undo(toRev)}
+              check={check}
+              onChange={pickEngine}
+              onRecheck={() => runCheck(engine.harness)}
+              onBrought={brought}
             />
+          </div>
+          <div className="ce-section">
+            <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
+              <legend className="ce-label">{t("chief.field.tools")}</legend>
+              <span className="ce-grant-items">
+                {(allowChiefsTool ? CHIEF_TOOLS : CHIEF_TOOLS.filter((tool) => tool !== "chiefs")).map((tool) => (
+                  <label key={tool} className="ce-grant-item">
+                    <input
+                      type="checkbox"
+                      aria-label={t(`chief.tool.${tool}`)}
+                      checked={grant.tools.includes(tool)}
+                      onChange={() => toggle("tools", tool)}
+                    />
+                    <span>{t(`chief.tool.${tool}`)}</span>
+                  </label>
+                ))}
+              </span>
+            </fieldset>
+            <fieldset className="ce-field ce-grant lg-grant" disabled={readOnly}>
+              <legend className="ce-label">{t("chief.field.harnesses")}</legend>
+              <span className="ce-grant-items">
+                {CHIEF_HARNESSES.map((harness) => (
+                  <label key={harness} className="ce-grant-item">
+                    <input
+                      type="checkbox"
+                      aria-label={harness}
+                      checked={grant.harnesses.includes(harness)}
+                      onChange={() => toggle("harnesses", harness)}
+                    />
+                    <span>{harness}</span>
+                  </label>
+                ))}
+              </span>
+              {(readOnly || noHarness) && (
+                <span className={noHarness ? "ce-error" : "ce-note"}>
+                  {readOnly ? t("chief.appOnly") : t("chief.harnesses.pick")}
+                </span>
+              )}
+            </fieldset>
+          </div>
+          <div className="ce-section">
+            <label className="ce-switch-row" htmlFor={lockId}>
+              <span className="ce-switch-text">
+                <span className="ce-switch-title">{t("chief.lock.title")}</span>
+                <span className="ce-note">{t("chief.lock.note")}</span>
+              </span>
+              <Switch
+                id={lockId}
+                className="ce-switch"
+                data-chief-lock=""
+                aria-label={t("chief.lock.title")}
+                checked={locked}
+                disabled={readOnly}
+                onCheckedChange={setLocked}
+              />
+            </label>
+          </div>
+          {chief && (
+            <div className="ce-section">
+              <ChiefHistory
+                key={historyStamp}
+                service={service}
+                strings={strings}
+                chief={chief}
+                disabled={readOnly}
+                chiefName={(id) => (id === chief.id ? chief.name : chiefName?.(id))}
+                onUndo={(toRev) => void undo(toRev)}
+              />
+            </div>
           )}
           {error && (
             <output className="ce-error selectable" role="alert">
