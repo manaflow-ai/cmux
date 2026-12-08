@@ -49,7 +49,8 @@ package_cache="$source_packages/.package-cache"
 # the pinned checksum. It never fails the step: the resolve fetches whatever it missed.
 if [[ "$(uname -s)" == Darwin && "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 && -d Packages/macOS/CmuxNext ]]; then
   echo "==> Seeding SwiftPM's artifact cache with the pinned binary artifacts" | tee -a "$log"
-  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext 2>&1 \
+  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py \
+    --package-path Packages/macOS/CmuxNext --cache "$package_cache/artifacts" 2>&1 \
     | tee -a "$log" || true
 fi
 # The nightly's Swift defines and its size-optimization settings (the same two libraries).
