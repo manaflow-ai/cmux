@@ -177,6 +177,13 @@ test("a chat's open uses the dedicated _acpmux/prompt_index endpoint in one call
           legacyIndexReads += 1;
           return { events: [], hasMore: false, lastSeq: TOTAL };
         }
+        if (method === "_acpmux/events" && params.sessionId === target && typeof params.beforeSeq === "number") {
+          const end = params.beforeSeq - 1;
+          const start = Math.max(1, end - Number(params.limit ?? 400) + 1);
+          const events: EventRecord[] = [];
+          for (let seq = start; seq <= end; seq += 1) events.push(recordAt(target, seq));
+          return { events, hasMore: start > 1, lastSeq: TOTAL };
+        }
         return answer(method, params);
       };
     }

@@ -65,6 +65,8 @@ function makeLayout(count: number) {
   return { tops, heights, totalHeight: count * 200 };
 }
 
+const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
+
 test("ThreadMinimap stays unmounted while promptIndexPending is true and mounts once when ready", async () => {
   const host = dom.window.document.createElement("div");
   dom.window.document.body.appendChild(host);
@@ -110,6 +112,8 @@ test("ThreadMinimap stays unmounted while promptIndexPending is true and mounts 
         promptIndexPending={false}
       />,
     );
+    await nextFrame();
+    await nextFrame();
   });
   const ticks = host.querySelectorAll("[data-tick]");
   expect(ticks.length).toBe(6);
@@ -140,6 +144,8 @@ test("non-keyboard focus restoration never sticks a tick in active/focused magni
         sessionId="sess-focus"
       />,
     );
+    await nextFrame();
+    await nextFrame();
   });
 
   const secondTick = host.querySelector<HTMLButtonElement>('[data-tick="1"]');
