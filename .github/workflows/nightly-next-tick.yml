@@ -679,7 +679,12 @@ jobs:
               exit 0
             fi
             grep -E '^not promoting' <<<"$out" >> "$refusals" || true
-            if grep -q 'already on nightly-next' <<<"$out"; then
+            # Only request()'s coverage verdict for this candidate can prune its ancestors.
+            # The golden-tree scan also reports older commits already on nightly-next.
+            if grep -qE \
+              -e "^not requesting ${sha:0:12}: it is already on nightly-next \([0-9a-f]{12}\)$" \
+              -e "^not requesting ${sha:0:12}: nothing that reaches the app changed since the published [0-9a-f]{12} \(.*\), so its app is already on nightly-next$" \
+              <<<"$out"; then
               [[ -n "$promoted" ]] || break
               covered+=" $sha"
             fi
