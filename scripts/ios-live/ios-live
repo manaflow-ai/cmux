@@ -27,7 +27,7 @@
 #
 # Slots (the default): many always-on iPhones, IOS_LIVE_SLOTS_PER_HOST (N, or HOST=N,...[,*=N]; default 6 on a
 # preview host, 3 elsewhere) on each of IOS_LIVE_HOSTS (default: the preview hosts a fleet host,a fleet host,
-# a fleet host first, then the reserved ios pool a fleet host,cmux25-33; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
+# a fleet host first, then the reserved ios pool a fleet host,the other fleet hosts; IOS_LIVE_PREVIEW_HOSTS=0: the pool alone). `lease take` holds any
 # free slot and prints HOST/SLOT; every other command then drives that slot. `lease release [--erase]`
 # puts it back at origin/feat-cmux-next (erasing the device first with --erase) and frees it.
 # IOS_LIVE_AT=HOST/SLOT looks at a slot you do not hold. A host with less than IOS_LIVE_MIN_FREE_GIB (default 40) free
