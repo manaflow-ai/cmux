@@ -168,7 +168,7 @@ export const nodeCap = (env: Record<string, string | undefined> = process.env, m
  * `marks`: how often the computer said something changed in the directory; `seen`: the count its entries were last read at
  * (they are old while the two differ). `gen`: counts a file's versions (bytes fetched of an older one are dropped).
  */
-type Node = P9Node & { parent: Node | null; whole?: number; marks?: number; seen?: number; staleTried?: number; gen?: number; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
+type Node = P9Node & { parent: Node | null; whole?: number; marks?: number; seen?: number; markGen?: number; staleTried?: number; gen?: number; kids?: Map<string, Node>; lower?: Map<string, Node>; blocks?: Set<number>; readHere?: number; swept?: boolean; next?: number; ahead?: number; listedKids?: number; opened?: boolean; dirs?: boolean; batch?: number; known?: boolean; keptDirs?: Map<string, Node> };
 export type Fetcher = (ask: ProjectionFetch) => Promise<Response>;
 
 /**
@@ -297,6 +297,7 @@ export class ProjectedTree implements P9Tree {
     dir.lower = undefined;
     this.eager(dir, kids);
     dir.seen = dir.marks;
+    this.clearStale(dir);
     dir.staleTried = undefined;
     this.stats.nodes += kids.size;
     dir.batch = this.batch;
@@ -338,6 +339,7 @@ export class ProjectedTree implements P9Tree {
       d.swept = false;
       d.readHere = 0;
       d.seen = d.marks;
+      this.clearStale(d);
       // Never opened: the computer thinks it is here. The next question says it is not.
       if (!d.opened) this.forgotAhead.push(this.pathOf(d));
       d.opened = false;
@@ -372,7 +374,9 @@ export class ProjectedTree implements P9Tree {
   }
 
   private lastOpened: Node | null = null;
-  private lastOpenedAt = 0;
+  private lastOpenedAt = Number.NEGATIVE_INFINITY;
+  private activeReads = 0;
+  private lastReadAt = Number.NEGATIVE_INFINITY;
   /** Above zero: directories are opened and then the ones in them. Below: the ones in them are left alone. */
   private depthLean = 0;
   /** The batch the walk is currently stepping through (protected from eviction while a 1-chunk prefetch lands). */
@@ -390,7 +394,7 @@ export class ProjectedTree implements P9Tree {
     const d = dir as Node;
     const now = performance.now();
     // After a pause in directory opens, let a new command establish its own walk shape instead of inheriting an old `find`.
-    if (this.lastOpenedAt && now - this.lastOpenedAt > 2000) this.depthLean = 0;
+    if (Number.isFinite(this.lastOpenedAt) && now - this.lastOpenedAt > 2000) this.depthLean = 0;
     this.lastOpenedAt = now;
     if (d.batch) this.walkBatch = d.batch;
     // Once a deep walk actually steps into the batch whose answer named `prefetchNext`, start fetching that next
@@ -411,12 +415,12 @@ export class ProjectedTree implements P9Tree {
     else if (last.kids && this.hasDirs(last) && !this.below(d, last)) this.depthLean = Math.max(-6, this.depthLean - 1);
   }
 
-  /** Background 1-chunk lookahead for the next directory in a deep walk. */
+  /** Background 1-chunk lookahead for the next directory in a deep walk (cold or stale after `{ all: true }`). */
   private prefetch(rel: string) {
     if (this.running >= PARALLEL - 2) return;
     let at: Node | undefined = this.root;
     for (const name of rel.split("/")) at = at?.kids?.get(name);
-    if (at && at.t === "d" && !at.kids && !this.listing.has(at)) void this.children(at).catch(() => {});
+    if (at && at.t === "d" && ((!at.kids && !this.listing.has(at)) || (at.kids && this.old(at) && !this.relisting.has(at)))) void this.children(at).catch(() => {});
   }
 
   private hasDirs(d: Node): boolean {
@@ -536,6 +540,11 @@ export class ProjectedTree implements P9Tree {
   private polling: Promise<void> | null = null;
   private since = "";
   private away = false;
+  private markGen = 0;
+  /** Directories currently marked stale (`marks !== seen`). */
+  private readonly staleDirs = new Set<Node>();
+  /** True after a `changes` response with `all: true` marked multiple held directories stale. */
+  private staleAll = false;
   private readonly relisting = new Map<Node, Promise<Map<string, Node>>>();
   /** Called when a question found something changed (the mount whose kernel never asks again lets go of what it holds). */
   onChanged?: () => void;
@@ -602,13 +611,19 @@ export class ProjectedTree implements P9Tree {
       this.polledAt = t0;
       this.stats.polls++;
       let marked = 0;
-      if (c.all) for (const d of this.held.keys()) marked += this.mark(d);
-      else
-        for (const rel of Array.isArray(c.dirs) ? c.dirs : []) {
+      if (c.all) {
+        this.markGen++;
+        for (const d of this.held.keys()) marked += this.mark(d);
+        if (this.staleDirs.size > 1) this.staleAll = true;
+      } else {
+        const dirs = Array.isArray(c.dirs) ? c.dirs : [];
+        if (dirs.length) this.markGen++;
+        for (const rel of dirs) {
           let at: Node | undefined = this.root;
           if (rel) for (const name of String(rel).split("/")) at = at?.kids?.get(name);
           if (at?.kids) marked += this.mark(at);
         }
+      }
       if (marked) {
         this.stats.changed += marked;
         this.onChanged?.();
@@ -624,13 +639,78 @@ export class ProjectedTree implements P9Tree {
     const was = (d.marks ?? 0) !== (d.seen ?? 0);
     d.rev = (d.rev ?? 0) + 1;
     d.marks = (d.marks ?? 0) + 1;
+    d.markGen = this.markGen;
     d.staleTried = undefined;
+    this.staleDirs.add(d);
     return was ? 0 : 1;
+  }
+
+  private clearStale(d: Node) {
+    this.staleDirs.delete(d);
+    if (!this.staleDirs.size) this.staleAll = false;
   }
 
   /** Whether `d`'s entries are to be read again now: something changed in it, and the last try did not just fail. */
   private old(d: Node): boolean {
     return (d.marks ?? 0) !== (d.seen ?? 0) && !(d.staleTried !== undefined && performance.now() - d.staleTried < STALE_RETRY_MS);
+  }
+
+  /**
+   * Use a batched `list` (instead of single-directory `only: true`) when a broad invalidation (`all: true` or many
+   * stale dirs, or stale children under `d`) is pending, so walking a tree after a bridge failover / FSEvents overflow
+   * refreshes hundreds of directories per RPC with `walk`/`ready`/prefetch instead of one serial RTT per directory.
+   */
+  private shouldBatchRelist(d: Node): boolean {
+    if (this.staleDirs.size <= 1) return false;
+    if (this.staleAll || this.staleDirs.size > 4) return true;
+    if (d.kids) {
+      for (const k of d.kids.values()) if (k.t === "d" && k.kids && this.old(k)) return true;
+    }
+    return false;
+  }
+
+  /** Lay `own` over `d.kids` in place so existing inodes survive, changed files drop cached bytes, and removed entries are discarded. */
+  private merge(d: Node, own: ProjectedEntry[], seenAt: number): Map<string, Node> {
+    this.stats.relists++;
+    const old = d.kids!;
+    const kids = new Map<string, Node>();
+    for (const e of own) {
+      if (!e || typeof e.n !== "string" || !e.n || e.n === "." || e.n === ".." || e.n.includes("/") || e.n.includes("\0")) continue;
+      const was = old.get(e.n);
+      const t = e.t === "d" || e.t === "l" ? e.t : "f";
+      if (!was || was.t !== t) {
+        kids.set(e.n, this.node(e, d));
+        continue;
+      }
+      const ms = Number(e.mt) || 0;
+      const mtime = Math.floor(ms / 1000);
+      const mtimeNs = Math.floor(ms % 1000) * 1e6;
+      const size = Math.max(0, Number(e.s) || 0);
+      const link = t === "l" ? String(e.l ?? "") : undefined;
+      const differs = was.mtime !== mtime || was.mtimeNs !== mtimeNs || (t !== "d" && was.size !== size) || was.link !== link;
+      was.mode = Number(e.m) & 0o7777;
+      if (differs) {
+        was.mtime = mtime;
+        was.mtimeNs = mtimeNs;
+        if (t !== "d") was.size = size;
+        if (link !== undefined) was.link = link;
+        was.rev = (was.rev ?? 0) + 1;
+        if (t === "f") this.dropBytes(was);
+      }
+      kids.set(e.n, was);
+    }
+    for (const [name, was] of old) if (kids.get(name) !== was) this.discard(was);
+    this.stats.nodes += kids.size - old.size;
+    d.kids = kids;
+    d.lower = undefined;
+    d.dirs = undefined;
+    d.swept = false;
+    d.readHere = 0;
+    if (seenAt >= (d.seen ?? 0)) d.seen = seenAt;
+    if ((d.marks ?? 0) === (d.seen ?? 0)) this.clearStale(d);
+    d.staleTried = undefined;
+    d.batch = this.batch;
+    return kids;
   }
 
   /**
@@ -644,15 +724,26 @@ export class ProjectedTree implements P9Tree {
     if (p) return p;
     p = (async () => {
       const path = this.pathOf(d);
+      const batched = this.shouldBatchRelist(d);
       // What is marked while the answer is on its way is read again after it: the answer may be from before.
       const at = d.marks ?? 0;
+      const beforeGen = this.markGen;
+      const walk = batched ? this.walk() : undefined;
+      const dropped = batched ? this.forgotAhead : [];
+      if (batched) this.forgotAhead = [];
+      const forgot = dropped.slice(0, PROJECTION_FORGOT_PATHS);
+      let r: ProjectionListing | undefined;
       let own: ProjectedEntry[] | undefined;
       let missing = false;
       try {
-        const answer = await this.ask({ op: "list", path, only: true });
-        const r = JSON.parse(Buffer.from(unpacked(new Uint8Array(await answer.arrayBuffer()))).toString("utf8")) as ProjectionListing;
+        const ask: ProjectionFetch = batched
+          ? { op: "list", path, ...(forgot.length ? { forgot } : {}), ...(walk ? { walk } : {}) }
+          : { op: "list", path, only: true };
+        const answer = await this.ask(ask);
+        r = JSON.parse(Buffer.from(unpacked(new Uint8Array(await answer.arrayBuffer()))).toString("utf8")) as ProjectionListing;
         own = r?.dirs?.[path];
       } catch (e) {
+        if (batched && dropped.length) this.forgotAhead.push(...dropped);
         // The directory itself went (or is one no more): it has no names now, and the one above it says the rest.
         missing = e instanceof P9Error && (e.errno === ERRNO.ENOENT || e.errno === ERRNO.ENOTDIR);
       }
@@ -662,43 +753,26 @@ export class ProjectedTree implements P9Tree {
         d.staleTried = performance.now();
         return d.kids;
       }
-      this.stats.relists++;
-      const old = d.kids;
-      const kids = new Map<string, Node>();
-      for (const e of own) {
-        if (!e || typeof e.n !== "string" || !e.n || e.n === "." || e.n === ".." || e.n.includes("/") || e.n.includes("\0")) continue;
-        const was = old.get(e.n);
-        const t = e.t === "d" || e.t === "l" ? e.t : "f";
-        if (!was || was.t !== t) {
-          kids.set(e.n, this.node(e, d));
-          continue;
+      if (batched) this.batch++;
+      const kids = this.merge(d, own, at);
+      if (batched && r?.dirs) {
+        for (const [rel, entries] of Object.entries(r.dirs)) {
+          if (rel === path || !rel || !Array.isArray(entries)) continue;
+          let target: Node | undefined = this.root;
+          for (const name of rel.split("/")) target = target?.kids?.get(name);
+          if (target && target.t === "d" && !target.gone) {
+            if (target.kids) {
+              if (!this.relisting.has(target) && this.old(target) && (target.markGen ?? 0) <= beforeGen) this.merge(target, entries, target.marks ?? 0);
+              else target.batch = this.batch;
+            } else if (!this.listing.has(target)) this.adopt(target, entries);
+          } else if (!target && this.early.size < EARLY_MAX) this.early.set(rel, entries);
         }
-        const ms = Number(e.mt) || 0;
-        const mtime = Math.floor(ms / 1000);
-        const mtimeNs = Math.floor(ms % 1000) * 1e6;
-        const size = Math.max(0, Number(e.s) || 0);
-        const link = t === "l" ? String(e.l ?? "") : undefined;
-        const differs = was.mtime !== mtime || was.mtimeNs !== mtimeNs || (t !== "d" && was.size !== size) || was.link !== link;
-        was.mode = Number(e.m) & 0o7777;
-        if (differs) {
-          was.mtime = mtime;
-          was.mtimeNs = mtimeNs;
-          if (t !== "d") was.size = size;
-          if (link !== undefined) was.link = link;
-          was.rev = (was.rev ?? 0) + 1;
-          if (t === "f") this.dropBytes(was);
+        if (typeof r.next === "string" && r.next && walk === "deep") {
+          this.prefetchNext = r.next;
+          this.prefetchBatch = this.batch;
         }
-        kids.set(e.n, was);
+        this.forget(d);
       }
-      for (const [name, was] of old) if (kids.get(name) !== was) this.discard(was);
-      this.stats.nodes += kids.size - old.size;
-      d.kids = kids;
-      d.lower = undefined;
-      d.dirs = undefined;
-      d.swept = false;
-      d.readHere = 0;
-      d.seen = at;
-      d.staleTried = undefined;
       return kids;
     })();
     this.relisting.set(d, p);
@@ -722,6 +796,7 @@ export class ProjectedTree implements P9Tree {
     n.gone = true;
     if (n.t === "f") return void this.dropBytes(n);
     if (n.t !== "d") return;
+    this.clearStale(n);
     if (n.kids) {
       for (const k of n.kids.values()) this.discard(k);
       this.stats.nodes -= n.kids.size;
@@ -970,11 +1045,18 @@ export class ProjectedTree implements P9Tree {
 
   async read(file: P9Node, off: number, len: number): Promise<Uint8Array> {
     const n = file as Node;
-    // A file that changes on the computer while it is read is read again from its new version, a few times at most.
-    for (let tries = 0; ; tries++) {
-      const gen = n.gen ?? 0;
-      const out = await this.readNow(n, off, len);
-      if ((n.gen ?? 0) === gen || tries >= 3) return out;
+    this.activeReads++;
+    this.lastReadAt = performance.now();
+    try {
+      // A file that changes on the computer while it is read is read again from its new version, a few times at most.
+      for (let tries = 0; ; tries++) {
+        const gen = n.gen ?? 0;
+        const out = await this.readNow(n, off, len);
+        if ((n.gen ?? 0) === gen || tries >= 3) return out;
+      }
+    } finally {
+      this.activeReads--;
+      this.lastReadAt = performance.now();
     }
   }
 
@@ -1018,6 +1100,13 @@ export class ProjectedTree implements P9Tree {
   /** The computer did not answer the last time it was asked what changed. */
   isAway(): boolean {
     return this.away;
+  }
+
+  /** True while foreground walks, listings, relists, or reads are active or ran within `quietMs`. */
+  busy(quietMs: number): boolean {
+    if (this.listing.size > 0 || this.relisting.size > 0 || this.activeReads > 0) return true;
+    const now = performance.now();
+    return now - this.lastOpenedAt < quietMs || now - this.lastReadAt < quietMs;
   }
 
   /** `node` is still part of the tree held here: not gone, and under no directory whose entries were forgotten. */
