@@ -179,39 +179,39 @@ class PickTests(unittest.TestCase):
         self.assertIn("tail job", why)
 
     def test_a_tie_between_tail_hosts_goes_to_the_signer_order_not_the_name(self):
-        """Run 47855180202's pick, 2026-12-07 15:33Z: cmux32 and cmux15 both busy with a tail, cmux32 first in
-        NIGHTLY_NEXT_SIGNER_ORDER; the tie went to the name (cmux15)."""
-        runners = [runner("cmux32-glaeda", busy=True), runner("cmux15-glaeda", busy=True)]
-        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("cmux32,cmux15")):
+        """Run 47855180202's pick, 2026-12-07 15:33Z: signer-b and signer-a both busy with a tail, signer-b first in
+        NIGHTLY_NEXT_SIGNER_ORDER; the tie went to the name (signer-a)."""
+        runners = [runner("signer-b-glaeda", busy=True), runner("signer-a-glaeda", busy=True)]
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("signer-b,signer-a")):
             host, pin, why = pick_mod.pick(runners, [])
-        self.assertEqual(host, "cmux32", why)
-        self.assert_pin(pin, "cmux32-glaeda")
+        self.assertEqual(host, "signer-b", why)
+        self.assert_pin(pin, "signer-b-glaeda")
         self.assertIn("tail job", why)
 
     def test_a_long_tail_ranks_with_the_builds_not_before_them(self):
         """LONG_TAIL_IS_A_BUILD: sign-live-code-variant holds the whole Mac 22 to 71 min; run 47855180202's
-        nightly-next-one waited 58 min on cmux15 behind run 47848780823's while cmux32 freed up in minutes."""
-        runners = [runner("cmux32-glaeda", busy=True), runner("cmux15-glaeda", busy=True),
-                   runner("cmux15-glaeda-1", busy=True)]
-        live = {"name": "sign-live-code-variant", "status": "in_progress", "runner_name": "cmux15-glaeda-1",
+        nightly-next-one waited 58 min on signer-a behind run 47848780823's while signer-b freed up in minutes."""
+        runners = [runner("signer-b-glaeda", busy=True), runner("signer-a-glaeda", busy=True),
+                   runner("signer-a-glaeda-1", busy=True)]
+        live = {"name": "sign-live-code-variant", "status": "in_progress", "runner_name": "signer-a-glaeda-1",
                 "started_at": "2026-12-07T15:38:00Z"}
-        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("cmux15,cmux32")):
-            with self.subTest("a short tail on cmux32 beats a long one on cmux15, order notwithstanding"):
+        with mock.patch.object(pick_mod, "HOSTS", pick_mod.host_order("signer-a,signer-b")):
+            with self.subTest("a short tail on signer-b beats a long one on signer-a, order notwithstanding"):
                 host, _, why = pick_mod.pick(runners, [live])
-                self.assertEqual(host, "cmux32", why)
+                self.assertEqual(host, "signer-b", why)
             with self.subTest("a finishing build beats the long tail"):
-                holders = [live, one("in_progress", "cmux32-glaeda", steps=FINISHING, started="2026-12-07T15:10:00Z")]
+                holders = [live, one("in_progress", "signer-b-glaeda", steps=FINISHING, started="2026-12-07T15:10:00Z")]
                 host, _, why = pick_mod.pick(runners, holders)
-                self.assertEqual(host, "cmux32", why)
+                self.assertEqual(host, "signer-b", why)
                 self.assertIn("notarizing or publishing", why)
             with self.subTest("against a build, the one that started first"):
-                holders = [live, one("in_progress", "cmux32-glaeda", started="2026-12-07T15:40:00Z")]
+                holders = [live, one("in_progress", "signer-b-glaeda", started="2026-12-07T15:40:00Z")]
                 host, _, why = pick_mod.pick(runners, holders)
-                self.assertEqual(host, "cmux15", why)
+                self.assertEqual(host, "signer-a", why)
                 self.assertIn("long tail sign-live-code-variant", why)
             with self.subTest("a finished long tail is no tail"):
                 host, _, why = pick_mod.pick(runners, [{**live, "status": "completed"}])
-                self.assertEqual(host, "cmux15", why)
+                self.assertEqual(host, "signer-a", why)
                 self.assertIn("busy only with a signer tail job", why)
 
     def test_never_a_second_waiting_build_on_one_host(self):
@@ -515,7 +515,7 @@ class RecentReleaseRoutingTests(unittest.TestCase):
         warm_api = Api(runs, {8: [self.recent_job("ultra1-glaeda-1")]})
         cold = pick_mod.evaluate(env(), cold_api, now=NOW)
         warm = pick_mod.evaluate(env(), warm_api, now=NOW)
-        self.assertEqual(cold[:2], ("cmux15", pick_mod.pin_for("cmux15-glaeda")), cold)
+        self.assertEqual(cold[:2], (pick_mod.DEFAULT_HOSTS[0], pick_mod.pin_for(f"{pick_mod.DEFAULT_HOSTS[0]}-glaeda")), cold)
         self.assertEqual(warm[:2], ("ultra1", pick_mod.pin_for("ultra1-glaeda")), warm)
         self.assertIn("recent successful Release build", warm[2])
         self.assertEqual(warm_api.paths, cold_api.paths)
@@ -529,7 +529,7 @@ class RecentReleaseRoutingTests(unittest.TestCase):
         done = [self.recent_job()]
         earlier_pick = pick_mod.evaluate(env(), Api(runs, {1: [later], 500: [earlier], 8: done}), now=NOW)
         later_pick = pick_mod.evaluate(env(), Api(runs, {1: [earlier], 500: [later], 8: done}), now=NOW)
-        self.assertEqual((earlier_pick[0], later_pick[0]), ("ultra1", "cmux15"))
+        self.assertEqual((earlier_pick[0], later_pick[0]), ("ultra1", pick_mod.DEFAULT_HOSTS[0]))
         self.assertIn("after 1 earlier pick", later_pick[2])
 
     def test_the_cold_signer_is_used_when_the_recent_host_is_unavailable(self):
@@ -539,7 +539,7 @@ class RecentReleaseRoutingTests(unittest.TestCase):
                 runners = fleet(ultra1_glaeda=runner("ultra1-glaeda", **options),
                                 ultra1_glaeda_1=runner("ultra1-glaeda-1", **options))
                 selection = pick_mod.evaluate(env(runners), Api(runs, {8: [self.recent_job()]}), now=NOW)
-                self.assertEqual(selection[:2], ("cmux15", pick_mod.pin_for("cmux15-glaeda")), selection)
+                self.assertEqual(selection[:2], (pick_mod.FALLBACK_HOST, pick_mod.pin_for(f"{pick_mod.FALLBACK_HOST}-glaeda")), selection)
 
     def test_recent_release_does_not_override_health_or_drain_order(self):
         runs = [loop_run(8, status="completed")]
@@ -549,7 +549,7 @@ class RecentReleaseRoutingTests(unittest.TestCase):
         for pick_env in (env(NIGHTLY_NEXT_SIGNER_LOAD=overloaded), env(NIGHTLY_NEXT_SIGNER_LOAD=low_disk), env(draining)):
             with self.subTest(pick_env=pick_env.keys()):
                 selection = pick_mod.evaluate(pick_env, Api(runs, {8: [self.recent_job()]}), now=NOW)
-                self.assertEqual(selection[0], "cmux15", selection)
+                self.assertEqual(selection[0], pick_mod.FALLBACK_HOST, selection)
 
     def test_only_a_fresh_successful_local_release_is_used(self):
         skipped = self.recent_job(step_changes={"conclusion": "skipped"})
@@ -570,9 +570,9 @@ class RecentReleaseRoutingTests(unittest.TestCase):
         for job in cases:
             with self.subTest(job=job):
                 selection = pick_mod.evaluate(env(), Api(runs, {8: [job]}), now=NOW)
-                self.assertEqual(selection[:2], ("cmux15", pick_mod.pin_for("cmux15-glaeda")), selection)
+                self.assertEqual(selection[:2], (pick_mod.FALLBACK_HOST, pick_mod.pin_for(f"{pick_mod.FALLBACK_HOST}-glaeda")), selection)
         selection = pick_mod.evaluate(env(), Api(runs, {8: [skipped], 7: [self.recent_job()]}), now=NOW)
-        self.assertEqual(selection[0], "cmux15", selection)
+        self.assertEqual(selection[0], pick_mod.FALLBACK_HOST, selection)
 
 
 class GuestPinTests(unittest.TestCase):

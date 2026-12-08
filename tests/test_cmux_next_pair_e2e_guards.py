@@ -576,7 +576,7 @@ class ReadOnPhoneProjectFolder(unittest.TestCase):
 
 class PrivateAcpmuxRoot(unittest.TestCase):
     """acpmux refuses a state folder with a writable extended ACL; an owned worker's step HOME passed one down
-    (cmux28, step aead92fb: "it stopped too often"). The rig makes the root 0700 and removes every ACL below it."""
+    (an owned Mac, step aead92fb: "it stopped too often"). The rig makes the root 0700 and removes every ACL below it."""
 
     def test_darwin_root_is_made_private_and_its_acls_removed(self):
         import os
@@ -605,7 +605,7 @@ class PrivateAcpmuxRoot(unittest.TestCase):
         self.assertIn("could not be removed: Operation not permitted", said)
 
     def test_an_acl_above_home_moves_the_root_out_of_that_tree(self):
-        # acpmux checks every ancestor of its state folder; the step HOME itself held the entry (cmux28, aead92fb).
+        # acpmux checks every ancestor of its state folder; the step HOME itself held the entry (an owned Mac, aead92fb).
         import os
 
         with tempfile.TemporaryDirectory() as work:
@@ -641,7 +641,7 @@ class PrivateAcpmuxRoot(unittest.TestCase):
             self.assertEqual((got[0], got[2]), (os.path.join(home, ".acpmux"), False))
 
     def test_a_non_sticky_writable_or_foreign_folder_above_home_moves_the_root(self):
-        # aws-m4pro-9, step 07ba98b3: `/Volumes/ephemeral0 is a non-sticky writable ancestor of the state
+        # An AWS Mac, step 07ba98b3: `/Volumes/ephemeral0 is a non-sticky writable ancestor of the state
         # directory`, ten daemon exits, then "it stopped too often". acpmux's other ancestor rule: the owner.
         import os
 

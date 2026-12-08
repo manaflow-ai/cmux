@@ -113,6 +113,41 @@ GUARDS: list[Guard] = [
       "scripts/ci/fast_gate_static_checks.py")),
 ]
 
+# The CI copy guard (ci/steps.d/ci-copy-of-cmux-infra.toml: a new file under scripts/ci/ or a hand edit of a file
+# .github/ci-infra.manifest lists is refused). Its step is a land_gate step of pr-pipeline.yml's linux job, and that
+# job runs only on the full tier, so a head that never reached it merged unjudged: cmux#77612 added
+# scripts/ci/overflow_memory_floor.py with no pr pipeline run on its cheap-tier run (the pipeline it got later turned
+# red at the second the lander merged it), and cmux#77627 hand-edited scripts/ci/one_linux_label.py. Here it runs on
+# every pull request whose change touches the step's own inputs, read from the step file so the two cannot drift.
+COPY_STEP_FILE = "ci/steps.d/ci-copy-of-cmux-infra.toml"
+COPY_STEP = "ci-copy-of-cmux-infra"
+COPY_GUARD = "scripts/ci and the CI guard tests are cmux-infra's copy"
+# The step's inputs as path prefixes, for a tree without the step file (cmux-infra's own checkout).
+COPY_INPUTS_FALLBACK = ("scripts/ci/", "tests/test_", ".github/ci-infra.manifest", ".github/ci-infra.pin")
+
+
+def glob_prefix(pattern: str) -> str:
+    """A step input glob as the path prefix every path it matches starts with ("scripts/ci/**" -> "scripts/ci/"):
+    the prefix matches a superset, so the guard runs on at least every change the step would."""
+    return re.split(r"[*?\[]", pattern, maxsplit=1)[0]
+
+
+def copy_step_inputs(root: Path) -> tuple[str, ...]:
+    try:
+        import tomllib
+        step = tomllib.loads((root / COPY_STEP_FILE).read_text(encoding="utf-8"))["step"][COPY_STEP]
+        return tuple(glob_prefix(str(p)) for p in step["inputs"]) or COPY_INPUTS_FALLBACK
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return COPY_INPUTS_FALLBACK
+
+
+# The step's base is the merge's first parent; here that is HEAD^1 in both trees (the base export's HEAD^1 is the
+# base's parent, see give_history), so each tree is judged on its own change: the merge's red names the pull request's
+# files, which the base's output does not (added_findings).
+GUARDS.append((COPY_GUARD,
+               ["env", "CMUX_CI_COPY_BASE=HEAD^1", "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
+               copy_step_inputs(Path(__file__).resolve().parents[2])))
+
 TIMEOUT_S = 600
 
 # These guards read files in the two trees and do not query Git history. The
