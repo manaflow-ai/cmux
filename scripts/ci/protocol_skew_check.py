@@ -25,6 +25,12 @@ fetched is a refusal instead: the channel holds rather than move unjudged agains
      unknown fields (`deny_unknown_fields`, `additionalProperties: false`, zod `.strict()`), and a resource
      operation the spec newly marks `"unknown_params": "refuse"` (`"extra": false` alone drops the field). Keep one strict on purpose (a token, a signature,
      a local config file) with `skew: strict <why>` on the line or the line above.
+  5. new version-equality gates (cmuxterm-hq RFD 0246 rule 2): a line the pull request adds, in any Rust, TypeScript
+     or Swift source, that compares a peer's number to a protocol constant with ==, !=, === or !==
+     (`hello.version != PROTOCOL_VERSION`). One equality means an older and a newer peer cannot talk at all. Accept
+     a range (`MIN..=MAX`) and gate the feature on a capability instead. A peer that is a child process of the same
+     app build says `compat: same-build <why>` on the line or the line above; the gates already on the base
+     (RFD 0246's measured list) are not judged, so the list only shrinks.
 
   protocol_skew_check.py --base SHA [--old SHA ...] [--nightly-feed URL] [--stable-feed URL] [--head REF]
   protocol_skew_check.py --channel-base URL ...
@@ -60,6 +66,11 @@ SOURCE_COMMIT = re.compile(r"<cmux:sourceCommit[^>]*>\s*([0-9a-f]{40})\s*</cmux:
 STRICT = re.compile(r"deny_unknown_fields|additionalProperties\"?\s*:\s*false|\.strict\(\)")
 STRICT_PATHS = re.compile(r"^(cmux-tui/.*\.rs|webviews/src/.*\.(ts|tsx)|cmux-tui/spec/.*\.json)$")
 ESCAPE = "skew: strict"
+# RFD 0246 rule 2: `x != PROTOCOL_VERSION`, `PROTOCOL == y`, `!== CONTROL_PROTOCOL_VERSION`, `proto::PROTOCOL`.
+_PROTO = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:::|\.))*[A-Z0-9_]*PROTO(?:COL)?(?:_VERSION)?\b"
+EQUALITY = re.compile(rf"(?:[!=]==?\s*{_PROTO})|(?:\b{_PROTO}\s*[!=]==?(?!=))")
+EQUALITY_PATHS = re.compile(r"\.(rs|ts|tsx|swift)$")
+EQUALITY_ESCAPE = "compat:"
 # A test or bench file decodes nothing a peer sends: its fixtures and detectors (cmux-api-compat's
 # tolerant_readers.rs) name `deny_unknown_fields` as text. Same set that ratchet skips.
 TEST_PATH = re.compile(r"(_tests\.rs|/tests\.rs|\.test\.tsx?|\.spec\.tsx?)$|/(tests|benches|__tests__)/")
@@ -235,9 +246,10 @@ def judge_relay(head: str, old: str, label: str) -> tuple[list[str], list[str]]:
     return fail, warn
 
 
-def added_lines(base: str, head: str) -> list[tuple[str, int, str, str]]:
-    """(path, line, text, the line above) for every line HEAD adds over BASE in STRICT_PATHS."""
-    diff = git("diff", "--unified=1", "--no-color", f"{base}...{head}", "--", "cmux-tui", "webviews/src").stdout
+def added_lines(base: str, head: str, roots: tuple[str, ...] = ("cmux-tui", "webviews/src"),
+                paths: re.Pattern = STRICT_PATHS) -> list[tuple[str, int, str, str]]:
+    """(path, line, text, the line above) for every line HEAD adds over BASE under ROOTS matching PATHS."""
+    diff = git("diff", "--unified=1", "--no-color", f"{base}...{head}", "--", *roots).stdout
     out: list[tuple[str, int, str, str]] = []
     path, number, previous = "", 0, ""
     for raw in diff.splitlines():
@@ -248,7 +260,7 @@ def added_lines(base: str, head: str) -> list[tuple[str, int, str, str]]:
             previous = ""
         elif raw.startswith("+") and path:
             number += 1
-            if STRICT_PATHS.match(path):
+            if paths.search(path):
                 out.append((path, number, raw[1:], previous))
             previous = raw[1:]
         elif raw.startswith(" "):
@@ -278,6 +290,19 @@ def judge_decoders(base: str, head: str) -> list[str]:
         if flipped:
             fail.append(f"{RESOURCE_SPEC}: {len(flipped)} more operation(s) refuse unknown params "
                         f"(\"unknown_params\": \"refuse\"): {', '.join(flipped[:5])}")
+    return fail
+
+
+def judge_equality(base: str, head: str) -> list[str]:
+    """RFD 0246 rule 2: no new `==`/`!=` between a peer's version and a protocol constant."""
+    fail = []
+    for path, number, text, above in added_lines(base, head, (".",), EQUALITY_PATHS):
+        if COMMENT.match(text) or TEST_PATH.search(path) or "assert" in text:
+            continue
+        if EQUALITY.search(text) and EQUALITY_ESCAPE not in text and EQUALITY_ESCAPE not in above:
+            fail.append(f"{path}:{number}: a new equality gate on a protocol version ({text.strip()[:80]}); "
+                        f"an older or newer peer is refused outright. Accept a range and gate the feature on a "
+                        f"capability (cmuxterm-hq RFD 0246 rule 2), or say `compat: same-build <why>` beside it")
     return fail
 
 
@@ -355,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         for line in warn + [f"{line} (already on the base)" for line in fail if line in on_base]:
             print(f"::warning::protocol skew: {line}")
     failures += judge_decoders(args.base, args.head)
+    failures += judge_equality(args.base, args.head)
     if args.channel_base:
         failures += unjudged
     else:

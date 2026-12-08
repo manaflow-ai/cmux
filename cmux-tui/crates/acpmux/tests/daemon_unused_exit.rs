@@ -233,11 +233,34 @@ async fn a_running_agent_keeps_it() {
 #[tokio::test]
 async fn the_shared_home_never_stops_for_being_unused() {
     let dir = scratch("shared");
-    let home = daemon_env::home(&dir).join(".acpmux");
+    let account = daemon_env::home(&dir);
+    let home = account.join(".acpmux");
     let socket = home.join("s.sock");
-    let mut child = ready_daemon(&dir, &home, &socket).await;
+    // The test's `$HOME` stands in for the person's own home.
+    let account = account.to_string_lossy().into_owned();
+    let mut child =
+        ready_daemon_with(&dir, &home, &socket, &[("ACPMUX_TEST_ACCOUNT_HOME", &account)]).await;
     let early = exit_within(&mut child, PAST_GRACE).await;
     let running = stop(&mut child).await;
     assert!(running, "the shared home's daemon stopped for being unused: {early:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Leo's Mac, 2026-12-06 (he asked why his CPU was still at 100%): daemons a test script started
+/// with `HOME` at a scratch folder and `ACPMUX_HOME=$HOME/.acpmux` read as the shared home, so
+/// none ever stopped; they ran for hours with parent 1. A `~/.acpmux` under a `$HOME` that is not
+/// the account's own is a home of its own and stops once unused.
+#[tokio::test]
+async fn a_shared_looking_home_under_a_scratch_home_stops_once_unused() {
+    let dir = scratch("fakehome");
+    let home = daemon_env::home(&dir).join(".acpmux");
+    let socket = home.join("s.sock");
+    let mut child = ready_daemon(&dir, &home, &socket).await;
+    let status = exit_within(&mut child, PAST_GRACE + acpmux::daemon::EXIT_BUDGET).await;
+    if status.is_none() {
+        stop(&mut child).await;
+    }
+    let status = status.expect("a scratch-HOME daemon on its .acpmux still ran past its grace");
+    assert!(status.success(), "{status:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

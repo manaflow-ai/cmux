@@ -266,7 +266,7 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
             }
         }
     }
-    let entries = tree.get("workspaces").and_then(Value::as_array).cloned().unwrap_or_default();
+    let entries = tree.get("workspaces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let changed = entries
         .iter()
         .filter(|entry| entry_id(entry).is_some_and(|id| delta.ids.contains(&id)))
@@ -278,7 +278,7 @@ fn delta_reply(tree: &Value, delta: &Delta, epoch: String, seq: u64) -> Value {
         reply.insert("groups".into(), tree.get("groups").cloned().unwrap_or(json!([])));
     }
     if delta.order {
-        reply.insert("order".into(), json!(present_in_order(&entries)));
+        reply.insert("order".into(), json!(present_in_order(entries)));
     }
     reply.insert("delta".into(), json!(true));
     reply.insert("epoch".into(), json!(epoch));

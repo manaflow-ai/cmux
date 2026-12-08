@@ -83,7 +83,6 @@
 
 mod account;
 mod artifacts;
-pub mod auto_sessions;
 pub mod background;
 mod chat;
 mod chat_secrets;

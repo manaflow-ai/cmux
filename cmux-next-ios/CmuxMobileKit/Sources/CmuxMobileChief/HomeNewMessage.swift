@@ -2,6 +2,7 @@
 import CmuxConversationCore
 import CmuxConversationUI
 import CmuxMobileAgentChat
+import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileSupport
 import Foundation
@@ -91,8 +92,13 @@ public final class HomeNewMessage {
 
     /// Builds New Message's views once, off screen, while the Chief tab is idle: the first sheet then
     /// skips the one-time costs (symbol binding, class setup) that otherwise land in the tap's
-    /// frame. Once per process.
-    static func prewarm() {
+    /// frame. Once per process, and never while a change of screen moves (sign-in, setup's end): the
+    /// build holds the main thread 40 to 60 ms, so it waits for the motion (`ScreenHandoff`, T48).
+    static func prewarmWhenStill() {
+        ScreenHandoff.whenStill("new-message") { HomeNewMessage.prewarm() }
+    }
+
+    private static func prewarm() {
         guard !prewarmed else { return }
         prewarmed = true
         let compose = ConversationComposeViewController(directory: HomeNewMessageDirectory(

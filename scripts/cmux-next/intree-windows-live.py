@@ -55,6 +55,9 @@ parser.add_argument("--onscreen", required=True, help="the built tests/intree-wi
 parser.add_argument("--record", action="store_true", help="debug.window_record each row (frames under --out)")
 parser.add_argument("--only", default="", help="comma list of rows to run (default: every row but bitwarden)")
 parser.add_argument("--bitwarden", default="", help="an unpacked Bitwarden extension: loaded in place of the passkey probe")
+parser.add_argument("--bitwarden-server", default="", help="a test Bitwarden server (Vaultwarden) URL the bitwarden row signs in to")
+parser.add_argument("--bitwarden-account", default="", help="a JSON file {email, password} of a throwaway account on --bitwarden-server")
+parser.add_argument("--ax", default="", help="the built scripts/cmux-next/ax-press.swift (the bitwarden row's sign-in)")
 opts = parser.parse_args()
 ROWS = {"1255": 1, "1256": 1, "1257": 1, "1271": 1, "1272": 1, "window": 2, "split": 1, "1474": 1, "bitwarden": 1}  # rows each records
 ONLY = {x.strip() for x in opts.only.split(",") if x.strip()}
@@ -467,38 +470,197 @@ try:
 
     # 1272 with the real Bitwarden extension (`--bitwarden`): whether it took the page's WebAuthn get (its page script
     # wraps navigator.credentials only for a signed-in account), and how many popouts one press on Verify opened.
-    def row_bitwarden():
-        record("bitwarden")
-        rpc("debug.extensions.click", {"button": "extensions"})
-        wait(lambda: (rpc("debug.extensions.menu") or {}).get("open"), 5)
-        items = (rpc("debug.extensions.menu") or {}).get("items") or []
-        rpc("debug.extensions.menu", {"dismiss": True})
-        loaded = [i.get("title") for i in items if isinstance(i, dict) and "bitwarden" in str(i.get("title", "")).lower()]
-        devtools("WebAuthn.enable", {"enableUI": False})
-        devtools("WebAuthn.addVirtualAuthenticator", {"options": {
-            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
-            "isUserVerified": True, "automaticPresenceSimulation": True}})
-        js("window.__reg = null; register().then(id => window.__reg = 'ok ' + id, e => window.__reg = 'failed ' + e)")
-        registered = wait(lambda: js("window.__reg"), 30)
-        wrapped = js("!String(navigator.credentials.get).includes('[native code]')")
+    def bitwarden_sign_in(extension):
+        """Signs Bitwarden in to the test server (`--bitwarden-server`, an account from `--bitwarden-account`) as a person
+        does: its login page, the region picker's Self-hosted, the server URL, the email, then the master password.
+        Automation may not script an extension's own pages (AgentURLPolicy), so the page opens in a new tab typed into the
+        address bar (the toolbar popup's content has no accessibility tree in in-tree mode) and the form is filled
+        through the accessibility API (`--ax`, scripts/cmux-next/ax-press.swift: AXValue and AXPress). Returns each
+        stage's outcome."""
+        with open(opts.bitwarden_account) as f:
+            account = json.load(f)
+        if not (isinstance(account, dict) and account.get("email") and account.get("password")):
+            raise ValueError("--bitwarden-account needs a JSON object with email and password")
+        seen = {}
+
+        def ax(*argv, value=None, name=None):
+            env = {**os.environ, **({"AX_VALUE": value} if value is not None else {})}
+            out = subprocess.run([opts.ax, str(app.pid), *argv], capture_output=True, text=True, timeout=60, env=env)
+            if name:
+                seen[name] = out.stdout.strip()[-160:] or f"exit {out.returncode}"
+            return out.returncode == 0
+
+        def dump(name):
+            with open(os.path.join(opts.out, f"ax-{name}.txt"), "w") as f:
+                subprocess.run([opts.ax, str(app.pid), "dump"], stdout=f, stderr=subprocess.STDOUT, timeout=120)
+
+        seen["trusted"] = subprocess.run([opts.ax, str(app.pid), "trusted"], capture_output=True, text=True).stdout.strip()
+        # A blank tab of its own (Cmd-T's New Tab page holds typed keys for its own field), then its address bar.
+        opened = rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": "about:blank"}, "focus": True}) or {}
+        seen["blank_tab"] = (opened.get("created") or [None])[0] if isinstance(opened.get("created"), list) else opened
+        # The open leaves the test page selected: select the blank tab by its tab strip button, as a click does.
+        ax("click", "", f"cmux.tabs.tab.{seen['blank_tab']}", name="select_blank")
+        # No page script on this tab (`js`): any page operation marks a tab agent-driven, and an agent-driven tab
+        # never loads an extension's page (AgentURLPolicy), typed or not.
+        seen["blank_shown"] = bool(wait(lambda: ax("has", "about:blank") or ax("has", "New Tab"), 10))
+        if opts.record:
+            clip = lambda: rpc("debug.window_record", {"dir": os.path.join(opts.out, "rec-signin"), "seconds": 25})  # noqa: E731
+            wait(lambda: "running" not in str((clip() or {}).get("error", "")), 8, 0.25)
+        login = f"chrome-extension://{extension}/popup/index.html#/login"
+        typing = lambda: any(k in str(focus().get("first_responder")) for k in ("Text", "Field", "Omni"))  # noqa: E731
+        seen["location"] = (rpc("debug.key", {"key": "l", "modifiers": ["command"]}) or {}).get("trace")
+        seen["responder"] = wait(typing, 5) and focus().get("first_responder") or focus().get("first_responder")
+        dump("0-blank")
+        if typing():
+            for c in login:
+                rpc("debug.key", {"key": c})
+        else:
+            # The address bar by its accessibility identifier (BrowserChromeView.omnibarIdentifier): focus, then value.
+            ax("set", "", "browser.toolbar.omnibar", value=login, name="omnibar")
+            seen["responder_ax"] = focus().get("first_responder")
+        dump("0-typed")
+        seen["go"] = (rpc("debug.key", {"key": "return"}) or {}).get("trace")
+        def frame(anchor, label):
+            out = subprocess.run([opts.ax, str(app.pid), "frame", anchor, label], capture_output=True, text=True, timeout=60)
+            try:
+                return {**json.loads(out.stdout), "window": MAIN["id"]}
+            except ValueError:
+                return None
+
+        def tap(anchor, label, name):
+            # A real click where the element is: the page in the window's tree does not act on AXPress.
+            p = frame(anchor, label)
+            seen[name] = p and {"at": [round(p["x"]), round(p["y"])], "role": p.get("role"), "reply": bool(press(p))}
+            return bool(p)
+
+        def enter(anchor, label, value, name, field_id):
+            # Click the field, then type into it as a person does (a value set through AX fires no input event).
+            # Keys go only once the field has the focus: a key sent first was lost ("ttp://..." for "http://...").
+            if tap(anchor, f"field:{label}", name):
+                seen[name]["focused"] = bool(wait(lambda: ax("focused", field_id), 5))
+                if not seen[name]["focused"]:
+                    return False  # never type a value (a password) into whatever else has the focus
+                for c in value:
+                    rpc("debug.key", {"key": c})
+                return True
+            return False
+
+        # A fresh install starts on its intro carousel (#/intro-carousel): its Log in button opens the login form.
+        seen["intro"] = bool(wait(lambda: ax("has", "Create account") or ax("has", "Email"), 30))
+        if not ax("has", "Email"):
+            tap("Create account", "Log in", "intro_log_in")
+        seen["login_shown"] = bool(wait(lambda: ax("has", "Email"), 30))
+        dump("1-login")
+        # The region picker ("bitwarden.com"), then Self-hosted, then the server URL.
+        tap("Accessing", "bitwarden.com", "region")
+        # The menu item reads "self-hosted" (lower case in Bitwarden 2026.11), the dialog after it "Self-hosted".
+        seen["region_menu"] = bool(wait(lambda: ax("has", "elf-hosted"), 10))
+        tap("", "elf-hosted", "self_hosted")
+        wait(lambda: ax("has", "Server URL"), 10)
+        dump("2-server")
+        enter("", "Server URL", opts.bitwarden_server, "server_url", "base_url")
+        tap("Server URL", "Save", "save")
+        wait(lambda: not ax("has", "Server URL") and ax("has", "Email"), 15)
+        dump("3-email")
+        enter("", "Email", account["email"], "email", "email")
+        tap("Email", "Continue", "continue")
+        seen["password_shown"] = bool(wait(lambda: ax("has", "Master password"), 30))
+        dump("4-password")
+        enter("", "Master password", account["password"], "password", "masterPassword")
+        tap("Master password", "Log in", "submit")
+        # Signed in: the master password field is gone (the vault, or a page after it, shows).
+        # Signed in: the vault page shows its account button ("Bitwarden account <email>"), a positive marker.
+        seen["signed_in"] = seen["login_shown"] and seen["password_shown"] and bool(
+            wait(lambda: ax("has", "Bitwarden account " + account["email"]), 60))
+        dump("5-after")
+        return seen
+
+    def page(script):
+        """The test page's own tab (TAB), whatever tab has the focus (Bitwarden opens its welcome page on install)."""
+        return js(script, tab=TAB)
+
+    def show_test_page():
+        """The test page's tab (TAB) selected by its id (`tab.focus`), as a click on its tab does. Nothing is closed:
+        Bitwarden's welcome or vault tab stays open beside it."""
+        reply = rpc("tab.focus", {"tab": TAB}) if TAB else None
+        shown = bool(wait(lambda: js("document.title") == "in-tree windows", 10))
+        step("select the test page", tab=TAB, reply=reply, shown=shown)
+        return shown
+
+    def bitwarden_verify(label):
+        """One press on Verify: what Bitwarden's page script saw and how many popouts opened."""
+        page("window.__bw = []; if (!window.__bwListen) { window.__bwListen = true; window.addEventListener('message', (e) => {"
+           " const d = e.data; if (d && d.SENDER === 'bitwarden-webauthn') window.__bw.push({t: Math.round(performance.now()),"
+           " type: d.type, sender: String(d.senderId).slice(0, 8)}) }) }")
+        wrapped = wait(lambda: page("!String(navigator.credentials.get).includes('[native code]')"), 15)
         p = page_point("#signin")
-        step("press Verify", wrapped=wrapped, point=p, reply=press(p))
-        wait(lambda: panels() or str(js("window.__status") or "").startswith(("signed", "failed")), 15)
+        step(f"press Verify ({label})", wrapped=wrapped, point=p, reply=press(p))
+        wait(lambda: panels() or str(page("window.__status") or "").startswith(("signed", "failed")), 15)
         wait_stable(lambda: json.dumps([x.get("url") for x in panels()]), "the popouts", timeout=8, interval=0.2, reads=10,
                     raise_on_timeout=False)
         shown = [(w["n"], w["x"], w["y"], w["w"], w["h"], round(w["alpha"], 2)) for x in onscreen(app.pid)[:1]
                  for w in x["windows"] if w["n"] not in BASELINE and w["alpha"] > 0.05]
         inside = lambda a, b: a is not b and b[1] <= a[1] and b[2] <= a[2] and a[1] + a[3] <= b[1] + b[3] and a[2] + a[4] <= b[2] + b[4]  # noqa: E731
         outer = [a for a in shown if not any(inside(a, b) for b in shown)]
-        bitwarden_panels = [x for x in panels() if "chrome-extension://" in str(x.get("url", ""))]
+        mine = [x for x in panels() if "chrome-extension://" in str(x.get("url", ""))]
+        result = {"wrapped": wrapped, "bitwarden_popouts": len(mine), "panel_urls": [x.get("url") for x in panels()],
+                  "outer_windows": len(outer), "on_screen": shown, "page_status": page("window.__status"),
+                  "page_messages": json.loads(page("JSON.stringify(window.__bw || [])") or "[]"),
+                  "log": json.loads(page("JSON.stringify(window.__log || [])") or "[]")[-6:]}
+        rpc("debug.popups", {"action": "close"})
+        wait(lambda: not panels(), 10)
+        page("window.__status = 'idle'")
+        return result
+
+    def row_bitwarden():
+        record("bitwarden")
+        rpc("debug.extensions.click", {"button": "extensions"})
+        wait(lambda: (rpc("debug.extensions.menu") or {}).get("open"), 5)
+        items = (rpc("debug.extensions.menu") or {}).get("items") or []
+        rpc("debug.extensions.menu", {"dismiss": True})
+        mine = [i for i in items if isinstance(i, dict) and "bitwarden" in str(i.get("title", "")).lower()]
+        loaded = [i.get("title") for i in mine]
+        extension = next((i.get("extension") for i in mine if i.get("extension")), None)
+        # Each pass presses Verify in the test page: a pass run with another page in front checks nothing.
+        shown = [show_test_page()]
+        wanted = bool(opts.bitwarden_server)
+        missing = [n for n, v in (("--ax", opts.ax), ("--bitwarden-account", opts.bitwarden_account),
+                                  ("the extension id", extension)) if not v]
+        if wanted and missing:
+            step("Bitwarden sign-in skipped", missing=missing)
+        signed = bitwarden_sign_in(extension) if wanted and not missing else None
+        if signed is not None:
+            step("Bitwarden sign-in", **signed)
+            # The page was open before the sign-in: Bitwarden's sign-in puts its passkey scripts in every open tab.
+            shown.append(show_test_page())
+            open_before = bitwarden_verify("page open before the sign-in")
+            # A page loaded after the sign-in gets the scripts Bitwarden registered, as a site a person opens does.
+            shown.append(show_test_page())
+            # A marker the reload clears: readyState and the title alone also match the old document.
+            page("window.__preReload = 1; location.reload()")
+            reloaded = wait(lambda: page("window.__preReload") is None and page("document.readyState") == "complete"
+                            and page("document.title") == "in-tree windows", 20)
+            step("reload the test page", reloaded=bool(reloaded))
+            shown.append(bool(reloaded))
+            loaded_after = bitwarden_verify("page loaded after the sign-in")
+            passes = {"open_before": open_before, "loaded_after": loaded_after}
+        else:
+            # Signed out: the browser's own passkey (a CDP virtual authenticator) answers, if Bitwarden passes the get on.
+            devtools("WebAuthn.enable", {"enableUI": False})
+            devtools("WebAuthn.addVirtualAuthenticator", {"options": {
+                "protocol": "ctap2", "transport": "internal", "hasResidentKey": True, "hasUserVerification": True,
+                "isUserVerified": True, "automaticPresenceSimulation": True}})
+            js("window.__reg = null; register().then(id => window.__reg = 'ok ' + id, e => window.__reg = 'failed ' + e)")
+            registered = wait(lambda: js("window.__reg"), 30)
+            step("register", result=registered)
+            passes = {"signed_out": bitwarden_verify("signed out")}
         # One press, one request: one Bitwarden popout. A get Bitwarden never took (no signed-in or locked account:
         # its passkey scripts are not registered) checks nothing, so the row fails as inconclusive.
-        took = bool(loaded) and wrapped is True
-        row("1272 bitwarden", took and len(bitwarden_panels) == 1 and len(outer) <= 1,
-            verdict=("checked" if took else "inconclusive: Bitwarden did not take the get (signed out?)"), bitwarden_loaded=loaded, registered=registered, get_wrapped=wrapped, bitwarden_popouts=len(bitwarden_panels),
-            panel_urls=[x.get("url") for x in panels()], outer_windows=len(outer), on_screen=shown,
-            page_status=js("window.__status"), log=(jsj("window.__log") or [])[-8:])
-        rpc("debug.popups", {"action": "close"})
+        took = bool(loaded) and all(shown) and all(v["wrapped"] is True for v in passes.values())
+        row("1272 bitwarden", took and all(v["bitwarden_popouts"] == 1 and v["outer_windows"] <= 1 for v in passes.values()),
+            verdict=("checked" if took else "inconclusive: the test page was not in front" if not all(shown)
+                     else "inconclusive: Bitwarden did not take the get (signed out?)"),
+            bitwarden_loaded=loaded, extension=extension, signed_in=(signed or {}).get("signed_in"), **passes)
     if runs("bitwarden"):
         guarded("1272 bitwarden", row_bitwarden)
 

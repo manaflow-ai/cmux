@@ -19,7 +19,7 @@ export default function IntegrationsPage() {
   const repos = useResource(connected ? "github.repos" : null, () => github.repos(), 60_000);
   return (
     <Page title="Integrations" description="What your team's agents can reach.">
-      <Section title="GitHub" description="Lets agents clone your repositories, push branches and open pull requests, without a token on the machine.">
+      <Section title="GitHub" description="Scoped to only the repositories you select. Lets agents clone, push branches, and open pull requests with short-lived tokens that never touch the Cloud VM.">
         <Loaded r={gh} what="GitHub connect" unavailable="Agents can still work on public repositories, and on anything a machine is signed in to itself.">
           {(s) => (
             <>
