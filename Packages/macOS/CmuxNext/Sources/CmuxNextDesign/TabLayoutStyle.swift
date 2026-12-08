@@ -20,7 +20,7 @@ public nonisolated enum TabLayoutStyle: String, Sendable, CaseIterable, Codable 
     @MainActor public static var current: TabLayoutStyle {
         switch DesignSettings.shared.chromeStyle {
         case .connectedTabSheet: .connectedSheet
-        case .shell, .flat, .flatNoBorder: .shell
+        case .shell, .flat: .shell
         }
     }
 

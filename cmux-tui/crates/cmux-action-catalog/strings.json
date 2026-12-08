@@ -47601,7 +47601,27 @@
   },
   "SettingsActions": {
    "action.appearance.chromeStyle.connectedTabSheet": {
-    "en": "Window Style: Connected Tab Sheet"
+    "ar": "نمط النافذة: ورقة ألسنة متصلة",
+    "bs": "Stil prozora: Povezani list kartica",
+    "da": "Vinduesstil: Forbundet faneark",
+    "de": "Fensterstil: Verbundenes Tab-Blatt",
+    "en": "Window Style: Connected Tab Sheet",
+    "es": "Estilo de ventana: Hoja de pestañas conectada",
+    "fr": "Style de fenêtre: Feuille d'onglets connectée",
+    "it": "Stile finestra: Foglio schede connesso",
+    "ja": "ウインドウスタイル：連結タブシート",
+    "km": "រចនាប័ទ្មបង្អួច: សន្លឹកផ្ទាំងភ្ជាប់គ្នា",
+    "ko": "창 스타일: 연결된 탭 시트",
+    "nb": "Vindusstil: Tilkoblet faneark",
+    "pl": "Styl okna: Połączony arkusz kart",
+    "pt-BR": "Estilo da janela: Folha de abas conectada",
+    "ru": "Стиль окна: Связанный лист вкладок",
+    "th": "สไตล์หน้าต่าง: แผ่นแท็บเชื่อมต่อ",
+    "tr": "Pencere Stili: Bağlı Sekme Sayfası",
+    "uk": "Стиль вікна: Пов'язаний аркуш вкладок",
+    "vi": "Kiểu cửa sổ: Trang tab liền mạch",
+    "zh-Hans": "窗口样式：相连标签页",
+    "zh-Hant": "視窗樣式：相連標籤頁"
    },
    "action.appearance.chromeStyle.flat": {
     "ar": "نمط النافذة: مسطح",
@@ -47626,11 +47646,28 @@
     "zh-Hans": "窗口样式：扁平",
     "zh-Hant": "視窗樣式：扁平"
    },
-   "action.appearance.chromeStyle.flatNoBorder": {
-    "en": "Window Style: Flat (No Border)"
-   },
    "action.appearance.chromeStyle.shell": {
-    "en": "Window Style: Shell"
+    "ar": "نمط النافذة: غلاف",
+    "bs": "Stil prozora: Okvir",
+    "da": "Vinduesstil: Skal",
+    "de": "Fensterstil: Rahmen",
+    "en": "Window Style: Shell",
+    "es": "Estilo de ventana: Marco",
+    "fr": "Style de fenêtre: Cadre",
+    "it": "Stile finestra: Guscio",
+    "ja": "ウインドウスタイル：シェル",
+    "km": "រចនាប័ទ្មបង្អួច: សំបក",
+    "ko": "창 스타일: 셸",
+    "nb": "Vindusstil: Skall",
+    "pl": "Styl okna: Powłoka",
+    "pt-BR": "Estilo da janela: Moldura",
+    "ru": "Стиль окна: Оболочка",
+    "th": "สไตล์หน้าต่าง: เชลล์",
+    "tr": "Pencere Stili: Kabuk",
+    "uk": "Стиль вікна: Оболонка",
+    "vi": "Kiểu cửa sổ: Khung",
+    "zh-Hans": "窗口样式：外壳",
+    "zh-Hant": "視窗樣式：外殼"
    },
    "action.appearance.density.comfortable": {
     "ar": "الكثافة: مريح",

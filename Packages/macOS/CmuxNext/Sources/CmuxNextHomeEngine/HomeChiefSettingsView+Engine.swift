@@ -81,6 +81,7 @@ extension HomeChiefSettingsView {
         let changed = failure.isHidden || failure.stringValue != text
         failure.stringValue = text
         failure.isHidden = false
+        failureContainer?.isHidden = false
         // The avatar's tooltip opens below it, over this note: it steps aside while the note shows.
         avatarButton.themedToolTip = nil
         changeFailed = kept
@@ -106,6 +107,7 @@ extension HomeChiefSettingsView {
     func hideNote(resize: Bool = true) {
         changeFailed = false
         failure.isHidden = true
+        failureContainer?.isHidden = true
         avatarButton.themedToolTip = HomeEngineStrings.changePicture
         if resize { onResize() }
     }
@@ -257,8 +259,10 @@ extension HomeChiefSettingsView {
         let unii = harness.selectedItem?.representedObject as? String == ChiefBackend.unii.id
         let hint = unii ? ChiefBackend.unii.hint : nil
         harnessHint.stringValue = hint ?? ""
-        let changed = harnessHint.isHidden != (hint == nil)
-        harnessHint.isHidden = hint == nil
+        let hidden = hint == nil
+        let changed = harnessHint.isHidden != hidden
+        harnessHint.isHidden = hidden
+        harnessHintContainer?.isHidden = hidden
         if changed { onResize() }
     }
 }
