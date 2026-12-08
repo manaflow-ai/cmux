@@ -527,7 +527,8 @@ class ApplyTests(RepoCase):
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
             self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        self.assertEqual(values["blocking"], "false")
+        self.assertEqual(values["marker"], git("rev-parse", f"origin/{privacy.BRANCH}", cwd=self.work).strip())
+        self.assertNotIn("nightly-next/leak.png", self.remote_paths())
 
         # --apply pushes the removal commit; continue from that remote tip before the next fixture commit.
         git("fetch", "-q", "origin", cwd=self.work)
@@ -538,7 +539,9 @@ class ApplyTests(RepoCase):
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, quiet):
             self.assertEqual(privacy.main(argv, lookup=lambda _numbers: {}), 1)
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        self.assertEqual(values["blocking"], "true")
+        self.assertEqual(values["marker"], end)
+        self.assertIn("ui-lab/leak.png", self.remote_paths())
+
     def test_the_marker_skips_the_gates_own_removal_commit(self) -> None:
         start = self.commit({"README.md": "hi"})
         end = self.commit({"nightly-next/leak.png": "x"})
