@@ -3097,9 +3097,7 @@ async fn dispatch_method(
         | method::MUX_CHAT_MOVE
         | method::MUX_AUTO_SESSION_LEFTOVER
         | method::MUX_AUTO_SESSION_WAKE
-        | method::MUX_AUTO_SESSION_TRANSCRIPT => {
-            Err(RpcError::method_not_found(m))
-        }
+        | method::MUX_AUTO_SESSION_TRANSCRIPT => Err(RpcError::method_not_found(m)),
         // One tag with a session as its value: never another tag (`_acpmux/tag`).
         method::MUX_SIDE => {
             let s = hub.resolve(session_key(&params)?)?;
@@ -3220,7 +3218,18 @@ async fn dispatch_method(
                 .ok_or_else(|| RpcError::invalid_params("machine is required"))?;
             let generation =
                 generation.ok_or_else(|| RpcError::invalid_params("generation is required"))?;
-            let _ = (s, prompt_id, workspace, machine, generation, attempt_id, budget, expires, cancellation, ended);
+            let _ = (
+                s,
+                prompt_id,
+                workspace,
+                machine,
+                generation,
+                attempt_id,
+                budget,
+                expires,
+                cancellation,
+                ended,
+            );
             Err(RpcError::invalid_params("cloud turn preparation is retired"))
         }
         method::AGENT_SESSION_TURN_ABANDON => {

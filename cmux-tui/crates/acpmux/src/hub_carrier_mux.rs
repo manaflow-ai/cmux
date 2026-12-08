@@ -66,10 +66,10 @@ mod quiet;
 pub(crate) use quiet::IDLE_KEEPALIVE;
 #[cfg(all(test, acpmux_tests_rest))]
 use quiet::close_idle_dialers;
-use quiet::{dialing, serving};
 pub(crate) use quiet::{
     KeepaliveTick, PAUSING_NOTE, announce_pausing, close_idle_dialer_circuits, keepalive_tick,
 };
+use quiet::{dialing, serving};
 
 /// The refusal of an acpmux stream by a daemon that handed its listeners to the one replacing it
 /// (RFD 0082 path 5). Its kept circuit closes once that daemon registered the slot.
