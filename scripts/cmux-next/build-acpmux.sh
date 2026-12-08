@@ -255,6 +255,17 @@ if [[ -n "$shipping_features" && -z "${LIBTAILSCALE_A:-}" ]]; then
 fi
 
 command -v cargo >/dev/null 2>&1 || { echo "error: cargo is required to build acpmux" >&2; exit 1; }
+
+# CARGO_PROFILE_RELEASE_CODEGEN_UNITS does not reach acpmux: cmux-tui/Cargo.toml holds it at one unit
+# with a [profile.release.package.acpmux] entry, and cargo reads no environment variable for a package
+# entry (cmuxterm-hq docs/handbook/release-build-is-one-thread.md). A `--config` argument does. Without
+# it every fast build that set the variable (tools/devbuild, the pool's dev builds, the app compiles'
+# miss builds) still compiled the 1M-line acpmux crate as one unit on one thread. The variable is in
+# profile_spec above, so the cache entry and target dir already name it.
+acpmux_units_config=()
+if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
+  acpmux_units_config=(--config "profile.release.package.acpmux.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
+fi
 command -v rustup >/dev/null 2>&1 || { echo "error: rustup is required to provision acpmux targets" >&2; exit 1; }
 
 # HQ marks managed workers explicitly. Public CI and developer invocations keep
@@ -323,7 +334,7 @@ for arch in $archs; do
   echo "==> building acpmux ($source_mode $source_commit, $target)"
   (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
     --locked --release --package acpmux --target "$target" \
-    $shipping_features)
+    ${acpmux_units_config[@]+"${acpmux_units_config[@]}"} $shipping_features)
   slice="$target_dir/$target/release/acpmux"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   built_slices+=("$slice")
