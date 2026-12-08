@@ -102,6 +102,13 @@ class DirectPushDetection(unittest.TestCase):
         for name in ("compile-status", "release-compile", "release-compile-fast"):
             self.assertIn("needs.pure-checks-coalesce.outputs.run != 'false'", jobs[name]["if"], name)
 
+    def test_web_bundles_skip_a_non_current_push(self) -> None:
+        job = yaml.safe_load(CMUX_NEXT.read_text())["jobs"]["web-bundles"]
+        needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
+        self.assertIn("push-head-preflight", needs)
+        self.assertIn("needs.push-head-preflight.outputs.current == 'true'", job["if"])
+        self.assertIn("inputs.same_tree_sha != ''", job["if"])
+
 
 if __name__ == "__main__":
     unittest.main()
