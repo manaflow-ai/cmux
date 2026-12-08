@@ -138,6 +138,7 @@
 .github/workflows/cmux-next-media.yml
 .github/workflows/cmux-next-merged-before-compile.yml
 .github/workflows/cmux-next-motion-frames.yml
+.github/workflows/cmux-next-notices.yml
 .github/workflows/cmux-next-post-merge.yml
 .github/workflows/cmux-next-pr-autofix.yml
 .github/workflows/cmux-next-pr-pipeline-ios-batch.yml
@@ -197,9 +198,9 @@
 .github/workflows/ios-reliability-matrix.yml
 .github/workflows/ios-review-gate.yml
 .github/workflows/ios-screenshots.yml
+.github/workflows/ios-streamed-validate.yml
 .github/workflows/ios-testflight.yml
 .github/workflows/iroh-release-gate.yml
-.github/workflows/ios-streamed-validate.yml
 .github/workflows/labels-sync.yml
 .github/workflows/language-boundaries.yml
 .github/workflows/machine-vault-e2e.yml
@@ -323,6 +324,7 @@ Packages/iOS/CmuxMobileShellModel/Tests/CmuxMobileShellModelTests/MacSurfaceRend
 Packages/iOS/CmuxTabsKit/**
 Packages/iOS/CmuxTabsKit/Package.swift
 Packages/macOS/AGENTS.md
+Packages/macOS/CmuxNext/CEFShim/src/frame_identifier.h
 Packages/macOS/CmuxNext/CEFShim/src/shim_browser.mm
 Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm
 Packages/macOS/CmuxNext/Package.resolved
@@ -356,10 +358,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentChatUploads.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentTabs.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppActions.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudMove.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat+Machine.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartSession.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/DebugHomeSidebarFixture.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeRules.swift
@@ -382,12 +380,9 @@ Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudGitHubRepos.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineRules+Record.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Bootstrap/CloudMachineRequest.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/CloudSetup.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudAgentPrewarm.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMoveStrings.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/KillSwitches.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/ObservationStream.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextControl/ControlService.swift
@@ -435,14 +430,10 @@ Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateHighlights.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/WebUpdates/WebUpdater.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/PaletteMenuVocabularyTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentChatActionFixture.swift
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudDaemonRunTests.swift
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudStartSessionTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/KillSwitchesTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SettingsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TipUpdateCheckTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppsTests/CustomizeChatPageTests.swift
-Packages/macOS/CmuxNext/Tests/CmuxNextCloudTests/CloudSizeMatrixTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LaunchSnapshotKeepsModelsTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/**
 Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/NowPlayingSettingTests.swift
@@ -658,9 +649,6 @@ cmux-tui/crates/acpmux/build.rs
 cmux-tui/crates/acpmux/docs/acpmux-schema.json
 cmux-tui/crates/acpmux/spec/acpmux-protocol.json
 cmux-tui/crates/acpmux/src/agent_credentials.rs
-cmux-tui/crates/acpmux/src/auto_session/runtime/give.rs
-cmux-tui/crates/acpmux/src/auto_session/runtime/moves.rs
-cmux-tui/crates/acpmux/src/auto_session/runtime/projection.rs
 cmux-tui/crates/acpmux/src/byo_endpoint.rs
 cmux-tui/crates/acpmux/src/chats/watch.rs
 cmux-tui/crates/acpmux/src/cli/help_examples/session.rs
@@ -687,7 +675,6 @@ cmux-tui/crates/acpmux/src/server/remote_guard.rs
 cmux-tui/crates/acpmux/src/store.rs
 cmux-tui/crates/acpmux/src/wire_size_tests.rs
 cmux-tui/crates/acpmux/tests/durable_agents.rs
-cmux-tui/crates/acpmux/tests/fake_agent.py
 cmux-tui/crates/acpmux/tests/remote_guard.rs
 cmux-tui/crates/chatmux-relay/src/lib.rs
 cmux-tui/crates/cmux-action-catalog/src/bindings.rs
@@ -705,7 +692,6 @@ cmux-tui/crates/cmux-app-ffi/src/lib.rs
 cmux-tui/crates/cmux-app-host/src/lib.rs
 cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 cmux-tui/crates/cmux-auth-coordinator/Cargo.toml
-cmux-tui/crates/cmux-autocloud/src/login.rs
 cmux-tui/crates/cmux-braid-path/src/race.rs
 cmux-tui/crates/cmux-browser-host/Cargo.toml
 cmux-tui/crates/cmux-browser-host/js/guide.md
