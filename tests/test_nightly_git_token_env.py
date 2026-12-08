@@ -51,7 +51,7 @@ WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 JOBS = yaml.safe_load(WORKFLOW.read_text())["jobs"]
 STEP = "Give git this job's token (self-hosted Macs get 403 on anonymous reads)"
 # Their warm checkout step appends its own header (cmux#57899); see the docstring.
-NOT_YET = {"build-nightly-app", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-build"}
+NOT_YET = {"build-nightly-app", "nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild"}
 TOKEN = "ghs_testtokenvalue0123456789"
 OTHER = "ghs_apptokenforapush000000000"
 

@@ -15,7 +15,8 @@ docs/design/signer-service.md (cmuxterm-hq) step 4 "Build anywhere trusted" asks
 nightly-next-one now `needs` it, so the signer starts only once the app exists; its "Take the prebuilt app" step finds the
 artifact at once (`hit=true`) and skips every compile step through the existing product-reuse seam. A failed, skipped or
 artifact-less build changes nothing for correctness: nightly-next-one's `if` does not read the build's result, and the take
-falls back to compiling on the signer as before.
+falls back to compiling on the signer as before. The take step gets `NIGHTLY_NEXT_PREBUILD=on` while this route is on;
+`nightly_prebuild.py take` then finds the artifact at once, or, with none and no guest job, compiles here.
 
 - On by default. `vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER=off` is the rollback (no build job; the signer compiles).
 - `vars.NIGHTLY_NEXT_PREBUILD=on` keeps the older compile-guest path instead; the two never both upload.

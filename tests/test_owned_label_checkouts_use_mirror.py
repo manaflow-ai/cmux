@@ -47,7 +47,6 @@ PENDING = {
     "nightly.yml:nightly-next-hedge": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-pkg": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:nightly-next-prebuild": "not converted yet: a github.com fetch on an owned label",
-    "nightly.yml:nightly-next-build": "not converted yet: nightly-next-prebuild's steps, a github.com fetch on an owned label",
     "nightly.yml:nightly-next-variant-from-r2": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:pick-nightly-build-runner": "not converted yet: a github.com fetch on an owned label",
     "nightly.yml:pick-nightly-next-signer": "not converted yet: a github.com fetch on an owned label",

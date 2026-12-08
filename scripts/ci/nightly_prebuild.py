@@ -35,10 +35,6 @@ from github_refusal import describe  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
 PREBUILD_JOB = "nightly-next-prebuild"
-# The same compile on the nightly pool, off every signer (nightly-next-one needs it, so it has ended when the take runs).
-# Leo, 2026-12-08: "literally the 80 seconds we need the trust for, we go there. the build the compile whatever we can just
-# build on anything and everything and just keep building shit".
-BUILD_JOB = "nightly-next-build"
 TAKE_STEP = "Take the prebuilt app"
 PRODUCTS = Path("build-universal/Build/Products/Release")
 # The unpacked app waits here: the step after "Start Release DerivedData empty" moves it into PRODUCTS, because that step
@@ -107,9 +103,7 @@ def decide(fetch: Fetch, repo: str, run_id: str, waited: float, saw_start: bool)
     try:
         if has_artifact(fetch, repo, run_id):
             return "ready", saw_start
-        found = jobs(fetch, repo, run_id)
-        job = found.get(BUILD_JOB) if found.get(BUILD_JOB, {}).get("conclusion") != "skipped" else None
-        job = job or found.get(PREBUILD_JOB)
+        job = jobs(fetch, repo, run_id).get(PREBUILD_JOB)
     except Exception as error:  # noqa: BLE001
         return f"compile:the API failed ({describe(error)})", saw_start
     if job is None or job.get("conclusion") == "skipped":
