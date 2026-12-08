@@ -1,9 +1,10 @@
 import AppKit
 import CmuxNextDesign
 
-/// Search header: the magnifier or the current scope (chip styles
-/// `PaletteScopeChipStyle`), the query field, the keyword hint ("Search
-/// Tabs ⇥") and a spinner while providers load.
+/// The field row, as Yab's (yab-palette-spec.md 4): 58 pt high, the magnifier (a 20 pt glyph, muted) in the 22 pt
+/// icon column 16 from the card's edge, the query (system 20) with its text 12 after the column, at the right end
+/// the keyword hint ("Search Tabs ⇥") 16 from the edge, and a spinner while providers load. The current scope shows
+/// as chips (`PaletteScopeChipStyle`) in the magnifier's place.
 final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     let field = PaletteSearchField()
     var onQueryChange: ((String) -> Void)?
@@ -45,7 +46,7 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = Typography.search
+        field.font = PaletteLayout.fieldFont
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.cell?.wraps = false
@@ -53,7 +54,8 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         // An AX client reads the field through its cell (`PaletteSearchFieldCell`), so both carry its name.
         field.setAccessibilityIdentifier("palette.search")
         field.cell?.setAccessibilityIdentifier("palette.search")
-        magnifier.image = PaletteText.symbol("magnifyingglass", size: Metrics.iconSize)
+        magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
+        magnifier.imageScaling = .scaleProportionallyDown
         breadcrumb.addSubview(breadcrumbLabel)
         breadcrumb.onClick = { [weak self] in
             guard let self, self.depth > 1 else { return }
@@ -85,9 +87,10 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             field.currentEditor()?.selectedRange = NSRange(location: query.utf16.count, length: 0)
         }
         // The placeholder carries its own font, so a text size change redraws it too (#26606).
-        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != Typography.search {
+        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != PaletteLayout.fieldFont {
             self.placeholder = placeholder
-            field.font = Typography.search
+            field.font = PaletteLayout.fieldFont
+            magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
             applyColors()
         }
         self.style = style
@@ -114,13 +117,15 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
 
     private func applyColors() {
         performWithTheme {
-            magnifier.contentTintColor = Palette.textTertiary
+            // Yab's muted ink.
+            magnifier.contentTintColor = Palette.textSecondary
             // The field scrolls its text, and a scrolling cell clips a placeholder wider than the
             // field mid-glyph whatever its line break mode, so it is cut to fit here, with an
             // ellipsis (#26606).
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
-            let attributes: [NSAttributedString.Key: Any] = [.font: Typography.search, .foregroundColor: Palette.textSecondary,
+            // The secondary ink, not Yab's ink at 0.3: a placeholder names what the field takes, so it holds 4.5:1.
+            let attributes: [NSAttributedString.Key: Any] = [.font: PaletteLayout.fieldFont, .foregroundColor: Palette.textSecondary,
                                                              .paragraphStyle: style]
             field.placeholderAttributedString = NSAttributedString(
                 string: Self.fitted(placeholder, width: placeholderWidth, attributes: attributes),
@@ -136,6 +141,7 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         let padding = PaletteLayout.horizontalPadding
+        let gap = PaletteLayout.iconGap
         var x = padding
         let fieldHeight = PaletteText.height(field)
         var fieldY = (bounds.height - fieldHeight) / 2
@@ -145,25 +151,25 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             let total = labelHeight + fieldHeight
             let top = (bounds.height - total) / 2
             let width = min(PaletteText.fittingWidth(breadcrumbLabel), bounds.width - 2 * padding)
-            breadcrumb.frame = pixelAligned(NSRect(x: padding + PaletteLayout.iconBox + Metrics.space4, y: top, width: width, height: labelHeight))
+            breadcrumb.frame = pixelAligned(NSRect(x: padding + PaletteLayout.iconBox + gap, y: top, width: width, height: labelHeight))
             breadcrumbLabel.frame = breadcrumb.bounds
             fieldY = top + labelHeight
         }
         if !magnifier.isHidden {
             let box = PaletteLayout.iconBox
-            magnifier.frame = NSRect(x: x, y: fieldY + (fieldHeight - box) / 2, width: box, height: box)
-            x = magnifier.frame.maxX + Metrics.space4
+            magnifier.frame = pixelAligned(NSRect(x: x, y: fieldY + (fieldHeight - box) / 2, width: box, height: box))
+            x = magnifier.frame.maxX + gap
         }
         if !chips.isHidden {
             let width = min(chips.fittingWidth(height: bounds.height), bounds.width / 2)
             chips.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
-            x = chips.frame.maxX + Metrics.space4
+            x = chips.frame.maxX + gap
         }
         if !tokens.isHidden {
             // At most 60% of the bar, so the query always has room to type the next name.
             let width = min(tokens.fittingWidth, max(0, (bounds.width - x - padding) * 0.6))
             tokens.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
-            x = tokens.frame.maxX + Metrics.space4
+            x = tokens.frame.maxX + gap
         }
         // The hint ends on the rows' right edge (``PaletteLayout/trailingInset``), where their keys
         // and kind labels end; a spinner takes the edge only with no hint, else it sits left of the
@@ -173,19 +179,22 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         if !escChip.isHidden {
             let size = escChip.intrinsicContentSize
             escChip.frame = pixelAligned(NSRect(x: right - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
-            right = escChip.frame.minX - Metrics.space4
+            right = escChip.frame.minX - gap
         }
         if !keywordHint.isHidden {
             let width = keywordHint.fittingWidth
             keywordHint.frame = pixelAligned(NSRect(x: right - width, y: 0, width: width, height: bounds.height))
-            right = keywordHint.frame.minX - Metrics.space4
+            right = keywordHint.frame.minX - gap
         }
         let spinnerSize = PaletteLayout.iconBox
         let glyphInset = (spinnerSize - Metrics.iconSize) / 2
         spinner.frame = NSRect(x: right + glyphInset - spinnerSize, y: (bounds.height - spinnerSize) / 2,
                                width: spinnerSize, height: spinnerSize)
-        if isLoading { right = spinner.frame.minX + glyphInset - Metrics.space4 }
-        field.frame = pixelAligned(NSRect(x: x, y: fieldY, width: max(0, right - x), height: fieldHeight))
+        if isLoading { right = spinner.frame.minX + glyphInset - gap }
+        // The query's text starts at `x` (x 50 at Default, as a row's title): the frame starts the field editor's
+        // line fragment padding (2 pt) before it.
+        let editorPadding: CGFloat = 2
+        field.frame = pixelAligned(NSRect(x: x - editorPadding, y: fieldY, width: max(0, right - x + editorPadding), height: fieldHeight))
         // Less the field editor's line fragment padding (2 pt a side), which the text draws inside.
         let textWidth = (field.cell?.titleRect(forBounds: field.bounds).width ?? field.bounds.width) - 4
         if textWidth != placeholderWidth {
