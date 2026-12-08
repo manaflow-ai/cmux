@@ -7,7 +7,8 @@ locally, and never read a round that did not run as a fast one.
 
 from __future__ import annotations
 
-import os, sys, unittest
+import os, sys, types, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "cmux-next"))
@@ -111,6 +112,160 @@ class Summary(unittest.TestCase):
         rows = stages.compare(small, large)
         self.assertEqual([r["row"] for r in rows], ["split_right"])
         self.assertEqual((rows[0]["small_commit_ms"], rows[0]["large_commit_ms"], rows[0]["large_target_ok"]), (6.0, 90.0, False))
+
+
+class FakeArm:
+    """An arm that answers from a script and keeps what it was asked: `stages` by row id and `acts` by action id (a
+    reply, or a function of the request). Its topology is `pane_ids` and `focus`, which the functions may change."""
+
+    def __init__(self, stages_by_row=None, acts=None, rounds=2):
+        self.bench_ws, self.far_ws, self.created = "ws_bench", "ws_far", []
+        self.report, self.opts = {"agents": {}}, types.SimpleNamespace(rounds=rounds)
+        self.pages = types.SimpleNamespace(url=lambda *_: "http://127.0.0.1:1/light")
+        self.stages_by_row, self.acts = stages_by_row or {}, acts or {}
+        self.pane_ids, self.focus = ["pane_bench"], {"pane": "pane_bench", "tab": "tab_bench"}
+        self.staged, self.acted, self.lines = [], [], []
+
+    def say(self, text):
+        self.lines.append(text)
+
+    def call(self, method, params=None, timeout=120):
+        if method != "debug.action_stages":
+            return {}
+        self.staged.append(params)
+        answer = self.stages_by_row.get(params.get("id"), reply())
+        return answer(params) if callable(answer) else answer
+
+    def act(self, action, target=None, focus=True, **args):
+        self.acted.append((action, target, args))
+        answer = self.acts.get(action, {"ran": True})
+        return answer(target, args) if callable(answer) else answer
+
+    def topo(self):
+        return {"focus": dict(self.focus)}
+
+    def view(self, ref, topology=None):
+        return {"panes": [{"id": pane, "selected_tab": None, "tabs": []} for pane in self.pane_ids]}
+
+    def rows_staged(self, row):
+        return [params for params in self.staged if params.get("id") == row]
+
+
+class Said(unittest.TestCase):
+    def test_a_reply_says_why_in_the_apps_own_words(self):
+        rejected = {"error": {"code": "invalid_params", "message": "splitBrowserRight has no argument 'url'"}}
+        self.assertEqual(stages.said(rejected), "invalid_params: splitBrowserRight has no argument 'url'")
+        self.assertEqual(stages.said({"error": "no such window"}), "no such window")
+        self.assertEqual(stages.said({"id": "row", "refused": True, "refusal": "No pane in that direction"}), "refused: No pane in that direction")
+        self.assertEqual(stages.said({"id": "row", "refused": True, "dispatch": {"refused_action": "focusLeft"}}), "refused: focusLeft")
+        self.assertIn("never held", stages.said(reply(missing=("local", "commit"), local=None, commit=None)))
+        self.assertEqual(stages.said(reply()), "")
+        self.assertEqual(stages.said({"ran": True, "created": ["tab_1"]}), "")
+        self.assertIn("no reply", stages.said(None))
+
+    def test_a_setup_that_failed_is_a_row_with_no_round_and_no_time(self):
+        row = stages.no_rounds("openBrowser.chromium: unavailable: Chromium is not in this build")
+        self.assertEqual((row["rounds"], row["ran"]), (0, 0))
+        self.assertIn("Chromium is not in this build", row["error"])
+        self.assertNotIn("stages_ms", row)
+        self.assertEqual(stages.made(row), 0)
+        self.assertEqual(lane.misses({"quiet": {"chromium_split_right": row}}),
+                         ["quiet chromium_split_right: did not run (openBrowser.chromium: unavailable: Chromium is not in this build)"])
+
+
+class ChromiumRows(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(stages.time, "sleep", lambda _seconds: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def beside(self, arm, kind="chromium"):
+        """The setup's staged move: the tab in a pane of its own, the keyboard on it, the pane's content `kind`."""
+        def moved(params):
+            arm.pane_ids.append("pane_page")
+            arm.focus = {"pane": "pane_page", "tab": "tab_page"} if kind == "chromium" else arm.focus
+            return dict(reply(), content_kind=kind)
+        return moved
+
+    def test_the_setup_is_judged_by_what_the_app_says_the_focused_pane_shows(self):
+        opened = {"ran": True, "created": ["tab_page"]}
+        self.assertIsNone(stages.chromium_beside(opened, dict(reply(), content_kind="chromium")))
+        self.assertEqual(stages.chromium_beside(opened, dict(reply(), content_kind="terminal")),
+                         "the focused pane shows terminal, not a Chromium page")
+        self.assertIn("openBrowser.chromium: unavailable", stages.chromium_beside({"error": {"code": "unavailable", "message": "no Chromium"}}, None))
+        self.assertIn("tab.moveToNewSplit: refused", stages.chromium_beside(opened, {"id": "chromium_setup", "refused": True}))
+
+    def test_the_rows_run_in_a_chromium_pane_and_say_so(self):
+        arm = FakeArm(acts={"openBrowser.chromium": {"ran": True, "created": ["tab_page"]}})
+        arm.stages_by_row["chromium_setup"] = self.beside(arm)
+        arm.stages_by_row["chromium_close_split"] = dict(reply(), content_kind="chromium")
+        driver = stages.Driver(arm, 2)
+        driver.chromium()
+        setup = arm.rows_staged("chromium_setup")[0]
+        self.assertEqual((setup["run"], setup["target"], setup["focus"]), ("tab.moveToNewSplit", "tab:tab_page", False))
+        self.assertEqual([driver.rows[name]["ran"] for name in stages.CHROMIUM_ROWS], [2, 2, 4])
+        for name in stages.CHROMIUM_ROWS:
+            self.assertEqual(driver.rows[name]["beside"], "chromium")
+            self.assertNotIn("error", driver.rows[name])
+            self.assertNotIn("setup_error", driver.rows[name])
+        # The page's pane is closed by its id, whatever pane holds the keyboard then.
+        self.assertIn(("closePane", "pane:pane_page", {}), arm.acted)
+        self.assertNotIn("url", [name for action, _, args in arm.acted if action.startswith("splitBrowser") for name in args])
+
+    def test_a_refused_page_runs_no_round_and_each_row_carries_the_apps_words(self):
+        arm = FakeArm(acts={"openBrowser.chromium": {"error": {"code": "unavailable", "message": "Chromium is not in this build"}}})
+        driver = stages.Driver(arm, 3)
+        driver.chromium()
+        self.assertEqual(arm.staged, [])
+        for name in stages.CHROMIUM_ROWS:
+            self.assertEqual(driver.rows[name], stages.no_rounds("openBrowser.chromium: unavailable: Chromium is not in this build"))
+
+    def test_a_pane_that_is_not_a_chromium_page_runs_no_round_and_is_put_back(self):
+        arm = FakeArm(acts={"openBrowser.chromium": {"ran": True, "created": ["tab_page"]}})
+        arm.stages_by_row["chromium_setup"] = self.beside(arm, kind="terminal")
+        driver = stages.Driver(arm, 3)
+        driver.chromium()
+        self.assertEqual([params["id"] for params in arm.staged], ["chromium_setup"])
+        for name in stages.CHROMIUM_ROWS:
+            self.assertEqual((driver.rows[name]["ran"], driver.rows[name]["error"]), (0, "the focused pane shows terminal, not a Chromium page"))
+        self.assertIn(("closePane", "pane:pane_page", {}), arm.acted)
+
+    def test_a_page_whose_tab_is_not_the_focused_one_runs_no_round(self):
+        arm = FakeArm(acts={"openBrowser.chromium": {"ran": True, "created": ["tab_page"]}})
+
+        def moved(params):  # the app says Chromium, and its topology names another tab as the focused one
+            arm.pane_ids.append("pane_page")
+            return dict(reply(), content_kind="chromium")
+        arm.stages_by_row["chromium_setup"] = moved
+        driver = stages.Driver(arm, 2)
+        driver.chromium()
+        self.assertEqual(len(arm.staged), 1)
+        self.assertIn("not the Chromium tab this setup opened (tab_page)", driver.rows["chromium_split_down"]["error"])
+
+    def test_a_close_that_left_the_keyboard_elsewhere_is_followed_by_a_focus_or_ends_the_rows(self):
+        arm = FakeArm(acts={"openBrowser.chromium": {"ran": True, "created": ["tab_page"]}})
+        arm.stages_by_row["chromium_setup"] = self.beside(arm)
+
+        def closed(params):  # the keyboard lands in the bench pane after the close
+            arm.focus = {"pane": "pane_bench", "tab": "tab_bench"}
+            return dict(reply(), content_kind="terminal")
+        arm.stages_by_row["chromium_close_split"] = closed
+        refocus = lambda target, args: arm.focus.update(pane="pane_page", tab="tab_page") or {"ran": True}  # noqa: E731
+        arm.acts["tab.focus"] = refocus
+        driver = stages.Driver(arm, 2)
+        driver.chromium()
+        self.assertEqual(driver.rows["chromium_close_split"]["ran"], 4)
+        self.assertNotIn("error", driver.rows["chromium_close_split"])
+        self.assertEqual(sum(1 for action, target, _ in arm.acted if (action, target) == ("tab.focus", "tab:tab_page")), 4)
+
+        arm = FakeArm(acts={"openBrowser.chromium": {"ran": True, "created": ["tab_page"]}})
+        arm.stages_by_row["chromium_setup"] = self.beside(arm)
+        arm.stages_by_row["chromium_close_split"] = closed  # and `tab.focus` does not bring it back
+        driver = stages.Driver(arm, 3)
+        driver.chromium()
+        self.assertEqual(len(arm.rows_staged("chromium_split_right")), 1)
+        self.assertEqual(arm.rows_staged("chromium_split_down"), [])
+        self.assertIn("could not be focused again", driver.rows["chromium_split_right"]["error"])
 
 
 if __name__ == "__main__":

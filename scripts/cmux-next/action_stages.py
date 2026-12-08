@@ -66,6 +66,51 @@ def made(row: dict) -> int:
     return int((((row or {}).get("stages_ms") or {}).get("local") or {}).get("n") or 0)
 
 
+def said(reply) -> str:
+    """Why a call did not do its work, in the app's own words; "" when it did (pure). An `action.run` that was
+    rejected carries `error` (text, or {code, message}); a staged run that did not run carries `refused`, with the
+    action's own `refusal` or the key dispatch's answer; one whose result never held names the stages it is `missing`."""
+    if not isinstance(reply, dict):
+        return f"no reply ({type(reply).__name__})"
+    error = reply.get("error")
+    if isinstance(error, dict):
+        return f"{error.get('code')}: {error.get('message') or error}"[:240]
+    if error:
+        return str(error)[:240]
+    if reply.get("ran") is False:
+        return f"not run: {str(reply)[:200]}"
+    if reply.get("refused"):
+        dispatch = reply.get("dispatch") if isinstance(reply.get("dispatch"), dict) else {}
+        reason = reply.get("refusal") or dispatch.get("error") or dispatch.get("refused_action")
+        return f"refused: {reason}"[:240] if reason else "refused"
+    if "stages_ms" in reply and not applied(reply):
+        return f"the result never held (missing: {', '.join(reply.get('missing') or []) or 'local'})"
+    return ""
+
+
+def no_rounds(error: str) -> dict:
+    """The row of a setup that failed: no round was run, and it says why (pure). Never a time."""
+    return {"rounds": 0, "ran": 0, "error": str(error)[:240]}
+
+
+# The rows that run in a pane showing a Chromium page.
+CHROMIUM_ROWS = ("chromium_split_right", "chromium_split_down", "chromium_close_split")
+
+
+def chromium_beside(opened, moved) -> str | None:
+    """Why the Chromium rows may not run; None when the focused pane is a Chromium page in a split of its own (pure).
+    `opened` is the reply of the `openBrowser.chromium` that made the tab, `moved` the staged `tab.moveToNewSplit` that
+    put it beside the bench pane: its `content_kind` is the app's own name for what the focused pane then shows."""
+    if said(opened):
+        return f"openBrowser.chromium: {said(opened)}"
+    if said(moved):
+        return f"tab.moveToNewSplit: {said(moved)}"
+    kind = moved.get("content_kind")
+    if kind != "chromium":
+        return f"the focused pane shows {kind or 'no content'}, not a Chromium page"
+    return None
+
+
 def spread(values) -> dict | None:
     """{p50, p95, max, n} of the numbers in `values`, None when there is none (pure)."""
     values = [v for v in values if number(v) is not None]
@@ -193,7 +238,10 @@ class Driver:
         self.arm, self.rounds = arm, max(1, rounds)
         self.rows: dict = {}
 
-    def stage(self, row: str, expect: str, run: str | None = None, key=None, content: str | None = None, **args) -> dict:
+    def stage(self, row: str, expect: str, run: str | None = None, key=None, content: str | None = None,
+              target: str | None = None, focus: bool = True, **args) -> dict:
+        """One staged run. `target` (`kind:id`) names what a `run` acts on; `focus=False` leaves the keyboard's place
+        out of the stages (a setup step, or an action that moves no focus)."""
         params = {"id": row, "expect": expect, "timeout_ms": TIMEOUT_MS, "sent_at": uptime()}
         if key:
             params["key"], params["modifiers"] = key[0], list(key[1:])
@@ -203,7 +251,50 @@ class Driver:
             params["args"] = args
         if content:
             params["content"] = content
+        if target:
+            params["target"] = target
+        if not focus:
+            params["focus"] = False
         return self.arm.call("debug.action_stages", params, timeout=60)
+
+    # What the bench workspace holds, read from the app's own topology: a row's setup is undone against it.
+
+    def panes(self):
+        """The ids of the bench workspace's panes; None when the app's topology can not be read."""
+        view = self.arm.view(self.arm.bench_ws)
+        return [pane["id"] for pane in view["panes"]] if view else None
+
+    def focused_tab(self):
+        """The tab the window's focused pane shows, by the app's topology (None when it can not be read)."""
+        topology = self.arm.topo()
+        focus = topology.get("focus") or {}
+        view = self.arm.view(self.arm.bench_ws, topology)
+        shown = next((pane.get("selected_tab") for pane in view.get("panes") or [] if pane["id"] == focus.get("pane")), None)
+        return focus.get("tab") or shown
+
+    def shows(self, tab, tries: int = 20) -> bool:
+        """Whether the focused pane shows `tab`, read up to `tries` times 0.1 s apart (the topology follows the
+        window a moment later)."""
+        for index in range(tries):
+            if self.focused_tab() == tab:
+                return True
+            if index + 1 < tries:
+                time.sleep(0.1)
+        return False
+
+    def close_panes_since(self, before) -> list:
+        """Closes each pane of the bench workspace that `before` (an earlier `panes()`) does not hold, by its id:
+        what a row's setup or a round that was cut short left. The refusals, in the app's words."""
+        now = self.panes()
+        if before is None or now is None:
+            return ["the bench workspace's panes could not be read"]
+        refused = []
+        for pane in now:
+            if pane not in before:
+                reply = self.arm.act("closePane", target=f"pane:{pane}", focus=False)
+                if said(reply):
+                    refused.append(f"closePane pane:{pane}: {said(reply)}")
+        return refused
 
     def chat_stage(self) -> dict:
         """A new agent chat tab, with the app's own chat-open trace around it (`debug.chat_open_trace`: the page's
@@ -318,21 +409,59 @@ class Driver:
     def chromium(self):
         """Splits and closes in a workspace that holds a Chromium pane (Aziz's recording of 2026-12-06 23:32: Cmd-D,
         Shift-Cmd-D and Cmd-W beside a chat, browser panes and New Tab pages were visibly slow): a Chromium page to the
-        right of the bench pane, then, from that page's pane, each split and the Cmd-W that closes what it made."""
+        right of the bench pane, then, from that page's pane, each split and the Cmd-W that closes what it made.
+
+        The page is a Chromium tab (`openBrowser.chromium`) moved to a split of its own (`tab.moveToNewSplit`, staged:
+        its reply names the kind of content the focused pane then shows). Unless that kind is `chromium` and the
+        focused tab is the one opened here, no round runs and each row is `no_rounds` with the app's own words. Each
+        round starts from that tab again: a close that left the keyboard elsewhere is followed by `tab.focus`, and a
+        tab that can not be focused ends the rows with an `error`."""
         arm, stage = self.arm, self.stage
-        made = arm.act("splitBrowserRight", url=arm.pages.url())
-        time.sleep(2)  # the page loaded: the rows measure the layout beside a live page, not its first load
-        for _ in range(self.rounds):
+        before = self.panes()
+        opened = arm.act("openBrowser.chromium", url=arm.pages.url())
+        tab = next((str(item) for item in (opened.get("created") or []) if str(item).startswith("tab_")), None)
+        moved = None
+        if not said(opened):
+            time.sleep(2)  # the page loaded: the rows measure the layout beside a live page, not its first load
+            moved = stage("chromium_setup", "pane_added", run="tab.moveToNewSplit", target=f"tab:{tab}" if tab else None, focus=False)
+        error = chromium_beside(opened, moved)
+        if not error and not tab:
+            error = f"openBrowser.chromium named no tab it made: {str(opened)[:160]}"
+        if not error and not self.shows(tab):
+            error = f"the focused tab is {self.focused_tab()}, not the Chromium tab this setup opened ({tab})"
+        if error:
+            if tab and not applied(moved):  # still a tab of the bench pane
+                arm.act("closeTab", target=f"tab:{tab}", focus=False)
+            self.close_panes_since(before)
+            for name in CHROMIUM_ROWS:
+                self.rows[name] = no_rounds(error)
+            arm.say(f"stages chromium rows: no round ran: {error}")
+            return
+        time.sleep(0.5)
+        drift = None
+        for index in range(self.rounds):
             for name, key in (("chromium_split_right", ("d", "command")), ("chromium_split_down", ("d", "command", "shift"))):
                 # The close runs only on a split that applied: else Cmd-W would close what was there before.
-                if applied(self.row_once(name, lambda name=name, key=key: stage(name, "pane_added", key=key))):
-                    self.row_once("chromium_close_split", lambda: stage("chromium_close_split", "tab_removed", key=("w", "command")))
+                if not applied(self.row_once(name, lambda name=name, key=key: stage(name, "pane_added", key=key))):
+                    continue
+                closed = self.row_once("chromium_close_split", lambda: stage("chromium_close_split", "tab_removed", key=("w", "command")))
+                if closed.get("content_kind") != "chromium":  # the next round must start in the Chromium pane again
+                    arm.act("tab.focus", target=f"tab:{tab}")
+                    if not self.shows(tab):
+                        drift = (f"after round {index + 1} of {name} the focused pane showed {closed.get('content_kind') or 'no content'} "
+                                 f"and the Chromium tab could not be focused again")
+                        break
+            if drift:
+                break
         self.close_rows()
-        if made.get("error"):
-            for name in ("chromium_split_right", "chromium_split_down", "chromium_close_split"):
-                self.rows.get(name, {})["setup_error"] = str(made["error"])[:200]
-        else:
-            arm.act("closePane")
+        left = self.close_panes_since(before)
+        for name in CHROMIUM_ROWS:
+            row = self.rows.get(name)
+            if row is None:
+                continue
+            row["beside"] = "chromium"
+            if drift or left:
+                row["error"] = (drift or f"the panes this row made were not all closed: {left[0]}")[:240]
 
     # A row whose rounds are interleaved with another row's keeps its replies until `close_rows`.
 
