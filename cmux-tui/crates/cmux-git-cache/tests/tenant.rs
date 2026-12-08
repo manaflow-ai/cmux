@@ -495,6 +495,82 @@ async fn a_partial_clone_keeps_no_full_mirror() {
     assert!(!cmux_git_cache::mirror::Mirrors::filled(&dir));
 }
 
+/// A repository cloned partially here is never mirrored, so github.com answers its fetches; the
+/// same fetch from many callers at once, or soon after, still reaches upstream once, and a caller
+/// upstream refuses gets none of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn identical_fetches_of_a_partial_only_repository_share_one_upstream_fetch() {
+    for protocol in ["2", "0"] {
+        let w = world().await;
+        git_ok(&w.fake.repo, &["config", "uploadpack.allowFilter", "true"]);
+        let (ok, err) = clone_args(
+            &w,
+            "p",
+            Some(GOOD),
+            protocol,
+            None,
+            &["--filter=blob:none", "--no-checkout"],
+        )
+        .await;
+        assert!(ok, "v{protocol}: {err}");
+        assert!(cmux_git_cache::mirror::Mirrors::partial_only(
+            &w.state.mirrors.dir("team-a", "o/r")
+        ));
+        let before = w.fake.upload_posts.load(Ordering::SeqCst);
+        let clones = (0..8).map(|i| {
+            let name = format!("c{i}");
+            let w = &w;
+            async move {
+                clone_args(
+                    w,
+                    &name,
+                    Some(GOOD),
+                    protocol,
+                    None,
+                    &["--filter=blob:none", "--no-checkout"],
+                )
+                .await
+            }
+        });
+        for (ok, err) in futures_util::future::join_all(clones).await {
+            assert!(ok, "v{protocol}: {err}");
+        }
+        // And one more, after the others ended: the kept answer.
+        let (ok, err) = clone_args(
+            &w,
+            "late",
+            Some(GOOD),
+            protocol,
+            None,
+            &["--filter=blob:none", "--no-checkout"],
+        )
+        .await;
+        assert!(ok, "v{protocol}: {err}");
+        for name in (0..8).map(|i| format!("c{i}")).chain(["late".to_owned()]) {
+            assert_eq!(git_ok(&w.tmp.join(&name), &["rev-parse", "HEAD"]), w.head, "v{protocol}");
+        }
+        assert_eq!(
+            w.fake.upload_posts.load(Ordering::SeqCst),
+            before,
+            "v{protocol}: the first partial clone's fetch answered all nine"
+        );
+        assert!(stat(&w, "shared") >= 9, "v{protocol}: shared {}", stat(&w, "shared"));
+        assert_eq!(stat(&w, "fallbacks"), 0, "v{protocol}");
+        // A caller upstream refuses gets upstream's refusal, not the shared answer.
+        let (ok, _) = clone_args(
+            &w,
+            "denied",
+            Some(OTHER),
+            protocol,
+            None,
+            &["--filter=blob:none", "--no-checkout"],
+        )
+        .await;
+        assert!(!ok, "v{protocol}: a refused caller cloned through a shared answer");
+        assert!(!w.tmp.join("denied").exists(), "v{protocol}: a failed clone left its directory");
+    }
+}
+
 /// A warm mirror whose git then stalls: its alternates file becomes a FIFO no one writes, so every
 /// git that opens its object store blocks, as a walk over many promisor packs or a held lock does
 /// on a busy host. Returns how long the next clone through the proxy took.
