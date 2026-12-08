@@ -382,8 +382,8 @@ public final class TerminalHostView: NSView {
     var followsResizeGesture = false
     /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
     var commitMotionRides = 0
-    /// Monotonic token bumped each time a commit motion begins so stale pre-resize frames never unlock it.
-    var commitMotionGeneration: UInt64 = 0
+    /// A layout change's wait for this terminal's frame of its new size (``commitWillResize(by:ready:)``).
+    var commitWait = TerminalCommitWait()
 
     /// Keeps the surface at `size` pinned to `anchor` while its pane's layout spring runs (reflows once).
     func holdSurface(size: CGSize, anchor: PaneMotionAnchor) {
