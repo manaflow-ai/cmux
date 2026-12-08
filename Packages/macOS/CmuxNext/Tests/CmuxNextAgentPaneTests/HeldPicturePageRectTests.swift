@@ -113,8 +113,9 @@ struct HeldPicturePageRectTests {
         terminations.afterTurn = { _ in }
         terminations.writeMarker = { _, _, _ in }
         let hosting = FakeChromiumHosting()
+        let root = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s-held"),
-                                              source: .bundled(try #require(AgentPageTestRoot.page)), pageHost: true, testRoot: true,
+                                              source: .bundled(root), pageHost: true, testRoot: true,
                                               chromium: hosting, terminations: terminations))
         if let page = view.page { await page.chromiumStart?.value }
         view.frame = NSRect(origin: .zero, size: area)
@@ -184,8 +185,9 @@ struct HeldPicturePageRectTests {
     /// area's size, it says where its pixels go: under the row.
     @Test func aNewTabPageReleasedUnderItsRowGetsItsPictureUnderTheRow() async throws {
         _ = NSApplication.shared
+        let root = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
-                                              source: .bundled(try #require(AgentPageTestRoot.page)), pageHost: false, testRoot: true,
+                                              source: .bundled(root), pageHost: false, testRoot: true,
                                               chromium: nil))
         defer { view.close() }
         view.frame = NSRect(origin: .zero, size: Self.area)
