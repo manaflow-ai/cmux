@@ -645,11 +645,13 @@ public struct RootView: View {
     /// real Macs) and stops it on sign-out.
     private func accountChanged() {
         guard let user = auth.user, auth.isSignedIn else {
+            AppRatingPromptStore.shared.isSuppressed = false
             live?.stop()
             live = nil
             setupPlan = nil
             return
         }
+        AppRatingPromptStore.shared.isSuppressed = auth.isReviewDemo
         // The App Review demo account: its demo Mac and workspaces, and no live
         // data (nothing dials a Mac, nothing registers this phone for pushes).
         if auth.isReviewDemo {
@@ -675,6 +677,7 @@ public struct RootView: View {
             ChiefSources.shared.stop()
             reviewDemoChief = false
         }
+        AppRatingPromptStore.shared.noteAppSeen()
         if store.teams.first?.id == AppStore.reviewDemoTeamID {
             store.teams = []
             store.activeTeamID = ""

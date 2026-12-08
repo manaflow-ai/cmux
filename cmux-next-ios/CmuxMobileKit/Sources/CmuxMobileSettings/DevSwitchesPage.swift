@@ -53,6 +53,12 @@ struct DevSwitchesPage: View {
                 .accessibilityIdentifier("settings.devswitch.spinnerLab")
             }
             Section {
+                Button {
+                    AppRatingPromptStore.shared.resetForDebug()
+                } label: {
+                    SettingsLabel(verbatim: "Reset App Store Rating Prompt", symbol: "star.slash")
+                }
+                .accessibilityIdentifier("settings.devswitch.resetRatingPrompt")
                 Button(role: .destructive) {
                     DevSwitches.apply(.resetAll)
                 } label: {

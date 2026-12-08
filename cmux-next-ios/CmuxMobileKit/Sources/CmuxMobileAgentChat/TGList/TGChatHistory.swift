@@ -419,6 +419,7 @@ final class TGChatHistory {
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
             _ = store.startLabels
+            _ = store.ratingPromptStore.activePrompt
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
             Task { @MainActor [weak self, weak store, weak surface] in
@@ -450,11 +451,15 @@ final class TGChatHistory {
             relayout = true
         }
         let turns = source.turns()
+        let ratingPrompt: AppRatingPromptRow? = source.frame() == nil
+            ? store.ratingPromptStore.activePrompt(forSession: store.summary.id).map(AppRatingPromptRow.init)
+            : nil
         var built = builder.build(turns: turns, pendingPermission: store.pendingPermission,
                                   askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
                                   startLabels: store.startLabels,
+                                  ratingPrompt: ratingPrompt,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         if let frame = source.frame() {
             if let parent = frame.parent {
@@ -557,7 +562,11 @@ final class TGChatHistory {
         // Rows that draw a disclosure the person just toggled keep their top edge; everything
         // else is the list's own rule (the newest row on the composer, or the reader's rows still).
         var anchor = TGListAnchor.automatic
-        var animation: TGListAnimation? = loaded && !relayout ? .spring(duration: newestChanged ? 0.4 : 0.28) : nil
+        let ratingChanged = items.values.contains {
+            if case .ratingPrompt = $0.row.kind { return $0.hosted?.revision != $0.revision }
+            return false
+        }
+        var animation: TGListAnimation? = loaded && !relayout ? .spring(duration: ratingChanged ? 0.35 : (newestChanged ? 0.4 : 0.28)) : nil
         if let first = toggled.first(where: { list.frame(of: $0) != nil }) {
             anchor = .rowFarEdge(first)
             animation = fold ?? .spring(duration: 0.35)

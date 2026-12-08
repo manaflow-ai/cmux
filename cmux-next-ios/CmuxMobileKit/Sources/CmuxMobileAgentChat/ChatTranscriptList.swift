@@ -1190,6 +1190,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = store.hasEarlierHistory
             _ = store.newerOnDisk
             _ = store.startLabels
+            _ = store.ratingPromptStore.activePrompt
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
         } onChange: { [weak self, weak store, weak surface] in
             // Called before the change lands: rebuild once it has, later in this turn.
@@ -1272,11 +1273,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.newerOnDisk > 0
         let buildStart = CACurrentMediaTime()
+        let ratingPrompt: AppRatingPromptRow? = (!endsEarly && source.frame() == nil)
+            ? store.ratingPromptStore.activePrompt(forSession: store.summary.id).map(AppRatingPromptRow.init)
+            : nil
         var built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
                                   askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
                                   startLabels: store.startLabels,
+                                  ratingPrompt: ratingPrompt,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         ChatPerfSignal.count("chat.rowsMs", (CACurrentMediaTime() - buildStart) * 1000)
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
@@ -1541,20 +1546,33 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // 2026-12-04). A page spilled or a jump to either end leaves nothing seen in place.
             let seen = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) })
             let kept = Set(ids)
+            let ratingChangedOnly: Bool = {
+                let removed = seen.subtracting(kept)
+                let added = kept.subtracting(Set(shownIDs))
+                let touched = removed.union(added)
+                return !touched.isEmpty && touched.allSatisfy { $0.hasPrefix("rating-") }
+            }()
             // Not a page arriving or leaving (the first turn's `session-start` row moves into a
             // waiting turn then), and not under a finger or a fling: those cut, with the reader's
-            // row held.
+            // row held. A rating card appearing or collapsing springs smoothly even when the
+            // underlying turn came from a replay/gallery batch.
             let folds = loaded && foldSprings == 0 && !ChatStreamPace.reducesMotion
-                && !store.lastChangeWasReplay && !collectionView.isDragging && !collectionView.isDecelerating
-                && seen.contains { !kept.contains($0) && $0 != "session-start" } && seen.contains { kept.contains($0) }
-                && (seen.contains("session-start") ? kept.contains("session-start") : true)
+                && !collectionView.isDragging && !collectionView.isDecelerating
+                && (ratingChangedOnly || (
+                    !store.lastChangeWasReplay
+                        && seen.contains { !kept.contains($0) && $0 != "session-start" } && seen.contains { kept.contains($0) }
+                        && (seen.contains("session-start") ? kept.contains("session-start") : true)
+                ))
             shownIDs = ids
             snapshotApplies += 1
             if folds {
                 foldSprings += 1
+                if ratingChangedOnly { onInlineSpring?(true) }
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.dataSource.apply(snapshot, animatingDifferences: true)
+                    if ratingChangedOnly { self.collectionView.layoutIfNeeded() }
                 } completion: { [weak self] _ in
+                    if ratingChangedOnly { self?.onInlineSpring?(false) }
                     self?.foldSpringEnded()
                 }
             } else {
@@ -1583,7 +1601,22 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             snapshot.reconfigureItems(reconfigure)
             snapshot.reloadItems(reloadIDs)
             snapshotApplies += 1
-            dataSource.apply(snapshot, animatingDifferences: false)
+            let ratingMorphed = loaded && !ChatStreamPace.reducesMotion && reloadIDs.isEmpty
+                && !reconfigure.isEmpty && reconfigure.allSatisfy { $0.hasPrefix("rating-") }
+            if ratingMorphed {
+                let clipped = reconfigure.compactMap { cell(for: $0) }.filter { !$0.clipsToBounds }
+                for cell in clipped { cell.clipsToBounds = true }
+                onInlineSpring?(true)
+                UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.dataSource.apply(snapshot, animatingDifferences: true)
+                    self.collectionView.layoutIfNeeded()
+                } completion: { [weak self] _ in
+                    for cell in clipped { cell.clipsToBounds = false }
+                    self?.onInlineSpring?(false)
+                }
+            } else {
+                dataSource.apply(snapshot, animatingDifferences: false)
+            }
         } else {
             layout.invalidateLayout()
         }
@@ -1637,6 +1670,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard disclosuresPending else { return }
         reload()
     }
+
+    /// Notifies the host controller around a self-contained inline row spring (e.g. the rating
+    /// prompt morphing height or collapsing) so the transcript's bottom offset animates in lockstep
+    /// with the row resize instead of holding a temporary gap.
+    var onInlineSpring: ((Bool) -> Void)?
 
     /// A disclosure changed since the last reload.
     var disclosuresPending: Bool { surface.disclosures.revision != shownDisclosures }
@@ -2375,7 +2413,7 @@ extension ChatRow {
 
     static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "worked", "tool", "toolGroup", "edit", "plan", "permission", "question",
                                   "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "other",
-                                  "subagentOf", "subagentFooter", "backgroundLine"]
+                                  "subagentOf", "subagentFooter", "backgroundLine", "ratingPrompt"]
 
     /// The SwiftUI reuse pool: one per kind, so a reused cell keeps its view structure.
     var hostedReuseKey: String {
@@ -2405,6 +2443,7 @@ extension ChatRow {
         case .backgroundLine: "backgroundLine"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
+        case .ratingPrompt: "ratingPrompt"
         }
     }
 
@@ -2412,7 +2451,7 @@ extension ChatRow {
     /// failure's disclosure or an incoming stack's open lines).
     var keepsViewState: Bool {
         switch kind {
-        case .question, .failed, .block, .nextStep, .incoming: true
+        case .question, .failed, .block, .nextStep, .incoming, .ratingPrompt: true
         default: false
         }
     }
@@ -2491,6 +2530,8 @@ extension ChatRow {
         case .whoElse(_, let call):
             let rows = min(call.answer?.sessions.count ?? 0, WhoElseCall.rowsShown)
             return 32 + CGFloat(rows) * 48 + (call.hiddenCount(shown: rows) > 0 ? 32 : 0) + (call.unreachedNote == nil ? 0 : 20)
+        case .ratingPrompt(let prompt):
+            return prompt.phase == .thanked ? 56 : 124
         }
     }
 }
