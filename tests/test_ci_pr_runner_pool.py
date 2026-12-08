@@ -721,15 +721,12 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
-        late_jobs = [job["steps"] for job in late["jobs"].values()
-                     if any(step.get("id") == "route-token" for step in job.get("steps") or [])]
-        self.assertTrue(late_jobs)
-        for late_steps in late_jobs:
-            late_ids = [step.get("id") for step in late_steps]
-            self.assertEqual(late_steps[late_ids.index("route-token")]["with"]
-                             ["permission-organization-self-hosted-runners"], "read")
-            self.assert_repo_fallback_mint(late_steps, "read")
-            self.assertEqual(late_steps[late_ids.index("place")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
+        # Placement is routed before ci-macos runs; its retired pickers must not mint tokens.
+        for name, job in late["jobs"].items():
+            with self.subTest(job=name):
+                ids = [step.get("id") for step in job.get("steps") or []]
+                self.assertNotIn("route-token", ids)
+                self.assertNotIn("route-token-repo", ids)
         ios = yaml.safe_load((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
         ios_ids = [step.get("id") for step in ios]
         self.assertEqual(ios[ios_ids.index("route-token")]["with"]
@@ -2697,8 +2694,9 @@ class Wiring(unittest.TestCase):
         # CMUX_PRODUCT_RUNNER); its consumers follow its root label.
         text = (WORKFLOWS / "ci-macos.yml").read_text()
         self.assertEqual(text.count("fromJSON(inputs.pr_admission_runner)"), 4)
-        self.assertNotIn("admission-placement", text)
-        self.assertNotIn("late-placement", text)
+        jobs = self.workflow("ci-macos.yml")["jobs"]
+        self.assertNotIn("admission-placement", jobs)
+        self.assertNotIn("late-placement", jobs)
 
     def test_admission_uploads_its_warm_keys(self):
         steps = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
