@@ -191,9 +191,11 @@ class NightlyNextOneJobTests(unittest.TestCase):
                      "Finish the webview checks before any signing secret", "Wait for the build commit's tree-commit marker"):
             self.assertIn(name, names)
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
-        # One Apple round: only the DMG carries a stapled ticket, and the verify step expects the same
-        # (verify-dmg-artifact.sh --app-ticket-online: Gatekeeper must still call the app notarized).
-        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "false")
+        # The shipped app carries its own stapled ticket: a copy taken out of the DMG (Sparkle, nightly-update) must
+        # pass Gatekeeper with no online lookup. One round left the app unstapled, and a Mac whose ticket lookup
+        # failed (error 3) blocked the bundled CLI thousands of times. The verify step requires the staple
+        # (verify-dmg-artifact.sh --require-stapled-app), so a build without it never publishes.
+        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "true")
         verify = next(s for s in self.job["steps"] if s.get("name") == "Verify final DMG artifact")
         self.assertEqual(verify["env"]["CMUX_STAPLE_APP_IN_DMG"], notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
         # A slow notarization fails the job (the loop retries it) instead of handing an artifact to a later run.
