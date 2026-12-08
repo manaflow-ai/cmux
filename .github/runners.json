@@ -561,8 +561,7 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#nightly-next-one": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
+      "class": "apple-signing-release"
     },
     "nightly.yml#build-nightly-deltas": "apple-signing-release",
     "nightly.yml#generate-nightly-deltas": {
@@ -938,6 +937,7 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "nightly.yml#macos-matrix-due": "macos-runtime-tests",
+    "nightly.yml#macos-matrix-dmg": "macos-runtime-tests",
     "nightly.yml#macos-matrix-vm": "macos-runtime-tests",
     "nightly.yml#macos-matrix-retry-route": "macos-runtime-tests",
     "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests",
