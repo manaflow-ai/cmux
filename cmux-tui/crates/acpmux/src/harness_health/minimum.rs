@@ -13,6 +13,9 @@ use super::probe;
 
 /// The families with a floor, and the version each needs at least.
 pub const MINIMUMS: &[(&str, &str)] = &[
+    // `claude auth login --claudeai` and `claude auth status --json`, which every in-place Claude
+    // sign-in runs (`agent_login::start`, `claude_status`), arrived in Claude Code 2.1.41.
+    ("claude", "2.1.41"),
     // `agy acp` (its ACP server, the only way cmux runs it) arrived in agy 1.5.0
     // (`hub/mod.rs`'s probe note); `--gemini-dir` account homes (`route_account`) ride on it.
     ("antigravity", "1.5.0"),

@@ -8,9 +8,13 @@ fn every_audited_harness_answers_and_only_a_real_floor_prompts() {
         // No version read: no prompt.
         assert!(!update_needed(None, minimum(family)), "{family}");
     }
-    // Claude Code has no floor: "Update Claude Code" is never this record's ask.
-    assert_eq!(minimum("claude"), None);
-    assert!(!update_needed(Some("0.1.0"), minimum("claude")));
+    // Claude Code's floor is `claude auth` (2.1.41): a current one never asks for an update
+    // (Leo saw "Update Claude Code" on 2.1.337), one without `claude auth` does.
+    assert_eq!(minimum("claude"), Some("2.1.41"));
+    assert!(!update_needed(Some("2.1.337"), minimum("claude")));
+    assert!(!update_needed(Some("2.1.41"), minimum("claude")));
+    assert!(update_needed(Some("2.1.40"), minimum("claude")));
+    assert!(update_needed(Some("2.0.5"), minimum("claude")));
     assert_eq!(minimum("antigravity"), Some("1.5.0"));
     assert!(update_needed(Some("1.4.9"), minimum("antigravity")));
     assert!(!update_needed(Some("1.5.0"), minimum("antigravity")));
