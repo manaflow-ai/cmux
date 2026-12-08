@@ -175,6 +175,7 @@
     "CmuxNextTerminal/TerminalFindBarView.swift": "native-overlay",
     "CmuxNextTerminal/TerminalSizedForChip.swift": "native-overlay",
     "CmuxNextTerminalComments/TerminalCommentsPopup.swift": "native-overlay",
+    "CmuxNextUpdatedCard/UpdatedCardIsland.swift": "sidebar-card",
     "CmuxNextUpdater/Share/ShareCmuxView.swift": "native-overlay",
     "CmuxNextUpdater/UpdateSheetController.swift": "native-overlay"
   },

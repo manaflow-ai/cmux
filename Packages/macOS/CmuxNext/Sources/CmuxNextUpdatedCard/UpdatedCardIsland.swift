@@ -78,6 +78,8 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
 /// indented past it. Flipped.
 @MainActor
 final class UpdatedCardView: NSView {
+    /// Theme-tinted card veil + top-lit rim + light hairline, matching `SidebarUpdateCardView`.
+    private let surface = CardSurfaceView(cornerRadius: LayoutGrid.composerRadius) // concentric-allow: matches host glass cornerRadius
     private let headline = UpdatedCardView.wrappingLabel(Typography.cardTitle)
     private let area = ThemedLabel(font: Typography.cardBody)
     private let line = UpdatedCardView.wrappingLabel(Typography.cardBody)
@@ -101,6 +103,8 @@ final class UpdatedCardView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        surface.takesThemeTint = true
+        addSubview(surface)
         headline.ink = .primary
         area.ink = .primary
         line.ink = .secondary
@@ -238,6 +242,7 @@ final class UpdatedCardView: NSView {
 
     override func layout() {
         super.layout()
+        surface.frame = bounds
         headline.font = Typography.cardTitle
         area.font = Typography.cardBody
         line.font = Typography.cardBody

@@ -232,9 +232,9 @@ public final class SidebarCardsPlaygroundView: NSView {
         var maxX: CGFloat = 0
 
         for specimen in specimens {
-            let heading = ThemedLabel(font: Typography.system(.default, size: 13, weight: .semibold))
-            heading.stringValue = "\(specimen.title) · \(DesignSettings.shared.sidebarSections.density.rawValue.capitalized)"
-            heading.ink = .primary
+            let heading = ChromeLabel(labelWithString: "\(specimen.title) · \(DesignSettings.shared.sidebarSections.density.rawValue.capitalized)")
+            heading.font = Typography.system(.default, size: 13, weight: .semibold)
+            heading.textColor = .labelColor
             heading.frame = NSRect(x: pad, y: y, width: 880, height: 18)
             document.addSubview(heading)
             y += 24
