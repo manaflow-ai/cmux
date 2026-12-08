@@ -1,11 +1,12 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextSignposts
 
 /// The input event being dispatched now: the one source the key router, the menu key gate, the action
 /// signposts' input age and the key-down checks read.
 ///
 /// `NSApplication.sendEvent` dispatches each event inside ``dispatching(_:_:)`` (the App's `CmuxApplication`),
-/// and so does a key the App routes itself outside `sendEvent` (`debug.key`, a held key replayed: the key
+/// and so does a key the App routes itself outside `sendEvent` (`debug.key`; a held key replayed: the key
 /// router's `dispatchingSynthetic`). Nested dispatches (a synthetic event sent from inside another dispatch, a
 /// menu or modal run loop) see the innermost event. `NSApp.currentEvent` is never read: it is the last event
 /// AppKit dequeued, not the one given to `sendEvent`, and it keeps that event after its dispatch ends, so a socket
@@ -138,6 +139,17 @@ extension InputDispatchContext {
         ["in_dispatch": event != nil, "scroll_under_way": scrollUnderWay, "input_under_way": inputUnderWay,
          "dispatched": ["scrolls": debugCounts.scrolls, "scrolls_layout_took": debugCounts.scrollsLayoutTook,
                         "key_downs": debugCounts.keyDowns, "clicks": debugCounts.clicks, "others": debugCounts.others]]
+    }
+
+    /// Sends a synthesized scroll to `window` where the app gets a real one, before this returns (`SyntheticInput.send`).
+    /// `appDispatches`: the application's own `sendEvent` dispatches inside this context (the App's does; a test's
+    /// plain application does not, so this does). True when the layout took the scroll, false when it went on to the
+    /// window; nil, with nothing sent, when the event cannot be addressed to `window`.
+    public func debugSendScroll(_ event: NSEvent, to window: NSWindow, appDispatches: Bool) -> Bool? {
+        let took = debugCounts.scrollsLayoutTook
+        let sent = appDispatches ? SyntheticInput.send(event, addressedTo: window)
+            : dispatching(event) { SyntheticInput.send(event, addressedTo: window) }
+        return sent ? debugCounts.scrollsLayoutTook > took : nil
     }
 }
 #endif
