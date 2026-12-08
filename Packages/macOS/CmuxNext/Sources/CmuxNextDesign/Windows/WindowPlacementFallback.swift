@@ -26,12 +26,12 @@ public import AppKit
         return screens[index]
     }
 
-    /// The screen to constrain `frame` against: `fallback` when it intersects `frame`, else the
-    /// screen `frame` actually lives on. Prevents an offscreen window being restored onto a
-    /// secondary display from being constrained against Display 0.
+    /// The screen to constrain `frame` against: the screen with the largest overlap with `frame`
+    /// (else nearest center), falling back to `fallback` only when no screens are reported. Prevents
+    /// an offscreen or edge-overhanging window on a secondary display from being constrained against
+    /// Display 0 or an adjacent display.
     public static func screenContaining(_ frame: CGRect, fallback: NSScreen?) -> NSScreen? {
-        if let fallback, fallback.frame.intersects(frame) { return fallback }
-        return screen(for: frame, preferred: nil) ?? fallback
+        screen(for: frame, preferred: nil) ?? fallback
     }
 
     /// Pure screen selection for `frame` across display frames: largest overlap, else nearest center.

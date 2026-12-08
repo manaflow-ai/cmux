@@ -23,11 +23,11 @@ public enum LaunchDisplay: Sendable, Equatable {
     /// Set by the App at launch; nil when windows keep the usual placement.
     @MainActor public static var current: LaunchDisplay?
 
-    /// `value` of ``environmentKey``; unset or empty means `builtin` for a tagged dev build and
-    /// `off` otherwise.
-    public nonisolated static func parse(_ value: String?, isDevBuild: Bool) -> LaunchDisplay? {
+    /// `value` of ``environmentKey``; unset or empty means `builtin` for a tagged dev build (unless
+    /// this launch is an update relaunch, which keeps the window's saved display) and `off` otherwise.
+    public nonisolated static func parse(_ value: String?, isDevBuild: Bool, isUpdateRelaunch: Bool = false) -> LaunchDisplay? {
         switch value?.trimmingCharacters(in: .whitespaces).lowercased() ?? "" {
-        case "": return isDevBuild ? .builtIn : nil
+        case "": return isDevBuild && !isUpdateRelaunch ? .builtIn : nil
         case "builtin", "built-in", "internal": return .builtIn
         case "main": return .index(0)
         case let other: return Int(other).flatMap { $0 >= 0 ? .index($0) : nil }

@@ -82,6 +82,16 @@ import Testing
         #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 1140, y: 100, width: 1000, height: 700), in: displays) == 1)
         // Completely off-screen to the right -> nearest display is display 1.
         #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 5000, y: 200, width: 800, height: 600), in: displays) == 1)
+        // Edge-overhanging by 1 pt onto adjacent display still picks the display holding the window.
+        #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 161, y: 0, width: 1280, height: 900), in: displays) == 0)
         #expect(WindowPlacementFallback.screenIndex(for: CGRect(x: 100, y: 100, width: 800, height: 600), in: []) == nil)
+    }
+
+    @Test func updateRelaunchDoesNotForceDevBuildToBuiltInDisplay() {
+        #expect(LaunchDisplay.parse(nil, isDevBuild: true, isUpdateRelaunch: false) == .builtIn)
+        #expect(LaunchDisplay.parse(nil, isDevBuild: true, isUpdateRelaunch: true) == nil)
+        #expect(LaunchDisplay.parse("", isDevBuild: true, isUpdateRelaunch: true) == nil)
+        #expect(LaunchDisplay.parse("builtin", isDevBuild: true, isUpdateRelaunch: true) == .builtIn)
+        #expect(LaunchDisplay.parse("off", isDevBuild: true, isUpdateRelaunch: false) == nil)
     }
 }

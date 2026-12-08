@@ -153,11 +153,10 @@ struct AppEnvironment: Sendable {
         if FirstLaunchOnboarding.opensAtLaunch(facts) { immersiveOnboarding = true }
     }
 
-    /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display (#51115).
-    /// NIGHTLY (also cmux NEXT's `.cmux-next`, whose bundle id carries a tag too), RC, staging and
-    /// release keep the usual placement unless the variable asks.
-    nonisolated static func launchDisplay(_ environment: [String: String], build: BuildIdentity) -> LaunchDisplay? {
-        LaunchDisplay.parse(environment[LaunchDisplay.environmentKey], isDevBuild: build.kind == .dev && build.tag != nil)
+    /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display (#51115)
+    /// except on an update relaunch; NIGHTLY, RC, staging and release keep the usual placement unless set.
+    nonisolated static func launchDisplay(_ environment: [String: String], build: BuildIdentity, isUpdateRelaunch: Bool = false) -> LaunchDisplay? {
+        LaunchDisplay.parse(environment[LaunchDisplay.environmentKey], isDevBuild: build.kind == .dev && build.tag != nil, isUpdateRelaunch: isUpdateRelaunch)
     }
 
     /// The per-terminal `env` provider every local spawn path uses (daemon
