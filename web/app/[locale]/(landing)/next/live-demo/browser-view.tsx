@@ -1,81 +1,46 @@
-import { RotateCw, Search, Star } from "./icons";
-import { ExtensionsGlyph } from "./extensions-glyph";
+import type { CSSProperties } from "react";
 import type { BrowserTab } from "./model";
 
-/** Chrome's toolbar arrow, 16x14; `flip` points it forward. */
-function Arrow({ left, flip, dim }: { left: number; flip?: boolean; dim?: boolean }) {
-  return (
-    <svg
-      className={`b-ic${dim ? " dim" : ""}`}
-      style={{ left, transform: flip ? "scaleX(-1)" : undefined }}
-      width="16"
-      height="14"
-      viewBox="0 0 16 14"
-      fill="none"
-    >
-      <path
-        d="M15 7H1.8M7.6 1.2L1.8 7l5.8 5.8"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+/**
+ * Each pack icon's box (size in points, top-left in toolbar pixels), fitted against the real cmux NEXT
+ * capture: the app's own renderer drew each icon at many sizes and the best match was kept. `r` places
+ * a box from the toolbar's right edge so a wider pane keeps the trailing buttons in place.
+ */
+const BOX = {
+  back: { size: 21.5, x: 9.5, y: 4.5 },
+  forward: { size: 19, x: 44, y: 6 },
+  reload: { size: 22, x: 75.5, y: 4.5 },
+  pageInfo: { size: 16.5, x: 113.5, y: 8 },
+  search: { size: 16, x: 776 - 662, y: 8 },
+  annotate: { size: 19.5, x: 938.5 - 662, y: 6.5 },
+  star: { size: 28, x: 961 - 662, y: 2 },
+  extensions: { size: 28, r: 1100 - 995.5 - 28, y: 1.5 },
+  more: { size: 23.5, r: 1100 - 1064 - 23.5, y: 3 },
+} as const;
+
+type Box = { size: number; x?: number; r?: number; y: number };
+function at(b: Box, urlLeft = 0): CSSProperties {
+  if (b.r !== undefined) return { right: b.r, top: b.y };
+  return { left: (b.x ?? 0) - urlLeft, top: b.y - URL_TOP };
+}
+const URL_LEFT = 767 - 662;
+const URL_TOP = 0.25;
+function tb(b: Box): CSSProperties {
+  return b.r !== undefined ? { right: b.r, top: b.y } : { left: b.x, top: b.y };
 }
 
-/** Chrome's site-information "tune" glyph (two sliders), 14x14. */
-function TuneGlyph() {
+/**
+ * One toolbar icon as cmux NEXT draws it: the app's own renderer (CGContext.drawIcon with IconPixelGrid
+ * snapping) wrote each icon at its fitted size and 2x, and the PNG's alpha masks the current color, so
+ * the strokes land on the same device pixels as the real app's instead of SVG's unsnapped edges.
+ */
+function Snapped({ name, size, className, style }: { name: string; size: number; className: string; style: CSSProperties }) {
+  const url = `url(/next/live/px/${name}-line-${size}.png)`;
   return (
-    <svg className="b-url-ic" width="14" height="14" viewBox="0 0 14 14" fill="none">
-      <circle cx="3.2" cy="3.6" r="2.3" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M7.2 3.6h5.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="10.8" cy="10.4" r="2.3" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M1 10.4h5.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-/** Chrome's sparkle-and-pointer glyph in the address bar, 15x14. */
-function SparkGlyph() {
-  return (
-    <svg className="b-url-spark" width="15" height="14" viewBox="0 0 15 14" fill="none">
-      <path
-        d="M6 5.2l7.6 3.1-3.3 1.1-1.2 3.4L6 5.2z"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M3.4 0.8v2M0.6 3.6h2M1.4 1.6l1.1 1.1M5.4 1.6L4.3 2.7M1.4 5.6l1.1-1.1"
-        stroke="currentColor"
-        strokeWidth="1.1"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
-/** Chrome's extensions glyph, placed in the toolbar. */
-function PuzzleGlyph() {
-  return <ExtensionsGlyph className="b-ic" style={{ right: 81, top: 6 }} />;
-}
-
-/** Chrome's menu: three dots, 4x13. */
-function MenuGlyph() {
-  return (
-    <svg
-      className="b-ic"
-      style={{ right: 22, top: 9 }}
-      width="4"
-      height="13"
-      viewBox="0 0 4 13"
-      fill="currentColor"
-    >
-      <circle cx="2" cy="1.9" r="1.8" />
-      <circle cx="2" cy="6.5" r="1.8" />
-      <circle cx="2" cy="11.1" r="1.8" />
-    </svg>
+    <span
+      className={`${className} px-ic`}
+      style={{ ...style, width: size, height: size, WebkitMaskImage: url, maskImage: url }}
+    />
   );
 }
 
@@ -127,33 +92,49 @@ function AppPage() {
   );
 }
 
-/** A Chromium tab: toolbar with the address pill, then the page. */
+/**
+ * The browser toolbar row: back, forward, reload, the omnibar, Extensions, the profile badge and More.
+ * On the New Tab page (`newTab`) the row is the same, with cmux NEXT's New Tab treatment
+ * (OmnibarStyle.toolbarRestTint / toolbarDisabledAlpha): half-muted ink, back and forward at 32%,
+ * reload at 40%, the search glyph, no fill and no star.
+ */
+export function Toolbar({ id, url, typing, newTab = false }: { id: string; url: string; typing: string | null; newTab?: boolean }) {
+  const shown = typing ?? url;
+  const hasUrl = !!url || typing !== null;
+  return (
+    <div className={`b-toolbar${newTab ? " nt" : ""}`}>
+      <Snapped name="browser.toolbar.back" className="b-ic dim-back" size={BOX.back.size} style={tb(BOX.back)} />
+      <Snapped name="browser.toolbar.forward" className="b-ic dim" size={BOX.forward.size} style={tb(BOX.forward)} />
+      <Snapped name="browser.toolbar.reload" className="b-ic dim-reload" size={BOX.reload.size} style={tb(BOX.reload)} />
+      <div className={`b-url${typing !== null ? " focus" : ""}`} data-t={`url-${id}`}>
+        {hasUrl && !newTab ? (
+          <Snapped name="browser.omnibox.pageinfo" className="b-url-ic" size={BOX.pageInfo.size} style={at(BOX.pageInfo, URL_LEFT)} />
+        ) : (
+          <Snapped name="browser.omnibox.search" className="b-url-ic" size={BOX.search.size} style={at(BOX.search, URL_LEFT)} />
+        )}
+        <span className={shown ? "b-url-text" : "b-url-text ph"}>
+          {shown || "Search or type a URL"}
+          {typing !== null && <span className="caret" />}
+        </span>
+        {url && typing === null && (
+          <Snapped name="computeruse.click" className="b-url-ic" size={BOX.annotate.size} style={at(BOX.annotate, URL_LEFT)} />
+        )}
+        {!newTab && (
+          <Snapped name="browser.omnibox.star" className="b-url-ic" size={BOX.star.size} style={at(BOX.star, URL_LEFT)} />
+        )}
+      </div>
+      <Snapped name="browser.toolbar.extensions" className="b-ic" size={BOX.extensions.size} style={tb(BOX.extensions)} />
+      <span className="b-avatar">D</span>
+      <Snapped name="browser.toolbar.more" className="b-ic" size={BOX.more.size} style={tb(BOX.more)} />
+    </div>
+  );
+}
+
+/** A Chromium tab: the toolbar row, then the page. */
 export function BrowserView({ tab }: { tab: BrowserTab }) {
-  const typing = tab.typing !== null;
-  const shown = typing ? tab.typing : tab.url;
   return (
     <div className="browser">
-      <div className="b-toolbar">
-        <Arrow left={12} />
-        <Arrow left={44} flip dim />
-        <RotateCw className="b-ic" style={{ left: 78, top: 7.5 }} size={16} strokeWidth={2} />
-        <div className={`b-url${typing ? " focus" : ""}`} data-t={`url-${tab.id}`}>
-          {tab.url || typing ? (
-            <TuneGlyph />
-          ) : (
-            <Search className="b-url-ic" size={14} strokeWidth={2} />
-          )}
-          <span className={shown ? "b-url-text" : "b-url-text ph"}>
-            {shown || "Search or type a URL"}
-            {typing && <span className="caret" />}
-          </span>
-          {tab.url && !typing && <SparkGlyph />}
-          <Star className="b-url-star" size={19} strokeWidth={1.6} />
-        </div>
-        <PuzzleGlyph />
-        <span className="b-avatar">D</span>
-        <MenuGlyph />
-      </div>
+      <Toolbar id={tab.id} url={tab.url} typing={tab.typing} />
       <div className="b-page">
         {tab.page === "loading" && <div className="b-progress" />}
         {tab.page === "app" && <AppPage />}

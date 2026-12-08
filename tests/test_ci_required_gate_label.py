@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 from required_status_checks import REQUIRED_CHECKS  # noqa: E402
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 
 GATE_LABEL = "cmux-gcp-gate-jit-x64"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
@@ -84,7 +85,7 @@ def load(name: str) -> dict:
 
 def runs_on(job: dict) -> str:
     value = job.get("runs-on", "")
-    return " ".join(value) if isinstance(value, list) else str(value)
+    return unrung(" ".join(value) if isinstance(value, list) else str(value))
 
 
 def all_jobs():

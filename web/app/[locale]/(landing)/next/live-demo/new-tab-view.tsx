@@ -1,4 +1,5 @@
 import { ArrowUp, ChevronDown, Laptop, Mic, Plus, ShieldCheck } from "./icons";
+import { Toolbar } from "./browser-view";
 import type { NewTab } from "./model";
 
 /** The orange asterisk cmux draws beside a Claude model's name. */
@@ -20,12 +21,14 @@ function ModelMark() {
 }
 
 /**
- * cmux NEXT's New Tab: a project and machine picker over one box that takes a
- * question, a command or a URL, centered on the wallpaper.
+ * cmux NEXT's New Tab: the browser toolbar row in its New Tab treatment (the omnibar in its own row
+ * under the tabs, as the nightly draws it), then a project and machine picker over one box that takes
+ * a question, a command or a URL, centered on the wallpaper.
  */
 export function NewTabView({ tab }: { tab: NewTab }) {
   return (
     <div className="newtab">
+      <Toolbar id={tab.id} url="" typing={null} newTab />
       <div className="nt-group">
         <div className="nt-pickers">
           <span className="nt-pick" data-t="nt-project">

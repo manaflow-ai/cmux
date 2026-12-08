@@ -1623,9 +1623,12 @@ class BacklogMovedJit(unittest.TestCase):
         self.assertEqual((counts["stalled"], counts["stays"], counts["cancelled"]), (3, 3, 0))
         self.assertTrue(any("run 4 " in line and f"would queue on {PR_CONTROL_JIT} again" in line for line in lines))
 
-    def test_a_jit_job_beside_another_label_or_under_thirty_minutes_is_not_stalled(self):
+    def test_a_jit_job_beside_another_label_or_under_ten_minutes_is_not_stalled(self):
         self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT, "cmux-has-docker"), waited=6000), NOW))
-        self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT,), waited=600), NOW))
+        # 10 min alone on a one-job owned Linux label is stalled (OWNED_LINUX_STALL); 5 min is not.
+        self.assertFalse(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT,), waited=300), NOW))
+        self.assertTrue(rescue.backlog_stalled(job("x", labels=(PR_CONTROL_JIT,), waited=600), NOW))
+        # The nightly JIT label is not in the one-job class: nightly work keeps its owned label (owned_linux_spill).
         self.assertFalse(rescue.backlog_stalled(job("x", labels=("cmux-gcp-nightly-jit-x64",), waited=6000), NOW))
         self.assertTrue(rescue.backlog_stalled(job("x", labels=(GATE_JIT,), waited=6000), NOW))
 
