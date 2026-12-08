@@ -355,6 +355,47 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.targets_matrix || needs.plan-build.outputs.matrix) }}
     steps:
+      # A shipped fat-LTO musl leg needs a slot of 24 GiB or more (LINUX_FAT_RUNNER above). On a smaller one its acpmux
+      # rustc is OOM-killed in cargo group 1 and the leg builds the group again alone: 2026-12-06, under memory.max
+      # 16 GiB on a 125 GiB owned host, x86_64 musl job 145960809986 ran 05:03-06:37Z (group 1's rerun at
+      # CARGO_BUILD_JOBS=1 took 4136 s) and aarch64 musl job 145974142354 ran 05:55-06:50Z, against group 1 in
+      # 422-972 s on a 32 GiB+ runner the next day. Fail in seconds instead, before the checkout, naming the runner
+      # and what it gave: a failed setup step is a lost leg to cmux-tui-artifacts' linux-retry-plan
+      # (scripts/ci/cmux_tui_linux_retry_plan.py), so build-linux-retry builds it again in the same run.
+      # Detector: tests/test_ci_tui_fat_leg_memory_floor.py.
+      - name: Check runner memory for a fat musl leg
+        if: inputs.lto != 'thin' && runner.os == 'Linux' && runner.environment != 'github-hosted' && github.repository_owner == 'manaflow-ai' && endsWith(matrix.target, '-unknown-linux-musl')
+        shell: bash
+        env:
+          FAT_LEG_MIN_GIB: "24"
+          FAT_LEG_TARGET: ${{ matrix.target }}
+          CGROUP_ROOT: /sys/fs/cgroup
+          PROC_ROOT: /proc
+        run: |
+          set -euo pipefail
+          # The least of MemTotal and every memory.max from this job's cgroup up to the root: what it can use.
+          limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
+          where="MemTotal"
+          rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
+          dir="$CGROUP_ROOT${rel%/}"
+          while :; do
+            if [[ -r "$dir/memory.max" ]]; then
+              value="$(<"$dir/memory.max")"
+              if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
+                limit=$value
+                where="memory.max of ${dir#"$CGROUP_ROOT"}"
+              fi
+            fi
+            [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
+            dir="${dir%/*}"
+          done
+          gib="$(awk -v b="$limit" 'BEGIN { printf "%.1f", b / 1073741824 }')"
+          if (( limit < FAT_LEG_MIN_GIB * 1073741824 )); then
+            echo "::error title=Fat musl leg on a small runner::${RUNNER_NAME:-this runner} gives this job ${gib} GiB (${where:-memory.max}); the fat-LTO ${FAT_LEG_TARGET} leg needs ${FAT_LEG_MIN_GIB} GiB, or its acpmux rustc is OOM-killed and cargo group 1 builds again alone for over an hour. Failing before the checkout so the leg is built again on another runner; LINUX_FAT_RUNNER (vars.CMUX_TUI_FAT_RUNNER) should name a runner with ${FAT_LEG_MIN_GIB} GiB or more."
+            exit 1
+          fi
+          echo "${RUNNER_NAME:-this runner}: ${gib} GiB for this job (${where}), at least ${FAT_LEG_MIN_GIB} GiB"
+
       - name: Checkout caller or requested ref
         id: checkout
         continue-on-error: true
