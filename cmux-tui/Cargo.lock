@@ -1763,6 +1763,7 @@ dependencies = [
 name = "cmux-chat-index"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "rusqlite",
  "serde",
  "serde_json",

@@ -34,6 +34,9 @@ public final class PaneTabRowFieldRow {
 
     /// Makes the pane's own field row, on its first use.
     public var makeOwnRow: (() -> OwnRow?)?
+    /// Called just before a visible `ownRow` is hidden (switching to a tab with its own field, or withdrawing the row)
+    /// so the shared compact field never leaves a ghost first responder or floating suggestion card behind.
+    public var onHideOwnRow: ((OwnRow) -> Void)?
     /// The pane's own field row, once made.
     public private(set) var ownRow: OwnRow?
     /// The shown view lies under the tab row: its field sits in it.
@@ -109,7 +112,7 @@ public final class PaneTabRowFieldRow {
         (take, liesUnderRow) = (nil, false)
         following?.needsLayout = true
         following = nil
-        if let row = ownRow, !row.isHidden { _ = row.takeTabRowField(nil, from: self); row.isHidden = true }
+        if let row = ownRow, !row.isHidden { onHideOwnRow?(row); _ = row.takeTabRowField(nil, from: self); row.isHidden = true }
     }
 
     /// The pane's own field row takes `offer` (nil: it hides). The row is as wide as its field and the gap after it,
@@ -121,11 +124,12 @@ public final class PaneTabRowFieldRow {
         }
         guard let row = ownRow else { return }
         guard let offer else {
-            if !row.isHidden { _ = row.takeTabRowField(nil, from: self); row.isHidden = true }
+            if !row.isHidden { onHideOwnRow?(row); _ = row.takeTabRowField(nil, from: self); row.isHidden = true }
             return
         }
         row.onTabRowFieldChange = { [weak pane] in pane?.needsLayout = true }
         take = row.takeTabRowField(offer, from: self)
+        if take == nil, !row.isHidden { onHideOwnRow?(row) }
         row.isHidden = take == nil
         guard let take else { return }
         let rowFrame = NSRect(x: frame.minX, y: frame.minY, width: take.lead + offer.tabInset, height: frame.height)
