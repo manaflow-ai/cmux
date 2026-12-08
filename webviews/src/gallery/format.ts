@@ -61,7 +61,7 @@ export type SettingsPageVariant = VariantBase & {
   options?: MockOptions;
   host?: Partial<HostLists>;
   accounts?: AccountsState;
-  /** Settings > Projects & Setup: the account's Cloud environments the platform lists. */
+  /** Settings > Cloud > Environments: the account's Cloud environments the platform lists. */
   environments?: CloudEnvironment[];
   /** Settings > Cloud > Default Image: the old `cmux.settings.environments.state` the Default Image editor reads. */
   legacyEnvironments?: CloudEnvironmentsState;

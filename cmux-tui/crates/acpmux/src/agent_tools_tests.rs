@@ -121,7 +121,7 @@ fn every_session_gets_computer_use_even_when_the_mode_is_off() {
         Some("{"),
         Some(r#"{"computerUse":{"mode":"fullAccess"}}"#),
         Some(r#"{"computerUse":{"mode":"lookOnly"}}"#),
-        Some(r#"{"computerUse.mode":"askEveryTime"}"#),
+        Some(r#"{"computerUse.mode":"approvedApps"}"#),
         Some(r#"{"computerUse":{"mode":"off"}}"#),
         Some("{\n// mine\n\"computerUse.mode\": \"off\",\n}"),
     ] {

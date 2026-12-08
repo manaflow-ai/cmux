@@ -59,6 +59,18 @@ const failureCode = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
 const accountsOf = (state: SettingsState) => state.accounts;
 const LOADING: Listing = { kind: "loading" };
+/** The active team's name (Settings > Accounts > Active Team), which a team's environments belong to. */
+const activeTeamOf = (state: SettingsState) => state.accounts?.teams?.options.find((option) => option.active)?.name;
+
+/** What a person calls an environment. Each scope's Default is named for whose it is, Personal or the team's
+ *  name (else "Team"), not "Default": both are named Default on the platform, and "Default · Default" twice told
+ *  them apart only by a small Personal/Team line (Settings audit, Leo 2026-12-08). Any other keeps its name. */
+export function environmentTitle(environment: CloudEnvironment, teamName: string | null | undefined): string {
+  if (!environment.is_default) return environment.name;
+  if (environment.scope !== "team") return t("settingsPage.cloudEnvironments.scopePersonal");
+  const personal = t("settingsPage.cloudEnvironments.scopePersonal");
+  return teamName && teamName !== personal ? teamName : t("settingsPage.cloudEnvironments.scopeTeam");
+}
 
 /** `title`: the heading over the list; the host names it for where it is mounted. */
 /** `focus`: the environment the page opens on (the route's focus, `projects/<environment id>`); none: the Default. */
@@ -211,6 +223,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     });
   const refreshLabel = t("settingsPage.cloudEnvironments.refresh");
   const locked = busy || editorState.saving;
+  const teamName = useSettingsSelector(activeTeamOf);
   return (
     <>
       <section>
@@ -250,6 +263,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             <EnvironmentRow
               key={row.id}
               row={row}
+              teamName={teamName}
               selected={row.id === shownId}
               busy={locked}
               onPick={() => setPicked(row.id)}
@@ -263,7 +277,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           {listing.kind !== "unavailable" && <AddEnvironment busy={locked} onCreate={create} />}
         </div>
       </section>
-      {shown && <EnvironmentEditor editor={editor} />}
+      {shown && <EnvironmentEditor editor={editor} teamName={teamName} />}
     </>
   );
 }
@@ -280,23 +294,13 @@ function Part({ name, title, children }: { name: string; title: string; children
   );
 }
 
-/** The picked environment, every part on one page; Discard and Save in its heading. */
-function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
+/** The picked environment, every part on one page; its name heads it, Discard and Save beside it. */
+function EnvironmentEditor({ editor, teamName }: { editor: EnvironmentStore; teamName: string | null | undefined }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   const { readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(editor, state);
   const { draft, original } = state;
   const strings = sheetStrings;
   const changed = !!draft && !!original && Object.keys(environmentPatch(original, draft)).length > 0;
-  const details =
-    original &&
-    [
-      t(
-        original.scope === "team"
-          ? "settingsPage.cloudEnvironments.scopeTeam"
-          : "settingsPage.cloudEnvironments.scopePersonal",
-      ),
-      ...(original.is_default ? [t("settingsPage.cloudEnvironments.default")] : []),
-    ].join(" · ");
   return (
     <section className="project-setup-editor">
       <form
@@ -307,7 +311,10 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
           void editor.save();
         }}
       >
-        <GroupHeader title={draft?.name || original?.name || ""} help={details}>
+        {/* Just the name: the list above already says whose it is and that it is a Default. */}
+        <GroupHeader
+          title={original?.is_default ? environmentTitle(original, teamName) : draft?.name || original?.name || ""}
+        >
           {draft && (
             <>
               {/* Discard reads the environment again: what is stored comes back, and typed values are dropped. */}
@@ -346,25 +353,26 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
           )}
           {draft && original && (
             <>
-              <div className="rows models-rows project-setup-part" data-project-setup-part="overview">
-                <div className="row">
-                  <span className="row-main">
-                    <div className="row-label">
-                      <div className="row-title">{t(L.envName)}</div>
-                      {original.is_default && <div className="row-help">{t(L.envDefaultLocked)}</div>}
-                    </div>
-                    <span className="row-control">
-                      <Input
-                        className="field"
-                        aria-label={t(L.envName)}
-                        value={draft.name}
-                        readOnly={original.is_default}
-                        onChange={(event) => editor.edit({ name: event.target.value })}
-                      />
+              {/* A Default can't be renamed or archived: no Name row, rather than a locked field saying so. */}
+              {!original.is_default && (
+                <div className="rows models-rows project-setup-part" data-project-setup-part="overview">
+                  <div className="row">
+                    <span className="row-main">
+                      <div className="row-label">
+                        <div className="row-title">{t(L.envName)}</div>
+                      </div>
+                      <span className="row-control">
+                        <Input
+                          className="field"
+                          aria-label={t(L.envName)}
+                          value={draft.name}
+                          onChange={(event) => editor.edit({ name: event.target.value })}
+                        />
+                      </span>
                     </span>
-                  </span>
+                  </div>
                 </div>
-              </div>
+              )}
               <Part name="script" title={t(L.envScript)}>
                 <EnvironmentScript
                   state={state}
@@ -392,21 +400,28 @@ function EnvironmentEditor({ editor }: { editor: EnvironmentStore }) {
 
 function EnvironmentRow({
   row,
+  teamName,
   selected,
   busy,
   onPick,
 }: {
   row: CloudEnvironment;
+  teamName: string | null | undefined;
   selected: boolean;
   busy: boolean;
   onPick: () => void;
 }) {
+  // A Default's title already says whose it is; any other says it here.
   const details = [
-    t(
-      row.scope === "team"
-        ? "settingsPage.cloudEnvironments.scopeTeam"
-        : "settingsPage.cloudEnvironments.scopePersonal",
-    ),
+    ...(row.is_default
+      ? []
+      : [
+          t(
+            row.scope === "team"
+              ? "settingsPage.cloudEnvironments.scopeTeam"
+              : "settingsPage.cloudEnvironments.scopePersonal",
+          ),
+        ]),
     t(
       row.setup_script === null
         ? "settingsPage.cloudEnvironments.setupDerived"
@@ -427,11 +442,10 @@ function EnvironmentRow({
       <span className="row-main">
         <span className="row-label">
           <span className="row-title">
-            {row.name}
+            {environmentTitle(row, teamName)}
             {row.is_default && (
-              <span className="row-help" data-environment-badge="default">
-                {" "}
-                · {t("settingsPage.cloudEnvironments.default")}
+              <span className="badge project-setup-badge" data-environment-badge="default">
+                {t("settingsPage.cloudEnvironments.default")}
               </span>
             )}
           </span>

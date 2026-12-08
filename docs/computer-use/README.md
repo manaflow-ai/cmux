@@ -201,8 +201,7 @@ the agent's words.
 | --- | --- |
 | `off` | Every call is refused. |
 | `lookOnly` | Discovery and observation only; actions are refused. |
-| `askEveryTime` | The person is asked before an agent acts in an app. |
-| `approvedApps` | Approved apps run at once; others ask once. |
+| `approvedApps` | Approved apps run at once; others ask once. A stored `askEveryTime` (an earlier mode) reads as this. |
 | `fullAccess` (default) | Every app that is not denied. |
 
 - `computerUse.deniedApps` (exact id, `prefix*`, `name:App Name`) holds password

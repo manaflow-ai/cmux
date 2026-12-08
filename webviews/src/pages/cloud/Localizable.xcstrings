@@ -6080,127 +6080,127 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "محدود"
+            "value": "محدود (غير مُطبَّق بعد)"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ograničen"
+            "value": "Ograničen (još se ne primjenjuje)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Begrænset"
+            "value": "Begrænset (håndhæves ikke endnu)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eingeschränkt"
+            "value": "Eingeschränkt (noch nicht durchgesetzt)"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Limited"
+            "value": "Limited (not enforced yet)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Limitado"
+            "value": "Limitado (aún no se aplica)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Limité"
+            "value": "Limité (pas encore appliqué)"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Limitato"
+            "value": "Limitato (non ancora applicato)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "制限付き"
+            "value": "制限付き（未適用）"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មានកម្រិត"
+            "value": "មានកម្រិត (មិនទាន់អនុវត្តនៅឡើយ)"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "제한됨"
+            "value": "제한됨(아직 적용되지 않음)"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Begrenset"
+            "value": "Begrenset (håndheves ikke ennå)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ograniczony"
+            "value": "Ograniczony (jeszcze nie egzekwowany)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Limitado"
+            "value": "Limitado (ainda não aplicado)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ограниченный"
+            "value": "Ограниченный (пока не применяется)"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "จำกัด"
+            "value": "จำกัด (ยังไม่บังคับใช้)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sınırlı"
+            "value": "Sınırlı (henüz uygulanmıyor)"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Обмежений"
+            "value": "Обмежений (поки не застосовується)"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Giới hạn"
+            "value": "Giới hạn (chưa được áp dụng)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "受限"
+            "value": "受限（尚未生效）"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "受限"
+            "value": "受限（尚未生效）"
           }
         }
       }

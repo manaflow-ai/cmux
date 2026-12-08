@@ -176,7 +176,6 @@ const PERMISSION_KEYS = {
 const COMPUTER_USE_KEYS = {
   fullAccess: "onboarding.makeItYours.computerUse.fullAccess",
   approvedApps: "onboarding.makeItYours.computerUse.approvedApps",
-  askEveryTime: "onboarding.makeItYours.computerUse.askEveryTime",
   lookOnly: "onboarding.makeItYours.computerUse.lookOnly",
   off: "onboarding.makeItYours.computerUse.off",
 } as const;

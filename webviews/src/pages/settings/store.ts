@@ -144,6 +144,7 @@ import {
   type VaultRunReply,
   type VaultState,
   type CloudEnvironmentMethod,
+  type AppInfo,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -2038,6 +2039,13 @@ export class SettingsStore {
   /** Opens cmux.json in the editor (the palette's action). The Swift Settings window is gone (R82). */
   openNative(_target: NativeTarget): void {
     void this.request("cmux.app.action.run", { action: "palette.openCmuxSettingsFile" });
+  }
+
+  /** Names and icons of Computer Use app entries (Denied Apps); empty when the host cannot say. */
+  async appsInfo(ids: readonly string[]): Promise<AppInfo[]> {
+    if (ids.length === 0) return [];
+    const reply = await this.request("cmux.settings.apps.info", { ids: [...ids] });
+    return reply.ok ? reply.value.apps : [];
   }
 
   playSound(name: string): void {

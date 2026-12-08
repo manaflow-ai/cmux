@@ -7,127 +7,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "بيئات السحابة"
+            "value" : "البيئات"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud okruženja"
+            "value" : "Okruženja"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud-miljøer"
+            "value" : "Miljøer"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud-Umgebungen"
+            "value" : "Umgebungen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud Environments"
+            "value" : "Environments"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Entornos de Cloud"
+            "value" : "Entornos"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Environnements Cloud"
+            "value" : "Environnements"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ambienti Cloud"
+            "value" : "Ambienti"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 環境"
+            "value" : "環境"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "បរិស្ថាន Cloud"
+            "value" : "បរិស្ថាន"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 환경"
+            "value" : "환경"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud-miljøer"
+            "value" : "Miljøer"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Środowiska Cloud"
+            "value" : "Środowiska"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ambientes do Cloud"
+            "value" : "Ambientes"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Окружения Cloud"
+            "value" : "Окружения"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "สภาพแวดล้อม Cloud"
+            "value" : "สภาพแวดล้อม"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud ortamları"
+            "value" : "Ortamlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Середовища Cloud"
+            "value" : "Середовища"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Môi trường Cloud"
+            "value" : "Môi trường"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 环境"
+            "value" : "环境"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cloud 環境"
+            "value" : "環境"
           }
         }
       }

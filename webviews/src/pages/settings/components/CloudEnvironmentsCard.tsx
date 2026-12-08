@@ -1,7 +1,8 @@
-// Settings > Projects & Setup: the account's Cloud environments and the picked one's whole setup, drawn by
-// EnvironmentsSetup. The page is its own Settings category (page-layout.json `projects`); the composer's ⚙
-// Environment variables panel opens it on the chat's environment (`<scheme>://settings/projects/<environment id>`,
-// the route's focus).
+// Settings > Cloud > Environments: the account's Cloud environments and the picked one's whole setup, drawn by
+// EnvironmentsSetup. It was its own Projects & Setup page until the Settings audit folded it into Cloud as the
+// page's last card (Leo 2026-12-08, "ok agreed"); the composer's ⚙ Environment variables panel opens it on the
+// chat's environment (`#/settings/cloudEnvironments?focus=<environment id>`; the old
+// `<scheme>://settings/projects/<environment id>` still lands here, settingsLinks.ts FOLDED_PAGES).
 import { t } from "../strings";
 import { EnvironmentsSetup } from "./EnvironmentsSetup";
 

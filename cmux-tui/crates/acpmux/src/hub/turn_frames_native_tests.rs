@@ -55,6 +55,7 @@ fn only_a_mode_that_looks_without_asking_captures() {
     assert!(may_capture(&json!({"mode": "fullAccess"})));
     assert!(may_capture(&json!({"mode": "lookOnly", "screen_locked": false})));
     assert!(!may_capture(&json!({"mode": "fullAccess", "screen_locked": true})));
+    // `askEveryTime`: an earlier mode's name, never a status the worker reports today.
     for mode in ["approvedApps", "askEveryTime", "off", ""] {
         assert!(!may_capture(&json!({"mode": mode})), "{mode}");
     }
@@ -118,7 +119,7 @@ fn a_capture_screenshots_the_apps_window_and_decodes_it() {
 
 #[test]
 fn a_mode_that_would_ask_takes_no_screenshot() {
-    let fake = Fake { mode: "askEveryTime", png: Some(String::new()), asked: RefCell::default() };
+    let fake = Fake { mode: "approvedApps", png: Some(String::new()), asked: RefCell::default() };
     assert_eq!(capture_with(&fake, "Demo"), Err("asks first"));
     assert_eq!(fake.asked.borrow().len(), 1, "only status: no list, no screenshot");
     let blank = Fake { mode: "fullAccess", png: None, asked: RefCell::default() };

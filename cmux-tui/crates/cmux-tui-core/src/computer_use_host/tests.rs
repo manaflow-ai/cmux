@@ -246,7 +246,7 @@ fn no_desktop_is_unavailable_with_the_reason() {
 
 #[test]
 fn questions_go_to_the_app_and_its_answer_back_to_the_worker() {
-    let f = fixture("ask", Mode::AskEveryTime, InProcess::default());
+    let f = fixture("ask", Mode::ApprovedApps, InProcess::default());
     let (tx, rx) = mpsc::channel::<u64>();
     let tx = Mutex::new(tx);
     f.host.set_router(Arc::new(move |ask: &PendingAsk| {

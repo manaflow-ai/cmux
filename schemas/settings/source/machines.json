@@ -11,7 +11,7 @@
       "rows": [
         {
           "key": "computerUse.mode",
-          "note": "How much agents may do with the apps on this Mac; the raw values are the engine's (cmux_computer_use::policy::Mode).",
+          "note": "How much agents may do with the apps on this Mac; the raw values are the engine's (cmux_computer_use::policy::Mode). Ask Every Time was folded into Approved Apps (2026-12): the two differed only in whether the answer is remembered for the session or for good. A stored askEveryTime (or an earlier build's ask, bounded, standard, unrestricted) reads as the nearest mode with no warning: Swift ComputerUseMode(earlierBuildValue:) and cmux-config EARLIER_MODES; source aliases need a generated swift_enum, which this row's hand-written enum is not.",
           "title": {
             "key": "settings.computerUse.mode",
             "text": "Computer Use"
@@ -38,13 +38,6 @@
               "title": {
                 "key": "settings.computerUse.mode.approvedApps",
                 "text": "Approved Apps"
-              }
-            },
-            {
-              "value": "askEveryTime",
-              "title": {
-                "key": "settings.computerUse.mode.askEveryTime",
-                "text": "Ask Every Time"
               }
             },
             {

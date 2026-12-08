@@ -59,14 +59,20 @@ function connectionNamed(name: string): SettingsConnection | null {
 }
 
 /** Cards whose focus is their own id (not a row, card or connection): Settings > Menus picks its menu
- * by it (`?focus=tab`), Projects & Setup its Cloud environment (`projects/<environment id>`, the composer's
- * Cloud options > Environment variables > Open Projects & Setup). */
+ * by it (`?focus=tab`), Cloud > Environments its Cloud environment (`cloudEnvironments/<environment id>`;
+ * the old `projects/<environment id>` too, from before Projects & Setup folded into Cloud), the composer's
+ * Cloud options > Environment variables > Open Settings. */
 const BARE_FOCUS_CARDS: readonly string[] = ["contextMenus", "cloudEnvironments"];
 
-function ownsBareFocus(category: string): boolean {
-  if (!isCategory(category)) return false;
+/** Retired pages that live on as one card of another page (page-layout.json `legacy_ids`): their old
+ * links open that card. Projects & Setup is Cloud's Environments card (Settings audit, Leo 2026-12-08). */
+const FOLDED_PAGES: Readonly<Record<string, string>> = { projects: "cloudEnvironments" };
+
+/** The card of `category` that picks by a bare focus, if it draws one. */
+function bareFocusCard(category: string): string | null {
+  if (!isCategory(category)) return null;
   const { lead, trail } = categoryById(category);
-  return [...lead, ...trail].some((card) => BARE_FOCUS_CARDS.includes(card));
+  return [...lead, ...trail].find((card) => BARE_FOCUS_CARDS.includes(card)) ?? null;
 }
 
 /** The category a placed card is drawn in, preferring `category` when it draws it too. */
@@ -186,8 +192,10 @@ export function resolveSettingsLink(section: string | undefined, rawFocus: strin
   let pathTarget: FocusHit | null = null;
   if (!section) category = defaultCategory;
   else if ((category = categoryNamed(section))) {
-    // A path that is a category and also a card of it (`machines`) opens on that card.
-    if (!focus) pathTarget = section !== category ? resolveFocus(section, category, undefined) : null;
+    // A path that is a category and also a card of it (`machines`) opens on that card; a page folded into
+    // another as one of its cards (FOLDED_PAGES) opens on that card too.
+    if (!focus)
+      pathTarget = section !== category ? resolveFocus(FOLDED_PAGES[section] ?? section, category, undefined) : null;
   } else if ((pathTarget = resolveFocus(section, null, undefined))) {
     category = pathTarget.section;
   } else {
@@ -196,8 +204,10 @@ export function resolveSettingsLink(section: string | undefined, rawFocus: strin
   const hit = focus ? resolveFocus(focus, category, section) : pathTarget;
   // A card that picks by its own focus keeps a bare one: Customize Menu… opens `menus?focus=<menu>`
   // (ContextMenusCard), and the card says nothing is missing; an unknown menu opens the first.
-  if (focus && !hit && !focus.includes(".") && category && ownsBareFocus(category))
-    return { section: category, focus, card: null, target: null, targetRequired: false, missing };
+  // The page scrolls to that card: Cloud > Environments is the last card of a long page.
+  const bareCard = focus && !hit && !focus.includes(".") && category ? bareFocusCard(category) : null;
+  if (focus && bareCard && category)
+    return { section: category, focus, card: null, target: cardTarget(bareCard), targetRequired: false, missing };
   if (focus && !hit && !focus.includes(".")) missing ??= focus;
   if (hit) {
     return {

@@ -1,4 +1,4 @@
-// Settings > Projects & Setup (#47676): the page lists the account's Cloud environments through
+// Settings > Cloud > Environments (#47676; Projects & Setup until the Settings audit folded it into Cloud): the card lists the account's Cloud environments through
 // `cmux.settings.cloud_environment` (the composer's editor requests, served by the platform), the Default
 // first and open, and shows the picked one's whole setup beside the list; a save sends only what changed and
 // the list follows. New environment creates one by name and opens it. Signed out, the page asks for nothing
@@ -24,7 +24,7 @@ const row = (container: HTMLElement, id: string) =>
   card(container).querySelector<HTMLButtonElement>(`[data-environment="${id}"]`)!;
 
 async function open(setup?: (provider: MockSettingsProvider) => void) {
-  const page = await renderPage({ path: "/settings/projects", setup });
+  const page = await renderPage({ path: "/settings/cloudEnvironments", setup });
   // The account row is read first; then the list, then the Default.
   for (let index = 0; index < 3; index += 1) await settle();
   return page;
@@ -35,23 +35,18 @@ test("the page lists the Default first, marked, and opens it with every part on 
   expect(methods(page.provider)).toEqual(["cloud.environment.list", "cloud.environment.get"]);
   const rows = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-environment]"));
   expect(rows.map((row) => row.dataset.environment)).toEqual([mockDefaultEnvironment.id, mockTeamEnvironment.id]);
-  expect(rows[0]!.querySelector('[data-environment-badge="default"]')!.textContent).toContain("Default");
-  expect(rows[0]!.querySelector("[data-environment-details]")!.textContent).toBe(
-    "Personal · Setup worked out per repository",
-  );
+  // The Default is named for whose it is, with a Default tag, never "Default · Default" (Settings audit).
+  expect(rows[0]!.querySelector(".row-title")!.firstChild?.textContent).toBe("Personal");
+  expect(rows[0]!.querySelector('[data-environment-badge="default"]')!.textContent).toBe("Default");
+  expect(rows[0]!.querySelector("[data-environment-details]")!.textContent).toBe("Setup worked out per repository");
   expect(rows[0]!.getAttribute("aria-current")).toBe("true");
   expect(rows[1]!.querySelector('[data-environment-badge="default"]')).toBeNull();
   expect(rows[1]!.querySelector("[data-environment-details]")!.textContent).toBe("Team · Custom setup script");
   const parts = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-project-setup-part]"));
-  expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual([
-    "overview",
-    "script",
-    "variables",
-    "secrets",
-    "network",
-  ]);
-  // The Default keeps its name.
-  expect(nameField().readOnly).toBe(true);
+  // The Default can't be renamed: no Name row. Its heading is just its name.
+  expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual(["script", "variables", "secrets", "network"]);
+  expect(document.querySelector('[data-project-setup-part="overview"]')).toBeNull();
+  expect(card(page.container).querySelector(".project-setup-editor h3")?.textContent).toBe("Personal");
   // Values never go into a web swap's hand-off.
   expect(card(page.container).querySelector(".project-setup-editor form")!.hasAttribute("data-cmux-sensitive")).toBe(
     true,
@@ -73,7 +68,7 @@ test("Save sends only the changed setup script, then the list follows and the ed
   });
   expect(methods(page.provider).slice(-2).sort()).toEqual(["cloud.environment.get", "cloud.environment.list"]);
   expect(row(page.container, mockDefaultEnvironment.id).querySelector("[data-environment-details]")!.textContent).toBe(
-    "Personal · Custom setup script",
+    "Custom setup script",
   );
   expect(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!.value).toBe("pnpm install\n");
   page.unmount();
@@ -209,5 +204,30 @@ test("an older list reply that lands after a newer one does not overwrite it", a
   await settle();
   expect(card(page.container).querySelector("[data-environments-empty]")).toBeNull();
   expect(card(page.container).querySelectorAll("[data-environment]")).toHaveLength(2);
+  page.unmount();
+});
+
+test("a team's Default is named for the active team; with none it says Team", async () => {
+  const teamDefault = { ...mockTeamEnvironment, id: "env_0000000000000000000000f3", name: "Default", is_default: true };
+  const page = await open((provider) => {
+    provider.cloudEnvironments.environments = [mockDefaultEnvironment, teamDefault];
+    const teams = provider.accounts.teams!;
+    provider.accounts = {
+      ...provider.accounts,
+      teams: { ...teams, options: teams.options.map((option) => ({ ...option, active: option.id === "team-acme" })) },
+    };
+  });
+  const title = (id: string) => row(page.container, id).querySelector(".row-title")!.firstChild?.textContent;
+  expect(title(mockDefaultEnvironment.id)).toBe("Personal");
+  expect(title(teamDefault.id)).toBe("Acme");
+  page.unmount();
+});
+
+test("Limited network access says it is not enforced yet", async () => {
+  const page = await open();
+  const limited = document.querySelector<HTMLInputElement>('.env-modes input[aria-label^="Limited"]')!;
+  expect(limited.getAttribute("aria-label")).toBe("Limited (not enforced yet)");
+  await click(limited);
+  expect(document.querySelector(".env-note")!.textContent).toContain("not yet enforced");
   page.unmount();
 });

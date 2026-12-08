@@ -54,18 +54,34 @@ export default settingsPageEntry({
   ],
   variants: {
     "projects-setup": {
-      section: "projects",
+      section: "cloudEnvironments",
       environments: [sampleTeam, sampleDefault],
-      note: "Projects & Setup, signed in: the Default first and open, with its setup script, variables, a network secret and network access on one page.",
+      note: "Cloud > Environments (Projects & Setup until the Settings audit), signed in: the Default first, named Personal with a Default tag, and open, with its setup script, variables, a network secret and network access; no Name row for a Default.",
+    },
+    "projects-setup-two-defaults": {
+      section: "cloudEnvironments",
+      activeTeam: "team-acme",
+      environments: [sampleDefault, { ...sampleDefault, id: "env_gallery_team_default", scope: "team" }],
+      note: 'Both Defaults, the personal one and the active team\'s: named Personal and Acme, each with a Default tag (they read "Default · Default" twice before the Settings audit).',
+    },
+    "projects-setup-limited": {
+      section: "cloudEnvironments",
+      environments: [
+        { ...sampleDefault, network: { mode: "limited", package_managers: true, domains: ["api.github.com"] } },
+      ],
+      note: "Network access on Limited: the choice itself says it is not enforced yet, above the note and the allowed hosts.",
+      play: async (ctx) => {
+        ctx.find({ selector: '[data-project-setup-part="network"]' }).scrollIntoView({ block: "center" });
+      },
     },
     "projects-setup-linked": {
-      section: "projects",
+      section: "cloudEnvironments",
       focus: "env_gallery_team",
       environments: [sampleTeam, sampleDefault],
-      note: "Opened from the composer's Cloud options > Environment variables > Open Projects & Setup (`projects/<environment id>`): the chat's environment is the one open, not the Default.",
+      note: "Opened from the composer's Cloud options > Environment variables (`cloudEnvironments?focus=<environment id>`): Cloud scrolled to Environments, the chat's environment open, not the Default.",
     },
     "projects-setup-signed-out": {
-      section: "projects",
+      section: "cloudEnvironments",
       accounts: signedOut,
       environments: [sampleTeam, sampleDefault],
       note: "Signed out: only the sign-in prompt; no environment is read.",

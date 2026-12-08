@@ -13,7 +13,6 @@
 //! 5. Look only: observation tools only.
 //! 6. Saved "never" for the app: refuse. Saved "always": allow.
 //! 7. Full access: allow. Approved apps: ask once, remember.
-//!    Ask every time: ask once per agent session.
 
 use serde::{Deserialize, Serialize};
 
@@ -24,9 +23,9 @@ pub enum Mode {
     Off,
     /// Screenshots and reading app contents; no clicks or keys.
     LookOnly,
-    /// Ask in each agent session before an app is used.
-    AskEveryTime,
     /// Ask the first time an app is used; remember Always allow / Never.
+    /// A stored `askEveryTime` (an earlier fifth mode, folded in 2026-12) reads as this.
+    #[serde(alias = "askEveryTime")]
     ApprovedApps,
     /// Any app except the deny list, no questions (the default).
     #[default]
@@ -38,9 +37,11 @@ impl Mode {
         Some(match text {
             "off" => Mode::Off,
             "lookOnly" | "look_only" => Mode::LookOnly,
-            // `ask`, `bounded`, `standard`, `unrestricted`: earlier development builds' modes.
-            "askEveryTime" | "ask_every_time" | "ask" => Mode::AskEveryTime,
-            "approvedApps" | "approved_apps" | "bounded" => Mode::ApprovedApps,
+            // Earlier values: `askEveryTime` (a separate mode until 2026-12; it differed
+            // only in remembering the answer for the session, not for good) and the
+            // development builds' `ask`, `bounded`, `standard`, `unrestricted`.
+            "approvedApps" | "approved_apps" | "bounded" | "askEveryTime" | "ask_every_time"
+            | "ask" => Mode::ApprovedApps,
             "fullAccess" | "full_access" | "unrestricted" | "standard" => Mode::FullAccess,
             _ => return None,
         })
@@ -50,7 +51,6 @@ impl Mode {
         match self {
             Mode::Off => "off",
             Mode::LookOnly => "lookOnly",
-            Mode::AskEveryTime => "askEveryTime",
             Mode::ApprovedApps => "approvedApps",
             Mode::FullAccess => "fullAccess",
         }
@@ -499,7 +499,6 @@ pub fn decide(config: &PolicyConfig, saved: &SavedApprovals, request: &Request<'
     match config.mode {
         Mode::FullAccess | Mode::LookOnly => Decision::Allow,
         Mode::ApprovedApps => Decision::Ask { remember: true },
-        Mode::AskEveryTime => Decision::Ask { remember: false },
         Mode::Off => Decision::Refuse(Refusal::Off),
     }
 }

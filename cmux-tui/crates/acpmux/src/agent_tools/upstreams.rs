@@ -83,7 +83,7 @@ impl AgentTools {
                     spec.set("callTimeoutSecs", json!(3600));
                 }
                 // A Computer Use call may wait for the person's approval card
-                // (Ask every time, Approved apps), plus the bridge's own retries.
+                // (Approved apps), plus the bridge's own retries.
                 if s.name == crate::computer_use::mcp::SERVER_NAME {
                     spec.set("callTimeoutSecs", json!(900));
                 }

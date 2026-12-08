@@ -7,21 +7,20 @@ public nonisolated enum ComputerUseMode: String, Sendable, Hashable, CaseIterabl
     case off
     /// Screenshots and reading app contents; no clicks or typing.
     case lookOnly
-    /// Asks once per app in each agent session.
-    case askEveryTime
     /// Asks the first time each app is used and remembers the answer.
     case approvedApps
     /// Any app except the denied ones, without asking (the default).
     case fullAccess
 
-    /// The modes of earlier Computer Use development builds, read as the nearest mode today, so a
-    /// file written by one shows no invalid-value warning: `standard` and `unrestricted` asked no
-    /// questions (full access), `bounded` kept a grown list of apps (approved apps), `ask` asked.
+    /// Earlier values, read as the nearest mode today, so a file written by an earlier build shows
+    /// no invalid-value warning: `standard` and `unrestricted` asked no questions (full access),
+    /// `bounded` kept a grown list of apps (approved apps), `ask` and `askEveryTime` asked once per
+    /// app in each agent session (approved apps; Ask Every Time was folded into it in 2026-12, as it
+    /// differed only in remembering the answer for the session rather than for good).
     public init?(earlierBuildValue value: String) {
         switch value {
         case "standard", "unrestricted": self = .fullAccess
-        case "bounded": self = .approvedApps
-        case "ask": self = .askEveryTime
+        case "bounded", "ask", "askEveryTime": self = .approvedApps
         default: return nil
         }
     }
@@ -30,7 +29,7 @@ public nonisolated enum ComputerUseMode: String, Sendable, Hashable, CaseIterabl
 /// `computerUse.*` in cmux.json: what agents may do with the apps on this Mac through cmux
 /// Computer Use, which is built in (no helper to install).
 ///
-/// - `mode` (`fullAccess` by default): off, look only, ask every time, approved apps or full access.
+/// - `mode` (`fullAccess` by default): full access, approved apps, look only or off.
 /// - `deniedApps`: apps no agent may use in any mode. Each entry is an app id (`com.apple.Terminal`),
 ///   an id prefix (`com.1password.*`) or `name:App Name`. The default is the engine's list
 ///   (password managers and System Settings; agents may act in cmux and in terminals); the person
