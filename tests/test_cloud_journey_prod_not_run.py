@@ -59,6 +59,20 @@ class NotRunTests(unittest.TestCase):
         self.assertIn("CMUX_TUI: ${{ steps.tui.outputs.path }}", journey)
         self.assertNotIn("steps.build-cmux-tui.outputs.path", journey)
 
+    def test_each_build_frees_target_disk_and_disables_incremental_state(self):
+        builds = [b for b in re.split(r"\n      - ", self.job) if "cargo build -p cmux-tui" in b]
+        self.assertEqual(len(builds), 1, "the production matrix has one cmux-tui build")
+        build = builds[0]
+        self.assertIn('CARGO_INCREMENTAL: "0"', build)
+        self.assertIn("name: Free cmux-tui target disk before build", self.job)
+        self.assertIn("CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target", self.job)
+
+        preclaim = WORKFLOW.read_text().split("\n  preclaim:\n", 1)[1]
+        preclaim_build = next(b for b in re.split(r"\n      - ", preclaim) if "cargo build -p cmux-tui" in b)
+        self.assertIn('CARGO_INCREMENTAL: "0"', preclaim_build)
+        self.assertIn("name: Free cmux-tui target disk before build", preclaim)
+        self.assertIn("CARGO_TARGET_DIR: ${{ github.workspace }}/cmux-tui/target", preclaim)
+
     def test_no_binary_is_not_run(self):
         self.assertIn("if: env.SELECTED == 'true' && steps.tui.outputs.path != ''", step(self.job, "id: journey\n"))
         self.assertIn("steps.tui.outputs.path == ''", step(self.job, "name: Journey not run"))
