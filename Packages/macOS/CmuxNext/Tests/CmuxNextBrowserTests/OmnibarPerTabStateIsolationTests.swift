@@ -122,4 +122,48 @@ import Testing
         store.release(realTab)
         #expect(store.snapshot(for: realTab) == nil)
     }
+
+    @Test func cleanTabSwitchDoesNotAllocateLiveKeysOrReapplyChrome() {
+        let states = PaneOwnOmnibarStates()
+        let row = Self.makeOwnRow()
+        let bar = row.chrome.addressBar
+        states.bindNewRow(row, to: "tab-1")
+
+        var liveKeysComputed = 0
+        var chromeUpdates = 0
+        bar.benchProbe = { mark in
+            if mark == "chrome.update" { chromeUpdates += 1 }
+        }
+        let writesBefore = bar.controller.applier.textWrites
+
+        states.switchTab(from: "tab-1", to: "tab-2", standsInForNext: false, liveTabKeys: {
+            liveKeysComputed += 1
+            return ["tab-1", "tab-2"]
+        }(), row: row)
+
+        #expect(liveKeysComputed == 0, "clean tab switch must not allocate or scan live tab keys")
+        #expect(chromeUpdates == 0, "clean tab switch must not redundantly repaint chrome")
+        #expect(bar.controller.applier.textWrites == writesBefore)
+    }
+
+    @Test func httpsToHttpsRestoreAvoidsSecurityFlapWhileBlankResetsSecurity() {
+        let bar = AddressBarView()
+        let aURL = URL(string: "https://alpha.example")!
+        let bURL = URL(string: "https://beta.example")!
+        bar.update(url: aURL, security: .secure)
+        #expect(bar.security == .secure)
+
+        var chromeUpdates = 0
+        bar.benchProbe = { mark in
+            if mark == "chrome.update" { chromeUpdates += 1 }
+        }
+        bar.restore(OmnibarState(pageURL: bURL))
+        #expect(bar.security == .secure, "HTTPS -> HTTPS restore keeps .secure so render() skips a duplicate updateChrome()")
+        bar.update(url: bURL, security: .secure)
+        #expect(chromeUpdates == 1, "HTTPS -> HTTPS restore + update must run updateChrome() at most once, got \(chromeUpdates)")
+
+        // Blank restore (awaitNewTab / release / reset) must clear security immediately.
+        bar.restore(OmnibarState())
+        #expect(bar.security == .none)
+    }
 }

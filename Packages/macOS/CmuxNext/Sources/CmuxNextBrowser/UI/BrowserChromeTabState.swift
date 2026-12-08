@@ -311,11 +311,13 @@ struct BrowserChromeTabSwitch {
 
     static func restore(_ resting: OmnibarState, into bar: AddressBarView) {
         bar.pendingSearch = false
-        bar.security = .none
         var normalized = resting
         normalized.showsFullURLs = bar.suggestionEngine.display.showsFullURLs
+        let targetSecurity: BrowserSecurityState = (normalized.pageURL?.scheme?.lowercased() == "https" && bar.security == .secure) ? .secure : .none
+        let securityChanged = bar.security != targetSecurity
+        bar.security = targetSecurity
         bar.reportedURL = normalized.pageURL
-        bar.controller.restore(normalized)
+        bar.controller.restore(normalized, forceChromeUpdate: securityChanged)
     }
 }
 

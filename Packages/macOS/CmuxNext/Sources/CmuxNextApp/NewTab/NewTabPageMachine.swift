@@ -64,16 +64,15 @@ extension AgentPaneView {
 
 extension NewTabPage {
     static func dismissOmnibarEditing(in view: NSView?) {
-        if let chrome = view as? BrowserChromeView { _ = chrome.addressBar.endEditingForTabSwitch() }
-        else if let agent = view as? AgentPaneView, let row = agent.topBar.view as? NewTabOmnibarRow { _ = row.saveAndEndEditingForTabSwitch() }
-        else if let page = view as? InternalPageView, let bar = page.topBar as? MarkdownOmnibarBar { _ = bar.toolbar.addressBar.endEditingForTabSwitch() }
+        if let chrome = view as? BrowserChromeView { _ = chrome.addressBar.endEditingForTabSwitch() } else if let agent = view as? AgentPaneView, let row = agent.topBar.view as? NewTabOmnibarRow { _ = row.saveAndEndEditingForTabSwitch() } else if let page = view as? InternalPageView, let bar = page.topBar as? MarkdownOmnibarBar { _ = bar.toolbar.addressBar.endEditingForTabSwitch() }
     }
     static func makeOwnOmnibarRow(in pane: PaneController) -> NewTabOmnibarRow {
         let row = NewTabOmnibarRow.paneField(key: pane.currentTabKey ?? "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { [weak pane] in pane?.services.cache.suggestionEngine(forPage: $0) ?? OmniboxSuggestionEngine() }, history: pane.services.cache.history(for: .default), open: { [weak pane] url, disposition in if let pane { openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.selectedTab?.surface) } }, focusPage: { [weak pane] in pane?.focusContent() }); pane.view.ownOmnibars.bindNewRow(row, to: pane.currentTabKey); return row
     }
-    static func hideOwnOmnibarRow(_ row: PaneTabRowFieldRow.OwnRow, in pane: PaneController) { if let own = row as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, liveTabKeys: liveOwnKeys(of: pane), deferKeyboardResign: true) } }
-    static func syncOwnOmnibar(from leaving: String?, to next: String?, in pane: PaneController) { let standsIn = leaving.flatMap { l in next.map { pane.daemon.store.creations.replacement(ofStandIn: l, in: pane.pane)?.id == $0 } } ?? false; pane.view.ownOmnibars.switchTab(from: leaving, to: next, standsInForNext: standsIn, liveTabKeys: liveOwnKeys(of: pane), row: pane.view.rowField.ownRow as? NewTabOmnibarRow) }
-    static func suspendOmnibars(in pane: PaneController) { if let own = pane.view.rowField.ownRow as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, liveTabKeys: liveOwnKeys(of: pane)) }; dismissOmnibarEditing(in: pane.view.content) }
+    static func hideOwnOmnibarRow(_ row: PaneTabRowFieldRow.OwnRow, in pane: PaneController) { if let own = row as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, isTabLive: { isOwnTabLive($0, in: pane) }, deferKeyboardResign: true) } }
+    static func syncOwnOmnibar(from leaving: String?, to next: String?, in pane: PaneController) { let own = pane.view.rowField.ownRow as? NewTabOmnibarRow; guard own != nil || pane.view.ownOmnibars.hasSavedStates else { pane.view.ownOmnibars.noteTab(next); return }; let standsIn = leaving.flatMap { l in next.map { pane.daemon.store.creations.replacement(ofStandIn: l, in: pane.pane)?.id == $0 } } ?? false; pane.view.ownOmnibars.switchTab(from: leaving, to: next, standsInForNext: standsIn, liveTabKeys: liveOwnKeys(of: pane), row: own) }
+    static func suspendOmnibars(in pane: PaneController) { if let own = pane.view.rowField.ownRow as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, isTabLive: { isOwnTabLive($0, in: pane) }) }; dismissOmnibarEditing(in: pane.view.content) }
+    private static func isOwnTabLive(_ key: String, in pane: PaneController) -> Bool { pane.pane.tabs.contains { $0.id == key } || pane.stripModel.tabs.contains { $0.id.rawValue == key } }
     private static func liveOwnKeys(of pane: PaneController) -> Set<String> { Set(pane.stripModel.tabs.map(\.id.rawValue)).union(pane.pane.tabs.map(\.id)) }
     static func activeOmnibar(in pane: PaneController?) -> AddressBarView? {
         guard let pane else { return nil }

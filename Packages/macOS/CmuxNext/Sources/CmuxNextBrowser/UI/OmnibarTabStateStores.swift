@@ -11,9 +11,14 @@ public final class PaneOwnOmnibarStates {
     private var states: [String: OmnibarState] = [:]
     /// The tab key whose omnibar state is currently loaded into `ownRow`.
     public private(set) var boundTabKey: String?
+    /// True when any tab has saved compact omnibar state (lets callers skip tab-set scans when empty).
+    public var hasSavedStates: Bool { !states.isEmpty }
 
     public init() {}
     nonisolated deinit {}
+
+    /// Updates `boundTabKey` in O(1) when no `ownRow` exists and no saved states need pruning.
+    public func noteTab(_ tabKey: String?) { boundTabKey = tabKey }
 
     /// Binds a freshly created `ownRow` to `currentTabKey` and restores any saved state for it.
     public func bindNewRow(_ row: NewTabOmnibarRow, to currentTabKey: String?) {
@@ -28,10 +33,10 @@ public final class PaneOwnOmnibarStates {
     }
 
     /// Saves the leaving tab's state (when still live in the pane), prunes closed tabs, and loads
-    /// `nextKey`'s own state into `row`. When `standsInForNext` is true (a provisional tab replaced
-    /// by its daemon tab), live typing and focus stay intact under the new key.
+    /// `nextKey`'s own state into `row`. `liveTabKeys` is evaluated lazily only when saving or pruning
+    /// so clean tab switches allocate nothing.
     public func switchTab(from leavingKey: String?, to nextKey: String?, standsInForNext: Bool,
-                          liveTabKeys: Set<String>, row: NewTabOmnibarRow?) {
+                          liveTabKeys: @autoclosure () -> Set<String>, row: NewTabOmnibarRow?) {
         let previousKey = boundTabKey ?? leavingKey
         if standsInForNext, let nextKey {
             if let previousKey, previousKey != nextKey, let carried = states.removeValue(forKey: previousKey) {
@@ -39,13 +44,20 @@ public final class PaneOwnOmnibarStates {
             }
             boundTabKey = nextKey
             row?.key = nextKey
-            prune(keeping: liveTabKeys.union([nextKey]))
+            if !states.isEmpty { prune(keeping: liveTabKeys(), alsoKeeping: nextKey) }
             return
+        }
+        var cachedLive: Set<String>?
+        func live() -> Set<String> {
+            if let cachedLive { return cachedLive }
+            let computed = liveTabKeys()
+            cachedLive = computed
+            return computed
         }
         if let row {
             let resting = row.saveAndEndEditingForTabSwitch()
-            if let previousKey, !previousKey.isEmpty, liveTabKeys.contains(previousKey), Self.hasUserState(resting) {
-                states[previousKey] = resting
+            if let previousKey, !previousKey.isEmpty, Self.hasUserState(resting) {
+                if live().contains(previousKey) { states[previousKey] = resting } else { states.removeValue(forKey: previousKey) }
             } else if let previousKey {
                 states.removeValue(forKey: previousKey)
             }
@@ -57,13 +69,18 @@ public final class PaneOwnOmnibarStates {
             row.key = nextKey ?? ""
         }
         boundTabKey = nextKey
-        prune(keeping: nextKey.map { liveTabKeys.union([$0]) } ?? liveTabKeys)
+        if !states.isEmpty { prune(keeping: live(), alsoKeeping: nextKey) }
     }
 
     /// Ends editing and persists the current tab's resting state before `ownRow` hides.
     /// When `deferKeyboardResign` is true (called from `NSView.layout()`), avoids synchronously toggling
     /// responder/constraints inside layout while still dismissing the suggestion card and saving state now.
-    public func hide(row: NewTabOmnibarRow, currentTabKey: String?, liveTabKeys: Set<String>, deferKeyboardResign: Bool = false) {
+    public func hide(row: NewTabOmnibarRow, currentTabKey: String?, liveTabKeys: @autoclosure () -> Set<String>, deferKeyboardResign: Bool = false) {
+        hide(row: row, currentTabKey: currentTabKey, isTabLive: { liveTabKeys().contains($0) }, deferKeyboardResign: deferKeyboardResign)
+    }
+
+    /// Zero-allocation variant of `hide` that checks liveness of only the owning tab key.
+    public func hide(row: NewTabOmnibarRow, currentTabKey: String?, isTabLive: (String) -> Bool, deferKeyboardResign: Bool = false) {
         let hadEditor = row.chrome.addressBar.editsAsFirstResponder
         let resting = row.saveAndEndEditingForTabSwitch(resignKeyboard: !deferKeyboardResign)
         if deferKeyboardResign, hadEditor {
@@ -74,7 +91,7 @@ public final class PaneOwnOmnibarStates {
             }
         }
         let ownerKey = boundTabKey ?? currentTabKey
-        if let ownerKey, !ownerKey.isEmpty, liveTabKeys.contains(ownerKey) {
+        if let ownerKey, !ownerKey.isEmpty, isTabLive(ownerKey) {
             if Self.hasUserState(resting) { states[ownerKey] = resting } else { states.removeValue(forKey: ownerKey) }
         } else {
             if let ownerKey { states.removeValue(forKey: ownerKey) }
@@ -84,9 +101,9 @@ public final class PaneOwnOmnibarStates {
         }
     }
 
-    public func prune(keeping liveTabKeys: Set<String>) {
+    public func prune(keeping liveTabKeys: Set<String>, alsoKeeping extraKey: String? = nil) {
         guard !states.isEmpty else { return }
-        states = states.filter { liveTabKeys.contains($0.key) }
+        states = states.filter { $0.key == extraKey || liveTabKeys.contains($0.key) }
     }
 
     public func reset() {

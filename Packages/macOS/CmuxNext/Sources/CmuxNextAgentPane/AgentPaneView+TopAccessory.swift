@@ -127,7 +127,7 @@ public import CmuxNextDesignTokens
             let hadFocus = view.flatMap { bar in
                 (pane.window?.firstResponder as? NSView)?.isDescendant(of: bar)
             } == true
-            onHideBar?()
+            if view?.isHidden == false || hadFocus { onHideBar?() }
             if hadFocus { pane.focusChat() }
         }
         place()

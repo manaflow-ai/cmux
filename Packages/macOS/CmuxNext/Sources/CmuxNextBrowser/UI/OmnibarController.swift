@@ -54,7 +54,7 @@ import Foundation
     private var queue: [OmnibarInput] = []
     private var isRunning = false
     /// A tab switch's resting state that came while a step ran (`restore`): put back once the step ends.
-    private var restoreAfterRun: OmnibarState?
+    private var restoreAfterRun: (state: OmnibarState, forceChromeUpdate: Bool)?
     private var queryTask: Task<Void, Never>?
     /// Monotonic floor across tab switches so an older tab's late suggestion delivery can never match a restored tab's generation.
     private var nextGenerationFloor: UInt64 = 0
@@ -118,14 +118,14 @@ import Foundation
     /// switch never drops the restore and leaves another tab's omnibar text on screen. A switch made
     /// by an omnibar step (a "switch to tab" row) puts it back when that step ends, and the leaving
     /// tab's queued inputs are dropped.
-    func restore(_ resting: OmnibarState) {
+    func restore(_ resting: OmnibarState, forceChromeUpdate: Bool = false) {
         let normalized = restingState(from: resting)
         guard !isRunning else {
             queue.removeAll()
-            restoreAfterRun = normalized
+            restoreAfterRun = (normalized, forceChromeUpdate || (restoreAfterRun?.forceChromeUpdate ?? false))
             return
         }
-        put(normalized)
+        put(normalized, forceChromeUpdate: forceChromeUpdate)
     }
 
     /// Ends any active edit, cancels in-flight queries, dismisses the suggestion card, and returns
@@ -140,16 +140,19 @@ import Foundation
         queryTask = nil
         if isRunning {
             let (resting, effects) = restingStateWithEffects(from: state)
-            if lastPreload != nil {
+            if preloadActive {
                 preloader?.omniboxPreloadEnded(opened: nil, learn: false)
-                lastPreload = nil
+                preloadActive = false
             }
+            lastPreload = nil
+            queue.removeAll()
             for effect in effects {
                 if case .keywordEnded = effect { onEffect?(effect) }
             }
-            if restoreAfterRun == nil { restoreAfterRun = resting }
+            if restoreAfterRun == nil { restoreAfterRun = (resting, false) }
             return resting
         }
+        if isAlreadyResting(state) { return state }
         let resting = restingState(from: state)
         if resting != state {
             state = resting
@@ -161,6 +164,13 @@ import Foundation
             onStep?()
         }
         return resting
+    }
+
+    /// Fast O(1) check avoiding state copy & equality scans on already-idle tab switches.
+    private func isAlreadyResting(_ source: OmnibarState) -> Bool {
+        source.phase == .idle && !source.isPopupOpen && source.mouse == nil && source.doubleClickWord == nil
+            && !source.elided && source.undo.isEmpty && source.redo.isEmpty && source.lastEditKind == nil
+            && source.edit == .init()
     }
 
     /// Normalizes any `OmnibarState` into a resting `.idle` snapshot with no open popup or mouse press.
@@ -196,22 +206,28 @@ import Foundation
 
     /// A restore made inside a step goes back before the inputs queued after it (they are the new tab's).
     private func putRestored() {
-        guard let resting = restoreAfterRun else { return }
+        guard let pending = restoreAfterRun else { return }
         restoreAfterRun = nil
-        put(resting)
+        put(pending.state, forceChromeUpdate: pending.forceChromeUpdate)
     }
 
-    private func put(_ resting: OmnibarState) {
+    private func put(_ resting: OmnibarState, forceChromeUpdate: Bool = false) {
         queryTask?.cancel()
         queryTask = nil
         var restored = resting
         nextGenerationFloor = max(nextGenerationFloor, restored.generation) &+ 1
         restored.generation = nextGenerationFloor
+        var comparable = restored
+        comparable.generation = state.generation
+        let unchanged = comparable == state
         state = restored
         gate.begin(state.generation)
-        isApplying = true
-        applier.apply(OmnibarPresentation(state))
-        isApplying = false
+        guard !unchanged || forceChromeUpdate else { return }
+        if !unchanged {
+            isApplying = true
+            applier.apply(OmnibarPresentation(state))
+            isApplying = false
+        }
         onStep?()
     }
 
