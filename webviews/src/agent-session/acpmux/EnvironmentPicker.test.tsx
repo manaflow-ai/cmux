@@ -189,15 +189,20 @@ test("the Cloud row heads the Cloud section and picking it makes Cloud the mode 
   expect(container.querySelector(".acpmux-location-button")?.textContent).toBe("Cloud");
 });
 
-test("with no Cloud plan the Cloud row shows a lock and says cmux NEXT Plus unlocks it", async () => {
+test("with no Cloud plan the Cloud row stays one line with a lock Upgrade pill", async () => {
   setCloudPlanForTest({ state: "none", id: null, maxSize: null });
   try {
     const { container, modes } = await render("persistent");
     await open(container);
     const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
     expect(row.hasAttribute("data-plan-locked")).toBe(true);
-    expect(row.querySelector("[data-plan-lock='next_plus'] svg")).not.toBeNull();
-    expect(row.textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
+    const pill = row.querySelector<HTMLElement>(".acpmux-location-lock-pill[data-plan-lock='next_plus']");
+    expect(pill).not.toBeNull();
+    expect(pill!.querySelector("svg")).not.toBeNull();
+    expect(pill!.textContent).toBe(translate("computer.action.upgrade"));
+    // Single-line row: no second-line description text under Cloud.
+    expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+    expect(row.textContent).not.toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
     // Not a pick: with no plan, Cloud opens Settings > Cloud's plans and stays unchosen (cloudGate.ts).
     const links = await linksOpened(() => choose('[data-mode="cloud"]'));
     expect(modes).toEqual([]);
@@ -207,11 +212,16 @@ test("with no Cloud plan the Cloud row shows a lock and says cmux NEXT Plus unlo
   }
 });
 
-test("signed out, the Cloud row says Sign in for Cloud and picking it signs in, never choosing Cloud", async () => {
+test("signed out, the Cloud row stays one line with a lock Sign in pill and picking it signs in first", async () => {
   const { container, modes, connects } = await render("persistent", false);
   await open(container);
   const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.textContent).toContain(translate("composer.cloudSignIn"));
+  expect(row.hasAttribute("data-sign-in-locked")).toBe(true);
+  const pill = row.querySelector<HTMLElement>(".acpmux-location-lock-pill[data-sign-in-lock]");
+  expect(pill).not.toBeNull();
+  expect(pill!.querySelector("svg")).not.toBeNull();
+  expect(pill!.textContent).toBe(translate("cloudSetup.steps.account"));
+  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
   await choose('[data-mode="cloud"]');
   expect(modes).toEqual([]);
   expect(connects).toEqual(["cloudSignIn"]);
@@ -251,20 +261,20 @@ test("before the app answers whether the person is signed in, a Cloud pick signs
     root.render(<Unknown />);
   });
   await open(container);
-  // Nothing says the person is signed out yet, so the row reads Cloud, never Sign in for Cloud (cmux#75337).
+  // Nothing says the person is signed out yet, so the row reads Cloud with no Sign in pill (cmux#75337).
   const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
+  expect(row.querySelector("[data-sign-in-lock]")).toBeNull();
   expect(row.querySelector(".acpmux-menu-description")).toBeNull();
   await choose('[data-mode="cloud"]');
   expect(modes).toEqual([]);
   expect(connects).toEqual(["cloudSignIn"]);
 });
 
-test("signed in, the Cloud row never says Sign in for Cloud", async () => {
+test("signed in, the Cloud row never shows a Sign in pill", async () => {
   const { container } = await render("persistent", true);
   await open(container);
   const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.textContent).not.toContain(translate("composer.cloudSignIn"));
+  expect(row.querySelector("[data-sign-in-lock]")).toBeNull();
 });
 
 test("an unread plan never locks the Cloud row", async () => {
