@@ -45,8 +45,8 @@
 // read: the chord the host sends, empty for the app's own. Anything else reads as "cmux".
 // `newChatsIn` is `agentPane.newChatsIn` ("Start New Chats In", "local" by default): "cloud" makes a
 // new chat's run location Cloud unless its composer picks another (runLocationDefault.ts).
-// `composerLook` is `agentPane.composerLook` ("auto" by default): "studio" draws Studio's look in
-// every chat (composerLook.ts); "auto" keeps the app's own. The New Tab page always draws Claude's
+// `composerLook` is `agentPane.composerLook` ("auto" by default): "studio" draws Studio's look and
+// "claude-code" the Claude Code app's in every chat (composerLook.ts); "auto" keeps the app's own. The New Tab page always draws Claude's
 // look. Anything else reads as "auto".
 // `emptyChatComposerPosition` is `agentPane.emptyChatComposerPosition` ("bottom" by default): "center"
 // sits a chat's composer in the middle of the pane until its first message (styles.css,
@@ -71,7 +71,7 @@ export type ReasoningSliderStyle = "accent" | "minimal";
 export type AttachmentView = "inline" | "strip" | "both";
 export type NewChatPlace = "local" | "cloud";
 export type ComposerRing = "context" | "planUsage";
-export type ComposerLookSetting = "auto" | "studio";
+export type ComposerLookSetting = "auto" | "studio" | "claude-code";
 export type EmptyChatComposerPosition = "bottom" | "center";
 export const DICTATION_SOURCES = ["cmux", "macos", "chatgpt", "claude", "gemini", "wisprFlow", "superwhisper"] as const;
 export type DictationSource = (typeof DICTATION_SOURCES)[number];
@@ -165,7 +165,7 @@ export function readComposerSettings(value: unknown): ComposerSettings {
     showMachineLoadWarnings: flag("showMachineLoadWarnings"),
     newChatsIn: raw.newChatsIn === "cloud" ? "cloud" : "local",
     composerRing: raw.composerRing === "planUsage" ? "planUsage" : "context",
-    composerLook: raw.composerLook === "studio" ? "studio" : "auto",
+    composerLook: raw.composerLook === "studio" || raw.composerLook === "claude-code" ? raw.composerLook : "auto",
     emptyChatComposerPosition: raw.emptyChatComposerPosition === "center" ? "center" : "bottom",
     followUpMode: readFollowUpMode(raw.followUpMode),
     cloudEnvironments: flag("cloudEnvironments"),

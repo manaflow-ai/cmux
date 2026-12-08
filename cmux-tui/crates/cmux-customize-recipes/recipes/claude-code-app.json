@@ -40,7 +40,7 @@
     "agentPane.display.modelPickerStyle": "menu",
     "agentPane.display.modelMenu.searchField": "typed",
     "agentPane.display.modelMenu.accountRow": false,
-    "agentPane.composerLook": "auto",
+    "agentPane.composerLook": "claude-code",
     "agentPane.composerPlaceholder": "",
     "tabs.newTabApp": "local/customize",
     "notifications.delivery.permissionRequest": "banner",

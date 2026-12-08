@@ -311,3 +311,55 @@
     background: color-mix(in srgb, var(--agent-danger, #e5484d) 86%, var(--agent-text));
   }
 }
+
+/* The Claude Code app's look (composerLook.ts `claude-code`, Settings' agentPane.composerLook
+   "claude-code"; the claude-code-app profile sets it): the prompt alone in the box, then one row under
+   it, as the Claude Code app's Code tab draws its composer: + and the access chip ("Bypass
+   permissions"), then the model chip that names model and effort ("Opus 5.5  Med") on the left; the
+   mic and a round accent Send on the right. The form keeps data-composer-look="codex", so Codex's
+   in-box row rules above apply (+ in the first column, the prompt on its own line, a round Send) and
+   this sheet only moves the model beside the access chip and fills Send with the accent. The mic and
+   the context ring stay settings (agentPane.showDictation, agentPane.showContextUsage). */
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"] {
+  --acpmux-codex-prompt-top: calc(14px * var(--acpmux-density));
+  --acpmux-codex-prompt-side: calc(16px * var(--acpmux-density));
+  --acpmux-codex-row-bottom: calc(10px * var(--acpmux-density));
+  --acpmux-claude-code-send: calc(28px * var(--acpmux-density));
+}
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"],
+.acpmux-dock > .acpmux-asks-stack:has(~ .acpmux-composer[data-composer-grid][data-composer-variant="claude-code"]) {
+  --grid-composer-radius: calc(18px * var(--acpmux-density));
+}
+/* The left group in the reference's order: access, then the model chip, which names the effort too;
+   the model's auto margin sends the ring, the mic and Send to the right. */
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"] .acpmux-composer-foot .acpmux-access {
+  order: -5;
+  margin-inline: 0;
+}
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"] .acpmux-composer-foot .acpmux-model {
+  order: -4;
+  margin-inline: var(--ds-space-fixed-1) auto;
+}
+/* Send is the reference's round accent disc at every state: softer while there is nothing to send,
+   Stop's square on a red disc mid-turn. */
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"] .acpmux-send:not(.acpmux-resume) {
+  width: var(--acpmux-claude-code-send);
+  height: var(--acpmux-claude-code-send);
+  /* chat-surface-allow: the claude-code send disc is the accent role colour */
+  background: color-mix(in srgb, var(--agent-accent) 55%, transparent);
+  color: var(--agent-accent-text, Canvas);
+}
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"] .acpmux-send.acpmux-send-ready:not(.acpmux-cancel, .acpmux-resume, :disabled) {
+  background: var(--agent-accent);
+}
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"] .acpmux-send.acpmux-cancel:not([data-escape-armed]) {
+  /* chat-surface-allow: the claude-code send disc is the accent (Stop: the danger) role colour */
+  background: var(--agent-danger, #e5484d);
+  color: var(--agent-on-accent);
+}
+@media (hover: hover) and (pointer: fine) {
+  .acpmux-composer[data-composer-look="codex"][data-composer-variant="claude-code"] .acpmux-send:not(:disabled, .acpmux-resume):hover {
+    /* chat-surface-allow: the claude-code send disc is the accent (Stop: the danger) role colour */
+    background: color-mix(in srgb, var(--agent-accent) 86%, var(--agent-text));
+  }
+}

@@ -145876,7 +145876,8 @@
     {
       "accepts" : [
         "auto",
-        "studio"
+        "studio",
+        "claude-code"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
@@ -145894,6 +145895,13 @@
             "text" : "Studio"
           },
           "value" : "studio"
+        },
+        {
+          "title" : {
+            "key" : null,
+            "text" : "Claude Code"
+          },
+          "value" : "claude-code"
         }
       ],
       "consumers" : [
