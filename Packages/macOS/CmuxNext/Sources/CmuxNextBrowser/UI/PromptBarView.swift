@@ -149,11 +149,13 @@ final class PromptBarView: NSView {
             case .clipboard: Strings.permissionClipboard(prompt.origin)
             case .location: Strings.permissionLocation(prompt.origin)
             case .notifications: Strings.permissionNotifications(prompt.origin)
+            case .localNetwork: Strings.permissionLocalNetwork(prompt.origin)
+            case .loopbackNetwork: Strings.permissionLoopbackNetwork(prompt.origin)
             }
             if kind == .screenShare {
                 addButton(Strings.screenShareDontAllow, prominent: false, response: .deny)
                 addButton(Strings.screenShareAllow, prominent: true, response: .allowOnce)
-            } else if [.automaticDownloads, .clipboard, .location, .notifications].contains(kind) {
+            } else if [.automaticDownloads, .clipboard, .location, .notifications, .localNetwork, .loopbackNetwork].contains(kind) {
                 // Chrome's question: Block or Allow, remembered for the site.
                 addButton(PageInfoStrings.block, prominent: false, response: .deny)
                 addButton(PageInfoStrings.allow, prominent: true, response: .allow)

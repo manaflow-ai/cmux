@@ -5,8 +5,9 @@ import WebKit
 @testable import CmuxMobileWorkspaces
 
 /// The Mac's `site-data` frame as the phone reads it, and the bounds it checks again before it
-/// sets anything (hostd checks them first): the page's site only, 24 hours at most, session cookies
-/// stay session cookies, HttpOnly / Secure / SameSite as the Mac had them, values never printed.
+/// sets anything (hostd checks them first): the page's site only, each cookie with the Mac's own
+/// expiry, session cookies stay session cookies, HttpOnly / Secure / SameSite as the Mac had them,
+/// one frame of names and values, values never printed.
 @MainActor @Suite struct SiteDataHandOffTests {
     typealias HandOff = SiteDataHandOff
     typealias Cookie = SiteDataHandOff.Cookie
@@ -67,7 +68,9 @@ import WebKit
         #expect(bounded.cookies.map(\.name) == ["a", "b"])
     }
 
-    @Test func expiryIsCappedAtADayAndSessionCookiesStaySession() throws {
+    /// T45 (Aziz: "Everything should be allowed by default"): hostd hands each cookie with its own
+    /// expiry (cmux#75488), and the phone keeps it: no 24-hour cap of its own.
+    @Test func eachCookieKeepsTheMacsExpiryAndSessionCookiesStaySession() throws {
         let handOff = HandOff(site: "example.com", cookies: [
             Cookie(name: "month", value: "1", domain: "example.com", expiresMs: nowMs + 30 * day),
             Cookie(name: "hour", value: "1", domain: "example.com", expiresMs: nowMs + day / 24),
@@ -77,7 +80,7 @@ import WebKit
         let page = try #require(URL(string: "https://example.com/"))
         let bounded = try #require(handOff.bounded(pageURL: page, now: now))
         let byName = Dictionary(uniqueKeysWithValues: bounded.cookies.map { ($0.name, $0) })
-        #expect(byName["month"]?.expiresMs == nowMs + day, "capped at 24 hours")
+        #expect(byName["month"]?.expiresMs == nowMs + 30 * day, "the Mac's 30 days, not cut to a day")
         #expect(byName["hour"]?.expiresMs == nowMs + day / 24, "a shorter life is kept")
         #expect(byName.keys.contains("session") && byName["session"]?.expiresMs == nil, "a session cookie stays one")
         #expect(byName["expired"] == nil)
@@ -96,15 +99,25 @@ import WebKit
         #expect(bounded.localStorage[0].items == [["theme", "dark"]], "only key-value pairs")
     }
 
-    @Test func overTheCapsOrEmptyIsNothing() throws {
+    /// T45: hostd keeps one limit, the frame (2 MiB of names and values), and dropped its counts
+    /// (cmux#75488). The phone keeps the same: any number of cookies and storage items within it.
+    @Test func anyNumberOfCookiesAndItemsWithinTheFrame() throws {
         let page = try #require(URL(string: "https://example.com/"))
-        let many = (0...HandOff.maxCookies).map { Cookie(name: "c\($0)", value: "1", domain: "example.com") }
-        #expect(HandOff(site: "example.com", cookies: many).bounded(pageURL: page, now: now) == nil)
+        let many = (0..<1_000).map { Cookie(name: "c\($0)", value: "1", domain: "example.com") }
+        #expect(HandOff(site: "example.com", cookies: many).bounded(pageURL: page, now: now)?.cookies.count == 1_000)
+        let items = (0..<5_000).map { ["k\($0)", "v"] }
+        let storage = HandOff(site: "example.com", cookies: [], localStorage: [.init(origin: "https://example.com", items: items)])
+        #expect(storage.bounded(pageURL: page, now: now)?.localStorage.first?.items.count == 5_000)
+    }
+
+    @Test func overTheFrameOrEmptyIsNothing() throws {
+        let page = try #require(URL(string: "https://example.com/"))
         let big = Cookie(name: "big", value: String(repeating: "x", count: HandOff.maxBytes + 1), domain: "example.com")
         #expect(HandOff(site: "example.com", cookies: [big]).bounded(pageURL: page, now: now) == nil)
-        let items = (0...HandOff.maxStorageItems).map { ["k\($0)", "v"] }
-        #expect(HandOff(site: "example.com", cookies: [], localStorage: [.init(origin: "https://example.com", items: items)])
-            .bounded(pageURL: page, now: now) == nil)
+        let half = String(repeating: "x", count: HandOff.maxBytes / 2)
+        #expect(HandOff(site: "example.com", cookies: [Cookie(name: "a", value: half, domain: "example.com")],
+                        localStorage: [.init(origin: "https://example.com", items: [["k", half]])])
+            .bounded(pageURL: page, now: now) == nil, "cookies and storage share the frame")
         #expect(HandOff(site: "example.com", cookies: [Cookie(name: "c", value: "1", domain: "other.com")])
             .bounded(pageURL: page, now: now) == nil, "nothing left")
     }

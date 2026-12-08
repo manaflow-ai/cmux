@@ -66,10 +66,17 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     var columnCap: CGFloat? {
         didSet { if columnCap != oldValue { invalidateLayout() } }
     }
+    /// The screen's side safe-area insets over the transcript (physical left and right: iPhone
+    /// Duo's vertical bar on one side, 0 on other iPhones): the column keeps between them, each
+    /// side its own; the collection view (and its background) still spans the screen.
+    var sideInsets = UIEdgeInsets.zero {
+        didSet { if sideInsets != oldValue { invalidateLayout() } }
+    }
     /// The column's width in a collection view `boundsWidth` wide.
     func columnWidth(in boundsWidth: CGFloat) -> CGFloat {
-        guard let columnCap else { return boundsWidth }
-        return min(boundsWidth, columnCap + 40)
+        let band = max(0, boundsWidth - sideInsets.left - sideInsets.right)
+        guard let columnCap else { return band }
+        return min(band, columnCap + 40)
     }
     /// The column's width now (rows lay out at it less their margins).
     var columnWidth: CGFloat { columnWidth(in: collectionView?.bounds.width ?? 0) }
@@ -344,8 +351,9 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
 
     private func attributes(_ row: Int) -> UICollectionViewLayoutAttributes {
         let attributes = ChatRowAttributes(forCellWith: IndexPath(item: row, section: 0))
-        // A capped column sits in the middle of a wider screen.
-        attributes.frame = CGRect(x: ((boundsWidth - width) / 2).rounded(), y: tops[row], width: width, height: heights[row])
+        // A capped column sits in the middle of a wider screen (between its side insets).
+        let band = max(0, boundsWidth - sideInsets.left - sideInsets.right)
+        attributes.frame = CGRect(x: sideInsets.left + ((band - width) / 2).rounded(), y: tops[row], width: width, height: heights[row])
         attributes.held = holdsHeights
         return attributes
     }
@@ -510,7 +518,12 @@ final class ChatTranscriptCollectionView: UICollectionView {
     // Every move of the offset that the reader's finger does not drive, with its callers, in the
     // motion log (`ChatMotionLog`, written by `-cmux-mobile-kbd-pin-trace`): what moved a chat
     // that was meant to stand still (I36).
-    override var contentOffset: CGPoint {
+    //
+    // `dynamic`, as the bounds below: a Swift write to a plain override of a final class calls it
+    // directly, past the Objective-C setter that key-value observing replaces, so an observer of
+    // the offset heard none of the controller's writes (JumpReduceMotionTests' jump read no path
+    // from #74389 on). Through `objc_msgSend` every write reaches observers, as before the override.
+    override dynamic var contentOffset: CGPoint {
         willSet { settingOffset = true }
         didSet {
             settingOffset = false
@@ -525,7 +538,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
     /// setting the bounds itself) is logged on its own.
     private var settingOffset = false
 
-    override var bounds: CGRect {
+    override dynamic var bounds: CGRect {
         didSet {
             guard ChatMotionLog.isOn, !settingOffset, !isTracking, abs(bounds.minY - oldValue.minY) > 0.01 else { return }
             let head = String(format: "agent bounds %.2f->%.2f dec=%d inh=%.3f by ", oldValue.minY, bounds.minY,
@@ -930,6 +943,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { scrollDelegate?.scrollViewWillBeginDragging?(scrollView) }
 
+    /// A tap on the status bar: the transcript controller goes to the top its own way (`scrollTranscript`).
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        scrollDelegate?.scrollViewShouldScrollToTop?(scrollView) ?? true
+    }
+
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         scrollDelegate?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
         if !decelerate {
@@ -1081,6 +1099,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// view's `layoutSubviews`, where a snapshot apply would re-enter its layout.
     func boundsMayHaveChanged() {
         environmentChanged()
+    }
+
+    /// The screen's side insets over the transcript (`ChatTranscriptLayout.sideInsets`, left and
+    /// right only): a new band lays the rows out again at its width, as a new screen width does.
+    func setSideInsets(left: CGFloat, right: CGFloat) {
+        let insets = UIEdgeInsets(top: 0, left: left, bottom: 0, right: right)
+        guard layout.sideInsets != insets else { return }
+        let width = layout.columnWidth
+        layout.sideInsets = insets
+        if layout.columnWidth != width { environmentChanged() }
     }
 
     /// Text and Width's width: the column's cap (nil: the whole screen).
@@ -1815,6 +1843,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let cellWidth = layout.columnWidth
         var budget = Self.steadySyncRows
         var late: [String] = []
+        // The native ones among them are laid out on every core at once first; the loop below then
+        // finds each made.
+        var together: [ChatNativeLayouts.Job] = []
+        gather: for turnIndex in (boundary..<end).reversed() {
+            guard let turn = shownTurns[staged[turnIndex]], !turn.unready.isEmpty else { continue }
+            for id in turn.ids.reversed() where turn.unready.contains(id) {
+                guard together.count < Self.steadySyncRows else { break gather }
+                guard let row = rows[id], !streamsOffScreen(row), let job = lookup.job(for: id) else { continue }
+                together.append(job)
+            }
+        }
+        if cellWidth > 0 { lookup.layouts.makeTogether(together) }
         var index = end - 1
         while index >= boundary {
             let turnID = staged[index]
@@ -2171,6 +2211,8 @@ final class ChatRowLookup {
             hasher.combine(disclosures.isOpen("thought-\(row.id)"))
         case .worked(let line):
             hasher.combine(line.open)
+        case .backgroundLine(let line):
+            hasher.combine(line.open)
         case .prompt:
             hasher.combine(disclosures.isOpen(PromptFold.key(rowID: row.id)))
         case .chiefContext:
@@ -2333,7 +2375,7 @@ extension ChatRow {
 
     static let hostedReuseKeys = ["prompt", "chiefContext", "incoming", "block", "thought", "worked", "tool", "toolGroup", "edit", "plan", "permission", "question",
                                   "subagents", "working", "editedFiles", "stopped", "failed", "actions", "nextStep", "whoElse", "other",
-                                  "subagentOf", "subagentFooter"]
+                                  "subagentOf", "subagentFooter", "backgroundLine"]
 
     /// The SwiftUI reuse pool: one per kind, so a reused cell keeps its view structure.
     var hostedReuseKey: String {
@@ -2360,6 +2402,7 @@ extension ChatRow {
         case .nextStep: "nextStep"
         case .whoElse: "whoElse"
         case .notice: "notice"
+        case .backgroundLine: "backgroundLine"
         case .subagentOf: "subagentOf"
         case .subagentFooter: "subagentFooter"
         }
@@ -2429,6 +2472,7 @@ extension ChatRow {
         case .thought, .tool, .toolGroup, .working: return 32
         // One tool-row line; a long host line wraps.
         case .notice(let notice): return max(32, lines(notice.text, chars: 7.8) * 20 + 12)
+        case .backgroundLine(let line): return max(32, lines(line.end.text, chars: 7.8) * 20 + 12)
         // The native line's own height (ChatNativeWidgets `worked`): 32, and its hairline 4 pt under it
         // when the answer follows. A third of a point off per line moved every row under it as each came
         // in (40 answer-only turns, one "Worked for" each).

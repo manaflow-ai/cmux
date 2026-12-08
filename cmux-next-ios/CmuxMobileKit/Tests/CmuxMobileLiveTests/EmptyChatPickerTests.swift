@@ -58,7 +58,6 @@ import Testing
         var answerGate: CheckedContinuation<Void, Never>?
         var starts: [AgentChatStart] = []
         var reads = 0
-        var fullAccess = false
         let sink: SessionSink
 
         init(catalog: AgentCatalog?, kept: AgentCatalog? = nil, harness: String) {
@@ -85,8 +84,7 @@ import Testing
                         continuation.finish()
                     }
                     return (kept: shown, answers: answers)
-                },
-                fullAccess: { [self] in fullAccess })
+                })
         }
 
         func answer() {
@@ -134,9 +132,9 @@ import Testing
         #expect(store.effortOption?.currentValue == start?["effort"]?.stringValue)
         let opus = try #require(reported.first { $0["id"]?.stringValue == "claude-opus-5-5" })
         #expect(store.effortOption?.options.map(\.value) == opus["efforts"]?.arrayValue?.compactMap(\.stringValue))
-        // Modes a phone may pick, by the names the Mac reported.
-        #expect(store.modes.map(\.id) == ["default", "plan"])
-        #expect(store.modes.map(\.name) == ["Manual", "Plan"])
+        // Every mode the Mac reported, by the Mac's names (T45: everything allowed by default).
+        #expect(store.modes.map(\.id) == ["auto", "default", "acceptEdits", "plan", "bypassPermissions"])
+        #expect(store.modes.map(\.name) == ["Auto", "Manual", "Accept edits", "Plan", "Bypass permissions"])
     }
 
     /// Every harness of the Mac's catalog: its picker shows exactly the Mac's models (its current
@@ -176,7 +174,7 @@ import Testing
                 #expect(store.effortOption?.currentValue == startEffort, "\(harness) start effort")
             }
             let modes = entry["reported"]?["modes"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? []
-            #expect(store.modes.allSatisfy { modes.contains($0.id) }, "\(harness) modes are the Mac's")
+            #expect(store.modes.map(\.id) == modes, "\(harness) modes are every one the Mac reported")
         }
     }
 
@@ -188,7 +186,7 @@ import Testing
         #expect(store.effortOption?.id == "reasoning_effort")
         #expect(store.effortOption?.currentValue == "xhigh")
         #expect(store.effortOption?.options.first { $0.value == "xhigh" }?.name == "Extra High")
-        #expect(store.modes.map(\.id) == ["ask"])
+        #expect(store.modes.map(\.id) == ["ask", "read-only", "agent", "agent-full-access"])
     }
 
     /// A tab that names no harness: the Mac's default agent (`defaultHarness`), as its start runs.
@@ -316,13 +314,20 @@ import Testing
         #expect(mac.starts.first?.harness == "claude")
     }
 
-    /// Full access offered as on a started chat: only when this phone's setting covers it.
-    @Test func fullAccessModeIsOfferedOnlyByThePhonesSetting() async throws {
+    /// T45 (Aziz: "Everything should be allowed by default."): a new chat offers Bypass
+    /// permissions with no phone-side setting, and the pick goes with the start.
+    @Test func bypassPermissionsIsOfferedAndGoesWithTheStart() async throws {
         let mac = Mac(catalog: try Self.macCatalog(), harness: "claude")
-        mac.fullAccess = true
-        let (_, store) = chat(mac, harness: "claude")
+        let (source, store) = chat(mac, harness: "claude")
         try await waitUntil { !store.modes.isEmpty }
-        #expect(store.modes.map(\.id) == ["default", "plan", "bypassPermissions"])
+        #expect(store.modes.map(\.id).contains("bypassPermissions"))
+        #expect(store.modes.map(\.id).contains("acceptEdits"))
+        #expect(store.modes.map(\.id).contains("auto"))
+        store.setMode("bypassPermissions")
+        try await waitUntil { store.currentModeID == "bypassPermissions" }
+        source.send(prompt("go", "p1"))
+        try await waitUntil { mac.starts.count == 1 }
+        #expect(mac.starts.first?.mode == "bypassPermissions")
     }
 
     /// A pick while the start runs goes to the started chat after its first message.
@@ -376,15 +381,15 @@ import Testing
         #expect(params["model"] as? String == "claude-sonnet-5-5")
     }
 
-    /// An app tab's chat starts in the person's own start mode: a picked asking mode is set even
-    /// when it is the harness's first, and a Codex effort goes to its own option.
+    /// An app tab's chat starts in the person's own start mode: a picked mode is set even when it
+    /// is the harness's first, and a Codex effort goes to its own option.
     @Test func theStartSettingsOfAnAppTabSetThePickedEffortAndMode() async throws {
         let catalog = try Self.macCatalog()
         let claude = try #require(catalog.harness("claude"))
         let sent = Sent()
         await LiveWorkspaceCreationBackend.applyStartSettings(
             AgentChatStart(harness: "claude", model: "claude-opus-5-5", effort: "high", mode: "default"),
-            to: "s1", choice: claude, startsAsking: false) { try await sent.send($0, $1) }
+            to: "s1", choice: claude) { try await sent.send($0, $1) }
         let calls = await sent.calls
         #expect(calls.map(\.0) == ["session/set_config_option", "session/set_mode"])
         #expect(calls.first?.1["configId"]?.stringValue == "effort")
@@ -393,7 +398,7 @@ import Testing
         let codex = try #require(catalog.harness("codex"))
         let codexSent = Sent()
         await LiveWorkspaceCreationBackend.applyStartSettings(AgentChatStart(harness: "codex", effort: "ultra"), to: "s2",
-                                                              choice: codex, startsAsking: false) { try await codexSent.send($0, $1) }
+                                                              choice: codex) { try await codexSent.send($0, $1) }
         #expect(await codexSent.calls.first?.1["configId"]?.stringValue == "reasoning_effort")
     }
 

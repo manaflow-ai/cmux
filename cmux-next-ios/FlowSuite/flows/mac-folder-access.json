@@ -1,6 +1,6 @@
 {
   "id": "mac-folder-access",
-  "title": "New Workspace > Browse Folders… asks \"Allow “cmux” to see folders on “<Mac>”?\" the first time for each Mac (Allow, Don't Allow), remembers the answer per Mac across launches, and lists the Mac's folders only after Allow: credential and settings folders locked, folders macOS protects locked without Full Disk Access, hidden items on request, a folder opening as a new terminal workspace; Don't Allow and an older Mac keep today's menu; the Mac's switch off says which setting to turn on; Settings > Folders on Macs shows and changes each Mac's choice and Allow All Macs (light, dark, largest text)",
+  "title": "New Workspace > Browse Folders… shows the note \"“cmux” Can See Folders on “<Mac>”\" the first time for each Mac (one OK button that opens the folders; T45 made it inform-only), remembers it per Mac across launches, and lists every folder of the Mac (.ssh and Library too), folders macOS protects locked without Full Disk Access, hidden items on request, a folder opening as a new terminal workspace; Don't Allow chosen in Settings and an older Mac keep today's menu; the Mac's switch off says which setting to turn on; Settings > Folders on Macs shows and changes each Mac's choice and Allow All Macs (light, dark, largest text)",
   "source": ["request:aziz-2026-12-04-mac-folders"],
   "kit": [
     "CmuxMobileModelTests/MacFolderAccessTests",

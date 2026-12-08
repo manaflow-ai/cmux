@@ -7,7 +7,7 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// New Agent Chat With…: the Mac's agents and their models, as the Mac's model
-/// picker lists them (sections "Harness" and "Model"; an agent a phone can't start
+/// picker lists them (sections "Harness" and "Model"; an agent the Mac can't run now
 /// is "Unavailable" with the Mac's reason). Start Chat opens the chat on the Mac.
 struct AgentChooser: View {
     let load: @MainActor () async throws -> AgentCatalog

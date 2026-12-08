@@ -110,7 +110,7 @@ jobs:
   # unpublished tree waits up to CMUX_TUI_TREE_WAIT_SECONDS, then fails with
   # the publish command; a release never ships another commit's daemon.
   resolve-release-cmux-tui-client:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       contents: read
     timeout-minutes: 55
@@ -149,7 +149,7 @@ jobs:
   # no other branch's picker code ever holds it; actions: read is the queue janitor's pool snapshot. A failed pick reads as
   # success, and build-sign-notarize then falls back to Blacksmith 6 vCPU.
   pick-sign-runner:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: ci-routing-agent
       deployment: false
@@ -750,6 +750,14 @@ jobs:
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
           APP_PLIST="build-universal/Build/Products/Release/cmux.app/Contents/Info.plist"
+          # NEXT owns update downloads in CmuxUpdater; prevent Sparkle's silent driver
+          # from bypassing the app-owned policy when this bundle starts.
+          /usr/libexec/PlistBuddy -c "Set :SUAllowsAutomaticUpdates false" "$APP_PLIST" >/dev/null 2>&1 \
+            || /usr/libexec/PlistBuddy -c "Add :SUAllowsAutomaticUpdates bool false" "$APP_PLIST"
+          if [ "$(/usr/libexec/PlistBuddy -c "Print :SUAllowsAutomaticUpdates" "$APP_PLIST")" != false ]; then
+            echo "NEXT release bundle must disable Sparkle automatic downloads" >&2
+            exit 1
+          fi
           /usr/libexec/PlistBuddy -c "Delete :SUPublicEDKey" "$APP_PLIST" >/dev/null 2>&1 || true
           /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP_PLIST" >/dev/null 2>&1 || true
           echo "Adding SUPublicEDKey to Info.plist..."
@@ -830,6 +838,10 @@ jobs:
       - name: Verify bundled Mach-O load commands
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: ./scripts/verify-bundle-load-commands.sh "build-universal/Build/Products/Release/cmux.app"
+
+      - name: Verify version surfaces
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        run: ./scripts/cmux-next/check-version-surfaces.sh "build-universal/Build/Products/Release/cmux.app"
 
       - name: Verify signed app SSH daemon contract
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -974,6 +986,7 @@ jobs:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
           STABLE_DELTA_BASES: ${{ vars.STABLE_DELTA_BASES || '3' }}
+          SPARKLE_PHASED_ROLLOUT_INTERVAL: ${{ vars.STABLE_PHASED_ROLLOUT_INTERVAL }}
         run: |
           if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
             echo "Missing SPARKLE_PRIVATE_KEY secret" >&2

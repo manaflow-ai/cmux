@@ -1103,6 +1103,17 @@ fn a_held_copy_whose_source_is_deleted_mid_fill_keeps_what_landed_and_resumes() 
 
     // The source is back: the next start's copy holds the folder again and fills what it lacks.
     let plain = plain_project(&w.root);
+    // Bring Back Local refuses the partial folder (RFD 0206, settled 2026-11-29): its missing
+    // files would read as deleted over the restored source. The refusal names the next step,
+    // and the source keeps every file.
+    let before = files(&plain);
+    let (socket, local, machine) =
+        (w.socket.to_str().unwrap(), plain.to_str().unwrap(), remote.to_str().unwrap());
+    let (ok, refused, _) = w.seed(&["pull", "--socket", socket, local, machine, "--or-copy"]);
+    assert!(!ok, "{refused}");
+    assert_eq!(refused["error_code"], json!("seed.partial_folder"), "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("Start a chat there again"), "{refused}");
+    assert_eq!(files(&plain), before, "nothing came back over the restored source");
     let (ok, copied) = w.push_head_first(&plain, &remote, "app");
     assert!(ok, "{copied}");
     cmux_git::sync_barrier::wait_ready(&remote, std::time::Duration::from_secs(60)).unwrap();

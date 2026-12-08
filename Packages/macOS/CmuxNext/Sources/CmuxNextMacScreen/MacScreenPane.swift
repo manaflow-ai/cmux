@@ -725,9 +725,10 @@ public final class MacScreenPaneView: NSView {
     public var debugVideoFrame: CGRect { video.frame }
     #endif
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     /// Lays out again when the chrome's state changes the card or the picture.
     private func observe() {
-        withObservationTracking {
+        tracking = CancellableTracking.track {
             _ = model.card
             _ = model.session?.isStalled
             _ = model.session?.streamSize
@@ -742,6 +743,6 @@ public final class MacScreenPaneView: NSView {
                 self?.syncInputGate()
                 self?.observe()
             }
-        }
+        }.registration.held
     }
 }

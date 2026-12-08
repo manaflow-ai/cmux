@@ -36,7 +36,8 @@ import Testing
         let strip = TabStripView(model: model)
         strip.dragsWindowFromEmptySpace = false
         let size = CGSize(width: 700, height: 200)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        // 2x whatever the display: a fleet runner's is 1x, where the strip's half-point geometry snaps to whole points.
+        let window = TwoXWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let scale = window.backingScaleFactor

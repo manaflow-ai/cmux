@@ -21,9 +21,6 @@ extension InternalPageView: PaneFirstPaintGated {
     }
 }
 
-/// The Cloud progress page in a window's content area: transparent until it paints, like a page tab.
-extension CloudProgressHost: PaneFirstPaintGated {}
-
 /// Zero-copy reveal gate for a terminal whose target size/scale changed or whose volatile IOSurface
 /// was purged while parked: holds the outgoing tab up to 100 ms (0 ms when unchanged) while keyboard
 /// focus and keystrokes go straight to the incoming terminal.
@@ -60,8 +57,9 @@ extension PaneContentView {
             guard let self else { return }
             let keptStrip = holdKeepsStrip
             holdKeepsStrip = false
-            refreshContentFrame()
+            paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) }; refreshContentFrame()
             refreshNativeToolOwner()
+            syncStripSiteChrome()
             guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it
             needsLayout = true
             layoutSubtreeIfNeeded()

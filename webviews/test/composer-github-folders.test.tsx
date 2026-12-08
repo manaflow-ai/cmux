@@ -740,6 +740,64 @@ test("Cloud folders group by peer and picking one passes its exact peer and fold
   }
 });
 
+test("a Cloud machine's mirror folders and a failed start's folder list no project and no machine section (cmux#76192)", async () => {
+  const gh = host({ "github.status": status("not_connected") });
+  const lease = "lease-lease_2bk_35f1893e";
+  const { root } = await renderTray(
+    {
+      sessions: [
+        { id: "1", peer: "peer-north", host: "North", hostKind: "cloud", cwd: "/home/cmux/work/api" },
+        // A Mac folder the lease machine held for one chat's start, which then failed.
+        {
+          id: "2",
+          peer: lease,
+          hostKind: "cloud",
+          cwd: "/home/cmux/chats/folders/s_019af2/cmuxterm-hq",
+          lane: "failed",
+        },
+        // A mirror folder of a chat that did work: still the Mac's folder, never the machine's project.
+        {
+          id: "3",
+          peer: "peer-north",
+          host: "North",
+          hostKind: "cloud",
+          cwd: "/root/chats/folders/s_7/site",
+          turnCount: 4,
+        },
+        // A start whose first prompt went out and failed, in a real folder of the machine.
+        { id: "4", peer: lease, hostKind: "cloud", cwd: "/home/cmux/work/never", lane: "failed", turnCount: 1 },
+        // A chat that worked before it failed keeps its folder.
+        {
+          id: "5",
+          peer: "peer-south",
+          host: "South",
+          hostKind: "cloud",
+          cwd: "/home/cmux/work/web",
+          lane: "failed",
+          turnCount: 2,
+        },
+      ],
+      peers: ["peer-north", "peer-south", lease],
+      peerKinds: { "peer-north": "cloud", "peer-south": "cloud", [lease]: "cloud" },
+      peerConnected: { "peer-north": true, "peer-south": true, [lease]: true },
+    },
+    gh.store,
+  );
+  try {
+    await openFolderMenu();
+    const rows = [...doc().querySelectorAll<HTMLElement>("[role=option] [data-section]")];
+    expect(rows.map((row) => row.dataset.section)).toEqual(["North", "South"]);
+    expect(doc().body.textContent).not.toContain(lease);
+    expect(doc().body.textContent).not.toContain("chats/folders");
+    expect(option("cmuxterm-hq")).toBeUndefined();
+    expect(option("site")).toBeUndefined();
+    expect(option("never")).toBeUndefined();
+    expect(option("web")).toBeDefined();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 test("the filesystem root stays out of the projects list and can still be used as a path", async () => {
   const gh = host({ "github.status": status("not_connected") });
   const { root, picked } = await renderTray(
