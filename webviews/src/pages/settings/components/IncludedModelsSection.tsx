@@ -134,7 +134,10 @@ export function IncludedModelsView({
   const provider = r?.providers.join(", ") ?? "";
   return (
     <section className="group" data-card="cloudIncluded" data-included-tier={tier} aria-busy={busy}>
-      <GroupHeader title={t("cloudIncluded.settings.title")} help={t("cloudIncluded.settings.help")} />
+      <GroupHeader
+        title={t("cloudIncluded.settings.title")}
+        help={t(r?.free ? "cloudIncluded.settings.helpFree" : "cloudIncluded.settings.help")}
+      />
       <div className="rows">
         {offer.map((entry) => (
           <div className="row" key={entry.id} data-included-model={entry.id}>
@@ -156,9 +159,11 @@ export function IncludedModelsView({
                     ? t("cloudIncluded.settings.teamOff")
                     : r.active
                       ? t("cloudIncluded.settings.zdrOff", { provider })
-                      : times
-                        ? t("cloudIncluded.settings.zdrOnMore", { times })
-                        : t("cloudIncluded.settings.zdrOn")}
+                      : r.free
+                        ? t("cloudIncluded.settings.zdrOnFree", { provider })
+                        : times
+                          ? t("cloudIncluded.settings.zdrOnMore", { times })
+                          : t("cloudIncluded.settings.zdrOn")}
                 </p>
               </div>
               <Switch
