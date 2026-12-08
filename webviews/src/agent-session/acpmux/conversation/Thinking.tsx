@@ -19,6 +19,7 @@ import {
   useEffect,
   useReducer,
 } from "react";
+import { Tooltip } from "../../../ui/Tooltip";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { experimentArm } from "../../../experiments/experiment";
 import { usePaneLanguage, useT } from "../i18n";
@@ -705,9 +706,9 @@ function ThinkingLine({
           ? waitingLabel(t, liveWait)
           : (turnVerb ??
             (statusVerbConfig.mode === "custom" ? statusVerbAt(elapsedMs, { mode: "custom", verbs }) : t("thinking")));
-  const agentsTitle =
+  const agentsTooltip =
     doing === undefined && !compacting && waitsOnAgents && liveAgentNames?.length
-      ? liveAgentNames.join("\n")
+      ? liveAgentNames.join(", ")
       : undefined;
   const label =
     doing === undefined
@@ -932,22 +933,24 @@ function ThinkingLine({
             />
           )}
           {signature && <AgentSignature glyph={signature} />}
-          <output
-            className={`cv-thinking ${SHIMMER_CLASS}`}
-            data-roll={roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
-            aria-label={decorative ? t("thinking") : undefined}
-            aria-live={decorative ? "off" : undefined}
-            title={agentsTitle}
-          >
-            <LiveWords
-              decorative={decorative}
-              label={label}
-              lead={lead}
-              verbs={verbs}
-              elapsed={elapsed}
-              elapsedMs={elapsedMs}
-            />
-          </output>
+          {/* tooltip-allow: names the subagents when the line summarizes their count. */}
+          <Tooltip label={agentsTooltip} disabled={!agentsTooltip}>
+            <output
+              className={`cv-thinking ${SHIMMER_CLASS}`}
+              data-roll={roll.turns === 0 ? undefined : roll.turns % 2 ? "odd" : "even"}
+              aria-label={decorative ? t("thinking") : undefined}
+              aria-live={decorative ? "off" : undefined}
+            >
+              <LiveWords
+                decorative={decorative}
+                label={label}
+                lead={lead}
+                verbs={verbs}
+                elapsed={elapsed}
+                elapsedMs={elapsedMs}
+              />
+            </output>
+          </Tooltip>
           {elapsed && (
             // tooltip-allow: a time; the tooltip is the one place the whole turn's time shows.
             <span className={own ? "cv-worked__own" : "cv-worked__time"} title={turnTitle}>
