@@ -1600,19 +1600,14 @@
           "title": "GitHub",
           "rows": [
             {
-              "key": "cloud.githubAuthMode",
-              "title": "GitHub access",
-              "summary": "Choose whether Cloud machines use the cmux GitHub App or proxy this Mac's gh login."
-            },
-            {
               "key": "cloud.githubApp",
-              "title": "cmux GitHub App",
-              "summary": "Install or configure repo-scoped GitHub App access for Cloud machines."
+              "title": "GitHub App",
+              "summary": "Repo-scoped access that works while your Mac is offline."
             },
             {
               "key": "cloud.useMyGitHubLogin",
-              "title": "Proxy GitHub login from this Mac",
-              "summary": "Proxy each Cloud chat's repo via this Mac's gh login; your token stays local."
+              "title": "Proxy local GitHub login",
+              "summary": "Use this Mac's gh login while cmux is open."
             }
           ]
         }

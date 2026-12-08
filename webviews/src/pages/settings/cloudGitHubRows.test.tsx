@@ -1,7 +1,8 @@
-// Unified GitHub controls in Settings > Cloud:
-// - `cloud.githubAuthMode` + `cloud.useMyGitHubLogin` stay synchronized and respect org/MDM locks.
-// - `cloud.githubApp` shows live cmux GitHub App status and runs host Connect / Configure / Sign In actions.
-// - `sectionReads(store, "cloud")` preloads Accounts so GitHub App & local `gh` state render immediately.
+// Reduced GitHub controls in Settings > Cloud & Settings > Accounts:
+// - Settings > Cloud > GitHub shows 2 aligned rows: GitHub App + Proxy local GitHub login.
+// - `cloud.useMyGitHubLogin` stays synchronized with `cloud.githubAuthMode` (and `cloud.githubAuthMode`
+//   stays synced when focused via search/deep link and respects org/MDM policy locks).
+// - Settings > Accounts > GitHub labels GitHub App and GitHub CLI methods and summarizes Cloud access.
 import { act } from "react";
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import type { GitHubConnectionState } from "./ops";
@@ -52,7 +53,7 @@ const connectedGitHub: GitHubConnectionState = {
 };
 
 describe("Settings > Cloud GitHub controls", () => {
-  test("renders the GitHub section with mode selector, GitHub App row, and Mac gh proxy toggle without duplicates", async () => {
+  test("renders reduced 2-row GitHub section with GitHub App and Proxy local GitHub login", async () => {
     page = await renderPage({
       path: "/settings/cloud",
       setup: (provider) => {
@@ -69,18 +70,19 @@ describe("Settings > Cloud GitHub controls", () => {
     expect(group!.querySelector(".group-title")?.textContent).toBe("GitHub");
     expect(page.container.querySelector('[data-group="cloud.cloud-workspaces"]')).toBeNull();
 
-    expect(page.container.querySelectorAll('[data-row-key="cloud.githubAuthMode"]').length).toBe(1);
+    // Reduced layout: exactly 2 rows (GitHub App + Proxy local GitHub login), no redundant dropdown row.
+    expect(page.container.querySelectorAll('[data-row-key="cloud.githubAuthMode"]').length).toBe(0);
     expect(page.container.querySelectorAll('[data-row-key="cloud.githubApp"]').length).toBe(1);
     expect(page.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]').length).toBe(1);
 
-    // Local `gh` account badge appears on the Mac proxy row when a signed-in local GitHub CLI login exists.
+    // Local `gh` account name is shown cleanly in the summary line (no cramped title badge).
     const loginRow = rowElement(page.container, "cloud.useMyGitHubLogin");
-    expect(loginRow.querySelector("[data-cloud-github-local-account]")?.textContent?.trim()).not.toBe("");
+    expect(loginRow.querySelector(".row-help")?.textContent).toMatch(/Use @.+ via this Mac while cmux is open\./);
   });
 
-  test("switching cloud.githubAuthMode synchronizes cloud.useMyGitHubLogin", async () => {
+  test("deep-linked cloud.githubAuthMode still synchronizes cloud.useMyGitHubLogin", async () => {
     page = await renderPage({
-      path: "/settings/cloud",
+      path: "/settings/cloud?focus=cloud.githubAuthMode",
       mock: {
         values: {
           "cloud.githubAuthMode": "unset",
@@ -112,7 +114,6 @@ describe("Settings > Cloud GitHub controls", () => {
   });
 
   test("toggling cloud.useMyGitHubLogin synchronizes cloud.githubAuthMode", async () => {
-    // Disconnected App: turning ON switches unset -> local; turning OFF switches local -> none.
     page = await renderPage({
       path: "/settings/cloud",
       mock: {
@@ -182,7 +183,7 @@ describe("Settings > Cloud GitHub controls", () => {
 
   test("org/MDM lock disabling cloud.useMyGitHubLogin disables and blocks local mode", async () => {
     page = await renderPage({
-      path: "/settings/cloud",
+      path: "/settings/cloud?focus=cloud.githubAuthMode",
       mock: {
         values: {
           "cloud.githubAuthMode": "app",
@@ -207,7 +208,6 @@ describe("Settings > Cloud GitHub controls", () => {
   });
 
   test("CloudGitHubAppRow handles disconnected, connected, and signed-out states", async () => {
-    // Disconnected: shows Connect GitHub and sends githubConnect.
     page = await renderPage({
       path: "/settings/cloud",
       setup: (provider) => {
@@ -221,7 +221,6 @@ describe("Settings > Cloud GitHub controls", () => {
     expect(page.provider.accountRuns.at(-1)).toEqual({ action: "githubConnect" });
     page.unmount();
 
-    // Connected: shows account name, Configure button (githubReconfigure), and Connect GitHub.
     page = await renderPage({
       path: "/settings/cloud",
       setup: (provider) => {
@@ -230,14 +229,13 @@ describe("Settings > Cloud GitHub controls", () => {
     });
     const connRow = page.container.querySelector<HTMLElement>('[data-cloud-github-connection="inst-1"]')!;
     expect(connRow.textContent).toContain("manaflow-ai");
-    expect(connRow.textContent).toContain("Connected · Contents · Pull requests");
+    expect(connRow.textContent).toContain("Works while your Mac is offline.");
     const reconfigureBtn = connRow.querySelector<HTMLButtonElement>('[data-cloud-github-action="reconfigure"]')!;
     await act(async () => reconfigureBtn.click());
     await settle();
     expect(page.provider.accountRuns.at(-1)).toEqual({ action: "githubReconfigure", account: "inst-1" });
     page.unmount();
 
-    // Signed out of cmux: shows Sign In button and sends signIn.
     page = await renderPage({
       path: "/settings/cloud",
       setup: (provider) => {
@@ -273,7 +271,6 @@ describe("Settings > Cloud GitHub controls", () => {
     });
 
     const loginRow = rowElement(page.container, "cloud.useMyGitHubLogin");
-    expect(loginRow.querySelector("[data-cloud-github-local-missing]")?.textContent).toBe("Not signed in");
     const cliBtn = loginRow.querySelector<HTMLButtonElement>('[data-cloud-github-action="cli-sign-in"]')!;
     expect(cliBtn.textContent).toBe("Sign in with GitHub CLI");
     await act(async () => cliBtn.click());
@@ -283,7 +280,7 @@ describe("Settings > Cloud GitHub controls", () => {
     );
   });
 
-  test("Settings > Accounts GitHub card shows connected auth method badges and Cloud access summary", async () => {
+  test("Settings > Accounts GitHub card shows connected auth method badges and Cloud summary", async () => {
     page = await renderPage({
       path: "/settings/accounts",
       mock: {
@@ -305,13 +302,13 @@ describe("Settings > Cloud GitHub controls", () => {
     expect(card.querySelector('[data-github-method="app"]')?.textContent).toBe("GitHub App");
     expect(card.querySelector('[data-github-method="cli"]')?.textContent).toBe("GitHub CLI");
     const summary = card.querySelector<HTMLElement>("[data-github-cloud-summary]")!;
-    expect(summary.textContent).toContain("Cloud GitHub access");
+    expect(summary.textContent).toContain("Cloud");
     expect(summary.textContent).toContain("GitHub App");
 
     const cloudBtn = summary.querySelector<HTMLButtonElement>('[data-github-action="cloud-settings"]')!;
     await act(async () => cloudBtn.click());
     await settle();
     expect(page.history.location.pathname).toBe("/settings/cloud");
-    expect(page.history.location.search).toContain("cloud.githubAuthMode");
+    expect(page.history.location.search).toContain("cloud.useMyGitHubLogin");
   });
 });

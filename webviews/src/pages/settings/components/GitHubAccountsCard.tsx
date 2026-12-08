@@ -143,12 +143,7 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
             <div className="row-main">
               <GitHubIcon />
               <div className="row-label">
-                <div className="accounts-title-line">
-                  <span className="row-title">GitHub App</span>
-                  <span className="accounts-status" data-github-method="app">
-                    Not connected
-                  </span>
-                </div>
+                <div className="row-title">GitHub App</div>
                 <div className="row-help">{github.detail}</div>
               </div>
               <div className="row-control accounts-buttons">
@@ -177,9 +172,6 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
                   <span className="row-title">{connection.account}</span>
                   <span className="accounts-badge" data-github-method="app">
                     GitHub App
-                  </span>
-                  <span className="accounts-status" data-status="success">
-                    Connected
                   </span>
                 </div>
                 <div className="row-help">
@@ -273,15 +265,15 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
                     <span className="accounts-badge" data-github-method="cli">
                       GitHub CLI
                     </span>
-                    {row.signedIn ? (
-                      <span className="accounts-status" data-status="success">
-                        {useMyLogin ? "Cloud proxy" : "Connected"}
-                      </span>
-                    ) : (
+                    {!row.signedIn ? (
                       <span className="accounts-status" data-status="warning">
                         {strings.t("signIn.account.signedOut")}
                       </span>
-                    )}
+                    ) : useMyLogin ? (
+                      <span className="accounts-status" data-status="success">
+                        Cloud proxy
+                      </span>
+                    ) : null}
                     {githubCliRows.length > 1 && row.default && row.signedIn && (
                       <span className="accounts-badge" data-sign-in-default="">
                         {strings.t("signIn.account.default")}
@@ -379,7 +371,7 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
           <div className="row-main">
             <div className="row-label">
               <div className="accounts-title-line">
-                <span className="row-title">Cloud GitHub access</span>
+                <span className="row-title">Cloud</span>
                 <span
                   className="accounts-status"
                   data-status={cloudSummary.active ? "success" : undefined}
@@ -396,7 +388,7 @@ export function GitHubAccountsCard({ signIn }: { signIn: SettingsSignIn }) {
                 variant="ghost"
                 className="button accounts-connect-btn"
                 data-github-action="cloud-settings"
-                onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_GITHUB_AUTH_MODE_KEY}`)}
+                onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_USE_MY_GITHUB_LOGIN_KEY}`)}
               >
                 Cloud settings
               </Button>
