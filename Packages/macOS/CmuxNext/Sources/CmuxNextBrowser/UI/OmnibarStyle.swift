@@ -287,8 +287,8 @@ enum OmnibarStyle {
         let design = DesignSettings.shared
         guard design.tabBarPosition == .top, !design.verticalTabs, design.tabBarOrder == .aboveToolbar, meetsTabStrip(bar) else { return 0 }
         if BrowserTabRowField.isInTabRow(bar) { return token("omnibarPopupTopOutset") ?? 3 } // a field beside the tabs: Helium's 3 pt above it
-        // Inside the rounded card, keep the suggestion card cleanly within the card rim rather than reaching into the tab strip.
-        if CornerFlush.isShellActive { return 0 }
+        // Keep the bordered suggestion card cleanly inside the omnibar row rather than reaching into the tab strip.
+        if CornerFlush.current.isOn { return 0 }
         let scale = bar.window?.backingScaleFactor ?? 2
         let chrome = PaneChromeMetrics.current
         let toolbarPadding = barTop(scale: scale)
@@ -360,8 +360,8 @@ enum OmnibarStyle {
     static func barFill(_ state: AddressBarSurface.State, coverage: Double) -> NSColor { // theme-scoped
         Palette.addressBar.fill(state, coverage: coverage).nsColor
     }
-    /// Whether the rounded shell draws the unified 1 pt hairline border around the focused/open omnibar card.
-    static var drawsUnifiedCardBorder: Bool { CornerFlush.isShellActive && OmnibarPlacement.current == .separate }
+    /// Whether the omnibar draws the unified 1 pt hairline border around the focused/open omnibar card.
+    static var drawsUnifiedCardBorder: Bool { CornerFlush.current.isOn && OmnibarPlacement.current == .separate }
 
     /// Open-ended 3-sided rounded-rectangle stroke path for the top or bottom half of the unified omnibar card
     /// (unflipped layer coordinates, y grows upward). `openBottom: true` strokes left, top corners, and right down
