@@ -19,7 +19,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private weak var controller: ImmersiveOnboardingController?
     private(set) var state = OnboardingHandoffState()
     private var task: Task<Void, Never>?
-    private var keyObserver: (any NSObjectProtocol)?
+    private var watchingStageKey = false
     private var stage: ImmersiveStage?
     /// The levels from before the stack stepped aside, put back on return without a layout.
     private var snapshot: StageLevelSnapshot?
@@ -177,8 +177,8 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
     private func tearDown() {
         task?.cancel()
         task = nil
-        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
-        keyObserver = nil
+        watchingStageKey = false
+        for window in stageWindows { (window as? ImmersiveStageWindow)?.onBecomeKey = nil }
         publish()
     }
 
@@ -188,11 +188,11 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
 
     /// A stage window taking key is the person back on onboarding.
     private func observeStageKey() {
-        guard keyObserver == nil else { return }
-        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
-            let window = note.object as? NSWindow
-            MainActor.assumeIsolated {
-                guard let self, let window, self.stageWindows.contains(where: { $0 === window }) else { return }
+        guard !watchingStageKey else { return }
+        watchingStageKey = true
+        for window in stageWindows {
+            (window as? ImmersiveStageWindow)?.onBecomeKey = { [weak self] in
+                guard let self, self.watchingStageKey else { return }
                 self.apply(self.state.stageTookKey())
             }
         }

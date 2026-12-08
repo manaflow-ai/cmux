@@ -200,6 +200,10 @@ export interface ImmersivePayload {
     mobileQR: boolean;
     cloud: boolean;
   };
+  activeStages?: Array<{ stageIndex: number; label: string }>;
+  mobileQRDataURI?: string | null;
+  mobileQRURL?: string;
+  isSignedInToCmux?: boolean;
   /** Set while onboarding stepped aside for another app, panel or permission alert (System Settings, a sign-in). */
   handoffWait?: { reason: string; placement: string } | null;
 }
@@ -242,10 +246,6 @@ function HandoffWaitNote({ state, send }: { state: ImmersivePayload; send: SendF
       </button>
     </div>
   );
-  activeStages?: Array<{ stageIndex: number; label: string }>;
-  mobileQRDataURI?: string | null;
-  mobileQRURL?: string;
-  isSignedInToCmux?: boolean;
 }
 
 const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
@@ -1261,127 +1261,129 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
   const summaryText = isFinished ? formatImmersiveCounts(imp?.summary?.counts) : "";
 
   const actions = (
-    <div className="imm-perms-actions">
-      {access ? (
-        <>
-          <button
-            type="button"
-            className="imm-primary-full"
-            disabled={access.requesting}
-            onMouseEnter={() => send("playCue", { cue: "hover" })}
-            onClick={() => send("importStart")}
-          >
-            <span>{access.requesting ? "Waiting for folder…" : "Continue"}</span>
-            {!access.requesting && (
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            className="imm-quiet-link"
-            disabled={access.requesting}
-            onClick={() => send("importBackFromExplainer")}
-          >
-            Back to browsers
-          </button>
-        </>
-      ) : consent ? (
-        <>
-          <button
-            type="button"
-            className="imm-primary-full"
-            disabled={consent.authorizing || !canStart}
-            onMouseEnter={() => send("playCue", { cue: "hover" })}
-            onClick={() => send("importStart")}
-          >
-            <span>{consent.authorizing ? "Authorizing…" : "Begin Importing"}</span>
-            {!consent.authorizing && (
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            className="imm-quiet-link"
-            disabled={consent.authorizing}
-            onClick={() => send("importBackFromExplainer")}
-          >
-            Back to browsers
-          </button>
-        </>
-      ) : canStart && !isFinished ? (
-        <>
-          <button
-            type="button"
-            className="imm-primary-full"
-            disabled={isDetecting || isImporting || classicImporting}
-            onMouseEnter={() => send("playCue", { cue: "hover" })}
-            onClick={() => send("importStart")}
-          >
-            <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
-            {!isImporting && !classicImporting && (
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
-              </span>
-            )}
-          </button>
-          <div className="imm-import-footer-links">
+    <>
+      <HandoffWaitNote state={state} send={send} />
+      <div className="imm-perms-actions">
+        {access ? (
+          <>
             <button
               type="button"
-              className="imm-quiet-link"
-              disabled={classicImporting}
-              onClick={() => send("importFromFiles")}
+              className="imm-primary-full"
+              disabled={access.requesting}
+              onMouseEnter={() => send("playCue", { cue: "hover" })}
+              onClick={() => send("importStart")}
             >
-              Import from Files…
+              <span>{access.requesting ? "Waiting for folder…" : "Continue"}</span>
+              {!access.requesting && (
+                <span className="imm-enter-cap" aria-hidden="true">
+                  ↵
+                </span>
+              )}
             </button>
-            <span className="imm-import-link-sep" aria-hidden="true">
-              ·
-            </span>
             <button
               type="button"
               className="imm-quiet-link"
-              disabled={classicImporting}
+              disabled={access.requesting}
+              onClick={() => send("importBackFromExplainer")}
+            >
+              Back to browsers
+            </button>
+          </>
+        ) : consent ? (
+          <>
+            <button
+              type="button"
+              className="imm-primary-full"
+              disabled={consent.authorizing || !canStart}
+              onMouseEnter={() => send("playCue", { cue: "hover" })}
+              onClick={() => send("importStart")}
+            >
+              <span>{consent.authorizing ? "Authorizing…" : "Begin Importing"}</span>
+              {!consent.authorizing && (
+                <span className="imm-enter-cap" aria-hidden="true">
+                  ↵
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className="imm-quiet-link"
+              disabled={consent.authorizing}
+              onClick={() => send("importBackFromExplainer")}
+            >
+              Back to browsers
+            </button>
+          </>
+        ) : canStart && !isFinished ? (
+          <>
+            <button
+              type="button"
+              className="imm-primary-full"
+              disabled={isDetecting || isImporting || classicImporting}
+              onMouseEnter={() => send("playCue", { cue: "hover" })}
+              onClick={() => send("importStart")}
+            >
+              <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
+              {!isImporting && !classicImporting && (
+                <span className="imm-enter-cap" aria-hidden="true">
+                  ↵
+                </span>
+              )}
+            </button>
+            <div className="imm-import-footer-links">
+              <button
+                type="button"
+                className="imm-quiet-link"
+                disabled={classicImporting}
+                onClick={() => send("importFromFiles")}
+              >
+                Import from Files…
+              </button>
+              <span className="imm-import-link-sep" aria-hidden="true">
+                ·
+              </span>
+              <button
+                type="button"
+                className="imm-quiet-link"
+                disabled={classicImporting}
+                onClick={() => send("nextStage")}
+              >
+                {classic?.phase === "done" ? "Continue" : "Skip for now"}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="imm-primary-full"
+              disabled={isDetecting || classicImporting}
+              onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("nextStage")}
             >
-              {classic?.phase === "done" ? "Continue" : "Skip for now"}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <button
-            type="button"
-            className="imm-primary-full"
-            disabled={isDetecting || classicImporting}
-            onMouseEnter={() => send("playCue", { cue: "hover" })}
-            onClick={() => send("nextStage")}
-          >
-            <span>
-              {classicImporting ? "Importing cmux Classic…" : isDetecting ? "Checking Browsers…" : "Continue"}
-            </span>
-            {!isDetecting && !classicImporting && (
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
+              <span>
+                {classicImporting ? "Importing cmux Classic…" : isDetecting ? "Checking Browsers…" : "Continue"}
               </span>
-            )}
-          </button>
-          {!isFinished && (
-            <button
-              type="button"
-              className="imm-quiet-link"
-              disabled={classicImporting}
-              onClick={() => send("importFromFiles")}
-            >
-              Import from Files…
+              {!isDetecting && !classicImporting && (
+                <span className="imm-enter-cap" aria-hidden="true">
+                  ↵
+                </span>
+              )}
             </button>
-          )}
-        </>
-      )}
-      <HandoffWaitNote state={state} send={send} />
-    </div>
+            {!isFinished && (
+              <button
+                type="button"
+                className="imm-quiet-link"
+                disabled={classicImporting}
+                onClick={() => send("importFromFiles")}
+              >
+                Import from Files…
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </>
   );
 
   return (
