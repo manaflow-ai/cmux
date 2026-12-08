@@ -284,34 +284,30 @@ enum WorkspaceGroupHandlers {
         try context.sidebar().groupFlow.newGroup(of: members, name: name, byUser: byUser)
     }
 
-    /// Takes `workspaces` out of their groups as one move of their rows per section (#26382): they leave in this turn,
-    /// the way a drag out of a group does, and the same path saves them (and brings them back, saying why, when the
-    /// save fails). They go, in tree order, after the loose rows when the sidebar lists those first (before its first
-    /// unpinned group), else just below the first one's group. A workspace no sidebar shows in a machine section's
-    /// group takes the personal write alone (a row in Pinned would be pinned by a move there).
+    /// Takes `workspaces` out of their groups as moves of their rows (`WorkspaceSlot.leavingGroups`, #26382): they
+    /// leave in this turn, the way a drag out of a group does, and the same path saves them (and brings them back,
+    /// saying why, when the save fails). A member of a pinned group goes to the top of its machine's list, never to
+    /// the Pinned band's top level, where it would be pinned. A workspace no sidebar shows in a group, or with no
+    /// place to move to, takes the personal write alone.
     private static func removeFromGroups(_ workspaces: [WorkspaceModel], _ context: AppActionContext) {
-        var moves: [(sidebar: SidebarBridge, section: Int, ids: [SidebarWorkspaceID])] = []
+        var shown: [(sidebar: SidebarBridge, rows: [WorkspaceModel])] = []
         for workspace in workspaces {
-            let id = SidebarWorkspaceID(workspace.id)
             guard let sidebar = try? WorkspaceVerbHandlers.sidebar(showing: workspace, context),
-                  let at = SidebarEdits.locate(id, in: sidebar.model.sections), at.child != nil,
+                  let at = SidebarEdits.locate(SidebarWorkspaceID(workspace.id), in: sidebar.model.sections), at.child != nil,
                   sidebar.model.sections.dropFirst(at.section).first?.id != .pinned else {
                 context.ungroupPersonal(workspace)
                 continue
             }
-            if let index = moves.firstIndex(where: { $0.sidebar === sidebar && $0.section == at.section }) {
-                moves[index].ids.append(id)
-            } else {
-                moves.append((sidebar, at.section, [id]))
-            }
+            if let index = shown.firstIndex(where: { $0.sidebar === sidebar }) { shown[index].rows.append(workspace) } else { shown.append((sidebar, [workspace])) }
         }
-        for (sidebar, s, ids) in moves {
-            let sections = sidebar.model.sections
-            guard let section = sections.dropFirst(s).first, let first = SidebarEdits.treeOrder(ids, in: sections).first,
-                  let at = SidebarEdits.locate(first, in: sections) else { continue }
-            let firstUnpinnedGroup = section.nodes.firstIndex { if case let .group(group) = $0 { !group.isPinned } else { false } }
-            let index = sidebar.model.ungroupedFirst ? firstUnpinnedGroup ?? section.nodes.count : at.node + 1
-            sidebar.handle(.reorder(ids, to: DropPosition(section: section.id, index: index)))
+        let home = NewWorkspacePlacements.home(context.services.machines)
+        for (sidebar, rows) in shown {
+            // Planned at once, from the rows as they are now: on the sidebar document the model hears of a move a turn later.
+            let moves = WorkspaceSlot.leavingGroups(rows.map { SidebarWorkspaceID($0.id) }, in: sidebar.model.sections,
+                                                    ungroupedFirst: sidebar.model.ungroupedFirst, home: home)
+            for move in moves { sidebar.handle(.reorder(move.moving, to: move.position)) }
+            let moved = Set(moves.flatMap { $0.moving.map(\.rawValue) })
+            for row in rows where !moved.contains(row.id) { context.ungroupPersonal(row) }
         }
     }
 

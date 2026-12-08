@@ -147,8 +147,9 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
         }
     }
 
-    /// First in the section, below a leading home row.
-    private static func top(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?) -> WorkspaceSlot {
+    /// First in the section, below a leading home row. Remove Workspace from Group takes a member of a pinned group
+    /// there too (`WorkspaceSlot.leavingGroups`).
+    static func top(for id: String, section: SectionID, in sections: [SidebarRowSection], home: String?) -> WorkspaceSlot {
         let first = sections.first { $0.id == section }?.nodes.lazy.compactMap { node -> String? in
             guard case let .workspace(workspace) = node else { return "" }
             return workspace.id.rawValue == id ? nil : workspace.id.rawValue
