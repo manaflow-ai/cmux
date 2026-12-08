@@ -10,11 +10,12 @@ public import Foundation
 /// (``AcpmuxApprovalAnswerer``): one short person-proven connection to the chat's acpmux.
 ///
 /// It answers only when every rule holds, else it answers nothing:
-/// - The person's own click or permission shortcut is fresh in this pane
+/// - For a tool permission, the person's own click or permission shortcut is fresh in this pane
 ///   (``AgentPaneUserGestures/hasFreshAnswerGesture``), and the answer spends that click
 ///   (``AgentPaneUserGestures/consumeAnswerClick()``) right before the answer is sent: one click
 ///   answers one ask, typing after it does not renew it, a refusal before the send does not spend
-///   it, and a script's post answers none.
+///   it, and a script's post answers none. A question's reply needs no click, as the chat's own
+///   card's does not (cmux#74936): it is the person's reply to the agent, like a Send.
 /// - The chat is another chat on this pane's own acpmux on this Mac (``AgentPaneModel/pendingAsksSocket``,
 ///   a bare or `local/` id, ``AgentPanePendingAsks/localSession(_:)``), never the pane's own chat
 ///   (its card answers it) and never a chat another computer's daemon holds: both the read and the
@@ -76,10 +77,11 @@ public nonisolated struct AgentPaneAskAnswer: Sendable, Equatable {
         let unsupported = AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: chat.asks.answer")
         guard let socket = model.pendingAsksSocket, let local = AgentPanePendingAsks.localSession(session),
               model.sessionId.flatMap(AgentPanePendingAsks.localSession) != local else { return unsupported }
-        // A fresh click before any read: a post with no click reads and answers nothing. The click
-        // is spent only by the answer it makes, so a refusal leaves it to the chat's own card.
+        // A tool permission: a fresh click before any read, so a post with no click reads and answers
+        // nothing. The click is spent only by the answer it makes, so a refusal leaves it to the chat's
+        // own card. A question's reply needs none, as the chat's own card's (cmux#74936).
         let gestures = model.transport.gestures
-        guard gestures.hasFreshAnswerGesture else { return Self.refused("no fresh gesture") }
+        guard reply != nil || gestures.hasFreshAnswerGesture else { return Self.refused("no fresh gesture") }
         guard let environment = await model.host.answerEnvironment(socket: socket) else { return unsupported }
         let answerer = make(environment)
         if let reply { return await answerQuestion(local, reply: reply, answerer: answerer, gestures: gestures) }
@@ -108,7 +110,8 @@ public nonisolated struct AgentPaneAskAnswer: Sendable, Equatable {
         guard let valid = try? AgentPaneQuestionReply(input: input, replyJSON: reply) else {
             return Self.refused("not a reply this question takes")
         }
-        guard await answerer.answerQuestion(valid, spend: { gestures.consumeAnswerClick() }) else {
+        // The person's reply, as a Send: it spends the gesture behind it, if any, and needs none.
+        guard await answerer.answerQuestion(valid, spend: { _ = gestures.consume(); return true }) else {
             return Self.refused("not answered")
         }
         return AgentPaneReply.success()

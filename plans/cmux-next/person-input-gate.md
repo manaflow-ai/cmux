@@ -21,6 +21,19 @@ A Send still spends the person's gesture, so the Enter never pays for the agent'
 One prompt still waits for the person: one the CLI, MCP or a script seeded into a new chat (no seed
 ticket) stays in the composer until the person sends it (`automationSeedWaits`).
 
+An agent's question answered on its card (a Needs your input card: Claude Code's AskUserQuestion, a
+Codex or Antigravity question) is a Send too: the person's reply to the agent, needing no click
+(cmux#74936, Austin, 2026-12-04: "why doesnt these answer prompts ever work... fix this completely").
+It used to need the person's mouse click from the last 1.5 s, so the card's number keys, Return on
+a row and ⌘↩ never passed (only Return in Other had a native proof, on Chromium), and a click on
+Send passed only while the page's round trip stayed under 1.5 s; each came back "Couldn't send your
+answer. Click the choice again to apply it." The rule (cmux-agent-pane-policy `Facts::question_answer`):
+`_acpmux/permission_respond` with `answers`, for a permission the daemon sent this pane as a question.
+It spends the gesture behind it if there is one, and a relayed answer is still signed for its
+daemon run. A tool permission's allow, a plan build, and a card the daemon raises for the person
+alone (a folder trust, a chat move: acpmux `questions::person_card`, which takes no `answers`)
+keep the click. The Needs you list answers another chat's question the same way (`AgentPaneAskAnswer`).
+
 A new chat's first Send in Cloud (`cloud.startChat`) is a Send too, and needs no gesture
 (2026-11-20: the staging GUI probe's Enter came back "Click the choice again to apply it." on every
 Cloud reply). The gesture stays only where it is the person's pick of a folder to copy off this Mac:
@@ -35,7 +48,7 @@ An explicit, revocable grant on that gate (`AgentPaneActAsMe`), per Mac, **off b
 
 - **What it covers.** While it is on, a key press or click another process posts in an agent pane
   counts as the person's for Send and Retry (`session/prompt`) and Approve
-  (`_acpmux/queue_approve`), and nothing wider. A permission or question answer, a mode or config
+  (`_acpmux/queue_approve`), and nothing wider. A tool permission's answer, a mode or config
   option, a folder trust, a harness enable, a secret, a login and a new chat on another machine
   still need the person's own input. A posted gesture is a credit of its own
   (`AgentPaneUserGestures.consumePosted(for:)`): it never stands in for the person's, it is spent

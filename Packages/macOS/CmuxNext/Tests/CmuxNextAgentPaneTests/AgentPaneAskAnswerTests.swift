@@ -244,10 +244,11 @@ struct AgentPaneAskAnswerTests {
     }
 
     /// Leo (2026-11-10): "this is unusable to respond to i necessarily have to open... this is bad
-    /// ui". Another chat's question is answered in place, a choice or a typed answer, on the
-    /// person's fresh click, validated against the request acpmux holds, once per click.
-    @Test func aClickAnswersAnotherChatsQuestionWithAChoiceOrATypedAnswer() async {
-        let (model, answerer, _) = Self.home()
+    /// ui". Another chat's question is answered in place, a choice or a typed answer, validated
+    /// against the request acpmux holds. Like the chat's own card it needs no click (cmux#74936):
+    /// a key, or a click older than the answer window, answers it as a Send would.
+    @Test func anotherChatsQuestionIsAnsweredWithAChoiceOrATypedAnswerWithoutAClick() async {
+        let (model, answerer, clock) = Self.home()
         answerer.questions["local/tests q1"] = Self.cleanup
         answerer.questions["local/tests q2"] = Self.cleanup
         model.transport.gestures.record(click: true)
@@ -255,10 +256,12 @@ struct AgentPaneAskAnswerTests {
         #expect(answerer.replies.map { "\($0.session) \($0.permission)" } == ["local/tests q1"])
         #expect(answerer.replies.first?.reply == AcpmuxSecretKey.canonicalJSON(
             ["optionId": "yes", "answers": ["Remove the two stale worktrees?": "Remove both (Recommended)"]]))
-        #expect(Self.code(await Self.send(Self.reply("Leave them", permission: "q2"), model, answerer)) == "refused", "the same click")
-        model.transport.gestures.record(click: true)
-        #expect(Self.code(await Self.send(Self.reply("Keep the newer one", permission: "q2"), model, answerer)) == nil, "Other")
+        #expect(!model.transport.gestures.isAvailable, "the answer spent the gesture behind it, as a Send does")
+        model.transport.gestures.record()
+        clock.now += AgentPaneUserGestures.answerWindow + 5
+        #expect(Self.code(await Self.send(Self.reply("Keep the newer one", permission: "q2"), model, answerer)) == nil, "a key, Other")
         #expect(answerer.replies.count == 2)
+        #expect(Self.code(await Self.send(Self.reply("Leave them", permission: "q2"), model, answerer)) == "refused", "answered already")
     }
 
     /// A reply the question does not take (no answer for its item, the deny option, an ask that is
@@ -280,20 +283,20 @@ struct AgentPaneAskAnswerTests {
         #expect(model.transport.gestures.hasFreshAnswerGesture)
     }
 
-    /// A question reply needs the same fresh click, and is this op's only for another chat on this
-    /// pane's own acpmux: the pane's own chat and a peer's are `unsupported`, so the page opens them.
-    @Test func aQuestionReplyNeedsAClickAndAnotherLocalChat() async {
+    /// A question reply needs no click, but is this op's only for another chat on this pane's own
+    /// acpmux: the pane's own chat and a peer's are `unsupported`, so the page opens them. A tool
+    /// permission still needs the person's fresh click.
+    @Test func aQuestionReplyNeedsNoClickButAnotherLocalChat() async {
         let (model, answerer, _) = Self.home()
         answerer.questions["local/tests q1"] = Self.cleanup
-        #expect(Self.code(await Self.send(Self.reply("Leave them"), model, answerer)) == "refused", "no click")
-        model.transport.gestures.record()
-        #expect(Self.code(await Self.send(Self.reply("Leave them"), model, answerer)) == "refused", "a keystroke")
+        #expect(Self.code(await Self.send(Self.ask(option: "allow_once"), model, answerer)) == "refused", "a tool permission, no click")
+        #expect(answerer.reads.isEmpty)
         let (own, _, _) = Self.home(chat: "tests")
-        own.transport.gestures.record(click: true)
         #expect(Self.code(await Self.send(Self.reply("Leave them"), own, answerer)) == "unsupported")
-        model.transport.gestures.record(click: true)
         #expect(Self.code(await Self.send(Self.reply("Leave them", session: "build-box/tests"), model, answerer)) == "unsupported")
         #expect(answerer.replies.isEmpty && answerer.reads.isEmpty)
+        #expect(Self.code(await Self.send(Self.reply("Leave them"), model, answerer)) == nil, "no click")
+        #expect(answerer.replies.map(\.permission) == ["q1"])
     }
 
     /// The op takes a chat, an ask and an option, and for a question its answers (an object, not

@@ -403,9 +403,10 @@ struct AgentPaneRelayedAllowTests {
         #expect(gestures.redeem(b, connection: 1, method: method, params: frame("a", "b#c")))
     }
 
-    /// The same review, through the transport: a ticket the page took for answer B does not let
-    /// it send answer A to another machine (the gesture is refused, so nothing is signed).
-    @Test func aTicketForOneAnswerIsRefusedForAnother() async throws {
+    /// The same review, through the transport. A question's answer needs no ticket (cmux#74936: it
+    /// goes like a Send), so a ticket taken for answer B no longer decides answer A: A goes, and the
+    /// proof covers A's own answers, never B's, nor a canonically equivalent spelling's.
+    @Test func aTicketForOneAnswerNeverSignsAnother() async throws {
         let machine = "machine-\(UUID().uuidString)"
         let key = try #require(AcpmuxSecretKey())
         AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: Self.instance, key: key)
@@ -427,16 +428,30 @@ struct AgentPaneRelayedAllowTests {
         let intentB = try #require(Self.intent(option: "yes", answers: ["Which one?": "B"]))
         let ticket = try #require(transport.reserveGesture(intentB))
         let swapped = #"{"jsonrpc":"2.0","id":7,"method":"_acpmux/permission_respond","params":{"sessionId":"s","permissionId":"p1","optionId":"yes","answers":{"Which one?":"A"},"_meta":{"cmuxGesture":"\#(ticket)"}}}"#
-        #expect(await transport.send(connection: id, frames: [swapped]) == .gestureRequired)
+        #expect(await transport.send(connection: id, frames: [swapped]) == nil)
+        func proof(_ sent: String) throws -> String? {
+            let object = try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any]
+            let acpmux = ((object?["params"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
+            return acpmux?["personDecision"] as? String
+        }
+        let sentA = await wire.sent(containing: #""Which one?":"A""#)
+        #expect(try proof(sentA) == key.decisionProof(instance: Self.instance, session: "s", permission: "p1", option: "yes",
+                                                      nonce: Self.nonce, answers: ["Which one?": "A"]))
+        #expect(try proof(sentA) != key.decisionProof(instance: Self.instance, session: "s", permission: "p1", option: "yes",
+                                                      nonce: Self.nonce, answers: ["Which one?": "B"]))
 
         // A composed é in the ticket, a decomposed one in the frame: canonically equivalent, but
-        // other bytes, so refused too (Codex review, round 2).
+        // other bytes, so the proof is over the frame's own bytes (Codex review, round 2).
         transport.gestures.record(click: true)
         let intentCafe = try #require(Self.intent(option: "yes", answers: ["Which one?": "caf\u{E9}"]))
         let cafe = try #require(transport.reserveGesture(intentCafe))
         let decomposed = #"{"jsonrpc":"2.0","id":8,"method":"_acpmux/permission_respond","params":{"sessionId":"s","permissionId":"p1","optionId":"yes","answers":{"Which one?":"cafe\u0301"},"_meta":{"cmuxGesture":"\#(cafe)"}}}"#
-        #expect(await transport.send(connection: id, frames: [decomposed]) == .gestureRequired)
-        #expect(wire.sentCount(containing: "permission_respond") == 0, "a swapped answer went out")
+        #expect(await transport.send(connection: id, frames: [decomposed]) == nil)
+        let sentCafe = await wire.sent(containing: "cafe\u{301}")
+        #expect(try proof(sentCafe) == key.decisionProof(instance: Self.instance, session: "s", permission: "p1", option: "yes",
+                                                         nonce: Self.nonce, answers: ["Which one?": "cafe\u{301}"]))
+        #expect(try proof(sentCafe) != key.decisionProof(instance: Self.instance, session: "s", permission: "p1", option: "yes",
+                                                         nonce: Self.nonce, answers: ["Which one?": "caf\u{E9}"]))
     }
 
     /// A prompt of a peer of this Mac's daemon (a chat opened with `--host`): another daemon run

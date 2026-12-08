@@ -648,7 +648,9 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
         func event(_ value: Any?) {
             guard let event = value as? [String: Any], event["dir"] as? String == "mux" else { return }
             switch event["kind"] as? String {
-            case "permission_request": request(event["msg"] as? [String: Any])
+            // A prompt the next daemon run adopted comes again as `permission_reissued`, with the same
+            // request: a page that attached after the restart may see only it.
+            case "permission_request", "permission_reissued": request(event["msg"] as? [String: Any])
             case "permission_decision":
                 guard let permission = (event["msg"] as? [String: Any])?["permissionId"] as? String else { return }
                 settled.insert(permission)
@@ -704,6 +706,13 @@ public nonisolated final class AcpmuxPermissionOptions: Sendable {
     /// `AskUserQuestion` shape predates the normalized acpmux envelope, so its
     /// answer keys come from `toolCall.rawInput.questions[].question`.
     static func questionKeys(_ request: [String: Any]) -> Set<String>? {
+        // A card the daemon raises for the person alone (acpmux `questions::person_card`: a folder
+        // trust, a chat move) draws as a question but takes its picked option, never `answers`, and
+        // keeps the click rule; a question's answer needs none (cmux#74936).
+        let acpmux = ((request["toolCall"] as? [String: Any])?["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
+        if (acpmux?["trust"] as? [String: Any])?["cwd"] is String || (acpmux?["moveAsk"] as? [String: Any])?["askId"] is String {
+            return nil
+        }
         if let question = AcpmuxPermissionPrompt.question(request) {
             var keys = Set<String>()
             for case let item as [String: Any] in question["items"] as? [Any] ?? [] {

@@ -1641,7 +1641,7 @@
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
+    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1649,7 +1649,8 @@
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
-    "free": false
+    "free": false,
+    "question_answer": true
    }
   }
  },
@@ -1759,7 +1760,7 @@
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
+    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1767,7 +1768,8 @@
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
-    "free": false
+    "free": false,
+    "question_answer": true
    }
   }
  },
@@ -1823,7 +1825,8 @@
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
-    "free": true
+    "free": true,
+    "question_answer": true
    }
   }
  },
@@ -1981,7 +1984,7 @@
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
+    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -1989,7 +1992,8 @@
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
-    "free": false
+    "free": false,
+    "question_answer": true
    }
   }
  },
@@ -2059,7 +2063,7 @@
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
+    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2067,7 +2071,8 @@
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
-    "free": false
+    "free": false,
+    "question_answer": true
    }
   }
  },
@@ -2415,7 +2420,7 @@
     },
     "session_id": "s1",
     "needs_gesture": true,
-    "needs_click": true,
+    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2423,7 +2428,8 @@
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
-    "free": false
+    "free": false,
+    "question_answer": true
    }
   }
  },
@@ -2473,7 +2479,7 @@
     "pick": null,
     "session_id": null,
     "needs_gesture": true,
-    "needs_click": true,
+    "needs_click": false,
     "needs_path_check": false,
     "setting": null,
     "attach_session": null,
@@ -2481,7 +2487,8 @@
     "handoff_id": null,
     "harness_enable": false,
     "starts_local_session": false,
-    "free": false
+    "free": false,
+    "question_answer": true
    }
   }
  },

@@ -281,5 +281,6 @@ extension AgentPaneTransport.Facts {
         handoffId = json["handoff_id"] as? String
         harnessEnable = json["harness_enable"] as? Bool ?? false
         startsLocalSession = json["starts_local_session"] as? Bool ?? false
+        questionAnswer = json["question_answer"] as? Bool ?? false
     }
 }
