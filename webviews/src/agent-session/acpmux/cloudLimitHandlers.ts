@@ -9,14 +9,14 @@ import { settingsLink, openAppLink } from "./links";
 /// Where each of the card's own buttons goes: a page of Settings, opened by the app from the person's click on a
 /// link in this build's scheme (links.ts), as Set up Cloud does. Credits and the cap are on Settings > Accounts >
 /// Billing (the packs for sale, the wallets, Manage Billing); the person's own model login and the data-tier switch
-/// are on Settings > Cloud. No money moves from the chat: the checkout opens from the billing card.
+/// are on Settings > Models. No money moves from the chat: the checkout opens from the billing card.
 export const CLOUD_LIMIT_SETTINGS = {
-  "switch-zdr": "cloud",
-  "switch-retained": "cloud",
+  "switch-zdr": "models",
+  "switch-retained": "models",
   "buy-credits": "accounts",
   "manage-billing": "accounts",
   "team-plan": "accounts",
-  "own-login": "cloud",
+  "own-login": "models/cloudModels",
 } as const;
 export type CloudLimitAppAction = keyof typeof CLOUD_LIMIT_SETTINGS;
 type AppAction = CloudLimitAppAction;

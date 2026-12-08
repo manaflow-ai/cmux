@@ -26,7 +26,6 @@ import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import {
   isCloudSubscription,
-  isLocalOnlyPlan,
   moveId,
   providerFamily,
   tokenTimeRemaining,
@@ -39,20 +38,49 @@ type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
 type SetupVisit = { request: string; ids: Set<string>; connected: boolean };
 const skeletonRows = [0, 1, 2];
 
-export function ModelsCard({ focus }: { focus: string | null }) {
-  return <ModelConnectionsCard focus={focus} cloud={false} />;
+export function ModelsCard({ focus, reveal = false }: { focus: string | null; reveal?: boolean }) {
+  return (
+    <div className="models">
+      <ModelConnectionsCard focus={focus} cloud={false} />
+      <CloudModelsCard focus={focus} reveal={reveal || focus === CLOUD_MODELS_FOCUS} cohosted />
+      <IncludedModelsSection />
+      <ModelsFooterSections />
+    </div>
+  );
 }
 
-export function CloudModelsCard({ focus, reveal }: { focus: string | null; reveal: boolean }) {
-  return <ModelConnectionsCard focus={focus} cloud reveal={reveal} />;
+export function CloudModelsCard({
+  focus,
+  reveal,
+  cohosted = false,
+}: {
+  focus: string | null;
+  reveal: boolean;
+  cohosted?: boolean;
+}) {
+  return <ModelConnectionsCard focus={focus} cloud reveal={reveal} cohosted={cohosted} />;
 }
 
-function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
+function ModelConnectionsCard({
+  focus,
+  cloud,
+  reveal,
+  cohosted = false,
+}: {
+  focus: string | null;
+  cloud: boolean;
+  reveal?: boolean;
+  cohosted?: boolean;
+}) {
   const { models, modelsSettled } = useSettingsState();
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
-  const fromSend = cloud && search.fromSend;
-  const family = cloud ? search.provider?.trim().toLowerCase() : undefined;
+  const isLocalFocus =
+    focus === MODELS_ADD_FOCUS ||
+    Boolean(focus?.startsWith(MODELS_ADD_FOCUS + ".")) ||
+    Boolean(focus?.startsWith("models.connection."));
+  const fromSend = cloud && !isLocalFocus && search.fromSend;
+  const family = cloud && !isLocalFocus ? search.provider?.trim().toLowerCase() : undefined;
   const machine = family === "claude" ? search.machine : undefined;
   const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
@@ -72,7 +100,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const [setupVisit, setSetupVisit] = useState<SetupVisit | null>(null);
   const [checkedNamedVisit, setCheckedNamedVisit] = useState<string | null>(null);
   const [formError, setFormError] = useState(false);
-  const spreadId = useId();
   const section = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -239,16 +266,17 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setOpenMenuKey(cloudOff ? menuKey(cloudOff) : null);
     setPickerOpen((focus === add && !family) || !!requestedDisabled);
     const resume = !family && (!focus || (cloud && focus === CLOUD_MODELS_FOCUS));
+    const resumeShared = resume && (!cloud || !cohosted || focus === CLOUD_MODELS_FOCUS);
     const id =
       !cloudOff && requested && !requestedDisabled && canAddProvider(requested, cloud)
         ? requested.id
-        : resume && devicePending && (!cloud || deviceProvider === "chatgpt")
+        : resumeShared && devicePending && (!cloud || deviceProvider === "chatgpt")
           ? devicePreset
           : resume && claudePending && claudeLogin
             ? "claude"
-            : resume && browserPending
+            : resumeShared && browserPending
               ? "chatgpt"
-              : resume && tokenPending
+              : resumeShared && tokenPending
                 ? "claude"
                 : undefined;
     const resumingDevice = id === devicePreset && devicePending;
@@ -421,7 +449,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const unsupportedBrand = unsupported && !requested ? agentBrandSpec(unsupported) : undefined;
   return (
     <div className="models" data-card={cloud ? "cloudModels" : "models"} aria-busy={locked || loading}>
-      <section className="group" data-models-section="personal" tabIndex={reveal ? -1 : undefined} ref={section}>
+      <section
+        className="group"
+        data-models-section={cloud ? "cloud" : "personal"}
+        tabIndex={reveal ? -1 : undefined}
+        ref={section}
+      >
         <GroupHeader
           title={t(cloud ? "settingsWindow.cloud.models.title" : "settingsWindow.models.personal.title")}
           help={t(cloud ? "settingsWindow.cloud.models.help" : "settingsWindow.models.personal.help")}
@@ -542,37 +575,42 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         onDismiss={dismiss}
         onPickProvider={(id) => pick({ id }, selection?.returnTo)}
       />
-      {!cloud && (
-        <>
-          {/* Included models sit directly under Your connections on Models, not under Cloud. */}
-          <IncludedModelsSection />
-          <section className="group" data-models-section="policy">
-            <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
-            <div className="rows models-rows">
-              <div className="row" data-models-row="spread">
-                <div className="row-main">
-                  <div className="row-label" id={spreadId}>
-                    <div className="row-title">{t("settingsWindow.models.spread.title")}</div>
-                    <div className="row-help">{t("settingsWindow.models.spread.help")}</div>
-                  </div>
-                  <div className="row-control">
-                    <Switch
-                      checked={models?.personal.spread ?? false}
-                      disabled={locked || !available}
-                      labelId={spreadId}
-                      onToggle={(on) => void rowRun({ action: "spread", on })}
-                    />
-                  </div>
-                </div>
+    </div>
+  );
+}
+
+function ModelsFooterSections() {
+  const { models } = useSettingsState();
+  const available = models?.personal.available === true;
+  const { busy, run } = useModelsRun();
+  const spreadId = useId();
+  return (
+    <>
+      <section className="group" data-models-section="policy">
+        <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
+        <div className="rows models-rows">
+          <div className="row" data-models-row="spread">
+            <div className="row-main">
+              <div className="row-label" id={spreadId}>
+                <div className="row-title">{t("settingsWindow.models.spread.title")}</div>
+                <div className="row-help">{t("settingsWindow.models.spread.help")}</div>
+              </div>
+              <div className="row-control">
+                <Switch
+                  checked={models?.personal.spread ?? false}
+                  disabled={busy || !available}
+                  labelId={spreadId}
+                  onToggle={(on) => void run({ action: "spread", on })}
+                />
               </div>
             </div>
-          </section>
-          {models?.organization.team && models.members?.canEdit && (
-            <MembersSection members={models.members} busy={locked} run={rowRun} />
-          )}
-        </>
+          </div>
+        </div>
+      </section>
+      {models?.organization.team && models.members?.canEdit && (
+        <MembersSection members={models.members} busy={busy} run={run} />
       )}
-    </div>
+    </>
   );
 }
 

@@ -104,9 +104,7 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
   billing: () =>
     import("./BillingCard").then(({ BillingCard }) => () => <BillingCard />),
   cloudModels: () =>
-    import("./CloudSectionCards").then(({ CloudSectionCards }) => (focus, _workspace, reveal) => (
-      <CloudSectionCards focus={focus} reveal={reveal} />
-    )),
+    import("./CloudSectionCards").then(({ CloudSectionCards }) => () => <CloudSectionCards />),
   sharedLinks: () =>
     import("./SharedLinksCard").then(({ SharedLinksCard }) => (_focus, _workspace, reveal) => (
       <SharedLinksCard reveal={reveal} />
@@ -149,7 +147,9 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
   tailnet: () =>
     import("./TailnetCard").then(({ TailnetCard }) => () => <TailnetCard />),
   models: () =>
-    import("./ModelsCard").then(({ ModelsCard }) => (focus) => <ModelsCard focus={focus} />),
+    import("./ModelsCard").then(({ ModelsCard }) => (focus, _workspace, reveal) => (
+      <ModelsCard focus={focus} reveal={reveal} />
+    )),
   worktreeSetup: () =>
     import("./WorktreeSetupCard").then(({ WorktreeSetupCard }) => () => <WorktreeSetupCard />),
   contextMenus: () =>

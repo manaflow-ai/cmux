@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "settingsWindow.models.personal.title" : {
-      "comment" : "Settings > Models (ModelsCard.tsx): Cloud threads' subscriptions and keys. ChatGPT, Claude, Claude Code, OpenAI, Anthropic and the provider names are product names.",
+      "comment" : "Settings > Models (ModelsCard.tsx): Local model connections on this Mac. ChatGPT, Claude, Claude Code, OpenAI, Anthropic and the provider names are product names.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your connections"
+            "value" : "Local connections"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اتصالاتك"
+            "value" : "الاتصالات المحلية"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tvoje veze"
+            "value" : "Lokalne veze"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dine forbindelser"
+            "value" : "Lokale forbindelser"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deine Verbindungen"
+            "value" : "Lokale Verbindungen"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tus conexiones"
+            "value" : "Conexiones locales"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vos connexions"
+            "value" : "Connexions locales"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le tue connessioni"
+            "value" : "Connessioni locali"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "あなたの接続"
+            "value" : "ローカル接続"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ការតភ្ជាប់របស់អ្នក"
+            "value" : "ការតភ្ជាប់មូលដ្ឋាន"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "내 연결"
+            "value" : "로컬 연결"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dine tilkoblinger"
+            "value" : "Lokale tilkoblinger"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Twoje połączenia"
+            "value" : "Połączenia lokalne"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Suas conexões"
+            "value" : "Conexões locais"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ваши подключения"
+            "value" : "Локальные подключения"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "การเชื่อมต่อของคุณ"
+            "value" : "การเชื่อมต่อในเครื่อง"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bağlantılarınız"
+            "value" : "Yerel bağlantılar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ваші підключення"
+            "value" : "Локальні підключення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kết nối của bạn"
+            "value" : "Kết nối cục bộ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的连接"
+            "value" : "本地连接"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的連線"
+            "value" : "本機連線"
           }
         }
       }

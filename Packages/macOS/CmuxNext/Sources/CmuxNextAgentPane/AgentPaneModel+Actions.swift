@@ -61,11 +61,12 @@ extension AgentPaneModel {
     /// call's repository and the chat's link. It opens GitHub's page, so it needs the person's gesture.
     static let githubActions: Set<String> = ["accounts.githubConnect"]
     /// The model picker's "Set up more for Cloud…" row with Cloud picked (webviews cloudPickerEntries.ts, cmux#51731):
-    /// the app's Open Settings on Settings > Cloud (`#/settings/cloud`, DeepLink.cloudRoute), where more ways to reach models on Cloud are set up. The page names no
+    /// the app's Open Settings on Settings > Models > Cloud connections (`#/settings/models?focus=card.cloudModels`),
+    /// where more ways to reach models on Cloud are set up. The page names no
     /// section; the app fixes it. It opens a tab, so it spends the person's gesture.
     static let settingsActions: Set<String> = ["openSettings"]
-    /// The arguments a settings action runs with: Settings > Cloud unless the page names one of ``settingsSections``.
-    static let settingsArguments: [String: [String: String]] = ["openSettings": ["route": "#/settings/cloud"]]
+    /// The arguments a settings action runs with: Settings > Models > Cloud connections unless the page names one of ``settingsSections``.
+    static let settingsArguments: [String: [String: String]] = ["openSettings": ["route": "#/settings/models?focus=card.cloudModels"]]
     /// The Settings pages a page may name for `openSettings` (`section`), each the route it opens; any other name opens
     /// Settings > Cloud, so the route stays the app's. The composer's Cloud options open Projects & Setup (Environment
     /// variables), Settings > Cloud (Snapshot > Open Settings), Connections (MCP servers > Manage) and Machines' default

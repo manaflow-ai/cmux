@@ -178,9 +178,9 @@ extension DeepLink {
         case "cloud.chatgpt":
             cloudModelConnectionsRoute(family: "chatgpt", fromSend: fromSend)
         case "cloud.apiKey", "cloudModels.add":
-            "#/settings/cloud?focus=cloudModels.add&open=\(UUID().uuidString)"
+            "#/settings/models?focus=cloudModels.add&open=\(UUID().uuidString)"
         case "cloudModels", "card.cloudModels":
-            "#/settings/cloud?focus=card.cloudModels&open=\(UUID().uuidString)"
+            "#/settings/models?focus=card.cloudModels&open=\(UUID().uuidString)"
         default: nil
         }
     }
@@ -211,10 +211,10 @@ extension DeepLink {
         return modelSettingsRoute(focus: focus) ?? "#/settings/cloud?focus=\(focus)"
     }
 
-    /// Cloud models opens the form on every click. A held send gets its own confirmation.
+    /// Cloud connections opens the form on every click. A held send gets its own confirmation.
     public static func cloudModelConnectionsRoute(family: String, fromSend: Bool = false, machine: String? = nil, environment: String? = nil, recoverySession: String? = nil, machineName: String? = nil) -> String {
         let provider = family.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        let route = "#/settings/cloud?focus=card.cloudModels&provider=\(provider)&open=\(UUID().uuidString)"
+        let route = "#/settings/models?focus=card.cloudModels&provider=\(provider)&open=\(UUID().uuidString)"
         let machineQuery = machine.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }
             .map { "&machine=\($0)" } ?? ""
         let envQuery = environment.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) }
