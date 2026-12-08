@@ -155,6 +155,21 @@ def top_rows(arm) -> list:
     return [str(r.get("key"))[:60] for r in sorted(rows, key=lambda r: r["window_frame"].get("y", 0))[:3]]
 
 
+def list_probe(arm) -> dict:
+    """Where the list is, for the precheck's record: its rows, how many have a view, how far the first workspace row
+    sits from its place at rest (`offset`: the list's scroll, from the row's own frame and its frame in the window),
+    the selected row and the sidebar's paging state."""
+    windows = (arm.call("debug.sidebar_rows", timeout=120) or {}).get("windows") or []
+    window = windows[0] if windows else {}
+    rows = [r for r in window.get("rows") or [] if str(r.get("key", "")).startswith("workspace(")]
+    first = next((r for r in rows if isinstance(r.get("frame"), dict) and isinstance(r.get("window_frame"), dict)), None)
+    selected = next((r for r in rows if r.get("selected")), None)
+    return {"rows": len(rows), "with_view": sum(1 for r in rows if isinstance(r.get("view_frame"), dict)),
+            "first_row_window_y": round(first["window_frame"].get("y", 0), 1) if first else None,
+            "selected_window_y": round(selected["window_frame"].get("y", 0), 1) if selected and isinstance(selected.get("window_frame"), dict) else None,
+            "paging": window.get("paging")}
+
+
 def measured(arm, name: str, body, points: float | None = None) -> dict:
     """`body(times, delivered)` under the frame probe, the sidebar's counters and the stall journal."""
     arm.call("debug.sidebar_perf", {"reset": True})
@@ -355,16 +370,17 @@ def run(arm) -> dict:
     # not judged: each scenario fails by itself when its events never moved the clip view.
     tries, began = [], time.monotonic()
     while True:
-        before = top_rows(arm)
+        before, at_rest = top_rows(arm), list_probe(arm)
         arm.call("debug.sidebar_perf", {"reset": True})
         reached: set = set()
         gesture(arm, 30, -FLICK[1], [], reached)
         time.sleep(0.5)
-        moved = top_rows(arm)
+        moved, scrolled = top_rows(arm), list_probe(arm)
         counted = arm.call("debug.sidebar_perf", {"reset": False}) or {}
         to_top(arm)
         tries.append({"at_s": round(time.monotonic() - began, 1), "clip_moves": number(counted.get("scroll_realizes")),
-                      "rows_changed": bool(before and moved and before != moved), "delivered_to": sorted(reached)})
+                      "rows_changed": bool(before and moved and before != moved), "delivered_to": sorted(reached),
+                      "at_rest": at_rest, "after_events": scrolled})
         if tries[-1]["clip_moves"] or time.monotonic() - began > SETTLE_S:
             break
         time.sleep(2.0)
