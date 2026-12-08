@@ -244,6 +244,20 @@ def signer_hosts(runners: Sequence[Mapping[str, Any]]) -> list[str]:
     return list(signers(runners))
 
 
+# LIVE_BUSY (Leo ask-6c6ff1e5bc, 2026-12-08: "like what teh hell are we even gated by"): the census can be up to
+# CENSUS_MAX_AGE_SECONDS old, but the open loop runs' jobs the pick already lists are live. A runner one of them has
+# in_progress is busy whatever the census says. nightly-next run 47997712259 (2026-12-08): the pick at 05:54:27Z
+# took cmux32 as "an idle signer" from a census that predated run 47989908018's sign-live-code-variant, which had
+# held cmux32-glaeda-1 since 05:52:30Z and was in the jobs the pick read. glaeda holds the whole Mac for it, so the
+# pinned cmux32-glaeda went offline and nightly-next-one queued 16.5 min (05:54:38Z to 06:11:12Z) while ultra1 sat
+# wholly idle. Detector: nightly-next-one started_at minus created_at on push runs (the slot wait).
+def live_busy(runners: Sequence[Mapping[str, Any]], jobs: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """The census runners with busy set on every runner a listed job is in_progress on (copies; the rest as is)."""
+    held = {str(job.get("runner_name")) for job in jobs if job.get("status") == "in_progress" and job.get("runner_name")}
+    return [{**runner, "busy": True} if str(runner.get("name") or "") in held and not runner.get("busy") else runner
+            for runner in runners]
+
+
 def holder_host(job: Mapping[str, Any], names: Sequence[str]) -> str:
     """The host a nightly-next-one holds or waits for: its runner's, else its pin's, else FALLBACK_HOST (a job on
     the label alone, which the fallback pick's group, nightly-next-one-push-cmux15, holds)."""
@@ -475,6 +489,7 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         low_disk = low_disk_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
         if low_disk:
             print(f"nightly-next signer pick: under {DISK_FLOOR_GB:g} GB free, picked last: {', '.join(sorted(low_disk))}")
+        runners = live_busy(runners, holders)
         chosen = pick(runners, holders, set(sick) | set(overloaded) | set(low_disk), pending)
         if chosen[1] == FALLBACK_PIN:
             return chosen, ("", "", "no hedge: the pick fell back to the signer label alone")

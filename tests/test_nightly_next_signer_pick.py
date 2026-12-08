@@ -278,6 +278,27 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
 
+    def test_a_tail_job_the_census_has_not_seen_yet_makes_its_mac_busy(self):
+        """LIVE_BUSY: run 47997712259 (2026-12-08) pinned cmux32-glaeda from a census older than the retry run's
+        sign-live-code-variant on cmux32-glaeda-1; the build queued 16.5 min while the other Mac was wholly idle."""
+        tail = {"name": "sign-live-code-variant", "status": "in_progress", "runner_name": "cmux15-glaeda-1",
+                "labels": [SIGNER], "steps": []}
+        api = Api([loop_run(1, event="workflow_dispatch", title="Retry nightly-next (2 of 2)")], {1: [tail]})
+        (host, pin, why), (hedge_host, _, hedge_why) = pick_mod.evaluate_all(env(), api, now=NOW)
+        self.assertEqual(host, "ultra1", why)
+        self.assertEqual(json.loads(pin), [SIGNER, "glaeda-runner-ultra1-glaeda"])
+        self.assertEqual(hedge_host, "", hedge_why)
+        self.assertIn("cmux15 is busy", hedge_why)
+
+    def test_live_busy_marks_only_in_progress_runners(self):
+        runners = fleet()
+        jobs = [{"status": "in_progress", "runner_name": "ultra1-glaeda-1"},
+                {"status": "completed", "runner_name": "cmux15-glaeda"},
+                {"status": "queued", "runner_name": ""}]
+        busy = {r["name"] for r in pick_mod.live_busy(runners, jobs) if r["busy"]}
+        self.assertEqual(busy, {"ultra1-glaeda-1"})
+        self.assertFalse(any(r["busy"] for r in runners), "the census runners are not changed in place")
+
     def test_a_pick_whose_build_job_is_not_listed_yet_claims_its_host(self):
         """2026-11-29: the picks of runs 46240410133 and 46240936075 ran 6 s apart; both saw no nightly-next-one,
         both took cmux15, and the second build waited 32 min in nightly-next-one-push-cmux15 while ultra1 was
