@@ -2,7 +2,7 @@
 # Where a `cmux app try` of the newest live publication spends its time, phase by phase, on a published
 # cmux NEXT NIGHTLY (a side copy, never the Mac's own app), with nothing cached.
 #
-# Leo: "we need to improve the shit out of cmux app try... it just loads and it just works". Before cmux#68161
+# Leo: "we need to really improve cmux app try... it just loads and it just works". Before cmux#68161
 # (d365af9282e, files fetched in parallel, the Team-signed set's zstd copies) his NIGHTLY's try was ~23 s, 17.25 s
 # of it fetch. This reads what a try costs now.
 #

@@ -658,6 +658,51 @@ pub async fn join_with_token(
     Ok(())
 }
 
+/// `acpmux host join --apply`: the running daemon takes this machine's join now
+/// (`_acpmux/machine_join_apply`), with no restart, so its agents and links keep running. The
+/// Cloud asks this right after it joins a just-claimed machine, while a person's chat may be
+/// starting there, and restarts the daemon only when this fails. Exits 0 once the daemon runs the
+/// join; 3 when it runs none (no join here, or a sign-out's leave pending); 5 when no daemon
+/// answered or it is older than the method.
+pub async fn apply_live(json_out: bool) -> Result<()> {
+    let refused = |code, message: String, exit| {
+        crate::cli::errors::AppError::new(code, "join.apply", message).with_exit(exit)
+    };
+    let client = crate::daemon::connect(false).await.map_err(|e| {
+        refused(
+            crate::cli::errors::Code::Runtime,
+            format!("no running acpmux daemon took the join: {e:#}"),
+            5,
+        )
+    })?;
+    let answer = client
+        .request(crate::rpc::method::MUX_MACHINE_JOIN_APPLY, json!({}))
+        .await
+        .map_err(|e| {
+            refused(
+                crate::cli::errors::Code::Runtime,
+                format!("the running acpmux daemon did not take the join live: {e:#}"),
+                5,
+            )
+        })?;
+    let applied = answer.get("applied").and_then(Value::as_bool) == Some(true);
+    if json_out {
+        println!("{answer}");
+    } else if applied {
+        println!("the running daemon took this machine's join; nothing restarted");
+    }
+    if !applied {
+        let relay = answer.get("relay").and_then(Value::as_str).unwrap_or("off");
+        return Err(refused(
+            crate::cli::errors::Code::Refused,
+            format!("the running daemon runs no join here ({relay})"),
+            3,
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// The joined record's credential now, when there is a live one.
 async fn credential_now() -> Option<String> {
     tokio::task::spawn_blocking(|| {

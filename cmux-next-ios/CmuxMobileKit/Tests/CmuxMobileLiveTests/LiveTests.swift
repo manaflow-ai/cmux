@@ -412,9 +412,8 @@ struct MockDialer: MacLinkDialer {
         let url = URL(string: "https://x")!
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
         controller.networkChanged(baseURL: url, teamID: "t", deviceID: "d")
-        let deadline = ContinuousClock.now + .seconds(5)
-        while roams.values.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try await Task.sleep(for: .milliseconds(300))
+        try await waitUntil("the roam") { !roams.values.isEmpty }
+        try await Task.sleep(for: .milliseconds(300)) // test: a window for a second roam or a redial, which must not come; load only shortens it
         #expect(roams.values.count == 1)
         #expect(dials.values.count == 1)
         #expect(controller.phase.isConnected)
@@ -680,7 +679,8 @@ private func setupDaemon(_ log: CommandLog? = nil) -> MockMacLink {
         data.split(separator: 0x0A).map { request -> Data in
             let object = try! JSONSerialization.jsonObject(with: Data(request)) as! [String: Any]
             let id = object["id"] as! String
-            let cmd = (object["cmd"] as? String ?? "")
+            // A resource request (`sidebar.get`) names its operation, not a command.
+            let cmd = (object["cmd"] as? String ?? object["operation"] as? String ?? "")
             log?.append("\(service):\(cmd)", nil)
             let line: String
             switch cmd {
@@ -704,7 +704,7 @@ private struct LinkOf: MacLinkDialer {
 @MainActor
 @Suite struct PreparedLinkTests {
     /// The setup batch goes out in the dial step; binding it later publishes the
-    /// list without sending anything more.
+    /// list without sending anything more when the phone has this Mac's rows to draw from.
     @Test func preparedDaemonBindsWithoutAnotherRequest() async throws {
         let log = CommandLog()
         let link = setupDaemon(log)
@@ -714,11 +714,29 @@ private struct LinkOf: MacLinkDialer {
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
-        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
+        let cached = [Workspace(id: "k1", macID: "mac", title: "one", directory: "~", tabs: [],
+                                lastActivityAt: Date(timeIntervalSince1970: 1_700_000_000))]
+        await sync.bind(prepared, macID: "mac", cached: cached, owner: MockMacLink())
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
         #expect(log.count == 5)
+    }
+
+    /// A Mac seen for the first time (no cache, no list before) has nothing to draw its order from:
+    /// its first list waits for one more read, the Mac's sidebar document (#74233), and nothing else.
+    @Test func aFirstEverBindReadsOnlyTheSidebarDocumentMore() async throws {
+        let log = CommandLog()
+        let link = setupDaemon(log)
+        let prepared = await WorkspaceSync.prepare(try await link.openChannel(service: "daemon", args: [:]), deviceID: "d", deviceName: "iPhone")
+        _ = await prepared.replies.value
+        #expect(log.count == 5)
+        #expect(!log.contains("daemon:sidebar.get"))
+        let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
+        await sync.bind(prepared, macID: "mac", owner: MockMacLink())
+        #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
+        #expect(log.count == 6)
+        #expect(log.contains("daemon:sidebar.get"))
     }
 
     /// `prepare` runs once per dial, before the link is handed over, and its
@@ -837,8 +855,9 @@ private struct LinkOf: MacLinkDialer {
         #expect(store.openingTab(for: real)?.id == "s11")
     }
 
-    /// A web link tapped in a terminal opens a cmux browser tab at that page beside it, in
-    /// the same workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. Only web links.
+    /// A link tapped in a terminal opens a cmux browser tab at that page beside it, in the same
+    /// workspace (the Mac's Cmd-click): `new-browser-tab {url, pane}`. T45: any scheme goes to
+    /// the Mac, a file link too; the Mac decides.
     @Test func aTappedLinkOpensABrowserTabBesideTheTerminal() async throws {
         let log = CommandLog()
         let (store, creator, _) = try await connected(false, log)
@@ -851,10 +870,13 @@ private struct LinkOf: MacLinkDialer {
         #expect(log.names["new-browser-tab"] == "https://cmux.com/docs")
         #expect(opened.id == "s11")
         #expect(opened.kind == .browser)
-        let file = try #require(URL(string: "file:///etc/passwd"))
-        await #expect(throws: WorkspaceCreationError.self) {
-            _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
-        }
+        let file = try #require(URL(string: "file:///etc/hosts"))
+        _ = try await creator.backend.openLink(file, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "file:///etc/hosts")
+        // A page's new tab (View Page Source) goes to the Mac too.
+        let source = try #require(URL(string: "view-source:https://cmux.com/docs"))
+        _ = try await creator.backend.openBrowserTab(source, besides: terminal, in: workspace)
+        #expect(log.names["new-browser-tab"] == "view-source:https://cmux.com/docs")
     }
 
     @Test func refusalRemovesThePlaceholder() async throws {
@@ -1328,6 +1350,7 @@ final class Seen: @unchecked Sendable {
         let hub = AcpmuxHub()
         let feedStore = FeedStore(items: [])
         let feed = LiveFeed(store: feedStore, hub: hub, place: { _ in nil })
+        feed.cardsOverride = true // turn cards are this test's subject; FeedGate hides them by default (#73886)
         hub.onWatchEvent = { feed.handle($0, sessions: hub.sessions) }
         await hub.bind(try await Self.macWithHistory().openChannel(service: "acpmux", args: [:]))
         #expect(feedStore.items.map(\.id) == ["turn-s1-t9"])

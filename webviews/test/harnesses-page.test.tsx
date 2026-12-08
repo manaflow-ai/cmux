@@ -188,6 +188,9 @@ test("the page shows each harness's state on this Mac", async () => {
     "Hermes Agent": "notInstalled",
     DeepSeek: "notInstalled",
     OpenClaw: "notInstalled",
+    // The OpenCode-run provider harnesses the bundled catalog adds when its feed lacks them (#54956).
+    "GitHub Copilot": "notInstalled",
+    OpenRouter: "notInstalled",
   });
 });
 

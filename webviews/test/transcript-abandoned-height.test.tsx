@@ -6,6 +6,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -83,12 +84,18 @@ dom.window.HTMLElement.prototype.getClientRects = function (this: HTMLElement) {
   return (height === undefined ? [] : [rect(height)]) as unknown as DOMRectList;
 };
 
+// The shipped list's mechanism: it keeps row heights in React state and commits them in a transition
+// while input waits, so a transition React set aside can leave a height that was never drawn. The
+// anchored list keeps no height in a render: its engine reads the page and writes the rows' places in
+// one pass (list/listHeights.test.ts "a frame React planned and never committed leaves no mark").
+const shippedList = drawShippedList(dom.window);
 const { act, startTransition, Suspense } = await import("react");
 const { flushSync } = await import("react-dom");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
 afterAll(async () => {
+  shippedList();
   await teardownDom(saved, { window: dom.window, scope });
 });
 

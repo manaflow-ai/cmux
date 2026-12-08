@@ -9,6 +9,7 @@ import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { readerInputs, viewOffset } from "./support/viewPlace";
 // These tests drive the compact (Codex) rail; the default arm draws no minimap (layout.experiment.ts).
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
@@ -337,7 +338,7 @@ test("keyboard focus grows its row alone and opens the card at once; Escape clos
     // Return on a button is its click: the transcript lands on the prompt.
     await act(async () => tick(6).click());
     await view.scrolled();
-    expect(view.scroller.scrollTop).toBe(landing(6));
+    expect(viewOffset(view.scroller)).toBe(landing(6));
   } finally {
     await view.unmount();
   }
@@ -530,9 +531,8 @@ test("the wheel over the padding of a rail that fits its prompts reaches the tra
 });
 
 test("a wheel over a rail that scrolls itself is not the reader's: the transcript keeps following", async () => {
-  const { followTrace } = await import("../src/agent-session/acpmux/followTrace");
   const view = await mount(70);
-  const input = jest.spyOn(followTrace, "input");
+  const input = readerInputs(view.scroller);
   try {
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     expect(list.hasAttribute("data-rail-scrolls")).toBe(true);
@@ -541,22 +541,22 @@ test("a wheel over a rail that scrolls itself is not the reader's: the transcrip
     // An upward wheel there released the transcript's follow (App.tsx `followIntent(false)`).
     const captured: number[] = [];
     view.scroller.addEventListener("wheel", (event) => captured.push((event as WheelEvent).deltaY), { capture: true });
-    input.mockClear();
+    input.clear();
     await act(async () => {
       list.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
       tick(10).dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -40, bubbles: true, cancelable: true }));
     });
     expect(captured).toEqual([-120, -40]);
-    expect(input).not.toHaveBeenCalled();
+    expect(input.count).toBe(0);
     // The same wheel over the transcript is the reader's.
     await act(async () => {
       view.scroller.dispatchEvent(
         new dom.window.WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }),
       );
     });
-    expect(input).toHaveBeenCalledTimes(1);
+    expect(input.count).toBe(1);
   } finally {
-    input.mockRestore();
+    input.stop();
     await view.unmount();
   }
 });
@@ -597,9 +597,8 @@ test("a wheel over a rail that scrolls itself leaves a jump's landing correction
 });
 
 test("a rail that fits its prompts passes the wheel through to the transcript", async () => {
-  const { followTrace } = await import("../src/agent-session/acpmux/followTrace");
   const view = await mount(8);
-  const input = jest.spyOn(followTrace, "input");
+  const input = readerInputs(view.scroller);
   try {
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     // No mark: the list is no scroll container (threadMinimap.css), so the browser scrolls the
@@ -607,14 +606,14 @@ test("a rail that fits its prompts passes the wheel through to the transcript", 
     expect(list.hasAttribute("data-rail-scrolls")).toBe(false);
     const heard: number[] = [];
     view.scroller.addEventListener("wheel", (event) => heard.push((event as WheelEvent).deltaY));
-    input.mockClear();
+    input.clear();
     await act(async () => {
       tick(3).dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
     });
     expect(heard).toEqual([-120]);
-    expect(input).toHaveBeenCalledTimes(1);
+    expect(input.count).toBe(1);
   } finally {
-    input.mockRestore();
+    input.stop();
     await view.unmount();
   }
 });
@@ -692,15 +691,15 @@ test("dragging on the rail scrubs: each row crossed jumps the transcript to it, 
     await pointer("pointermove", list, { clientY: 45, buttons: 1 });
     await view.scrolled();
     expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(true);
-    expect(view.scroller.scrollTop).toBe(landing(4));
+    expect(viewOffset(view.scroller)).toBe(landing(4));
     await pointer("pointermove", list, { clientY: 75, buttons: 1 });
     await view.scrolled();
-    expect(view.scroller.scrollTop).toBe(landing(7));
+    expect(viewOffset(view.scroller)).toBe(landing(7));
     expect(Math.round(length(7))).toBe(26);
     await pointer("pointerup", list, { clientY: 75 });
     await act(async () => tick(1).click());
     await view.scrolled();
-    expect(view.scroller.scrollTop).toBe(landing(7));
+    expect(viewOffset(view.scroller)).toBe(landing(7));
     expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(false);
   } finally {
     await view.unmount();
@@ -711,15 +710,17 @@ test("a press released off the rail ends there: a later hover does not scrub", a
   const view = await mount(12);
   try {
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
-    const before = view.scroller.scrollTop;
     await pointer("pointerdown", tick(1), { clientY: 15 });
+    // The press itself lands its row, before any release.
+    await view.scrolled();
+    expect(viewOffset(view.scroller)).toBe(landing(1));
     // Slid sideways off the rail and released over the transcript.
     await pointer("pointerup", document.body, { clientY: 15 });
     await pointer("pointermove", list, { clientY: 45 });
     await pointer("pointermove", list, { clientY: 75 });
     await view.scrolled();
     expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(false);
-    expect(view.scroller.scrollTop).toBe(before);
+    expect(viewOffset(view.scroller)).toBe(landing(1));
   } finally {
     await view.unmount();
   }
@@ -733,8 +734,10 @@ for (const missed of ["the window's blur", "a move with no button down"] as cons
     const view = await mount(12);
     try {
       const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
-      const before = view.scroller.scrollTop;
       await pointer("pointerdown", tick(1), { clientY: 15 });
+      // The press itself lands its row.
+      await view.scrolled();
+      expect(viewOffset(view.scroller)).toBe(landing(1));
       if (missed === "the window's blur") {
         await act(async () => void dom.window.dispatchEvent(new dom.window.FocusEvent("blur")));
         // A move with a button down: only the blur can have ended the press.
@@ -743,7 +746,7 @@ for (const missed of ["the window's blur", "a move with no button down"] as cons
       await pointer("pointermove", list, { clientY: 75, buttons: 1 });
       await view.scrolled();
       expect(list.closest("nav")!.hasAttribute("data-scrubbing")).toBe(false);
-      expect(view.scroller.scrollTop).toBe(before);
+      expect(viewOffset(view.scroller)).toBe(landing(1));
     } finally {
       await view.unmount();
     }
@@ -816,14 +819,14 @@ test("Next and Previous Bookmarked Prompt scroll to the bookmarked prompts after
     await mark(2);
     await mark(8);
     await step("nextBookmarkedPrompt");
-    expect(view.scroller.scrollTop).toBe(landing(2));
+    expect(viewOffset(view.scroller)).toBe(landing(2));
     await step("nextBookmarkedPrompt");
-    expect(view.scroller.scrollTop).toBe(landing(8));
+    expect(viewOffset(view.scroller)).toBe(landing(8));
     // Past the last mark, Next stays.
     await step("nextBookmarkedPrompt");
-    expect(view.scroller.scrollTop).toBe(landing(8));
+    expect(viewOffset(view.scroller)).toBe(landing(8));
     await step("previousBookmarkedPrompt");
-    expect(view.scroller.scrollTop).toBe(landing(2));
+    expect(viewOffset(view.scroller)).toBe(landing(2));
     await mark(2);
     await mark(8);
   } finally {
@@ -848,10 +851,9 @@ test("the card draws outside the transcript scroller, whose edge mask would keep
 });
 
 test("the wheel and the scrolling keys over the card reach the transcript's own listeners, as inside it", async () => {
-  const { followTrace } = await import("../src/agent-session/acpmux/followTrace");
   const { animateScroll } = await import("../src/agent-session/acpmux/threadMinimap/scrollMotion");
   const view = await mount(8);
-  const input = jest.spyOn(followTrace, "input");
+  const input = readerInputs(view.scroller);
   try {
     await act(async () => tick(3).focus());
     expect(card()?.textContent).toContain("Question 3");
@@ -865,14 +867,14 @@ test("the wheel and the scrolling keys over the card reach the transcript's own 
     // A minimap jump in flight: the reader's own wheel over the card ends it where it is.
     view.scroller.scrollTop = 1000;
     animateScroll(view.scroller, () => 5000, 60_000, [0, 0, 1, 1]);
-    input.mockClear();
+    input.clear();
     await act(async () => {
       card()!.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -3, bubbles: true, cancelable: true }));
     });
     // The transcript's own wheel listeners ran: the scroll is the reader's (App.tsx), so a slow
     // scroll up from the latest row is not taken for a stray and snapped back.
     expect(heard).toEqual(["wheel -3"]);
-    expect(input).toHaveBeenCalledTimes(1);
+    expect(input.count).toBe(1);
     // The jump ended where it was: the frames that follow move the transcript no further.
     const after = view.scroller.scrollTop;
     for (let frame = 0; frame < 4; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -892,7 +894,7 @@ test("the wheel and the scrolling keys over the card reach the transcript's own 
     expect(view.scroller.scrollTop).toBe(1000 + VIEWPORT);
     // Page Down with focus on the card's bookmark pages the transcript, as it did inside it.
     heard.length = 0;
-    input.mockClear();
+    input.clear();
     const bookmark = card()!.querySelector<HTMLButtonElement>(".acpmux-minimap__bookmark")!;
     await act(async () => {
       bookmark.dispatchEvent(
@@ -900,7 +902,7 @@ test("the wheel and the scrolling keys over the card reach the transcript's own 
       );
     });
     expect(heard).toEqual(["key PageDown"]);
-    expect(input).toHaveBeenCalledTimes(1);
+    expect(input.count).toBe(1);
     expect(view.scroller.scrollTop).toBe(1000 + VIEWPORT + VIEWPORT * 0.875);
     // Return on the bookmark is its own: it scrolls nothing.
     await act(async () => {
@@ -910,7 +912,7 @@ test("the wheel and the scrolling keys over the card reach the transcript's own 
     });
     expect(heard).toEqual(["key PageDown"]);
   } finally {
-    input.mockRestore();
+    input.stop();
     await view.unmount();
   }
 });
@@ -928,5 +930,257 @@ test("a layout correction rebases an in-flight rail jump", async () => {
   } finally {
     stopScroll(view.scroller);
     await view.unmount();
+  }
+});
+
+test("a person steer inside a notice-opened turn draws a rail tick and lights when scrolled into view", async () => {
+  const longReply = (n: number) =>
+    row(
+      `a-${n}`,
+      "assistant",
+      Array.from({ length: 18 }, (_, i) => `Reply ${n} paragraph ${i} with enough text to span a viewport.`).join(
+        "\n\n",
+      ),
+    );
+  const rawRows: AcpmuxRow[] = [
+    { ...row("user-23", "user", "Capture menus on mac mini"), promptId: "p-23" },
+    longReply(23),
+    { ...row("s-23", "turnSummary"), status: "completed", durationMs: 1_000 },
+    { ...row("user-815", "user", "yes can you try that now please"), promptId: "p-815" },
+    longReply(815),
+    { ...row("s-815", "turnSummary"), status: "completed", durationMs: 1_000 },
+    {
+      ...row("user-3066", "user", "[notice from acpmux · WARN] Background command finished"),
+      incoming: { kind: "notice", text: "[notice from acpmux · WARN] Background command finished" },
+      untyped: true,
+    },
+    longReply(3066),
+    { ...row("user-3222", "user", "here is another screen as well"), promptId: "p-3222", steer: "landed" },
+    longReply(3222),
+    { ...row("s-3222", "turnSummary"), status: "completed", durationMs: 1_000 },
+    { ...row("user-4591", "user", "this is another example of a bad screen"), promptId: "p-4591" },
+    longReply(4591),
+    { ...row("s-4591", "turnSummary"), status: "completed", durationMs: 1_000 },
+  ];
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(rawRows, new Set())}
+          sessionId="rail-steer-lit"
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    await nextFrame();
+    await nextFrame();
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const ticks = () => [...document.querySelectorAll<HTMLButtonElement>(".acpmux-minimap__tick")];
+    expect(ticks()).toHaveLength(4);
+    expect(ticks()[2]!.getAttribute("aria-label")).toContain("here is another screen as well");
+    // Click the steered prompt's tick; it jumps to the steer row and lights tick 2 as current.
+    await act(async () => {
+      ticks()[2]!.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    await act(async () => {
+      scroller.dispatchEvent(new dom.window.Event("scroll"));
+      await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+    });
+    await nextFrame();
+    const lit = ticks()
+      .filter((t) => t.dataset.tone === "current")
+      .map((t) => Number(t.dataset.tick));
+    expect(lit).toContain(2);
+    expect(ticks()[2]!.getAttribute("aria-current")).toBe("true");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("clicking an unloaded carried-steer tick lands when the loaded page keeps the earlier steer row id", async () => {
+  const { PromptHeads } = await import("../src/agent-session/acpmux/promptHeads");
+  const sessionId = "rail-carried-steer-jump";
+  const tailRows: AcpmuxRow[] = [
+    { ...row("user-500", "user", "Latest prompt"), promptId: "p-500" },
+    row("a-500", "assistant", "Latest answer.\n\n".repeat(12)),
+    { ...row("s-500", "turnSummary"), status: "completed", durationMs: 1_000 },
+  ];
+  const earlier = PromptHeads.of([{ seq: 330, at: 330, text: "carried steer prompt", promptId: "p-carried" }]);
+  const loadedRows: AcpmuxRow[] = [
+    { ...row("user-322", "user", "carried steer prompt"), promptId: "p-carried", steer: "landed" },
+    {
+      ...row("carried-user-322", "user", ""),
+      untyped: true,
+      incoming: { kind: "hidden" },
+      carries: "user-322",
+    },
+    row("a-322", "assistant", "Carried answer.\n\n".repeat(20)),
+    { ...row("s-322", "turnSummary"), status: "completed", durationMs: 1_000 },
+    ...tailRows,
+  ];
+  const root = createRoot(document.getElementById("root")!);
+  let currentRows = tailRows;
+  let currentEarlier = earlier;
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(currentRows, new Set())}
+          earlier={currentEarlier}
+          loadThrough={async (seq) => {
+            expect(seq).toBe(330);
+            currentRows = loadedRows;
+            currentEarlier = PromptHeads.EMPTY;
+            await render();
+            return true;
+          }}
+          sessionId={sessionId}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  try {
+    await render();
+    await nextFrame();
+    await nextFrame();
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const beforeTop = scroller.scrollTop;
+    const tick0 = document.querySelector<HTMLButtonElement>('.acpmux-minimap__tick[data-tick="0"]')!;
+    expect(tick0.getAttribute("aria-label")).toContain("carried steer prompt");
+    await act(async () => {
+      tick0.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    await nextFrame();
+    await nextFrame();
+    await act(async () => {
+      scroller.dispatchEvent(new dom.window.Event("scroll"));
+      await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+    });
+    await nextFrame();
+    expect(scroller.scrollTop).toBeLessThan(beforeTop);
+    const landedTick0 = document.querySelector<HTMLButtonElement>('.acpmux-minimap__tick[data-tick="0"]')!;
+    expect(landedTick0.dataset.tone).toBe("current");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("clicking an unloaded steer tick that disappears when loaded clears pending jump cleanly", async () => {
+  const { PromptHeads } = await import("../src/agent-session/acpmux/promptHeads");
+  const sessionId = "rail-withdrawn-steer-jump";
+  const tailRows: AcpmuxRow[] = [
+    { ...row("user-500", "user", "Latest prompt"), promptId: "p-500" },
+    row("a-500", "assistant", "Latest answer.\n\n".repeat(12)),
+    { ...row("s-500", "turnSummary"), status: "completed", durationMs: 1_000 },
+  ];
+  const earlier = PromptHeads.of([{ seq: 310, at: 310, text: "withdrawn ghost steer", promptId: "p-ghost" }]);
+  const root = createRoot(document.getElementById("root")!);
+  let currentRows = tailRows;
+  let currentEarlier = earlier;
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(currentRows, new Set())}
+          earlier={currentEarlier}
+          loadThrough={async () => {
+            // Loading the page revealed `steer_withdrawn`, removing the ghost tick with no held row.
+            currentEarlier = PromptHeads.EMPTY;
+            await render();
+            return true;
+          }}
+          sessionId={sessionId}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  try {
+    await render();
+    await nextFrame();
+    await nextFrame();
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const beforeTop = scroller.scrollTop;
+    const tick0 = document.querySelector<HTMLButtonElement>('.acpmux-minimap__tick[data-tick="0"]')!;
+    await act(async () => {
+      tick0.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    await nextFrame();
+    await nextFrame();
+    // Ghost tick is gone, and a later render prepending an unrelated row sharing the old seq/promptId
+    // does not jump up to it (stays scrolled near Latest prompt instead of jumping to scrollTop ~0).
+    expect(document.querySelectorAll(".acpmux-minimap__tick")).toHaveLength(1);
+    currentRows = [
+      { ...row("user-310", "user", "unrelated later row"), promptId: "p-ghost" },
+      row("a-310", "assistant", "Unrelated answer.\n\n".repeat(12)),
+      ...tailRows,
+    ];
+    await render();
+    await nextFrame();
+    await nextFrame();
+    expect(scroller.scrollTop).toBeGreaterThanOrEqual(beforeTop);
+    const ticksAfter = [...document.querySelectorAll<HTMLButtonElement>(".acpmux-minimap__tick")];
+    expect(ticksAfter[0]!.dataset.tone).not.toBe("current");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("clicking an unloaded steer tick clears pending jump when loadThrough resolves before commit", async () => {
+  const { PromptHeads } = await import("../src/agent-session/acpmux/promptHeads");
+  const sessionId = "rail-withdrawn-steer-resolve-before-commit";
+  const tailRows: AcpmuxRow[] = [
+    { ...row("user-500", "user", "Latest prompt"), promptId: "p-500" },
+    row("a-500", "assistant", "Latest answer.\n\n".repeat(12)),
+    { ...row("s-500", "turnSummary"), status: "completed", durationMs: 1_000 },
+  ];
+  const earlier = PromptHeads.of([{ seq: 310, at: 310, text: "withdrawn ghost steer", promptId: "p-ghost" }]);
+  const root = createRoot(document.getElementById("root")!);
+  let currentRows = tailRows;
+  let currentEarlier = earlier;
+  const render = () =>
+    act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(currentRows, new Set())}
+          earlier={currentEarlier}
+          loadThrough={async () => true}
+          sessionId={sessionId}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+  try {
+    await render();
+    await nextFrame();
+    await nextFrame();
+    const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    const beforeTop = scroller.scrollTop;
+    const tick0 = document.querySelector<HTMLButtonElement>('.acpmux-minimap__tick[data-tick="0"]')!;
+    // `loadThrough` resolves immediately before `currentEarlier` updates; then the commit removes the ghost tick.
+    await act(async () => {
+      tick0.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, detail: 1 }));
+    });
+    currentEarlier = PromptHeads.EMPTY;
+    await render();
+    await nextFrame();
+    expect(document.querySelectorAll(".acpmux-minimap__tick")).toHaveLength(1);
+    currentRows = [
+      { ...row("user-310", "user", "unrelated later row"), promptId: "p-ghost" },
+      row("a-310", "assistant", "Unrelated answer.\n\n".repeat(12)),
+      ...tailRows,
+    ];
+    await render();
+    await nextFrame();
+    await nextFrame();
+    expect(scroller.scrollTop).toBeGreaterThanOrEqual(beforeTop);
+    const ticksAfter = [...document.querySelectorAll<HTMLButtonElement>(".acpmux-minimap__tick")];
+    expect(ticksAfter[0]!.dataset.tone).not.toBe("current");
+  } finally {
+    await act(async () => root.unmount());
   }
 });

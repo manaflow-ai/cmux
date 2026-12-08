@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextCompat
 /// Shows a pane's new selection in one Core Animation transaction with the strip's highlight (DOGFOOD-CALL L4), never
 /// an empty pane between two tabs (Leo 2026-11-22, "when i click on an unloaded tab of anything at all the whole pane
@@ -9,10 +10,12 @@ import CmuxNextCompat
 extension PaneController {
     func presentSelection() {
         guard !isSuspended else { return } // its workspace draws nothing: `resume` shows the selection
-        guard !selectedContentIsAlive else { services.presentation.showNow(self); return }
+        // Show New Tab pages synchronously even when cold so the native omnibar swaps atomically with the strip pill.
+        let isNewTab = stripModel.selectedID.map { services.agentTabs.isNewTabPage($0.rawValue) } == true
+        if selectedContentIsAlive || isNewTab, services.presentation.showNow(self) { return }
         DebugTabSwitch.kind(self, "cold")
         if currentTabKey != nil { view.contentHost.handKeyboardToWindow() } // keys go to the new tab; the old stays drawn
-        if view.stripView.window != nil { view.stripView.syncFromModel() }
+        if view.stripView.window != nil { CATransaction.begin(); CATransaction.setDisableActions(true); view.stripView.syncFromModel(); CATransaction.commit() }
         if isFocusedInWorkspace, showsLiveTerminal { services.keyRouter.creationInputCoordinator.holdUntilShown(in: view.window) } // keys wait for its surface
         if leftEmptyByMove, !view.hostsContent { leftEmptyByMove = false; services.presentation.showNow(self) } else { services.presentation.setNeedsShowSelected(self) }
     }

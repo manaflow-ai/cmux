@@ -45,14 +45,14 @@ export function HostError({
 
 /// Why the host could not hand the pane acpmux, once it is a failure (hostRetry.ts `hostErrorShows`).
 /// One plain line, never red, one small action, no recovery steps: the pane retries by itself and the
-/// prompt stays in the composer (Leo, 2026-10-29: "GOD THESE FUCKING RECOVERY STEPS ARE SO FUCKING RETARDED").
+/// prompt stays in the composer (Leo, 2026-10-29: "God these recovery steps are so broken").
 /// acpmux's own words (code, link state, command) are `detail`, shown only in Details (hostLine.ts, Leo
-/// 2026-10-30: "that's not the fucking right time to be showing that kind of fucking message"). The action
+/// 2026-10-30: "that's not the right time to be showing that kind of message"). The action
 /// is Restart acpmux when another binary's daemon holds this app's socket (`onRestart`, `restarting`
 /// while in flight), else Retry (`retrying` while an attempt is in flight).
 ///
 /// While the pane retries by itself (`selfRetrying`), the line is only "Reconnecting…": no Retry, no
-/// Details (Leo, 2026-11-12: "the recovery needs to be a lot better and it shouldn't talk so much bullshit";
+/// Details (Leo, 2026-11-12: "the recovery needs to be a lot better and it shouldn't talk so much nonsense";
 /// "try what? no, it should just automatically do stuff"). Only a failure asking again cannot clear keeps
 /// its message and action.
 /// Records the host line `line` in the flicker ring while on screen: `shown` on mount, `cleared` with its

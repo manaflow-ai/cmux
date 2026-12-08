@@ -546,6 +546,8 @@ try {
       const pages: { page: Page; cdp: CDPSession }[] = [];
       // Hidden pages that rebuilt their document (hiddenRebuild.ts), printed with the launch's numbers.
       let rebuilds = 0;
+      // Main-frame reloads of a launch's pages (only the rebuild reloads them).
+      let reloads = 0;
       // And the holds that kept a grown hidden page from it (hiddenRebuild.ts `cmux.hiddenRebuildHeld`), by reason.
       const held = new Map<string, number>();
       // The renderers' PSS (MB) and what the launch was doing, last read: a crashed renderer (Playwright's "Target
@@ -571,6 +573,8 @@ try {
         const said: string[] = [];
         page.on("console", (message) => {
           const text = message.text();
+          if (text.startsWith("cmux.hiddenRebuild"))
+            console.log(`PAGELOG ${Date.now()} page ${index}: ${text.slice(0, 200)}`);
           if (text.startsWith("cmux.hiddenRebuild ")) rebuilds++;
           if (text.startsWith("cmux.hiddenRebuildHeld ")) {
             const reason = text.split(" ")[1]!;
@@ -582,6 +586,15 @@ try {
           if (said.length > 40) said.shift();
         });
         page.on("pageerror", (error) => said.push(`pageerror: ${String(error).slice(0, 300)}`));
+        // A rebuild's own console line can go with the document it reloads (grown x5 at 46a3c364 read 0 rebuilds and
+        // no hold while its settle heap fell 1698 -> 222 MB): count each main-frame load past the first instead.
+        let loads = 0;
+        page.on("load", () => {
+          loads += 1;
+          if (loads > 1) reloads++;
+          if (loads > 1 || process.env.BENCH_LOG_ASKS)
+            console.log(`PAGELOAD ${Date.now()} page ${index} load ${loads} while ${doing}`);
+        });
         page.on("crash", () => {
           crashed.push(String(index));
           console.log(
@@ -748,7 +761,7 @@ try {
           lastPss = rendererPss();
           console.log(
             `  ${name}: grow ${doing}, turn ${grownTurns}/${grow} at ${((performance.now() - began) / 1000).toFixed(0)} s: ` +
-              `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds, ${dropped} dropped`,
+              `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds (${reloads} reloads), ${dropped} dropped`,
           );
         }, 30_000);
         doing = "growing";
@@ -1587,7 +1600,8 @@ try {
             `resize cpu ms ${resizeCpuMs.map((v) => v.toFixed(0)).join(", ")} (median ${median(resizeCpuMs).toFixed(0)})`,
         );
       }
-      if (rebuilds) console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document`);
+      if (rebuilds || reloads)
+        console.log(`  ${name}: ${rebuilds} hidden page(s) rebuilt their document; ${reloads} page reload(s)`);
       if (held.size)
         console.log(
           `  ${name}: hidden rebuild held: ${[...held].map(([reason, pages]) => `${reason} (${pages} page(s))`).join(", ")}`,

@@ -3,7 +3,7 @@
 
 efficiency-scout, 2026-11-21 22:37Z: "Make re-runs go through the coalescing too, or cap automatic re-runs of these
 legs." Leo, 2026-11-21 11:10Z: "we are NOT in a position to be letting inefficiencies pile up and procrastinating...
-even 300 vms every fucking hour is a huge fucking luxury"
+even 300 vms every hour is a huge luxury"
 
 A tree request used to POST /rerun on whatever run the commit had, at any attempt. On 2026-11-21 (12-24Z, ci-dash
 feed) 70 requests re-ran 26 feat-cmux-next runs in full: 27 runner-hours of musl legs alone. 20 of those attempts

@@ -38,14 +38,23 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
     public typealias SparksTarget = @MainActor @Sendable (_ terminal: String?) -> Target?
     /// The front window's content view while cmux is the active app, else nil.
     public typealias ShakeTarget = @MainActor @Sendable () -> NSView?
+    /// Whether effects may play now: false under Reduce Motion, calm mode or the animation settings off.
+    public typealias MotionAllows = @MainActor @Sendable () -> Bool
 
     let sparksTarget: SparksTarget
     let shakeTarget: ShakeTarget
+    let motionAllows: MotionAllows
+    let clock: @MainActor @Sendable () -> CFTimeInterval
     let governor: EffectGovernor
 
-    public init(sparks: @escaping SparksTarget, shake: @escaping ShakeTarget) {
+    /// `motionAllows` and `clock` are for tests (nil: the motion settings and the render server's time).
+    public init(sparks: @escaping SparksTarget, shake: @escaping ShakeTarget,
+                motionAllows: MotionAllows? = nil,
+                clock: @escaping @MainActor @Sendable () -> CFTimeInterval = { CACurrentMediaTime() }) {
         sparksTarget = sparks
         shakeTarget = shake
+        self.motionAllows = motionAllows ?? { !Motion.reduceMotion && Motion.appScenes.animatesLoops }
+        self.clock = clock
         governor = EffectGovernor()
     }
 
@@ -81,8 +90,8 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
     /// nothing played (nil: it played).
     @MainActor
     private func play(_ kind: EffectGovernor.Kind, app: String, show: @MainActor @Sendable () -> String?) -> AppJSON {
-        if Motion.reduceMotion || !Motion.appScenes.animatesLoops { return Self.answer("reduce_motion") }
-        guard governor.admit(kind, app: app, now: CACurrentMediaTime()) else { return Self.answer("rate_limited") }
+        guard motionAllows() else { return Self.answer("reduce_motion") }
+        guard governor.admit(kind, app: app, now: clock()) else { return Self.answer("rate_limited") }
         return Self.answer(show())
     }
 

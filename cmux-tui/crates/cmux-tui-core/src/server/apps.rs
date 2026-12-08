@@ -658,6 +658,8 @@ pub(super) fn try_handle(
                 grant: grant.map(|g| (g.scope, g.granted)),
                 settings: None,
                 grant_optional: false,
+                // No card behind a plain set: a local app installs with the tier defaults.
+                scopes_digest: None,
             },
         ),
         Command::Store { op, args } => supervisor.store_call(client, &op, args, origin),

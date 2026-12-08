@@ -73,7 +73,7 @@ import Testing
 
     @Test func writingTheDefaultStoresNothing() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
-        let settings = try await controller(#"{ "appearance": { "chromeStyle": "card" } }"#)
+        let settings = try await controller(#"{ "appearance": { "chromeStyle": "shell" } }"#)
         let style = try #require(SettingsSchema.descriptor(for: ChromeStyleSetting.configPath))
 
         try await settings.setSetting(style, to: .string(ChromeStyleSetting.fallback.rawValue), by: .user)
@@ -81,15 +81,15 @@ import Testing
         #expect(try await settings.file.value(at: ["appearance"]) == nil, "the emptied object goes too")
         #expect(settings.snapshot.chromeStyle == ChromeStyleSetting.fallback)
 
-        try await settings.setSetting(style, to: .string(ChromeStyle.card.rawValue), by: .user)
-        #expect(try await settings.file.value(at: ChromeStyleSetting.configPath) == .string("card"))
+        try await settings.setSetting(style, to: .string(ChromeStyle.shell.rawValue), by: .user)
+        #expect(try await settings.file.value(at: ChromeStyleSetting.configPath) == .string("shell"))
     }
 
     /// MDM recommends another style, which fills the key when the file leaves it out, so only a
     /// stored default keeps the person's pick.
     @Test func aRecommendedValueKeepsAnExplicitDefault() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
-        let settings = try await controller("{}", managed: ManagedPreferences(recommended: ["appearance.chromeStyle": .string("card")]))
+        let settings = try await controller("{}", managed: ManagedPreferences(recommended: ["appearance.chromeStyle": .string("shell")]))
         let style = try #require(SettingsSchema.descriptor(for: ChromeStyleSetting.configPath))
 
         try await settings.setSetting(style, to: .string(ChromeStyleSetting.fallback.rawValue), by: .user)
@@ -107,7 +107,7 @@ import Testing
     @Test func aTeamDefaultKeepsAnExplicitDefault() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         let settings = try await controller("{}")
-        settings.setTeamPolicy(TeamPolicyLayer(teamName: "Acme", defaults: ["appearance.chromeStyle": .string("card")]))
+        settings.setTeamPolicy(TeamPolicyLayer(teamName: "Acme", defaults: ["appearance.chromeStyle": .string("shell")]))
         await settings.reload()
         #expect(try await writingTheDefault(ChromeStyleSetting.configPath, in: settings) == .string(ChromeStyleSetting.fallback.rawValue))
     }
@@ -216,7 +216,7 @@ import Testing
         #expect(try await settings.file.value(at: ChromeStyleSetting.configPath) == .string("flat-sidebar-line"))
     }
 
-    /// The toggle `updates.automatic` replaced (Leo 2026-11-22: "maybe too many settings and bullshit that
+    /// The toggle `updates.automatic` replaced (Leo 2026-11-22: "maybe too many settings and nonsense that
     /// can be consolidated"); files written before still carry it, and it still answers for the choice.
     static let oldDownloadPath = ["updates", "downloadAutomatically"]
 
@@ -348,7 +348,7 @@ import Testing
     @Test func aValueSetSinceTheReadStays() async throws {
         defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        try Data(#"{ "appearance": { "chromeStyle": "card", "theme": "Nord" }, "diff": { "layout": null } }"#.utf8).write(to: url)
+        try Data(#"{ "appearance": { "chromeStyle": "shell", "theme": "Nord" }, "diff": { "layout": null } }"#.utf8).write(to: url)
         let file = CmuxConfigFile(url: url, writer: TestSettingsWriter())
 
         let (removed, before) = try await file.removeUnchanged([
@@ -356,8 +356,8 @@ import Testing
             (path: ["diff", "layout"], value: .null),
         ])
         #expect(removed == [["diff", "layout"]])
-        #expect(before.contains("card"))
-        #expect(try await file.value(at: ChromeStyleSetting.configPath) == .string("card"))
+        #expect(before.contains("shell"))
+        #expect(try await file.value(at: ChromeStyleSetting.configPath) == .string("shell"))
         #expect(try await file.value(at: ["diff"]) == nil, "the emptied object goes too")
         #expect(try await file.value(at: ["appearance", "theme"]) == .string("Nord"))
     }

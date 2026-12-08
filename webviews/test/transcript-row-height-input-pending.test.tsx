@@ -8,6 +8,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -146,14 +147,23 @@ test("with no input waiting, a followed row's new height commits in the observer
 });
 
 test("with input waiting, a followed row's new height waits for the frame's commit, then lands", async () => {
-  const { before, delivered, after } = await growLastAnswer(true, 900);
-  // No synchronous render in the observer's task: the typed key goes first.
-  expect(delivered).toBe(before);
-  // The frame's commit places it.
-  expect(after).not.toBe(before);
-  // The same place a synchronous placement gives.
-  const synchronous = await growLastAnswer(false, 900);
-  expect(after).toBe(synchronous.after);
+  // The shipped list's mechanism: its row observer places a row with a synchronous React render, which
+  // it puts off while a key waits. The anchored list's observer renders nothing: its pass writes the
+  // rows' places and the offset, so there is no render to put off (list/listEngine.test.ts "a row that
+  // grows at the end keeps the end in view, without a render").
+  const shippedList = drawShippedList(dom.window);
+  try {
+    const { before, delivered, after } = await growLastAnswer(true, 900);
+    // No synchronous render in the observer's task: the typed key goes first.
+    expect(delivered).toBe(before);
+    // The frame's commit places it.
+    expect(after).not.toBe(before);
+    // The same place a synchronous placement gives.
+    const synchronous = await growLastAnswer(false, 900);
+    expect(after).toBe(synchronous.after);
+  } finally {
+    shippedList();
+  }
 });
 
 // A bounded placement (chat-render-pipeline R5): the observer's callback places the rows, then reads
@@ -163,6 +173,11 @@ test("with input waiting, a followed row's new height waits for the frame's comm
 // the rows by it at once (turn-transition-jumps, send-stream-motion). A row that never holds still
 // is placed three times, and the height read after them lands in the next commit.
 test("a followed row whose height moves under its placement is placed at most three times in the observer's task", async () => {
+  // The shipped list's mechanism: the render in its observer's callback can change a height under its
+  // own placement, so it reads again, at most three times. The anchored list's pass renders nothing:
+  // it reads each reported row once and places once (list/listEngine.test.ts "a row that grows at the
+  // end keeps the end in view, without a render").
+  const shippedList = drawShippedList(dom.window);
   observers.length = 0;
   pending = false;
   const root = createRoot(dom.window.document.getElementById("root")!);
@@ -215,5 +230,6 @@ test("a followed row whose height moves under its placement is placed at most th
   } finally {
     await act(async () => root.unmount());
     pending = false;
+    shippedList();
   }
 });

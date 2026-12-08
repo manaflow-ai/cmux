@@ -3313,6 +3313,8 @@ create (same mutation id) replays the tab only when `first_tab` carries an
 
 Errors include `workspace key must be a lowercase UUID`, `workspace key already exists: <key>`, `workspace revision conflict: expected <n>, current <n>`, and malformed request errors.
 
+A create the registry lock refused (SQLite's busy timeout ran out while another writer held it) answers `error_code:"registry_busy"`: nothing was written, so the same request may be sent again. `new-workspace`, `new-conversation-tab` and `create-terminal` answer the same code for the same cause; whether one of those may be sent again is that command's own rule (a `new-conversation-tab` with a `mutation_id` may: its ledger answers a repeat with the tab it made). The daemon writes each refused creation to its stderr log (command, client, code and reason, never the request's fields).
+
 Example:
 
 ```json
@@ -7066,6 +7068,15 @@ splits beside a pane without room moves the tab to a new column instead). A daem
 capability ignores the field and focuses the new pane, so clients check
 the capability first.
 
+With `tab-split-client-pane-v1`, a client that shows the new pane before the
+reply (Move Tab to New Split) mints its id and sends it as `pane_id`, so the
+daemon's `pane-added` replaces the client's provisional pane by id. A malformed
+`pane_id` is a bad request. One that a live or deleted resource has is refused
+with `pane_id_exists` before anything changes: no pane is made, the tab stays
+in its pane, and with `respawn` no fresh tab is created. A daemon without the
+capability ignores the field and mints the id itself, so clients check the
+capability first.
+
 When the source pane survives on the destination screen, the drag records one
 layout-undo entry: `undo-layout` on that screen moves the tab back to its
 original pane and index and removes the created pane, without confirmation
@@ -7085,6 +7096,7 @@ Params:
 | `ratio` | float | default 0.5 | The new pane's share, 0.05 through 0.95 |
 | `respawn` | `SplitRespawn` | optional; `tab-split-respawn-v1` | `{kind:"terminal", cwd?, env?, terminal_id?, shell_args?}` or `{kind:"browser", url, engine, profile_id?}`; only for the pane's only tab |
 | `keep_focus` | bool | default false; `tab-split-keep-focus-v1` | The focused pane stays focused; the new pane does not take focus |
+| `pane_id` | `string` | default null; `tab-split-client-pane-v1` | Caller-minted id of the new pane, `pane_` and 32 lowercase hex digits, refused with `pane_id_exists` when a live or deleted resource has it; see "Client-minted pane ids" |
 | `transaction` | string | optional | Client id echoed in `tab-changed`; 1-128 printable ASCII |
 
 Result:
@@ -7948,8 +7960,9 @@ local and Cloud pins send the pin time in milliseconds as `position`, so one
 list orders both owners' pins by when they were pinned. Unpinning drops the
 position; marking read does not move the read cursor (a client sends
 `read_cursor.set` too). Trusted local connections only; cmux-mobile-host's
-`chief` channel relays `inbox.pin` and `inbox.mark_unread` (never `inbox.mute`)
-for the owner's paired iPhone, for a conversation in that channel's scope only.
+`chief` channel relays every op for the owner's paired iPhone as the app sends
+it (T45, 2026-12-06; before, only `inbox.pin` and `inbox.mark_unread`, for
+conversations between the owner and agents).
 
 Params: `conversation`, `op` (both required), `op_id?:string`.
 
@@ -8066,8 +8079,9 @@ the CLI) shows the same list. A read model: it adds facts to the
 `conversation-list` summaries and changes nothing. Trusted local connections
 only, never a relayed remote device; the caller is the connection's principal.
 The one relay is cmux-mobile-host's `chief` channel for the Mac owner's paired
-iPhone: it forwards only `owners: ["local"]` and drops every row outside that
-channel's scope (conversations between the owner and agents;
+iPhone: it forwards the request and its rows as the app gets them (T45,
+2026-12-06; before, it forwarded only `owners: ["local"]` and dropped every row
+outside conversations between the owner and agents,
 `cmux-next-ios/rust/crates/cmux-mobile-host/src/chief_policy.rs`).
 
 Rules. `kind`: a conversation with one other participant is `chief` (that
@@ -8130,8 +8144,8 @@ list's rows from `offset`, at most `limit`; `ids` adds `order` (FNV-1a 64 over
 each row id and a newline, lowercase hex, of the whole order), and its `rows`
 are the asked rows in list order, each with its `index`; an id not listed is
 left out. `scope?:"agents"` (only with a window) lists only the conversations
-between `user_local` (human) and plain `agent_` ids, the scope a paired phone's
-link narrows to, so `total`, `offset`, `index` and `order` count that list.
+between `user_local` (human) and plain `agent_` ids (the scope a paired phone's
+link narrowed to before T45), so `total`, `offset`, `index` and `order` count that list.
 An owner without the capability ignores these fields and replies with the whole
 list (no `window`).
 
@@ -11483,6 +11497,29 @@ sandbox, folder-profile refusal and agent tools rules do not apply, and later
 prompts and permission answers through the attach verbs are local control
 (plans/cmux-next/remote-agent-attach.md, "Remote start").
 
+`agent-session-start-app-tab-v1` (advertised beside `agent-session-start-v1`):
+`app_host` (`install:` and 1 to 128 of letters, digits or `_`, `.`, `:`, `-`)
+starts an unbound agent tab whose `host` is that app's own, as the Mac app's
+first send starts it: `session/new {cwd, mcpServers: [], _meta.acpmux:
+{harness?, model?, workspaceId}}` with no `policy` (acpmux's start level, the
+person's default permission mode), no mode table, no mode settle and no family
+rule; the `registry:` rules and the Cloud params below do not apply
+(`credentials`, `claude_machine_login`, `claude_team_route`,
+`hosted_mcp_servers`, `require_person_key` are `agent_session.bad_request`).
+`harness` defaults to the tab record's. `cwd` is optional: absent, the folder
+is the store's `workspace.agent_start.get` answer for the tab's workspace (its
+agent folder, its first terminal folder, else its agent-home folder, made
+0700); a named one goes through that answer as its seed, so the home folder is
+`agent_session.home_unconfirmed` without `home_confirmed: true`, a folder above
+home `agent_session.above_home`, and a missing one `agent_session.bad_request`,
+each with `data.cwd`. An untrusted folder is `agent_session.untrusted_folder`
+with `data.cwd` (the canonical folder): the caller asks the person, answers
+`agent-session-trust` with the same `app_host` (`agent-session-trust-app-tab-v1`,
+so the answer lands in the acpmux this start reads), and starts again. A tab already bound (the app's own
+send won) is `agent_session.bound` with `data.session`, the session to attach
+to. The answer is `{surface, session, harness, conversation, timings_ms}`.
+hostd fills `app_host` for its phone; a phone never names it.
+
 `agent-session-start-keyed-reason-v1` (cx-0w0jj): a client that signs the
 person's relayed allows with a person key of its own (the app's keyed acpmux
 restart, `acp daemon start --person-key-fd`) sends `require_person_key: true`
@@ -11549,6 +11586,18 @@ without a gesture, as it can on acpmux's own socket (same uid); the app's
 chat on another machine reaches the verb that way, behind its relay's
 fresh-gesture rule. A WebSocket client of acpmux still cannot
 answer (`trust.remote`). At most 8 calls run at once (`agent_session.limit`).
+
+`agent-session-trust-app-tab-v1` (advertised beside `agent-session-trust-v1`):
+`app_host` (as on `agent-session-start`: `install:` and 1 to 128 of letters,
+digits or `_`, `.`, `:`, `-`, else `agent_session.bad_request`) names the Mac
+app whose own tab this is. The tab must then be an `agent_session` tab whose
+`host` is exactly `app_host`, bound or not, the tabs an `agent-session-start`
+with that `app_host` reaches (else `agent_session.unknown_tab`); a `registry:`
+tab is not one. Everything else is as above: the trusted local connection, the
+machine kind gate, the folder rule and this daemon's acpmux, the one that start
+reads trust from. hostd fills `app_host` for its phone, so the phone's Trust
+Folder and its start that follows share one acpmux. A page (the routed
+operations) names no `app_host` (`agent_session.bad_request`).
 
 ## Machine catalog publication
 
@@ -12028,6 +12077,22 @@ an agent tab of this store is bound to, read from the tab's store record
 without reaching acpmux; any other surface is `agent_transfer.unknown_tab`.
 Unlike `agent-session-attach` it does not mark the chat seen or touch its
 log, so a pump can tell the tab still shows the chat its recorded move took.
+
+### agent-transfer-info and agent-transfer-preflight
+
+`agent-transfer-preflight-v1`. A move asks its target whether it would take
+the chat before anything moves (`cmux link agent preflight`, which the app's
+Move to Cloud runs before any machine update, folder copy or freeze).
+`{id, cmd:"agent-transfer-info", surface | tab}` (source) answers
+`{session, tab, info}`: the tab's chat's `_acpmux/info` fields a target
+judges (`harness`, `family`, `ownershipEpoch`, `manifestEnv`). Read-only.
+`{id, cmd:"agent-transfer-preflight", manifest, cwd?, vm_kind?}` (target)
+applies the receive's machine kind gate and guard (without `cwd`:
+`$HOME/work` on a Cloud host, no guard elsewhere), sends
+`_acpmux/transfer_preflight {manifest, guard?}` and answers `{takes: true,
+env_lacking?}`, or the refusal the receive would give
+(`agent_transfer.refused` with acpmux's code and words). An acpmux older
+than the question answers `{unasked: true}`. Nothing is written.
 
 ### agent-transfer-read
 

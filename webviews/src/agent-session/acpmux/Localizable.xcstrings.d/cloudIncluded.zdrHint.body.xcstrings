@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.zdrHint.body" : {
+      "comment" : "A quiet row over a Cloud chat's composer for a person on a plan's included model in zero data retention. {times} is a number, how many times more included usage shared-data mode gives.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "データ保持なしがオンです。オフにすると利用枠が {times} 倍になります。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zero data retention is on. Turn it off for {times}× more included usage."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -94,14 +94,14 @@ public struct SidebarDocMachines {
                        connectedRemotes: @escaping @MainActor () -> Set<String>, shown: @escaping @MainActor (SidebarLayoutDocument?) -> Void) {
         // task-owner: the app's services (live for the app); event-driven (Observation)
         Task { for await _ in ObservationStream({ (connected(), serves()) }) { store.refresh() } }
-        // task-owner: the app's services; one view call per document or live-set change
+        // task-owner: the app's services; one view call per document or live-set change, made off the main actor
         Task {
             // A trigger: a document change (`version`) with the same live set still redraws the bands.
             for await live in ObservationStream({ () -> ObservationTrigger<[SidebarDocWorkspaceRef]> in
                 _ = (store.version, store.isActive)
                 return ObservationTrigger(liveRefs())
             }) {
-                store.show(live: live.value, connectedRemotes: connectedRemotes())
+                await store.showOffMain(live: live.value, connectedRemotes: connectedRemotes())
                 shown(store.shown?.layout)
             }
         }

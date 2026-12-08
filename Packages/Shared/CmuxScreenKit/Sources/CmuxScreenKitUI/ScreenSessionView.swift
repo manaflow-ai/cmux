@@ -507,7 +507,7 @@ public struct ScreenSessionView: View {
                 if session.reconnectNoticeDue { reconnectChip }
             } else if session.connectNoticeDue {
                 card {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .connecting)
                     Text("Connecting to \(session.title)…").font(.headline)
                 }
             }
@@ -677,7 +677,7 @@ public struct ScreenSessionView: View {
     /// frame; VoiceOver reads the whole sentence.
     private var reconnectChip: some View {
         HStack(spacing: 6) {
-            CmuxSpinner().frame(width: 14, height: 14)
+            CmuxSpinner(.inline, role: .connecting)
             Text("Reconnecting").font(.footnote.weight(.medium))
         }
         .padding(.horizontal, 10)

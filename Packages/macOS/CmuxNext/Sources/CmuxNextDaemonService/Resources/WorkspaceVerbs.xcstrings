@@ -525,6 +525,137 @@
         }
       }
     },
+    "workspaceVerbs.refusal.cloudChatClosed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "this tab's Cloud chat is closed; open the chat to use its machine"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "محادثة السحابة لهذا التبويب مغلقة؛ افتح المحادثة لاستخدام جهازها"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud chat ove kartice je zatvoren; otvorite chat da koristite njegovu mašinu"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "denne fanes Cloud-chat er lukket; åbn chatten for at bruge dens maskine"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "der Cloud-Chat dieses Tabs ist geschlossen; öffne den Chat, um seine Maschine zu nutzen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "el chat de Cloud de esta pestaña está cerrado; abre el chat para usar su máquina"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "le chat Cloud de cet onglet est fermé ; ouvrez le chat pour utiliser sa machine"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "la chat Cloud di questa scheda è chiusa; apri la chat per usare la sua macchina"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このタブの Cloud チャットは閉じられています。マシンを使うにはチャットを開いてください"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ការជជែក Cloud របស់ផ្ទាំងនេះត្រូវបានបិទ សូមបើកការជជែកដើម្បីប្រើម៉ាស៊ីនរបស់វា"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 탭의 Cloud 채팅이 닫혀 있습니다. 머신을 사용하려면 채팅을 여세요"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "denne fanens Cloud-chat er lukket; åpne chatten for å bruke maskinen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "czat Cloud tej karty jest zamknięty; otwórz czat, aby użyć jego maszyny"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "o chat do Cloud desta aba está fechado; abra o chat para usar a máquina dele"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "чат Cloud этой вкладки закрыт; откройте чат, чтобы использовать его машину"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "แชต Cloud ของแท็บนี้ถูกปิดอยู่ เปิดแชตเพื่อใช้เครื่องของแชต"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "bu sekmenin Cloud sohbeti kapalı; makinesini kullanmak için sohbeti açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "чат Cloud цієї вкладки закрито; відкрийте чат, щоб користуватися його машиною"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cuộc trò chuyện Cloud của thẻ này đã đóng; hãy mở cuộc trò chuyện để dùng máy của nó"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此标签页的 Cloud 聊天已关闭；请打开该聊天以使用其机器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "此分頁的 Cloud 聊天已關閉；請開啟該聊天以使用其機器"
+          }
+        }
+      }
+    },
     "workspaceVerbs.refusal.mergeIntoItself": {
       "extractionState": "manual",
       "localizations": {

@@ -5,7 +5,7 @@ import AppKit
 extension BrowserChromeView {
     /// The find pill on the current tab, made on first use (#32909); `shownFindBar` while it shows.
     var findBar: FindBarView { pageBars.findBar(on: tab) }
-    var shownFindBar: FindBarView? { pageBars.findBarIfMade.flatMap { $0.isHidden ? nil : $0 } }
+    var shownFindBar: FindBarView? { findBarFadingOut ? nil : pageBars.findBarIfMade.flatMap { $0.isHidden ? nil : $0 } }
 
     public func perform(_ command: BrowserChromeCommand) {
         switch command {

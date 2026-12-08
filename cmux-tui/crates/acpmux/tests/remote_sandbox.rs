@@ -22,8 +22,10 @@ use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::Message;
 use acpmux::server::peer_auth::PeerAuth;
+#[cfg(target_os = "linux")]
+use acpmux::server::serve_unix;
 use acpmux::server::{
-    ConnAuth, Origin, WsAuth, bind_ws, serve_connection_authed, serve_connection_with, serve_unix,
+    ConnAuth, Origin, WsAuth, bind_ws, serve_connection_authed, serve_connection_with,
     serve_ws_with,
 };
 use serde_json::{Value, json};

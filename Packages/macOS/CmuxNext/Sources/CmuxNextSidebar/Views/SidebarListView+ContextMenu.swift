@@ -4,7 +4,7 @@ import CmuxNextDesign
 // action registry.
 extension SidebarListViewComponents {
     override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = contextMenu(for: event)
+        let menu = NSMenu.withoutSystemItems(contextMenu(for: event))
         // A menu look that draws (`sidebar.drawnMenus`) opens the same menu as a GlassMenu at
         // the pointer, which can take the look; AppKit's menu cannot be restyled.
         guard let menu, DesignSettings.shared.sidebarDrawnMenus, let window else { return menu }

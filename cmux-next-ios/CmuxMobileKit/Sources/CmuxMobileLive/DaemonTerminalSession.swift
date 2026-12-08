@@ -192,6 +192,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     public static let inputHoldBytes = 16 * 1024
     /// The clock the hold is measured on (tests inject one).
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// The clock the self-recovery runs on: the liveness check's ticks, its ping's timeout and
+    /// the instants it compares (a key or lease renewal unanswered since, the last proof the
+    /// channel is alive), the automatic reattach's delay, the reattach backoff and the size
+    /// lease's refresh. Production uses `ContinuousClock`; a test gives a clock it moves by
+    /// hand, so what it sees does not depend on how busy the Mac running it is.
+    let clock: any Clock<Duration>
+    /// `clock`'s now as `ContinuousClock` instants (``ClockInstants``).
+    private let instants: ClockInstants
     /// A `send` is being written (writes go one after another, in order).
     private var inputWriting = false
     /// Sends written and not yet answered, all on `inputTarget`.
@@ -218,6 +226,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     var inputsInFlight: Int { inputInFlight }
     /// A tail probe is armed (tests).
     var tailProbeArmed: Bool { tailProbe != nil }
+    /// A drain of the queued input is scheduled and has not run (tests): once it ran, what it
+    /// would write is written or held, so a test reads the outcome instead of sleeping.
+    var inputDrainPending: Bool { inputDrainScheduled }
     private var nextInputBatch = 0
     /// Batches of the failed channel, held until its sends all settle.
     /// `key`: the batch's `send` key (nil: the Mac takes none); `resent`: it
@@ -268,6 +279,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// changes are shown as they come, not held, until the phone's grid is
     /// back or the page claims again.
     private var macKeepsGrid = false
+    /// The replay of an attach that carried the phone's size is coming: its
+    /// grid is the Mac's answer to that size (``keepsAttachAnswer()``).
+    private var attachAnswerPending = false
     /// Releases sent at once (``releaseNow()``) and not answered yet: a stop
     /// still sends its own, answered release before it closes the channel.
     private var releasesInFlight = 0
@@ -294,10 +308,15 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private var lastSize: (columns: Int, rows: Int)?
     private var attached = false
     private var attaching = false
+    /// The person's Retry dropped the attach in flight (``retryNow()``): it ends without
+    /// retrying, and a fresh one starts as it does.
+    private var attachSuperseded = false
     /// The daemon said the surface is gone (`detached`): never reattach.
     private var ended = false
     /// Attached to the surface now.
     public var isAttached: Bool { attached }
+    /// An attach is on its way (tests): ``reconnect()`` does nothing until it ends.
+    var isAttaching: Bool { attaching }
     /// Has been attached once (a later attach is a reattach).
     private var everAttached = false
     /// The Mac's name, for the connecting placeholder.
@@ -346,11 +365,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         terminalID: String? = nil,
         programName: String = "zsh",
         clientInfo: [String: String] = [:],
+        clock: any Clock<Duration> = ContinuousClock(),
         open: @escaping @Sendable () async throws -> DaemonClient,
         openInput: (@Sendable () async throws -> DaemonClient)? = nil
     ) {
         self.surface = surface
         self.terminalID = terminalID
+        self.clock = clock
+        instants = ClockInstants(clock)
         lineParser = DaemonTerminalEventParser(surface: surface)
         self.programName = programName
         self.clientInfo = clientInfo
@@ -426,7 +448,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             if let client {
                 // `channelEnded` attaches again once this channel has closed.
                 resyncAfterClose = true
-                Task { await client.close() }
+                Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "resync") }
             } else {
                 reconnect()
             }
@@ -454,8 +476,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
 
     public func send(_ bytes: Data) {
         guard !bytes.isEmpty else { return }
+        lastKeyAt = TerminalOutputBurst.now()
         enqueueTyped(bytes, paste: nil)
     }
+
+    /// When ``send(_:)`` last took a key (the screen's echo skips the burst hold).
+    public private(set) var lastKeyAt: TimeInterval?
 
     /// The composer's Send as one `send {surface, text, paste:true,
     /// submit:true}`, in order with the keys queued before it: the daemon
@@ -665,6 +691,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         inputUnansweredSince = nil
     }
 
+    /// The person's Retry (the composer line's, a page menu's): attach now. Aziz, 2026-12-04: a tab
+    /// said "Connecting to <Mac>… · Retry" and a tap changed nothing. An attach waiting on a link
+    /// that stopped carrying data (its path roamed and died) hears no reply until each request's
+    /// 15 s deadline, and ``reconnect()`` is a no-op while it waits. Retry drops that attach (its
+    /// channel closes, so its requests fail now), attaches at once, and asks the link to prove
+    /// itself (``onLinkSuspect``), so a dead link is redialed instead of reused.
+    public func retryNow() {
+        guard handler != nil, !attached, !ended else { return }
+        onLinkSuspect?()
+        guard attaching else { reconnect(); return }
+        log.notice("surface \(self.surface, privacy: .public): Retry while attaching: dropping the waiting attach")
+        attachSuperseded = true
+        attachRetries = 0
+        if let client { self.client = nil; Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "retry") } }
+    }
+
     /// Attaches again after a dropped link. A no-op while attached or
     /// attaching, before `start`, and after the surface ended.
     public func reconnect() {
@@ -801,6 +843,25 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         return (TerminalSizeState.decode(data["size_state"]), data["participant"] as? String)
     }
 
+    #if DEBUG
+    /// The terminal latency bench traces this session: its keys, its output and its screen
+    /// (`TerminalLatencyTrace`, a run with `-CmuxMobileLatencyTrace`).
+    public func traceLatency() {
+        TerminalLatencyTrace.shared.trace(session: self, channel: client)
+    }
+
+    /// The grid this view last asked the Mac for (the bench's resize phase).
+    public var benchLastSize: (columns: Int, rows: Int)? { lastSize }
+
+    /// The bench's reattach: closes the attach channel as a dropped one would end, and attaches
+    /// again at once (no backoff), so the reattach's own requests and replay are what it times.
+    public func benchDropAttachChannel() {
+        guard let client else { return }
+        resyncAfterClose = true
+        Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "bench") }
+    }
+    #endif
+
     // MARK: Attach
 
     private func attach() async {
@@ -809,11 +870,22 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         autoReattach?.cancel()
         autoReattach = nil
         attaching = true
-        defer { attaching = false }
+        defer {
+            attaching = false
+            // Retry dropped this attach (``retryNow()``): the next one starts now.
+            if attachSuperseded {
+                attachSuperseded = false
+                if handler != nil, !attached, !ended { Task { await attach() } }
+            }
+        }
         do {
             let client = try await open()
             guard handler != nil else { return }
+            guard !attachSuperseded else { Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "superseded") }; return }
             self.client = client
+            #if DEBUG
+            TerminalLatencyTrace.shared.attached(session: self, channel: client)
+            #endif
             await client.start()
             // A reattach (or a retry) first asks where the terminal is: a Mac
             // daemon that restarted numbers its surfaces again, and the old
@@ -867,10 +939,19 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             let surface = surface
             let resumeFrom = hybridWanted ? hybridResume : nil
             let resumeAlternate = resumeFrom != nil && isAlternateScreen
+            #if DEBUG
+            let traceChannel = ObjectIdentifier(client)
+            #endif
             eventTask = Task.detached { [weak self] in
                 var parser = DaemonTerminalEventParser(surface: surface, hybridResume: resumeFrom, alternate: resumeAlternate)
                 for await line in events {
-                    await inbox.push(parser.parse(line))
+                    let parsed = parser.parse(line)
+                    #if DEBUG
+                    if TerminalLatencyTrace.shared.isWatched(traceChannel) {
+                        for case .output(let data) in parsed { TerminalLatencyTrace.hit(.parsed, data: data) }
+                    }
+                    #endif
+                    await inbox.push(parsed)
                 }
                 // After the batches already queued (the main queue is FIFO).
                 DispatchQueue.main.async { [weak self] in
@@ -878,6 +959,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 }
             }
             attachedWithSize = nil
+            attachAnswerPending = false
             sizeClaimed = false
             // One write: the client info (it opts into the size lease) and identify.
             var info: [String: Any] = clientInfo
@@ -998,6 +1080,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 return false
             } ?? false
             macKeepsGrid = false
+            // The replay's grid answers the size this attach carried. A grid the Mac keeps is
+            // drawn at once (``keepsAttachAnswer``), not after the reclaim hold's wait: every
+            // open waited 1.5 s there (terminal-speed 2026-12-04: attached in 0.6 s, first frame
+            // at 2.2 s, the Mac answering 53x39 to the phone's 53x40).
+            attachAnswerPending = claimsSize && attachedWithSize != nil
             if !resumesHybrid {
                 hybridResume = nil
                 reclaimHold.restart(alternate: isAlternateScreen)
@@ -1051,12 +1138,17 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             heldEvents = nil
             lastError = Self.diagnostic(error)
             log.error("attach surface \(self.surface): \(String(describing: error), privacy: .public)")
+            // Dropped by Retry: no backoff and no "Can't reach"; the next attach starts as this ends.
+            if attachSuperseded { return }
+            // A reply that never came: the link may carry nothing now. It proves itself before
+            // the retries below reuse it.
+            if (error as? LinkError)?.code == DaemonClient.replyTimeout { onLinkSuspect?() }
             if let old = replacing {
                 // A failed fetch of older rows: the old attach no longer
                 // feeds the screen, so this is a dropped link, retried below.
                 replacing = nil
                 attached = false
-                Task { await old.close() }
+                Task { await old.close(code: DaemonClient.reattachCloseCode, reason: "dropped") }
                 dropInputLane()
                 stopLeaseRefresh()
                 markInputDetached()
@@ -1069,7 +1161,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 // "Reattaching…", never into the retries' "Can't reach".
                 autoReattaching = false
                 attachRetries = 0
-                if let client = self.client { self.client = nil; Task { await client.close() } }
+                if let client = self.client { self.client = nil; Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "no link") } }
                 if handler != nil, !ended { handler?(.connection(connectionState)) }
                 return
             }
@@ -1080,9 +1172,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 // over its cached frame (Leo's phone on LTE, 2026-11-12).
                 let delay = reattachBackoff[attachRetries]
                 attachRetries += 1
-                if let client = self.client { self.client = nil; Task { await client.close() } }
+                if let client = self.client { self.client = nil; Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "retry") } }
+                let clock = clock
                 Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(delay))
+                    try? await clock.sleep(for: .seconds(delay))
                     self?.reconnect()
                 }
                 return
@@ -1090,7 +1183,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             // The failed attach's channel closes now, not at the next reconnect.
             // This applies to the first attach too: Retry must not retain a daemon
             // client or event reader from the failed attempt.
-            if let client = self.client { self.client = nil; Task { await client.close() } }
+            if let client = self.client { self.client = nil; Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "gave up") } }
             eventTask?.cancel()
             eventTask = nil
             inbox?.close()
@@ -1140,6 +1233,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func apply(_ event: DaemonTerminalInbound) {
         switch event {
         case .output(let data):
+            #if DEBUG
+            if TerminalLatencyTrace.shared.isTraced(self) { TerminalLatencyTrace.hit(.main, data: data) }
+            #endif
             show(.output(data))
         case .alternateScreen(let on):
             setAlternate(on)
@@ -1178,7 +1274,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             log.error("surface \(self.surface, privacy: .public): agent CLI frame not drawn (\(reason, privacy: .public)): \(self.hybridFallbacks < 2 ? "full resync" : "bytes mode", privacy: .public)")
             guard let client, !resyncAfterClose else { break }
             resyncAfterClose = true
-            Task { await client.close() }
+            Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "resync") }
         case .resetMirror(let alternate):
             // A `resized` replay holds the whole history.
             historyRowsOmitted = 0
@@ -1187,6 +1283,16 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             show(.output(TerminalReclaimHold.reset))
         case .detached(let reason):
             ended(reason: reason)
+        case .streamFellBehind:
+            // The daemon stopped this attach's stream (the phone fell behind): nothing
+            // more comes on it, and it refuses this view's lease refreshes, so the Mac
+            // pane went back to its own grid when the lease ran out while the page sat
+            // on a frozen screen (T12). Attach again now with the same size; the
+            // reattach close keeps the Mac's hold on the grid meanwhile.
+            log.notice("surface \(self.surface, privacy: .public): the Mac's stream fell behind: attaching again")
+            guard let client, !resyncAfterClose else { break }
+            resyncAfterClose = true
+            Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "overflow") }
         case .sameGridResize(let columns, let rows):
             log.notice("surface \(self.surface, privacy: .public): resized event at the mirrored grid \(columns, privacy: .public)x\(rows, privacy: .public): kept, no reset")
         case .sizeState(let state, let participant):
@@ -1239,15 +1345,23 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         var claims = claimsSize
         var unwanted = false
         if case .hostGrid(let columns, let rows) = event, let phoneGrid {
-            if phoneGrid == TerminalReclaimHold.Grid(columns: columns, rows: rows) {
+            let grid = TerminalReclaimHold.Grid(columns: columns, rows: rows)
+            if phoneGrid == grid {
                 macKeepsGrid = false
             } else if claimsSize, !macKeepsGrid, !reclaimHold.isHolding, client != nil {
-                // Held as if hidden: the claim below answers it. Only with
-                // a channel (attached, or replaying an attach that then
-                // settles the hold): nothing else could end the hold.
-                claims = false
-                unwanted = true
+                if keepsAttachAnswer() {
+                    // The Mac answered this attach's size with a grid it keeps: shown now.
+                    log.notice("surface \(self.surface, privacy: .public): the attach was answered with the Mac's \(columns, privacy: .public)x\(rows, privacy: .public), which it keeps: shown at once")
+                    macKeepsGrid = true
+                } else {
+                    // Held as if hidden: the claim below answers it. Only with
+                    // a channel (attached, or replaying an attach that then
+                    // settles the hold): nothing else could end the hold.
+                    claims = false
+                    unwanted = true
+                }
             }
+            attachAnswerPending = false
         }
         let wasHolding = reclaimHold.isHolding
         let events = reclaimHold.take(event, claims: claims, phoneGrid: phoneGrid, alternate: isAlternateScreen)
@@ -1282,7 +1396,47 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         let surface = surface
         lastClaimAt = .now
         reclaimsSent += 1
-        Task { _ = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows]) }
+        let generation = claimGeneration
+        Task { [weak self] in
+            guard let reply = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows]) else { return }
+            self?.claimAnswered(reply, generation: generation, client: client)
+        }
+    }
+
+    /// A claim's answer. The Mac's sizing engine did not take the phone's size
+    /// (`accepted: false`) and the size state names another device as the one
+    /// that sets the grid: the grid the reclaim hold keeps is the one the Mac
+    /// keeps, so it shows now, one round trip after the claim, not after
+    /// ``reclaimWait``. A tap on a Workspaces row attaches ahead with no size;
+    /// its page then claimed and waited the whole 1.5 s whenever the Mac's
+    /// window set the grid (terminal-speed 2026-12-04).
+    private func claimAnswered(_ reply: Data, generation: Int, client: DaemonClient) {
+        guard self.client === client, attached, claimsSize, generation == claimGeneration, reclaimHold.isHolding,
+              Self.sizeNotTaken(reply), let owner = hostGridOwnerName else { return }
+        log.notice("surface \(self.surface, privacy: .public): the claim was not taken (\(owner, privacy: .public) sets the grid): the Mac's grid shows now")
+        macKeepsGrid = true
+        releaseReclaimHold()
+    }
+
+    /// A `resize-surface` answer that says the daemon's sizing did not take
+    /// this view's size (`accepted: false`, `outcome: applied`).
+    nonisolated static func sizeNotTaken(_ reply: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              let data = object["data"] as? [String: Any] else { return false }
+        return data["accepted"] as? Bool == false && data["outcome"] as? String == "applied"
+    }
+
+    /// The grid an attach that carried the phone's size was answered with, when
+    /// the Mac keeps it: the attach's size state names another device as the one
+    /// that sets the grid (the Mac's sizing policy kept its grid for this view),
+    /// so no claim brings the phone's grid back and holding it for
+    /// ``reclaimWait`` only leaves the page blank. Without that (no shared
+    /// sizing, or this phone now sets the grid and the host's resize is late),
+    /// the grid is held as before: the phone's may yet come, and the page never
+    /// draws a grid twice.
+    private func keepsAttachAnswer() -> Bool {
+        guard attachAnswerPending, let lastClaimAt, ContinuousClock.now - lastClaimAt < claimAnswerWindow else { return false }
+        return hostGridOwnerName != nil
     }
 
     /// Releases this view's size now, not behind the outbox: a request there
@@ -1404,6 +1558,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     startLeaseRefresh()
                     lastClaimAt = .now
                     reply = try await client.request(cmd, params: ["surface": surface, "cols": columns, "rows": rows])
+                    claimAnswered(reply, generation: generation, client: client)
                 case .release:
                     cmd = "release-surface-size"
                     reply = try await client.request(cmd, params: ["surface": surface])
@@ -1523,11 +1678,17 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         let surface = surface
         let onLane = target !== client
         let deadline = inputRequestDeadline
+        #if DEBUG
+        let traced = TerminalLatencyTrace.shared.isTraced(self)
+        #endif
         Task { [weak self] in
             guard let self else { return }
             var written = false
             do {
                 let submit: @Sendable () async throws -> String = {
+                    #if DEBUG
+                    if traced { TerminalLatencyTrace.hit(.drain, data: batch) }
+                    #endif
                     var params: [String: Any] = paste != nil
                         ? ["surface": surface, "text": String(decoding: batch, as: UTF8.self), "paste": true, "submit": true]
                         : ["surface": surface, "bytes": batch.base64EncodedString()]
@@ -1546,9 +1707,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 } else {
                     id = try await submit()
                 }
+                #if DEBUG
+                if traced { TerminalLatencyTrace.hit(.written, data: batch) }
+                #endif
                 written = true
                 inputWriting = false
-                if inputUnansweredSince == nil { inputUnansweredSince = .now }
+                if inputUnansweredSince == nil { inputUnansweredSince = instants.now() }
                 inputProgress += 1
                 armTailProbe()
                 drainInput()
@@ -1590,7 +1754,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     stopLiveness()
                     // Fails this channel's other unanswered sends, which
                     // otherwise wait on a channel nobody reads.
-                    Task { await target.close() }
+                    Task { await target.close(code: DaemonClient.reattachCloseCode, reason: "send failed") }
                     handler?(.connection(connectionState))
                     // The keys it held are never sent again (above); the
                     // terminal comes back by itself, not at the next link.
@@ -1629,7 +1793,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func inputSettled() {
         inputInFlight -= 1
         inputProgress += 1
-        inputUnansweredSince = inputInFlight == 0 ? nil : .now
+        inputUnansweredSince = inputInFlight == 0 ? nil : instants.now()
         guard inputInFlight == 0 else {
             armTailProbe()
             return drainInput()
@@ -1734,7 +1898,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// `operation`'s result, or nil when it takes longer than `limit`. Does
     /// not wait for `operation` to notice cancellation (a request on a dead
     /// channel never does).
-    private static func within<T: Sendable>(_ limit: Duration, _ operation: @escaping @Sendable () async throws -> T) async throws -> T? {
+    private static func within<T: Sendable>(_ limit: Duration, clock: any Clock<Duration> = ContinuousClock(),
+                                            _ operation: @escaping @Sendable () async throws -> T) async throws -> T? {
         let once = RaceOnce()
         let result: Result<T?, any Error> = await withCheckedContinuation { continuation in
             let timer = TaskBox()
@@ -1747,7 +1912,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 }
             }
             timer.set(Task {
-                try? await Task.sleep(for: limit)
+                try? await clock.sleep(for: limit)
                 if !Task.isCancelled, once.claim() {
                     work.cancel()
                     continuation.resume(returning: .success(nil))
@@ -1784,6 +1949,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// failure because there is no link stops it quietly (the new link
     /// reattaches every session), never into "Can't reach this terminal".
     private var autoReattaching = false
+    /// When the last automatic reattach was scheduled. One within
+    /// ``autoReattachCalm`` of it waits the backoff's first delay; otherwise
+    /// it starts at once.
+    private var lastAutoReattachAt: ContinuousClock.Instant?
+    static let autoReattachCalm: Duration = .seconds(5)
     /// Asks the link to prove itself now (its quick probe), so a link that
     /// really died is redialed at once instead of after its heartbeat.
     public var onLinkSuspect: (@MainActor () -> Void)?
@@ -1803,21 +1973,42 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The oldest `send` written and not answered since (the last answer
     /// moves it), nil with none in flight.
     private var inputUnansweredSince: ContinuousClock.Instant?
+    /// The oldest lease renewal (`resize-surface`) sent and not answered, nil with none.
+    private var leaseUnansweredSince: ContinuousClock.Instant?
+    /// Lease renewals sent on this channel and not answered yet.
+    private var leaseInFlight = 0
+    /// The oldest key or lease renewal the Mac has not answered yet.
+    private var unansweredSince: ContinuousClock.Instant? {
+        [inputUnansweredSince, leaseUnansweredSince].compactMap { $0 }.min()
+    }
     /// The liveness check is running (tests).
     var livenessArmed: Bool { liveness != nil }
+    /// What the running liveness check waits for on ``clock``: its next look at the channel, or
+    /// its ping's answer. Nil while it looks at the channel and while no check runs. A test that
+    /// moves a test clock moves it again only once the check waits again.
+    enum LivenessWait: Sendable { case tick, ping }
+    private(set) var livenessWait: LivenessWait?
 
     /// The channel died under an attached session (it ended, a write failed,
-    /// or it went silent): attach again after the backoff's first delay,
-    /// without waiting for a new link. A no-op once stopped or ended, while
-    /// attached or attaching, and while the Mac is offline (its link
-    /// reattaches every session when it comes back).
+    /// or it went silent): attach again without waiting for a new link. At
+    /// once the first time: a reattach on a live link attaches in 15 to 40 ms,
+    /// and the backoff's first 250 ms was most of what it cost
+    /// (terminal-speed 2026-12-04). Again within ``autoReattachCalm``, after
+    /// the backoff's first delay; a reattach that fails backs off through
+    /// `attachRetries`, so a dead link never spins. A no-op once stopped or
+    /// ended, while attached or attaching, and while the Mac is offline (its
+    /// link reattaches every session when it comes back).
     private func scheduleAutoReattach(_ why: String) {
         guard handler != nil, !ended, !attached, !attaching, autoReattach == nil else { return }
-        let delay = reattachBackoff.first ?? 0.25
+        let now = instants.now()
+        let again = lastAutoReattachAt.map { now - $0 < Self.autoReattachCalm } ?? false
+        lastAutoReattachAt = now
+        let delay = again ? (reattachBackoff.first ?? 0.25) : 0
         log.notice("surface \(self.surface, privacy: .public): \(why, privacy: .public); reattaching in \(delay, privacy: .public) s")
         onLinkSuspect?()
+        let clock = clock
         autoReattach = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
+            if delay > 0 { try? await clock.sleep(for: .seconds(delay)) }
             guard let self, !Task.isCancelled else { return }
             self.autoReattach = nil
             guard !self.macOffline, !self.gaveUp else { return }
@@ -1834,15 +2025,19 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         liveness = nil
         guard attached, claimsSize, handler != nil, let client else { return }
         let tick = Self.livenessTick
+        let clock = clock, instants = instants
+        livenessWait = nil
         liveness = Task { [weak self] in
             var position: UInt64 = 0
             // The last proof the channel is alive: a frame from the Mac, or an answered ping.
-            var provenAt = ContinuousClock.now
+            var provenAt = instants.now()
             while !Task.isCancelled {
-                do { try await Task.sleep(for: tick) } catch { return }
+                self?.livenessWait = .tick
+                do { try await clock.sleep(for: tick) } catch { return }
+                if !Task.isCancelled { self?.livenessWait = nil }
                 let seen = await client.receivedPosition
                 guard let self, !Task.isCancelled, self.attached, self.claimsSize, self.client === client else { return }
-                let at = ContinuousClock.now
+                let at = instants.now()
                 // The screen is behind and holds the Mac back: silence is ours, not the link's.
                 if self.outputPaused { provenAt = at; position = seen; continue }
                 if seen != position {
@@ -1850,25 +2045,27 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                     // Output proves the Mac-to-phone direction only: a key still
                     // unanswered keeps its own clock (a broken uplink under a
                     // streaming terminal).
-                    if self.inputUnansweredSince == nil { provenAt = at }
+                    if self.unansweredSince == nil { provenAt = at }
                 }
-                let stalled = self.inputUnansweredSince.map { at - max($0, provenAt) >= self.livenessSendWait } ?? false
-                let quiet = self.inputUnansweredSince == nil && at - provenAt >= self.livenessQuietWait
+                let stalled = self.unansweredSince.map { at - max($0, provenAt) >= self.livenessSendWait } ?? false
+                let quiet = self.unansweredSince == nil && at - provenAt >= self.livenessQuietWait
                 guard stalled || quiet else { continue }
                 let timeout = self.livenessPingTimeout
-                let answered = (try? await Self.within(timeout) {
-                    try await client.request("ping", deadline: timeout)
+                self.livenessWait = .ping
+                let answered = (try? await Self.within(timeout, clock: clock) {
+                    try await client.request("ping", deadline: timeout, clock: clock)
                 }) != nil
                 guard !Task.isCancelled, self.client === client else { return }
+                self.livenessWait = nil
                 if answered {
-                    provenAt = .now
+                    provenAt = instants.now()
                     position = await client.receivedPosition
                     continue
                 }
                 log.error("surface \(self.surface, privacy: .public): attach channel silent (\(stalled ? "send unanswered" : "no frame", privacy: .public), ping unanswered for \(timeout, privacy: .public)); reattaching")
                 self.liveness = nil
                 self.channelEnded(client)
-                Task { await client.close() }
+                Task { await client.close(code: DaemonClient.reattachCloseCode, reason: "liveness") }
                 return
             }
         }
@@ -1877,6 +2074,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func stopLiveness() {
         liveness?.cancel()
         liveness = nil
+        livenessWait = nil
     }
 
     /// The size the attach already carried (no separate resize needed).
@@ -1948,10 +2146,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func startLeaseRefresh() {
         guard leased, claimsSize, leaseTask == nil else { return }
         let interval = shortLease ? shortLeaseRefresh : sizeLeaseRefresh
+        let clock = clock
         // The lease's own cadence (an intentional bounded delay), not a sync wait.
         leaseTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: interval)
+                try? await clock.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
                 self.refreshLease()
             }
@@ -1961,6 +2160,8 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     private func stopLeaseRefresh() {
         leaseTask?.cancel()
         leaseTask = nil
+        leaseInFlight = 0
+        leaseUnansweredSince = nil
     }
 
     /// Sent at once, not behind the outbox: a request there waits for the
@@ -1971,7 +2172,34 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         guard attached, replacing == nil, claimsSize, sizeClaimed, let client, let size = lastSize else { return }
         guard !outbox.contains(where: { if case .size = $0 { true } else { false } }) else { return }
         let surface = surface
-        Task { _ = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows]) }
+        // An unanswered renewal starts the liveness check's clock as an unanswered key does:
+        // its answer rides behind this terminal's output, so a renewal still unanswered means
+        // the screen is that far behind the Mac (or the uplink broke). The check then pings
+        // and attaches again, which skips the stale backlog and keeps the claim (T12).
+        leaseInFlight += 1
+        if leaseUnansweredSince == nil { leaseUnansweredSince = instants.now() }
+        Task { [weak self] in
+            let reply = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows])
+            if let self, self.client === client, self.leaseInFlight > 0 {
+                // Answers come in order: the next one in flight is the oldest now.
+                self.leaseInFlight -= 1
+                self.leaseUnansweredSince = self.leaseInFlight == 0 ? nil : self.instants.now()
+            }
+            guard let reply, Self.claimSuperseded(reply), let self, self.client === client, self.attached, !self.resyncAfterClose else { return }
+            // The daemon retired this attach (its stream fell behind) and no longer
+            // renews the lease for it: attach again before the lease runs out.
+            log.notice("surface \(surface, privacy: .public): lease refresh superseded: attaching again")
+            self.resyncAfterClose = true
+            await client.close(code: DaemonClient.reattachCloseCode, reason: "superseded")
+        }
+    }
+
+    /// A `resize-surface` answer for an attach the daemon retired (`outcome: superseded`):
+    /// it neither applied the size nor renewed its lease.
+    nonisolated static func claimSuperseded(_ reply: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              let data = object["data"] as? [String: Any] else { return false }
+        return data["outcome"] as? String == "superseded"
     }
 
     nonisolated static func lists(_ capability: String, _ identify: Data) -> Bool {

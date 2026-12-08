@@ -146,7 +146,7 @@ pub(super) const TOOL_WAIT: std::time::Duration = std::time::Duration::from_secs
 const TOOL_POLL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// [`begin_move`] for a chat whose turn may be running, which moves with it (Leo, 2026-11-21:
-/// "you're supposed to be able to move shit while it's running. that's teh whole point."). The
+/// "you're supposed to be able to move stuff while it's running. that's teh whole point."). The
 /// begin stops the turn only between its tool calls (`atToolBoundary`, `hub/transfer_out.rs`
 /// `TurnCut`): every tool result is then in the agent's transcript, which the bundle carries,
 /// and the turn's continuation goes on from there on the target. While a call runs (a build, a

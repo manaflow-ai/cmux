@@ -69,8 +69,7 @@ fn restart_marks_reserved_terminal_without_host_record_exited_without_respawn() 
     assert!(exit["exited_at"].as_str().is_some());
     assert_eq!(exit["revision"], "1");
     assert_eq!(resolved.terminal_revision, 2);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -317,8 +316,7 @@ fn restart_sidecar_restores_exact_wait_exit_and_emits_one_public_event() {
             && change["resource"] == "terminal"
             && change["id"] == terminal_public_id.as_str()
     }));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = Mux::open_persistent(session, options, &root).unwrap();
     assert_eq!(
@@ -326,8 +324,7 @@ fn restart_sidecar_restores_exact_wait_exit_and_emits_one_public_event() {
         waited
     );
     assert_eq!(reopened.resource_events_after(1).unwrap().batches.len(), 1);
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -489,8 +486,7 @@ fn restart_degrades_keep_policy_terminal_to_the_normal_detach() {
             && change["resource"] == "terminal"
             && change["id"] == terminal_public_id.as_str()
     }));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -573,16 +569,14 @@ fn restart_keeps_exited_terminal_as_detached_receipt_until_explicit_close() {
     let closed = mux.resolve_terminal(TERMINAL).unwrap().unwrap();
     assert_eq!(closed.surface, None);
     assert_eq!(closed.terminal.lifecycle, TerminalLifecycle::Tombstoned);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = Mux::open_persistent("recover-exited", options, &root).unwrap();
     let tombstoned = reopened.resolve_terminal(TERMINAL).unwrap().unwrap();
     assert_eq!(tombstoned.surface, None);
     assert_eq!(tombstoned.terminal.lifecycle, TerminalLifecycle::Tombstoned);
     assert_eq!(tombstoned.terminal.exit.unwrap()["outcome"]["reason"], "persisted-exit");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -747,8 +741,7 @@ fn output_read_serves_live_records_and_exit_snapshot_after_close_detach() {
     assert_eq!(resumed["next_offset"], total.to_string());
     assert_eq!(resumed["complete"], true);
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -817,8 +810,7 @@ fn output_read_projects_a_live_reconnect_snapshot_at_the_same_cursor() {
     assert_eq!(drained["text"], "", "{drained}");
     assert_eq!(drained["complete"], true, "{drained}");
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -1127,7 +1119,6 @@ fn host_loss_log_runs_without_the_surface_options_lock() {
         Some(true),
         "the host loss log ran while its thread held the surface options lock"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(host_root);
 }

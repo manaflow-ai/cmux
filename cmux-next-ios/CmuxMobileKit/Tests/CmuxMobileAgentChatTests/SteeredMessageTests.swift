@@ -4,7 +4,7 @@ import Testing
 
 /// A message steered into a running turn draws in that turn, where it went in, as the Mac's
 /// transcript does: the person's as their bubble, another agent's as its card. Leo, 2026-11-05:
-/// "WHY THE F*** ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING".
+/// "Why are my messages being queued instead of steering".
 @Suite struct SteeredMessageTests {
     final class Recorder: AgentSessionSource {
         let summary = AgentSessionSummary(id: "s", name: "S", harness: "claude", agentName: "Claude", cwd: "~", workspaceTitle: "w", macName: "m")

@@ -263,14 +263,15 @@ const SETTINGS_STEER: &str = " To get a GitHub connection or any setting from th
 pub(super) const WRAP_UP: &str = "acpmux_wrap_up";
 pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end your answer \
     with two or three plain sentences on what changed and where things stand, including what is \
-    not done or not verified. When a decision waits on the person, call \
-    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as the last step, in place of \
-    AskUserQuestion or a question in prose: it draws the question box under your answer. recap is \
-    one line and is not shown; ask is one short question, actions one or two answers, your pick \
-    first; their click comes back as their next message. When the person corrected you this \
-    turn, or a command failed and a later one worked, call it with learned: at most three \
-    one-line facts about this project for its instructions file (\"Use pnpm, not npm.\"). Then \
-    end the turn.";
+    not done or not verified. When a decision waits on the person at the end of a turn, call \
+    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as the last step, in place of a \
+    question in prose: it draws the question box under your answer and does not block, so end the \
+    turn right after and their click comes back as their next message (for a question that must \
+    wait for an answer before you continue, use your blocking question tool instead). recap is one \
+    line and is not shown; ask is one short question, actions one or two answers, your pick first. \
+    When the person corrected you this turn, or a command failed and a later one worked, call it \
+    with learned: at most three one-line facts about this project for its instructions file \
+    (\"Use pnpm, not npm.\"). Then end the turn.";
 
 /// acpmux's `offer_session` behind this server (acpmux `offer_mcp.rs`, its upstream `cmux-sessions`
 /// folds as `sessions`): a new chat the agent suggests, which the agent pane draws as a card with
