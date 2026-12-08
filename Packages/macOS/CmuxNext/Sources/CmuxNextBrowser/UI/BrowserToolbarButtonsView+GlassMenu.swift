@@ -31,36 +31,54 @@ extension BrowserToolbarButtonsView {
 
     /// ``presentGlass(_:from:)``'s open, at once (tests).
     func openGlass(_ menu: NSMenu, from button: BrowserToolbarButton) {
+        let nextAnchor = anchor(for: button)
+        var sharedAnchorSwitched = false
         if let open = openGlassMenu, open.isShown {
             let same = openGlassButton == button
+            if !same, let oldButton = openGlassButton, let nextAnchor, anchor(for: oldButton) === nextAnchor {
+                open.detachAnchorControl()
+                sharedAnchorSwitched = true
+            }
             open.close()
             if same { return }
         }
-        guard let anchor = anchor(for: button), let window = anchor.window else { return }
+        guard let anchor = nextAnchor, let window = anchor.window else {
+            if sharedAnchorSwitched, let pressed = nextAnchor as? ChromeIconButton {
+                pressed.pressTracker = nil
+                pressed.isMenuOpen = false
+            }
+            return
+        }
         let glass = GlassMenu(menu: menu)
         let pressed = anchor as? ChromeIconButton
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass] in
             if let self {
-                if self.openGlassMenu === glass {
+                if let glass, self.openGlassMenu === glass {
                     self.openGlassMenu = nil
                     self.openGlassButton = nil
                 }
                 let activeAnchor = self.openGlassButton.flatMap { self.anchor(for: $0) }
                 if activeAnchor !== pressed {
-                    pressed?.isMenuOpen = false
                     pressed?.pressTracker = nil
+                    pressed?.isMenuOpen = false
                 }
                 guard self.openGlassMenu == nil else { return }
             } else {
-                pressed?.isMenuOpen = false
                 pressed?.pressTracker = nil
+                pressed?.isMenuOpen = false
             }
             guard let window, let focused, window.firstResponder !== focused else { return }
             if let view = focused as? NSView, view.window !== window { return }
             FocusRoute(.person, "the toolbar menu closed: back to the page it opened over").moveKeyboard(in: window, to: focused)
         }
-        guard showGlassMenu(glass, anchor) else { return }
+        guard showGlassMenu(glass, anchor) else {
+            if sharedAnchorSwitched {
+                pressed?.pressTracker = nil
+                pressed?.isMenuOpen = false
+            }
+            return
+        }
         pressed?.isMenuOpen = true
         // Opened by a press still held: its drag and its release pick a row, as on an NSMenu.
         if let pressed, pressed.holdsPress { pressed.pressTracker = { [weak glass] in glass?.trackPress($0) } }

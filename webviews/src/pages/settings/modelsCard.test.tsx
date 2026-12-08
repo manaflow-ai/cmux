@@ -476,8 +476,10 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   expect(choice("copilot")?.getAttribute("aria-disabled")).toBeNull();
   expect(catalog().textContent).not.toContain("Soon");
   for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity", "gemini"])
+  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity"])
     expect(Boolean(choice(id))).toBe(true);
+  // Antigravity covers the Google models: the picker has no Gemini plan (listedInConnectPicker).
+  expect(Boolean(choice("gemini"))).toBe(false);
 });
 
 test("detected Gemini, Grok Build and Cursor sign-ins remain visible after reordering", async () => {
