@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48178118288",
+  "recorded_at": "2026-12-08T22:42:26Z",
+  "reason": "image inputs changed in 53638a2a44e821788bf8bb5580a13f877b10d90c..609ac101b5ba0817e293aa9fb59d50749bbdf9b0; cmux-tui 4374c6a42960, the commit the Cloud machine channel serves (pinned c539a92c3c2e)",
+  "dry_run": false,
+  "cmux_tui": "4374c6a42960b666139f8573dc6717482c9ea32e",
+  "fixes": [
+    {
+      "sha": "609ac101b5ba0817e293aa9fb59d50749bbdf9b0",
+      "mergedAt": "2026-12-08T22:36:01+00:00",
+      "subject": "cmux-vm: record the current ubuntu-sm base in the lock (node 26.14.0, npm 11.21.3, git/jq/ca-certificates, apt pins) (#77702)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-08T22:42:26Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
