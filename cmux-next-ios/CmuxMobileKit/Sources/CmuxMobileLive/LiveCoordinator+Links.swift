@@ -497,6 +497,10 @@ extension LiveCoordinator {
             if rebinding() { return }
             // The link may have moved on (closed, or this Mac was removed).
             if let error = session.workspaces.lastError, session.currentLink === link, !listLive(session) {
+                // A paged read that got part of the way (a page stalled on a slow relay) goes on from
+                // where it stopped on a fresh channel, through the rebind, instead of saying Offline
+                // over rows that never come.
+                if await resumeWorkspaces(session, link) { return }
                 failWorkspaces(session, error)
             }
         } catch {
@@ -655,7 +659,11 @@ extension LiveCoordinator {
                 }
                 if owner.workspacesRebind?.id == id { owner.workspacesRebind?.attempt = attempt }
                 coordinator.armWorkspacesDeadline(owner, link)
+                let pagesBefore = owner.workspaces.listResume?.count ?? 0
                 await withTaskCancellationHandler { await attempt.value } onCancel: { attempt.cancel() }
+                // A try that read more of a long list before it stopped is progress, not a failure:
+                // the tries start over, so a slow relay that keeps cutting a 110-page read finishes it.
+                if (owner.workspaces.listResume?.count ?? 0) > pagesBefore { owner.workspacesRebindTries = 0 }
                 // Ended (a new link, Retry, the Mac's removal): the deadline now is whoever ended it's.
                 guard !Task.isCancelled else { return finished() }
                 owner.workspacesTimeout?.cancel()
@@ -760,9 +768,26 @@ extension LiveCoordinator {
                 rebind.attempt?.cancel()
                 return
             }
+            if await self.resumeWorkspaces(session, link) { return }
             log.error("workspaces did not arrive in time")
             self.failWorkspaces(session, Self.workspacesLate, atOnce: true)
         }
+    }
+
+    /// A paged read of the list that got part of the way and then stopped (a page that stalled on a
+    /// slow relay, its channel silent past the bound) on a link that is still connected: its channel
+    /// closes, which is a loss of the list's channel (`workspacesChannelLost`), and the rebind's next
+    /// try goes on from the page where the read stopped (`WorkspaceSync.listResume`), never from the
+    /// first. Before, the read was failed for good at that point ("Updating…" for about two minutes
+    /// over TURN, then dimmed rows that never came back; the real-link rig, 2026-12-08). False when
+    /// nothing was read yet (a Mac that answers nothing still fails as before).
+    func resumeWorkspaces(_ session: MacSession, _ link: any MacLink) async -> Bool {
+        guard session.currentLink === link, session.link.phase.isConnected,
+              let resume = session.workspaces.listResume, resume.macID == session.macID,
+              let client = session.workspaces.daemon else { return false }
+        log.info("workspaces: the list stopped after \(resume.count, privacy: .public) pages: going on from there on a new channel")
+        await client.close()
+        return true
     }
 
     /// What the list's channel has delivered so far: which channel, and how many bytes of replies on
