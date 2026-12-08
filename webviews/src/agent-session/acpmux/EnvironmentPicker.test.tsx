@@ -200,9 +200,10 @@ test("with no Cloud plan the Cloud row stays one line with a lock Upgrade pill",
     expect(pill).not.toBeNull();
     expect(pill!.querySelector("svg")).not.toBeNull();
     expect(pill!.textContent).toBe(translate("computer.action.upgrade"));
-    // Single-line row: no second-line description text under Cloud.
+    expect(pill!.getAttribute("aria-label")).toBe(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
+    // Single-line row: no second-line description text under Cloud, and no empty trailing check slot.
     expect(row.querySelector(".acpmux-menu-description")).toBeNull();
-    expect(row.textContent).not.toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Plus" }));
+    expect(row.querySelector(".acpmux-location-check")).toBeNull();
     // Not a pick: with no plan, Cloud opens Settings > Cloud's plans and stays unchosen (cloudGate.ts).
     const links = await linksOpened(() => choose('[data-mode="cloud"]'));
     expect(modes).toEqual([]);
@@ -213,61 +214,88 @@ test("with no Cloud plan the Cloud row stays one line with a lock Upgrade pill",
 });
 
 test("signed out, the Cloud row stays one line with a lock Sign in pill and picking it signs in first", async () => {
-  const { container, modes, connects } = await render("persistent", false);
-  await open(container);
-  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.hasAttribute("data-sign-in-locked")).toBe(true);
-  const pill = row.querySelector<HTMLElement>(".acpmux-location-lock-pill[data-sign-in-lock]");
-  expect(pill).not.toBeNull();
-  expect(pill!.querySelector("svg")).not.toBeNull();
-  expect(pill!.textContent).toBe(translate("cloudSetup.steps.account"));
-  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
-  await choose('[data-mode="cloud"]');
-  expect(modes).toEqual([]);
-  expect(connects).toEqual(["cloudSignIn"]);
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const { container, modes, connects } = await render("persistent", false);
+    await open(container);
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+    expect(row.hasAttribute("data-sign-in-locked")).toBe(true);
+    expect(row.hasAttribute("data-plan-locked")).toBe(false);
+    const pill = row.querySelector<HTMLElement>(".acpmux-location-lock-pill[data-sign-in-lock]");
+    expect(pill).not.toBeNull();
+    expect(pill!.querySelector("svg")).not.toBeNull();
+    expect(pill!.textContent).toBe(translate("source.github.signIn"));
+    expect(pill!.getAttribute("aria-label")).toBe(translate("composer.cloudSignIn"));
+    expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+    expect(row.querySelector(".acpmux-location-check")).toBeNull();
+    await choose('[data-mode="cloud"]');
+    expect(modes).toEqual([]);
+    expect(connects).toEqual(["cloudSignIn"]);
+  } finally {
+    act(() => setCloudPlanForTest());
+  }
 });
 
 test("before the app answers whether the person is signed in, a Cloud pick signs in rather than guessing", async () => {
-  const container = installDom();
-  const modes: RunMode[] = [];
-  const connects: string[] = [];
-  function Unknown() {
-    const [mode, setMode] = useState<RunMode>("persistent");
-    return (
-      <div className="nt-composer">
-        <textarea aria-label="prompt" />
-        <EnvironmentPicker
-          label="Environment"
-          menu="Computer"
-          value="This Mac"
-          face={<span>This Mac</span>}
-          environments={[{ id: "local", label: "This Mac", kind: "local", connected: true }]}
-          current="local"
-          onPick={() => undefined}
-          onConnect={(kind) => connects.push(kind)}
-          runMode={{
-            mode,
-            onMode: (next) => {
-              modes.push(next);
-              setMode(next);
-            },
-          }}
-        />
-      </div>
-    );
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const container = installDom();
+    const modes: RunMode[] = [];
+    const connects: string[] = [];
+    function Unknown() {
+      const [mode, setMode] = useState<RunMode>("persistent");
+      return (
+        <div className="nt-composer">
+          <textarea aria-label="prompt" />
+          <EnvironmentPicker
+            label="Environment"
+            menu="Computer"
+            value="This Mac"
+            face={<span>This Mac</span>}
+            environments={[{ id: "local", label: "This Mac", kind: "local", connected: true }]}
+            current="local"
+            onPick={() => undefined}
+            onConnect={(kind) => connects.push(kind)}
+            runMode={{
+              mode,
+              onMode: (next) => {
+                modes.push(next);
+                setMode(next);
+              },
+            }}
+          />
+        </div>
+      );
+    }
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Unknown />);
+    });
+    await open(container);
+    // Nothing says the person is signed out yet, so the row reads Cloud with neither Sign in nor Upgrade pill (cmux#75337).
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+    expect(row.querySelector("[data-sign-in-lock]")).toBeNull();
+    expect(row.querySelector("[data-plan-lock]")).toBeNull();
+    expect(row.querySelector(".acpmux-menu-description")).toBeNull();
+    await choose('[data-mode="cloud"]');
+    expect(modes).toEqual([]);
+    expect(connects).toEqual(["cloudSignIn"]);
+  } finally {
+    act(() => setCloudPlanForTest());
   }
-  await act(async () => {
-    root = createRoot(container);
-    root.render(<Unknown />);
-  });
-  await open(container);
-  // Nothing says the person is signed out yet, so the row reads Cloud with no Sign in pill (cmux#75337).
-  const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
-  expect(row.querySelector("[data-sign-in-lock]")).toBeNull();
-  expect(row.querySelector(".acpmux-menu-description")).toBeNull();
-  await choose('[data-mode="cloud"]');
-  expect(modes).toEqual([]);
-  expect(connects).toEqual(["cloudSignIn"]);
+});
+
+test("when Cloud is already checked while locked, the check icon stays beside the lock pill", async () => {
+  setCloudPlanForTest({ state: "none", id: null, maxSize: null });
+  try {
+    const { container } = await render("cloud");
+    await open(container);
+    const row = document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]')!;
+    expect(row.querySelector(".acpmux-location-lock-pill[data-plan-lock='next_plus']")).not.toBeNull();
+    expect(row.querySelector(".acpmux-location-check svg")).not.toBeNull();
+  } finally {
+    act(() => setCloudPlanForTest());
+  }
 });
 
 test("signed in, the Cloud row never shows a Sign in pill", async () => {
