@@ -1823,6 +1823,14 @@ extension LiveCoordinator {
         case .signedOut:
             next = .signedOut
         case .connected:
+            // The link is up, but the Mac's host refuses the list: the top toast says why the rows stay dimmed, over
+            // cached rows too, in place of "Updating…" (the rig on aeb333fe: dimmed rows with nothing said).
+            if let refusal = store.workspacesRefusalNow(session.macID) {
+                banner = Self.refusalBanner(refusal, macName: name, macID: session.macID)
+                everConnected = true
+                if let macID = session.link.target?.macID { connectedMacIDs.insert(macID) }
+                return
+            }
             if everConnected, banner != nil, banner != .connected {
                 banner = .connected
                 bannerTask = Task { [weak self, clock] in

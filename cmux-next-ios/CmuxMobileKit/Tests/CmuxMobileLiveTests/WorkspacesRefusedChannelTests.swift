@@ -288,6 +288,12 @@ import Testing
         #expect(rig.session.workspacesRebind == nil, "a lost channel's tries ran for a refusal")
         #expect(!rig.session.workspacesLost)
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.notAnswering.statusLine)
+        // Over the cached rows the top toast says why they stay dimmed, not "Updating…" or nothing (the rig on
+        // aeb333fe: the refusal was logged, but the screen showed dimmed rows and later "Updating…").
+        let name = WorkspacesChannelLostTests.mac.name
+        #expect(rig.live.banner?.text == MacWorkspacesRefusal.notAnswering.title(macName: name), "toast: \(String(describing: rig.live.banner?.text))")
+        #expect(rig.live.banner?.elementID == "workspaces.refused.notAnswering")
+        #expect(rig.live.banner?.showsSpinner == true)
         #expect(rig.store.macStatusLine(WorkspacesChannelLostTests.mac, presence: "Online").text
             == MacWorkspacesRefusal.notAnswering.onlineLine)
 
@@ -298,8 +304,11 @@ import Testing
         #expect(rig.session.workspacesRebind == nil)
         #expect(rig.store.workspacesRefusalNow("m1") == .notAnswering)
 
+        #expect(rig.live.banner?.elementID == "workspaces.refused.notAnswering", "the toast went while still refused")
+
         rig.dialer.refusesAfterOpen = nil
         try await untilLive(rig, in: .seconds(4), "the list once cmux answers")
+        #expect(rig.live.banner?.elementID != "workspaces.refused.notAnswering", "the toast stayed once the list was live")
         #expect(rig.store.workspacesRefusalNow("m1") == nil)
         #expect(rig.session.workspacesRefusalRetry == nil)
         #expect(rig.store.macLinkStatus["m1"] == "Connected")
@@ -315,6 +324,11 @@ import Testing
         #expect(rig.session.workspacesRebind == nil, "a lost channel's tries ran for a refusal")
         #expect(rig.session.workspacesRefusalRetry == nil, "a pairing refusal is retried")
         #expect(rig.store.macLinkStatus["m1"] == MacWorkspacesRefusal.needsPairing.statusLine)
+        let name = WorkspacesChannelLostTests.mac.name
+        #expect(rig.live.banner?.text == MacWorkspacesRefusal.needsPairing.title(macName: name), "toast: \(String(describing: rig.live.banner?.text))")
+        #expect(rig.live.banner?.actionTitle == MacWorkspacesRefusal.pairAgain)
+        #expect(rig.live.banner?.offersRetry == true)
+        #expect(rig.live.banner?.identity == "m1", "Pair Again reaches this Mac's retry")
         #expect(rig.offersRetry, "Pair Again is offered")
         let opened = rig.dialer.daemonOpens
         for _ in 0..<3 {

@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
@@ -59,6 +60,7 @@ extension LiveCoordinator {
             keepBindingRefusedWorkspaces(session, link)
         }
         updateLinkStatus()
+        if session === focused { updateBanner(session) }
         return true
     }
 
@@ -68,6 +70,21 @@ extension LiveCoordinator {
         guard store.macWorkspacesRefusal[session.macID] != nil else { return }
         store.setWorkspacesRefusal(nil, macID: session.macID)
         updateLinkStatus()
+        if session === focused { updateBanner(session) }
+    }
+
+    /// The top toast for a refused list on a connected link: why its rows stay dimmed, with Pair Again
+    /// (`retryConnection`, then `retry(macID:)`) for a Mac that has not approved this iPhone.
+    static func refusalBanner(_ refusal: MacWorkspacesRefusal, macName: String, macID: String) -> ConnectionBannerState {
+        switch refusal {
+        case .notAnswering:
+            ConnectionBannerState.page(refusal.title(macName: macName), spinner: true, id: "workspaces.refused.notAnswering")
+                .identified(macID)
+        case .needsPairing:
+            ConnectionBannerState.page(refusal.title(macName: macName), symbol: "lock.iphone", id: "workspaces.refused.needsPairing",
+                                       action: (MacWorkspacesRefusal.pairAgain, "workspaces.refused.pairAgain"))
+                .identified(macID)
+        }
     }
 
     func endWorkspacesRefusalRetry(_ session: MacSession) {
