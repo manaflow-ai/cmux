@@ -14,6 +14,8 @@ export type Artifact = {
   revision?: number;
   /** Full file identity when the artifact came from a completed write. */
   path?: string;
+  /** A reply's table opened on its own (TableBlock.tsx): the panel names it "Table" when it has no heading. */
+  table?: boolean;
 };
 
 const KINDS: Record<string, ArtifactKind> = {
@@ -70,3 +72,5 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 
 /// Opens a fence in the side panel; unset where the page has none (a gallery, a test).
 export const ArtifactContext = createContext<((artifact: Artifact) => void) | undefined>(undefined);
+/// True inside the side panel's own document: a table there is already open, so it offers no Open.
+export const InArtifactPanel = createContext(false);

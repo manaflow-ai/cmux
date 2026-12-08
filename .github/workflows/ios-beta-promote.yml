@@ -91,7 +91,7 @@ jobs:
     name: Promote to the public (Beta App Review)
     needs: guard
     if: needs.guard.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 45  # the people check may wait out a spent GitHub API limit
     environment: release
     permissions:

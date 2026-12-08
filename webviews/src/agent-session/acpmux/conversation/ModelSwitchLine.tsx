@@ -1,20 +1,22 @@
 // A switch onto another harness's model, where a fork's "Forked from <chat>" line would be (direct.ts
-// `forked`): one quiet line, the swap mark, then each side's agent mark, harness and model, from → to. The
+// `forked`): one quiet line, the swap mark, then each side's agent mark and model, from → to. The
 // person switched models in their chat; "Forked from" and "starts from the chat's transcript" named
-// the mechanism. The row's `text` keeps the words, so Find and Copy read them.
+// the mechanism. The mark says the harness, so the line does not; the row's `text` keeps the harness in its
+// words, so Find, Copy and assistive tech still read it.
 import { use } from "react";
 import { AgentMark } from "../../shared/AgentMark";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import type { ModelSwitch, ModelSwitchSide } from "../model";
-import { ModelSwitchCatalog, modelSwitchSideName } from "../modelSwitch";
+import { ModelSwitchCatalog, modelSwitchSideDisplay } from "../modelSwitch";
 import "./ModelSwitchLine.css";
 
 function Side({ side }: { side: ModelSwitchSide }) {
+  const { name, title } = modelSwitchSideDisplay(side, use(ModelSwitchCatalog));
   return (
-    <span className="cv-model-switch__side">
+    <span className="cv-model-switch__side" title={title}>
       <AgentMark agent={side.harness} size={14} />
-      <span className="cv-model-switch__name">{modelSwitchSideName(side, use(ModelSwitchCatalog))}</span>
+      <span className="cv-model-switch__name">{name}</span>
     </span>
   );
 }

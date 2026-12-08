@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 import Foundation
@@ -13,7 +14,15 @@ extension AgentPaneView {
             guard let model = WebPopupHost.Model(params) else { return AgentPaneReply.failure(code: "invalid_params", message: "Bad popup") }
             let host = popupHostStorage ?? WebPopupHost(
                 webView: webView, zoom: { [weak self] in self?.webView.pageZoom ?? 1 },
-                send: { [weak self] event in self?.sendPopupEvent(event) })
+                send: { [weak self] event in
+                    // A pick in the popup panel is the person's click, as a right-click menu's is (``contextMenu``):
+                    // the pane never saw it, so without this the row's action (Cloud options' Open Settings, a
+                    // `cmux://settings` link) found no gesture and opened nothing. Script cannot make this AppKit event.
+                    if let self, event["type"] as? String == "pick" {
+                        AgentPanePersonInput.record(self.model.transport.gestures, sources: self.eventSources)
+                    }
+                    self?.sendPopupEvent(event)
+                })
             popupHostStorage = host
             if method == "popup.update" {
                 host.update(model)
@@ -92,8 +101,15 @@ extension AgentPaneView {
     /// over the page (``AgentPaneTopBar``). False when the page has no menu context (not a New Tab page).
     @discardableResult
     public func presentNewTabToolbarMenu(_ button: AgentPaneNewTabToolbarButton, anchor: NSView) -> Bool {
-        guard anchor.window != nil, let context = model.onNewTabToolbarMenu?() else { return false }
-        return toolbarMenuPresenter.present(button, context: context, anchor: anchor)
+        guard anchor.window != nil, model.onNewTabToolbarMenu != nil else { return false }
+        if toolbarMenuPresenter.closeIfOpen(button) { return true }
+        MainRunLoopBlock.perform { [weak self, weak anchor] in
+            guard let self, let anchor, anchor.window != nil,
+                  !anchor.isHiddenOrHasHiddenAncestor, AgentPageDrawnParking.holding(self) == nil,
+                  let context = self.model.onNewTabToolbarMenu?() else { return }
+            _ = self.toolbarMenuPresenter.present(button, context: context, anchor: anchor)
+        }
+        return true
     }
 
     private static func menuBarSubmenu(_ id: NSUserInterfaceItemIdentifier, in menu: NSMenu?) -> NSMenu? {

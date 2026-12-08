@@ -21,7 +21,7 @@ import { L } from "../../cloud/strings";
 import type { Strings } from "../../shared/i18n";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { useSettingsSelector, useStore } from "../context";
+import { useCardMemory, useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
 import type { SettingsState, SettingsStore } from "../store";
 import { locale, t } from "../strings";
@@ -58,9 +58,11 @@ type Listing =
 const failureCode = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : "";
 const accountsOf = (state: SettingsState) => state.accounts;
+const LOADING: Listing = { kind: "loading" };
 
 /** `title`: the heading over the list; the host names it for where it is mounted. */
-export function EnvironmentsSetup({ title }: { title: string }) {
+/** `focus`: the environment the page opens on (the route's focus, `projects/<environment id>`); none: the Default. */
+export function EnvironmentsSetup({ title, focus = null }: { title: string; focus?: string | null }) {
   const store = useStore();
   const accounts = useSettingsSelector(accountsOf);
   const [accountsRead, setAccountsRead] = useState(!!accounts);
@@ -88,7 +90,7 @@ export function EnvironmentsSetup({ title }: { title: string }) {
         </section>
       )}
       {/* Mounted only once signed in: leaving it (a sign-out) closes the editor, which drops every value typed. */}
-      {access === "open" && <Environments title={title} />}
+      {access === "open" && <Environments title={title} focus={focus} />}
     </div>
   );
 }
@@ -126,12 +128,23 @@ function SignInPrompt() {
   );
 }
 
-function Environments({ title }: { title: string }) {
+function Environments({ title, focus }: { title: string; focus: string | null }) {
   const store = useStore();
   const [client] = useState(() => settingsEnvironmentClient(store));
   const [editor] = useState(() => new EnvironmentStore(client));
-  const [listing, setListing] = useState<Listing>({ kind: "loading" });
-  const [picked, setPicked] = useState<string | null>(null);
+  // The list a visit before showed draws at once (names, setup scripts and plain variables; a secret
+  // never carries its value). The editor opens only once this visit's own list answers, and reads its
+  // environment again, so it never starts from a remembered one.
+  const [listed, setListing] = useCardMemory<Listing>("cloudEnvironments");
+  const listing = listed ?? LOADING;
+  const [fresh, setFresh] = useState(false);
+  const [picked, setPicked] = useState<string | null>(focus);
+  // A link that names another environment while the page is open (the composer's Open Projects & Setup again).
+  const [linked, setLinked] = useState(focus);
+  if (focus !== linked) {
+    setLinked(focus);
+    if (focus) setPicked(focus);
+  }
   const [busy, setBusy] = useState(false);
   const [createFailed, setCreateFailed] = useState(false);
   // Only the newest read lands: Refresh during the read a save starts must not let the older reply overwrite it.
@@ -145,7 +158,10 @@ function Environments({ title }: { title: string }) {
       // Cloud is off by policy, or the app refused (signed out elsewhere): one line instead of the list.
       next = failureCode(failure) === "cloud_disabled" ? { kind: "unavailable" } : { kind: "failed" };
     }
-    if (mine === generation.current) setListing(next);
+    if (mine === generation.current) {
+      setListing(next);
+      setFresh(true);
+    }
   }, [client]);
   useEffect(() => {
     void refresh();
@@ -165,13 +181,13 @@ function Environments({ title }: { title: string }) {
   const openId = useRef<string | undefined>(undefined);
   const editorState = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   useEffect(() => {
-    if (!shownId) return;
+    if (!shownId || !fresh) return;
     if (openId.current === shownId && editorState.open) return;
     const reopened = openId.current === shownId;
     openId.current = shownId;
     if (reopened) void refresh();
     void editor.open({ environmentId: shownId });
-  }, [editor, editorState.open, refresh, shownId]);
+  }, [editor, editorState.open, refresh, shownId, fresh]);
   const run = async (gesture: () => Promise<void>) => {
     setBusy(true);
     try {

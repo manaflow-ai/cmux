@@ -243,7 +243,7 @@ jobs:
       # JSON or "", which compile admission records (warm_distance.py).
       macos_pr_admission_route: ${{ steps.macos-pool.outputs.admission_route }}
       # JSON tiers of root runner names warm for this run (merge base first,
-      # then this pull request), for ci-macos.yml's admission-placement.
+      # then this pull request).
       macos_pr_admission_warm: ${{ steps.macos-pool.outputs.admission_warm }}
     permissions:
       actions: read

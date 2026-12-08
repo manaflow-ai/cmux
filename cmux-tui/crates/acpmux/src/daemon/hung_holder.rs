@@ -116,10 +116,11 @@ impl Bounds {
     /// it bounds one dial, not the judgment.
     pub(crate) fn for_load(load: Option<f64>, cores: usize) -> Bounds {
         let stretch = load_stretch(load, cores);
+        let Bounds { serving, starting, probe } = Bounds::DEFAULT;
         Bounds {
-            serving: SERVING_STALL.mul_f64(stretch),
-            starting: STARTING_STALL.mul_f64(stretch).min(MAX_STARTING_STALL),
-            probe: PROBE_BOUND,
+            serving: serving.mul_f64(stretch),
+            starting: starting.mul_f64(stretch).min(MAX_STARTING_STALL),
+            probe,
         }
     }
 
@@ -156,6 +157,18 @@ pub(crate) const MAX_STRETCH: f64 = 8.0;
 /// The longest the starting bound stretches to: a start silent for 8 min is replaced at any load.
 // timeout: hazard is a start hung between its bind and its accept loop on a loaded host; fallback is the replace.
 pub(crate) const MAX_STARTING_STALL: Duration = Duration::from_secs(8 * 60);
+
+/// [`load_stretch`] on this host now: one `getloadavg`, no process spawned.
+pub(crate) fn current_stretch() -> f64 {
+    load_stretch(host_load(), host_cores())
+}
+
+/// `base` stretched by [`load_stretch`] at `load` over `cores`: a bound on work a loaded host only
+/// slows (a `ps`, a config read), never one that ends a hung holder.
+#[cfg(test)]
+pub(crate) fn stretched(base: Duration, load: Option<f64>, cores: usize) -> Duration {
+    base.mul_f64(load_stretch(load, cores))
+}
 
 /// This host's 1-minute load average (`getloadavg`, one sysctl), or None when unreadable.
 fn host_load() -> Option<f64> {
