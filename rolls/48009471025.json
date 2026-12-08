@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48009471025",
+  "recorded_at": "2026-12-08T07:29:49Z",
+  "reason": "cmux-tui 9f79b764cede changes the image's cmux-tui (pinned 05f8058cb852)",
+  "dry_run": false,
+  "cmux_tui": "9f79b764cede0ece368f5718b15139ceed907c7c",
+  "fixes": [
+    {
+      "sha": "9f79b764cede0ece368f5718b15139ceed907c7c",
+      "mergedAt": "2026-12-07T22:40:11-08:00",
+      "subject": "fix(next keys): no Cmd-[ / Cmd-] pane defaults; a Command hold shows no bracket chip (#76434)"
+    },
+    {
+      "sha": "4d3e09b160033552bc5d42a2fa05af55999f2232",
+      "mergedAt": "2026-12-08T06:38:49Z",
+      "subject": "Share terminal frame encoding primitives (#76972)"
+    },
+    {
+      "sha": "e9ddf12a16a1154a827ba85ac02ed6d655326235",
+      "mergedAt": "2026-12-08T06:29:49Z",
+      "subject": "claude-code-app: keep the foot avatar and search row in view (controlsOnHover off) (#76996)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-08T07:29:49Z",
+    "snapshot_id": "sh-81d70d39e2c74a4ea8c2d6fafc7e8205",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48009471025): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c3f64d3c6d46a84db7aa75fa48f230768d051683",
+    "image": "cloud-native-auto-9f79b764-48009471025-1",
+    "revision": "ci-48009471025-1",
+    "at": "2026-12-08T07:29:49Z"
+  },
+  "rolled_back": false
+}
