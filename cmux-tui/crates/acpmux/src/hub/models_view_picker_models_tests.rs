@@ -239,3 +239,21 @@ fn a_deprecated_model_never_leads_a_menu_that_runs_any_model() {
     let models = offered(&HarnessKind::Acp, Some(curated), &catalog, &menu, false);
     assert!(models.iter().any(|m| m["id"] == "gemini-4-argon"), "{models:?}");
 }
+
+/// A menu that lists a catalog model by its id and also a variant labelled with that id keeps
+/// both rows: the label only names a row the catalog has no row for.
+#[test]
+fn a_labelled_variant_beside_its_model_keeps_its_own_row() {
+    let catalog = gemini_catalog(true);
+    let curated = &catalog.harnesses[0];
+    let menu: Vec<(String, String)> = [
+        ("gemini-3.1-pro-preview", "gemini-3.1-pro-preview"),
+        ("gemini-3.1-pro-preview-customtools", "gemini-3.1-pro-preview"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+    .to_vec();
+    let models = offered(&HarnessKind::Acp, Some(curated), &catalog, &menu, false);
+    let row = |id: &str| models.iter().find(|m| m["id"] == id).cloned();
+    assert_eq!(row("gemini-3.1-pro-preview").unwrap()["name"], "Gemini 3.1 Pro Preview");
+    assert_eq!(row("gemini-3.1-pro-preview-customtools").unwrap()["curated"], false, "{models:?}");
+}
