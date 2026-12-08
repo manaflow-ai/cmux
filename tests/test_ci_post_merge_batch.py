@@ -932,6 +932,12 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(self.refusal(pmb.Probe("s", "s / j", "j", "c2", "g", "c4", "50")), "")
         self.assertEqual(self.refusal(pmb.Probe("s", "s / j", "j", "c3", "c2", "c4", "50")), "")
 
+    def test_a_bisect_uses_its_bad_bound_when_the_origin_tip_advanced(self) -> None:
+        origin = {**self.ORIGIN, "head_sha": "c5"}
+        covered = lambda good, head: self.COMMITS if (good, head) == ("g", "c4") else []
+        probe = pmb.Probe("s", "s / j", "j", "c3", "c2", "c4", "50")
+        self.assertEqual(pmb.probe_refusal(probe, "feat-cmux-next", origin, self.FOUND, covered), "")
+
     def test_a_forged_range_is_refused(self) -> None:
         # bad=X, good=X^ naming any X: X is not in the batch's covered commits.
         self.assertIn("sha", self.refusal(pmb.Probe("s", "s / j", "j", "x", "x0", "x", "50")))

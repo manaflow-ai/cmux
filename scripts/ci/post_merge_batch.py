@@ -1743,7 +1743,9 @@ def probe_refusal(probe: Probe, branch: str, origin: dict | None, found: list[tu
         return f"origin run {probe.origin or '(none)'} is unreadable"
     if not is_batch(origin) or not str(origin.get("path") or "").endswith(WORKFLOW) or origin.get("head_branch") != branch:
         return f"origin run {origin.get('id')} is not a batch run of {WORKFLOW} on {branch}"
-    head = origin.get("head_sha") or ""
+    # A bisect's bad commit is the range it started from. The origin branch may have advanced while probes ran,
+    # and validating against that later tip rejects a valid probe as outside the batch's covered commits.
+    head = probe.bad or origin.get("head_sha") or ""
     green = next((good for name, suite, good in found if name == probe.job and suite == probe.suite), None)
     if green is None:
         return f"`{probe.job}` is not a new red on origin run {origin.get('id')} (`{head[:11]}`)"
