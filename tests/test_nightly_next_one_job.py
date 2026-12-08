@@ -321,7 +321,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIs(steps[warm_index].get("continue-on-error"), True)
         self.assertIn("permission-contents: read", blobs[warm_index])
         publication = [i for i, b in enumerate(blobs)
-                       if self.PUBLICATION_SECRET.search(b) and i != warm_index]
+                       if self.PUBLICATION_SECRET.search(b) and i != warm_index
+                       and steps[i].get("id") != "adopt-source"]  # its own fence (adopt-source-fence) precedes it
         self.assertTrue(signing and publication)
         self.assertLess(first, min(signing), "the first check precedes the first signing secret")
         self.assertEqual(min(publication), second + 1, "the second check sits right before the publication secrets")
@@ -554,7 +555,11 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
-        self.assertEqual(one_line(steps[mark].get("if")), "success() && " + one_line(archive.get("if")))
+        # The mark marks the nightly-next track only (the archive also builds for rc), so it names its own track.
+        mark_if = one_line(steps[mark].get("if"))
+        self.assertTrue(mark_if.startswith("success() && inputs.nightly_next_unsigned_run == '' && "), mark_if)
+        self.assertIn("needs.decide.outputs.fast_build != 'true'", mark_if)
+        self.assertTrue(mark_if.endswith("!env.LEFT_SLOT"), mark_if)
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)
         self.assertEqual(steps[probe]["env"]["KEY"], key)
