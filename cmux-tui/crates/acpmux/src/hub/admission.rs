@@ -597,11 +597,17 @@ impl Hub {
             Some(why) => tracing::info!("session admitted with no lane cap: {why}"),
             None => {}
         }
+        // Low disk: this host's own reading under the registry floor the peer pick weighs.
+        let low_disk = super::admission_redirect::under_disk_floor(
+            &here.health,
+            crate::placement::disk_floor(registry.as_deref(), &here.name),
+        );
         let reason = super::admission_redirect::considered(
             &ask,
             verdict.uncapped.is_none(),
             verdict.over.is_some(),
             busy,
+            low_disk,
         );
         // The connected peers as the placement engine weighs them, once for the move
         // and the warning.
@@ -841,6 +847,9 @@ impl Hub {
             // only the hub reaches, where the suggested start would fail with `no peer`.
             .filter(|p| crate::placement::peer_down(p).is_none())
             .filter_map(|p| Candidate::peer(&p))
+            // Nor one whose registry entry gives a lane no gh or wt: a lane there strands, and
+            // a redirected start there fails for lack of gh and wt.
+            .filter(|c| crate::placement::lane_tools_missing(registry, &c.name).is_empty())
             .collect();
         let mut verdict = crate::placement::place(&peers, registry, Work::Agent);
         super::admission_scale_up::solo_pick(&mut verdict, registry);
