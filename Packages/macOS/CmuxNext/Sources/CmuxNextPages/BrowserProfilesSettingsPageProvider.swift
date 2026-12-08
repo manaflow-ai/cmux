@@ -40,7 +40,7 @@ public final class BrowserProfilesSettingsPageProvider: PageProvider {
     public init(
         readStats: @escaping @MainActor () async -> [String: BrowserProfileStatsPayload],
         setDefaultProfile: @escaping @MainActor (String) throws -> String,
-        deleteProfile: @escaping @MainActor (String) throws -> Void = { _ in throw PageError.unknownOp(Self.deleteOp) }
+        deleteProfile: @escaping @MainActor (String) throws -> Void = { _ in throw PageError.unknownOp(BrowserProfilesSettingsPageProvider.deleteOp) }
     ) {
         self.readStats = readStats
         self.setDefaultProfile = setDefaultProfile
