@@ -193,7 +193,8 @@ import Testing
         // A Cloud row draws no cloud (cmux#55668: only a Cloud chat's tab wears it) and never names the machine.
         let cloud = try #require(rows["cloud-a"])
         #expect(shown(cloud) == shown(local), "\(shown(cloud)) vs \(shown(local))")
+        // The fixture's title ends in the machine's name, so the name may show once, in the title, and never again.
         let label = cloud.accessibilityLabel() ?? ""
-        #expect(!label.contains("cloud-a"), "\(label)")
+        #expect(label.components(separatedBy: "cloud-a").count - 1 == 1, "the label names the Cloud machine: \(label)")
     }
 }
