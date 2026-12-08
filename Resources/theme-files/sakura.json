@@ -44,7 +44,7 @@
   "appearance.wallpaperTint": true,
 
   // A deeper blush sidebar as its own pane, sections as soft cards.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.sidebarSurface": "separate",
   "appearance.surfaces.sidebar.color": "#fff6f9",
   "appearance.surfaces.sidebar.opacity": 0.78,
