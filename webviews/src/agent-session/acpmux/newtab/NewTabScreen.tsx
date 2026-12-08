@@ -145,6 +145,7 @@ import { tabsToComposer } from "../composerFocus";
 import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
+import { OUTCOME_STARTER_TEMPLATE } from "./outcomeStarter";
 import { useInlineAttachments } from "../composer/inlineAttachments";
 import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
@@ -1950,6 +1951,14 @@ export function NewTabScreen(props: Props) {
       environment || newProject || !askFolder || !harness ? undefined : { harness, cwd: askFolder },
     );
   };
+  const startFromOutcome = () => {
+    if (shell || profilePick) return;
+    edit(OUTCOME_STARTER_TEMPLATE);
+    requestAnimationFrame(() => {
+      field.current?.focus();
+      field.current?.setCaret(OUTCOME_STARTER_TEMPLATE.length);
+    });
+  };
   /// Return on the field; `beside` is Option-Return (new tab).
   /// `heldForFiles`: a send that waited for files still reading.
   const submit = (beside = false, heldForFiles = false) => {
@@ -3133,6 +3142,18 @@ export function NewTabScreen(props: Props) {
             originalFailures={originalFailures}
             onReorder={inline.reorder}
           />
+          {!shell && !profilePick && (
+            <div className="nt-outcome-starter-row">
+              <button
+                type="button"
+                className="nt-outcome-starter"
+                data-action="outcome-starter"
+                onClick={startFromOutcome}
+              >
+                {nt("outcomeStarter.start")}
+              </button>
+            </div>
+          )}
           {/* A press anywhere on the field's row (its padding, the glyph) focuses the field, as a
             browser's address bar does; the text itself keeps its own press (caret, selection).
             Cursor rule (cx-d0d.80): the I-beam only over the text, the arrow elsewhere. */}
