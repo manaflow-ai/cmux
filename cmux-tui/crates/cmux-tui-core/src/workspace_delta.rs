@@ -350,6 +350,11 @@ impl DeltaStore {
             file.sync_all()?;
         }
         std::fs::rename(&temporary, &self.path)?;
+        // The rename itself on disk too: a crash after it never finds the old file back.
+        #[cfg(unix)]
+        if let Some(directory) = self.path.parent() {
+            std::fs::File::open(directory)?.sync_all()?;
+        }
         self.written_at = Some(std::time::Instant::now());
         self.written_seq = ring.seq;
         Ok(())

@@ -245,23 +245,25 @@ public struct WorkspaceListLoad: @unchecked Sendable {
 
     // MARK: Kept across launches
 
-    /// The load as a JSON object to keep on disk (``HeldLists``): what a relaunch needs to ask the
-    /// Mac only for what changed past the cursor. Nil before a cursor.
-    func encoded() -> Data? {
+    /// The load as a JSON object to keep on disk (``HeldLists``) for `macID`: what a relaunch needs
+    /// to ask the Mac only for what changed past the cursor. Only the rows of the Mac's order (a
+    /// workspace that left it, closed or turned incognito, is not written), and no close marks (they
+    /// matter only against replies of this run). Nil before a cursor.
+    func encoded(macID: String) -> Data? {
         guard let cursor, let epoch else { return nil }
         let object: [String: Any] = [
-            "version": 1, "epoch": epoch, "cursor_epoch": cursor.epoch, "cursor_seq": cursor.seq,
+            "version": 2, "mac_id": macID, "epoch": epoch, "cursor_epoch": cursor.epoch, "cursor_seq": cursor.seq,
             "order": order, "order_seq": orderSeq, "header": header, "settled": settled,
-            "rows": rows.map { ["seq": $0.value.seq, "row": $0.value.row] as [String: Any] },
-            "closed": closed.map { [$0.key, $0.value] },
+            "rows": order.compactMap { id in rows[id].map { ["seq": $0.seq, "row": $0.row] as [String: Any] } },
         ]
         return try? JSONSerialization.data(withJSONObject: object)
     }
 
-    /// A load ``encoded()`` kept; nil for anything else.
-    init?(encoded data: Data) {
+    /// A load ``encoded(macID:)`` kept for `macID`; nil for anything else (another Mac's file,
+    /// another format).
+    init?(encoded data: Data, macID: String) {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              object["version"] as? Int == 1, let epoch = object["epoch"] as? String,
+              object["version"] as? Int == 2, object["mac_id"] as? String == macID, let epoch = object["epoch"] as? String,
               let cursorEpoch = object["cursor_epoch"] as? String, let cursorSeq = object["cursor_seq"] as? Int,
               let order = Self.ints(object["order"]), let orderSeq = object["order_seq"] as? Int,
               let header = object["header"] as? [String: Any], let rows = object["rows"] as? [[String: Any]] else { return nil }
@@ -276,8 +278,20 @@ public struct WorkspaceListLoad: @unchecked Sendable {
                   let id = (row["id"] as? NSNumber)?.intValue else { continue }
             self.rows[id] = (seq, row)
         }
-        for pair in object["closed"] as? [[Int]] ?? [] where pair.count == 2 { closed[pair[0]] = pair[1] }
     }
+
+    /// Lets go of what a whole list no longer needs: the rows of workspaces out of the Mac's order
+    /// (closed, or hidden as incognito), and close marks at or before the cursor (no reply still
+    /// to come is older). A long session then holds the Mac's list, not every row it ever saw.
+    mutating func compact() {
+        guard isComplete, let cursor else { return }
+        let kept = Set(order)
+        rows = rows.filter { kept.contains($0.key) }
+        closed = closed.filter { $0.value > cursor.seq }
+    }
+
+    /// The rows held, including any out of the order (tests).
+    var rowCount: Int { rows.count }
 
     // MARK: Snapshots
 
@@ -470,7 +484,9 @@ extension WorkspaceSync {
                 await show()
             }
             group.cancelAll()
-            return .synced(try load.snapshot(), load)
+            let list = try load.snapshot()
+            load.compact()
+            return .synced(list, load)
         }
         } catch {
             // What was read stays read: the next line resumes from the cursor (B1 of the #77177

@@ -882,9 +882,12 @@ public struct WorkspacesList: View {
                     entries += rows(section.workspaces)
                 }
             }
-            // The loading line goes under the last row of each Mac still reading its list (in All
-            // Macs, under that Mac's rows, not at the end of every Mac's).
-            if !pages.cut { Self.placeLoadingLines(&entries, loading: store.listsLoadingMore, placed: &loadingPlaced) }
+            // The loading line goes under the last row (or collapsed group) of each Mac still reading
+            // its list, where the list keeps each Mac's rows together (the Mac's order). A Recent list
+            // mixes every Mac's rows: one line at its end instead (below).
+            if !pages.cut {
+                loadingPlaced = Self.placeLoadingLines(&entries, loading: store.listsLoadingMore, keepsMacsTogether: inbox.isMacOrder)
+            }
             add("recent", entries)
         }
         for fold in inbox.folds where fold.isForcedOpen || input.unfolded.contains(fold.mac.id) { rowsInAll += fold.workspaces.count }
@@ -906,8 +909,9 @@ public struct WorkspacesList: View {
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
         if inbox.isLoading, !inbox.folds.isEmpty, !pages.cut { add("loading", [("loading", .loading)]) }
-        // A Mac reading its list with no row placed above (none shown yet): its line at the end.
-        if !pages.cut, loadingPlaced.isEmpty, Self.listLoadsMore(store.listsLoadingMore, scope: input.scopeMacID) {
+        // A Mac reading its list whose line is not placed above (no row shown yet, or a mixed Recent
+        // list): one line at the end.
+        if !pages.cut, Self.listLoadsMore(store.listsLoadingMore.subtracting(loadingPlaced), scope: input.scopeMacID) {
             add("loadingMore", [("loadingMore", .loadingMore)])
         }
         model.pageWindow = input.pages

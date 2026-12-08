@@ -38,22 +38,52 @@ import UIKit
                                            canArrange: true, canDuplicate: true, canMoveUp: false, canMoveDown: false)))
     }
 
-    /// In All Macs, the line goes under the loading Mac's last row, not at the end of every Mac's
-    /// rows; a Mac that is not loading gets none (review N2 of #77177).
+    static func group(_ id: String, mac: String) -> (String, WorkspacesListItem) {
+        let group = MacWorkspaceGroup(id: id, name: id, color: "red")
+        return ("group.\(id)", .group(WorkspaceGroupHeaderModel(group: group, macID: mac, count: 3, canEdit: true)))
+    }
+
+    /// Where the lines go, and which Macs still need the list's end line.
+    static func place(_ entries: [(String, WorkspacesListItem)], loading: Set<String>, together: Bool, scope: String? = nil)
+        -> (ids: [String], endLine: Bool) {
+        var entries = entries
+        let placed = WorkspacesList.placeLoadingLines(&entries, loading: loading, keepsMacsTogether: together)
+        return (entries.map(\.0), WorkspacesList.listLoadsMore(loading.subtracting(placed), scope: scope))
+    }
+
+    /// In All Macs in the Macs' order, the line goes under the loading Mac's last row, not at the
+    /// end of every Mac's rows; a Mac that is not loading gets none (review N2 of #77177).
     @Test func theLineSitsUnderTheLoadingMacsRows() {
-        var entries = [Self.row("a1", mac: "A"), Self.row("a2", mac: "A"), Self.row("b1", mac: "B"), Self.row("b2", mac: "B")]
-        var placed: Set<String> = []
-        WorkspacesList.placeLoadingLines(&entries, loading: ["A"], placed: &placed)
-        #expect(entries.map(\.0) == ["a1", "a2", "loadingMore.A", "b1", "b2"])
-        #expect(placed == ["A"])
-        var both = [Self.row("a1", mac: "A"), Self.row("b1", mac: "B"), Self.row("a2", mac: "A")]
-        placed = []
-        WorkspacesList.placeLoadingLines(&both, loading: ["A", "B"], placed: &placed)
-        #expect(both.map(\.0) == ["a1", "b1", "loadingMore.B", "a2", "loadingMore.A"])
-        var none = [Self.row("b1", mac: "B")]
-        placed = []
-        WorkspacesList.placeLoadingLines(&none, loading: ["A"], placed: &placed)
-        #expect(none.count == 1 && placed.isEmpty, "a Mac with no row shown gets its line at the list's end instead")
+        let one = Self.place([Self.row("a1", mac: "A"), Self.row("a2", mac: "A"), Self.row("b1", mac: "B")], loading: ["A"], together: true)
+        #expect(one.ids == ["a1", "a2", "loadingMore.A", "b1"])
+        #expect(!one.endLine)
+        let both = Self.place([Self.row("a1", mac: "A"), Self.row("b1", mac: "B")], loading: ["A", "B"], together: true)
+        #expect(both.ids == ["a1", "loadingMore.A", "b1", "loadingMore.B"])
+    }
+
+    /// Recent mixes every Mac's rows: no line among them (it would sit among another Mac's rows,
+    /// with no name), one at the list's end.
+    @Test func aMixedListHasOneLineAtItsEnd() {
+        let mixed = Self.place([Self.row("a1", mac: "A"), Self.row("b1", mac: "B"), Self.row("a2", mac: "A")], loading: ["A"], together: false)
+        #expect(mixed.ids == ["a1", "b1", "a2"])
+        #expect(mixed.endLine)
+    }
+
+    /// A Mac still loading with no row shown gets the end line, beside another Mac's placed one.
+    @Test func aLoadingMacWithNoRowShownGetsTheEndLine() {
+        let placed = Self.place([Self.row("b1", mac: "B")], loading: ["A", "B"], together: true)
+        #expect(placed.ids == ["b1", "loadingMore.B"])
+        #expect(placed.endLine, "A has no row: its line is at the end")
+        #expect(!Self.place([Self.row("b1", mac: "B")], loading: ["A"], together: true, scope: "B").endLine,
+                "filtered to B, A's line is not shown")
+    }
+
+    /// A Mac whose last rows are in a collapsed group: the line goes after the group's header,
+    /// never above it.
+    @Test func theLineGoesAfterACollapsedGroup() {
+        let placed = Self.place([Self.row("a1", mac: "A"), Self.group("g", mac: "A"), Self.row("b1", mac: "B")],
+                                loading: ["A"], together: true)
+        #expect(placed.ids == ["a1", "group.g", "loadingMore.A", "b1"])
     }
 }
 #endif

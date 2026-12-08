@@ -3,6 +3,9 @@ import CmuxMobileTransport
 import Foundation
 import Observation
 import OSLog
+#if os(iOS)
+import UIKit
+#endif
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "daemon")
 
@@ -1564,6 +1567,8 @@ extension WorkspaceSync {
         /// Macs whose load waits to be written.
         private var dirty: Set<String> = []
         private var writeScheduled = false
+        /// Moves on ``removeAll()``: a write scheduled before it writes nothing.
+        private var generation = 0
         private let directory: URL?
         private let queue = DispatchQueue(label: "dev.cmux.mobile.held-lists", qos: .utility)
 
@@ -1579,20 +1584,26 @@ extension WorkspaceSync {
         func load(for macID: String) -> WorkspaceListLoad? {
             if let held = lock.withLock({ loads[macID] }) { return held }
             guard lock.withLock({ read.insert(macID).inserted }), let url = file(macID),
-                  let data = try? Data(contentsOf: url), let load = WorkspaceListLoad(encoded: data) else { return nil }
+                  let data = try? Data(contentsOf: url), let load = WorkspaceListLoad(encoded: data, macID: macID) else { return nil }
             return lock.withLock {
                 if loads[macID] == nil { loads[macID] = load }
                 return loads[macID]
             }
         }
 
+        /// Holds `load` for `macID`; it goes to disk only when it says something new (its cursor or
+        /// its rows moved), so a refresh that found nothing writes nothing.
         func hold(_ load: WorkspaceListLoad, for macID: String) {
-            lock.withLock {
+            let moved = lock.withLock {
+                let before = loads[macID]
                 loads[macID] = load
                 read.insert(macID)
-                dirty.insert(macID)
+                let moved = before == nil || before?.cursor != load.cursor || before?.prefixCount != load.prefixCount
+                    || before?.order != load.order
+                if moved { dirty.insert(macID) }
+                return moved
             }
-            scheduleWrite()
+            if moved { scheduleWrite() }
         }
 
         func forget(_ macID: String) {
@@ -1604,45 +1615,86 @@ extension WorkspaceSync {
             scheduleWrite()
         }
 
-        private func scheduleWrite() {
-            guard directory != nil else { return }
-            let schedule = lock.withLock {
-                defer { writeScheduled = true }
-                return !writeScheduled
+        /// Sign-out: every held list goes, in memory and on disk, and no write scheduled before
+        /// brings a file back. The next account starts each Mac cold.
+        func removeAll() {
+            lock.withLock {
+                generation += 1
+                loads = [:]
+                read = []
+                dirty = []
+                writeScheduled = false
             }
-            guard schedule else { return }
-            queue.asyncAfter(deadline: .now() + Self.writeEvery) { [self] in writeDirty() }
+            let directory = directory
+            queue.async { if let directory { try? FileManager.default.removeItem(at: directory) } }
         }
 
-        private func writeDirty() {
-            let pending = lock.withLock {
+        private func scheduleWrite() {
+            guard directory != nil else { return }
+            let (schedule, generation) = lock.withLock {
+                defer { writeScheduled = true }
+                return (!writeScheduled, self.generation)
+            }
+            guard schedule else { return }
+            queue.asyncAfter(deadline: .now() + Self.writeEvery) { [self] in writeDirty(of: generation) }
+        }
+
+        /// Writes what waits now, on this queue (the app going to the background: a launch after it
+        /// asks only for what changed).
+        func flushSoon() {
+            let generation = lock.withLock { self.generation }
+            queue.async { [self] in writeDirty(of: generation) }
+        }
+
+        private func writeDirty(of generation: Int) {
+            let pending: [(String, WorkspaceListLoad?)]? = lock.withLock {
+                guard generation == self.generation else { return nil }
                 writeScheduled = false
                 defer { dirty = [] }
                 return dirty.map { ($0, loads[$0]) }
             }
-            guard let directory else { return }
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard let pending, !pending.isEmpty, var directory else { return }
+            if !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                // A copy of what the Mac lists: not in device backups.
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try? directory.setResourceValues(values)
+            }
             for (macID, load) in pending {
                 guard let url = file(macID) else { continue }
-                if let data = load?.encoded() {
-                    try? data.write(to: url, options: .atomic)
+                if let data = load?.encoded(macID: macID) {
+                    try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 } else {
                     try? FileManager.default.removeItem(at: url)
                 }
             }
         }
 
-        /// Writes what waits now (tests).
+        /// Writes what waits now and waits for it (tests).
         func flush() {
-            queue.sync { writeDirty() }
+            let generation = lock.withLock { self.generation }
+            queue.sync { writeDirty(of: generation) }
+        }
+
+        /// Waits for the queue's work (tests).
+        func settle() {
+            queue.sync {}
         }
     }
 
-    nonisolated static let heldLists = HeldLists(directory: {
+    nonisolated static let heldLists: HeldLists = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appending(path: "cmux-mobile-live/held-lists", directoryHint: .isDirectory)
-    }())
+        let lists = HeldLists(directory: base.appending(path: "cmux-mobile-live/held-lists", directoryHint: .isDirectory))
+        #if os(iOS)
+        // Going to the background writes what waits, so a relaunch after it asks only `since`.
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in lists.flushSoon() }
+        }
+        #endif
+        return lists
+    }()
 
     /// The Macs whose daemon served `workspace-list-sync-v1` at their last setup.
     nonisolated static let syncMacsKey = "cmuxMobile.workspaces.syncMacs"

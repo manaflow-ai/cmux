@@ -46,20 +46,35 @@ struct LoadingMoreFooter: View {
 }
 
 extension WorkspacesList {
-    /// Puts a loading line after the last row of each Mac in `loading` among `entries` (its id
-    /// `loadingMore.<mac>`), and notes the Macs placed. A Mac with no row there gets none here.
+    /// Puts a loading line after the last row or group header of each Mac in `loading` among
+    /// `entries` (its id `loadingMore.<mac>`), and notes the Macs placed. Only for a list that
+    /// keeps each Mac's rows together; a Mac with no row there gets none here.
+    /// Returns the Macs placed; the rest need the list's end line (``listLoadsMore``). A list that
+    /// mixes every Mac's rows (`keepsMacsTogether` false: Recent) places none.
+    @discardableResult
     static func placeLoadingLines(_ entries: inout [(String, WorkspacesListItem)], loading: Set<String>,
-                                  placed: inout Set<String>) {
-        guard !loading.isEmpty else { return }
+                                  keepsMacsTogether: Bool) -> Set<String> {
+        var placed: Set<String> = []
+        guard keepsMacsTogether, !loading.isEmpty else { return placed }
         var last: [String: Int] = [:]
         for (index, entry) in entries.enumerated() {
-            if case let .row(model) = entry.1, loading.contains(model.workspace.macID) { last[model.workspace.macID] = index }
+            switch entry.1 {
+            case let .row(model) where loading.contains(model.workspace.macID):
+                last[model.workspace.macID] = index
+            // A group's header counts as its rows: a collapsed group shows only it, and the line
+            // goes after the group, never above rows of the same Mac it hides.
+            case let .group(header) where loading.contains(header.macID):
+                last[header.macID] = index
+            default:
+                break
+            }
         }
         // From the end, so an insert never moves a place still to use.
         for (macID, index) in last.sorted(by: { $0.value > $1.value }) {
             entries.insert(("loadingMore.\(macID)", .loadingMore), at: index + 1)
             placed.insert(macID)
         }
+        return placed
     }
 
     /// Whether the list ends in the loading line: a Mac it shows reads the rest of its list.

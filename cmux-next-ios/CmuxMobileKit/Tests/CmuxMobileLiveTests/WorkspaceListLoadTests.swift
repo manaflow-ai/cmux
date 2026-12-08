@@ -398,4 +398,71 @@ import Testing
         relaunched.flush()
         #expect(WorkspaceSync.HeldLists(directory: folder).load(for: "mac-1") == nil)
     }
+
+    static func folder() -> URL {
+        FileManager.default.temporaryDirectory.appending(path: "held-lists-\(UUID().uuidString)")
+    }
+
+    /// Re-review blocker 1: sign-out while a write waits. No file comes back, and the next account
+    /// starts the Mac cold (no cursor of the account before).
+    @Test func signOutLeavesNoHeldListBehind() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let daemon = SyncDaemon(count: 40, perReply: 40)
+        let (_, held) = try await Self.read(daemon)
+        let lists = WorkspaceSync.HeldLists(directory: folder)
+        lists.hold(held, for: "mac-1")
+        lists.flush()
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "mac_1.json").path))
+        daemon.rename(3, "pending")
+        let (_, newer) = try await Self.read(daemon, from: held)
+        lists.hold(newer, for: "mac-1")  // a write scheduled, not yet run
+        lists.removeAll()
+        lists.settle()
+        try await Task.sleep(for: .seconds(2.5))  // past the scheduled write
+        lists.settle()
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "mac_1.json").path), "a file came back")
+        #expect(lists.load(for: "mac-1") == nil, "the next account starts cold")
+        #expect(WorkspaceSync.HeldLists(directory: folder).load(for: "mac-1") == nil)
+    }
+
+    /// Re-review blocker 2: a workspace that leaves the Mac's order (closed, or hidden as
+    /// incognito) is not written, and a complete load lets its row go.
+    @Test func aWorkspaceThatLeavesTheOrderLeavesTheFile() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let daemon = SyncDaemon(count: 20, perReply: 20)
+        daemon.rename(7, "secret plan")
+        let (_, held) = try await Self.read(daemon)
+        // Hidden from the phone: the order leaves it out, and nothing more is said of it.
+        daemon.order.removeAll { $0 == 7 }
+        daemon.seq += 1
+        let (_, after) = try await Self.read(daemon, from: held)
+        #expect(after.rowCount == 19, "the hidden row is let go")
+        let lists = WorkspaceSync.HeldLists(directory: folder)
+        lists.hold(after, for: "mac-1")
+        lists.flush()
+        let written = try Data(contentsOf: folder.appending(path: "mac_1.json"))
+        #expect(String(decoding: written, as: UTF8.self).range(of: "secret plan") == nil)
+        // The file is not another Mac's.
+        #expect(WorkspaceListLoad(encoded: written, macID: "mac-2") == nil)
+        #expect(WorkspaceListLoad(encoded: written, macID: "mac-1") != nil)
+    }
+
+    /// A refresh that found nothing writes nothing (the cursor did not move).
+    @Test func aHoldThatSaysNothingNewWritesNothing() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let daemon = SyncDaemon(count: 10, perReply: 10)
+        let (_, held) = try await Self.read(daemon)
+        let lists = WorkspaceSync.HeldLists(directory: folder)
+        lists.hold(held, for: "mac-1")
+        lists.flush()
+        let file = folder.appending(path: "mac_1.json")
+        try FileManager.default.removeItem(at: file)
+        let (_, same) = try await Self.read(daemon, from: held)
+        lists.hold(same, for: "mac-1")
+        lists.flush()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
 }
