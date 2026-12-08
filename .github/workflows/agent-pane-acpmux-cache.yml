@@ -43,7 +43,10 @@ jobs:
   save:
     name: Save the acpmux cargo build
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # The memory class every other feat-cmux-next build of acpmux asks for (cmux-tui-artifacts.yml: cmux-need-xl). The
+    # acpmux lib's rustc peaks near 6.8 GiB; on a pool or overflow runner of 12 GiB or less (cargo-mem-env.sh gave
+    # CARGO_BUILD_JOBS=1) the kernel SIGKILLed it, 2 of the 10 pushes on 2026-12-08 (runs 48077019664, 48103587147).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}
     # A cold debug build of acpmux took more than 30 min on a small runner; a warm one a few minutes.
     timeout-minutes: 60
     permissions:
