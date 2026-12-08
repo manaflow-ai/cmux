@@ -207,10 +207,14 @@ relay_pinggy() {
 # pinggy-free.link`, no A record); the staging VMs have no IPv6 (run 48074646980: "no such host"). Take
 # a server the VMs can resolve.
 relay_pinggy_v4() {
-  local try
+  local try ip
   for try in 1 2 3 4 5; do
     relay_pinggy || return 1
-    getent ahostsv4 "$RELAY_HOST" >/dev/null 2>&1 && return 0
+    # Hand the VMs the address the runner resolved, not the name: run 48129449744 passed this check here and
+    # then "no such host" on VM A (its resolver had no record for the fresh name), so tailscale up timed out.
+    # A raw TCP relay needs no Host name; the control protocol does not bind to one.
+    ip=$(getent ahostsv4 "$RELAY_HOST" 2>/dev/null | awk 'NR==1 {print $1}')
+    [[ -n $ip ]] && { log "pinggy $RELAY_HOST -> $ip (the VMs dial the address)"; RELAY_HOST=$ip; return 0; }
     log "pinggy gave $RELAY_HOST, which has no IPv4 address; asking again ($try)"
     kill "$BORE_PID" 2>/dev/null || true; BORE_PID="" PORT="" RELAY_HOST=""
   done
