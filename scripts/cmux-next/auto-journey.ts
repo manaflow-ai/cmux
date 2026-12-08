@@ -40,7 +40,7 @@
  *   bun scripts/cmux-next/auto-journey.ts --backend staging --cleanup DIR
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -429,7 +429,9 @@ async function main(): Promise<number> {
 
     // 4. The Mac daemon: a fresh HOME, AutoCloud on, the stand-in harness, the install's sign-in.
     const home = path.join(out, "home");
-    const socketPath = path.join(os.tmpdir(), `aj-${process.pid}.sock`);
+    // The daemon refuses a state directory under a writable, non-sticky ancestor (the runner's _temp is one), so the
+    // socket lives in its own 0700 folder under /tmp, which is sticky.
+    const socketPath = path.join(mkdtempSync(path.join("/tmp", "aj-")), "d.sock");
     const env: Record<string, string> = { ...(process.env as Record<string, string>) };
     for (const k of ["CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"]) delete env[k];
     const work = path.join(home, "work");
