@@ -89,6 +89,8 @@ fn chat(c: usize, updated_ms: i64, messages: u64) -> IndexedChat {
         },
         accounts: Vec::new(),
         roots: Vec::new(),
+        place: cmux_chat_index::Place::Here,
+        home: None,
     }
 }
 

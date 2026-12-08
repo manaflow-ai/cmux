@@ -18,6 +18,23 @@ use crate::scan::{RootScan, read_file, scan_root};
 use crate::stamp::{FileStamp, FileState};
 use crate::store_file;
 
+/// Where a chat's transcript currently lives. `Here` is omitted on the wire.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    #[default]
+    Here,
+    Cloud,
+    Fetching,
+    Elsewhere,
+}
+
+impl Place {
+    pub fn is_here(&self) -> bool {
+        *self == Self::Here
+    }
+}
+
 // 2: Codex rollouts count their typed prompts from message items (current Codex writes no
 // user_message events), so tallies saved without them are read again.
 const CACHE_VERSION: u32 = 2;
@@ -33,6 +50,10 @@ pub struct IndexedChat {
     pub accounts: Vec<String>,
     /// Ids of the roots that hold the chat.
     pub roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Place::is_here")]
+    pub place: Place,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -484,6 +505,8 @@ impl Fold {
             entry: entry.clone(),
             accounts: Vec::new(),
             roots: Vec::new(),
+            place: Place::Here,
+            home: None,
         });
         // The newest copy (sr copies a transcript before a resume) wins.
         if entry.updated_ms > chat.entry.updated_ms {

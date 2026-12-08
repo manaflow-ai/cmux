@@ -40,6 +40,27 @@ pub struct ForkOf {
     pub seq: u64,
 }
 
+/// Where a chat's transcript currently lives.
+///
+/// `Here` is the implicit default and is omitted from list payloads. The
+/// remaining states let clients render cloud and remote rows without inferring
+/// residency from opaque extension data.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    #[default]
+    Here,
+    Cloud,
+    Fetching,
+    Elsewhere,
+}
+
+impl Place {
+    pub fn is_here(&self) -> bool {
+        *self == Self::Here
+    }
+}
+
 /// The on-wire summary of one chat. `extra` is opaque to the daemon.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +74,10 @@ pub struct Summary {
     pub unread: u32,
     pub workspace: Option<String>,
     pub origin: String,
+    #[serde(default, skip_serializing_if = "Place::is_here")]
+    pub place: Place,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
@@ -121,6 +146,8 @@ impl Clone for Summary {
             unread: self.unread,
             workspace: self.workspace.clone(),
             origin: self.origin.clone(),
+            place: self.place,
+            home: self.home.clone(),
             pinned: self.pinned,
             archived: self.archived,
             peer_form: self.peer_form.as_ref().map(|value| value.to_owned()),
@@ -144,6 +171,8 @@ impl Summary {
             unread: 0,
             workspace: None,
             origin: "local".to_owned(),
+            place: Place::Here,
+            home: None,
             pinned: false,
             archived: false,
             peer_form: None,
@@ -177,6 +206,9 @@ impl Summary {
         }
         if let Some(fork) = &self.fork_of {
             fork.key.validate()?;
+        }
+        if self.home.as_ref().is_some_and(|home| home.len() > MAX_FIELD_BYTES) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "home exceeds 256 bytes"));
         }
         if self.folder.as_ref().is_some_and(|folder| folder.len() > 1024) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "folder exceeds 1024 bytes"));
@@ -216,6 +248,8 @@ impl Summary {
             unread,
             workspace,
             origin,
+            place,
+            home,
             pinned,
             archived,
             peer_form,
@@ -232,6 +266,8 @@ impl Summary {
             && unread == &other.unread
             && workspace == &other.workspace
             && origin == &other.origin
+            && place == &other.place
+            && home == &other.home
             && pinned == &other.pinned
             && archived == &other.archived
             && peer_form.as_ref().map(|value| value.get())
@@ -254,6 +290,7 @@ impl Summary {
         self.harness = truncate_utf8(&self.harness, MAX_FIELD_BYTES);
         self.state = truncate_utf8(&self.state, MAX_FIELD_BYTES);
         self.workspace = self.workspace.map(|value| truncate_utf8(&value, MAX_FIELD_BYTES));
+        self.home = self.home.map(|value| truncate_utf8(&value, MAX_FIELD_BYTES));
         if text::text_len(&self) > MAX_SUMMARY_BYTES {
             self.extra = empty_object();
             EMPTY_EXTRAS.fetch_add(1, AtomicOrdering::Relaxed);
@@ -343,6 +380,9 @@ pub struct ListFilter {
     pub workspace: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Select chats made on one machine. `None` shows every machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
     /// Select descendants rooted at this row key; `cold` chooses the snapshot part.
@@ -373,6 +413,7 @@ impl ListFilter {
     pub fn matches(&self, summary: &Summary) -> bool {
         self.workspace.as_ref().is_none_or(|value| summary.workspace.as_ref() == Some(value))
             && self.origin.as_ref().is_none_or(|value| &summary.origin == value)
+            && self.home.as_ref().is_none_or(|value| summary.home.as_ref() == Some(value))
             && self.state.as_ref().is_none_or(|value| &summary.state == value)
             && self
                 .folder
@@ -382,5 +423,39 @@ impl ListFilter {
                 .forks
                 .as_ref()
                 .is_none_or(|value| summary.fork_of.as_ref().is_some_and(|fork| &fork.key == value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn here_is_omitted_but_cloud_residency_is_wire_visible() {
+        let here = Summary::new("local");
+        let json = serde_json::to_value(&here).expect("summary serializes");
+        assert!(json.get("place").is_none());
+        assert!(json.get("home").is_none());
+
+        let mut cloud = Summary::new("remote");
+        cloud.place = Place::Cloud;
+        cloud.home = Some("mac-mini".to_owned());
+        let json = serde_json::to_value(&cloud).expect("cloud summary serializes");
+        assert_eq!(json.get("place").and_then(|value| value.as_str()), Some("cloud"));
+        assert_eq!(json.get("home").and_then(|value| value.as_str()), Some("mac-mini"));
+        let decoded: Summary = serde_json::from_value(json).expect("cloud summary decodes");
+        assert_eq!(decoded.place, Place::Cloud);
+        assert_eq!(decoded.home.as_deref(), Some("mac-mini"));
+    }
+
+    #[test]
+    fn home_filter_selects_only_the_requested_machine() {
+        let mut local = Summary::new("local");
+        local.home = Some("mac-mini".to_owned());
+        let mut remote = local.clone();
+        remote.home = Some("cloud-lane-7".to_owned());
+        let filter = ListFilter { home: Some("mac-mini".to_owned()), ..ListFilter::default() };
+        assert!(filter.matches(&local));
+        assert!(!filter.matches(&remote));
     }
 }
