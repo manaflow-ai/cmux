@@ -197,26 +197,39 @@ pub(super) fn turn_records(
         }
     };
     let total_tools = turn.tools.len();
+    let has_commentary = turn
+        .texts
+        .iter()
+        .any(|s| !s.text.is_empty() && (s.commentary || s.after_tools < total_tools));
     let emit_texts = |out: &mut Vec<TurnRecord>, from: usize, to: usize| {
+        let mut last_phase: Option<&str> = None;
         for seg in turn.texts.iter().filter(|s| (from..to).contains(&s.after_tools)) {
             if seg.text.is_empty() {
                 continue;
             }
             // Any text emitted before later tool calls or explicitly tagged as commentary is
             // intermediate narration; only terminal non-commentary text after all tools is the
-            // final assistant answer.
-            let phase =
-                if seg.commentary || seg.after_tools < total_tools { "commentary" } else { "final_answer" };
-            out.push(record(
-                "in",
-                "agent_message_chunk",
-                update(json!({
-                    "sessionUpdate": "agent_message_chunk",
-                    "content": {"type": "text", "text": seg.text},
-                    "_meta": {"codex": {"phase": phase}}
-                })),
-                seg.at.or(answered),
-            ));
+            // final assistant answer. Omit `_meta.codex.phase` on turns with no commentary so
+            // single-answer adoption snapshots remain byte-identical.
+            let phase = if seg.commentary || seg.after_tools < total_tools {
+                "commentary"
+            } else {
+                "final_answer"
+            };
+            let text = if last_phase == Some(phase) {
+                format!("\n\n{}", seg.text)
+            } else {
+                seg.text.clone()
+            };
+            last_phase = Some(phase);
+            let mut body = json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text},
+            });
+            if has_commentary {
+                body.set("_meta", json!({"codex": {"phase": phase}}));
+            }
+            out.push(record("in", "agent_message_chunk", update(body), seg.at.or(answered)));
         }
     };
     for (i, tool) in turn.tools.iter().enumerate() {

@@ -147,3 +147,22 @@ test("split mid-turn tail page without leading user prompt still collapses ended
   expect(visibleAssistants(drawn)).toEqual(["All checks pass and the branch is ready."]);
   expect(visibleTools(drawn)).toHaveLength(0);
 });
+
+test("reply-only holdsHeader turn marks Worked for as foldEmpty so it never renders a chevron that opens to blank", () => {
+  const rows: AcpmuxRow[] = [
+    user("Status update?", 10),
+    assistant("All 8 suites are green; nothing changed since my last report.", 9),
+    summary(9, { durationMs: 8_732, toolCount: 0, status: "completed" }),
+  ];
+
+  const closed = turnViewFrom(rows, new Set(), { now: NOW, working: false, agentFamily: "claude" }).rows;
+  const fold = closed.find((row) => row.kind === WORKED);
+  expect(fold).toBeDefined();
+  expect(fold!.foldEmpty).toBe(true);
+  expect(fold!.foldOpen).toBe(false);
+
+  // Even if toggled, an empty holdsHeader fold never opens or duplicates the reply.
+  const toggled = turnViewFrom(rows, new Set([fold!.id]), { now: NOW, working: false, agentFamily: "claude" }).rows;
+  expect(toggled.find((row) => row.kind === WORKED)?.foldOpen).toBe(false);
+  expect(visibleAssistants(toggled)).toEqual(["All 8 suites are green; nothing changed since my last report."]);
+});

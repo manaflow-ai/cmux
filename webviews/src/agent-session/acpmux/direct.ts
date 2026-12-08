@@ -10991,12 +10991,15 @@ export class AcpmuxDirectClient {
         // first means it never ran.
         const steer = msg.steer === true ? "waiting" : undefined;
         const continuesSteer = promptId !== undefined && this.continuations.has(promptId);
-        // Automatic retry continuations (`P~resume-n` / `auto_resume`) and cache-compaction prompts
-        // belong to the same logical user turn so retries fold under one collapse rather than
-        // splitting one user prompt into multiple turns and stacked edit cards.
-        const continuesBookkeeping =
-          !received && msg.steer !== true && (isRetryContinuation(msg) || isCacheCompaction(msg));
-        const continues = continuesSteer || continuesBookkeeping;
+        // Automatic turn-retry continuations (`P~resume-n` / `auto_resume`) belong to the same
+        // logical user turn so retries fold under one collapse rather than splitting one user
+        // prompt into multiple turns and stacked edit cards. Do not attach `cache_compact` or
+        // `subagent_resume` to an earlier completed turn.
+        const isTurnRetryContinuation =
+          !received &&
+          msg.steer !== true &&
+          (msg._meta?.provenance?.kind === "auto_resume" || (promptId !== undefined && /~resume-\d+$/.test(promptId)));
+        const continues = continuesSteer || isTurnRetryContinuation;
         if (continuesSteer) this.continueTurn(promptId!);
         else if (this.awaiting !== undefined && msg.steer !== true) this.dropContinuation(this.awaiting);
         const durableRowId =

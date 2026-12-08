@@ -34,10 +34,21 @@ pub(crate) fn is_auto_resume_prompt_id(pid: &str) -> bool {
 }
 
 /// Whether `text` is an internal acpmux auto-resume instruction written into native transcripts.
+/// Matches both full strings and 240-char truncated previews where a long `{error}` pushes
+/// `"Check what already"` past `PROMPT_INDEX_TEXT_CHARS`.
 pub(crate) fn is_auto_resume_prompt_text(text: &str) -> bool {
     let trimmed = text.trim_start();
-    trimmed.starts_with("Your previous turn was cut off by ")
-        && trimmed.contains("Check what already")
+    if !trimmed.starts_with("Your previous turn was cut off by ") {
+        return false;
+    }
+    trimmed.contains("Check what already")
+        || trimmed.contains("the provider returned:")
+        || trimmed.contains("a capacity error upstream")
+        || trimmed.contains("a rate limit")
+        || trimmed.contains("a transient ")
+        || trimmed.contains("an upstream ")
+        || trimmed.contains("a connection error")
+        || trimmed.contains("a gateway error")
 }
 
 /// Whether a `user_message` record is hidden bookkeeping that renders no bubble in the transcript
@@ -66,11 +77,17 @@ pub(crate) fn is_hidden_prompt_record(msg: &Value) -> bool {
         return true;
     }
     let has_images = msg.get("images").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-    let has_non_text_parts = msg
-        .get("parts")
-        .and_then(Value::as_array)
-        .is_some_and(|parts| parts.iter().any(|p| p.get("kind").and_then(Value::as_str) != Some("text")));
-    text.trim().is_empty() && !has_images && !has_non_text_parts
+    let has_non_text = |key: &str| {
+        msg.get(key)
+            .and_then(Value::as_array)
+            .is_some_and(|parts| parts.iter().any(|p| p.get("kind").and_then(Value::as_str) != Some("text")))
+    };
+    let has_pasted = msg.get("pasted").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+    text.trim().is_empty()
+        && !has_images
+        && !has_non_text("inlineParts")
+        && !has_non_text("parts")
+        && !has_pasted
 }
 
 /// A prompt's record as the prompt index carries it: its id, whether it was a steer or went on

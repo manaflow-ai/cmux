@@ -373,3 +373,31 @@ test("indexedTurn formats daemon agent-attribution wrappers and inlineSpans stri
   expect(joined).toContain("Two checks on #4325");
   expect(joined).toContain("unclosed bold");
 });
+
+test("bookmarks support negative native seqs and v2 row-N turns overlaid on a backbone", async () => {
+  const { markSeq } = await import("./bookmarks");
+  const { bindBackbone } = await import("./railRows");
+
+  expect(markSeq("user-42")).toBe(42);
+  expect(markSeq("user--1048576")).toBe(-1048576);
+  expect(markSeq("summary-99")).toBe(99);
+  expect(markSeq("user-0")).toBeUndefined();
+
+  const backbone = PromptHeads.of([
+    { seq: -1048576, at: 1_700_000_000_000, text: "Old native prompt", promptId: "native-0" },
+    { seq: 55, at: 1_700_000_010_000, text: "Current v2 prompt", promptId: "pid-55" },
+  ]);
+  const loadedTurns = [
+    {
+      index: 0,
+      id: "row-120",
+      key: "sess-bm#prompt-pid-55",
+      prompt: "Current v2 prompt",
+      reply: [],
+    },
+  ];
+  const bound = bindBackbone(backbone, loadedTurns, loadedTurns, "sess-bm");
+  expect(bound.turns.bound.get(1)?.id).toBe("row-120");
+  expect(bound.turns.bound.get(1)?.markSeq).toBe(55);
+  expect(bound.ticks.bound.get(1)?.markSeq).toBe(55);
+});

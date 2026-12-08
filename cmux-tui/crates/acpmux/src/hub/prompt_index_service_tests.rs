@@ -283,7 +283,7 @@ fn codex_native_cutoff_deduplicates_without_dropping_turns_past_200_cap() {
         })
         .collect();
     // `events-index` holds turns 100..300 (oldest event = turn 100).
-    let cut = codex_native_cutoff(&native, native[100].at, "codex turn 100");
+    let cut = codex_native_cutoff(&native, native[100].at, "codex turn 100", 0);
     assert_eq!(cut, 100);
 }
 
@@ -711,5 +711,5 @@ fn hidden_bookkeeping_prompts_and_codex_dual_emissions_are_filtered() {
             after_compaction: false,
         },
     ];
-    assert_eq!(codex_native_cutoff(&native, 2000, "check PR #123"), 1);
+    assert_eq!(codex_native_cutoff(&native, 2000, "check PR #123", 0), 1);
 }

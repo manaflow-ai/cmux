@@ -1654,8 +1654,8 @@ function shapedTurn(
     if (sent && sentDated(sent, user, rows, start, end)) {
       held.splice(held.length - 1, 0, { id: `${DATE}-${sent.id}`, version: 1, at: sent.at, kind: DATE });
     }
-    // Other agents' messages that started a finished turn are its "Worked for"'s first entries (``isAgentPrompt``): hidden while closed, under its line while open, in time order before the work. While running, or with nothing to fold (a lone reply), they stay visible as its prompt.
-    const worked = !live && foldStyle.conclusion && isAgentPrompt(user) ? fold(body, user) : -1;
+    // Other agents' messages and harness-written rows that started a finished turn are its "Worked for"'s first entries (`foldsAsWork`): hidden while closed, under its line while open, in time order before the work. While running, or with nothing to fold (a lone reply), they stay visible as its prompt.
+    const worked = !live && foldStyle.conclusion && foldsAsWork(user) ? fold(body, user) : -1;
     if (worked >= 0) {
       if (body[worked]!.foldOpen) body.splice(worked + 1, 0, user);
       drawnUser.length = 0;
@@ -2869,6 +2869,7 @@ function shapeTurn(
         named ? sent() * 1_000 + received + 1 : 0,
       );
       const runsVersion = workedRuns.length ? mixVersion(labelVersion, workKey(workedRuns)) : labelVersion;
+      const emptyFold = holdsHeader || (!promptOnly && work.flatMap(withoutDrafts).length === 0);
       const worked: AcpmuxRow = {
         id,
         // What the label names (`named`, the `header` arm's work, the counted calls, each by `workKey`)
@@ -2876,7 +2877,8 @@ function shapeTurn(
         version: foldCalls.length ? mixVersion(runsVersion, workKey(foldCalls)) : runsVersion,
         at: from,
         kind: WORKED,
-        foldOpen: open,
+        foldOpen: emptyFold ? false : open,
+        ...(emptyFold && { foldEmpty: true as const }),
         status: final ? summary.status : "completed",
         toolCount,
         ...(named && { workedMessages: { sent: sent(), received } }),
@@ -2907,7 +2909,7 @@ function shapeTurn(
           style.runs,
           !style.conclusion,
         );
-      if (open && !promptOnly)
+      if (open && !promptOnly && !emptyFold)
         shaped.push(
           // The answer between `before` and `after` is a seam: runs on either side stay apart.
           ...[...merge(before), ...(inPlace ? [said] : []), ...merge(after)].flatMap(withoutDrafts).map((row) => ({
@@ -3046,9 +3048,13 @@ function shapeTurn(
     if (turn[at]!.kind === "turnSummary") lastSummary = at - end - 1;
   const offers = retryable && !live;
   // A late/replayed result can sit beside the stopped turn. Only a summary with this turn's identity
-  // may authorize Continue; legacy records without ids keep the old behavior.
+  // (or an auto-resume retry continuation of this turn) may authorize Continue; legacy records without
+  // ids keep the old behavior.
   const summaryBelongsToTurn =
-    summary.turnId === undefined || user.turnId === undefined || summary.turnId === user.turnId;
+    summary.turnId === undefined ||
+    user.turnId === undefined ||
+    summary.turnId === user.turnId ||
+    /~resume-\d+$/.test(summary.promptId ?? "");
   const resumable = offers && lastSummary < 0 && summaryBelongsToTurn && isStopped(summary);
   // A failed last turn gets Continue when it did work or has no prompt to resend; one where nothing
   // ran gets Retry (errorRecovery.ts). A notice-started turn has no prompt, so it gets Continue;
@@ -5686,7 +5692,7 @@ export function toggleTurnFold(
 
 const closedTurnFoldKey = (id: string) => `${CLOSED_TURN_FOLD}${id}`;
 
-/// A continued stop or an intermediate summary before a hidden retry/cache-compaction continuation
+/// A continued stop or a non-completed intermediate summary before a hidden retry continuation
 /// is bookkeeping, not the summary deciding the turn's final fold state.
 function hidesContinuedSummary(rows: readonly AcpmuxRow[], at: number, last: boolean): boolean {
   const row = rows[at]!;
@@ -5694,7 +5700,10 @@ function hidesContinuedSummary(rows: readonly AcpmuxRow[], at: number, last: boo
   const tail = rows.slice(at + 1);
   if (row.continued)
     return tail.some(continuesTurn) || (last && !tail.some((later) => later.kind === "turnSummary"));
-  return tail.some((later) => later.kind === "user" && continuesTurn(later) && later.incoming?.kind === "hidden");
+  return (
+    row.status !== "completed" &&
+    tail.some((later) => later.kind === "user" && continuesTurn(later) && later.incoming?.kind === "hidden")
+  );
 }
 
 /// A turn's fold that draws open until a click closes it: one over an agent's message the turn only

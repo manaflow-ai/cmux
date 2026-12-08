@@ -432,11 +432,15 @@ pub(super) fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64
 /// native Codex rollout text matches `events-index` prompt text even when wrapped.
 fn strip_agent_wrapper(text: &str) -> &str {
     let trimmed = text.trim();
-    if let Some(rest) = trimmed.strip_prefix("From another agent (")
-        && let Some(colon) = rest.find(":\n").or_else(|| rest.find(": "))
-        && rest[..colon].contains("not the ")
-    {
-        return rest[colon + 2..].trim();
+    if let Some(rest) = trimmed.strip_prefix("From another agent (") {
+        let first_line_end = rest.find('\n').unwrap_or(rest.len());
+        let colon =
+            [rest.find(":\n"), rest[..first_line_end].find(": ")].into_iter().flatten().min();
+        if let Some(colon) = colon
+            && rest[..colon].contains("not the ")
+        {
+            return rest[colon + 2..].trim();
+        }
     }
     trimmed
 }
@@ -462,6 +466,7 @@ fn codex_native_cutoff(
     native: &[NativePromptEntry],
     first_event_at: u64,
     first_event_text: &str,
+    depth: u32,
 ) -> usize {
     let want = strip_agent_wrapper(first_event_text);
     let first_sec = first_event_at / 1000;
@@ -477,9 +482,13 @@ fn codex_native_cutoff(
                 }
             }
         }
-        // 2. Exact text match regardless of timestamp (handles missing/clock-skewed timestamps).
+        // 2. Timestamp-agnostic text match only on depth 0 or entries lacking timestamps so a
+        // common prompt ("continue", "yes") in an older ancestor rollout (`depth >= 1`) never
+        // truncates the rest of that ancestor file.
         for (idx, entry) in native.iter().enumerate().rev() {
-            if codex_text_matches(&entry.text, want) {
+            if (depth == 0 || first_sec == 0 || entry.at == 0)
+                && codex_text_matches(&entry.text, want)
+            {
                 return idx;
             }
         }
@@ -492,10 +501,16 @@ fn codex_native_cutoff(
             }
         }
     }
-    // If all native entries have timestamps <= first_event_at and none matched, avoid duplicating
-    // when native count <= 200 (likely completely replayed); only prepend strictly older entries.
+    // 4. All remaining dated entries are <= first_event_at: keep strictly older entries (and on
+    // older ancestor rollouts `depth >= 1`, do not drop entries just because one entry lacks a
+    // timestamp).
     if first_sec > 0 {
-        native.iter().take_while(|e| e.at > 0 && (e.at / 1000) < first_sec).count()
+        native
+            .iter()
+            .take_while(|e| if e.at == 0 { depth > 0 } else { (e.at / 1000) < first_sec })
+            .count()
+    } else if depth > 0 {
+        native.len()
     } else {
         0
     }
@@ -581,7 +596,7 @@ fn build_prompt_index(
         // `events-index` records and must never re-emit prompts already present in `events-index`.
         let slice_len = match (outcome.family, first_event) {
             (TranscriptFamily::Codex, Some((ev_at, ev_text))) => {
-                codex_native_cutoff(&outcome.entries, ev_at, ev_text)
+                codex_native_cutoff(&outcome.entries, ev_at, ev_text, outcome.depth)
             }
             _ => outcome.entries.len(),
         };

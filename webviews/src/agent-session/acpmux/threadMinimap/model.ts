@@ -33,6 +33,9 @@ export type MinimapTurn = {
   /// The user row's index in the transcript rows (and the layout's tops).
   index: number;
   id: string;
+  /// Authoritative bookmark seq (positive log seq or negative native seq) when overlaid on a
+  /// backbone prompt whose loaded row id is not `user-<seq>` (e.g. v2 `row-N`).
+  markSeq?: number;
   /// The turn's stable key (turnKey): session id plus promptId, else row id (rows are `user-<seq>` per
   /// session; `at` is unstable across snapshots). Bookmarks use the row id's seq (bookmarks.ts).
   key: string;
@@ -615,7 +618,10 @@ function forgetLeftCards(prompt: AcpmuxRow, read: number): void {
 }
 
 /// What a turn's rail tick shows: its prompt, by key. It changes only when the prompt does, not as the previewed reply streams.
-export type MinimapTick = Pick<MinimapTurn, "key" | "id" | "prompt" | "from" | "others" | "members" | "side">;
+export type MinimapTick = Pick<
+  MinimapTurn,
+  "key" | "id" | "markSeq" | "prompt" | "from" | "others" | "members" | "side"
+>;
 
 /// Who sent a prompt that is not the person's (conversation/incomingMessage.ts): another session's message, or acpmux's inbox notice of several. The rail keeps their ticks, set apart from the person's own (Leo, 2026-10-27: "Messages sent from other sessions, like do they really need to be forming a part of the side area? Like shouldn't they be designated as like a special sort of thing?").
 export function promptSender(row: AcpmuxRow): string | undefined {

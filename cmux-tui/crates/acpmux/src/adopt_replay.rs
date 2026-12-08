@@ -398,17 +398,17 @@ fn push_text(
     let Some(turn) = turns.last_mut() else { return };
     turn.answer_at = at.or(turn.answer_at);
     let after_tools = turn.tools.len();
+    let mut seg = text.clone();
+    if seg.len() > answer_limit {
+        let mut cut = answer_limit;
+        while !seg.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        seg.truncate(cut);
+    }
     // Keep ordered segments (bounded in count and total bytes) so native replay preserves
     // exact chronological interleaving between narration, tool calls, and final answers.
     if turn.texts.len() < MAX_TOOLS {
-        let mut seg = text.clone();
-        if seg.len() > answer_limit {
-            let mut cut = answer_limit;
-            while !seg.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            seg.truncate(cut);
-        }
         if let Some(prev) = turn.texts.last_mut()
             && prev.after_tools == after_tools
             && prev.commentary == commentary
@@ -431,19 +431,38 @@ fn push_text(
     } else if !commentary {
         // Always keep the final answer even on giant turns with hundreds of narration segments.
         if let Some(last) = turn.texts.last_mut() {
-            *last = PastText { text: text.clone(), at, after_tools, commentary: false };
+            if last.after_tools == after_tools && !last.commentary {
+                if !last.text.is_empty() {
+                    last.text.push_str("\n\n");
+                }
+                last.text.push_str(&seg);
+                if last.text.len() > answer_limit {
+                    let mut cut = answer_limit;
+                    while !last.text.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    last.text.truncate(cut);
+                }
+                last.at = at.or(last.at);
+            } else {
+                *last = PastText { text: seg, at, after_tools, commentary: false };
+            }
         }
     }
-    if !turn.answer.is_empty() {
-        turn.answer.push_str("\n\n");
-    }
-    turn.answer.push_str(&text);
-    if turn.answer.len() > answer_limit {
-        let mut cut = answer_limit;
-        while !turn.answer.is_char_boundary(cut) {
-            cut -= 1;
+    // Keep `turn.answer` strictly for non-commentary answers so chat-list previews and legacy
+    // answer-only callers are never polluted by mid-turn narration.
+    if !commentary {
+        if !turn.answer.is_empty() {
+            turn.answer.push_str("\n\n");
         }
-        turn.answer.truncate(cut);
+        turn.answer.push_str(&text);
+        if turn.answer.len() > answer_limit {
+            let mut cut = answer_limit;
+            while !turn.answer.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            turn.answer.truncate(cut);
+        }
     }
 }
 
@@ -490,7 +509,7 @@ fn claude_steps(record: &Value, at: Option<u64>) -> Vec<Step> {
             // intermediate work narration, never the final assistant answer.
             let is_commentary = stop_reason == Some("tool_use") || has_tools;
             let mut steps = Vec::new();
-            let mut tool_iter = tool_uses.into_iter();
+            let mut tool_iter = tool_uses.into_iter().peekable();
             if let Some(blocks) = content.as_array() {
                 let mut pending_text = String::new();
                 let flush_text = |buf: &mut String, out: &mut Vec<Step>| {
@@ -512,9 +531,17 @@ fn claude_steps(record: &Value, at: Option<u64>) -> Vec<Step> {
                             }
                         }
                         Some("tool_use") => {
-                            flush_text(&mut pending_text, &mut steps);
-                            if let Some(tool) = tool_iter.next() {
-                                steps.push(Step::Tool(tool));
+                            // `claude_tool_uses` intentionally skips TodoWrite and malformed blocks;
+                            // match by tool call id so skipped blocks never pull later tools ahead
+                            // of intermediate text.
+                            let block_id = block.get("id").and_then(Value::as_str);
+                            if let (Some(bid), Some(next)) = (block_id, tool_iter.peek())
+                                && next.id == bid
+                            {
+                                flush_text(&mut pending_text, &mut steps);
+                                if let Some(tool) = tool_iter.next() {
+                                    steps.push(Step::Tool(tool));
+                                }
                             }
                         }
                         _ => {}
@@ -701,7 +728,6 @@ fn codex_item_step(record: &Value) -> Option<Step> {
         }
         "assistant" => match payload.get("phase").and_then(Value::as_str) {
             None | Some("final_answer") => Some(Step::Answer(text)),
-            Some("commentary") => Some(Step::Commentary(text)),
             Some(_) => None,
         },
         _ => None,

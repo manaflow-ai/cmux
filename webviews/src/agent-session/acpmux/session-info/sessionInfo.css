@@ -292,19 +292,6 @@
 .acpmux-session-info[data-placement="overlay"][data-presence="leaving"] {
   --ui-enter-distance: 12px;
 }
-@media (prefers-reduced-motion: reduce) {
-  .acpmux-session-info[data-placement][data-presence] {
-    --ui-enter-distance: 0px;
-    --ui-enter-x: 0;
-    --ui-enter-y: 0;
-  }
-}
-:root:is([data-cmux-motion="reduced"], [data-agent-motion="reduced"], [data-agent-move="instant"])
-  .acpmux-session-info[data-placement][data-presence] {
-  --ui-enter-distance: 0px;
-  --ui-enter-x: 0;
-  --ui-enter-y: 0;
-}
 .acpmux-session-info[data-resizing] {
   user-select: none;
 }
@@ -1908,6 +1895,19 @@ ul > li.acpmux-session-info-rows-rest {
 }
 .acpmux-session-info[data-placement="inline"][data-presence="leaving"] {
   --ui-enter-y: -6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-session-info[data-placement][data-presence] {
+    --ui-enter-distance: 0px;
+    --ui-enter-x: 0;
+    --ui-enter-y: 0;
+  }
+}
+:root:is([data-cmux-motion="reduced"], [data-agent-motion="reduced"], [data-agent-move="instant"])
+  .acpmux-session-info[data-placement][data-presence] {
+  --ui-enter-distance: 0px;
+  --ui-enter-x: 0;
+  --ui-enter-y: 0;
 }
 .acpmux-session-info[data-placement="inline"] .acpmux-session-info__resize {
   display: none;

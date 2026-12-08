@@ -88,12 +88,14 @@ export class HoverWave {
     this.target = Math.max(0, Math.min(this.rows(), focus));
     const now = performance.now();
     if (!this.active) {
-      // Arriving: the bump starts at the pointer, grown in from rest.
+      // Arriving: the bump starts at the pointer, grown in from rest, and paints its initial
+      // frame synchronously so magnification and active tone land on the exact same paint.
       this.active = true;
       this.focus = this.target;
       this.startedAt = now;
       this.lastAt = now;
       rail.setAttribute(WAVE_ATTRIBUTE, "");
+      this.draw(waveAmplitude(0));
     }
     if (this.frame !== undefined) return;
     rail.setAttribute(WAVE_STATE_ATTRIBUTE, "moving");
@@ -225,8 +227,11 @@ export class ZipperWave {
     }
     if (row === this.hovered) return;
     this.hovered = row;
-    zipRetarget(this.motions, row, rows, zipClock());
-    this.schedule(rail);
+    const now = zipClock();
+    zipRetarget(this.motions, row, rows, now);
+    // Paint the new hovered target synchronously in the same layout frame as `data-tone="active"`
+    // so the magnified bar and white highlight can never lag a frame apart during fast sweeps.
+    this.paint(rail, now);
   }
 
   /// The list scrolled under a still pointer at `row`: the hovered row follows it.
@@ -264,6 +269,24 @@ export class ZipperWave {
     this.written.clear();
   }
 
+  private paint(rail: HTMLElement, now: number): void {
+    const values = zipStep(this.motions, this.hovered, now);
+    this.draw(values);
+    // Ticks back at rest drop out; their property is already gone (`draw`).
+    for (const [index, motion] of this.motions)
+      if (motion.to === 0 && now - motion.start >= motion.ms) this.motions.delete(index);
+    if (!zipSettled(this.motions, now)) {
+      this.schedule(rail);
+    } else {
+      if (this.frame !== undefined) {
+        cancelAnimationFrame(this.frame);
+        this.frame = undefined;
+      }
+      if (this.hovered === undefined) this.leave();
+      else rail.setAttribute(WAVE_STATE_ATTRIBUTE, "still");
+    }
+  }
+
   private schedule(rail: HTMLElement): void {
     if (this.frame !== undefined) return;
     rail.setAttribute(WAVE_STATE_ATTRIBUTE, "moving");
@@ -273,15 +296,9 @@ export class ZipperWave {
   private readonly step = () => {
     this.frame = undefined;
     if (!this.on) return;
-    const now = zipClock();
-    const values = zipStep(this.motions, this.hovered, now);
-    this.draw(values);
-    // Ticks back at rest drop out; their property is already gone (`draw`).
-    for (const [index, motion] of this.motions)
-      if (motion.to === 0 && now - motion.start >= motion.ms) this.motions.delete(index);
-    if (!zipSettled(this.motions, now)) this.frame = requestAnimationFrame(this.step);
-    else if (this.hovered === undefined) this.leave();
-    else this.rail()?.setAttribute(WAVE_STATE_ATTRIBUTE, "still");
+    const rail = this.rail();
+    if (!rail) return;
+    this.paint(rail, zipClock());
   };
 
   private draw(values: Map<number, number>): void {

@@ -276,8 +276,20 @@ export function bindBackbone(
     const turn = loadedTurns[i]!;
     const tick = loadedTicks[i] ?? turn;
     const stableKey = indexedKey(backbone, sessionId, idx);
-    boundTurns.set(idx, turn.key === stableKey ? turn : { ...turn, key: stableKey });
-    boundTicks.set(idx, tick.key === stableKey ? tick : { ...tick, key: stableKey });
+    const backboneSeq = PromptHeads.seq(backbone, idx);
+    const markSeq = Number.isSafeInteger(backboneSeq) && backboneSeq !== 0 ? backboneSeq : undefined;
+    boundTurns.set(
+      idx,
+      turn.key === stableKey && turn.markSeq === markSeq
+        ? turn
+        : { ...turn, key: stableKey, ...(markSeq !== undefined ? { markSeq } : {}) },
+    );
+    boundTicks.set(
+      idx,
+      tick.key === stableKey && tick.markSeq === markSeq
+        ? tick
+        : { ...tick, key: stableKey, ...(markSeq !== undefined ? { markSeq } : {}) },
+    );
     boundIndices.push(idx);
   }
   boundIndices.sort((a, b) => a - b);

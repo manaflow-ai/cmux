@@ -631,6 +631,44 @@ function ThreadMinimapView({
   );
   const dismiss = preview.dismiss;
   const [scrubbing, setScrubbing] = useState(false);
+  /// Optimistic local rail position while scrubbing or waiting for a rail-initiated jump to settle
+  /// on the right-hand transcript scroller. Keeping the rail's lit position pinned to this target
+  /// prevents a second lagging white `current` indicator from chasing behind the pointer while the
+  /// transcript catches up.
+  const [railTarget, setRailTarget] = useState<{ sessionId?: string; row: number } | undefined>(undefined);
+  const railTargetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scrubJumpFrame = useRef<number | undefined>(undefined);
+  const scrubJumpIndex = useRef<number | undefined>(undefined);
+  const clearRailTarget = useCallback(() => {
+    if (railTargetTimer.current !== undefined) {
+      clearTimeout(railTargetTimer.current);
+      railTargetTimer.current = undefined;
+    }
+    setRailTarget(undefined);
+  }, []);
+  const pinRailTarget = useCallback(
+    (row: number, armTimer: boolean) => {
+      if (railTargetTimer.current !== undefined) {
+        clearTimeout(railTargetTimer.current);
+        railTargetTimer.current = undefined;
+      }
+      setRailTarget({ sessionId, row });
+      if (armTimer) {
+        railTargetTimer.current = setTimeout(() => {
+          railTargetTimer.current = undefined;
+          setRailTarget(undefined);
+        }, 1_500);
+      }
+    },
+    [sessionId],
+  );
+  useEffect(
+    () => () => {
+      if (railTargetTimer.current !== undefined) clearTimeout(railTargetTimer.current);
+      if (scrubJumpFrame.current !== undefined) cancelAnimationFrame(scrubJumpFrame.current);
+    },
+    [],
+  );
   const [, setBandMoves] = useState(0);
   // Read at mount too, so the ticks' entrance (threadMinimap.css) does not run under the app's gate.
   const [reduce, setReduce] = useState(reducedMotion);
@@ -896,14 +934,19 @@ function ThreadMinimapView({
     // Captured, so it runs before the transcript's scroll handler and that render finds the band
     // drawn. A wheel glide or jump (scrollMotion.ts) writes the offset in a frame callback whose scroll
     // event comes a frame late, so it announces its write in that frame too.
+    const manualScroll = () => clearRailTarget();
     node.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    node.addEventListener("wheel", manualScroll, { capture: true, passive: true });
+    node.addEventListener("touchstart", manualScroll, { capture: true, passive: true });
     node.addEventListener(MOTION_SCROLL_EVENT, moved);
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       node.removeEventListener("scroll", scrolled, { capture: true });
+      node.removeEventListener("wheel", manualScroll, { capture: true });
+      node.removeEventListener("touchstart", manualScroll, { capture: true });
       node.removeEventListener(MOTION_SCROLL_EVENT, moved);
     };
-  }, [scroller]);
+  }, [scroller, clearRailTarget]);
 
   // Wheel over a self-scrolling list is the rail's (railWheel.ts). This capture listener stops it
   // before the transcript's bubbling wheel listeners (glide, fold release, older pages, step reader);
@@ -1855,18 +1898,32 @@ function ThreadMinimapView({
     drawnWithout.current =
       !shown && (arm !== "compact" || promptIndexPending || known < MIN_PROMPTS) ? { sessionId } : undefined;
   });
+  // Hand control back to the transcript's scroll band once the scroller lands on our rail target
+  // (or the session switches), keeping the rail locked with zero lagging second white indicator.
+  useLayoutEffect(() => {
+    if (!railTarget) return;
+    if (railTarget.sessionId !== sessionId) {
+      clearRailTarget();
+      return;
+    }
+    if (!scrubbing && !pressHeld && railTarget.row >= onScreen.lit && railTarget.row <= onScreen.end) {
+      clearRailTarget();
+    }
+  }, [railTarget, sessionId, scrubbing, pressHeld, onScreen.lit, onScreen.end, clearRailTarget]);
+
   // Single source of truth: `wave` is purely a visual projection of React's `hovered` state.
   // Driving it from one layout effect instead of imperative event handlers makes it impossible for
-  // the widened tick to drift from `hovered` or stay stuck after leave/blur/hide/scrub.
+  // the widened tick to drift from `hovered` or stay stuck after leave/blur/hide/scrub. During
+  // active scrubbing, leave the trailing wave off so ticks snap instantly under the pointer.
   useLayoutEffect(() => {
     if (!wave) return;
-    if (reduce || !shown) {
+    if (reduce || !shown || scrubbing) {
       wave.leave();
       return;
     }
     if (held.hovered !== undefined) wave.aimRow(held.hovered);
     else wave.release();
-  }, [wave, held.hovered, reduce, shown]);
+  }, [wave, held.hovered, reduce, shown, scrubbing]);
   useLayoutEffect(() => {
     const went = wasShown.current && !shown;
     wasShown.current = shown;
@@ -1908,6 +1965,18 @@ function ThreadMinimapView({
     pressing.current = false;
     scrub.current = undefined;
     setPressHeld(false);
+    if (scrubJumpFrame.current !== undefined) {
+      cancelAnimationFrame(scrubJumpFrame.current);
+      scrubJumpFrame.current = undefined;
+    }
+    const pendingIndex = scrubJumpIndex.current;
+    scrubJumpIndex.current = undefined;
+    if (pendingIndex !== undefined) {
+      pinRailTarget(pendingIndex, true);
+      jump(pendingIndex, "scrub");
+    } else if (state.at !== undefined) {
+      pinRailTarget(state.at, true);
+    }
     if (!state.moved) return;
     // A drag's click never jumps. The next press clears it, not a timer: a slow frame can run a timer between pointerup and click.
     if (how === "up" || how === "cancel") swallowClick.current = true;
@@ -2125,6 +2194,7 @@ function ThreadMinimapView({
                 setPressHeld(true);
                 railBrowsing.current = undefined;
                 setCardRow(index);
+                pinRailTarget(index, true);
                 jump(index, "click");
               }
               // The press ends wherever released: on the rail, off it (before capture), or where the page never hears it (another window, lost focus), so a later hover can't scrub.
@@ -2170,7 +2240,21 @@ function ThreadMinimapView({
               state.at = index;
               setHovered(index);
               setCardRow(index);
-              jump(index, "scrub");
+              pinRailTarget(index, false);
+              // Decouple right-hand transcript scrolling from pointermove frequency: keep the rail
+              // locked to every pointer event immediately and coalesce transcript jumps to one per frame.
+              scrubJumpIndex.current = index;
+              if (typeof requestAnimationFrame !== "function") {
+                scrubJumpIndex.current = undefined;
+                jump(index, "scrub");
+              } else if (scrubJumpFrame.current === undefined) {
+                scrubJumpFrame.current = requestAnimationFrame(() => {
+                  scrubJumpFrame.current = undefined;
+                  const latest = scrubJumpIndex.current;
+                  scrubJumpIndex.current = undefined;
+                  if (latest !== undefined) jump(latest, "scrub");
+                });
+              }
             }}
           >
             <TickList
@@ -2180,8 +2264,20 @@ function ThreadMinimapView({
               hovered={magnified}
               focused={focused}
               active={active}
-              first={onScreen.lit}
-              last={onScreen.end}
+              first={
+                scrubbing
+                  ? (hovered ?? onScreen.lit)
+                  : railTarget && railTarget.sessionId === sessionId
+                    ? railTarget.row
+                    : onScreen.lit
+              }
+              last={
+                scrubbing
+                  ? (hovered ?? onScreen.end)
+                  : railTarget && railTarget.sessionId === sessionId
+                    ? railTarget.row
+                    : onScreen.end
+              }
               listFirst={listFirst}
               described={showCard ? cardRow : undefined}
               cardId={cardId}
