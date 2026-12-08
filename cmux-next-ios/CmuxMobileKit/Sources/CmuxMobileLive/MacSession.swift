@@ -62,6 +62,9 @@ final class MacSession {
     /// Why the chat (acpmux) channel failed on the current link, shown in the status line.
     var chatsError: String?
     var daemonError: String?
+    /// Binds a list the Mac's host refused as unavailable (cmux on it stopped or restarting) again, with backoff and no
+    /// last try, while its link stays this Mac's (`LiveCoordinator+WorkspacesRefusal.swift`).
+    var workspacesRefusalRetry: Task<Void, Never>?
     var workspacesTimeout: Task<Void, Never>?
     /// The workspaces bound again by themselves after their channel was lost on `link`, a link that
     /// stays up (bounded, `RetryBounds.workspacesRebindDelay`). One per session, and only for its

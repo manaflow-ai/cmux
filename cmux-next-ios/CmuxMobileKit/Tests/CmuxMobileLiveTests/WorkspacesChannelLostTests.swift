@@ -89,6 +89,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var opens: [ObjectIdentifier: Int] = [:]
         var updates: [ObjectIdentifier: Int] = [:]
         var refusesDaemon = false
+        var refusalCode = "refused"
         var holdsDaemon = false
         var closesNewDaemonChannels = false
         var mutesDaemon = false
@@ -108,6 +109,11 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     var refusesDaemon: Bool {
         get { locked { $0.refusesDaemon } }
         set { locked { $0.refusesDaemon = newValue } }
+    }
+    /// The code the Mac's host refuses a `daemon` channel with (``refusesDaemon``): `unpaired`, `unavailable`, ...
+    var refusalCode: String {
+        get { locked { $0.refusalCode } }
+        set { locked { $0.refusalCode = newValue } }
     }
     /// Each new `daemon` open waits for ``releaseHeld()``.
     var holdsDaemon: Bool {
@@ -211,12 +217,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 
     fileprivate func openDaemon(on link: Link) async throws -> any LinkChannel {
         let key = ObjectIdentifier(link)
-        let (refuses, holds) = locked { state -> (Bool, Bool) in
+        let (refuses, holds, code) = locked { state -> (Bool, Bool, String) in
             state.opens[key, default: 0] += 1
-            return (state.refusesDaemon, state.holdsDaemon)
+            return (state.refusesDaemon, state.holdsDaemon, state.refusalCode)
         }
         if holds { await withCheckedContinuation { continuation in locked { $0.heldOpens.append(continuation) } } }
-        if refuses { throw LinkError(code: "refused", message: "the Mac refused the daemon channel") }
+        if refuses { throw LinkError(code: code, message: "the Mac refused the daemon channel") }
         let channel = try await link.inner.openChannel(service: "daemon", args: [:])
         let closable = MacClosableChannel(channel, starting: startsDaemon) { [weak self] data in self?.saw(data, on: key) }
         let closes = locked { state -> Bool in

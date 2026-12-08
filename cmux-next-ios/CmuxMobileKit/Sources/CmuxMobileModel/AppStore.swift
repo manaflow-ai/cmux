@@ -142,6 +142,8 @@ public final class AppStore {
     public var macConnection: [String: MacConnection] = [:]
     /// Live mode: Macs still starting cmux while this phone waits for their list (``MacStarting``).
     public internal(set) var macStarting: [String: MacStarting] = [:]
+    /// Live mode: Macs whose host refused this phone's workspace list while the link is up (``MacWorkspacesRefusal``).
+    public internal(set) var macWorkspacesRefusal: [String: MacWorkspacesRefusal] = [:]
     /// Live mode: which offline Macs this phone can start cmux on, and each start it asked for (``MacStarts``).
     public var macStarts = MacStarts()
     /// Asks a Mac to start cmux (the offline empty state's Start cmux); the live coordinator sets it.
