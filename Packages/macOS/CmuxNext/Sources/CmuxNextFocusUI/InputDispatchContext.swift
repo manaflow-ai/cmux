@@ -39,6 +39,10 @@ public final class InputDispatchContext {
     private let uptime: () -> TimeInterval
     /// When the last scroll event was dispatched here, on ``uptime``.
     private var lastScroll: TimeInterval?
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The events dispatched here since launch (``debugReport``).
+    public private(set) var debugCounts = DebugCounts()
+    #endif
 
     /// A context with no event being dispatched.
     ///
@@ -92,10 +96,51 @@ public final class InputDispatchContext {
         defer {
             let dispatch = stack.removeLast()
             if dispatch.isScroll { scrollFrames.end(target: dispatch.layoutTook ? .layout : .content) }
+            #if DEBUG || CMUX_BENCH_HOOKS
+            debugCounts.count(event.type, layoutTook: dispatch.layoutTook)
+            #endif
         }
         return try body()
     }
 }
+
+#if DEBUG || CMUX_BENCH_HOOKS
+extension InputDispatchContext {
+    /// The events dispatched through a context since launch, by kind: how a bench proves that the input it synthesized
+    /// reached the context the app asks whether a person's input is under way (`debug.input_dispatch`). Each event
+    /// counts when its dispatch ends.
+    public struct DebugCounts: Sendable, Equatable {
+        public var scrolls = 0
+        /// Of ``scrolls``, those the layout took (``InputDispatchContext/noteLayoutTookScroll()``).
+        public var scrollsLayoutTook = 0
+        public var keyDowns = 0
+        /// Mouse-button presses, any button.
+        public var clicks = 0
+        /// Every other event: key-ups, moves, drags, releases, flag changes.
+        public var others = 0
+
+        public init() {}
+
+        mutating func count(_ type: NSEvent.EventType, layoutTook: Bool) {
+            switch type {
+            case .scrollWheel: scrolls += 1; if layoutTook { scrollsLayoutTook += 1 }
+            case .keyDown: keyDowns += 1
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown: clicks += 1
+            default: others += 1
+            }
+        }
+    }
+
+    /// `debug.input_dispatch`'s part from this context: whether an event is in dispatch now, whether a scroll or any
+    /// input is under way (``scrollUnderWay``, ``inputUnderWay``: what background work asks before it runs), and the
+    /// counts since launch. A bench reads it before and after the input it synthesizes.
+    public var debugReport: [String: Any] {
+        ["in_dispatch": event != nil, "scroll_under_way": scrollUnderWay, "input_under_way": inputUnderWay,
+         "dispatched": ["scrolls": debugCounts.scrolls, "scrolls_layout_took": debugCounts.scrollsLayoutTook,
+                        "key_downs": debugCounts.keyDowns, "clicks": debugCounts.clicks, "others": debugCounts.others]]
+    }
+}
+#endif
 
 /// Which part of a scroll `event` is: momentum first (a coast carries no gesture phase), then the gesture
 /// phase, and a mouse-wheel notch when it has neither.

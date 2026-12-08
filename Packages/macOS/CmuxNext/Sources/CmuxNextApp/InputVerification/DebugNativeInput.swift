@@ -2,6 +2,8 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextAgentPane
+import CmuxNextSettings
+import CmuxNextWakeups
 
 /// How DEBUG automation (`debug.key`, `debug.agent_pane click`) delivers a synthesized native
 /// event so that it is input as the app sees a real one, local event monitors included (the agent
@@ -21,6 +23,16 @@ enum DebugNativeInput {
     static func sendThroughApp(_ events: [NSEvent]) {
         SyntheticInput.register(events)
         for event in events { NSApp.sendEvent(event) }
+    }
+
+    /// `debug.input_dispatch`, read by a bench around the input it synthesizes: the dispatch context's report, whether
+    /// the interactivity policy holds background work for input now (its local event monitor), and the focus moves the
+    /// active window counted as the person's. Input that entered where a person's does moves all three.
+    static func report(_ services: AppServices) -> JSONValue? {
+        var report = services.inputDispatch.debugReport
+        report["interacting"] = Interactivity.isInteracting
+        report["person_intents"] = Int(services.windows.active?.focus.personIntents.count ?? 0)
+        return JSONValue(foundation: report)
     }
 
     /// The agent panes' gesture monitors in `window`, on `event` (each pane decides by its own
