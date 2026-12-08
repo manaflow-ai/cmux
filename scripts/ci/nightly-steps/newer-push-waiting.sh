@@ -11,7 +11,7 @@ head=""
 ref=refs/heads/nightly-next
 if refs="$(bash "$here/../timeout.sh" 30 git -c protocol.version=2 ls-remote --heads --refs \
   "${NIGHTLY_NEXT_REMOTE:-https://github.com/$REPOSITORY}" "$ref")"; then
-  head="$(awk -v ref="$ref" '$2 == ref { print $1; exit }' <<< "$refs")"
+  head="$(awk -v ref="$ref" '$2 == ref { print $1; exit }' < <(printf '%s\n' "$refs"))"
 fi
 if [[ "$head" =~ ^[0-9a-f]{40}$ && "$head" != "$TIP_SHA" ]]; then
   echo "NEWER_PUSH_WAITING=1" >> "$GITHUB_ENV"
