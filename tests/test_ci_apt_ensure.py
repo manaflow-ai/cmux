@@ -17,6 +17,10 @@ installed zsh (cmux#75578, tooling-tests jobs 146025129491 and 146079193268, 202
 
 from __future__ import annotations
 
+# The script passes `-o Acquire::...=N` network limits to apt-get; the stubs read the call without them.
+STRIP_APT_OPTIONS = ('a=(); while [ $# -gt 0 ]; do if [ "$1" = -o ]; then shift 2; else a+=("$1"); shift; fi; done; '
+                     'set -- "${a[@]}"\n')
+
 import os
 import re
 import stat
@@ -68,6 +72,7 @@ class AptEnsureTest(unittest.TestCase):
                        f'grep -qx -- "${{@: -1}}" {state} && printf installed || exit 1\n')
             # apt-get install -y P...: records the call and marks each package installed.
             write_stub(stubs, "apt-get",
+                       STRIP_APT_OPTIONS +
                        f'echo "apt-get $*" >> {calls}\n'
                        f'if [ "$1" = install ]; then shift 2; printf "%s\\n" "$@" >> {state}; fi\n')
             write_stub(stubs, "sudo",
@@ -112,6 +117,7 @@ class AptEnsureTest(unittest.TestCase):
             # apt-get holds the lists and dpkg locks while it runs; a second apt-get meanwhile fails on them, and an
             # install that could not update first finds no candidate, as on a fresh runner whose lists are empty.
             write_stub(stubs, "apt-get",
+                       STRIP_APT_OPTIONS +
                        f'echo "apt-get $*" >> {calls}\n'
                        f'mkdir {held} 2>/dev/null || {{ echo "E: Could not get lock {held}" >&2; exit 100; }}\n'
                        f'sleep 0.5\n'
