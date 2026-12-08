@@ -59,7 +59,7 @@ public final class SettingsIntegrationsHub: PageProvider {
     }
 
     @ObservationIgnored private let cli: @MainActor () async -> URL?
-    @ObservationIgnored private let runCLI: @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
+    @ObservationIgnored private let runCLI: @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data)
     /// POSTs `body` to `path` at the platform origin with the person's Cloud bearer (and the team
     /// header when one is named): `(status, body)`.
     @ObservationIgnored private let answerApproval: @MainActor (_ platform: URL, _ team: String?, _ path: String, _ body: Data) async throws -> (Int, Data)
@@ -68,7 +68,7 @@ public final class SettingsIntegrationsHub: PageProvider {
 
     public init(cli: @escaping @MainActor () async -> URL?,
                 answerApproval: @escaping @MainActor (URL, String?, String, Data) async throws -> (Int, Data),
-                runCLI: @escaping @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsIntegrationsHub.run) {
+                runCLI: @escaping @concurrent @Sendable (URL, [String], Data?) async throws -> (Int32, Data, Data) = SettingsIntegrationsHub.run) {
         self.cli = cli
         self.answerApproval = answerApproval
         self.runCLI = runCLI
