@@ -161,8 +161,7 @@ fn malformed_collection(operation: &str, collection: &str) -> ResourceError {
     )
 }
 
-/// Where each screen, pane and tab of a snapshot is, made one time for a
-/// list's filter.
+/// Where each screen, pane and tab of a snapshot is, made one time for a list's filter.
 pub(super) struct SnapshotPathIndex<'a> {
     workspace_by_screen: HashMap<&'a str, &'a str>,
     screen_by_pane: HashMap<&'a str, &'a str>,
