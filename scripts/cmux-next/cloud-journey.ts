@@ -2242,7 +2242,7 @@ async function installPreclaimLogin(api: Api, machine: string, exec: Exec, progr
     if (wrote.status < 200 || wrote.status >= 300 || wrote.body?.ok === false) throw new Error(`preclaim ${index}: credential stage refused`);
     const installed = await exec(preclaimInstallCommand(programs.install(file), file, after));
     removed = true;
-    if (installed.code !== 0) throw new Error(`preclaim ${index}: credential installer refused`);
+    if (installed.code !== 0) throw new Error(`preclaim ${index}: credential ${await installerRefusal(exec, installed.code)}`);
     return installed.stdout;
   } finally {
     // The install exec removes the file itself; only a stage refusal or an exec that never answered leaves it here.
@@ -4988,6 +4988,30 @@ export function loginPrograms(installerSwift: string, provider: "claude" | "code
   };
 }
 
+/** The login installer's own refusals (cloud-journey-login-installer.txt), by exit code. */
+export const INSTALLER_EXITS: Record<number, string> = {
+  70: "not an allowed machine kind, or /etc/cmux/agent-auth.sh missing",
+  71: "the staged file is missing or a symlink, or the exec user is neither root nor cmux",
+  72: "a custom endpoint or key is set (env or ~/.claude/settings.json), the agent is pinned to team auth, or a private write failed",
+};
+
+/**
+ * What the installer's guards read, by name only (never a value that could be a credential), in the installer's own
+ * environment: the conflict variables still set once the model plane's are dropped, the auth pins, the settings keys.
+ */
+export const INSTALLER_PROBE = [
+  ". /etc/cmux/agent-auth.sh >/dev/null 2>&1; cmux_agent_drop_model_plane_env >/dev/null 2>&1",
+  `printf 'user=%s vm-kind=%s claude-auth=%s codex-auth=%s env-set=' "$(id -un)" "$(head -c 64 /etc/cmux/vm-kind 2>/dev/null | tr -d '[:space:]')" "\${CMUX_CLAUDE_AUTH-}" "\${CMUX_CODEX_AUTH-}"`,
+  `for k in ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL CLAUDE_CONFIG_DIR OPENAI_BASE_URL CODEX_HOME CODEX_API_KEY; do [ -n "$(printenv "$k")" ] && printf '%s,' "$k"; done`,
+  `python3 -I -c 'import json,pathlib;p=pathlib.Path("/home/cmux/.claude/settings.json");c=json.loads(p.read_text()) if p.is_file() else {};e=c.get("env") or {};print(" settings-symlink=%s settings-apiKeyHelper=%s settings-env-set=%s" % (p.is_symlink(),"apiKeyHelper" in c,",".join(sorted(k for k in e if e.get(k)))))' 2>&1 | tail -c 400`,
+].join("; ");
+
+/** A refusal that names the guard: the exit code's meaning and the probe's names. Never the installer's own output. */
+export async function installerRefusal(exec: Exec, code: number): Promise<string> {
+  const seen = await exec(INSTALLER_PROBE).then((r) => r.stdout.trim(), (error) => `probe failed: ${(error as Error).message}`);
+  return `installer exit ${code}: ${INSTALLER_EXITS[code] ?? "unexpected exit"} (${seen})`;
+}
+
 /** What the preflight checks, one by one, for a refusal's message: the kind record, the image's launchers, the exec user. */
 export const PREFLIGHT_PROBE =
   `printf 'vm-kind=%s agent-auth.sh=%s user=%s' "$(head -c 64 /etc/cmux/vm-kind 2>/dev/null | tr -d '[:space:]')" ` +
@@ -5412,6 +5436,17 @@ export function startsOnLaunchCredential(o: { modelStub: boolean; provider?: str
  * 4.3 s inside create -> first text (11-22 06:58Z marks) on a path no person's chat takes. It now starts the agent on the
  * launch credential, as the app does (cmux#40159), whenever that path could carry the login at all.
  */
+/**
+ * Whether the model stub's set-up may run beside the login step (cmux#76445) rather than after it. Only for Claude, and
+ * only when the login cannot go through the copy: the stub writes ~/.claude/settings.json ANTHROPIC_BASE_URL, and the
+ * copy's installer (cloud-journey-login-installer.txt) refuses a settings.json that names a custom endpoint, exit 72.
+ * The race failed 3 of 4 hourly prod Claude stub journeys on 2026-12-07 ("pass Claude login :: installer exit 72",
+ * runs 47790118853, 47799567393, 47809452921): the reserved home chat's run copies its login when the spare misses.
+ */
+export function stubBesideLogin(o: { provider?: string; loginMayCopy: boolean }): boolean {
+  return o.provider === "claude" && !o.loginMayCopy;
+}
+
 export function loginPathAfterClaim(o: { receipt: boolean; launchCredential: boolean; launchOnMiss: boolean }): "receipt" | "launch" | "copy" {
   if (o.receipt) return "receipt";
   return o.launchCredential || o.launchOnMiss ? "launch" : "copy";
@@ -8908,7 +8943,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       }
     };
     // Codex keeps the order: its stub set-up writes config.toml, which "Codex names the stub's model" edits after it.
-    const stubEarly = stubWanted && provider === "claude" ? stubSetUp() : null;
+    // A login that may be copied keeps it too (stubBesideLogin): the stub writes settings.json's ANTHROPIC_BASE_URL,
+    // which the copy's installer refuses (exit 72).
+    const loginMayCopy = Boolean(provider && login && !gatewayAny && !only.has("chat") && !only.has("login"))
+      && loginPathAfterClaim({ receipt: false, launchCredential, launchOnMiss }) === "copy";
+    const stubEarly = stubWanted && stubBesideLogin({ provider, loginMayCopy }) ? stubSetUp() : null;
     // Awaited before session_start; a throw is kept for that await, not left unhandled while the login runs.
     stubEarly?.catch(() => {});
     /** The copy path's launcher check, started once the login is installed; the start waits for it. */
@@ -8971,7 +9010,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           const w = await api.raw("POST", `/v1/cloud/machines/${created.id}/fs/write`, { path: file, dataBase64: Buffer.from(login).toString("base64"), mode: 0o644 });
           if (w.status < 200 || w.status >= 300 || w.body?.ok === false) throw new Error(`fs/write: HTTP ${w.status} ${short(w.body?.error?.code ?? "")}`);
           const done = await exec(programs.install(file));
-          if (done.code !== 0) throw new Error(`installer exit ${done.code}`); // its output is never shown: it may name the token
+          if (done.code !== 0) throw new Error(await installerRefusal(exec, done.code)); // its output is never shown: it may name the token
         } catch (error) {
           // As the transfer does: a failed delivery leaves no second readable copy on the machine.
           await exec(`rm -f -- ${shq(file)}`).catch(() => null);
