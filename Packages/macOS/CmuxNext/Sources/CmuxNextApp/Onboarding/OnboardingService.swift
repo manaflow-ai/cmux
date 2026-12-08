@@ -33,7 +33,7 @@ final class OnboardingService {
     private let presenter: OnboardingWindowPresenter
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
-    private var immersiveHost: ImmersiveOnboardingHostImpl?
+    private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
     /// Whether the launch's immersive onboarding already finished or was skipped during this process.
     private(set) var immersiveFinishedThisLaunch = false
     /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
@@ -267,9 +267,8 @@ final class OnboardingService {
         if immersiveController == nil, !immersiveFinishedThisLaunch {
             showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar)
         }
-        Task {
-            await untilImmersiveOnboardingFinished()
-            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+        immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
+            await untilImmersiveOnboardingFinished(); await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
     }

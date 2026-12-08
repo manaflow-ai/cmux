@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
@@ -130,7 +131,7 @@ struct FirstLaunchOnboardingTests {
                 ImmersiveWorkspaceSummary(id: "crashed-demo-1", displayName: "checkout-api"),
             ]
             adapter.currentWorkspaceID = "user-real-webapp"
-            defaults.set(["crashed-demo-1"], forKey: ImmersiveOnboardingHostImpl.demoWorkspacesKey)
+            defaults.set(["crashed-demo-1"], forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey)
 
             let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
             host.captureOriginalWorkspaceIfNeeded()
@@ -140,14 +141,14 @@ struct FirstLaunchOnboardingTests {
             adapter.ready = false
             await host.sweepExistingDemoWorkspaces()
             #expect(adapter.closedWorkspaceIDs.isEmpty)
-            #expect(defaults.stringArray(forKey: ImmersiveOnboardingHostImpl.demoWorkspacesKey) == ["crashed-demo-1"])
+            #expect(defaults.stringArray(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) == ["crashed-demo-1"])
 
             // Once ready, sweep closes only the recorded demo ID and clears the key.
             adapter.ready = true
             await host.sweepExistingDemoWorkspaces()
             #expect(adapter.closedWorkspaceIDs == ["crashed-demo-1"])
             #expect(adapter.workspaces.map(\.id) == ["user-real-webapp", "user-real-home"])
-            #expect((defaults.stringArray(forKey: ImmersiveOnboardingHostImpl.demoWorkspacesKey) ?? []).isEmpty)
+            #expect((defaults.stringArray(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) ?? []).isEmpty)
         }
     }
 

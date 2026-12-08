@@ -274,7 +274,7 @@ public final class ImmersiveOnboardingState {
         self.model = model
         self.host = host
         self.showDevBar = showDevBar
-        self.appIcon = NSApp.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
+        self.appIcon = NSApp?.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
         self.computerUseIcon = ComputerUseAppIcon.tile
         self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
         self.isSplashAudioReady = sound.isReadyForSplash
