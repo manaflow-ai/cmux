@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/47996331148",
+  "recorded_at": "2026-12-08T05:58:18Z",
+  "reason": "cmux-tui 849ed6fa08db changes the image's cmux-tui (pinned 0120a8ebb004)",
+  "dry_run": false,
+  "cmux_tui": "849ed6fa08db94057a39e9b28d7e72eb8a53182a",
+  "fixes": [
+    {
+      "sha": "849ed6fa08db94057a39e9b28d7e72eb8a53182a",
+      "mergedAt": "2026-12-08T05:27:59+00:00",
+      "subject": "Share layout validation and committed screen events (#76727)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-08T05:58:18Z",
+    "snapshot_id": "sh-929dd57ba3014603a251f5f1326a8d41",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 47996331148): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "64902b0fe67961a213246603af619ad02bba6852",
+    "image": "cloud-native-auto-849ed6fa-47996331148-1",
+    "revision": "ci-47996331148-1",
+    "at": "2026-12-08T05:58:18Z"
+  },
+  "rolled_back": false
+}
