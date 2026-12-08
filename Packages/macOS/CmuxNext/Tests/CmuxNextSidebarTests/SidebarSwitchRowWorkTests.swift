@@ -28,6 +28,8 @@ import Testing
         private var observer: (any NSObjectProtocol)?
         /// How many times the clip moved since the last `startCounting`: one for a jump, one a frame for a slide.
         private(set) var moves = 0
+        /// Where the clip stood after each of those moves, in order.
+        private(set) var stops: [CGFloat] = []
 
         /// `count` loose workspaces in one machine's section, the first selected, in a window on screen `height` tall.
         /// With `folded`, the workspaces of that range are the members of one collapsed group in their place.
@@ -47,7 +49,7 @@ import Testing
             let clip = clip
             observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip,
                                                               queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.moves += 1 }
+                MainActor.assumeIsolated { self?.noteMove() }
             }
         }
 
@@ -73,6 +75,12 @@ import Testing
         func startCounting() {
             _ = list.listWork.take()
             moves = 0
+            stops = []
+        }
+
+        private func noteMove() {
+            moves += 1
+            stops.append(offset)
         }
 
         func select(_ index: Int) {
@@ -139,7 +147,7 @@ import Testing
         private func measured(_ index: Int, from: CGFloat, inTurn: Int, turn: Duration) -> Switch {
             let work = list.listWork.take()
             return Switch(configured: work.rowsConfigured, laidOut: work.rowsLaidOut, walked: work.itemsWalked,
-                          configuredInTurn: inTurn, moves: moves, travel: abs(offset - from), rested: shows(index),
+                          configuredInTurn: inTurn, moves: moves, stops: stops, travel: abs(offset - from), rested: shows(index),
                           window: realizedWindow, turn: turn)
         }
     }
@@ -150,6 +158,8 @@ import Testing
         var configuredInTurn: Int
         /// Moves of the clip: one for a jump, one a frame for a slide.
         var moves: Int
+        /// Where the clip stood after each move, in order.
+        var stops: [CGFloat]
         var travel: CGFloat
         /// The list shows the selected row.
         var rested: Bool
@@ -157,11 +167,18 @@ import Testing
         var window: Int
         /// How long the selection change took to return.
         var turn: Duration
+        /// The clip stood at one place after every move: it landed once and stayed (a jump), within half a point.
+        var landedOnce: Bool {
+            guard let last = stops.last else { return false }
+            return stops.allSatisfy { abs($0 - last) <= 0.5 }
+        }
 
         var description: String {
             let ms = Double(turn.components.attoseconds) / 1e15 + Double(turn.components.seconds) * 1e3
+            let at = moves > 4 ? "" : " at \(stops)"
             return "configured \(configured) (\(configuredInTurn) in its turn of \(String(format: "%.2f", ms)) ms), laid out \(laidOut), "
-                + "walked \(walked), clip moves \(moves), travel \(Int(travel)) pt, list window \(window) rows"
+                + "walked \(walked), clip moves \(moves)\(at), travel \(Int(travel)) pt, "
+                + "list window \(window) rows"
         }
     }
 
@@ -469,8 +486,10 @@ import Testing
                 if Self.nearNames.contains(name) {
                     #expect(measured.moves > 2 && measured.travel < 900, "\(count) workspaces, \(name) did not slide: \(measured)")
                 } else {
-                    // Past the view: the jump, and at an end of the list the scroll view's own settle on its inset.
+                    // Past the view: the jump. At an end of the list the clip reports a second move; it leaves the
+                    // list where the jump put it, so no frame shows the list at a third place.
                     #expect(measured.moves <= 2 && measured.configuredInTurn == measured.configured, "\(count) workspaces, \(name): \(measured)")
+                    #expect(measured.landedOnce, "\(count) workspaces, \(name): the list moved on after its jump: \(measured)")
                 }
             }
         }
