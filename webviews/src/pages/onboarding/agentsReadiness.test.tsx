@@ -149,7 +149,7 @@ test("a refused sign-in says why and offers Try Again, which starts again", asyn
   await page.settle();
   const claude = page.rowOf("claude");
   expect(claude.dataset.readyState).toBe("failed");
-  expect(claude.textContent).toContain("cancelled on the provider's page");
+  expect(claude.textContent).not.toContain("cancelled on the provider's page");
   await page.click("claude");
   await page.settle();
   const starts = page.runs.filter(

@@ -102,6 +102,39 @@ import Testing
         #expect(OnboardingAgent.listsAsAgent("claude-blank", among: ["claude-blank"]), "no Claude Code row: the profile is the agent")
     }
 
+    /// Discovery that lands after the step's first read (acpmux still reading the login shell's PATH): Claude Code
+    /// and Codex first read as missing turn into their installed rows by themselves, no click and no focus (Leo:
+    /// "did we still expect to see the "Install" on claude/codex? ... do we properly detect them later?").
+    @Test func lateDiscoveryTurnsInstallIntoTheInstalledRowLive() async {
+        let missing = ["claude", "codex"].map { OnboardingAgent(id: $0, name: $0, brand: $0, auth: .unknown, installed: false) }
+        let source = MockAgentSignInSource(agents: missing)
+        source.listedAfterReload = ["claude", "codex"].map { OnboardingAgent(id: $0, name: $0, brand: $0, auth: .signedOut) }
+        let model = AgentsStepModel(source: source)
+        model.lateDiscoveryDelays = [.milliseconds(20), .milliseconds(20), .milliseconds(20)]
+        defer { model.stop() }
+        model.start()
+        await Self.until { model.loaded && model.installable.isEmpty }
+        #expect(model.installable.isEmpty, "no Install left for a CLI acpmux found late")
+        #expect(model.agents.map(\.id) == ["claude", "codex"])
+        #expect(source.reloads >= 1, "acpmux looked for the CLIs again")
+        let reads = source.reads.count
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(source.reads.count == reads, "nothing missing: no more reads")
+    }
+
+    /// cmux's own harnesses (Chief, UniiChat, the Cloud bridge) are never onboarding agents (Leo, of a "unii" row
+    /// with UniiChat's sign-in error: "this is weird"); Claude Code and Codex lead every list.
+    @Test func cmuxsOwnHarnessesAreNotAgentsAndClaudeAndCodexLead() async {
+        let ids: Set<String> = ["unii", "chief", "cloud-v2", "claude", "codex", "gemini"]
+        #expect(ids.sorted().filter { OnboardingAgent.listsAsAgent($0, among: ids) } == ["claude", "codex", "gemini"])
+        #expect(OnboardingAgent.claudeAndCodexFirst(["unii", "gemini", "codex", "claude"]) { $0 } == ["claude", "codex", "unii", "gemini"])
+        let (harnesses, _) = await make(health: nil, extra: [.init(id: "unii", kind: "acp", source: "discovered"),
+                                                             .init(id: "chief", kind: "acp", source: "discovered")])
+        let rows = await harnesses.agentSignIns(recheck: false)
+        #expect(!rows.contains { OnboardingAgent.cmuxHarnessIDs.contains($0.id) })
+        #expect(rows.prefix(2).map(\.id) == ["claude", "codex"])
+    }
+
     @Test func aDaemonWithoutHealthListsEveryHarnessAsUnknown() async {
         let (harnesses, _) = await make(health: nil)
         let rows = await harnesses.agentSignIns(recheck: false)

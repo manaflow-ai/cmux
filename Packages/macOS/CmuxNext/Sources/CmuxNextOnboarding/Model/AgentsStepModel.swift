@@ -41,8 +41,18 @@ public struct OnboardingAgent: Sendable, Equatable {
         "codex": "https://developers.openai.com/codex/cli",
     ].compactMapValues(URL.init(string:))
 
+    /// The harnesses cmux runs itself (Chief, UniiChat, the Cloud bridge): no coding agent a person sets up, so
+    /// onboarding never lists them (Leo, of a "unii" row with UniiChat's sign-in error: "this is weird").
+    public static let cmuxHarnessIDs: Set<String> = ["chief", "unii", "cloud-v2"]
+
+    /// Claude Code and Codex first, in that order, then the rest as given: one order for every list of agent rows.
+    public static func claudeAndCodexFirst<Row>(_ rows: [Row], id: (Row) -> String) -> [Row] {
+        let rank = { (row: Row) in ["claude": 0, "codex": 1][id(row).lowercased()] ?? 2 }
+        return rows.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
+
     /// Whether onboarding lists harness `id` as an agent of its own, given every non-terminal harness id
-    /// acpmux lists. Not cmux's own Chief, and not a second profile of an agent that has its own row: an
+    /// acpmux lists. Not a harness cmux runs itself (``cmuxHarnessIDs``), and not a second profile of an agent that has its own row: an
     /// id `BASE-…` whose `BASE` is listed (claude-blank is Claude Code; codex-acp and
     /// codex-app-server are Codex; opencode-v2 is OpenCode). A profile is a way to run
     /// the agent, set up in Settings > Agents > Harnesses; signing in to the agent signs it in. One rule
@@ -50,7 +60,7 @@ public struct OnboardingAgent: Sendable, Equatable {
     /// "Claude (blank)", showed as a fourth agent).
     public static func listsAsAgent(_ id: String, among ids: Set<String>) -> Bool {
         let id = id.lowercased()
-        if id == "chief" { return false }
+        if cmuxHarnessIDs.contains(id) { return false }
         guard let dash = id.firstIndex(of: "-") else { return true }
         return !ids.contains(String(id[..<dash]))
     }
@@ -137,10 +147,28 @@ public final class AgentsStepModel {
         self.source = source
     }
 
-    /// Reads the agents when the step shows.
+    /// When the reads after the first one run while Claude Code or Codex is still missing: acpmux may still be
+    /// finding the CLIs (its login-shell PATH read takes up to seconds at a cold start), so a row first read as
+    /// missing turns into the installed row by itself, with no click (Leo: "did we still expect to see the
+    /// "Install" on claude/codex? ... do we properly detect them later?"). Bounded: about half a minute in all.
+    @ObservationIgnored var lateDiscoveryDelays: [Duration] = [.seconds(2), .seconds(4), .seconds(8), .seconds(16)]
+    @ObservationIgnored private var lateDiscovery: Task<Void, Never>?
+
+    /// Reads the agents when the step shows, then again (acpmux looking for the CLIs again) while one cmux
+    /// installs is missing (``lateDiscoveryDelays``).
     func start() {
         guard !loaded, read == nil else { return }
         refresh(recheck: false)
+        let delays = lateDiscoveryDelays
+        // task-owner: the step's bounded late-discovery reads; stop() cancels them.
+        lateDiscovery = Task { [weak self] in
+            for delay in delays {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, let self else { return }
+                if self.loaded, self.installable.isEmpty { return }
+                if !self.loading, self.installs.isEmpty { self.refresh(recheck: false, reload: true) }
+            }
+        }
     }
 
     /// Reads the agents again (`recheck`: acpmux checks each sign-in again; `reload`: acpmux first looks for the CLIs
@@ -288,6 +316,8 @@ public final class AgentsStepModel {
     func stop() {
         read?.cancel()
         read = nil
+        lateDiscovery?.cancel()
+        lateDiscovery = nil
         installWatch = nil
         folderChangedDuringRead = false
         loading = false

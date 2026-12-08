@@ -94,7 +94,8 @@ test("a vendor's setup guide goes to the host", async () => {
   });
 });
 
-test("an installed agent whose version check failed stays, with the failure as its status and its Sign In", async () => {
+// Leo, of a row with red acpmux text under its name: "this is weird". The row stays, with no raw error.
+test("an installed agent whose version check failed stays, with its Sign In and no raw error or subtitle", async () => {
   const problem = "`claude-wrapper --version` failed: exec: --: invalid option";
   const { root, calls } = await mount({
     ...agents,
@@ -102,7 +103,9 @@ test("an installed agent whose version check failed stays, with the failure as i
   });
   const row = root.querySelector<HTMLElement>('.onb-agent[data-agent="claude"]');
   expect(row?.dataset.trailing).toBe("signIn");
-  expect(row?.querySelector(".onb-agent-detail")?.textContent).toBe(problem);
+  expect(row?.querySelector(".onb-agent-detail")).toBeNull();
+  expect(row?.textContent).not.toContain(problem);
+  expect(row?.getAttribute("title") ?? "").not.toContain(problem);
   await act(async () => row!.querySelector<HTMLButtonElement>(".onb-slot button")!.click());
   expect(calls).toContainEqual({ op: "cmux.onboarding.agents.signIn", params: { id: "claude" } });
 });

@@ -15,7 +15,6 @@ import { StableLabel } from "../../ui/StableLabel";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
-import { cx } from "../../ui/cx";
 import type { AgentRow, AgentsState } from "./ops";
 import { OPS } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
@@ -84,7 +83,7 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
       detail={agentDetail(strings, row)}
       failed={failed}
       // tooltip-allow: a failed install's reason shows nowhere else.
-      failedTitle={install?.state === "failed" ? (install.message ?? undefined) : (row.problem ?? undefined)}
+      failedTitle={install?.state === "failed" ? (install.message ?? undefined) : undefined}
       done={trailing === "none" && row.auth === "signedIn"}
       vendorURL={vendorURL && (failed || trailing === "install") ? vendorURL : null}
       button={
@@ -162,7 +161,7 @@ function ReadinessListRow({
   );
 }
 
-/** One list row: mark, name and detail (or the compact pill), then the trailing slot. */
+/** One list row: mark and name (the compact look adds its status pill), then the trailing slot. */
 function RowShell({
   look,
   attrs,
@@ -201,17 +200,10 @@ function RowShell({
   return (
     <li className="onb-agent" {...attrs}>
       <span className="onb-agent-mark">{mark}</span>
+      {/* The name only: no subtitle and no raw error under it (Leo, of a row with red acpmux text under
+          its name: "this is weird"); the trailing control says what to do. */}
       <span className="onb-agent-names">
         <span className="onb-agent-name">{name}</span>
-        {look === "compact" ? null : (
-          <span
-            className={cx("onb-agent-detail", failed && "is-error")}
-            // tooltip-allow: a failed install's reason shows nowhere else.
-            title={failedTitle}
-          >
-            {detail}
-          </span>
-        )}
       </span>
       {look === "compact" && (
         <span
