@@ -4,6 +4,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
+import { turnView } from "./conversation/turns";
+import type { MockAcpmuxSocket } from "./mock";
+import type { AcpmuxSnapshot } from "./model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -29,14 +32,15 @@ type Daemon = {
   touch: (target: string, fields: Record<string, unknown>, moved?: boolean) => void;
 };
 
-type Shown = { isWorking: boolean; summary?: { queuePaused?: boolean } };
+type Shown = Pick<AcpmuxSnapshot, "isWorking" | "rows" | "queue" | "summary">;
 
-async function pane() {
+async function pane(setup?: (socket: MockAcpmuxSocket) => void) {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
+  setup?.(socket);
   const daemon = socket as unknown as Daemon;
-  const view = { shown: { isWorking: false } as Shown };
+  const view: { shown: Shown } = { shown: { isWorking: false, rows: [], queue: [] } };
   const snapshots: Array<() => void> = [];
   const until = async (check: () => boolean) => {
     while (!check()) await new Promise<void>((resolve) => snapshots.push(resolve));
@@ -44,14 +48,14 @@ async function pane() {
   const client = await AcpmuxDirectClient.connect(
     mockHost,
     (snapshot) => {
-      view.shown = snapshot as unknown as Shown;
+      view.shown = snapshot;
       for (const wake of snapshots.splice(0)) wake();
     },
     undefined,
     () => socket as unknown as WebSocket,
   );
   await until(() => view.shown.summary !== undefined);
-  return { daemon, view, until, id: mockHost.sessionId!, close: () => client.close?.() };
+  return { client, daemon, view, until, id: mockHost.sessionId!, close: () => client.close?.() };
 }
 
 test("a paused queue shows nothing running while acpmux still lists it running", async () => {
@@ -92,6 +96,63 @@ test("a turn sent now while the queue stays paused shows running", async () => {
     // A summary naming no running turn is from before the failure.
     daemon.touch(id, { status: "running", queuePaused: true, turn: null });
     await until(() => !view.shown.isWorking);
+  } finally {
+    close();
+  }
+});
+
+test("a follow-up waits in the queue while the failed turn remains visible through a rate hold", async () => {
+  const promptId = "rate-held-follow-up";
+  let resume: (() => void) | undefined;
+  const { client, daemon, view, until, id, close } = await pane((socket) => {
+    const send = socket.send.bind(socket);
+    socket.send = (raw) => {
+      if (JSON.parse(raw).method === "session/prompt") resume = () => send(raw);
+      else send(raw);
+    };
+  });
+  try {
+    const turnId = "rate-limited-turn";
+    const error = "Rate limit reached";
+    const partial = "I have confirmed the first part of the result.";
+    daemon.emit(id, { mux: "user_message", msg: { text: "Check the result", promptId: "before-rate-hold" } });
+    daemon.emit(id, { mux: "turn_started", msg: { turnId } });
+    daemon.emit(id, { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: partial } } });
+    daemon.emit(id, { mux: "turn_result", msg: { status: "failed", errorText: error, turnId } });
+    // An idle summary has settled the old turn before an in-flight "running" summary arrives.
+    const deadline = Date.now() + 60_000;
+    daemon.touch(id, { status: "idle", turn: null, rateLimitedUntil: deadline });
+    await until(() => view.shown.summary?.status === "idle");
+    daemon.touch(id, { status: "running", turn: null, rateLimitedUntil: deadline });
+    await until(() => view.shown.summary?.status === "running");
+    expect(view.shown.summary?.rateLimitedUntil).toBe(deadline);
+    expect(view.shown.isWorking).toBe(false);
+
+    const expectFailedTurn = () => {
+      expect(view.shown.isWorking).toBe(false);
+      const visible = turnView(view.shown.rows, new Set(), { working: view.shown.isWorking });
+      expect(visible.some((row) => row.kind === "assistant" && row.text === partial)).toBe(true);
+      expect(visible.some((row) => row.kind === "turnSummary" && row.status === "failed" && row.error === error)).toBe(
+        true,
+      );
+      expect(visible.some((row) => row.kind === "user" && row.text === "continue")).toBe(false);
+    };
+
+    const sending = client.send("continue", [], promptId);
+    await until(() => view.shown.queue.some((entry) => entry.id === promptId && entry.sending === true));
+    expectFailedTurn();
+    daemon.emit(id, { mux: "queued", msg: { promptId, text: "continue" } });
+    await until(() => view.shown.queue.some((entry) => entry.id === promptId && entry.sending !== true));
+    expectFailedTurn();
+
+    daemon.touch(id, { status: "idle", turn: null, rateLimitedUntil: null });
+    daemon.emit(id, { mux: "dequeued", msg: { promptId } });
+    expect(resume).toBeDefined();
+    resume?.();
+    await sending;
+    await until(() => !view.shown.queue.some((entry) => entry.id === promptId));
+    expect(view.shown.summary?.rateLimitedUntil).toBeUndefined();
+    expect(view.shown.rows.some((row) => row.kind === "user" && row.text === "continue")).toBe(true);
   } finally {
     close();
   }

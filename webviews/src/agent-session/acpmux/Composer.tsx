@@ -173,7 +173,7 @@ import { DropOverlay } from "./composer/DropOverlay";
 import type { SendBlock } from "./useFolderTrustAsk";
 import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion } from "./promptSuggestion";
 import { useHeaderState } from "./header/headerState";
-import { queuePauseReason } from "./queuePause";
+import { activeRateHold, queuePauseReason } from "./queuePause";
 import { MachineLinkStatus } from "./MachineLinkStatus";
 import { stopTurnFromAction } from "./stopTurnAction";
 import {
@@ -2571,7 +2571,7 @@ function ComposerFrame({
   const handingOver = useTurnHandover(
     snapshot.isWorking,
     turnQueue ?? snapshot.queue,
-    snapshot.summary?.queuePaused === true,
+    snapshot.summary?.queuePaused === true || activeRateHold(snapshot.summary?.rateLimitedUntil),
   );
   // Stop shows for the whole turn, typed prompt or not; Esc stops only from an empty prompt.
   const running = !shell && (snapshot.isWorking || holding || handingOver);

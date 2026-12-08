@@ -277,6 +277,7 @@ import { liveModes, permissionModes } from "./permissionModes";
 import { sendDrawsBeforeAsks } from "./sendDrawsFirst.experiment";
 import { STALL_CHECK_MS, type StallCause, quietDelay, stallLine, stallTiming } from "./stallLog";
 import { hostTurn, hostTurnState } from "./hostTurnState";
+import { activeRateHold } from "./queuePause";
 import { bridgedWatch, heldByTerminal, terminalWatch } from "./watchBannerModel";
 import type { PlanBuildReply, PlanBuildTarget, PlanCompareReply } from "./permissions/planBuild";
 import {
@@ -3907,14 +3908,21 @@ export class AcpmuxDirectClient {
     this.learnChatThread();
     // Kept while a turn ran.
     const keptMidTurn = this.turnOpen && !this.turnEndSeen;
-    // Paused-queue failed turn ended (`staleRun`).
+    // A failed turn can leave a queue paused or rate-held (`staleRun`).
     this.turnEndSeen = false;
     this.turnOpen = this.summaryRuns(listed);
     // Unlisted yet: draws running (`tailMidTurn`) until acpmux's list or attach says.
     this.tailMidTurn =
       keptMidTurn && listed === undefined ? { sessionId, generation: this.selectionGeneration } : undefined;
-    // Not a paused queue's failure, nor a turn the tail can't name.
-    if (keptMidTurn && listed && !this.turnOpen && listed.queuePaused !== true && this.runningTurnId)
+    // The attach fills in failures; an idle or bare-ended turn can be folded while it catches up.
+    if (
+      keptMidTurn &&
+      listed &&
+      !this.turnOpen &&
+      listed.queuePaused !== true &&
+      !activeRateHold(listed.rateLimitedUntil) &&
+      this.runningTurnId
+    )
       this.endKeptTurn(this.runningTurnId);
     this.turnOpenedSeq = undefined;
     // Only attach's `session.pending` is pending; replayed asks are history, their row marks
@@ -7575,12 +7583,12 @@ export class AcpmuxDirectClient {
 
   /// A "running" summary from before a turn's end: it names a turn this page saw end, or none while
   /// the pane's last turn ended (acpmux clears `turn` before logging the end and sets status after,
-  /// hub/turns.rs), or a paused queue's naming none (failed). Any end path counts. A later turn, or
+  /// hub/turns.rs), or a paused or rate-held queue names none. Any end path counts. A later turn, or
   /// one acpmux names that this page never saw end, runs.
   private staleRun(summary: Record<string, any>): boolean {
     const turnId = summary.turn?.turnId;
     if (typeof turnId === "string" && turnId) return this.endedTurns.has(turnId);
-    return this.turnEndSeen || summary.queuePaused === true;
+    return this.turnEndSeen || summary.queuePaused === true || activeRateHold(summary.rateLimitedUntil);
   }
 
   /// Whether the status says a turn runs, per ``staleRun``. A non-"running" status after an end
@@ -12366,6 +12374,7 @@ export class AcpmuxDirectClient {
           steering: summary.steering === true,
           backgroundsWork: summary.backgroundsWork === true,
           queuePaused: summary.queuePaused === true,
+          rateLimitedUntil: typeof summary.rateLimitedUntil === "number" ? summary.rateLimitedUntil : undefined,
           ...(text(summary.watching) ? { watching: text(summary.watching) } : {}),
           // Resumed by terminalMoveRow.ts.
           ...(text(summary.agentSessionId) ? { agentSessionId: text(summary.agentSessionId) } : {}),
@@ -13032,7 +13041,8 @@ export class AcpmuxDirectClient {
     // Name pending files; link once done.
     const shown = attachments.map((chip) => (isBehindSend(chip) ? { ...chip, path: chip.path ?? chip.name } : chip));
     const { inline, text } = sentPromptShape(input, shown, { dropped: () => false });
-    const queued = Boolean(sessionId) && !steer && this.workingNow();
+    const queued =
+      Boolean(sessionId) && !steer && (this.workingNow() || activeRateHold(this.summary?.rateLimitedUntil));
     if (sessionId && queued) {
       const entry = queuedEntry(
         promptId,
@@ -13118,7 +13128,7 @@ export class AcpmuxDirectClient {
     const sessionId = startingSession ?? (this.creating ? undefined : this.selectedSessionId);
     if (!sessionId || (!startingSession && this.shownSessionId !== sessionId) || this.rows.has(`local-${promptId}`))
       return false;
-    if (this.workingNow() || this.queue.length > 0) return false;
+    if (this.workingNow() || this.queue.length > 0 || activeRateHold(this.summary?.rateLimitedUntil)) return false;
     return this.handoffSupported && !this.handoff.state.ready;
   }
 
@@ -13132,7 +13142,7 @@ export class AcpmuxDirectClient {
     if (emptyContinuation || !sendDrawsBeforeAsks() || this.aheadDrawn.has(promptId)) return false;
     if (this.shownSessionId !== sessionId || this.selectedSessionId !== sessionId) return false;
     if (this.rows.has(`local-${promptId}`)) return false;
-    return steer || !(this.workingNow() || this.queue.length > 0);
+    return !activeRateHold(this.summary?.rateLimitedUntil) && (steer || !(this.workingNow() || this.queue.length > 0));
   }
 
   /// Fails an ahead row with `error`; host keeps it unsent (unsentPrompts.ts).
@@ -13304,7 +13314,7 @@ export class AcpmuxDirectClient {
       // Echoed images draw from local bytes (conversation/imageEntries.ts).
       void primeSentImages(attachments);
     }
-    // Behind a running turn (`isWorking`): queue row from the send, no bubble first (Leo,
+    // Behind a running turn or a rate limit: queue row from the send, no bubble first (Leo,
     // 2026-11-05: "it "sends" at least the picture and then it shoots up into the queue").
     // Behind a compaction: transcript from the send (`afterCompaction`; Leo, 2026-11-29). A /compact
     // turn counts before its compaction is heard, as acpmux's rule does (hub/queue_after_compaction.rs):
@@ -13312,7 +13322,10 @@ export class AcpmuxDirectClient {
     // turn's end and moved the composer (snappy-bench `mid-compaction`).
     const compacting =
       this.rows.compactionRows().some((row) => row.compaction?.state === "running") || this.compactTurnRunning();
-    const waits = !steer && shown === sessionId && this.workingNow() && !compacting;
+    const waits =
+      !steer &&
+      shown === sessionId &&
+      (activeRateHold(this.summary?.rateLimitedUntil) || (this.workingNow() && !compacting));
     const generation = this.selectionGeneration;
     // Delivery (composer-delivery-DESIGN.md).
     const before = this.deliveries.get(promptId);
