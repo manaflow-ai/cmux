@@ -106,6 +106,32 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
         chrome.addressBar.focus()
     }
 
+    /// Ends any active edit, dismisses the suggestion card, and returns the exact resting state for the leaving tab.
+    @discardableResult
+    public func saveAndEndEditingForTabSwitch(resignKeyboard: Bool = true) -> OmnibarState {
+        chrome.addressBar.endEditingForTabSwitch(resignKeyboard: resignKeyboard)
+    }
+
+    /// Restores a tab's saved resting omnibar state (and hidden toggle) into this row.
+    public func restoreOmnibarState(_ state: OmnibarState, isOmnibarHidden: Bool = false) {
+        chrome.addressBar.restore(state)
+        if chrome.isOmnibarHidden != isOmnibarHidden {
+            chrome.isOmnibarHidden = isOmnibarHidden
+            chrome.setToolbarHidden(chrome.wantsToolbarHidden)
+        }
+    }
+
+    /// Wipes all tab-specific omnibar state so a recycled or reused row never leaks another tab's text or popup.
+    public func resetOmnibarState() {
+        _ = chrome.addressBar.endEditingForTabSwitch()
+        chrome.addressBar.restore(OmnibarState())
+        chrome.wakingAddress = nil
+        if chrome.isOmnibarHidden {
+            chrome.isOmnibarHidden = false
+            chrome.setToolbarHidden(chrome.wantsToolbarHidden)
+        }
+    }
+
     /// Pixel-grid height of the New Tab omnibar row (`BrowserChromeView.currentToolbarHeight`) for `scale`.
     public static func toolbarRowHeight(scale: CGFloat) -> CGFloat {
         OmnibarStyle.toolbarHeight(scale: scale)

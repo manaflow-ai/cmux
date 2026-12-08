@@ -4,6 +4,7 @@ import CmuxNextAgentActivity
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextChiefPetWiring
 import CmuxNextCloud
 import CmuxNextCompat
@@ -25,8 +26,7 @@ typealias AgentTabOpen = (PaneID, DaemonService, SplitDirection?) throws -> Agen
 
 /// A store-committed agent chat tab: its tab id (`TabModel.id`) and surface.
 struct AgentTabCreated: Sendable, Equatable {
-    var key: String
-    var surface: SurfaceID
+    var key: String; var surface: SurfaceID
 }
 
 /// What the store answered a session bind.
@@ -185,7 +185,7 @@ final class AgentTabStore {
     /// The tabs' pages from the last quit, drawn at launch (`AgentPaneLaunchImages`).
     var launchImages = AgentPaneLaunchImages(directory: nil)
     /// New chats' typed text from before they have a session, kept across a relaunch (cx-z5vd).
-    var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles())
+    var unsentDrafts = AgentUnsentDrafts(file: nil, files: AgentPaneStateFiles()); let newTabOmnibars = NewTabOmnibarStateStore<AgentTabKey>()
     /// "This chat runs on <machine>" for tabs whose session another Mac's acpmux runs.
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.

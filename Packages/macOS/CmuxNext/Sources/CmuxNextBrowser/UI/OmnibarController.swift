@@ -56,6 +56,8 @@ import Foundation
     /// A tab switch's resting state that came while a step ran (`restore`): put back once the step ends.
     private var restoreAfterRun: OmnibarState?
     private var queryTask: Task<Void, Never>?
+    /// Monotonic floor across tab switches so an older tab's late suggestion delivery can never match a restored tab's generation.
+    private var nextGenerationFloor: UInt64 = 0
 
     init(
         field: any OmnibarFieldSurface,
@@ -112,17 +114,84 @@ import Foundation
     }
 
     /// Puts back a resting state another tab left (`BrowserChromeTabState`): no input, no effects;
-    /// the field and the bar show it at once. Only a state with no focus is put back. A switch made by an
-    /// omnibar step (a "switch to tab" row) puts it back when that step ends, and the leaving tab's queued
-    /// inputs are dropped.
+    /// the field and the bar show it at once. Any non-idle state is normalized to resting so a tab
+    /// switch never drops the restore and leaves another tab's omnibar text on screen. A switch made
+    /// by an omnibar step (a "switch to tab" row) puts it back when that step ends, and the leaving
+    /// tab's queued inputs are dropped.
     func restore(_ resting: OmnibarState) {
-        guard !resting.hasFocus else { return }
+        let normalized = restingState(from: resting)
         guard !isRunning else {
             queue.removeAll()
-            restoreAfterRun = resting
+            restoreAfterRun = normalized
             return
         }
-        put(resting)
+        put(normalized)
+    }
+
+    /// Ends any active edit, cancels in-flight queries, dismisses the suggestion card, and returns
+    /// the exact resting state to save for the leaving tab. Safe even when called re-entrantly while
+    /// a reducer step is running (e.g. a Switch to Tab row click or Enter).
+    @discardableResult
+    func endEditingForTabSwitch() -> OmnibarState {
+        if !isRunning, state.hasFocus {
+            send(.focusLost)
+        }
+        queryTask?.cancel()
+        queryTask = nil
+        if isRunning {
+            let (resting, effects) = restingStateWithEffects(from: state)
+            if lastPreload != nil {
+                preloader?.omniboxPreloadEnded(opened: nil, learn: false)
+                lastPreload = nil
+            }
+            for effect in effects {
+                if case .keywordEnded = effect { onEffect?(effect) }
+            }
+            if restoreAfterRun == nil { restoreAfterRun = resting }
+            return resting
+        }
+        let resting = restingState(from: state)
+        if resting != state {
+            state = resting
+            nextGenerationFloor = max(nextGenerationFloor, state.generation)
+            gate.begin(state.generation)
+            isApplying = true
+            applier.apply(OmnibarPresentation(state))
+            isApplying = false
+            onStep?()
+        }
+        return resting
+    }
+
+    /// Normalizes any `OmnibarState` into a resting `.idle` snapshot with no open popup or mouse press.
+    private func restingState(from source: OmnibarState) -> OmnibarState {
+        restingStateWithEffects(from: source).state
+    }
+
+    private func restingStateWithEffects(from source: OmnibarState) -> (state: OmnibarState, effects: [OmnibarEffect]) {
+        var resting: OmnibarState
+        var effects: [OmnibarEffect] = []
+        if source.hasFocus {
+            let stepResolver = resolverForInput?(.focusLost) ?? resolver()
+            let transition = OmnibarReducer.reduce(source, .focusLost, resolver: stepResolver)
+            resting = transition.state
+            effects = transition.effects
+        } else if case .committing = source.phase {
+            resting = OmnibarState(pageURL: source.pageURL)
+            resting.showsFullURLs = source.showsFullURLs
+            resting.generation = source.generation
+        } else {
+            resting = source
+        }
+        resting.popup = .init()
+        resting.mouse = nil
+        resting.doubleClickWord = nil
+        resting.elided = false
+        resting.edit = .init()
+        resting.undo = []
+        resting.redo = []
+        resting.lastEditKind = nil
+        return (resting, effects)
     }
 
     /// A restore made inside a step goes back before the inputs queued after it (they are the new tab's).
@@ -135,7 +204,11 @@ import Foundation
     private func put(_ resting: OmnibarState) {
         queryTask?.cancel()
         queryTask = nil
-        state = resting
+        var restored = resting
+        nextGenerationFloor = max(nextGenerationFloor, restored.generation) &+ 1
+        restored.generation = nextGenerationFloor
+        state = restored
+        gate.begin(state.generation)
         isApplying = true
         applier.apply(OmnibarPresentation(state))
         isApplying = false
@@ -161,6 +234,7 @@ import Foundation
         note("\(Self.traceLabel(input)) -> \(next.phase) elided \(next.elided) \(next.fieldText.debugDescription) \(next.edit.selection)")
         #endif
         state = transition.state
+        nextGenerationFloor = max(nextGenerationFloor, state.generation)
         gate.begin(state.generation)
         isApplying = true
         applier.apply(OmnibarPresentation(state))
