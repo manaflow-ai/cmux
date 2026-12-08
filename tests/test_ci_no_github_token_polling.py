@@ -122,8 +122,6 @@ ALLOWED: dict[str, str] = {
         'the scan reads every loop of a script the step runs; pin-cmux-tui.sh fetch waits on files.cmux.com; its GitHub run check is every 300 s inside a 120 s wait, so at most one',
     'cmux-next.yml: Probe the same-tree cmux-tui after the marker':
         'the scan reads every loop of a script the step runs; CMUX_TUI_TREE_PUBLISHER_WAIT_SECONDS=0 and CMUX_TUI_TREE_RECHECK_SECONDS=0: one look, no sleep',
-    'cmux-tui-artifacts.yml: Check whether a newer push superseded this one':
-        'the scan reads every loop of a script the step runs; the step runs only pin-cmux-tui.sh key, which has no loop and no API call',
     'nightly-tag-permission-probe.yml: Verify app token moves the workflow-changing ref':
         'uses the minted App token: its mint has no continue-on-error, so the github.token fallback never applies',
     'nightly.yml: Continue the newest accepted pending notarization':
@@ -298,6 +296,24 @@ ALLOWED: dict[str, str] = {
         "the scan reads every loop of a script the step runs; tip_compile_watch.py comment never runs "
         "init-submodule.sh (only watch's bisect probe does), whose one loop retries a git submodule fetch, not the "
         "API, through a timeout held in an array the reader cannot read (fail closed)",
+    'acpmux-harness-parity-nightly.yml: Each harness raw and through acpmux on a quiet fleet Mac':
+        'bounded retry: the fleet measurement is submitted at most three times, only after the controller sweeps a queued step',
+    'ci-macos.yml: Install Release helpers':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
+    'cloud-chat-proof.yml: Install the matching published cmux-tui client':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
+    'ios-internal-nightly.yml: Start the cmux TestFlight build':
+        'retry only: ios_internal_builder.py _gh_api tries 4 times, 10/20/40 s apart, only after a failed call',
+    "nightly-golden-compile.yml: Release compile (the nightly's Xcode, defines and settings)":
+        'bounded wait: nightly-app-ffi-tip-pin.sh waits for the published FFI source only within its configured deadline, then compiles from the checkout',
+    'nightly-golden-compile.yml: Record the verdict and alert on a failure':
+        'retry only: nightly_golden.py retries transient GitHub reads four times with 5/15/25 s waits, then fails; rate-limit writes have the job budget',
+    'nightly.yml: Build nightly app (Release)':
+        'bounded watcher: the nightly hedge checks the primary golden verdict every 20 s and exits when the primary records a result or the job ends',
+    'release.yml: Install universal Ghostty CLI helper':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
+    'screen-share-remote-commands-timing.yml: Install the matching published cmux-tui client':
+        'retry only: install-cmux-tui-client.sh bounds manifest and attestation retries and rate-limit waits with its attempt and deadline caps',
 }
 
 
