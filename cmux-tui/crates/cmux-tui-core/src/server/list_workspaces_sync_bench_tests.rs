@@ -2,7 +2,7 @@
 //! (`list-workspaces-page-v1`: 64 KiB pages one after another, what the phone does today) and
 //! after (`workspace-list-sync-v1`: the order with the first rows in one reply, rows by id with
 //! an adaptive window, `since` for what changed), on the real daemon with 1,500 workspaces and
-//! 3,500 terminal tabs, while the Mac changes about 20 times a second (renames; one in twenty a
+//! 3,500 terminal tabs, while the Mac changes 20 (then 8) times a second (renames; one in twenty a
 //! new workspace, one in twenty a close).
 //!
 //! The link is simulated, the daemon is not: each request costs its real time in the daemon,
@@ -27,7 +27,8 @@ use std::collections::{BTreeMap, HashSet};
 
 const WORKSPACES: usize = 1_500;
 const TABS: usize = 3_500;
-const CHANGES_PER_SECOND: f64 = 20.0;
+/// The Mac's change rates the bench runs (CMUX_LIST_SYNC_BENCH_RATES=20,8 by default).
+const CHANGES_PER_SECOND: [f64; 2] = [20.0, 8.0];
 const AWAY_SECONDS: f64 = 30.0;
 
 #[derive(Clone, Copy)]
@@ -45,14 +46,15 @@ const PROFILES: [Profile; 3] = [
 
 /// The Mac's changes on the simulated clock.
 struct Churn {
+    per_second: f64,
     next_at: f64,
     count: u64,
     rng: u64,
 }
 
 impl Churn {
-    fn new(seed: u64) -> Self {
-        Self { next_at: 0.0, count: 0, rng: seed | 1 }
+    fn new(seed: u64, per_second: f64, now: f64) -> Self {
+        Self { per_second, next_at: now, count: 0, rng: seed | 1 }
     }
 
     fn random(&mut self) -> u64 {
@@ -65,7 +67,7 @@ impl Churn {
     /// Lands every change due by `now`.
     fn until(&mut self, mux: &Arc<Mux>, now: f64) {
         while self.next_at <= now {
-            self.next_at += 1.0 / CHANGES_PER_SECOND;
+            self.next_at += 1.0 / self.per_second;
             self.count += 1;
             let ids =
                 mux.with_state(|state| state.workspaces.iter().map(|ws| ws.id).collect::<Vec<_>>());
@@ -496,9 +498,13 @@ fn list_sync_bench() {
         .unwrap();
     }
     let mut lines = Vec::new();
-    let mut churn = Churn::new(0x5eed);
     let mut clock = 0.0;
-    for profile in PROFILES {
+    let mut landed = 0;
+    for (rate, profile) in
+        CHANGES_PER_SECOND.into_iter().flat_map(|rate| PROFILES.map(|profile| (rate, profile)))
+    {
+        let mut churn = Churn::new(0x5eed, rate, clock);
+        let name = format!("{}@{rate}/s", profile.name);
         // Cold: nothing held.
         let mut link = Link::new(&mux, profile, clock);
         let before = pages(&mut link, &mut churn, clock);
@@ -506,8 +512,8 @@ fn list_sync_bench() {
         let mut link = Link::new(&mux, profile, clock);
         let (after, held) = sync(&mut link, &mut churn, clock, Load::default());
         clock += after.whole + 1.0;
-        lines.push(line(profile.name, "cold", "before", &before));
-        lines.push(line(profile.name, "cold", "after", &after));
+        lines.push(line(&name, "cold", "before", &before));
+        lines.push(line(&name, "cold", "after", &after));
         // Warm: the list held, then away while the Mac changed.
         clock += AWAY_SECONDS;
         churn.until(&mux, clock);
@@ -518,13 +524,14 @@ fn list_sync_bench() {
         let mut link = Link::new(&mux, profile, clock);
         let (after, _) = sync(&mut link, &mut churn, clock, held);
         clock += after.whole + 1.0;
-        lines.push(line(profile.name, "warm", "before", &before));
-        lines.push(line(profile.name, "warm", "after", &after));
+        lines.push(line(&name, "warm", "before", &before));
+        lines.push(line(&name, "warm", "after", &after));
+        landed += churn.count;
         for line in &lines[lines.len() - 4..] {
             eprintln!("{line}");
         }
     }
-    lines.push(format!("LIST-SYNC-BENCH changes landed: {}", churn.count));
+    lines.push(format!("LIST-SYNC-BENCH changes landed: {landed}"));
     if let Ok(dir) = std::env::var("FAST_CHECKS_OUT") {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(Path::new(&dir).join("list-sync-bench.txt"), lines.join("\n") + "\n")
