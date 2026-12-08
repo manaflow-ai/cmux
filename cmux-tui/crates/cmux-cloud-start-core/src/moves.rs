@@ -9,6 +9,7 @@ pub mod autosize;
 pub mod bridge;
 pub mod chat_moves;
 pub mod cli;
+pub mod failure;
 pub mod folder;
 pub mod handoff;
 pub mod landed;

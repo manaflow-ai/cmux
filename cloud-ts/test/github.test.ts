@@ -531,6 +531,34 @@ describe("github on the machine", () => {
     }
   });
 
+  test("wireGitProxies supports transparent egress (no rewrite) and per-repo Mac proxy coexistence", () => {
+    const home = tempDir("gh-transparent-wire");
+    try {
+      const env: Record<string, string | undefined> = {
+        PATH: process.env.PATH,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        CLOUD_TS_GITHUB_TRANSPARENT_EGRESS: "1",
+      };
+      const p = installGithubWiring(home, env);
+      // No loopback proxy active -> no blanket https://github.com/ rewrite.
+      wireGitProxies(home, env, null, null);
+      expect(readFileSync(p.gitConfig, "utf8")).toBe("");
+
+      // Coexistence with a Mac reverse proxy session for alice/mac-repo: rewrites ONLY alice/mac-repo.
+      wireGitProxies(home, env, "http://127.0.0.1:43210", ["alice/mac-repo"]);
+      const cfg = readFileSync(p.gitConfig, "utf8");
+      expect(cfg).toContain('[url "http://127.0.0.1:43210/git/github.com/alice/mac-repo.git"]');
+      expect(cfg).toContain('insteadOf = "https://github.com/alice/mac-repo.git"');
+      expect(cfg).toContain('[url "http://127.0.0.1:43210/git/github.com/alice/mac-repo"]');
+      expect(cfg).toContain('insteadOf = "https://github.com/alice/mac-repo"');
+      expect(cfg).not.toContain('insteadOf = "https://github.com/"');
+      expect(cfg).not.toContain("acme/app");
+    } finally {
+      removeDir(home);
+    }
+  });
+
   const gh = fakeGithub(Date.now);
   let app: Awaited<ReturnType<typeof start>>;
   let thread: ThreadInfo;
