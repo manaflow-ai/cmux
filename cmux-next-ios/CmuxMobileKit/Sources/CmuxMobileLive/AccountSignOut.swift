@@ -103,6 +103,7 @@ public struct AccountSignOut {
             }
         }
         snapshots.removeAll()
+        WorkspaceSync.forgetAllPages()
         discardChiefTranscripts()
         discardKeptChats()
     }

@@ -205,7 +205,9 @@ public struct WorkspacesList: View {
     }
 
     /// Refreshing: the team is loading, or the linked Mac's list has not arrived.
-    var isRefreshing: Bool { store.teamDataState == .loading || inbox.isUpdating }
+    var isRefreshing: Bool {
+        store.teamDataState == .loading || inbox.isUpdating || macs.contains { store.macListReading.contains($0.id) }
+    }
 
     /// A refresh runs over the rows: not the first load or a failure (the page says those), not
     /// over the list's own placeholder rows, not while a Mac says it is starting (its words show).
