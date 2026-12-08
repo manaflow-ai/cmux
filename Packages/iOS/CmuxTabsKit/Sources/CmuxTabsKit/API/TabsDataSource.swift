@@ -41,9 +41,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     func createTab(_ option: TabsKitNewTabOption) async -> TabsKitTab.ID?
 
     /// The live page, laid out at the full screen size (draw under the
-    /// status bar and the toolbar; `context.safeAreaInsets` says how much
-    /// they cover). The kit scales it into the zooming rect, so it must not
-    /// depend on its on-screen size.
+    /// status bar, the toolbar and a side bar; `context.safeAreaInsets` says
+    /// how much they cover, and controls stay inside it). The kit scales it
+    /// into the zooming rect, so it must not depend on its on-screen size.
     @ViewBuilder func content(for tab: TabsKitTab, context: TabsKitContentContext) -> Content
 
     /// The tab's card, laid out at the full screen size like `content` and
@@ -87,7 +87,8 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// the same pixels as the card).
     func resumeLiveContent(_ id: TabsKitTab.ID)
 
-    /// A row above the toolbar for the active tab. Default: none.
+    /// A row above the toolbar for the active tab, placed between the screen's side safe-area
+    /// insets (`TabsKitContentContext.safeAreaInsets`). Default: none.
     @ViewBuilder func accessory(for tab: TabsKitTab, context: TabsKitContentContext) -> Accessory
     /// Shown over the page while the address field is focused. The default
     /// lists matching open tabs and a Search row.
@@ -114,6 +115,13 @@ public protocol TabsDataSource: AnyObject, Observable {
     func reloadOrStop(_ id: TabsKitTab.ID)
     /// The page menu's groups (`TabsKitTabFeatures.pageMenu`).
     func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
+    /// The tab's menu where it opens: the drawer out of its chip, or the page menu (beside the
+    /// drawer or not). A row with `children` is a submenu in the page menu; the drawer lists its
+    /// rows inline. Default: `pageMenu(for:)` in both places.
+    func pageMenu(for tab: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]]
+    /// True when the page menu, opened while the tab's drawer is one tap away (the paged strip),
+    /// opens that drawer instead: one menu with two ways in. Default false.
+    func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -212,6 +220,8 @@ extension TabsDataSource {
     public func navigate(_ id: TabsKitTab.ID, to text: String) {}
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
+    public func pageMenu(for tab: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]] { pageMenu(for: tab) }
+    public func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool { false }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
@@ -261,6 +271,10 @@ extension EnvironmentValues {
     /// out at its own size (its long-press menu preview and its drag preview), so a card never
     /// takes its own size for the page's.
     @Entry public var tabsKitCardPageSize: CGSize? = nil
+    /// A grid card's height over its width: the card shows its page from the top, `width x aspect`
+    /// points of it. Safari's iPhone card (249.3 / 177, the top of a taller page) in a compact size
+    /// class; the page's own aspect (all of it) in a regular width and height (`OverviewLayout`).
+    @Entry public var tabsKitCardAspect: CGFloat = 249.3 / 177.0
     /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
     /// page's own last frame where there is one, as the page looked, rather than a stand-in.
     @Entry public var tabsKitFrozenPreview: Bool = false
@@ -270,7 +284,11 @@ extension EnvironmentValues {
 public struct TabsKitContentContext {
     /// The full screen size the content is laid out at.
     public var pageSize: CGSize
-    /// Status bar (top) and toolbar (bottom) heights over the content.
+    /// Status bar (top) and toolbar (bottom) heights over the content, and the screen's own
+    /// leading and trailing safe-area insets (iPhone Duo's vertical bar on one side; 0 on other
+    /// iPhones). The content is laid out full screen with no safe area of its own: backgrounds
+    /// may run under every edge, but controls and readable content stay inside all four, each
+    /// side read on its own (never mirrored). Read it each layout; it changes with the display.
     public var safeAreaInsets: EdgeInsets
     /// The page is settled full screen and takes input (no zoom, swipe or menu).
     public var isInteractive: Bool
@@ -343,15 +361,22 @@ public struct TabsKitAddressEditing {
     public var tabs: [TabsKitTab]
     /// Status bar height: start the list below it.
     public var safeTop: CGFloat
+    /// The screen's leading and trailing safe-area insets (0 on iPhones without a side bar):
+    /// keep the list's rows between them.
+    public var safeLeading: CGFloat = 0
+    public var safeTrailing: CGFloat = 0
     let onGo: @MainActor (String) -> Void
     let onSwitch: @MainActor (TabsKitTab.ID) -> Void
 
-    init(query: String, tab: TabsKitTab?, tabs: [TabsKitTab], safeTop: CGFloat,
+    init(query: String, tab: TabsKitTab?, tabs: [TabsKitTab], safeTop: CGFloat, safeLeading: CGFloat = 0,
+         safeTrailing: CGFloat = 0,
          onGo: @escaping @MainActor (String) -> Void, onSwitch: @escaping @MainActor (TabsKitTab.ID) -> Void) {
         self.query = query
         self.tab = tab
         self.tabs = tabs
         self.safeTop = safeTop
+        self.safeLeading = safeLeading
+        self.safeTrailing = safeTrailing
         self.onGo = onGo
         self.onSwitch = onSwitch
     }

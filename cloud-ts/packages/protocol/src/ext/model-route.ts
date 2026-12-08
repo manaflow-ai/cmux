@@ -96,9 +96,10 @@ export type IncludedModels =
       /**
        * `zdr`: a zero data retention route serves the model here; absent on a router that does not say (then only
        * `default_model` is known to be). `via`: the one provider that serves it, as people read it, when it is not
-       * the model's own maker.
+       * the model's own maker. `efforts`: the reasoning levels a picker offers for it, lowest first (`none`: no
+       * reasoning), with `default_effort` the one a call that names none runs at; absent for a model with none.
        */
-      models: { id: string; name: string; zdr?: boolean; via?: string }[];
+      models: { id: string; name: string; zdr?: boolean; via?: string; efforts?: string[]; default_effort?: string }[];
       monthly_usd: number;
       daily_usd: number;
       used_usd: number;
@@ -138,6 +139,11 @@ export type InferenceRetention = {
   quota: InferenceQuota[];
   /** The person's own zero-data-retention quota, the same three windows; empty on a router that counts per team only. */
   zdr_quota?: InferenceQuota[];
+  /**
+   * The shared-data tier is free for everyone signed in (the free tier, cmux issue
+   * https://github.com/manaflow-ai/cmux/issues/74496): there is no multiple, and zero data retention is paid.
+   */
+  free?: boolean;
   /** How many times the zero-data-retention quota the retained tier gives, or null when not offered. */
   retained_multiplier?: number | null;
   /** About how many agent prompts a month each tier's quota is. */
@@ -170,7 +176,24 @@ export type InferenceStatus =
        * `preselect` is `no_login` on the first entry: the default only for a person with no model login of their own.
        * An entry's `tier` is its own: `retained` is a model only shared-data mode serves (the person agrees first).
        */
-      offer: { id: string; agent: string; model: string; name: string; provider: string; tier: "zdr" | "retained"; rank: number; preselect?: "no_login" }[];
+      offer: {
+        id: string;
+        agent: string;
+        model: string;
+        name: string;
+        provider: string;
+        tier: "zdr" | "retained";
+        rank: number;
+        preselect?: "no_login";
+        /**
+         * The model's reasoning levels, lowest first (`none`: no reasoning), and the one it runs at when none is
+         * picked. The agent that runs it offers no levels for a model it does not know, so a client lists these and
+         * sends its pick as the thread's `effort`: the route names it on every call of the thread
+         * (MODEL_ROUTE_EFFORT_HEADER). Absent for a model with no levels.
+         */
+        efforts?: string[];
+        default_effort?: string;
+      }[];
       included: Exclude<IncludedModels, { state: "unavailable" }>;
       retention: InferenceRetention | null;
     };
@@ -181,6 +204,12 @@ export type InferenceStatus =
  * PUT /v1/model-route/account takes the same header and only keeps the token (AccountTokenResult): a command sends
  * it before a chat's start or prompt, so the chat's model calls reach the router as the person.
  */
+/**
+ * The reasoning level of an included model's call, said by the route to the cmux model router on the thread's
+ * behalf: the thread's `effort`, or `default` when none was picked. It wins over what the agent's request says.
+ */
+export const MODEL_ROUTE_EFFORT_HEADER = "x-cmux-effort";
+
 export const MODEL_ROUTE_ACCOUNT_HEADER = "x-cmux-account-token";
 
 /**

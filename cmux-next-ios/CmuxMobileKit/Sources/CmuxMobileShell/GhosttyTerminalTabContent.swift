@@ -6,6 +6,7 @@ import CmuxMobileRealtime
 import CmuxMobileTerminal
 import CmuxMobileTransport
 import CmuxMobileWorkspaces
+import CmuxTabsKit
 import SwiftUI
 import UIKit
 import Observation
@@ -523,6 +524,20 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         _ = self.host(for: tab, in: workspace)
     }
 
+    func unsentText(for id: String) -> String? {
+        guard let draft = hosts[id]?.model.draftToKeep, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return draft
+    }
+
+    /// The Mac closed the tab: its host goes at once (its session stops: the size claim is
+    /// released, the attach, liveness and reattach end), with its kept draft.
+    func tabClosed(_ id: String) {
+        if let macID = hostMacs[id] { drafts?.clear(ComposerDraftStore.key(macID: macID, tabID: id)) }
+        release(id)
+        slots[id] = nil
+        cardViews[id] = nil
+    }
+
     /// Drops a tab's host: its Mac attach stops, its frames go.
     private func release(_ id: String) {
         let key = hostFrameKeys.removeValue(forKey: id)
@@ -1028,9 +1043,10 @@ struct TerminalTabSlotCard: View {
     let insets: EdgeInsets
     @Environment(\.workspaceTabCardInsets) private var pageInsets
     @Environment(\.workspaceTabCardPrefersFrame) private var prefersFrame
+    @Environment(\.tabsKitCardAspect) private var cardAspect
 
     var body: some View {
-        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame)
+        TerminalTabCard(model: slot.host.model, insets: pageInsets ?? insets, prefersFrame: prefersFrame, cardAspect: cardAspect)
             .id(ObjectIdentifier(slot.host))
     }
 }

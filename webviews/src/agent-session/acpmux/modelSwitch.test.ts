@@ -3,7 +3,7 @@
 // model as the model menu does.
 import { describe, expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "./model";
-import { modelSwitchNames, modelSwitchSideName } from "./modelSwitch";
+import { modelSwitchNames, modelSwitchSideDisplay, modelSwitchSideName } from "./modelSwitch";
 
 const catalog: AcpmuxSnapshot["catalog"] = [
   {
@@ -39,5 +39,16 @@ describe("model switch names", () => {
 
   test("a Claude model the catalog does not list reads as people say it", () => {
     expect(modelSwitchSideName({ harness: "claude", model: "claude-sonnet-5-5" }, [])).toBe("Claude Code · Sonnet 5.5");
+  });
+
+  test("the line shows the model after the harness's mark, and the harness only with no known model", () => {
+    expect(modelSwitchSideDisplay({ harness: "claude", model: "claude-opus-5-5" }, catalog)).toEqual({
+      name: "Opus 5.5",
+      title: "Claude Code · Opus 5.5",
+    });
+    expect(modelSwitchSideDisplay({ harness: "antigravity", model: "gemini-4-neon" }, catalog).name).toBe(
+      "Gemini 4 Neon",
+    );
+    expect(modelSwitchSideDisplay({ harness: "antigravity" }, catalog).name).toBe("Antigravity");
   });
 });

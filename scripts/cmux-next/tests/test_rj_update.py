@@ -64,6 +64,7 @@ class Install(unittest.TestCase):
             self.assertEqual(f.read(), "build B")
         info = read_info(self.copy)
         self.assertEqual(info["CFBundleIdentifier"], SLOT_ID)
+        self.assertEqual(info["CrProductDirName"], f"{SLOT_ID}/Chromium")
         self.assertEqual(info["CFBundleVersion"], "101")
         env = info["LSEnvironment"]
         self.assertEqual(env["CFFIXED_USER_HOME"], "/lease/home")  # the lease's environment stays

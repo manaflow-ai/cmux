@@ -26,18 +26,19 @@ struct HomeSendMessageMenuTests {
                                         implied: [], arguments: arguments)
     }
 
-    @Test(arguments: [(ActionMenuContext.workspaceRow, ActionTargetKind.workspace, "ws_1"),
-                      (.tab, .tab, "tab_1"), (.agentChat, .tab, "tab_agent")])
-    func anObjectsMenuOffersSendMessage(context: ActionMenuContext, kind: ActionTargetKind, id: String) throws {
-        let target = ActionTargetRef(kind: kind, id: id)
-        let run = try #require(allActions(menu(context, target)).first { $0.id == "home.messageAbout" }, "\(context) has no Send Message…")
+    @Test func anAgentChatMenuOffersSendMessage() throws {
+        let target = ActionTargetRef(kind: .tab, id: "tab_agent")
+        let run = try #require(allActions(menu(.agentChat, target)).first { $0.id == "home.messageAbout" }, "agentChat has no Send Message…")
         #expect(run.target == target)
     }
 
-    /// The workspace menu keeps it at the top level, not under More (it is a frequent row).
-    @Test func theWorkspaceMenuShowsSendMessageOnTop() {
-        let top = menu(.workspaceRow, ActionTargetRef(kind: .workspace, id: "ws_1")).items.compactMap { ActionRegistry.menuRun(of: $0)?.id }
-        #expect(top.contains("home.messageAbout"))
+    /// Workspace and tab right-click menus omit Send Message… after the Menu Redesign; it stays in the
+    /// agent chat menu, palette, and CLI.
+    @Test func workspaceAndTabMenusOmitSendMessage() {
+        let ws = allActions(menu(.workspaceRow, ActionTargetRef(kind: .workspace, id: "ws_1"))).map(\.id)
+        let tab = allActions(menu(.tab, ActionTargetRef(kind: .tab, id: "tab_1"))).map(\.id)
+        #expect(!ws.contains("home.messageAbout"))
+        #expect(!tab.contains("home.messageAbout"))
     }
 
     @Test(arguments: [ActionMenuContext.terminalSelection, .browserSelection])

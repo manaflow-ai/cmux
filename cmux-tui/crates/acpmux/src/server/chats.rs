@@ -122,7 +122,7 @@ pub(super) async fn route(
     sender_token: Option<crate::sender_token::Presented>,
 ) -> Result<Value, RpcError> {
     // A read-only paired machine reads, nothing else (`pairing.rs`), before any dispatcher.
-    let params = super::pairing::gate(conn, m, params)?;
+    let params = super::pairing::gate(hub, conn, m, params)?;
     // So does a teammate through the Cloud carrier, to its verbs (`carrier.rs`).
     let params = super::carrier::gate(hub, conn, m, params)?;
     if m == crate::rpc::method::MUX_SHUTDOWN {
@@ -333,10 +333,7 @@ pub(super) async fn route(
     // caller's origin for each operation before running its handler.
     let of_a_session = matches!(
         m,
-        crate::rpc::method::MUX_CHAT_ROUTE_SET
-            | crate::rpc::method::MUX_CHAT_MOVE
-            | "_acpmux/chat_place"
-            | "_acpmux/chat_place_set"
+        crate::rpc::method::MUX_CHAT_ROUTE_SET | crate::rpc::method::MUX_CHAT_MOVE
     );
     if !m.starts_with(PREFIX) || of_a_session {
         return heap(|| super::requests::handle_request(hub, conn, m, params, sender_token)).await;

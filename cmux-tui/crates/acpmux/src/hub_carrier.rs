@@ -854,6 +854,8 @@ pub struct HubCarrier {
     iroh: iroh_path::Iroh,
     /// The placed relays' round trips, and which is nearest (`hub_carrier_placed.rs`).
     nearest: Arc<placed::Nearest>,
+    /// A take-over's make-before-break (`hub_carrier_handover.rs`).
+    handover: handover::Handover,
 }
 
 impl std::fmt::Debug for HubCarrier {
@@ -899,6 +901,7 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            handover: handover::Handover::default(),
         })
     }
 
@@ -942,12 +945,18 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            handover: handover::Handover::default(),
         })
     }
 
     /// False once the machine's node key is no longer this carrier's. Checked under the key's
     /// lock, so it never sees a [`Self::rekey`] half done.
     pub fn key_current(&self) -> bool {
+        // Handing over: the lease went to the next daemon; this carrier serves on the Noise key
+        // alone until that daemon's registration replaces its own (`hub_carrier_handover.rs`).
+        if self.handover.on() {
+            return true;
+        }
         let identity = self.identity.read().unwrap_or_else(|e| e.into_inner());
         self.key_check.as_ref().is_none_or(|check| check(&identity.public_key()))
     }
@@ -999,6 +1008,18 @@ impl HubCarrier {
         let mut names: Vec<String> = known.get(daemon)?.iter().cloned().collect();
         names.sort();
         Some(names)
+    }
+
+    /// The machines (keys, standard base64) whose last Register ticket advertised `service`,
+    /// the freshest kept link first, then those with none, each group by key.
+    pub fn peers_serving(&self, service: &str) -> Vec<String> {
+        let mut keys: Vec<String> = {
+            let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
+            known.iter().filter(|(_, s)| s.contains(service)).map(|(k, _)| k.clone()).collect()
+        };
+        keys.sort();
+        keys.sort_by_key(|k| self.link_age(k).unwrap_or(Duration::MAX));
+        keys
     }
 
     /// How long since anything came back on a live kept circuit to `daemon`, the freshest of its
@@ -1355,6 +1376,20 @@ impl KeyLease {
         use cmux_link::key_holder::{KeyHolder, KeyHolderError};
         let holder = match KeyHolder::acquire(home) {
             Ok(holder) => Arc::new(holder),
+            // A link that outlived its state directory holds it for nothing: stop that one
+            // process and take the lock (`hub_carrier_orphan_link.rs`).
+            Err(KeyHolderError::KeyHeld { pid: Some(pid) }) if orphan_link::reclaim(home, pid) => {
+                match KeyHolder::acquire(home) {
+                    Ok(holder) => Arc::new(holder),
+                    Err(e) => {
+                        tracing::warn!(
+                            "hub carrier off for this run: the node key lock stayed held after \
+                             its orphaned cmux link was stopped: {e}"
+                        );
+                        return None;
+                    }
+                }
+            }
             Err(KeyHolderError::KeyHeld { pid }) => {
                 tracing::warn!(
                     holder_pid = ?pid,
@@ -1664,10 +1699,55 @@ pub fn stop_kept(hub: &crate::hub::Hub) -> bool {
     carrier.is_some() || serving.is_some()
 }
 
+/// A take-over begins (`daemon/listener_handover.rs`): the carrier [`start_kept`] started keeps
+/// its relay registration and frees the key lock, the direct port and the iroh endpoint for the
+/// next daemon's carrier (`hub_carrier_handover.rs`). True when a carrier serves.
+pub fn begin_handover(hub: &crate::hub::Hub) -> bool {
+    use crate::no_panic::LockExt;
+    let Some(carrier) = hub.hub_carrier.get() else { return false };
+    let mut kept = hub.hub_carrier_serve.lock_or_recover();
+    let Some(serving) = kept.as_mut() else { return false };
+    carrier.handover.begin();
+    drop(serving.lease.take());
+    for task in [serving.direct.take(), serving.iroh.take()].into_iter().flatten() {
+        task.abort();
+    }
+    tracing::info!("hub carrier: handing over; serving on until the next daemon registers");
+    true
+}
+
+/// Whether the carrier hands over to the next daemon's ([`begin_handover`]).
+pub fn handing_over(hub: &crate::hub::Hub) -> bool {
+    hub.hub_carrier.get().is_some_and(|carrier| carrier.handover.on())
+}
+
+/// The end of a hand-over: waits, at most [`handover::HANDOVER_BOUND`], for the next daemon's
+/// registration to replace this carrier's, then stops it ([`stop_kept`]). True when it was
+/// replaced; false, at once, when no hand-over runs.
+pub async fn end_handover(hub: &crate::hub::Hub) -> bool {
+    let Some(carrier) = hub.hub_carrier.get().filter(|carrier| carrier.handover.on()) else {
+        return false;
+    };
+    let started = tokio::time::Instant::now();
+    let replaced = carrier.handover.ended_within(handover::HANDOVER_BOUND).await;
+    stop_kept(hub);
+    if replaced {
+        tracing::info!(
+            "hub carrier: the next daemon's registration replaced this one after {} ms",
+            started.elapsed().as_millis()
+        );
+    } else {
+        tracing::warn!("hub carrier: no next daemon registered within the bound; unregistering");
+    }
+    replaced
+}
+
 #[path = "hub_carrier_circuit.rs"]
 mod circuit;
 #[path = "hub_carrier_dial.rs"]
 mod dial;
+#[path = "hub_carrier_handover.rs"]
+pub(crate) mod handover;
 #[path = "hub_carrier_incoming.rs"]
 mod incoming;
 #[path = "hub_carrier_kept.rs"]
@@ -1752,6 +1832,9 @@ mod key_lock_tests;
 #[cfg(test)]
 #[path = "hub_carrier_services_tests.rs"]
 mod services_tests;
+
+#[path = "hub_carrier_orphan_link.rs"]
+mod orphan_link;
 
 #[cfg(test)]
 #[path = "hub_carrier_peer_refresh_tests.rs"]

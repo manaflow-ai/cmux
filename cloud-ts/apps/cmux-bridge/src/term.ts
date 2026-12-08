@@ -15,8 +15,6 @@ const LINE_CLEAR = "\r\x1b[2K";
  * screen then, and the scrollback is left alone.
  */
 const STATUS_WIPE = "\x1b[H\x1b[2J";
-/** A shell this fresh that nobody typed into is redrawn after a resize (`TERM_REDRAW`): its prompt is all it shows. */
-export const TERM_FRESH_MS = 3000;
 /** Ctrl-L: the shell clears the screen and draws its prompt once, at the width it now has. */
 const TERM_REDRAW = "\x0c";
 
@@ -110,8 +108,19 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
   let lost: number | undefined;
   let rejoin: number | undefined;
   let now = 0;
-  // Until when (on `now`'s clock) the shell is fresh: answered a moment ago and nobody typed. Never with `run`.
-  let freshUntil: number | undefined;
+  // The shell shows nothing but its own prompt: it answered and nobody has typed into it. Never with `run`. Such a
+  // shell is asked to redraw (`TERM_REDRAW`) after every change of size, however late: bash redraws a prompt that
+  // the new width wraps from the wrong row and leaves the old one above it (seen in a pane 52 wide: the prompt
+  // twice), and a tab on its way into a split is resized after it opened, sometimes seconds after.
+  let pristine = false;
+  // The size the open carried: the shell starts at it, so only another size is sent once it answers.
+  let openedAt: { cols: number; rows: number } | undefined;
+  const resized = () => {
+    const size = io.size();
+    send({ op: "term.resize", termId, ...size });
+    openedAt = size;
+    if (pristine && io.tty) keys(Buffer.from(TERM_REDRAW));
+  };
   const keys = (d: Uint8Array) => send({ op: "term.input", termId, data: Buffer.from(d).toString("base64") });
   const joined = () => {
     rejoin = undefined;
@@ -119,7 +128,10 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     for (const d of ahead.splice(0)) keys(d);
   };
   // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
-  const open = () => send({ op: "term.open", machineId: o.machineId, termId, ...io.size(), ...(o.threadId ? { threadId: o.threadId } : {}) });
+  const open = () => {
+    openedAt = io.size();
+    send({ op: "term.open", machineId: o.machineId, termId, ...openedAt, ...(o.threadId ? { threadId: o.threadId } : {}) });
+  };
   let wipe = o.wipe === true;
   const ahead: Uint8Array[] = [];
   const status = (line: string | undefined) => {
@@ -138,9 +150,14 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
           if (wipe) io.out(TERM_WIPE);
           else if (shown && io.tty) io.out(STATUS_WIPE);
           shown = undefined;
-          freshUntil = o.run || ahead.length ? undefined : now + TERM_FRESH_MS;
+          // Typed ahead or `run`: the redraw goes first, the line is still empty; from then on the screen is theirs.
+          pristine = true;
           wipe = false;
-          send({ op: "term.resize", termId, ...io.size() });
+          // The pane was laid out while the machine was asked (a resize then would have been dropped): the size it has
+          // now, and the prompt the shell drew at the old one is drawn again. The same size sends nothing.
+          const size = io.size();
+          if (size.cols !== openedAt?.cols || size.rows !== openedAt?.rows) resized();
+          if (o.run || ahead.length) pristine = false;
           for (const d of ahead.splice(0)) keys(d);
           if (o.run) keys(Buffer.from(`${o.run}\n`));
         } else if (rejoin !== undefined) joined();
@@ -180,7 +197,7 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
       // Keys typed while the terminal is away wait: the control plane drops input for a terminal it has not opened.
       if (lost !== undefined || rejoin !== undefined) return void ahead.push(d);
       if (answered) {
-        freshUntil = undefined;
+        pristine = false;
         return keys(d);
       }
       if (d.includes(3) || d.includes(4)) {
@@ -192,10 +209,8 @@ export function runTerm(o: { io: TermIo; send: (m: ToControl) => void; machineId
     },
     resize() {
       if (!answered || lost !== undefined) return;
-      send({ op: "term.resize", termId, ...io.size() });
-      // A shell that just opened and was resized (its tab moved into a split): bash redraws its prompt over the
-      // wrapped one and leaves pieces of it. Nobody typed yet, so the shell is asked for a clean screen.
-      if (freshUntil !== undefined && now <= freshUntil && io.tty) keys(Buffer.from(TERM_REDRAW));
+      // A shell nobody typed into is asked for a clean screen with it (`pristine`).
+      resized();
     },
     tick(waitedMs) {
       now = waitedMs;

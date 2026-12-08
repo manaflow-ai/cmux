@@ -11,10 +11,10 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
             }
         }
 
-        /// Why an item is shown but never opened from a phone.
+        /// Why an item is shown but can't open yet. The phone hides and locks nothing of its own:
+        /// T45 (Aziz: "Everything should be allowed by default."); any other lock word an older or
+        /// newer Mac sends opens on a tap, and the Mac answers that tap.
         public enum Lock: String, Decodable, Sendable {
-            /// A credential or settings folder (`~/.ssh`, `~/Library`, …): never on an iPhone.
-            case `private`
             /// A folder macOS protects (Desktop, Documents, Downloads, iCloud Drive, other disks):
             /// open only while cmux on the Mac has Full Disk Access.
             case privacy
@@ -46,11 +46,10 @@ public struct MacFolderListing: Decodable, Equatable, Sendable {
             size = try c.decodeIfPresent(Int64.self, forKey: .size)
             modifiedMs = try c.decodeIfPresent(Int64.self, forKey: .modifiedMs)
             hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
-            // A lock word a newer Mac adds still locks the item.
-            locked = try c.decodeIfPresent(String.self, forKey: .locked).map { Lock(rawValue: $0) ?? .private }
+            locked = try c.decodeIfPresent(String.self, forKey: .locked).flatMap(Lock.init(rawValue:))
         }
 
-        /// Whether tapping it opens it: a folder or file nobody locked.
+        /// Whether tapping it opens it: a folder or file macOS doesn't keep from cmux.
         public var opens: Bool { locked == nil && (kind == .folder || kind == .file) }
     }
 
@@ -150,7 +149,8 @@ public struct MacFolderStatus: Decodable, Equatable, Sendable {
 
 /// Which of the person's actions a grant carries to the Mac (hostd `folders` `trigger`).
 public enum MacFolderGrantTrigger: String, Sendable {
-    /// Allow in "Allow “cmux” to see folders on “<Mac>”?", or Allow on the Mac's Settings page.
+    /// OK on the first-use note "“cmux” Can See Folders on “<Mac>”", or Allow on the Mac's
+    /// Settings page.
     case allowedOnIPhone = "allowed_on_iphone"
     /// Access all folders on your Macs (onboarding, Settings > Folders on Macs).
     case allowedUpFront = "allowed_up_front"
@@ -185,7 +185,8 @@ public enum MacFolderRetry {
 }
 
 public struct MacFolderError: Error, Equatable, Sendable {
-    /// The Mac's close code (`off`, `not_granted`, `privacy`, `not_found`, `unreadable`, …).
+    /// The Mac's close code (`off`, `not_granted`, `privacy`, `not_found`, `unreadable`, …). Any
+    /// other refusal shows as the Mac words it.
     public var code: String
     public var message: String
 
@@ -201,7 +202,6 @@ public struct MacFolderError: Error, Equatable, Sendable {
         case "unknown_service": String(localized: "Update cmux on \(macName) to browse its folders from this iPhone.")
         case "not_granted": String(localized: "\(macName) hasn't allowed this iPhone to see its folders yet.")
         case "privacy": String(localized: "macOS protects this folder. To see it, give cmux Full Disk Access on \(macName) (System Settings > Privacy & Security).")
-        case "forbidden": String(localized: "cmux never shows this folder on iPhone.")
         case "not_found": String(localized: "This folder isn't on \(macName) anymore.")
         case "unreadable": String(localized: "cmux on \(macName) can't read this folder.")
         case "not_a_folder": String(localized: "This isn't a folder.")
@@ -227,12 +227,14 @@ public protocol MacFolderBackend: AnyObject {
     func listFolder(_ path: String, hidden: Bool, on macID: String) async throws -> MacFolderListing
 }
 
-/// One run of "browse a Mac's folders": the first-use ask, the grant on the Mac, the listings.
-/// The views show what it says; every decision (ask or not, grant or not, which trigger) is here.
+/// One run of "browse a Mac's folders": the first-use note, the grant on the Mac, the listings.
+/// The views show what it says; every decision (note or not, grant or not, which trigger) is here.
 @MainActor
 @Observable
 public final class MacFolderBrowsing {
-    /// The alert "Allow “cmux” to see folders on “<Mac>”?" waits for the person's answer.
+    /// The first-use note "“cmux” Can See Folders on “<Mac>”" on screen. It only informs (T14, made
+    /// inform-only by T45; Aziz: "Everything should be allowed by default."): its one button, OK,
+    /// goes on to the folders.
     public struct Ask: Identifiable, Equatable {
         public var macID: String
         public var macName: String
@@ -248,7 +250,7 @@ public final class MacFolderBrowsing {
 
     public let access: MacFolderAccess
     @ObservationIgnored public weak var backend: (any MacFolderBackend)?
-    /// The first-use alert on screen, if any.
+    /// The first-use note on screen, if any.
     public var asking: Ask? = nil
     /// The folder browser on screen, if any.
     public var browsing: Session? = nil
@@ -264,7 +266,7 @@ public final class MacFolderBrowsing {
         access.onChoiceChanged { [weak self] macID, choice in self?.choiceChanged(macID, to: choice) }
     }
 
-    /// A Mac's choice left Allow (Don't Allow or Ask, in Settings or a later answer), or Allow for
+    /// A Mac's choice left Allow (Don't Allow or Default, in Settings), or Allow for
     /// every Mac ended: each Mac it covered takes this iPhone's grant back, so its list of allowed
     /// iPhones says what the person chose. Best effort: a Mac out of reach keeps the grant until its
     /// switch or Remove iPhone clears it, and this iPhone still never lists its folders without Allow.
@@ -287,14 +289,14 @@ public final class MacFolderBrowsing {
         for task in tasks.values { await task.value }
     }
 
-    /// Whether the New Workspace menu offers Browse Folders… on this Mac: not after the person's
-    /// Don't Allow (today's menu), and not on a Mac from before folder browsing.
+    /// Whether the New Workspace menu offers Browse Folders… on this Mac: not after the person chose
+    /// Don't Allow for it in Settings, and not on a Mac from before folder browsing.
     public func offersBrowsing(on macID: String) -> Bool {
         guard access.choice(for: macID) != .deny, let backend else { return false }
         return backend.folderSupport(on: macID) != .older
     }
 
-    /// The person chose Browse Folders… on a Mac: the alert the first time, else the browser.
+    /// The person chose Browse Folders… on a Mac: the first-use note the first time, else the browser.
     public func browse(macID: String, macName: String) {
         switch access.choice(for: macID) {
         case .ask: asking = Ask(macID: macID, macName: macName)
@@ -303,13 +305,14 @@ public final class MacFolderBrowsing {
         }
     }
 
-    /// The person answered the alert (`ask`, else the one on screen). Allow opens the browser (which
-    /// records the grant on the Mac); Don't Allow keeps today's folders and is remembered for this Mac.
-    public func answer(allow: Bool, to presented: Ask? = nil) {
+    /// The person read the first-use note (`presented`, else the one on screen) and tapped OK: the
+    /// Mac's folders open (the browser records the grant on the Mac), and the note never shows again
+    /// for this Mac. There is no answer that stops the flow.
+    public func acknowledge(_ presented: Ask? = nil) {
         guard let ask = presented ?? asking else { return }
         if asking?.macID == ask.macID { asking = nil }
-        access.answer(allow: allow, for: ask.macID)
-        if allow { browsing = Session(macID: ask.macID, macName: ask.macName) }
+        access.setChoice(.allow, for: ask.macID)
+        browsing = Session(macID: ask.macID, macName: ask.macName)
     }
 
     /// The trigger a grant for this Mac carries: its own Allow, or the person's Allow for every Mac.
