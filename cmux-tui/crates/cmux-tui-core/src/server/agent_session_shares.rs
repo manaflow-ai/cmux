@@ -64,7 +64,7 @@ pub(crate) use transfer::{
     reconcile_transferred_chat_shares, stage_transferred_chat_shares,
 };
 #[path = "agent_session_share_guest.rs"]
-mod guest;
+pub(in crate::server) mod guest;
 #[path = "agent_session_share_open.rs"]
 mod open;
 #[path = "agent_session_share_fail.rs"]

@@ -327,7 +327,7 @@ pub(crate) enum LaneRefused {
     Pending,
     /// acpmux is older than the lane: its first line is an unknown method.
     Outdated,
-    /// Any other refusal of the lane.
+    /// Any other error acpmux answered the lane's first line with.
     Other,
 }
 
@@ -367,7 +367,14 @@ fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<bool> {
     if answer.get("result").is_some_and(Value::is_object) {
         return Ok(answer["result"]["origin"] == "local");
     }
-    let error = &answer["error"];
+    // No whole answer (acpmux ended the lane before it, or a line longer than any answer): acpmux
+    // said nothing of the phone, as when it does not answer, so this is never a refusal of it.
+    let Some(error) = answer.get("error").filter(|error| error.is_object()) else {
+        return Err(Error::new(
+            ErrorKind::UnexpectedEof,
+            "acpmux ended the phone's lane unanswered",
+        ));
+    };
     let refused = match error["data"]["reason"].as_str() {
         Some("device.revoked") => LaneRefused::Removed,
         Some("device.pending") => LaneRefused::Pending,

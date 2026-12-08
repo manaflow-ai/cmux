@@ -133,3 +133,18 @@ fn a_phones_message_is_handed_over_again_after_its_full_access_changed() {
         assert!(prompts[0].get("_refused").is_none(), "{from}->{to}: {prompts:?}");
     }
 }
+
+/// acpmux ends the phone's lane before answering its first line (restarting): it said nothing of
+/// the phone, so the message stays queued, goes again on a new lane and is delivered. Before, the
+/// delivery failed as a refusal of the phone.
+#[test]
+fn a_phones_message_is_handed_over_again_after_its_lane_ended_unanswered() {
+    let daemon = mac("phone-msg-dropped");
+    daemon.phone(PHONE, "on");
+    daemon.drop_lanes(PHONE, 1);
+    let message = from_phone(&daemon, "from the phone, lane dropped");
+    assert_eq!(state(&message), "delivered", "{message}");
+    let prompts = prompts_with(&daemon, "from the phone, lane dropped");
+    assert_eq!(prompts.len(), 1, "{prompts:?}");
+    assert_eq!(prompts[0]["_lane"], PHONE, "{prompts:?}");
+}

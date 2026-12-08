@@ -85,6 +85,9 @@ struct FakeAcpmux {
     /// that prompt is refused (`device.full_access_changed`) and the lane ends, as acpmux's gate
     /// does for a lane whose phone's setting changed since it opened.
     changes: Mutex<HashMap<String, String>>,
+    /// Paired phone id -> how many of its next lanes end before their first line is answered, as
+    /// a restarting acpmux ends them.
+    drops: Mutex<HashMap<String, u32>>,
 }
 
 pub struct Daemon {
@@ -267,6 +270,11 @@ impl Daemon {
     /// `device`'s Full access switches to `access` as its lane's next prompt comes.
     pub fn change_access(&self, device: &str, access: &str) {
         self.fake.changes.lock().unwrap().insert(device.to_owned(), access.to_owned());
+    }
+
+    /// The next `count` lanes that name `device` end before their first line is answered.
+    pub fn drop_lanes(&self, device: &str, count: u32) {
+        self.fake.drops.lock().unwrap().insert(device.to_owned(), count);
     }
 
     /// `session` runs in a mode that does not ask (`bypassPermissions`).
@@ -771,6 +779,12 @@ fn answer(stream: UnixStream, sessions: &Sessions, fake: &FakeAcpmux) {
         let opening = std::mem::take(&mut first);
         if opening && request["method"] == "_acpmux/phone_lane" {
             let device = params["device"].as_str().unwrap_or_default().to_owned();
+            if let Some(left) =
+                fake.drops.lock().unwrap().get_mut(&device).filter(|left| **left > 0)
+            {
+                *left -= 1;
+                return;
+            }
             let access = fake.phones.lock().unwrap().get(&device).cloned();
             let access = access.unwrap_or_else(|| "off".to_owned());
             if access == "removed" {

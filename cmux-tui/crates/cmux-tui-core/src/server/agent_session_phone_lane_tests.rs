@@ -6,6 +6,7 @@
 
 use crate::server::AgentStartHost;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_session_attach::proxy::shares::guest::expire_grants;
 use crate::server::agent_session_attach_tests::{
     Client, FakeAcpmux, Fixture, SESSION, agent_tab, assert_code, mux_with, run, terminal_pane,
 };
@@ -54,6 +55,10 @@ enum Served {
     Pending,
     /// acpmux takes the lane's first line and never answers it.
     Silent,
+    /// acpmux takes the lane's first line and ends the lane without an answer (restarting).
+    Closed,
+    /// acpmux answers the lane's first line with a line longer than any answer the daemon reads.
+    Overlong,
 }
 
 /// A Mac daemon whose acpmux answers a start and folder trust (the folder trusted), behind a
@@ -167,7 +172,9 @@ fn lane_answer(served: &Served, id: &Value) -> Value {
         Served::Pending => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32003,
             "message":"this phone's access is still being set up",
             "data":{"reason":"device.pending","retryable":true}}}),
-        Served::Silent => Value::Null,
+        Served::Silent | Served::Closed => Value::Null,
+        Served::Overlong => json!({"jsonrpc":"2.0","id":id,"result":{"origin":"local",
+            "fullAccess":true,"padding":"x".repeat(5000)}}),
     }
 }
 
@@ -222,8 +229,17 @@ fn pass(client: UnixStream, upstream: &Path, door: &Mutex<DoorState>, frames: &S
             for _ in lines.by_ref() {}
             return;
         }
-        say(&lane_answer(&served, &opening["id"]));
-        if matches!(served, Served::Removed | Served::Outdated | Served::Pending) {
+        if !matches!(served, Served::Closed) {
+            say(&lane_answer(&served, &opening["id"]));
+        }
+        if matches!(
+            served,
+            Served::Removed
+                | Served::Outdated
+                | Served::Pending
+                | Served::Closed
+                | Served::Overlong
+        ) {
             let _ = client.shutdown(Shutdown::Both);
             return;
         }
@@ -844,6 +860,25 @@ fn a_phones_own_link_verbs_say_why_acpmux_does_not_serve_its_lane() {
     }
 }
 
+/// acpmux ends a phone's lane before answering its first line (restarting), or answers it with a
+/// line longer than any answer: it said nothing of the phone, so a start and a transfer on that
+/// lane are unavailable, as while acpmux is down, never refused as not trusted.
+#[test]
+fn a_lane_ended_before_its_answer_is_unavailable_never_refused() {
+    for (label, served) in [("lane-closed", Served::Closed), ("lane-overlong", Served::Overlong)] {
+        let mut mac = mac(label, served);
+        mac.mark_phone(PHONE);
+        let surface = mac.tab();
+        let started = mac.start(surface, &folder(label));
+        assert_eq!(started["error_code"], json!("agent_session.unavailable"), "{label}: {started}");
+        let transfer =
+            mac.client.request(json!({"cmd": "agent-transfer-info", "sessionId": SESSION}));
+        assert_eq!(transfer["error_code"], json!("agent_transfer.unavailable"), "{transfer}");
+        let frames = mac.sent();
+        assert!(frames.iter().all(|f| f["method"] == "_acpmux/phone_lane"), "{frames:?}");
+    }
+}
+
 /// An acpmux too old to serve the phone's lane lets the phone's agent update through while this
 /// Mac's pairing store says the phone's Full access is on (an update is what brings acpmux up to
 /// date): read on the daemon's own link (`_acpmux/pair_list`). Off, or a store without the
@@ -894,6 +929,27 @@ fn a_phones_transfer_and_update_ask_again_before_their_long_step() {
         let frames = mac.sent();
         assert_eq!(lanes(&frames).len(), 2, "asked at the gate and again: {frames:?}");
         assert!(named(&frames, long_step).is_empty(), "{frames:?}");
+    }
+}
+
+/// A phone's transfer that asks first and meets the phone's Full access switched off when acpmux
+/// is asked again leaves the source chat as it was: asked before the chat is narrowed to asking,
+/// so nothing reads or changes its policy, rules or mode.
+#[test]
+fn a_phones_refused_transfer_leaves_its_chats_mode_as_it_was() {
+    let mut mac = mac("lane-recheck-narrow", Served::On);
+    mac.mark_phone(PHONE);
+    let surface = agent_tab(&mac.mux, Some(SESSION));
+    mac.door.serve(vec![Served::On, Served::Off { roots: vec!["/".into()] }]);
+    let reply = mac
+        .client
+        .request(json!({"cmd": "agent-transfer-begin", "surface": surface, "ask_first": true}));
+    assert_eq!(reply["error_code"], json!("agent_transfer.not_trusted"), "{reply}");
+    let frames = mac.sent();
+    assert_eq!(lanes(&frames).len(), 2, "asked at the gate and again: {frames:?}");
+    let narrowing = ["_acpmux/web_modes", "_acpmux/set_policy", "_acpmux/set_rules"];
+    for method in narrowing.into_iter().chain(["session/set_mode", "session/set_config_option"]) {
+        assert!(named(&frames, method).is_empty(), "{method}: {frames:?}");
     }
 }
 
@@ -999,6 +1055,7 @@ fn a_bound_drive_guest_binds_again_as_talk_once_the_granting_phone_is_off() {
     let (mut drive, author) = bound_guest(&mac, &share, &guest, surface);
     assert_eq!(author["role"], json!("drive"), "{author}");
     mac.door.serve(vec![Served::Off { roots: vec!["/".into()] }]);
+    expire_grants(&mac.door.socket);
     drive.send(json!({"cmd":"agent-session-prompt", "surface":surface, "client_id":"c1",
         "text":"run it"}));
     assert!(drive.ends_within(PROMPT), "the guest's connection closes to bind again");
@@ -1008,4 +1065,65 @@ fn a_bound_drive_guest_binds_again_as_talk_once_the_granting_phone_is_off() {
         (author["role"].clone(), author["approval"].clone()),
         (json!("talk"), json!("owner"))
     );
+}
+
+/// A bound Drive guest loses its role only when acpmux refuses the granting phone the Mac app's
+/// rules (switched off, removed): while acpmux does not say (it does not answer, is older than the
+/// lane, or the phone's record is pending), the guest keeps the role it bound with, Drive or Talk,
+/// and its prompt runs as that.
+#[test]
+fn a_bound_guest_keeps_its_role_until_acpmux_refuses_the_granting_phone() {
+    let off = Served::Off { roots: vec!["/".into()] };
+    for (case, bound_as, now, kept) in [
+        ("silent", Served::On, Served::Silent, Some("drive")),
+        ("outdated", Served::On, Served::Outdated, Some("drive")),
+        ("pending", Served::On, Served::Pending, Some("drive")),
+        ("closed", Served::On, Served::Closed, Some("drive")),
+        ("talk, silent", off.clone(), Served::Silent, Some("talk")),
+        ("removed", Served::On, Served::Removed, None),
+        ("off", Served::On, off.clone(), None),
+    ] {
+        let mut mac = mac("lane-drive-kept", Served::On);
+        mac.mark_phone(PHONE);
+        let surface = agent_tab(&mac.mux, Some(SESSION));
+        let (share, guest) = drive_guest(&mac.mux, &mut mac.client, surface);
+        mac.door.serve(vec![bound_as]);
+        let (mut drive, _) = bound_guest(&mac, &share, &guest, surface);
+        mac.door.serve(vec![now]);
+        expire_grants(&mac.door.socket);
+        let prompt = json!({"cmd":"agent-session-prompt", "surface":surface, "client_id":"c1",
+            "text":"run it"});
+        let Some(role) = kept else {
+            drive.send(prompt);
+            assert!(drive.ends_within(PROMPT), "{case}: the connection closes to bind again");
+            assert!(named(&mac.sent(), "session/prompt").is_empty(), "{case}");
+            continue;
+        };
+        let reply = drive.request(prompt);
+        assert_eq!(reply["ok"], json!(true), "{case}: {reply}");
+        let prompts = named(&mac.sent(), "session/prompt");
+        assert_eq!(prompts.len(), 1, "{case}: {prompts:?}");
+        let author = &prompts[0]["params"]["_meta"]["acpmux"]["author"];
+        assert_eq!(author["role"], json!(role), "{case}: {author}");
+    }
+}
+
+/// A bound guest's frames that come within moments of each other ask acpmux about the granting
+/// phone once, not once each (every ask is a link of its own, which may wait seconds).
+#[test]
+fn a_bound_guests_frames_ask_after_the_granting_phone_once_in_a_moment() {
+    let mut mac = mac("lane-drive-asked-once", Served::On);
+    mac.mark_phone(PHONE);
+    let surface = agent_tab(&mac.mux, Some(SESSION));
+    let (share, guest) = drive_guest(&mac.mux, &mut mac.client, surface);
+    let (mut drive, _) = bound_guest(&mac, &share, &guest, surface);
+    expire_grants(&mac.door.socket);
+    for client_id in ["c1", "c2"] {
+        let reply = drive.request(json!({"cmd":"agent-session-prompt", "surface":surface,
+            "client_id":client_id, "text":"run it"}));
+        assert_eq!(reply["ok"], json!(true), "{client_id}: {reply}");
+    }
+    let frames = mac.sent();
+    assert_eq!(lanes(&frames).len(), 1, "{frames:?}");
+    assert_eq!(named(&frames, "session/prompt").len(), 2, "{frames:?}");
 }

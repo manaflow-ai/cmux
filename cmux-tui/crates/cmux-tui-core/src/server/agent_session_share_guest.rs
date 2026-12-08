@@ -2,13 +2,17 @@
 //! (`agent-session-proxy-bind {link_guest}`) and the check of each frame it sends after.
 //!
 //! A Drive role a paired phone's lane granted ([`Invitee::granted_by`]) needs that phone's Full
-//! access as it is now, as the grant did (Rule 4, T45): while acpmux does not serve the phone as
-//! the Mac app (switched off, removed, or acpmux not answering), the guest binds and sends as
-//! Talk, its prompts waiting for the owner's approval. The person's own invites, from the Mac app
-//! or any connection that is not a phone's lane, are unaffected.
+//! access as it is now, as the grant did (Rule 4, T45): while acpmux refuses the phone the Mac
+//! app's rules (switched off, removed), the guest binds and sends as Talk, its prompts waiting for
+//! the owner's approval. While acpmux does not say (not answering, older than the lane, the
+//! phone's record pending), a bound guest keeps the role it bound with and a guest binding reads
+//! as Talk. The person's own invites, from the Mac app or any connection that is not a phone's
+//! lane, are unaffected.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use cmux_json::JsonSet as _;
@@ -20,7 +24,47 @@ use super::{
     tab_session, valid_id,
 };
 use crate::mux::Mux;
-use crate::server::agent_session_attach::agent_session_link::AcpmuxSocket;
+use crate::server::agent_session_attach::agent_session_link::{AcpmuxSocket, NotMac};
+
+/// How long acpmux's answer for a granting phone stands: a guest's frames that come together ask
+/// once (each ask is a link of its own, which may wait seconds), and a phone switched off takes
+/// its guests' Drive role within this.
+const GRANT_FRESH: Duration = Duration::from_secs(3);
+
+/// What acpmux says, now, of the phone that granted a Drive role.
+#[derive(Clone, Copy)]
+enum Grant {
+    /// It serves the phone as the Mac app: the role holds.
+    Holds,
+    /// It holds the phone to the Web's rules, or the phone was removed.
+    Refused,
+    /// It did not say: not answering, older than the lane, or the phone's record pending.
+    Unknown,
+}
+
+/// acpmux's latest answers, by its socket and the granting phone, with when each came.
+static GRANTS: LazyLock<Mutex<HashMap<(PathBuf, String), (Instant, Grant)>>> =
+    LazyLock::new(Mutex::default);
+
+/// What acpmux at `path` says of `phone`: its answer from the last [`GRANT_FRESH`], else asked.
+fn grant(path: PathBuf, phone: String) -> Grant {
+    let key = (path, phone);
+    if let Some((at, grant)) = lock(&GRANTS).get(&key)
+        && at.elapsed() < GRANT_FRESH
+    {
+        return *grant;
+    }
+    let socket = AcpmuxSocket::for_phone(key.0.clone(), Some(key.1.clone()));
+    let grant = match socket.serves_as_the_mac() {
+        Ok(()) => Grant::Holds,
+        Err(NotMac::Refused) => Grant::Refused,
+        Err(_) => Grant::Unknown,
+    };
+    let mut grants = lock(&GRANTS);
+    grants.retain(|_, (at, _)| at.elapsed() < GRANT_FRESH);
+    grants.insert(key, (Instant::now(), grant));
+    grant
+}
 
 /// The phone whose lane granted `guest`'s Drive role, if a phone's lane did ([`role_of`]: the
 /// account's live invite).
@@ -34,17 +78,27 @@ pub(super) fn drive_granted_by(share: &LinkShare, guest: &Guest) -> Option<Strin
 }
 
 /// `author` with the role it has now: a Drive role granted `by` a phone's lane reads as Talk
-/// (with the owner's approval, as [`super::author_of`] writes one) while acpmux does not serve
-/// that phone as the Mac app. Asked on a link of its own, never under the shares lock.
-fn as_granted(mux: &Mux, mut author: Value, by: Option<String>) -> Value {
+/// (with the owner's approval, as [`super::author_of`] writes one) while acpmux refuses that phone
+/// the Mac app's rules. While acpmux does not say, a guest `bound` as Drive keeps it, and one
+/// binding (no `bound`) reads as Talk. Asked on a link of its own, never under the shares lock.
+fn as_granted(mux: &Mux, mut author: Value, by: Option<String>, bound: Option<&Value>) -> Value {
     let Some(phone) = by else { return author };
     let socket: Option<PathBuf> = mux.control_clients().agent_sessions.socket();
-    if socket.is_some_and(|path| AcpmuxSocket::for_phone(path, Some(phone)).served_as_the_mac()) {
-        return author;
+    let bound_drive = bound.is_some_and(|bound| bound["role"] == json!(Role::Drive));
+    match socket.map_or(Grant::Unknown, |path| grant(path, phone)) {
+        Grant::Holds => return author,
+        Grant::Unknown if bound_drive => return author,
+        Grant::Unknown | Grant::Refused => {}
     }
     author.set("role", json!(Role::Talk));
     author.set("approval", json!("owner"));
     author
+}
+
+/// Forgets acpmux's answers from `socket`, so the next frame asks it again.
+#[cfg(test)]
+pub(in crate::server) fn expire_grants(socket: &std::path::Path) {
+    lock(&GRANTS).retain(|(path, _), _| path != socket);
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -69,7 +123,8 @@ pub(in crate::server) fn guest_author(mux: &Arc<Mux>, link: Value) -> Result<Val
     if let Some(hook) = shares.bind_hook.lock().unwrap_or_else(|e| e.into_inner()).take() {
         hook();
     }
-    found.map(|(_, _, author, by)| as_granted(mux, author, by)).map_err(|_| Refusal::ShareEnded)
+    let found = found.map(|(_, _, author, by)| as_granted(mux, author, by, None));
+    found.map_err(|_| Refusal::ShareEnded)
 }
 
 /// The acpmux prompt id of a guest's prompt: `g-` and 22 characters of base64url SHA-256 of the
@@ -103,9 +158,9 @@ pub(in crate::server) fn check_guest(
     shares.settle(mux);
     let (session, surface, author, by) = found.map_err(|_| Refusal::ShareEnded)?;
     let phone_granted = by.is_some();
-    let author = as_granted(mux, author, by);
+    let author = as_granted(mux, author, by, Some(&bound));
     if author != bound && phone_granted {
-        // The granting phone's Full access changed since the guest bound: its connection closes
+        // acpmux refuses the granting phone now, or serves it again: its connection closes
         // and its relay binds again with the role it has now, as for an owner's role change.
         lock(&shares.rebound).push(format!("{share_id}.{guest_id}"));
         shares.settle(mux);

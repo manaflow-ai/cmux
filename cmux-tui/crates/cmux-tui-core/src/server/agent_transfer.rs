@@ -1195,8 +1195,8 @@ fn run(mux: &Arc<Mux>, client: u64, socket: &Path, prepared: Prepared) -> Result
         let Some(value) = value else { return Ok(0) };
         value.as_u64().ok_or(Refusal::BadRequest.into())
     };
-    // The phone's Full access can change while a move waits (acpmux starting, the chat narrowed):
-    // asked again before the long steps that hand the chat over (begin, finish).
+    // The phone's Full access can change while a move waits (acpmux starting): asked again before
+    // the steps that change or hand the chat over (narrowing it to asking, begin, finish).
     let still_mac = || mac_rules(mux, client).map_err(Failure::Lane);
     let transfers = &mux.agent_transfers;
     let source_operation = match &prepared {
@@ -1329,10 +1329,10 @@ fn run(mux: &Arc<Mux>, client: u64, socket: &Path, prepared: Prepared) -> Result
             begin_token,
             prefix,
         } => {
+            still_mac()?;
             if ask_first {
                 ask_first::narrow(&call, &session)?;
             }
-            still_mac()?;
             reconcile_transferred_chat_shares(mux, &session).map_err(|_| Refusal::Unavailable)?;
             let frozen =
                 freeze_transferred_chat_shares(mux, &session, checks_shares).map_err(|code| {
