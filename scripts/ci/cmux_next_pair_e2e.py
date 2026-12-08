@@ -1882,18 +1882,36 @@ def trust_project_folder(folder, environ=None):
     os.makedirs(folder, mode=0o700, exist_ok=True)
     folder = os.path.realpath(folder)
     claude = os.path.join(home, ".claude.json")
-    try:
-        doc = json.load(open(claude))
-    except (OSError, ValueError):
-        doc = {}
-    doc = doc if isinstance(doc, dict) else {}
-    doc.setdefault("projects", {}).setdefault(folder, {})["hasTrustDialogAccepted"] = True
-    with open(claude, "w") as f:
-        json.dump(doc, f)
+    doc = {}
+    if os.path.exists(claude):
+        with open(claude) as f:
+            doc = json.load(f)  # a file it cannot read raises: the leg fails, the file is left as it was
+        if not isinstance(doc, dict):
+            raise ValueError(f"{claude} is not a JSON object; left as it was")
+    project = doc.setdefault("projects", {}).setdefault(folder, {})
+    if project.get("hasTrustDialogAccepted") is not True:
+        project["hasTrustDialogAccepted"] = True
+        fd, temp = tempfile.mkstemp(prefix=".claude.json.", dir=home)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(doc, f)
+            if os.path.exists(claude):
+                os.chmod(temp, stat.S_IMODE(os.stat(claude).st_mode))
+            os.replace(temp, claude)
+        except BaseException:
+            os.unlink(temp)
+            raise
     codex = os.path.join(home, ".codex", "config.toml")
     os.makedirs(os.path.dirname(codex), exist_ok=True)
-    with open(codex, "a") as f:
-        f.write(f'\n[projects.{json.dumps(folder)}]\ntrust_level = "trusted"\n')
+    header = f"[projects.{json.dumps(folder)}]"
+    try:
+        with open(codex) as f:
+            have = any(line.strip() == header for line in f)
+    except FileNotFoundError:
+        have = False
+    if not have:  # a second table of one name is not TOML: the agent and acpmux would refuse the whole file
+        with open(codex, "a") as f:
+            f.write(f'\n{header}\ntrust_level = "trusted"\n')
     return folder
 
 
@@ -3427,13 +3445,15 @@ def unsafe_state_ancestor(path, run=subprocess.run, lstat=os.lstat, uid=None):
     for folder in folders:
         try:
             st = lstat(folder)
-        except OSError:
-            continue
+        except OSError as error:  # acpmux fails on an ancestor it cannot read, so it is refused here too
+            return folder, f"{folder} cannot be read ({error.strerror or error})"
         if st.st_uid not in (uid, 0):
             return folder, f"{folder} is owned by another user (uid {st.st_uid})"
         if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o022 and not st.st_mode & 0o1000:
             return folder, f"{folder} is a non-sticky writable folder ({st.st_mode & 0o7777:04o})"
         listed = run(["/bin/ls", "-lde", folder], capture_output=True, text=True)
+        if listed.returncode != 0:  # acpmux refuses an ACL it cannot read
+            return folder, f"{folder}'s ACL cannot be read ({(listed.stderr or '').strip()[:120]})"
         for line in (listed.stdout or "").splitlines()[1:]:
             words = set(re.split(r"[\s:,]+", line.strip().lower()))
             if "allow" in words and words & set(ACL_WRITE_RIGHTS):

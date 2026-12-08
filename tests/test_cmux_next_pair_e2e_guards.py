@@ -541,6 +541,26 @@ class ReadOnPhoneProjectFolder(unittest.TestCase):
             codex = Path(home, ".codex/config.toml").read_text()
             self.assertIn(f"[projects.{json.dumps(folder)}]\ntrust_level = \"trusted\"", codex)
 
+    def test_a_second_run_in_one_home_adds_no_second_codex_table(self):
+        # Review 3: a repeated `[projects."<folder>"]` table is not TOML; the agents would refuse the whole file.
+        import os
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as rig:
+            first = PAIR.trust_project_folder(os.path.join(rig, "p"), {"HOME": home})
+            PAIR.trust_project_folder(os.path.join(rig, "p"), {"HOME": home})
+            codex = Path(home, ".codex/config.toml").read_text()
+            self.assertEqual(codex.count(f"[projects.{json.dumps(first)}]"), 1)
+
+    def test_a_claude_file_it_cannot_read_is_left_as_it_was(self):
+        # Review 3: a file that does not parse (a write in progress) was replaced by {"projects": ...}.
+        import os
+        for bad in ("{not json", "[1, 2]"):
+            with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as rig:
+                Path(home, ".claude.json").write_text(bad)
+                with self.assertRaises(ValueError):
+                    PAIR.trust_project_folder(os.path.join(rig, "p"), {"HOME": home})
+                self.assertEqual(Path(home, ".claude.json").read_text(), bad)
+                self.assertEqual(sorted(os.listdir(home)), [".claude.json"])
+
     def test_the_leg_picks_it_on_the_chat_before_the_first_send(self):
         source = inspect.getsource(PAIR.read_on_phone_leg)
         # The folder is in New Agent Chat's own arguments (its seed), before the chat starts (step 79a8c9e7).
@@ -658,6 +678,26 @@ class PrivateAcpmuxRoot(unittest.TestCase):
             self.assertIn("non-sticky writable folder", why)
         finally:
             os.rmdir(root)
+
+    def test_an_ancestor_it_cannot_read_counts_as_refused(self):
+        # acpmux fails on an ancestor whose metadata or ACL it cannot read; so does the rig (review 3).
+        import os
+        me = os.getuid()
+        ok = lambda path: os.stat_result((0o40755, 0, 0, 0, me, 0, 0, 0, 0, 0))
+        failing = lambda argv, **_: subprocess.CompletedProcess(argv, 1, "", "ls: Permission denied")
+        got = PAIR.unsafe_state_ancestor("/a/b", run=failing, lstat=ok)
+        self.assertEqual(got[0], "/a/b")
+        self.assertIn("ACL cannot be read", got[1])
+
+        def lstat(path):
+            if path == "/a":
+                raise PermissionError(13, "Permission denied", path)
+            return ok(path)
+
+        clean = lambda argv, **_: subprocess.CompletedProcess(argv, 0, "drwxr-xr-x 2 u g 64 x\n", "")
+        got = PAIR.unsafe_state_ancestor("/a/b", run=clean, lstat=lambda p: ok(p) if p != "/a" else lstat(p))
+        # /a/b exists, /a cannot be read: refused at /a.
+        self.assertEqual(got, ("/a", "/a cannot be read (Permission denied)"))
 
     def test_the_chosen_root_is_what_every_later_lookup_names(self):
         self.assertEqual(PAIR.app_acpmux_root({"HOME": "/h", PAIR.ACPMUX_ROOT_ENV: "/private/tmp/pair-acpmux-1"}),
