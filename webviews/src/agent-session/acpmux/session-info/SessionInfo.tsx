@@ -256,6 +256,7 @@ export function SessionInfoPanel({
       data-chrome={title ? "title" : onClose ? chrome : "none"}
       data-over-chat={foot !== undefined ? "" : undefined}
       data-popover={onDismiss ? "" : undefined}
+      data-beside-side={side > 0 ? "" : undefined}
       data-foot-moves={footKnown && footSettled && !footRises ? "" : undefined}
       style={
         {

@@ -31,8 +31,10 @@ export interface Presence {
 }
 
 /// The longest transition on `element`, delay included, in milliseconds (0 when none runs: motion
-/// off, a test document).
-function transitionMs(element: HTMLElement): number {
+/// off, a test document), along with the property names that run for that full duration so a
+/// shorter concurrent transition (e.g. a faster fade alongside a slide) cannot unmount the surface
+/// mid-exit.
+function exitTransition(element: HTMLElement): { ms: number; longest: Set<string> | null } {
   const style = getComputedStyle(element);
   const times = (value: string) =>
     value.split(",").map((part) => {
@@ -43,7 +45,26 @@ function transitionMs(element: HTMLElement): number {
     });
   const durations = times(style.transitionDuration ?? "");
   const delays = times(style.transitionDelay ?? "");
-  return Math.max(0, ...durations.map((duration, index) => duration + (delays[index % delays.length] ?? 0)));
+  const properties = (style.transitionProperty ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const count = Math.max(properties.length, durations.length);
+  const totals: number[] = [];
+  for (let index = 0; index < count; index++) {
+    const duration = durations[index % durations.length] ?? 0;
+    const delay = delays[index % delays.length] ?? 0;
+    totals.push(duration + delay);
+  }
+  const ms = Math.max(0, ...totals);
+  if (ms <= 0 || properties.length === 0 || properties.includes("all")) {
+    return { ms, longest: null };
+  }
+  const longest = new Set<string>();
+  for (let index = 0; index < properties.length; index++) {
+    if ((totals[index] ?? 0) >= ms - 0.5) longest.add(properties[index]!);
+  }
+  return { ms, longest: longest.size > 0 ? longest : null };
 }
 
 /// Presence of a surface that enters from `edge` while `shown`. With `appear`, a surface mounted
@@ -83,18 +104,20 @@ export function usePresence(
       return;
     }
     if (phase !== "leaving") return;
-    const ms = node ? transitionMs(node) : 0;
-    if (!node || ms <= 0) {
+    const exit = node ? exitTransition(node) : { ms: 0, longest: null };
+    if (!node || exit.ms <= 0) {
       setPhase("hidden");
       return;
     }
     const done = () => setPhase((current) => (current === "leaving" ? "hidden" : current));
     const ended = (event: TransitionEvent) => {
-      if (event.target === node) done();
+      if (event.target !== node) return;
+      if (exit.longest && event.propertyName && !exit.longest.has(event.propertyName)) return;
+      done();
     };
     node.addEventListener("transitionend", ended);
     // A transition that never ends (the element's style changed under it) still unmounts.
-    const timer = setTimeout(done, ms + 50);
+    const timer = setTimeout(done, exit.ms + 50);
     return () => {
       node.removeEventListener("transitionend", ended);
       clearTimeout(timer);

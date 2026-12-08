@@ -23,6 +23,7 @@ let doc: Document;
 let window: JSDOM["window"];
 /// The transition the page's stylesheet would give a surface: 0 is motion off.
 let transition = "0.15s";
+let transitionProperty: string | undefined;
 
 beforeAll(() => {
   window = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true }).window;
@@ -36,7 +37,12 @@ beforeAll(() => {
     getComputedStyle: (element: Element) => {
       const style = computed(element);
       if (!element.hasAttribute("data-presence")) return style;
-      return { opacity: style.opacity, transitionDuration: transition, transitionDelay: "0s" };
+      return {
+        opacity: style.opacity,
+        transitionDuration: transition,
+        transitionDelay: "0s",
+        ...(transitionProperty !== undefined ? { transitionProperty } : {}),
+      };
     },
   });
   doc = window.document;
@@ -134,4 +140,29 @@ test("a change of placement shows or hides the panel at once, with no enter or e
   phases.length = 0;
   render(true, "inline");
   expect(phases[0]).toBe("from");
+});
+
+test("leaving waits for the longest transition property instead of unmounting on a shorter concurrent fade", async () => {
+  transition = "0.08s, 0.18s";
+  transitionProperty = "opacity, translate";
+  try {
+    const render = await mount();
+    render(true);
+    render(false);
+    expect(panel()?.dataset.presence).toBe("leaving");
+
+    const fireEnd = (propertyName: string) => {
+      const event = new window.Event("transitionend", { bubbles: true }) as Event & { propertyName: string };
+      event.propertyName = propertyName;
+      panel()!.dispatchEvent(event);
+    };
+
+    act(() => fireEnd("opacity"));
+    expect(panel()?.dataset.presence).toBe("leaving");
+
+    act(() => fireEnd("translate"));
+    expect(panel()).toBeNull();
+  } finally {
+    transitionProperty = undefined;
+  }
 });

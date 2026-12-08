@@ -287,7 +287,7 @@ test("closing sets data-ending-style so host glass withdraws immediately, and re
   expect(panel()?.hasAttribute("data-ending-style")).toBe(false);
 });
 
-test("every screen-size placement animates entry with fade and slide only (no scale) and respects reduced motion", () => {
+test("every screen-size placement animates entry and exit with full-width fade and slide (no scale) and respects reduced motion", () => {
   const css = readFileSync(
     path.resolve(import.meta.dir, "../src/agent-session/acpmux/session-info/sessionInfo.css"),
     "utf8",
@@ -297,7 +297,18 @@ test("every screen-size placement animates entry with fade and slide only (no sc
   expect(css).toContain("transition-property: opacity, translate;");
   expect(css).not.toContain("--acpmux-session-info-enter-scale");
   expect(css).not.toContain("--acpmux-session-info-exit-scale");
-  expect(css).toContain("--ui-enter-distance: 16px;");
+  // Both overlay and push travel the full panel width plus right inset on enter and exit.
+  expect(css).toContain('.acpmux-session-info:is([data-placement="push"], [data-placement="overlay"])');
+  expect(css).toContain("--ui-enter-distance: calc(100% + var(--acpmux-session-info-inset));");
+  // Exit opacity and translate share the exit duration so leaving never unmounts mid-slide.
+  expect(css).toContain("--ui-exit-opacity-duration: var(--ui-exit-duration);");
+  // Push column shift stays in lockstep with the panel's enter/exit timing and easing.
+  expect(css).toContain("--acpmux-session-info-shift-in: calc(var(--agent-motion-move, 180ms) * 4 / 3);");
+  expect(css).toContain("--acpmux-session-info-shift-out: var(--agent-motion-move, 180ms);");
+  expect(css).toContain("--acpmux-session-info-shift-in-ease: cubic-bezier(0.16, 1, 0.3, 1);");
+  expect(css).toContain("--acpmux-session-info-shift-out-ease: cubic-bezier(0.22, 1, 0.36, 1);");
+  // Beside a side panel, clip-path masks the full-width slide at the chat/side-panel edge.
+  expect(css).toContain(".acpmux-session-info[data-beside-side]");
   expect(css).toContain("--ui-enter-y: -8px;");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 });
