@@ -430,8 +430,7 @@ impl SessionTree {
         for (index, id) in ids.iter().enumerate() {
             let Some(id) = *id else { continue };
             if !self.parents.contains_key(id)
-                || !(self.keeps.contains(id)
-                    || matches!(state(index), AgentState::Blocked | AgentState::Running))
+                || !(self.keeps.contains(id) || state(index).draws_while_hidden())
             {
                 continue;
             }

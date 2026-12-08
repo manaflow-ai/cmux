@@ -999,6 +999,7 @@ pub mod sidebar_doc_target;
 pub mod sidebar_drag;
 pub mod sidebar_drag_geometry;
 pub mod sidebar_drag_look;
+mod sidebar_draws_while_hidden;
 pub mod sidebar_drop;
 pub mod sidebar_drop_geometry;
 pub mod sidebar_edits;

@@ -431,8 +431,7 @@ impl SessionTree {
         let mut kept: HashSet<&str> = HashSet::new();
         for (index, id) in ids.iter().enumerate() {
             let Some(id) = id.as_deref() else { continue };
-            let blocked =
-                matches!(states.get(index), Some(AgentState::Blocked | AgentState::Running));
+            let blocked = states.get(index).is_some_and(|s| s.draws_while_hidden());
             if !self.parents.contains_key(id) || !(self.keeps.contains(id) || blocked) {
                 continue;
             }
