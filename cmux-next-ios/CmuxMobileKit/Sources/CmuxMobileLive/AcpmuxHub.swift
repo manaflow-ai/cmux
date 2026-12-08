@@ -158,6 +158,10 @@ public final class AcpmuxHub {
     /// The protocol surfaces the Mac's acpmux serves (`initialize` `_meta.acpmux.capabilities`,
     /// acpmux `capabilities.rs`); empty until this connection initializes.
     @ObservationIgnored private(set) var capabilities: Set<String> = []
+    /// The refusal reasons the Mac's acpmux names (`initialize` `_meta.acpmux.reasons`): one that
+    /// names `device.replaced` says `device.revoked` only for a phone the person removed
+    /// (``mayBeRefusedChannel(_:)``). Empty until this connection initializes, and from an older Mac.
+    @ObservationIgnored private(set) var reasons: Set<String> = []
 
     /// The phone's approval signer for the linked Mac.
     public struct Approver: Sendable {
@@ -286,6 +290,7 @@ public final class AcpmuxHub {
             let initialized = try await Self.reply(connection, initializeID, "initialize", timeout: requestTimeout)
             personInstance = initialized["_meta"]?["acpmux"]?["personInstance"]?.stringValue
             capabilities = Set((initialized["_meta"]?["acpmux"]?["capabilities"]?.arrayValue ?? []).compactMap(\.stringValue))
+            reasons = Set((initialized["_meta"]?["acpmux"]?["reasons"]?.arrayValue ?? []).compactMap(\.stringValue))
             let page = try await Self.reply(connection, pageID, "_acpmux/watch", timeout: requestTimeout)
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
             guard !(await connection.isClosed), self.connection === connection else { return }
@@ -326,6 +331,11 @@ public final class AcpmuxHub {
             restOfList?.cancel()
             isReady = false
             lastError = LinkController.reason(error)
+            // The Mac refused the fresh channel as a removal too: the messages held for an older
+            // Mac's `device.revoked` come back with it (``AcpmuxSessionSource/reopenRefused(_:)``).
+            if let refused = error as? AcpmuxConnection.RPCError, refused.reason == AgentStartCopy.removedReason {
+                for source in liveSources { source.reopenRefused(refused) }
+            }
             for source in liveSources { source.linkDown() }
             await connection.close()
             log.error("acpmux bind failed: \(String(describing: error), privacy: .public)")
@@ -1121,6 +1131,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         /// When it began to wait for the link (its send, or the drop that lost it): its age.
         var waitingSince: ContinuousClock.Instant? = nil
         var waitStart: ContinuousClock.Instant { waitingSince ?? at }
+        /// An older Mac refused it once with `device.revoked`, which may have been a credential
+        /// its Mac app replaced (``AcpmuxHub/mayBeRefusedChannel(_:)``): refused so again, or the
+        /// fresh channel refused, it comes back with the removal.
+        var revokedOnce = false
     }
 
     /// Prompts the link lost or could not take (a blip), oldest first: they go again once
@@ -1176,29 +1190,52 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         do {
             _ = try await connection.reply(to: id)
         } catch {
-            promptFailed(prompt, error, written: true)
-            await hub?.recoverRefused(connection, error)
+            // A channel the Mac refused (which may stay open until the Mac closes it) is replaced
+            // now, so the prompt held for the next one goes.
+            if promptFailed(prompt, error, written: true) { await hub?.recoverRefused(connection, error) }
         }
     }
 
     /// The link lost the prompt (it may have reached the Mac: it goes again as a resend, which
     /// acpmux runs at most once), or the Mac refused the channel and not the prompt (a replaced
-    /// credential, a changed Full access: ``AcpmuxHub/isChannelFailure``), so it goes on the next
-    /// one; or the Mac refused the prompt (the draft comes back with the reason).
-    private func promptFailed(_ prompt: HeldPrompt, _ error: any Error, written: Bool) {
-        if !(error is AcpmuxConnection.RPCError) || AcpmuxHub.isChannelFailure(error) {
-            var again = prompt
-            if written {
-                // It may have run: sent again it is a resend (acpmux checks its log), aged
-                // from the drop, not from a send a long turn ago.
-                again.resend = true
-                again.waitingSince = now()
-            }
-            hold(again)
-            return
+    /// credential, a changed Full access: ``AcpmuxHub/isChannelFailure``; an older Mac's first
+    /// `device.revoked`: ``AcpmuxHub/mayBeRefusedChannel(_:)``), so it goes on the next one; or
+    /// the Mac refused the prompt (the draft comes back with the reason). True when it is held
+    /// for a channel the Mac refused, which the hub replaces.
+    @discardableResult
+    private func promptFailed(_ prompt: HeldPrompt, _ error: any Error, written: Bool) -> Bool {
+        let refused = error is AcpmuxConnection.RPCError
+        let firstRevoked = !prompt.revokedOnce && hub?.mayBeRefusedChannel(error) == true
+        guard !refused || AcpmuxHub.isChannelFailure(error) || firstRevoked else {
+            giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
+                     reason: Self.message(error, macName: summary.macName))
+            return false
         }
-        giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID,
-                 reason: Self.message(error, macName: summary.macName))
+        var again = prompt
+        if firstRevoked { again.revokedOnce = true }
+        if written {
+            // It may have run: sent again it is a resend (acpmux checks its log).
+            again.resend = true
+            // A link that dropped under it ages it from the drop, not from a send a long turn ago.
+            // A channel the Mac refused ran nothing: its wait starts at the first refusal and is
+            // never started again, so refusals that repeat end within its window.
+            if !refused || again.waitingSince == nil { again.waitingSince = now() }
+        }
+        hold(again)
+        return refused
+    }
+
+    /// The Mac refused the fresh channel too, with `device.revoked`: the prompts held for an
+    /// older Mac's first `device.revoked` (``HeldPrompt/revokedOnce``) were a removal after all,
+    /// and all the held prompts come back with it, in order (none goes after one that did not).
+    func reopenRefused(_ error: AcpmuxConnection.RPCError) {
+        guard heldPrompts.contains(where: \.revokedOnce) else { return }
+        let dropped = heldPrompts
+        heldPrompts = []
+        let reason = Self.message(error, macName: summary.macName)
+        for prompt in dropped {
+            giveBack(text: prompt.text, attachments: prompt.attachments, promptID: prompt.promptID, reason: reason)
+        }
     }
 
     /// Keeps a prompt for the next link, in the order it was sent; it comes back to the

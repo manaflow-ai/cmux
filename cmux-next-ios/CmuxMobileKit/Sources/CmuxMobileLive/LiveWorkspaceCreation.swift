@@ -1581,19 +1581,25 @@ extension LiveWorkspaceCreationBackend {
     }
 
     /// The pauses before the start is asked again while the Mac has not issued this iPhone its
-    /// pairing record yet (``AgentStartCopy/pendingReason``, the seconds after pairing).
+    /// pairing record yet (``AgentStartCopy/pendingReason``, the seconds after pairing), or its
+    /// cmux is finishing an update (``AgentStartCopy/updatingReason``).
     static let pendingPauses: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(4)]
 
+    /// The Mac's refusals of a start that pass in a moment, so the start is asked again quietly
+    /// (``askedWhilePending(pauses:sleep:_:)``): no pairing record for this iPhone yet, or its
+    /// cmux finishing an update.
+    static let passingReasons: Set<String> = [AgentStartCopy.pendingReason, AgentStartCopy.updatingReason]
+
     /// `request` again, quietly, while the Mac answers that it has not issued this iPhone its
-    /// pairing record yet, pausing as `pauses` say: its last answer, which past the last pause is
-    /// that refusal.
+    /// pairing record yet or that its cmux is finishing an update (``passingReasons``), pausing as
+    /// `pauses` say: its last answer, which past the last pause is that refusal.
     static func askedWhilePending(pauses: [Duration], sleep: (Duration) async throws -> Void,
                                   _ request: () async throws -> Data) async throws -> Data {
         var reply = try await request()
         for pause in pauses {
             let object = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any]) ?? [:]
             let reason = (object["data"] as? [String: Any])?["reason"] as? String
-            guard object["ok"] as? Bool != true, reason == AgentStartCopy.pendingReason else { break }
+            guard object["ok"] as? Bool != true, let reason, passingReasons.contains(reason) else { break }
             try await sleep(pause)
             reply = try await request()
         }
@@ -1646,8 +1652,9 @@ extension LiveWorkspaceCreationBackend {
         // The Mac refuses this iPhone's agent chats, read from `data.reason` whatever the code
         // (the daemon's `agent_session.not_trusted`, the mobile host's `not_trusted`), and never
         // said in the Mac's English: an older cmux there (its agent service, `acpmux.outdated`, or
-        // its daemon, `daemon.outdated`) reads as a Mac to update; a phone the person removed from
-        // the Mac (`device.revoked`) says so.
+        // its daemon, `daemon.outdated`) reads as a Mac to update; one still finishing an update
+        // after the quiet tries (`daemon.updating`, ``askedWhilePending``) says to try again in a
+        // moment; a phone the person removed from the Mac (`device.revoked`) says so.
         if let reason = data?["reason"] as? String {
             if AgentStartCopy.outdatedReasons.contains(reason) { return .unsupported }
             // Still no pairing record for this iPhone after the quiet tries (``askedWhilePending``).
