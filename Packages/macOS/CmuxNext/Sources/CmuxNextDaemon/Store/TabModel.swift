@@ -160,6 +160,10 @@ public final class TabModel: Identifiable {
     /// `in_use`: htop, vim, a REPL). `commandSinceMs` leaves such a command out (it is never work in progress), but the
     /// close's question must know it runs (`WindowRules.Reads.knownToAsk`).
     public internal(set) var inUseSinceMs: UInt64?
+    /// When the command the person runs in this terminal started, quiet or interactive (`commandSinceMs`, else
+    /// `inUseSinceMs`): an idle vim or htop is a running command for whatever keeps or frees a terminal (auto-archive,
+    /// hibernation, parking, the dock). Not work in progress: the spinner and keep-awake read `commandSinceMs` only.
+    public var runningCommandSinceMs: UInt64? { commandSinceMs ?? inUseSinceMs }
     /// This clock's time when `commandSinceMs` arrived: another machine's daemon may run ahead.
     @ObservationIgnored public private(set) var commandSeenAt: Date?
     /// Bumped when `recheckCommand(after:)` fires: whoever read the command's age reads it again.
