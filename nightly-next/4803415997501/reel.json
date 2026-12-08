@@ -1,0 +1,347 @@
+{
+  "version": 1,
+  "build": "4803415997501",
+  "notes": "notes/4803415997501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 74986,
+      "title": "fix(agent-pane): say what the live line waits on, in words that shimmer",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74986/hv-a21ac5c66176-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76729,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-a6f76670603ffec4a85229d65135e77fc557651b",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77056,
+      "title": "cmux-next reload: stop building the acpmux the bundle drops",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77081,
+      "title": "ci: codegen-unit overrides reach acpmux and the giants (--config, not the environment); app compiles build a missed acpmux at 16 units (981 to 311 s)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77181,
+      "title": "cmux next: tighten popup and menu vertical anchor gap by 3pt",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77183,
+      "title": "perf(settings): subscribe the frame, sidebar and route to the parts they draw",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77183/hv-b604241cecbd-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73458,
+      "title": "cloud move: every mid-move kill ends done or back where it started, naming the step, with Retry",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77145,
+      "title": "What's New: clip for \"Address bar suggestions show what they add\" (#76607)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77051,
+      "title": "ci(nightly): the golden compile job writes its green status too (the verdict's second writer)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 53398,
+      "title": "New Tab: Shift-Cmd-L = Cmd-T (New Tab page with omnibar)",
+      "author": "cmux-agent[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77026,
+      "title": "loop: warm build slots on fleet Macs (setup, push, status, pick)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76825,
+      "title": "Fix clippy errors from the session-move lane-data change",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76825/hv-884068876cc2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77165,
+      "title": "cmux next: create a space page, swipes between spaces work with the dots hidden",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77140,
+      "title": "feat(models): add account opens settings models, one antigravity entry",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77140/hv-6b9e46450852-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77159,
+      "title": "feat(palette): yab and raycast look, glass foot, cmd-k actions panel",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77156,
+      "title": "egress_seeded: one cmux_relay::wake row, and a site listed twice is refused",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77161,
+      "title": "feat(webviews): unify permission and trust ask cards on c2 surface",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77161/hv-b569f705b63a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76912,
+      "title": "Size golden Release compiles and honor the runner grant",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77016,
+      "title": "acpmux: daemon restart leaves an ended macOS login, keeping sessions",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77016/hv-571413733ac2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76992,
+      "title": "cmux app try: say why CMUX_APP_TRY_REPO is unusable instead of asking to set it",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76992/hv-a03c2032d04d-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 77070,
+      "title": "fix(cmux-next): GlassMenu shadow band, held-press submenus, active non-key glass, and fade-only close",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76625,
+      "title": "test_reds: an AssertionError message quoting crash words is not a crash",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77126,
+      "title": "egress_seeded: drop the rows of the Cloud v1 sites #76577 removed (base red)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77109,
+      "title": "docs, privacy manifest: Sentry derives an approximate location (Coarse Location); crash reports carry a hashed app id; Axiom keeps records 30 days",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76457,
+      "title": "cmux-next browser: switch vendored Chromium icons to shipping rounded set",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76457/hv-1a14dfe5b25d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76039,
+      "title": "cmux-signed-envelope: hybrid ed25519 + ML-DSA-87 envelope and web_updates.open_envelope FFI op (Rust half of #75207)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73444,
+      "title": "cloud-chat-proof: accept a published cmux-tui client built at another commit with the same trees",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77080,
+      "title": "feat(ui): polish Cloud pricing, Add Device, Chief popover, Settings, and Keyboard Shortcuts",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77024,
+      "title": "ci: remove the fixed wait from the land-gate fail-fast test",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76856,
+      "title": "base red: privacy.md's connects table matches hosts.txt again; an edit to hosts.txt runs the check",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76434,
+      "title": "fix(next keys): no Cmd-[ / Cmd-] pane defaults; a Command hold shows no bracket chip",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76434/hv-c7a82a7ae7a8-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76972,
+      "title": "Share terminal frame encoding primitives",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76972/hv-546eaa86d9bc-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76931,
+      "title": "Restore NEXT compile after removing Cloud chat-ended state",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76931/hv-f81c1f11745e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 75381,
+      "title": "signer-key-handoff: run once when a promotion carries .github/signer-handoff/go to nightly-next",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76777,
+      "title": "nightly: treat superseded next builds as no-ops",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76759,
+      "title": "cloud-chat-proof: drive Cloud v2 (cloud_v1_off since #75040), model stub kept",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76838,
+      "title": "fix ci: verify nightly tick through git ref",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77104,
+      "title": "fix(chief): `chief send` never posts a JSON payload as the message",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77104/hv-6599766e42d2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76996,
+      "title": "claude-code-app: keep the foot avatar and search row in view (controlsOnHover off)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77098,
+      "title": "fix(cmux-next): restore CmuxNextDesign import in TabStripGroupState for TabDragPayload (base red from #76946)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77061,
+      "title": "test: isolate package suite fixtures from runner CPU budgets",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76967,
+      "title": "Collect kept-terminal relaunches in one tree pass",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76581,
+      "title": "Decode workspace snapshots in one pass",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77045,
+      "title": "ci: restore the golden ref's git-push move and 5xx retries (#76872 dropped them)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76185,
+      "title": "ci(cmux-next): a failed PR file read routes every gate and compile on, never off",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77083,
+      "title": "web typecheck: the model-pool lease's optional strings narrow to string; the feedback test's sendEmail mock takes its message (base red)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77063,
+      "title": "feat(cmux-next): live feature-flag refresh and gated onboarding stages (iPhone QR, Pricing Wall, Cloud)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76946,
+      "title": "Restrict trackpad haptics to rearranging tabs in the vertical left sidebar",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77000,
+      "title": "iOS perf dashboard: the sampler's session and plain connection go through the egress gate (base red)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76853,
+      "title": "ci(gallery advisory): build head and base one at a time on a runner under 14 GiB",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76144,
+      "title": "pr pipeline / linux and fast gates: base reds at the cause (lanes timing flake, billing_usage egress test, package groups)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76863,
+      "title": "acpmux machine_read_grant: test non-object or missing-path params are refused, not a panic",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76863/hv-c2c035d7baf3-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 77028,
+      "title": "fix(cmux-next design): make glass menu stepper pill and buttons fully rounded capsules",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    }
+  ]
+}
