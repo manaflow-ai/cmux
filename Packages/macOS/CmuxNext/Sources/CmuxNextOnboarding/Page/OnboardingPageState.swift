@@ -422,8 +422,8 @@ extension OnboardingPageState {
         }
     }
 
-    @MainActor
-    private static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
+    @MainActor // The card's and the immersive Agents stage's rows (`ops.ts` `AgentsState`).
+    static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
         let installed = model.agents.map { agent in
             AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn,
                      icon: images.agent(agent, source: model.source), install: nil)

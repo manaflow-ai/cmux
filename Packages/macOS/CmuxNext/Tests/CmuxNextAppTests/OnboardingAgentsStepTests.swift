@@ -88,6 +88,18 @@ import Testing
         #expect(rows[0].brand != nil)
     }
 
+    /// One row per agent: Chief and a second profile of a listed agent (a `claude-blank.toml` named
+    /// "Claude (blank)", Codex's app-server, OpenCode's v2) are not agents of their own; a harness whose
+    /// first word no other row has (GitHub Copilot, Muse Code beside its terminal profile) is.
+    @Test func secondProfilesOfAListedAgentAndChiefAreNotAgents() {
+        let ids: Set<String> = ["claude", "claude-blank", "claude-sr2", "codex", "codex-acp", "codex-app-server",
+                                "opencode", "opencode-v2", "chief", "github-copilot", "muse-code", "hermes-agent"]
+        let listed = ids.sorted().filter { OnboardingAgent.listsAsAgent($0, among: ids) }
+        #expect(listed == ["claude", "codex", "github-copilot", "hermes-agent", "muse-code", "opencode"])
+        #expect(OnboardingAgent.listsAsAgent("Claude-Blank", among: ["claude"]) == false)
+        #expect(OnboardingAgent.listsAsAgent("claude-blank", among: ["claude-blank"]), "no Claude Code row: the profile is the agent")
+    }
+
     @Test func aDaemonWithoutHealthListsEveryHarnessAsUnknown() async {
         let (harnesses, _) = await make(health: nil)
         let rows = await harnesses.agentSignIns(recheck: false)

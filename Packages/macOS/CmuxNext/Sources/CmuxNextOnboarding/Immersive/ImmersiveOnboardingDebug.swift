@@ -133,6 +133,18 @@ public struct ImmersiveOnboardingDebug {
         } else if let ctrl = current(), params["handoff_status"]?.boolValue == true {
             handoff = .object(ctrl.handoff.debugStatus.mapValues { .string($0) })
         }
+        // The Agents stage's rows as the page draws them (the card's list): id, name, installed, sign-in, and
+        // whether the providers' in-place sign-in is on (a daemon with `_acpmux/account/readiness`).
+        var agentRows: CmuxNextSettings.JSONValue = .null
+        var inPlaceSignIn: CmuxNextSettings.JSONValue = .null
+        if let ctrl = current() {
+            let agents = ctrl.state.model.agents
+            agentRows = .array((agents.agents + agents.installable).map { agent in
+                .object(["id": .string(agent.id), "name": .string(agent.name), "installed": .bool(agent.installed),
+                         "auth": .string(agent.auth.rawValue)])
+            })
+            inPlaceSignIn = .bool((agents.source?.onboardingSignIn?.state().readiness ?? .null) != .null)
+        }
         guard let stage = status.stageLabel, let idx = status.stageIndex, let beat = status.beatIndex else {
             return .object(["immersive_open": .bool(false)])
         }
@@ -146,7 +158,8 @@ public struct ImmersiveOnboardingDebug {
             "dev_bar": .bool(status.showDevBar ?? false),
             "agents": .number(Double(status.detectedAgentCount ?? 0)),
             "agents_loaded": .bool(status.agentsLoaded),
-            "agent_rows": .array(status.agentRows.map { .string($0) }),
+            "agent_rows": agentRows,
+            "in_place_sign_in": inPlaceSignIn,
         ])
     }
 }
