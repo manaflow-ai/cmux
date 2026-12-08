@@ -31,6 +31,17 @@ name: CI cloud overflow probe
 on:
   schedule:
     - cron: "*/10 * * * *"
+  # Reconcile a changed pool declaration before the 15-minute repository
+  # variable check can observe the old RUNNER_POOLS value. The scheduled pass
+  # remains the steady-state health loop.
+  push:
+    branches: [main]
+    paths:
+      - .github/runner-vocabulary.json
+      - .github/runners.json
+      - .github/workflows/ci-cloud-overflow-probe.yml
+      - scripts/ci/runner_pools.py
+      - scripts/ci/runner_vocabulary.py
   workflow_dispatch:
     inputs:
       dry_run:
