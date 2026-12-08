@@ -32,7 +32,13 @@ test("Chief Chat draws the four bubble colors in the card, with no More Options"
   await settle();
   const group = page.container.querySelector<HTMLElement>(`.content ${CHAT_GROUP}`)!;
   expect(group.querySelector(".more-options")).toBeNull();
-  for (const key of BUBBLE_COLORS) expect(group.querySelector(`[data-row-key="${key}"]`)).not.toBeNull();
+  for (const key of BUBBLE_COLORS) {
+    const row = group.querySelector(`[data-row-key="${key}"]`);
+    expect(row).not.toBeNull();
+    const hex = row?.querySelector<HTMLInputElement>("input.hex")?.getAttribute("placeholder") ?? "";
+    expect(hex).toMatch(/^#[0-9A-F]{6}$/);
+    expect(row?.querySelector<HTMLInputElement>('input[type="color"]')?.value).toBe(hex.toLowerCase());
+  }
   page.unmount();
 });
 

@@ -35,7 +35,6 @@ export const CATEGORY_CARDS = [
   "channels",
   "appUpdate",
   "webUpdates",
-  "voiceInput",
   "notices",
   "server",
   "cloudCompute",

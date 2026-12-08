@@ -85,8 +85,6 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     )),
   webUpdates: () =>
     import("./WebUpdatesCard").then(({ WebUpdatesCard }) => () => <WebUpdatesCard />),
-  voiceInput: () =>
-    import("./VoiceInputCard").then(({ VoiceInputCard }) => () => <VoiceInputCard />),
   notices: () =>
     import("./NoticesCard").then(({ NoticesCard }) => () => <NoticesCard />),
   server: () =>

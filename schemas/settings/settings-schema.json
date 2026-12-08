@@ -1863,8 +1863,7 @@
         ],
         "id" : "chief",
         "lead" : [
-          "chiefs",
-          "voiceInput"
+          "chiefs"
         ],
         "symbol" : "crown",
         "title" : {

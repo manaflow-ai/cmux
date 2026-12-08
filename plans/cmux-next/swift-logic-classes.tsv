@@ -1547,7 +1547,6 @@ CmuxNextApp	class	ChiefInspectorPageProvider	0	PLATFORM	0	0	Packages/macOS/CmuxN
 CmuxNextApp	class	ChiefInspectorPageService	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ChiefInspectorPage.swift	from extension PageDescriptor:8: page descriptor for chief inspector
 CmuxNextApp	class	ChiefMemoryPageService	0	MIXED	15	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ChiefMemoryPageService.swift	from extension InternalPageID:9: Memory Inspector page host; Place routing (local/server) small LOGIC
 CmuxNextApp	class	ChiefProfilePageRoute	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/ChiefProfilePageRoute.swift	from class ChiefProfilePageRoute:9: page relay of chief profile ops to daemon
-CmuxNextApp	class	ChiefVoiceInputPageRoute	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/ChiefVoiceInputPageRoute.swift	from class ChiefVoiceInputPageRoute:13: voice input tunable relay (local UI setting)
 CmuxNextApp	class	ChromiumFallbackLog	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChromiumFallbackLog.swift	from class ChromiumFallbackLog:10: Chromium fallback counting, notice once rule
 CmuxNextApp	class	ChromiumPageHost	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Chromium/ChromiumPageHost.swift	from class ChromiumPageHost:16: Chromium page host
 CmuxNextApp	class	ChromiumPasswordStore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Passwords/ChromiumPasswordStore.swift	from class ChromiumPasswordStore:11: Chromium password store (CEF host)

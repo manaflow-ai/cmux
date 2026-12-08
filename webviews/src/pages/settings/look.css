@@ -914,7 +914,8 @@
 /* Tactile dropdown buttons, theme/accent pickers, and row action buttons matching the Lab 1:1:
    30px height, 7px radius, 1px subtle border, inset 1px top highlight + contact shadow, crisp 12px chevron. */
 :root[data-settings-look="refined"] .settings .row-control .select .ui-select-button,
-:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button {
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button {
   width: auto;
   min-width: 0;
   height: var(--look-px-30);
@@ -934,20 +935,27 @@
     box-shadow var(--cmux-motion-micro) var(--look-ease);
 }
 
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button {
+  width: 100%;
+}
+
 :root[data-settings-look="refined"] .settings .row-control .select .ui-select-button,
-:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button {
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button {
   box-shadow: var(--look-control-shadow);
 }
 
 :root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
-:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
   background: var(--look-control-fill-hover);
   border-color: var(--look-control-line-hover);
   box-shadow: var(--look-control-shadow-hover);
 }
 
 :root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:focus-visible,
-:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:focus-visible {
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:focus-visible,
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button:focus-visible {
   outline: none;
   border-color: var(--polish-focus);
   box-shadow: var(--look-control-shadow);
@@ -3875,6 +3883,96 @@
 :root[data-settings-look="refined"] .settings .models-add-mark > .icon {
   inline-size: 12px;
   block-size: 12px;
+}
+
+/* Chief > Chiefs card (ChiefsCard.tsx): matches Models & Cloud cards, clipped corners, aligned circular + row. */
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row {
+  transition: background var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row:hover {
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--ui-ring);
+  outline-offset: calc(-1 * var(--ds-space-1));
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row-chevron {
+  color: var(--polish-placeholder);
+  transition: color var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row:hover .chiefs-row-chevron {
+  color: var(--polish-muted);
+}
+
+/* Chief editor inside Settings > Chief: inherits the refined card surface and tactile controls. */
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-card {
+  border: 1px solid var(--look-card-border);
+  border-radius: var(--look-card-radius);
+  background: var(--look-card-fill);
+  box-shadow: var(--look-card-shadow);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-row {
+  min-height: var(--look-row-min-h);
+  padding: var(--look-row-pad-y) var(--look-row-pad-x);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-row + .ce-setting-row,
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-row + .ce-backend-extras {
+  border-top-color: var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-title,
+:root[data-settings-look="refined"] .settings .chiefs-card.editing fieldset.ce-grant > legend.ce-label {
+  font-size: var(--text-body);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-control .ce-select-button {
+  min-width: 112px;
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"],
+:root[data-settings-look="refined"] .settings .chief-editor .ce-textarea {
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
+  border: 1px solid var(--look-control-line);
+  border-radius: var(--look-control-radius);
+  box-shadow: var(--look-control-shadow);
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"] {
+  height: var(--look-px-30);
+  min-height: var(--look-px-30);
+  padding-inline: var(--look-px-11);
+  font-size: var(--text-body);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"]:hover:not(:disabled, :focus-visible),
+  :root[data-settings-look="refined"] .settings .chief-editor .ce-textarea:hover:not(:disabled, :focus-visible) {
+    background: var(--look-control-fill-hover);
+    border-color: var(--look-control-line-hover);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"]:focus-visible,
+:root[data-settings-look="refined"] .settings .chief-editor .ce-textarea:focus-visible {
+  outline: none;
+  border-color: var(--polish-focus);
+  box-shadow: inset 0 0 0 1px var(--polish-focus);
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-button.ui-btn[data-size="sm"]:not([data-icon]) {
+  height: var(--ds-control-compact);
+  min-height: var(--ds-control-compact);
+  padding: 0 var(--ds-space-2);
+  font-size: var(--text-caption);
 }
 
 /* Connect provider picker popover */
