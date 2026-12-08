@@ -232,7 +232,7 @@ final class WindowManager {
         if let home = services.machines.local.connection {
             for space in await incognitoLedger.loadSpaces() { _ = try? await home.deleteProfile(ProfileID(rawValue: space), moveTo: nil) }
         }
-        let leftover = await incognitoLedger.load()
+        let leftover = await incognitoLedger.load() + services.onboarding.consumeCrashedDemoWorkspaces()
         IncognitoLeftovers.discard(leftover, self)
         await EphemeralWorkspaces.awaitFlags(self)
         let firstWorkspace = await FirstWorkspaceLaunch(manager: self).create(leftover: leftover)
@@ -310,7 +310,7 @@ final class WindowManager {
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
         services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
         if services.environment.immersiveOnboarding {
-            if services.onboarding.immersiveController == nil { services.onboarding.showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar) }
+            services.onboarding.startImmersivePostRestore(firstWorkspace: firstWorkspace, onboarding: onboarding)
         } else {
             Task {
                 let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
