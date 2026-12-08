@@ -465,4 +465,52 @@ import Testing
         lists.flush()
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
+
+    /// A sign-out right after a launch, before the folder is gone: a load in between does not bring
+    /// the account before's file back.
+    @Test func aLoadRightAfterSignOutReadsNothingOfTheAccountBefore() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let daemon = SyncDaemon(count: 10, perReply: 10)
+        let (_, held) = try await Self.read(daemon)
+        let writer = WorkspaceSync.HeldLists(directory: folder)
+        writer.hold(held, for: "mac-1")
+        writer.flush()
+        let lists = WorkspaceSync.HeldLists(directory: folder)
+        lists.removeAll()
+        // The folder may still be there (its removal waits on the queue); the load must not use it.
+        #expect(lists.load(for: "mac-1") == nil)
+        lists.settle()
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    /// Review item 2: a resumed read that held more of the list's top is written, even with its
+    /// cursor where it was.
+    @Test func aResumedReadThatHoldsMoreIsWritten() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let daemon = SyncDaemon(count: 200, perReply: 10)
+        let budget = Budget(4)
+        var partial: WorkspaceListLoad?
+        do {
+            _ = try await WorkspaceSync.syncList(from: WorkspaceListLoad()) { body in
+                guard budget.take() else { throw Dropped() }
+                return daemon.answer(body)
+            }
+        } catch let interrupted as WorkspaceSync.SyncInterrupted {
+            partial = interrupted.load
+        }
+        let first = try #require(partial)
+        let lists = WorkspaceSync.HeldLists(directory: folder)
+        lists.hold(first, for: "mac-1")
+        lists.flush()
+        var more = first
+        _ = more.nextBatch(limit: 20)
+        try more.apply(daemon.answer(Self.body(more.rowsParams(Array(more.asked)))), asked: Array(more.asked))
+        #expect(more.cursor == first.cursor && more.prefixCount > first.prefixCount)
+        lists.hold(more, for: "mac-1")
+        lists.flush()
+        let kept = try #require(WorkspaceSync.HeldLists(directory: folder).load(for: "mac-1"))
+        #expect(kept.prefixCount == more.prefixCount)
+    }
 }

@@ -1583,9 +1583,12 @@ extension WorkspaceSync {
 
         func load(for macID: String) -> WorkspaceListLoad? {
             if let held = lock.withLock({ loads[macID] }) { return held }
-            guard lock.withLock({ read.insert(macID).inserted }), let url = file(macID),
+            guard let generation = lock.withLock({ read.insert(macID).inserted ? self.generation : nil }), let url = file(macID),
                   let data = try? Data(contentsOf: url), let load = WorkspaceListLoad(encoded: data, macID: macID) else { return nil }
             return lock.withLock {
+                // A sign-out while the file was read (its folder goes later, on the queue): the file
+                // was the account before's, and is dropped.
+                guard generation == self.generation else { return nil }
                 if loads[macID] == nil { loads[macID] = load }
                 return loads[macID]
             }
