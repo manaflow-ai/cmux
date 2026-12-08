@@ -244,17 +244,17 @@ extension AgentTabStore {
     /// Local tab `key`, which shows this Mac's chat `session`, adopts the prewarmed, connected `spare`:
     /// the page switches to the chat in place (``AgentPaneView/adoptSession(_:revealTurn:moved:)``).
     /// A spare that refuses (no longer an untouched New Tab page) goes back to the pool or is retired,
-    /// and the tab gets nothing from it. A released chat's kept place rides on the adopt event, then is dropped.
+    /// and the tab gets nothing from it. A released chat's kept place rides on the adopt event, then is dropped. `session` nil: a new chat adopts it with `seed`, which the page gets after its handshake (``AgentPaneSeedAdopter``).
     @discardableResult
     func adoptSpare(_ spare: AgentPaneView, key: String, session: String, revealTurn: String?) -> Bool { adoptSpare(spare, key: tabKey(key), session: session, revealTurn: revealTurn) }
 
-    func adoptSpare(_ spare: AgentPaneView, key: AgentTabKey, session: String, revealTurn: String?) -> Bool {
+    func adoptSpare(_ spare: AgentPaneView, key: AgentTabKey, session: String?, revealTurn: String?, seed: AgentPaneSeedSource? = nil) -> Bool {
         let moved: @MainActor () -> Void = { [weak spare] in
             // A Chromium page's window follows its view only when told (CEFHostView.pagesNeedUpdate).
             guard let window = spare?.window else { return }
-            NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window)
+            NotificationCenter.default.post(name: Notification.Name.browserChildWindowPagesNeedUpdate, object: window, userInfo: [browserPagesForceUpdateKey: true])
         }
-        guard spare.adoptSession(session, tab: key.key, revealTurn: revealTurn, place: wakeStates[key]?.place, moved: moved) else {
+        guard session.map({ spare.adoptSession($0, tab: key.key, revealTurn: revealTurn, place: wakeStates[key]?.place, moved: moved) }) ?? seed.map({ AgentPaneSeedAdopter(spare).adopt($0, moved: moved) }) ?? false else {
             AgentPaneSpareOutcome.refused.trace(note: spare.model.spareRefusal, why: spare.model.spareRefusalReason, into: retirer.sources)
             if let revealTurn { pendingTurns[key] = revealTurn }
             if recycle?(spare) != true { retirer.retire(spare) }

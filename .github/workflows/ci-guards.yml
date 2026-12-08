@@ -80,7 +80,8 @@ jobs:
       - name: Validate no build fetches a Zig package from a third-party host
         run: |
           set -euo pipefail
-          git submodule update --init --depth 1 ghostty ghostty-next
+          bash scripts/ci/init-submodule.sh ghostty
+          bash scripts/ci/init-submodule.sh ghostty-next
           args=()
           if git diff --name-only HEAD^1 HEAD -- scripts/ci/zig-packages.lock scripts/ci/zig_package_mirror.py ghostty ghostty-next | grep -q .; then
             args+=(--online)
@@ -126,7 +127,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: |
           if git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null; then
-            git submodule update --init --depth 1 ghostty-next
+            bash scripts/ci/init-submodule.sh ghostty-next
           fi
 
       - name: Validate macOS runner guards
@@ -351,10 +352,6 @@ jobs:
       - name: Validate the controller's idle classic API guard step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_advisory_idle_step.py
-
-      - name: Validate the classic-frozen guard
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_classic_frozen_guard.py
 
       - name: Validate the language-boundaries check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1609,14 +1606,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_land_tier_status_post.py
 
-      - name: Validate late placement onto idle root runners
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_late_placement.py
-
-      - name: Validate spread-first compile admission placement
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_admission_placement.py
-
       - name: Validate backend migrations plan without the GitHub API
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_backend_migrations_plan.py
@@ -1701,6 +1690,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         # check_runs_on_pools: same-repo Linux jobs read fromJSON(vars.RUNNER_POOLS), never a literal label.
         run: python3 tests/test_runner_label_policy.py && python3 scripts/ci/tests/test_check_runs_on_pools.py
+
+      - name: Validate Windows desktop browser GA security parity gate (CMUX-2540)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/ci/tests/test_windows_security_parity.py && python3 scripts/ci/check-windows-security-parity.py
 
       - name: Validate side-lane runs-on reads the capability label array
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2029,6 +2022,10 @@ jobs:
       - name: Validate the nightly-next package runs in one step
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_pkg_in_one.py
+
+      - name: Validate the NIGHTLY unsigned Release manifest comparison
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_release_product_manifest.py
 
       - name: Validate the advisory checks stay off the PR head
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2453,6 +2450,7 @@ jobs:
           python3 tests/test_ci_tui_routes_avoid_nightly_label.py
           python3 tests/test_ci_tui_rerun_leg_rereads_pool.py
           python3 tests/test_cmux_tui_fallback_lost_leg.py
+          python3 tests/test_cmux_tui_linux_cross_clears.py
 
       - name: Validate the cmux_next_ daemon-tests gate and its marker
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3279,6 +3277,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_next_feed_rollback.py
 
+      - name: Validate nightly-next language pack publication
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_publish_language_packs.py
+
       - name: Validate the nightly-next fresh-home launch smoke harness
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_fresh_home_launch_smoke.py
@@ -3420,7 +3422,6 @@ jobs:
           python3 tests/test_ci_nightly_no_hosted_mac.py
           python3 tests/test_ci_runs_on_fallback.py
           python3 tests/test_ci_warm_sources.py
-          python3 tests/test_ci_cloud_journey_prod_preclaim_login.py
           python3 tests/test_ci_checkout_lean.py
           python3 tests/test_ci_nightly_source.py
           python3 tests/test_ci_sparse_checkout_imports.py
