@@ -39,6 +39,7 @@ import { TurnPreviews, previewFromEvents, turnPreviewParams } from "./direct/tur
 import { isPersonSteerEvent } from "./direct/personSteer";
 import {
   dedupPromptHeadsByPromptId,
+  earlierForStoreRows,
   mergeWithoutDuplicateSteers,
   omitPromptIds,
   omitPromptSeqs,
@@ -3296,7 +3297,9 @@ export class AcpmuxDirectClient {
     this.promptIndex?.cancel?.();
     this.promptIndex = undefined;
     this.earlierShown = undefined;
+    this.earlierShownStore = undefined;
     this.laterShown = undefined;
+    this.resolveChatRowsPageWaiters();
     this.lastSeq = 0;
     this.gapReads.clear();
     // A `lagOwed` marker for an out attach stays.
@@ -6066,6 +6069,7 @@ export class AcpmuxDirectClient {
       };
     },
     rows: (sessionId) => {
+      this.resolveChatRowsPageWaiters();
       if (sessionId !== this.selectedSessionId) return;
       // First window ends the hold in one step.
       if (this.snapshotHold?.key === this.storeHold) this.releaseSnapshotsOnEmit(this.storeHold);
@@ -7211,6 +7215,7 @@ export class AcpmuxDirectClient {
       this.promptIndex?.cancel?.();
       this.promptIndex = undefined;
       this.earlierShown = undefined;
+      this.earlierShownStore = undefined;
       this.laterShown = undefined;
       this.usageFromSeq = Infinity;
       this.forkedAtSeq = undefined;
@@ -15073,6 +15078,7 @@ export class AcpmuxDirectClient {
     this.promptIndex?.cancel?.();
     this.promptIndex = undefined;
     this.earlierShown = undefined;
+    this.earlierShownStore = undefined;
     this.laterShown = undefined;
     this.lastPromptIndexStats = undefined;
     this.coldPromptIndexSessionId = sessionId;
@@ -17635,9 +17641,39 @@ export class AcpmuxDirectClient {
     withdrawn: number;
   };
 
-  /// Oldest held seq with older history remaining (v1 events or unadopted native history).
+  private earlierShownStore?: {
+    heads: PromptHeads;
+    rows: readonly AcpmuxRow[];
+    list: PromptHeads;
+  };
+  private chatRowsPageWaiters: (() => void)[] = [];
+  private resolveChatRowsPageWaiters(): void {
+    if (this.chatRowsPageWaiters.length === 0) return;
+    const waiters = this.chatRowsPageWaiters;
+    this.chatRowsPageWaiters = [];
+    for (const resolve of waiters) resolve();
+  }
+  private waitForChatRowsPage(): Promise<void> {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, 4000);
+      this.chatRowsPageWaiters.push(finish);
+    });
+  }
+
+  /// Oldest held seq with older history remaining (v2 chatRows, v1 events, or unadopted native history).
   private promptHistoryBefore(sessionId: string): number | undefined {
-    if (this.chatRows.view(sessionId)) return undefined;
+    const fromStore = this.chatRows.view(sessionId);
+    if (fromStore) {
+      if (!fromStore.canLoadOlder && this.nativeBefore() === undefined) return undefined;
+      return Number.MAX_SAFE_INTEGER;
+    }
     if (!this.firstSeq) return undefined;
     if (!this.seqHistoryLeft() && this.nativeBefore() === undefined) return undefined;
     return this.firstSeq;
@@ -17685,6 +17721,15 @@ export class AcpmuxDirectClient {
     // Until the index names them, prompts a shed let go (`shedOlderHeld`, `shedWindowTop`) are the
     // earlier ones known; the rest stay count-only (`promptCountAwaited`).
     const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
+    const fromStore = this.chatRows.view(sessionId);
+    if (fromStore) {
+      if (heads === NO_EARLIER_PROMPTS) return NO_EARLIER_PROMPTS;
+      const keptStore = this.earlierShownStore;
+      if (keptStore && keptStore.heads === heads && keptStore.rows === fromStore.rows) return keptStore.list;
+      const list = earlierForStoreRows(heads, fromStore.rows);
+      this.earlierShownStore = { heads, rows: fromStore.rows, list };
+      return list;
+    }
     if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.length === 0) return NO_EARLIER_PROMPTS;
     const indexSteers = current && !index.failed ? index.steerByPromptId : undefined;
     const hasSteers = (indexSteers?.size ?? 0) > 0 || this.shedSteerByPromptId.size > 0;
@@ -18348,7 +18393,22 @@ export class AcpmuxDirectClient {
     if (this.newerLeft && seq > this.newerLeft.after) return this.jumpNewer(seq);
     const generation = this.selectionGeneration;
     const sessionId = this.selectedSessionId;
-    if (!sessionId || this.chatRows.holds(sessionId)) return false;
+    if (!sessionId) return false;
+    if (this.chatRows.holds(sessionId)) {
+      const heads = this.promptIndex?.heads;
+      if (!heads || PromptHeads.indexOfSeq(heads, seq) < 0) return false;
+      for (let steps = 0; steps < 64; steps += 1) {
+        if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
+        const view = this.chatRows.view(sessionId);
+        if (!view) return false;
+        const stillEarlier = earlierForStoreRows(heads, view.rows);
+        if (PromptHeads.indexOfSeq(stillEarlier, seq) < 0) return true;
+        if (!view.canLoadOlder) return false;
+        if (!this.chatRows.page(sessionId)) return false;
+        await this.waitForChatRowsPage();
+      }
+      return false;
+    }
     const held = () => generation === this.selectionGeneration && this.firstSeq !== undefined && this.firstSeq <= seq;
     // The prompt index gives the target's seq: fetch its window, warm a page each side; older
     // daemons fall back to the page walker.

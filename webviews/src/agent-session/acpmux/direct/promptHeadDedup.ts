@@ -91,3 +91,72 @@ export function mergeWithoutDuplicateSteers(
   }
   return PromptHeads.merged(base, filtered, from, before);
 }
+
+/// Computes the prompt heads strictly older than the currently loaded v2 `chatRows` window.
+/// Matches the oldest loaded user row by `promptId`, then `(second-bucket timestamp, text prefix)`,
+/// then timestamp boundary, and excludes any `promptId` already present in `rows` so the timeline
+/// scrubber keeps an exact, constant tick count as older pages stream in.
+export function earlierForStoreRows(
+  heads: PromptHeads,
+  rows: readonly { kind: string; promptId?: string; at?: number; text?: string }[],
+): PromptHeads {
+  if (heads.length === 0) return PromptHeads.EMPTY;
+  const loadedPromptIds = new Set<string>();
+  let firstUser: { promptId?: string; at?: number; text?: string } | undefined;
+  for (const row of rows) {
+    if (row.kind !== "user") continue;
+    if (!firstUser) firstUser = row;
+    if (row.promptId) loadedPromptIds.add(row.promptId);
+  }
+  let cutIndex = heads.length;
+  if (firstUser) {
+    let matched = -1;
+    if (firstUser.promptId) matched = PromptHeads.indexOfPromptId(heads, firstUser.promptId);
+    const userSec = firstUser.at && firstUser.at > 0 ? Math.floor(firstUser.at / 1000) : 0;
+    const userPrefix = (firstUser.text ?? "").trim().slice(0, 64);
+    if (matched < 0 && userSec > 0 && userPrefix.length > 0) {
+      for (let i = 0; i < heads.length; i += 1) {
+        const headAt = PromptHeads.at(heads, i);
+        if (headAt <= 0) continue;
+        if (Math.abs(Math.floor(headAt / 1000) - userSec) <= 2) {
+          if (PromptHeads.text(heads, i).trim().slice(0, 64) === userPrefix) {
+            matched = i;
+            break;
+          }
+        }
+      }
+    }
+    if (matched < 0 && userSec > 0) {
+      for (let i = 0; i < heads.length; i += 1) {
+        const headAt = PromptHeads.at(heads, i);
+        if (headAt > 0 && Math.floor(headAt / 1000) >= userSec) {
+          matched = i;
+          break;
+        }
+      }
+    }
+    if (matched >= 0) cutIndex = matched;
+  } else {
+    const firstAt = rows[0]?.at ?? 0;
+    if (firstAt > 0) {
+      const firstSec = Math.floor(firstAt / 1000);
+      for (let i = 0; i < heads.length; i += 1) {
+        const headAt = PromptHeads.at(heads, i);
+        if (headAt > 0 && Math.floor(headAt / 1000) >= firstSec) {
+          cutIndex = i;
+          break;
+        }
+      }
+    }
+  }
+  if (cutIndex <= 0) return PromptHeads.EMPTY;
+  let sliced: PromptHeads;
+  if (cutIndex >= heads.length) {
+    sliced = heads;
+  } else {
+    const out: PromptHead[] = [];
+    for (let i = 0; i < cutIndex; i += 1) out.push(PromptHeads.head(heads, i));
+    sliced = PromptHeads.of(out);
+  }
+  return loadedPromptIds.size > 0 ? omitPromptIds(sliced, loadedPromptIds) : sliced;
+}
