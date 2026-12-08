@@ -712,6 +712,10 @@ inputs = [
   "skills/cmux-customization/templates/**",
   "workers/device-hub/src/**",
   "docs/privacy.md",
+  # docs/privacy.md's connects table is generated from hosts.txt: an edit to either side must run the check
+  # (#75214 edited the table by hand and left feat-cmux-next red; a hosts.txt-only edit ran nothing).
+  "cmux-tui/crates/cmux-egress/hosts.txt",
+  "scripts/privacy_hosts_from_gate.py",
   "docs/network-requirements.md",
   "config/network/allowlist.json",
   "config/iroh/managed-relay-catalog.json",
@@ -924,6 +928,7 @@ inputs = [
   "scripts/cmux-next/test-shim-file-dialog-cpp.sh",
   "scripts/cmux-next/test-shim-helper-signals-cpp.sh",
   "scripts/cmux-next/test-shim-webstore-cpp.sh",
+  "scripts/cmux-next/test-shim-cookie-import-cpp.sh",
   "scripts/cmux-next/test-shim-frame-identifier-cpp.sh",
   "scripts/cmux-next/lib/cxx.sh",
   "tests/test_cmux_next_shim_cpp_linux.py",
@@ -948,6 +953,7 @@ rc=0
 ./scripts/cmux-next/test-shim-file-dialog-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-helper-signals-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-webstore-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-cookie-import-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-frame-identifier-cpp.sh || rc=1
 exit "$rc"
 '''

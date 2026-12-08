@@ -36,6 +36,8 @@ public final class GlassMenu {
     /// The control the menu opened from: a click on it is the control's (it closes the menu
     /// itself, a toggle), not a click outside that closes and then reopens it.
     private weak var anchorView: NSView?
+    /// A press-tracking anchor control (`ChromeIconButton`, etc.) bound while this root menu shows.
+    private weak var anchorControl: (any GlassMenuAnchorControl)?
     private var closed = false
     /// The menu holds itself while it is open (its owner may keep no reference); closing lets go.
     private var holdsSelf: GlassMenu?
@@ -53,7 +55,7 @@ public final class GlassMenu {
         // A click in a submenu, or in the menu a submenu opened from, is inside the menu.
         host.keepsOpen = { [weak self] event in
             guard let self else { return false }
-            return self.isInChain(event.window) || self.isOnAnchor(event)
+            return self.isInChainCard(event) || self.isOnAnchor(event)
         }
         // A submenu giving the keys back, or taking them, never closes a layer: the root's rules
         // (a click elsewhere, the app going inactive, Escape) close the whole chain.
@@ -82,7 +84,19 @@ public final class GlassMenu {
         guard let window = anchor.window else { return false }
         anchorView = anchor
         let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        return show(at: rect, in: window, preferred: preferred, trailing: trailing, scope: anchor.themeScope.fullStrength)
+        guard show(at: rect, in: window, preferred: preferred, trailing: trailing, scope: anchor.themeScope.fullStrength) else {
+            return false
+        }
+        attachAnchorControl(anchor as? any GlassMenuAnchorControl)
+        return true
+    }
+
+    private func attachAnchorControl(_ control: (any GlassMenuAnchorControl)?) {
+        guard let control else { return }
+        anchorControl = control
+        control.isMenuOpen = true
+        // Opened by a press still held: its drag and release highlight rows, open submenus, and pick, as on an NSMenu.
+        if control.holdsPress { control.pressTracker = { [weak self] in self?.trackPress($0) } }
     }
 
     /// Opens the menu at `anchor` (screen) over `window`, in `scope` (the window's when nil);
@@ -118,6 +132,10 @@ public final class GlassMenu {
 
     /// Closes the menu and its submenus without running a row.
     public func close() { root.finish(runs: nil) }
+
+    /// Releases the anchor control without clearing its state (used when a replacement menu opens
+    /// immediately on the same shared anchor button, so a held press is preserved).
+    public func detachAnchorControl() { root.anchorControl = nil }
 
     /// Reads the menu's stepper rows (``GlassMenuStepperItem``) again, in its submenus too: the
     /// owner's state they show changed (a page's zoom settled after a press).
@@ -219,7 +237,7 @@ public final class GlassMenu {
             chain.append(current)
             menu = current.child
         }
-        for current in chain.reversed() where current.isShown && current.panel.frame.contains(point) {
+        for current in chain.reversed() where current.isShown && current.panel.popupCardFrame.contains(point) {
             let local = current.list.convert(current.panel.convertPoint(fromScreen: point), from: nil)
             return (current, current.list.index(at: local))
         }
@@ -314,6 +332,23 @@ public final class GlassMenu {
         return anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
     }
 
+    /// `event` landed inside one of this chain's menu cards (excluding the transparent shadow band).
+    private func isInChainCard(_ event: NSEvent) -> Bool {
+        guard let window = event.window else { return false }
+        if isInChain(window) { return window.containsPopupCardClick(event) }
+        // A click jumping straight onto a chain panel whose shadow band set `ignoresMouseEvents`
+        // arrives on a window below; keep the chain open so that panel can take the click.
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        var menu: GlassMenu? = root
+        while let current = menu {
+            if current.isShown, current.panel.ignoresMouseEvents, current.panel.popupCardFrame.contains(screenPoint) {
+                return true
+            }
+            menu = current.child
+        }
+        return false
+    }
+
     /// `window` is one of this chain's panels.
     private func isInChain(_ window: NSWindow?) -> Bool {
         guard let window else { return false }
@@ -335,6 +370,11 @@ public final class GlassMenu {
         list.postAccessibility(list, GlassMenuListView.menuClosed, nil)
         host.hide()
         holdsSelf = nil
+        if let control = anchorControl {
+            control.pressTracker = nil
+            control.isMenuOpen = false
+            anchorControl = nil
+        }
         guard parentMenu == nil else { return }
         let done = onClose
         onClose = nil
