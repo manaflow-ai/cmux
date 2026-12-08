@@ -370,7 +370,11 @@ def frame_state(sample, scale, tolerance_px, insets=(0.0, 0.0, 0.0, 0.0)):
     panes that show, the count of terminal rows that belong to no pane). `want` is the rect that the pane wants its
     terminal at (its content rect less `insets`). A terminal belongs to the pane whose `want` has the nearest top-left
     or bottom-left corner (a terminal that waits keeps its old size at an edge of its pane), within 6 points; else to
-    a pane that has its centre and no terminal yet. Each pane has one terminal at most."""
+    a pane that has its centre and no terminal yet. Each pane has one terminal at most. Two panes that share a corner
+    (a zoom of the upper of two stacked panes: the zoomed pane lies over the other until its motion ends, and their
+    bottom-left corners are one point) are told apart by the size: the terminal goes to the pane whose `want` is
+    nearest its own size. (Before, the order of the rows chose: the take of 2026-12-08 gave each of the two terminals
+    to the other's pane and counted 17 frames of two wrong sizes in a zoom that showed none.)"""
     panes = pane_rows(sample)
     terminals = [row for row in sample.get("terminal") or [] if len(row) >= 15]
     near, far = [], []
@@ -383,12 +387,12 @@ def frame_state(sample, scale, tolerance_px, insets=(0.0, 0.0, 0.0, 0.0)):
             want = state["want"]
             corner = abs(x - want[0]) + min(abs(y - want[1]), abs(y + h - want[1] - want[3]))
             if corner <= 6:
-                near.append((corner, index, pane))
+                near.append((corner, abs(w - want[2]) + abs(h - want[3]), index, pane))
             fx, fy, fw, fh = state["host"]
             if fx - 2 <= x + w / 2 <= fx + fw + 2 and fy - 2 <= y + h / 2 <= fy + fh + 2:
                 far.append((abs(x - want[0]) + abs(y - want[1]) + abs(w - want[2]) + abs(h - want[3]), index, pane))
     taken = set()
-    for _, index, pane in sorted(near) + sorted(far):
+    for *_, index, pane in sorted(near) + sorted(far):
         if index in taken or panes[pane]["terminal"] is not None:
             continue
         panes[pane]["terminal"] = terminals[index]

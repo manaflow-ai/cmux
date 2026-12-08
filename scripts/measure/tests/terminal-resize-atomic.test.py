@@ -283,6 +283,19 @@ class Numbers(unittest.TestCase):
         self.assertEqual((panes["a"]["terminal"][3], panes["b"]["terminal"][3], loose), (570, 270, 0))
         self.assertEqual((panes["a"]["layer"], panes["b"]["layer"]), (True, False))
 
+    def test_two_panes_with_one_corner_are_told_apart_by_the_size(self):
+        # A zoom of the upper of two stacked panes: `a` is the whole area now and lies over `b`, which stays until the
+        # motion ends. Both want rects end at y 600, so each terminal's bottom-left corner is a corner of both panes.
+        # Each terminal has its own pane's size: no frame of a wrong size, whatever the order of the rows.
+        for rows in ([terminal(0, 600, (800, 570)), terminal(300, 300, (800, 270))], [terminal(300, 300, (800, 270)), terminal(0, 600, (800, 570))]):
+            panes, _, loose = TOOL.frame_state({"panes": [pane("b", 300, 300), pane("a", 0, 600)], "terminal": rows}, 1.0, 1.0, (0, 30, 0, 30))
+            self.assertEqual((panes["a"]["terminal"][3], panes["b"]["terminal"][3], loose), (570, 270, 0))
+            self.assertEqual((panes["a"]["mismatch"], panes["b"]["mismatch"]), (False, False))
+        # The zoomed pane's terminal still at its old size, at the pane's top: it is `a`'s, and a wrong size.
+        panes, _, _ = TOOL.frame_state({"panes": [pane("b", 300, 300), pane("a", 0, 600)],
+                                        "terminal": [terminal(300, 300, (800, 270)), terminal(0, 300, (800, 270))]}, 1.0, 1.0, (0, 30, 0, 30))
+        self.assertEqual((panes["a"]["terminal"][1], panes["a"]["layer"], panes["b"]["layer"]), (30, True, False))
+
     def test_the_new_pane_of_a_split_is_empty_until_its_terminal_has_a_picture(self):
         # The pane `b` shows from frame 21; its terminal's first picture is 2 frames later; its first ink 5 frames
         # after the motion's end (frame 21 and 100 ms: frame 27).
