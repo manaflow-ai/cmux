@@ -114,11 +114,14 @@ public nonisolated enum CornerFlush: String, Sendable, CaseIterable, Codable, Tu
         return DesignSettings.shared.chromeStyle.drawsShell ? TabLayoutStyle.current.bezelInset : metrics.gap
     }
 
-    /// The gap on the sidebar's side of the card: 0 in Shell / Connected Tab Sheet so the card's rounded
-    /// edge meets the sidebar cleanly without a double gutter; `metrics.sidebarGap` (4 pt) in Flat.
+    /// The gap on the sidebar's side of the card: 0 in Shell / Connected Tab Sheet (and `flush-tight`) so the
+    /// card meets the sidebar cleanly without a double gutter; `metrics.sidebarGap - sidebarBorderWidth` (3 pt
+    /// with the 1 pt sidebar line) in Flat / Flat (No Border) so Auto Layout stays on whole points and matches
+    /// the visual margin on the right and bottom window edges.
     @MainActor public var sidebarGap: CGFloat? {
         guard isOn else { return nil }
-        return DesignSettings.shared.chromeStyle.drawsShell ? 0 : metrics.sidebarGap
+        if DesignSettings.shared.chromeStyle.drawsShell || self == .tight { return 0 }
+        return max(0, (metrics.sidebarGap ?? metrics.gap) - Metrics.sidebarBorderWidth)
     }
 
     /// The frame's shade over the card's surface: the main pane's separate-surface shade, so the
@@ -204,7 +207,7 @@ extension Metrics {
         let tabShape = CGFloat(TabShape.allCases.firstIndex(of: DesignSettings.shared.tabShape) ?? 0) / 4
         // `appearance.chromeStyle` (Flat, Flat (No Border), Shell, Connected Tab Sheet): 0, 1/16, 2/16, 3/16.
         let style = CGFloat(ChromeStyle.allCases.firstIndex(of: DesignSettings.shared.chromeStyle) ?? 0) / 16
-        return shape + tabShape + style + 16 * mainPaneCornerRadius(windowCornerRadius: standardWindowCornerRadius)
+        return shape + tabShape + style + (CornerFlush.current.sidebarGap ?? 0) / 256 + 16 * mainPaneCornerRadius(windowCornerRadius: standardWindowCornerRadius)
     }
 }
 

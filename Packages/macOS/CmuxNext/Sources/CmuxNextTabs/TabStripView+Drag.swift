@@ -4,6 +4,20 @@ import CmuxNextWakeups
 import QuartzCore
 // In-strip drag reorder and the hand-off to the App drag session.
 extension TabStripView {
+    /// Whether a tab or group drag is active in or hovering over this strip.
+    var isDraggingTabOrGroup: Bool {
+        drag != nil || detachedID != nil || dropPlaceholderIndex != nil || phantomPoint != nil
+            || groups.drag != nil || groups.detachedGroupID != nil
+    }
+
+    /// Hides `+` and its pane-type chooser while dragging tabs in or over the strip, restoring them when the drag ends.
+    func syncNewTabControlsVisibility() {
+        let hide = !model.showsNewTabButton || isDraggingTabOrGroup
+        if newTabButton.isHidden != hide { newTabButton.isHidden = hide }
+        let hideMenu = hide || !showsTypeChooser
+        if newTabMenuButton.isHidden != hideMenu { newTabMenuButton.isHidden = hideMenu }
+    }
+
     // MARK: - Drag reorder
 
     func beginDrag(_ press: TabStripPress) {
