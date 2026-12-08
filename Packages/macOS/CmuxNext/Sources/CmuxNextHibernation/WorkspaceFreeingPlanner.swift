@@ -10,8 +10,8 @@ public import Foundation
 ///
 /// - the workspace is hibernated, not shown, not pinned and not kept awake;
 /// - the shell sits at its prompt (OSC 133 A) with no command running, and printed nothing since; with
-///   ``Policy/runningCommands`` `relaunch` a running command frees too (showing the tab types it again), and with
-///   `never` one keeps every terminal of its workspace;
+///   ``Policy/runningCommands`` `relaunch` a quiet running command frees too (showing the tab types it again), an
+///   interactive one (vim, ssh, a REPL) never frees, and with `never` one keeps every terminal of its workspace;
 /// - no program reports a status in it (OSC 7501), and no client is attached; an agent TUI frees only when it is
 ///   ``Terminal/Agent/resumable`` and ``Policy/agents`` is on (showing the tab resumes the session);
 /// - it is this Mac's terminal (never an ssh or Cloud machine's);

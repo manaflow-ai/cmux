@@ -1,5 +1,6 @@
 @testable import CmuxNextBridge
 @testable import CmuxNextDaemon
+import CmuxNextHibernation
 @testable import CmuxNextHomeEngine
 import Foundation
 import Testing
@@ -74,6 +75,20 @@ struct InteractiveCommandCountsAsRunningTests {
         let agent = try Self.reads(store, workspace, tab)
         #expect(agent.since == nil && !agent.activity && !agent.archive && !agent.parkInteractive,
                 "an idle agent counted as a running command: \(agent)")
+
+        // claude, /exit, then vim: the ended agent is not the program any more, so the vim counts everywhere, and
+        // freeing keeps it (resuming the agent there would replace the vim and lose its buffer).
+        tab.agent = AgentStatus(surface: 1, state: .done, source: "hook", session: "s1", agent: "claude")
+        let afterAgent = try Self.reads(store, workspace, tab)
+        #expect(afterAgent.since == 2_000 && afterAgent.activity && afterAgent.archive && afterAgent.parkInteractive,
+                "a vim after an ended agent did not count as a running command: \(afterAgent)")
+        let park = DaemonParkableTerminals(store: store, connection: { nil })
+        var freeing = try #require(LocalTerminalFreeing(park).terminals(in: [workspace.id]).first)
+        #expect(freeing.agent == nil, "freeing took the ended agent for the program: \(String(describing: freeing.agent))")
+        freeing.workspaceLastActive = Date(timeIntervalSince1970: 0)
+        let relaunch = WorkspaceFreeingPlanner.Policy(enabled: true, idleMinutes: 1, agents: true, runningCommands: .relaunch)
+        #expect(WorkspaceFreeingPlanner().plan([freeing], policy: relaunch, now: Date(timeIntervalSince1970: 100_000)).due.isEmpty,
+                "freeing parked the vim after an ended agent")
         tab.agent = nil
 
         // A quiet command reads the same, as before.
