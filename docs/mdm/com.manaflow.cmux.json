@@ -258,6 +258,17 @@
       "title" : "Chat Header",
       "type" : "string"
     },
+    "agentPane.display.layout.messages" : {
+      "default" : "bubbles",
+      "description" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
+      "enum" : [
+        "bubbles",
+        "flat",
+        "card"
+      ],
+      "title" : "Message Layout",
+      "type" : "string"
+    },
     "agentPane.display.liveLineTokens" : {
       "default" : "off",
       "description" : "Show how many tokens a running turn has written so far, after its time.",
@@ -274,6 +285,7 @@
       "description" : "What runs down the chat's edge.",
       "enum" : [
         "compact",
+        "full",
         "off"
       ],
       "title" : "Chat Minimap",

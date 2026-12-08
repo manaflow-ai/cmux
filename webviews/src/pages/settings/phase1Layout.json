@@ -1356,6 +1356,11 @@
               "summary": "Adjust the display scale for agent chat panes; reset with ⌘0."
             },
             {
+              "key": "agentPane.display.layout.messages",
+              "title": "Message layout",
+              "summary": "Choose bubbles on the right or flat rows with an accent bar on the left."
+            },
+            {
               "key": "agentPane.display.layout.composer",
               "title": "Message box shape",
               "summary": "Choose rounded, pill, or docked square styling for the composer."
