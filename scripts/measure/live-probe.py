@@ -16,7 +16,7 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "cmux-next"))
 from bench_launch import BenchApp  # noqa: E402
 
-FILE = os.path.join(ROOT, "Packages/macOS/CmuxNext/Sources/CmuxNextLiveCode/LiveCodeProbe.swift")
+FILE = os.path.join(ROOT, "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/LiveCodeProbe.swift")
 ORIGINAL = 'func liveCodeProbe() -> String { "built" }'
 
 
@@ -41,7 +41,7 @@ def main():
             f.write(source.replace(ORIGINAL, f'func liveCodeProbe() -> String {{ "{token}" }}'))
         start = time.time()
         run = subprocess.run([sys.executable, os.path.join(ROOT, "scripts/live-code/patch.py"), "--log", opts.log,
-                              "--module", "CmuxNextLiveCode", "--live", live, FILE], capture_output=True, text=True)
+                              "--module", "CmuxNextControl", "--live", live, FILE], capture_output=True, text=True)
         patch_s = time.time() - start
         print(run.stdout + run.stderr, end="")
         after, deadline = before, time.time() + opts.seconds

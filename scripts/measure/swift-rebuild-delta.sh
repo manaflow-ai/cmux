@@ -76,6 +76,6 @@ else
 fi
 echo "patched_function_runs_in_app_s $((SECONDS - t)) rc=$rc" >> "$res"
 grep "^live_probe" "$out/live-probe.log" >> "$res" || tail -n 3 "$out/live-probe.log" >> "$res"
-git checkout -- Packages/macOS/CmuxNext/Sources/CmuxNextLiveCode/LiveCodeProbe.swift
+git checkout -- Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/LiveCodeProbe.swift
 cat "$res"
 exit "$rc"

@@ -9,7 +9,6 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextErrorJournal
 import CmuxNextFeedback
-import CmuxNextLiveCode
 import CmuxNextMacScreen
 import CmuxNextNotifications
 import CmuxNextPages
@@ -198,7 +197,6 @@ final class AppControl {
                 return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(["changes": entries]))) ?? .null) // main-actor-ok: at most FocusLog.recentLimit (200) entries, a debug call only.
             },
             // Launch, palette-open and terminal-creation spans (bench-stalls.py).
-            .mainActor("debug.live_probe") { _ in .value(.string(liveCodeProbe())) },
             .mainActor("debug.timings") { call in .value(DebugTimings.handle(call.params)) },
             // Each tab switch's own time: intent to shown, and to the next frame (perf-gate.py).
             .mainActor("debug.tab_switch") { call in .value(DebugTabSwitch.timer.handle(call.params, key: "switches")) },
