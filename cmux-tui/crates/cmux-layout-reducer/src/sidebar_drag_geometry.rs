@@ -203,6 +203,11 @@ pub struct Outline {
     pub indent: Indent,
     pub leading: f64,
     pub width: f64,
+    /// The pointer's x where the drag began (list coordinates). At a group's
+    /// end a pointer one indent step or more to its left means "after the
+    /// group" ([`Geometry::edge_y`]); none turns that off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grab_x: Option<f64>,
 }
 
 /// The slots of one drag's base layout and its acceptance table.

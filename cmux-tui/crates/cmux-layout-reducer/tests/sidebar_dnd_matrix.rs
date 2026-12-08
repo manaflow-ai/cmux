@@ -374,6 +374,7 @@ fn moving_request(
             },
             leading: 0.0,
             width: WIDTH,
+            grab_x: None,
         }),
         queries: vec![query],
     }
