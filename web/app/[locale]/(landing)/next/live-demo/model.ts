@@ -82,7 +82,13 @@ export type State = {
   listRows?: ListRow[];
   /** Selected row of listRows. */
   listSel?: number;
+  /** The sidebar profile menu: closed, open, or open with its Appearance submenu. */
   menu: boolean;
+  submenu: boolean;
+  /** The row under the pointer in the profile menu or its submenu (a highlight), or null. */
+  menuHover: string | null;
+  /** Appearance › mode: the checked row of the submenu. */
+  appearance: "system" | "light" | "dark";
   focused: boolean;
   cursor: Cursor;
   /** Bumps on every loop so keyed enter animations replay. */
@@ -423,6 +429,9 @@ export function initialState(run = 0): State {
     },
     wallpaper: 0,
     menu: false,
+    submenu: false,
+    menuHover: null,
+    appearance: "system",
     focused: false,
     cursor: { x: 640, y: 780, dur: 0, down: false, shown: false },
     run,
@@ -430,7 +439,7 @@ export function initialState(run = 0): State {
   };
 }
 
-/** Backgrounds the menu offers; index 0 is none (the opaque theme). */
+/** Window backgrounds; index 0 is none (the opaque theme). */
 export const WALLPAPERS = [
   { name: "None", css: "#0d1116" },
   {

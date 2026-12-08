@@ -148,10 +148,7 @@
 .cmux-demo .window.glass .tint {
   background: rgba(13, 17, 22, 0.62);
 }
-/* The tab bar keeps 0.1 of the wallpaper: a second, grayer layer over the tint (fitted). */
-.cmux-demo .window.glass .pane.newtab-pane .tabbar {
-  background: rgba(60, 60, 62, 0.3);
-}
+
 .cmux-demo .window.glass .term,
 .cmux-demo .window.glass .tabbar,
 .cmux-demo .window.glass .sidebar {
@@ -574,8 +571,8 @@
   background: #181b21;
   display: flex;
   align-items: center;
-  padding: 0 7px 0 10px;
-  gap: 8px;
+  /* Text ink starts where Chromium's does; the glyphs are placed absolutely. */
+  padding: 0 64px 0 31px;
   font-size: 14px;
   color: #f5f8fe;
   transition: box-shadow 150ms ease;
@@ -585,8 +582,8 @@
   background: #0f1216;
 }
 .cmux-demo .b-url-ic {
+  position: absolute;
   color: #f0f4f9;
-  flex: none;
 }
 .cmux-demo .b-url-text {
   flex: 1;
@@ -595,14 +592,6 @@
 }
 .cmux-demo .b-url-text.ph {
   color: #8b949e;
-}
-.cmux-demo .b-url-star,
-.cmux-demo .b-url-spark {
-  color: #f1f5fa;
-  flex: none;
-}
-.cmux-demo .b-url-spark {
-  margin-right: 0;
 }
 .cmux-demo .caret {
   display: inline-block;
@@ -780,72 +769,78 @@
 }
 
 /* ---------- menu ---------- */
-.cmux-demo .menu {
+/* The sidebar profile menu (ProfileMenu.tsx): a dark NSMenu, measured off a nightly capture. */
+.cmux-demo .pm {
   position: absolute;
-  left: 10px;
-  bottom: 40px;
-  width: 248px;
+  left: 8px;
+  top: 429px;
+  width: 242px;
   padding: 5px;
-  border-radius: 10px;
-  background: rgba(36, 39, 45, 0.92);
-  backdrop-filter: blur(20px) saturate(1.6);
+  border-radius: 12px;
+  background: rgba(29, 29, 30, 0.96);
+  backdrop-filter: blur(30px) saturate(1.4);
   box-shadow:
-    0 0 0 0.5px rgba(255, 255, 255, 0.16) inset,
-    0 12px 40px rgba(0, 0, 0, 0.5);
-  font-size: 13px;
+    0 0 0 1px rgba(255, 255, 255, 0.13) inset,
+    0 0 0 0.5px rgba(0, 0, 0, 0.6),
+    0 10px 30px rgba(0, 0, 0, 0.45);
+  font-size: 14px;
+  font-weight: 500;
+  color: #f2f2f2;
   z-index: 5;
-  transform-origin: 12px 100%;
   opacity: 0;
-  transform: scale(0.96) translateY(4px);
   pointer-events: none;
-  transition:
-    opacity 160ms ease-out,
-    transform 200ms var(--out);
+  transition: opacity 120ms ease-out;
 }
-.cmux-demo .menu.open {
+.cmux-demo .pm.open {
   opacity: 1;
-  transform: none;
 }
-.cmux-demo .menu-item {
-  height: 24px;
-  padding: 0 9px;
+.cmux-demo .pm-sub {
+  left: 247px;
+  top: 550px;
+  width: 168px;
+}
+.cmux-demo .pm-row {
+  position: relative;
+  height: 28px;
   display: flex;
   align-items: center;
-  border-radius: 5px;
-}
-.cmux-demo .menu-sep {
-  height: 1px;
-  margin: 5px 9px;
-  background: rgba(255, 255, 255, 0.1);
-}
-.cmux-demo .menu-label {
-  padding: 2px 9px 6px;
-  color: #8b949e;
-  font-size: 11.5px;
-}
-.cmux-demo .swatches {
-  display: flex;
-  gap: 8px;
-  padding: 0 9px 6px;
-}
-.cmux-demo .swatch-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-.cmux-demo .swatch {
-  width: 46px;
-  height: 32px;
+  padding: 0 8px 0 11px;
   border-radius: 7px;
-  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.25) inset;
-  display: grid;
-  place-items: center;
+  white-space: nowrap;
+}
+.cmux-demo .pm-row.hover {
+  background: #0058d0;
+}
+.cmux-demo .pm-ic {
+  flex: none;
+  margin-right: 6px;
+  color: rgba(242, 242, 242, 0.78);
+}
+.cmux-demo .pm-row.hover .pm-ic,
+.cmux-demo .pm-row.hover .pm-key,
+.cmux-demo .pm-row.hover .pm-chev {
   color: #fff;
 }
-.cmux-demo .swatch-name {
-  font-size: 11px;
-  color: #b4b9bf;
+.cmux-demo .pm-state {
+  width: 16px;
+  margin-left: -4px;
+  display: flex;
+  flex: none;
+}
+.cmux-demo .pm-title {
+  flex: 1;
+}
+.cmux-demo .pm-key {
+  color: rgba(242, 242, 242, 0.5);
+  font-weight: 400;
+}
+.cmux-demo .pm-chev {
+  color: rgba(242, 242, 242, 0.5);
+}
+.cmux-demo .pm-sep {
+  height: 1px;
+  margin: 4px 11px;
+  background: rgba(255, 255, 255, 0.1);
 }
 
 /* ---------- cursor ---------- */
@@ -978,43 +973,11 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* ---------- New Tab ---------- */
-.cmux-demo .addr-pill {
-  height: 28px;
-  width: 383px;
-  margin-top: 0;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.07);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 9px;
-  font-size: 14px;
-  color: #ececf0;
-  flex: none;
-}
-.cmux-demo .nt-tb-right {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding-right: 14px;
-  font-size: 13px;
-}
-.cmux-demo .nt-tb-ext {
-  color: #f0f0f0;
-}
-.cmux-demo .nt-tb-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2.5px;
-}
-.cmux-demo .nt-tb-menu i {
-  width: 3.5px;
-  height: 3.5px;
-  border-radius: 50%;
-  background: #f0f0f0;
-}
+
+
+
+
+
 .cmux-demo .newtab {
   position: absolute;
   inset: 0;
@@ -1104,27 +1067,12 @@
   color: #9a9aa0;
 }
 
-.cmux-demo .pane.newtab-pane .tab-actions {
-  display: none;
-}
 
-/* The New Tab capture's tab bar: 34.7 px, with narrower pills (k = 0.75). */
-.cmux-demo .pane.newtab-pane .tabbar {
-  height: 34.7px;
-}
-.cmux-demo .pane.newtab-pane .tab {
-  height: 28px;
-  width: 173px;
-  margin-top: 0;
-}
-.cmux-demo .pane.newtab-pane .addr-pill,
-.cmux-demo .pane.newtab-pane .tab.on {
-  color: #f2f2f5;
-  font-weight: 500;
-}
-.cmux-demo .pane.newtab-pane .tab-plus {
-  margin-left: -4px;
-}
+
+
+
+
+
 /* The New Tab capture's build: smaller lights further left, closer toolbar
    buttons, Chief row tighter (measured, k = 0.75; sweeps on tinybox). */
 .cmux-demo .sidebar.list .lights {
@@ -1154,28 +1102,57 @@
 .cmux-demo .sidebar.list .row-busy {
   right: 5px;
 }
-/* A narrow column shrinks the address pill first; the tab keeps its width. */
-.cmux-demo .pane.newtab-pane .addr-pill {
-  flex: 0 1 383px;
-  min-width: 150px;
-  margin-left: -4px;
-}
-.cmux-demo .pane.newtab-pane .tab {
-  flex: none;
-}
-/* Measured on a real Mac (WKWebView on cmux-lawrence-2): the tab bar items sit
-   2 px left and 0.75 px higher, the composer's bottom bar 1 x 1.25 px up-left (stage px). */
-.cmux-demo .pane.newtab-pane .tabbar > * {
-  transform: translate(-2.67px, -1px);
-}
+
+
+
 .cmux-demo .ntc-bar {
   transform: translate(-1.33px, -1.67px);
 }
 /* Measured on a real Mac (WKWebView): Chrome's toolbar glyphs 0.75 x 0.5 px
    right-down, the address pill 0.75 px higher. */
-.cmux-demo .b-toolbar > .b-ic {
-  transform: translate(0.75px, 0.5px);
-}
 .cmux-demo .b-url {
   top: 0.25px;
+  /* Rest fill measured off the real nightly (AddressBarSurface: a tonal step of the text over the toolbar). */
+  background: #161a20;
+}
+/* The real omnibar draws its URL with AppKit's default (subpixel-off) smoothing, one pixel right of ours. */
+.cmux-demo .b-toolbar {
+  -webkit-font-smoothing: auto;
+}
+.cmux-demo .b-url-text {
+  transform: translate(1px, 0.5px);
+}
+
+/* App-rendered icon masks (Snapped): the PNG's alpha over the current color. */
+.cmux-demo .px-ic {
+  display: block;
+  background: currentColor;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+/* New Tab's toolbar row (Toolbar newTab): half-muted ink (the window ground 66% toward the text,
+   Palette.newTabMutedInk), disabled back/forward at 32% and reload at 40%, a clear omnibar. */
+.cmux-demo .b-toolbar.nt .b-ic,
+.cmux-demo .b-toolbar.nt .b-url-ic,
+.cmux-demo .b-toolbar.nt .b-url-text.ph {
+  color: #9da1a6;
+}
+.cmux-demo .b-toolbar.nt .dim-back,
+.cmux-demo .b-toolbar.nt .dim {
+  color: #9da1a6;
+  opacity: 0.32;
+}
+.cmux-demo .b-toolbar.nt .dim-reload {
+  opacity: 0.4;
+}
+.cmux-demo .b-toolbar.nt .b-url:not(.focus) {
+  background: transparent;
+}
+/* New Tab's row lies on the window's material like the tab row above it: no band of its own. */
+.cmux-demo .b-toolbar.nt,
+.cmux-demo .window.glass .b-toolbar.nt {
+  background: transparent;
 }

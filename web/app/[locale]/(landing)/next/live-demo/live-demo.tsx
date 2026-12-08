@@ -25,8 +25,8 @@ import "./live-demo.css";
 class Stop extends Error {}
 
 /**
- * A live, animated cmux NEXT window for the /next hero: a pointer changes the
- * background, opens a terminal tab and a dev server, opens a browser from the
+ * A live, animated cmux NEXT window for the /next hero: a pointer opens the
+ * profile menu's Appearance submenu, opens a terminal tab and a dev server, opens a browser from the
  * New Tab box, then answers an agent in another workspace, and loops.
  *
  * It is drawn in HTML and CSS, matched pixel for pixel to the real NIGHTLY
@@ -80,10 +80,13 @@ export function LiveDemo({ label }: { label: string }) {
 
   useEffect(() => {
     let alive = true;
+    // The story's one pending timer, cleared when the demo unmounts.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const wait = (ms: number) =>
       new Promise<void>((res, rej) => {
         if (!alive) return rej(new Stop());
-        setTimeout(() => {
+        timer = setTimeout(() => {
+          timer = undefined;
           if (!alive) return rej(new Stop());
           const v = visible.current;
           if (v.on) return res();
@@ -191,7 +194,7 @@ export function LiveDemo({ label }: { label: string }) {
       await stream("web", "t-git", GIT_HELP, 14);
       await wait(500);
 
-      // 2. Change the background from the account menu.
+      // 2. The profile menu at the sidebar's foot: Appearance › Dark, as cmux NEXT draws it.
       set((d) => {
         d.cursor = { ...d.cursor, x: 560, y: 760, dur: 0 };
       });
@@ -201,23 +204,34 @@ export function LiveDemo({ label }: { label: string }) {
       set((d) => {
         d.menu = true;
       });
-      await wait(380);
-      for (const [i, pause] of [
-        [2, 650],
-        [3, 700],
-        [1, 900],
+      await wait(420);
+      await move("pm-settings", 0.3);
+      set((d) => {
+        d.menuHover = "settings";
+      });
+      await wait(140);
+      await move("pm-appearance", 0.3);
+      set((d) => {
+        d.menuHover = "appearance";
+        d.submenu = true;
+      });
+      await wait(260);
+      for (const [row, pause] of [
+        ["mode-system", 160],
+        ["mode-dark", 380],
       ] as const) {
-        await move(`wall-${i}`, 0.5, 0.35);
-        await click();
+        await move(`pm-${row}`, 0.35);
         set((d) => {
-          d.wallpaper = i;
+          d.menuHover = row;
         });
         await wait(pause);
       }
-      await move({ x: 640, y: 420 });
       await click();
       set((d) => {
+        d.appearance = "dark";
         d.menu = false;
+        d.submenu = false;
+        d.menuHover = null;
       });
       await wait(300);
 
@@ -358,6 +372,7 @@ export function LiveDemo({ label }: { label: string }) {
     });
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
   }, []);
 
