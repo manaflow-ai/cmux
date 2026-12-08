@@ -91,6 +91,21 @@ struct SidebarChatRowElementsTests {
         }
     }
 
+    /// A New Tab page is no chat yet: a workspace showing only one says no folder, branch or status (seen live: an empty
+    /// workspace's row said "Idle" with Agent status on).
+    @Test func aNewTabPageNamesNoFolderBranchOrStatus() throws {
+        defer { cleanUp() }
+        AgentTurnStateStore.shared.mirroredHosts.insert(Self.host)
+        report(nil)
+        let workspace = try chatWorkspace()
+        let page = try #require(workspace.allTabs.first { $0.agentSession != nil })
+        let row = SidebarMapping.shared.row(workspace, machine: .local, newTabPages: [page.id])
+        #expect(row.chatStatus == nil && row.directory == nil && row.branch == nil)
+        #expect(rendered(row, [.agentStatus, .directory, .branch]).trailingStatus == nil)
+        #expect(SidebarMapping.shared.row(workspace, machine: .local).chatStatus == SidebarStatusSection.idle.title,
+                "the same tab as a chat says its state")
+    }
+
     @Test func aShellsOwnFolderAndBranchStillWin() throws {
         defer { cleanUp() }
         AgentTurnStateStore.shared.mirroredHosts.insert(Self.host)
