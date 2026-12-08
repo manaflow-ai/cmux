@@ -2032,13 +2032,29 @@ class PortableUnitTests(unittest.TestCase):
                 self.assertEqual(condition(jobs["build"]["if"], context, failed=True), result == "success")
                 self.assertFalse(condition(jobs["build"]["if"], context, failed=True, cancelled=True))
 
+    def test_portable_tests_use_overflow_only_on_the_first_attempt(self):
+        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["portable-tests"]
+        large = {"CI_OVERFLOW_LINUX_L": "overflow-large"}
+        default = {"CI_OVERFLOW_LINUX": "overflow"}
+        both = default | large
+        for owner, attempt, variables, expected in (
+            ("manaflow-ai", 1, both, "overflow-large"),
+            ("manaflow-ai", 1, default, "overflow"),
+            ("manaflow-ai", 1, large, "cmux-need-xl"),
+            ("manaflow-ai", 1, {}, "cmux-need-xl"),
+            ("manaflow-ai", 2, both, "cmux-need-xl"),
+            ("manaflow-ai", 3, both, "cmux-linux"),
+            ("fork", 1, both, "ubuntu-24.04"),
+        ):
+            with self.subTest(owner=owner, attempt=attempt, variables=variables):
+                self.assertEqual(evaluate(job["runs-on"], {
+                    "github": {"repository_owner": owner, "run_attempt": attempt},
+                    "vars": variables,
+                }), expected)
+
     def test_same_locked_suites_run_on_linux_and_leave_the_mac(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         job = jobs["portable-tests"]
-        for attempt in (1, 3):
-            runner = evaluate(job["runs-on"], {"github": {"repository_owner": "manaflow-ai",
-                                                        "run_attempt": attempt}})
-            self.assertIn(runner, ("cmux-linux", "cmux-need-xl"))
         self.assertFalse(job.get("continue-on-error", False))
         # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
         suites = {(step.get("working-directory"), line.strip())
