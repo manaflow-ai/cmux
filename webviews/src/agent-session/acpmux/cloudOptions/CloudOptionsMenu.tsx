@@ -1,7 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
-import { Switch } from "../../../ui/Switch";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
@@ -260,28 +259,30 @@ export function CloudOptionsMenu({
           >
             <SubmenuRowLabel icon="security.lock" label={t("cloudOptions.secrets")} />
           </MenuItem>
-          <div className="acpmux-cloud-options-network-row">
-            <MenuItem
-              data-value="cloudOptions.network"
-              className="acpmux-cloud-options-sub acpmux-cloud-options-network-item"
-              onSelect={() => openEnvironmentSetup("network")}
-            >
-              <SubmenuRowLabel icon="network" label={t("cloudOptions.network")} />
-            </MenuItem>
-            <span className="acpmux-cloud-options-network-toggle">
-              <Switch
-                size="sm"
-                checked={activeEnv ? activeEnv.network.mode === "full" : true}
-                disabled={disabled || locked || !activeEnv || networkSaving}
-                aria-label={t("cloudOptions.network")}
+          <MenuItem
+            data-value="cloudOptions.network"
+            className="acpmux-cloud-options-sub acpmux-cloud-options-network-item"
+            closeOnClick={false}
+            disabled={disabled || locked || !activeEnv || networkSaving}
+            onSelect={() => {
+              const currentFull = activeEnv ? activeEnv.network.mode === "full" : true;
+              toggleNetworkAccess(!currentFull);
+            }}
+            trailing={
+              <span
+                className="ui-switch acpmux-cloud-options-network-switch"
+                data-size="sm"
+                data-checked={activeEnv ? (activeEnv.network.mode === "full" ? "" : undefined) : ""}
+                data-disabled={disabled || locked || !activeEnv || networkSaving ? "" : undefined}
                 data-cloud-options-network-toggle=""
-                onPointerDown={(event) => event.stopPropagation()}
-                onPointerUp={(event) => event.stopPropagation()}
-                onClick={(event) => event.stopPropagation()}
-                onCheckedChange={toggleNetworkAccess}
-              />
-            </span>
-          </div>
+                aria-hidden="true"
+              >
+                <span className="ui-switch-thumb" />
+              </span>
+            }
+          >
+            <SubmenuRowLabel icon="network" label={t("cloudOptions.network")} />
+          </MenuItem>
         </MenuPopup>
       </Menu>
     </span>

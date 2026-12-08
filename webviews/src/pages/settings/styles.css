@@ -3262,8 +3262,9 @@ button.menu-disclosure {
   flex: none;
 }
 
-/* The per-project Cloud setup cards (components/EnvironmentsSetup.tsx), using Settings' native `.group`,
-   `GroupHeader`, `.rows`, `.row`, and `editors/ToggleEditor` Switch chrome. */
+/* Settings > Environments (components/EnvironmentsSetup.tsx): compact composer-style single-line
+   project rows on the list view, Capy-style hero header on the project subpage, and single-container
+   hairline cards (zero containers inside containers). */
 .project-setup-save-status {
   color: var(--cmux-text-secondary, var(--muted));
   font-size: var(--text-caption);
@@ -3274,34 +3275,71 @@ button.menu-disclosure {
   flex: 1;
 }
 
-.project-setup-search {
-  position: relative;
-  display: flex;
+.project-setup-add-menu-btn {
+  display: inline-flex;
   align-items: center;
+  gap: var(--ds-space-1);
+}
+
+.project-setup-add-caret {
+  width: 12px;
+  height: 12px;
+  opacity: 0.7;
+}
+
+.project-setup-add-menu {
+  min-width: 240px;
+}
+
+.project-setup-menu-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+  width: 100%;
+}
+
+.project-setup-menu-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted-text);
+}
+
+.project-setup-menu-name {
+  flex: none;
+  font-weight: 500;
+}
+
+.project-setup-menu-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-text);
+  font-size: var(--text-caption);
+  margin-inline-start: auto;
+}
+
+.project-setup-search {
   margin-bottom: var(--ds-space-3);
 }
 
-.project-setup-search-icon {
-  position: absolute;
-  inset-inline-start: var(--ds-space-2);
-  width: 14px;
-  height: 14px;
-  color: var(--cmux-text-secondary, var(--muted));
-  pointer-events: none;
-}
-
-.project-setup-search-input {
-  inline-size: 100%;
-  padding-inline-start: calc(var(--ds-space-2) + 20px);
+.project-setup-list-card {
+  overflow: hidden;
 }
 
 .project-setup-list-row {
+  display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-  gap: var(--page-size-10);
+  gap: var(--ds-space-2);
   width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
   border: 0;
+  border-bottom: 1px solid var(--border);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -3309,49 +3347,72 @@ button.menu-disclosure {
   cursor: default;
 }
 
-.project-setup-list-row:hover {
+.project-setup-list-row:last-child {
+  border-bottom: 0;
+}
+
+.project-setup-list-row:hover:not(:disabled) {
   background: var(--input-bg);
 }
 
-.project-setup-list-row .row-main {
-  flex: 1;
-  min-width: 0;
+.project-setup-list-action {
+  color: var(--muted-text);
 }
 
-.project-setup-list-row .row-label {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.project-setup-list-title-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-width: 0;
+.project-setup-list-action:hover:not(:disabled) {
+  color: inherit;
 }
 
 .project-setup-list-icon {
-  display: grid;
   flex: none;
-  place-items: center;
-  width: var(--page-size-28);
-  height: var(--page-size-28);
-  border-radius: var(--ds-radius-md);
-  background: var(--input-bg);
-  color: var(--cmux-text-secondary, var(--muted));
+  width: 15px;
+  height: 15px;
+  color: var(--muted-text);
+}
+
+.project-setup-list-main {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.project-setup-list-name {
+  flex: none;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.project-setup-list-dot {
+  flex: none;
+  color: var(--muted-text);
+  opacity: 0.6;
+}
+
+.project-setup-list-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-text);
+  font-size: var(--text-detail);
+}
+
+.project-setup-list-meta {
+  flex: none;
+  color: var(--muted-text);
+  font-size: var(--text-caption);
+  white-space: nowrap;
 }
 
 .project-setup-list-chevron {
   flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--cmux-text-secondary, var(--muted));
-  opacity: 0.7;
-}
-
-.project-setup-projects-group {
-  margin-top: var(--ds-space-5);
+  width: 13px;
+  height: 13px;
+  color: var(--muted-text);
+  opacity: 0.65;
 }
 
 .project-setup-subpage-bar {
@@ -3359,7 +3420,7 @@ button.menu-disclosure {
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-2);
-  margin-bottom: var(--ds-space-2);
+  margin-bottom: var(--ds-space-3);
 }
 
 .project-setup-back {
@@ -3367,27 +3428,63 @@ button.menu-disclosure {
   align-items: center;
   gap: var(--ds-space-1);
   margin-inline-start: calc(var(--ds-space-2) * -1);
+  color: var(--muted-text);
 }
 
-.project-setup-subpage-head {
+.project-setup-back:hover {
+  color: inherit;
+}
+
+.project-setup-hero {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-3);
+  margin-bottom: var(--ds-space-5);
+}
+
+.project-setup-hero-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: var(--ds-radius-md);
+  background: var(--input-bg);
+  color: var(--muted-text);
+}
+
+.project-setup-hero-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.project-setup-hero-text {
   display: flex;
   flex-direction: column;
-  gap: var(--grid-half-step);
-  margin-bottom: var(--ds-space-3);
+  gap: 2px;
+  min-width: 0;
 }
 
-.project-setup-subpage-title-row {
+.project-setup-hero-title-row {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
 }
 
-.project-setup-subpage-title-row .group-title {
+.project-setup-hero-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.project-setup-hero-text .row-help {
   margin: 0;
 }
 
 .project-setup-editor {
-  margin-top: var(--ds-space-5);
+  margin-top: 0;
 }
 
 .project-setup-parts {
@@ -3402,7 +3499,36 @@ button.menu-disclosure {
   min-width: 0;
 }
 
-.project-setup-script-row,
+.project-setup-script-card,
+.project-setup-kv-card {
+  overflow: hidden;
+}
+
+.project-setup-script-flush {
+  display: block;
+  block-size: auto;
+  min-block-size: 0;
+}
+
+.project-setup-script-textarea {
+  box-sizing: border-box;
+  display: block;
+  inline-size: 100%;
+  min-height: 112px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  resize: vertical;
+  font-size: var(--text-caption);
+  line-height: 1.55;
+}
+
+.project-setup-script-textarea:focus {
+  outline: none;
+}
+
 .project-setup-domains-row,
 .project-setup-secrets-row {
   display: flex;
@@ -3410,23 +3536,27 @@ button.menu-disclosure {
   gap: var(--ds-space-2);
 }
 
-.project-setup-script-wrap {
-  display: block;
-  block-size: auto;
-  min-block-size: 0;
-}
-
-.project-setup-script-textarea,
 .project-setup-domains-textarea {
+  box-sizing: border-box;
   inline-size: 100%;
+  padding: 8px 0 2px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
   resize: vertical;
   font-size: var(--text-caption);
   line-height: 1.5;
 }
 
-/* Standardized field chrome for Network secrets inside its Settings `.rows` card. */
+.project-setup-domains-textarea:focus {
+  outline: none;
+}
+
+/* Clean flat field chrome for Network secrets inside its single Settings `.rows` card. */
 .project-setup-secrets-row .env-fields {
-  gap: var(--ds-space-3);
+  gap: var(--ds-space-2);
 }
 
 .project-setup-secrets-row > .env-fields > .env-note {
@@ -3439,11 +3569,17 @@ button.menu-disclosure {
   min-width: 0;
   min-height: var(--ds-control-row);
   padding: var(--ds-space-1) var(--ds-space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--ds-radius-md);
-  background: var(--input-bg);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
   color: inherit;
   font: inherit;
+}
+
+.project-setup-secrets-row :is(input:not([type="radio"], [type="checkbox"], [type="file"]), textarea):focus {
+  outline: none;
+  border-bottom-color: var(--cmux-text-secondary, var(--muted));
 }
 
 .project-setup-secrets-row .env-value-row input {
@@ -3452,7 +3588,8 @@ button.menu-disclosure {
 }
 
 .project-setup-dir-row {
-  padding-block: var(--ds-space-1) !important;
+  padding: 4px 12px 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .project-setup-dir-bar {
@@ -3473,7 +3610,7 @@ button.menu-disclosure {
   flex: none;
   align-items: center;
   gap: var(--grid-half-step);
-  height: 28px;
+  height: 30px;
   color: var(--cmux-text-secondary, var(--muted));
 }
 
@@ -3492,7 +3629,7 @@ button.menu-disclosure {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
+  height: 30px;
   border: 0;
   padding: 0;
   background: transparent;
@@ -3503,12 +3640,12 @@ button.menu-disclosure {
   gap: 4px;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .project-setup-dir-icon {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   opacity: 0.72;
 }
 
@@ -3555,67 +3692,74 @@ button.menu-disclosure {
   font-size: var(--text-caption);
 }
 
-.project-setup-kv-row-group {
-  display: block;
-}
-
-/* Unified 40% / 60% Key/Value table in Projects & Setup (root `/` and nested directories). */
+/* Flat hairline Key/Value table inside the single Environment variables card (no boxes inside boxes). */
 .project-setup-kv {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .project-setup-kv-head,
 .project-setup-kv-row {
   display: grid;
-  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) 28px;
+  grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) 36px;
   align-items: center;
-  gap: 8px;
 }
 
 .project-setup-kv-head {
-  color: var(--cmux-text-secondary, var(--muted));
-  font-size: var(--text-caption);
-  font-weight: 600;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-text);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .project-setup-kv-head > span {
-  padding-inline-start: var(--grid-half-step);
+  padding-inline: 12px;
 }
 
 .project-setup-kv-rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .project-setup-kv-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.project-setup-kv-item:last-child {
+  border-bottom: 0;
+}
+
+.project-setup-kv-row {
+  transition: background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.project-setup-kv-row:hover,
+.project-setup-kv-row:focus-within {
+  background: var(--input-bg);
 }
 
 .project-setup-kv .project-setup-kv-input {
   box-sizing: border-box;
   inline-size: 100%;
   min-width: 0;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--ds-radius-md);
-  background: var(--input-bg);
+  min-height: 36px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: inherit;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-caption);
-  transition:
-    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    border-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
 }
 
 .project-setup-kv .project-setup-kv-input-key {
-  font-weight: 600;
+  font-weight: 500;
+  border-inline-end: 1px solid var(--border);
 }
 
 .project-setup-kv .project-setup-kv-input-value[type="password"] {
@@ -3629,13 +3773,13 @@ button.menu-disclosure {
 
 .project-setup-kv .project-setup-kv-input:focus {
   outline: none;
-  border-color: var(--cmux-text-secondary, var(--muted));
 }
 
 .project-setup-kv-eye,
 .project-setup-kv-action,
 .project-setup-kv-spacer {
   flex: none;
+  justify-self: center;
   width: 28px;
   height: 28px;
   color: var(--cmux-text-secondary, var(--muted));
@@ -3667,7 +3811,7 @@ button.menu-disclosure {
 .project-setup-kv-secret-tip {
   color: var(--cmux-text-secondary, var(--muted));
   font-size: var(--text-detail);
-  padding-inline-start: var(--grid-half-step);
+  padding: 0 12px 8px;
 }
 
 .settings [data-card="cloudEnvironments"] .row-help {

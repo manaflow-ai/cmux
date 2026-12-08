@@ -304,7 +304,6 @@ test("Environment variables opens Settings > Environments directly on the chat's
 for (const [valueAttr, suffix] of [
   ["cloudOptions.script", "script"],
   ["cloudOptions.secrets", "secrets"],
-  ["cloudOptions.network", "network"],
 ] as const) {
   test(`${suffix} jumps directly to its Environments subpage section`, async () => {
     const { calls } = await openMenu();
@@ -315,14 +314,15 @@ for (const [valueAttr, suffix] of [
   });
 }
 
-test("Network access switch toggles full vs limited internet inline without navigating away", async () => {
+test("Network access row toggles full vs limited internet across its full width without closing the menu", async () => {
   const { calls } = await openMenu();
-  const toggle = () => document.querySelector<HTMLButtonElement>("[data-cloud-options-network-toggle]")!;
-  expect(toggle()).not.toBeNull();
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
-  await act(async () => toggle().click());
+  const row = () => document.querySelector<HTMLElement>("[data-value='cloudOptions.network']")!;
+  const toggle = () => row().querySelector<HTMLElement>("[data-cloud-options-network-toggle]")!;
+  expect(row()).not.toBeNull();
+  expect(toggle().hasAttribute("data-checked")).toBe(true);
+  await act(async () => row().click());
   await settle();
-  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(toggle().hasAttribute("data-checked")).toBe(false);
   expect(calls).toContainEqual({
     method: "cloud.environment.update",
     params: {
@@ -331,11 +331,11 @@ test("Network access switch toggles full vs limited internet inline without navi
     },
   });
   expect(calls.filter((c) => c.method === "action.run")).toEqual([]);
-  // Menu stays open so the user can toggle back or jump into Settings.
+  // Menu stays open so the user can toggle back without reopening.
   expect(document.querySelector('[role="menu"]')).not.toBeNull();
-  await act(async () => toggle().click());
+  await act(async () => row().click());
   await settle();
-  expect(toggle().getAttribute("aria-checked")).toBe("true");
+  expect(toggle().hasAttribute("data-checked")).toBe(true);
   expect(calls.at(-1)).toEqual({
     method: "cloud.environment.update",
     params: {

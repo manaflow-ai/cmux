@@ -1,8 +1,8 @@
-// Settings > Environments (#47676, #76199): the page lists the account's Cloud environments (Default first)
-// alongside local project folders (from `worktree.list`), and clicking any row drills into its dedicated
-// setup subpage (overview/name/repo, environment variables with nested .env directory tabs, setup script,
-// network access toggles, and network secrets). Deep links (`projects/<envId>-<section>`) open directly
-// into the matching environment's subpage and scroll to that exact section.
+// Settings > Environments (#47676, #76199): the page lists deduplicated local project folders alongside
+// configured Cloud environments, `+ Add project…` menu/row, and `No folder` (the account's Default),
+// drilling into a Capy-style project subpage with single-container cards (no Name/GitHub repo inputs, no
+// containers inside containers) for environment variables (root `/` + nested `.env` tabs), setup script,
+// network access toggles, and network secrets.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { ProtocolError } from "../../protocol/errors";
@@ -17,9 +17,10 @@ const { mockCmuxAccount } = await import("./mockProvider");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="cloudEnvironments"]')!;
 const methods = (provider: MockSettingsProvider) => provider.cloudEnvironments.calls.map((call) => call.method);
-const nameField = () => document.querySelector<HTMLInputElement>('[data-project-setup-part="overview"] input')!;
 const envRow = (container: HTMLElement, id: string) =>
   card(container).querySelector<HTMLButtonElement>(`[data-environment-row="${id}"]`)!;
+const heroTitle = (container: HTMLElement) =>
+  card(container).querySelector<HTMLElement>(".project-setup-hero-title")?.textContent ?? "";
 
 async function open(setup?: (provider: MockSettingsProvider) => void, path = "/settings/projects") {
   const page = await renderPage({ path, setup });
@@ -27,30 +28,27 @@ async function open(setup?: (provider: MockSettingsProvider) => void, path = "/s
   return page;
 }
 
-test("Settings > Environments lists configured environments and local project folders, and drills into a subpage on click", async () => {
+test("Settings > Environments lists compact project rows, Add project…, and No folder, and drills into a clean subpage", async () => {
   const page = await open();
   expect(page.container.querySelector('[data-section="projects"]')).not.toBeNull();
   expect(page.container.querySelector("h1")?.textContent).toBe("Environments");
   expect(card(page.container).querySelector('[data-environments-view="list"]')).not.toBeNull();
   expect(methods(page.provider)).toEqual(["cloud.environment.list"]);
 
-  const envRows = [...card(page.container).querySelectorAll<HTMLButtonElement>("[data-environment-row]")];
-  expect(envRows.map((row) => row.dataset.environmentRow)).toEqual([
-    mockDefaultEnvironment.id,
-    mockTeamEnvironment.id,
-  ]);
-  expect(envRows[0]!.textContent).toContain("Default");
-  expect(envRows[1]!.textContent).toContain("web");
-  expect(envRows[1]!.textContent).toContain("Team");
-
-  // Local project folders from `worktree.list` appear below configured environments.
+  // Local project folders, configured environments, Add project…, and No folder all appear in one compact list.
   const folderRows = [...card(page.container).querySelectorAll<HTMLButtonElement>("[data-project-folder-row]")];
   expect(folderRows.length).toBeGreaterThan(0);
+  expect(card(page.container).querySelector('[data-environments="add-project-row"]')).not.toBeNull();
+  const noFolder = card(page.container).querySelector<HTMLButtonElement>("[data-environment-no-folder]")!;
+  expect(noFolder).not.toBeNull();
+  expect(noFolder.dataset.environmentRow).toBe(mockDefaultEnvironment.id);
+  expect(noFolder.textContent).toContain("No folder");
 
-  // Clicking Default opens its dedicated subpage with all setup sections and a Back button.
-  await click(envRow(page.container, mockDefaultEnvironment.id));
+  // Clicking No folder opens the Default subpage with hero header (no Name/GitHub repo inputs) and all sections.
+  await click(noFolder);
   await settle();
   expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
+  expect(heroTitle(page.container)).toBe("No folder");
   expect(methods(page.provider)).toEqual(["cloud.environment.list", "cloud.environment.get"]);
   const parts = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-project-setup-part]"));
   expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual([
@@ -60,7 +58,7 @@ test("Settings > Environments lists configured environments and local project fo
     "network",
     "secrets",
   ]);
-  expect(nameField().readOnly).toBe(true);
+  expect(card(page.container).querySelector('[data-project-setup-part="overview"] input')).toBeNull();
   expect(card(page.container).querySelector(".project-setup-editor form")!.hasAttribute("data-cmux-sensitive")).toBe(
     true,
   );
@@ -87,7 +85,7 @@ test("deep-linking to a project and section opens directly in its subpage and sc
     expect(card(page.container).querySelector<HTMLElement>("[data-environment-active]")?.dataset.environmentActive).toBe(
       mockTeamEnvironment.id,
     );
-    expect(nameField().value).toBe(mockTeamEnvironment.name);
+    expect(heroTitle(page.container)).toBe(mockTeamEnvironment.name);
     expect(scrolled).toContain("network");
     page.unmount();
   } finally {
@@ -98,7 +96,7 @@ test("deep-linking to a project and section opens directly in its subpage and sc
 test("clicking an unconfigured local project folder creates its environment and opens its subpage", async () => {
   const page = await open();
   const folder = card(page.container).querySelector<HTMLButtonElement>("[data-project-folder-row]")!;
-  const projectName = folder.querySelector(".row-title")!.textContent!;
+  const projectName = folder.querySelector(".project-setup-list-name")!.textContent!;
   await click(folder);
   await settle();
   await settle();
@@ -107,7 +105,52 @@ test("clicking an unconfigured local project folder creates its environment and 
     params: { environment: { name: projectName, setup_script: null } },
   });
   expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
-  expect(nameField().value).toBe(projectName);
+  expect(heroTitle(page.container)).toBe(projectName);
+  page.unmount();
+});
+
+test("Add environment menu picker offers folders, GitHub repository, and Connect GitHub App when disconnected", async () => {
+  const page = await open((provider) => {
+    provider.accounts = {
+      ...provider.accounts,
+      github: {
+        title: "GitHub",
+        detail: "Connect GitHub",
+        connect: "Connect",
+        disconnect: "Disconnect",
+        cancel: "Cancel",
+        refresh: "Refresh",
+        canConnect: true,
+        busy: false,
+        confirm: "Disconnect?",
+        connections: [],
+      },
+    };
+  });
+  await click(card(page.container).querySelector<HTMLButtonElement>('[data-menu="environments-add"]')!);
+  await settle();
+  expect(document.querySelector('[data-value="add-github-repo"]')).not.toBeNull();
+  expect(document.querySelector('[data-value="connect-github-app"]')).not.toBeNull();
+  await click(document.querySelector<HTMLElement>('[data-value="add-github-repo"]')!);
+  await settle();
+
+  const form = () => card(page.container).querySelector<HTMLElement>('[data-environments-form="new"]');
+  expect(form()!.querySelector<HTMLButtonElement>('[data-environments="create"]')!.disabled).toBe(true);
+  await changeValue(form()!.querySelector<HTMLInputElement>('[data-environment-field="name"]')!, "manaflow-ai/docs");
+  await click(form()!.querySelector<HTMLButtonElement>('[data-environments="create"]')!);
+  await settle();
+  await settle();
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.create",
+    params: { environment: { name: "docs", setup_script: null } },
+  });
+  expect(page.provider.cloudEnvironments.calls).toContainEqual({
+    method: "cloud.environment.update",
+    params: { id: "env_000000000000000000000003", patch: { repo: "manaflow-ai/docs" } },
+  });
+  expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
+  expect(heroTitle(page.container)).toBe("docs");
+  expect(card(page.container).querySelector(".project-setup-hero")?.textContent).toContain("manaflow-ai/docs");
   page.unmount();
 });
 
@@ -179,8 +222,7 @@ test("opening a team environment subpage edits nested directory env vars and dou
     method: "cloud.environment.get",
     params: { id: mockTeamEnvironment.id },
   });
-  expect(nameField().readOnly).toBe(false);
-  expect(nameField().value).toBe(mockTeamEnvironment.name);
+  expect(heroTitle(page.container)).toBe(mockTeamEnvironment.name);
   expect(document.querySelector<HTMLTextAreaElement>(".env-code textarea")!.value).toBe(
     mockTeamEnvironment.setup_script ?? "",
   );
@@ -233,32 +275,6 @@ test("opening a team environment subpage edits nested directory env vars and dou
   page.unmount();
 });
 
-test("Add environment accepts a plain name or owner/repo and opens the new subpage", async () => {
-  const page = await open();
-  await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="add"]')!);
-  const form = () => card(page.container).querySelector<HTMLElement>('[data-environments-form="new"]');
-  expect(form()!.querySelector<HTMLButtonElement>('[data-environments="create"]')!.disabled).toBe(true);
-  await changeValue(form()!.querySelector<HTMLInputElement>('[data-environment-field="name"]')!, "manaflow-ai/docs");
-  await click(form()!.querySelector<HTMLButtonElement>('[data-environments="create"]')!);
-  await settle();
-  await settle();
-  expect(page.provider.cloudEnvironments.calls).toContainEqual({
-    method: "cloud.environment.create",
-    params: { environment: { name: "docs", setup_script: null } },
-  });
-  expect(page.provider.cloudEnvironments.calls).toContainEqual({
-    method: "cloud.environment.update",
-    params: { id: "env_000000000000000000000003", patch: { repo: "manaflow-ai/docs" } },
-  });
-  expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
-  expect(nameField().value).toBe("docs");
-  expect(nameField().readOnly).toBe(false);
-  expect(
-    card(page.container).querySelector<HTMLInputElement>("[data-project-setup-repo] input")!.value,
-  ).toBe("manaflow-ai/docs");
-  page.unmount();
-});
-
 test("signed out, the page asks for nothing and offers the account's sign-in", async () => {
   const page = await open((provider) => {
     provider.accounts = { ...provider.accounts, cmux: mockCmuxAccount.signedOut };
@@ -295,7 +311,7 @@ test("with Cloud off the page explains instead of listing, and Refresh asks agai
     provider.cloudEnvironments.disabled = true;
   });
   expect(card(page.container).querySelector("[data-environments-unavailable]")).not.toBeNull();
-  expect(card(page.container).querySelector('[data-environments="add"]')).toBeNull();
+  expect(card(page.container).querySelector('[data-menu="environments-add"]')).toBeNull();
   page.provider.cloudEnvironments.disabled = false;
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
@@ -307,7 +323,6 @@ test("a failed read says so, and Refresh reads again", async () => {
   const page = await open((provider) => {
     provider.cloudEnvironments.environments = [];
   });
-  expect(card(page.container).querySelector("[data-environments-empty]")).not.toBeNull();
   page.provider.cloudEnvironments.run = () => {
     throw Object.assign(new Error("down"), { code: "cloud_environment.unavailable" });
   };
@@ -322,33 +337,27 @@ test("a failed read says so, and Refresh reads again", async () => {
 });
 
 test("an older list reply that lands after a newer one does not overwrite it", async () => {
-  const page = await open(undefined, `/settings/projects?focus=${mockTeamEnvironment.id}`);
   let answerStale: (rows: unknown) => void = () => {};
   let reads = 0;
-  const fresh = page.provider.cloudEnvironments.run.bind(page.provider.cloudEnvironments);
-  page.provider.cloudEnvironments.run = (call) => {
-    if (call.method === "cloud.environment.list" && reads++ === 0)
-      return new Promise((resolve) => {
-        answerStale = resolve;
-      });
-    return fresh(call);
-  };
-  await changeValue(nameField(), "web-renamed");
-  await act(async () => {
-    nameField().dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  const page = await open((provider) => {
+    const fresh = provider.cloudEnvironments.run.bind(provider.cloudEnvironments);
+    provider.cloudEnvironments.run = (call) => {
+      if (call.method === "cloud.environment.list" && reads++ === 0)
+        return new Promise((resolve) => {
+          answerStale = resolve;
+        });
+      return fresh(call);
+    };
   });
-  await settle();
   await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="refresh"]')!);
   await settle();
   expect(reads).toBe(2);
-  await click(card(page.container).querySelector<HTMLButtonElement>('[data-environments="back"]')!);
-  await settle();
-  expect(envRow(page.container, mockTeamEnvironment.id).textContent).toContain("web-renamed");
+  expect(envRow(page.container, mockTeamEnvironment.id).textContent).toContain("web");
   await act(async () => {
     answerStale([]);
   });
   await settle();
   expect(card(page.container).querySelector("[data-environments-empty]")).toBeNull();
-  expect(envRow(page.container, mockTeamEnvironment.id).textContent).toContain("web-renamed");
+  expect(envRow(page.container, mockTeamEnvironment.id).textContent).toContain("web");
   page.unmount();
 });
