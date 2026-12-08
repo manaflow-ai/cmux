@@ -111,19 +111,34 @@ struct AppRatingPromptCard: View {
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                            .transition(.opacity)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .asymmetric(
+                                        insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.09)),
+                                        removal: .opacity.animation(.easeIn(duration: 0.11))
+                                    )
+                            )
                             .accessibilityIdentifier("agentChat.ratingPrompt.thanked")
                     } else {
-                        Text(String(localized: "mobile.agentChat.rating.title", defaultValue: "Enjoying cmux?", bundle: .module))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .transition(.opacity)
-                        Text(String(localized: "mobile.agentChat.rating.subtitle", defaultValue: "A quick rating on the App Store helps others find us.", bundle: .module))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .transition(.opacity)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "mobile.agentChat.rating.title", defaultValue: "Enjoying cmux?", bundle: .module))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(String(localized: "mobile.agentChat.rating.subtitle", defaultValue: "A quick rating on the App Store helps others find us.", bundle: .module))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .opacity.animation(.easeOut(duration: 0.20)),
+                                    removal: .opacity.animation(.easeIn(duration: 0.11))
+                                )
+                        )
                     }
                 }
 
@@ -149,7 +164,10 @@ struct AppRatingPromptCard: View {
                     .transition(
                         reduceMotion
                             ? .opacity
-                            : .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
+                            : .asymmetric(
+                                insertion: .opacity.animation(.easeOut(duration: 0.20)),
+                                removal: .opacity.animation(.easeIn(duration: 0.11))
+                            )
                     )
             }
         }

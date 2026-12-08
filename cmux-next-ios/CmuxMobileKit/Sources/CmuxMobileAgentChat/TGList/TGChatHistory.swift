@@ -566,7 +566,7 @@ final class TGChatHistory {
             if case .ratingPrompt = $0.row.kind { return $0.hosted?.revision != $0.revision }
             return false
         }
-        var animation: TGListAnimation? = loaded && !relayout ? .spring(duration: ratingChanged ? 0.38 : (newestChanged ? 0.4 : 0.28)) : nil
+        var animation: TGListAnimation? = loaded && !relayout ? .spring(duration: ratingChanged ? 0.35 : (newestChanged ? 0.4 : 0.28)) : nil
         if let first = toggled.first(where: { list.frame(of: $0) != nil }) {
             anchor = .rowFarEdge(first)
             animation = fold ?? .spring(duration: 0.35)

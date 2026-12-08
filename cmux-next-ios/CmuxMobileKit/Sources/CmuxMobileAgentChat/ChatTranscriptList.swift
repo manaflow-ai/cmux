@@ -1567,9 +1567,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             snapshotApplies += 1
             if folds {
                 foldSprings += 1
+                if ratingChangedOnly { onInlineSpring?(true) }
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.dataSource.apply(snapshot, animatingDifferences: true)
+                    if ratingChangedOnly { self.collectionView.layoutIfNeeded() }
                 } completion: { [weak self] _ in
+                    if ratingChangedOnly { self?.onInlineSpring?(false) }
                     self?.foldSpringEnded()
                 }
             } else {
@@ -1603,11 +1606,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             if ratingMorphed {
                 let clipped = reconfigure.compactMap { cell(for: $0) }.filter { !$0.clipsToBounds }
                 for cell in clipped { cell.clipsToBounds = true }
-                UIView.animate(springDuration: 0.38, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                onInlineSpring?(true)
+                UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.dataSource.apply(snapshot, animatingDifferences: true)
                     self.collectionView.layoutIfNeeded()
-                } completion: { _ in
+                } completion: { [weak self] _ in
                     for cell in clipped { cell.clipsToBounds = false }
+                    self?.onInlineSpring?(false)
                 }
             } else {
                 dataSource.apply(snapshot, animatingDifferences: false)
@@ -1665,6 +1670,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard disclosuresPending else { return }
         reload()
     }
+
+    /// Notifies the host controller around a self-contained inline row spring (e.g. the rating
+    /// prompt morphing height or collapsing) so the transcript's bottom offset animates in lockstep
+    /// with the row resize instead of holding a temporary gap.
+    var onInlineSpring: ((Bool) -> Void)?
 
     /// A disclosure changed since the last reload.
     var disclosuresPending: Bool { surface.disclosures.revision != shownDisclosures }

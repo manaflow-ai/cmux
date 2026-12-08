@@ -224,6 +224,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.init(nibName: nil, bundle: nil)
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
         list.collectionView.willResizeContent = { [weak self] height in self?.transcriptWillResize(to: height) }
+        list.onInlineSpring = { [weak self] active in
+            if active { self?.beginInlineSpring() } else { self?.endInlineSpring() }
+        }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -272,6 +275,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let identity = ObjectIdentifier(store)
         if let shown = shownIdentity, shown != identity {
             endFoldHold(force: true)
+            inlineSpringCount = 0
             list.show(store: store)
             emptyHost.rootView = empty
             if let dock {
@@ -665,6 +669,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             holdFoldLine(top: top, bottom: bottom, headerBottom: headerBottom)
             return
         }
+        if inlineSpringCount > 0 {
+            applyInlineSpringInsets(top: top, bottom: bottom, headerBottom: headerBottom)
+            return
+        }
         // The stack's top edge moved by this much: the keyboard moving it, or the stack growing
         // or shrinking (a composer line, attachments, the suggestions list).
         let bottomDelta = positionedInitially ? bottom - pinnedBottom : 0
@@ -801,7 +809,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// offset in range, so UIKit does not pull it down to the shorter content in one frame (nor glide
     /// it there under the pin: I36's sawtooth). `follow` then holds that room or rises.
     private func transcriptWillResize(to height: CGFloat) {
-        guard positionedInitially, surface.following, !foldHolding, !scrollView.isTracking, !scrollView.isDecelerating else { return }
+        guard positionedInitially, surface.following, !foldHolding, inlineSpringCount == 0, !scrollView.isTracking, !scrollView.isDecelerating else { return }
         let needed = scrollView.contentOffset.y + view.bounds.height - height
         if scrollView.contentInset.bottom < needed {
             slack.bottom = max(slack.bottom, needed - pinnedBottom)
@@ -935,11 +943,62 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // because the window had started when the empty chat was placed, 0.45 s before).
         if contentHeight < 1, height >= 1 { landAtOnceForAWhile() }
         contentHeight = height
-        // While a disclosure is held, the offset may glide into range on the disclosure's
-        // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
-        if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
+        // While a disclosure or inline card spring is running, the offset glides on the same
+        // spring instead of being held back for a delayed settle chase.
+        if foldHolding || inlineSpringCount > 0 { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
         // Rows that drew shorter leave their room until the content is still (each change waits again).
-        if holdsRoom { holdRoomUntilStill() }
+        if inlineSpringCount == 0, holdsRoom { holdRoomUntilStill() }
+    }
+
+    // MARK: Inline row springs
+
+    /// Active inline-row springs (e.g. rating card morphing height or collapsing). While positive,
+    /// `updateInsets()` moves `contentOffset` on the active spring in lockstep with the cell resize
+    /// so no temporary gap appears beneath the card.
+    private var inlineSpringCount = 0
+
+    private func beginInlineSpring() {
+        inlineSpringCount += 1
+        stopChase()
+        heldRoomRelease?.cancel()
+        heldRoomRelease = nil
+    }
+
+    private func endInlineSpring() {
+        inlineSpringCount = max(0, inlineSpringCount - 1)
+    }
+
+    private func applyInlineSpringInsets(top: CGFloat, bottom: CGFloat, headerBottom: CGFloat) {
+        let lowest = -top
+        let highest = max(lowest, contentHeight + bottom - view.bounds.height)
+        let target: CGFloat
+        if surface.following, !scrollView.isTracking, !scrollView.isDecelerating {
+            target = highest
+        } else {
+            target = min(max(lowest, scrollView.contentOffset.y), highest)
+        }
+        pinnedTop = top
+        pinnedBottom = bottom
+        slack = .zero
+        let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        placing = true
+        defer { placing = false }
+        // Update offset before insets while inside the active spring so UIKit animates the scroll
+        // offset on the exact same curve as the cell height change instead of clamping first.
+        if !scrollView.isTracking, abs(scrollView.contentOffset.y - target) > 0.5 {
+            if UIView.inheritedAnimationDuration > 0 || reducesMotion() {
+                scrollView.contentOffset.y = target
+            } else {
+                UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                    self.scrollView.contentOffset.y = target
+                }
+            }
+        }
+        if scrollView.contentInset != insets { scrollView.contentInset = insets }
+        runIndicator(headerBottom: headerBottom)
+        placedY = abs(scrollView.contentOffset.y - target) <= 0.5 ? target : nil
+        lastOffsetY = scrollView.contentOffset.y
+        updateJump()
     }
 
     // MARK: Disclosures
