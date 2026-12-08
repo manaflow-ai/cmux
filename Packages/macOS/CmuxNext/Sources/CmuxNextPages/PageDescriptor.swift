@@ -229,6 +229,8 @@ public extension PageDescriptor {
         actions: Set<String>(["palette.openCmuxSettingsFile", "openSettings", "browserProfile.new", "browserProfile.rename",
                   "browserProfile.setColor", "browserProfile.clearColor", "browserProfile.setIcon", "browserProfile.clearIcon",
                   "browserProfile.manageExtensions", "browserProfile.delete", "browserProfile.clearBrowsingData",
+                  // Set as Default: the active window's space default, the one the new-tab cascade reads.
+                  "browserProfile.setSpaceDefault", "browserProfile.clearSpaceDefault",
                   "reloadConfiguration",
                   // Machines > Add Server… opens the Add Server card (no code: the page never approves).
                   "server.addServer",
