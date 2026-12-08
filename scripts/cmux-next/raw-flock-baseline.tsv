@@ -49,4 +49,4 @@ cmux-tui/crates/cmux-tui/src/plugin_manager.rs	1	c-agenthost lock audit: unlocki
 cmux-tui/crates/cmux-tui/src/provider_notice_identity.rs	2	c-agenthost lock audit: unlocking Drop: IdentityLeaseLock, Drop at line 82 does flock LOCK_UN.
 cmux-tui/crates/cmux-tui/src/remote_cli/daemon_lifecycle.rs	1	c-agenthost lock audit: audit OK: start lock held across spawn() on the holding thread only; O_CLOEXEC, spawn returns after the child's exec
 cmux-tui/crates/cmux-tui/src/remote_runtime/client_socket.rs	3	c-agenthost lock audit: unlocking Drop: OwnerFileLock, Drop at line 15 does flock LOCK_UN.
-cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/locking.rs	2	c-agenthost lock audit: unlocking Drop: Guard, Drop at line 18 does flock LOCK_UN; lines 138 and 181 are tests.
+cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/locking.rs	2	c-agenthost lock audit: unlocking Drop: Guard, Drop at line 18 does flock LOCK_UN; lines 138 and 181 are tests.
