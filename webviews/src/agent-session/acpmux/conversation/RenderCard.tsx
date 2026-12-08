@@ -43,8 +43,9 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   };
   const title = call.title ?? t("render.untitled");
   const tall = height > COLLAPSED_MAX_HEIGHT;
+  const active = running && !left;
   return (
-    <div className="acpmux-render-card cv-fit">
+    <div className="acpmux-render-card cv-fit" data-running={active ? "true" : "false"}>
       <div className="acpmux-render-card-head cv-fit-row">
         <span
           className="acpmux-render-card-title cv-fit-text"
@@ -58,16 +59,16 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
           {!running && (
             <button
               type="button"
-              className="acpmux-review-changes"
+              className="acpmux-review-changes acpmux-render-card-run"
               title={t("render.run")}
               aria-label={t("render.run")}
               onClick={run}
             >
-              <PlayTriangle size={12} />
+              <PlayTriangle size={10} />
               <span className="cv-fit-label">{t("render.run")}</span>
             </button>
           )}
-          {running && !left && tall && (
+          {active && tall && (
             <button
               type="button"
               className="acpmux-review-changes"
@@ -94,23 +95,25 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
           {actions}
         </span>
       </div>
-      {running && !left && endpoint && (
-        <iframe
-          ref={frame}
-          className="acpmux-render-card-frame"
-          src={endpoint}
-          title={title}
-          sandbox="allow-scripts"
-          allow=""
-          referrerPolicy="no-referrer"
-          onLoad={() => {
-            // Load #1 is the bootstrap document; Load #2 is `document.open/write/close`. Any load
-            // after that indicates an unexpected navigation attempt, so unmount the frame.
-            loads.current += 1;
-            if (loads.current > 2) setLeft(true);
-          }}
-          style={{ height: expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT) }}
-        />
+      {active && endpoint && (
+        <div className="acpmux-render-card-well">
+          <iframe
+            ref={frame}
+            className="acpmux-render-card-frame"
+            src={endpoint}
+            title={title}
+            sandbox="allow-scripts"
+            allow=""
+            referrerPolicy="no-referrer"
+            onLoad={() => {
+              // Load #1 is the bootstrap document; Load #2 is `document.open/write/close`. Any load
+              // after that indicates an unexpected navigation attempt, so unmount the frame.
+              loads.current += 1;
+              if (loads.current > 2) setLeft(true);
+            }}
+            style={{ height: expanded ? height : Math.min(height, COLLAPSED_MAX_HEIGHT) }}
+          />
+        </div>
       )}
     </div>
   );
