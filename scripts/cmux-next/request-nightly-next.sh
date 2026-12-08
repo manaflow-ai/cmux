@@ -721,10 +721,14 @@ request() { # <sha>
   elif [[ "${tree_fallback_request:-}" == "$1" ]]; then
     echo "${1:0:12}: its own tree is unpublished; its nightly builds the newest commit with a published tree and accepts that tree at publish (NIGHTLY_NEXT_TREE_FALLBACK, await-tree-marker.sh)"
   else
-    bash "$script_dir/tree-commit-marker.sh" check "$1" >/dev/null || marker_rc=$?
+    # ready: the marker, else the commit's own tree key from git and tree/<key> (RFD 0279), so a
+    # commit whose Rust inputs match a published tree is promotable before mark-tree-commits reaches it.
+    # Main's guard (G5) passes such a commit's 404 marker on TREE_AT_INSTALL_LINE, and its nightly
+    # resolves the same published tree by key.
+    bash "$script_dir/tree-commit-marker.sh" ready "$1" >/dev/null || marker_rc=$?
   fi
   if (( marker_rc == 1 )); then
-    echo "not promoting ${1:0:12}: its tree is ready but it has no tree-commit marker yet"
+    echo "not promoting ${1:0:12}: its tree is not published (no tree-commit marker, and tree/<key> of its Rust inputs is not ready)"
     backfill "${1:0:12} has a ready tree and no tree-commit marker"
     return 1
   elif (( marker_rc != 0 )); then

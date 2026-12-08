@@ -425,6 +425,28 @@ check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]]' "the gate waits for 
 reset_cdn; gate "$own"
 check '[[ $status == 1 && $took -ge 300 ]] && grep -q "not written in time" "$TMP/out"' "no marker fails at the limit"
 
+# RFD 0279: no marker, but the build commit's own Rust-input digest (its v2 key, from git objects)
+# names a published, verified tree. The gate passes when the tree publishes, not when a later
+# mark-tree-commits job writes the marker.
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; gate "$own"
+check '[[ $status == 0 && $took -lt 20 ]] && grep -q "ready via digest" "$TMP/out"' "with no marker the gate takes the build commit's tree by its input digest (took $took s)"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; gate "$app"
+check '[[ $status == 1 ]] && grep -q "installed the client of" "$TMP/out"' "by digest, a tree published by another commit than the installed client refuses"
+reset_cdn; publish_tree "$own"; gate "$own"
+check '[[ $status == 1 && $took -ge 300 ]]' "by digest, a tree whose publisher's manifest is missing never passes"
+cat > "$TMP/publish-later.sh" <<LATER
+mkdir -p '$TMP/cdn/tree/$key' '$TMP/cdn/$own'
+printf '%s  cmux-tui-aarch64-apple-darwin\\n' '$(sha_of bin)' > '$TMP/cdn/tree/$key/cmux-tui-aarch64-apple-darwin.sha256'
+printf '{"commit":"%s","key":"%s"}\\n' '$own' '$key' > '$TMP/cdn/tree/$key/source.json'
+printf '{"commit":"%s","binaries":{"cmux-tui-aarch64-apple-darwin":"%s"}}\\n' '$own' '$(sha_of bin)' > '$TMP/cdn/$own/manifest.json'
+LATER
+reset_cdn; fake_clock_at 60 "bash '$TMP/publish-later.sh'"
+gate "$own"
+check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]] && grep -q "ready via digest" "$TMP/out"' "the gate ends when the tree publishes, with no marker (took $took s)"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"
+env_common_saved=("${env_common[@]}"); env_common+=(CMUX_TREE_READY_BY_DIGEST=0); gate "$own"; env_common=("${env_common_saved[@]}")
+check '[[ $status == 1 && $took -ge 300 ]]' "CMUX_TREE_READY_BY_DIGEST=0 reads the marker only"
+
 # A build that bundled the newest published tree (base's) instead of its own.
 base_key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")
 # publish_tree_as <key> <publisher>: tree <key> published by <publisher>, with its manifest.

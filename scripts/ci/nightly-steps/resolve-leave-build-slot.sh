@@ -184,7 +184,7 @@ newer_marked() {
     (( left > 0 )) || return 0
     (( left <= ${GH_CALL_SECONDS:-30} )) || left=${GH_CALL_SECONDS:-30}
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 0
-    rc=0; bash "$here/../timeout.sh" "$left" bash "$marker" check "$sha" >/dev/null 2>&1 || rc=$?
+    rc=0; bash "$here/../timeout.sh" "$left" bash "$marker" ready "$sha" >/dev/null 2>&1 || rc=$?
     case "$rc" in
       0)
         left=$(( deadline - $(date -u +%s) ))
