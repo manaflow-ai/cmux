@@ -21,7 +21,7 @@ import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
-import { AddAccountDialog } from "./AddAccountDialog";
+import { openModelSettings } from "./links";
 import { SearchIcon } from "./ComposerPickers";
 import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
 import { isDefaultChoice, modelIdName } from "./defaultChoice";
@@ -173,11 +173,13 @@ function markFades(list: HTMLElement) {
 /// Keeps the rail's highlighted tab in view as the keyboard moves it. The models column keeps its own
 /// (ModelRowWindow), from the rows' heights, not the row's drawn place: a row gliding up from far below
 /// scrolled the list down to its old place and it stayed there (Lucas 2026-11-25, a search for "pi").
+/// The effect returns nothing: Chromium's scroll methods return a Promise (Chrome 158, CEF 159), and React
+/// calls a returned value as the effect's cleanup. The Promise threw on the next tab or on unmount, and the
+/// pane's boundary reloaded the page (a New Tab Send unmounts the picker).
 function useRowInView(list: React.RefObject<HTMLDivElement | null>, key: unknown) {
-  useLayoutEffect(
-    () => list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" }),
-    [list, key],
-  );
+  useLayoutEffect(() => {
+    list.current?.querySelector<HTMLElement>("[data-hl]")?.scrollIntoView?.({ block: "nearest" });
+  }, [list, key]);
 }
 
 type QuickSurfaceProps = React.ComponentProps<typeof QuickModelMenu>;
@@ -323,7 +325,6 @@ function Columns({
   const { families, current, effort, fast, auth, search, setup } = menu;
   const account = menu.ownModel ? undefined : menu.account;
   const accounts = useAccountList(open, account);
-  const [addingAccount, setAddingAccount] = useState(false);
 
   const [tab, setTab] = useState(families.current);
   const [query, setQuery] = useState("");
@@ -847,7 +848,14 @@ function Columns({
   }, [open, names, namesKey, effortLabels, effortKey, natural?.key, popupNode, tuneHasLevels]);
   const keyOf = (model: QuickModel) => `${model.family}\u0000${model.id}`;
   const focusKey = focus ? keyOf(focus) : "";
-  type Shown = { model: QuickModel; effort?: string; fast: boolean; chosen: boolean; picked?: QuickModel; named?: QuickModel };
+  type Shown = {
+    model: QuickModel;
+    effort?: string;
+    fast: boolean;
+    chosen: boolean;
+    picked?: QuickModel;
+    named?: QuickModel;
+  };
   /// What the settings column shows for `row` and a pick of it lands (model or provider, level, Fast): one
   /// set by hand on this row under this query, else the search's ("neon xhigh" over Neon held at Medium, user
   /// report 2026-12-06), else a pick here or a held fork pick, else the session's, else the carried one.
@@ -1010,7 +1018,11 @@ function Columns({
     const base = withoutChoice(model);
     const pick: Pending = {
       // Fast off is named too: a chat with no session holds the Fast the column showed (ComposerPickers `combo`).
-      model: { ...base, ...(choice.effort ? { effort: choice.effort } : {}), ...(choice.fast !== undefined ? { fast: choice.fast } : {}) },
+      model: {
+        ...base,
+        ...(choice.effort ? { effort: choice.effort } : {}),
+        ...(choice.fast !== undefined ? { fast: choice.fast } : {}),
+      },
       viaSearch: !!query,
     };
     setPending(pick);
@@ -1315,25 +1327,17 @@ function Columns({
       isModelRouterKind(choice.kind) ||
       choice.id === accounts.list?.active,
   );
-  // Add account… is on every harness's card: the chat's own adds to the family its routes serve, another to its tab's. A signed-out harness offers an API key instead.
+  // Add account… is on every harness's card where this Mac can add accounts. A signed-out harness with no
+  // sign-in of its own says Use an API key instead. Both open Settings > Models (openModelSettings), where
+  // every account and provider is added.
   const appAccounts = useChatAccounts();
   const addAccount = account?.accounts.add ?? appAccounts?.add;
   const addFamily = (onChatTab ? accounts.list?.family : undefined) ?? owner?.accountFamily;
   const canAdd = !!addAccount && !!addFamily;
-  const [adding, setAdding] = useState<{ family: string; apiKey: boolean; harness: string; name: string }>();
-  // The sign-ins the sheet runs: this Mac's (a chat elsewhere has none; its card signs in there).
-  const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
   const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
   const openAdd = () => {
-    if (!addFamily) return;
     close();
-    setAdding({
-      family: addFamily,
-      apiKey: signedOut && !accountLogIn,
-      harness: owner?.id ?? addFamily,
-      name: owner?.name ?? ownerName,
-    });
-    setAddingAccount(true);
+    openModelSettings();
   };
   /// An account switches in place: the card folds back to the avatar and the menu stays.
   const pickAccount = (routeId: string | null) => {
@@ -2239,22 +2243,6 @@ function Columns({
           )}
         </div>
       </Popover>
-      {addingAccount && addAccount && adding && (
-        <AddAccountDialog
-          add={addAccount}
-          family={adding.family}
-          harnessName={adding.name}
-          {...(accountSignIn ? { signIn: accountSignIn } : {})}
-          {...(accountLogIn ? { logIn: () => accountLogIn(adding.harness) } : {})}
-          existing={accounts.list?.ids ?? (accounts.list?.accounts ?? []).map((choice) => choice.id)}
-          {...(adding.apiKey ? { kinds: ["direct-api-key" as const] } : {})}
-          onClose={() => setAddingAccount(false)}
-          onAdded={() => {
-            setAddingAccount(false);
-            onOpenChange(true);
-          }}
-        />
-      )}
     </>
   );
 }

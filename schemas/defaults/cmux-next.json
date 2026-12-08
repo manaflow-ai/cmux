@@ -289,7 +289,6 @@
     "setting.agentPane.display.headerBreadcrumb": false,
     "setting.agentPane.display.layout.composer": "rounded",
     "setting.agentPane.display.layout.header": "full",
-    "setting.agentPane.display.layout.messages": "bubbles",
     "setting.agentPane.display.liveLineTokens": "off",
     "setting.agentPane.display.minimap": "compact",
     "setting.agentPane.display.modelChipIcon": true,

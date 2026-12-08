@@ -51,5 +51,6 @@ INSERT INTO "catalog_overrides" ("kind", "harness_id", "model_id", "value", "aut
   ('harness', 'cursor', NULL, '{"id":"cursor","name":"Cursor","brand":"cursor","families":["cursor"],"modelSource":"probe","position":9}'::jsonb, 'seed'),
   ('harness', 'hermes', NULL, '{"id":"hermes","docsUrl":"https://github.com/NousResearch/hermes-agent","name":"Hermes Agent","brand":"hermes","families":["hermes"],"modelSource":"probe","position":10}'::jsonb, 'seed'),
   ('harness', 'deepseek', NULL, '{"id":"deepseek","name":"DeepSeek","brand":"deepseek","families":["deepseek"],"modelSource":"probe","position":11}'::jsonb, 'seed'),
-  ('harness', 'openclaw', NULL, '{"id":"openclaw","docsUrl":"https://github.com/openclaw/openclaw","name":"OpenClaw","brand":"openclaw","families":["openclaw"],"modelSource":"probe","position":12}'::jsonb, 'seed')
+  ('harness', 'openclaw', NULL, '{"id":"openclaw","docsUrl":"https://github.com/openclaw/openclaw","name":"OpenClaw","brand":"openclaw","families":["openclaw"],"modelSource":"probe","position":12}'::jsonb, 'seed'),
+  ('harness', 'kiro', NULL, '{"id":"kiro","docsUrl":"https://kiro.dev/docs/cli/acp/","name":"Kiro","brand":"kiro","families":["kiro"],"modelSource":"probe","position":13}'::jsonb, 'seed')
 ON CONFLICT ON CONSTRAINT "catalog_overrides_target_unique" DO NOTHING;

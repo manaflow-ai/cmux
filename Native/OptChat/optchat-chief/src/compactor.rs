@@ -262,6 +262,52 @@ impl IdleTimer for ThreadTimer {
 pub struct Slots {
     state: Mutex<SlotState>,
     freed: Condvar,
+    /// Whether the machine is over budget now (`machine_limits`): while it
+    /// is, at most `OVER_BUDGET_SESSIONS` nodes work and no warm session
+    /// starts.
+    over_budget: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Compactor sessions at work while the machine is over budget (load1 at
+/// least 2 x cores, or memory pressure): on 2026-12-07 a Chief on a 15-core
+/// Mac at load 66-370 ran up to 16 Claude Code compactor sessions at once;
+/// 90 of 244 nodes hit `CALL_TIMEOUT` (300 s) with no prompt sent, sessions
+/// took up to 139 s to start, and the Chief's own turns slowed with the
+/// machine (one took 167 s for 6 tool calls). Two keep the summaries
+/// moving without adding 14 processes to a machine that is already full.
+pub const OVER_BUDGET_SESSIONS: usize = crate::machine_limits::FLOOR;
+
+/// How often a node waiting behind the over-budget width reads the load
+/// again (a freed slot wakes it sooner).
+const BUDGET_RECHECK: Duration = Duration::from_secs(5);
+
+/// Nodes that may hold a session now: `max_active`, or while the machine
+/// is over budget no more than `OVER_BUDGET_SESSIONS` (never below 1).
+pub fn session_width(max_active: usize, over_budget: bool) -> usize {
+    if over_budget {
+        max_active.clamp(1, OVER_BUDGET_SESSIONS)
+    } else {
+        max_active
+    }
+}
+
+/// This machine over budget (`machine_limits::over_budget`), read at most
+/// once per `BUDGET_RECHECK` (a few sysctls).
+fn machine_over_budget() -> bool {
+    static LAST: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, over)) = *last
+        && at.elapsed() < BUDGET_RECHECK
+    {
+        return over;
+    }
+    let over = crate::machine_limits::this_machine().is_some_and(|m| {
+        crate::machine_limits::over_budget(m, crate::machine_limits::load_now()).is_some()
+    });
+    *last = Some((Instant::now(), over));
+    over
 }
 
 #[derive(Default)]
@@ -353,6 +399,16 @@ impl Slots {
     /// the background (`rewarm`), and a waiting node takes a ready one, so
     /// its prompt does not wait for a Claude Code start (about 3.7 s).
     pub fn with_spares(jobs: usize, spares: usize) -> Arc<Slots> {
+        Slots::with_budget(jobs, spares, Box::new(machine_over_budget))
+    }
+
+    /// `with_spares`, with `over_budget` saying whether the machine is over
+    /// budget now (tests set it; the host reads `machine_limits`).
+    pub fn with_budget(
+        jobs: usize,
+        spares: usize,
+        over_budget: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> Arc<Slots> {
         let jobs = jobs.max(1);
         Arc::new(Slots {
             state: Mutex::new(SlotState {
@@ -361,6 +417,7 @@ impl Slots {
                 ..SlotState::default()
             }),
             freed: Condvar::new(),
+            over_budget,
         })
     }
 
@@ -384,7 +441,9 @@ impl Slots {
         st.queues[q].push_back(t);
         st.waiting += 1;
         let got = loop {
-            if st.active < st.max_active && st.turn(q, t) {
+            let width = session_width(st.max_active, (self.over_budget)());
+            let capped = width < st.max_active;
+            if st.active < width && st.turn(q, t) {
                 let got = if let Some(key) = key
                     && let Some(k) = st.warm.iter().position(|w| w.key == key)
                 {
@@ -404,10 +463,18 @@ impl Slots {
                     break got;
                 }
             }
-            st = self
-                .freed
-                .wait(st)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Held back by the load: read it again soon, as no slot may
+            // free for minutes.
+            st = if capped {
+                self.freed
+                    .wait_timeout(st, BUDGET_RECHECK)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0
+            } else {
+                self.freed
+                    .wait(st)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
         };
         st.waiting -= 1;
         drop(st);
@@ -424,6 +491,10 @@ impl Slots {
     fn rewarm(&self, max: usize) -> bool {
         let mut st = self.lock();
         if st.warm.len() + st.warming >= max {
+            return false;
+        }
+        // No Claude Code started ahead on a machine over budget.
+        if (self.over_budget)() {
             return false;
         }
         // Without spare slots a warm session takes a node's slot: none
@@ -2429,5 +2500,58 @@ pub fn compact_route(choice: Option<&str>, config: &Config) -> Result<CompactRou
             let _ = config;
             Ok(CompactRoute::Acpmux)
         }
+    }
+}
+
+#[cfg(test)]
+mod over_budget_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    /// 2026-12-07: 16 compactor sessions on a machine at load 66-370; 90 of
+    /// 244 nodes timed out with no prompt. Over budget, two work; when the
+    /// load falls, the waiting nodes go on without a slot freeing.
+    #[test]
+    fn an_over_budget_machine_runs_at_most_two_compactor_sessions_and_widens_when_it_has_room() {
+        let over = Arc::new(AtomicBool::new(true));
+        let read = over.clone();
+        // Spare slots: on the base a freed slot would start a warm session here.
+        let slots = Slots::with_budget(16, 4, Box::new(move || read.load(Ordering::SeqCst)));
+        let holding = Arc::new(AtomicUsize::new(0));
+        let workers: Vec<_> = (0..6)
+            .map(|_| {
+                let slots = slots.clone();
+                let holding = holding.clone();
+                std::thread::spawn(move || {
+                    let _got = slots.acquire(None, true);
+                    holding.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while holding.load(Ordering::SeqCst) < OVER_BUDGET_SESSIONS && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The cap is an upper bound: no later read may see more than two.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(holding.load(Ordering::SeqCst), OVER_BUDGET_SESSIONS);
+        assert!(!slots.rewarm(4), "no warm session starts over budget");
+
+        over.store(false, Ordering::SeqCst);
+        let deadline = Instant::now() + BUDGET_RECHECK + Duration::from_secs(5);
+        while holding.load(Ordering::SeqCst) < 6 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(holding.load(Ordering::SeqCst), 6, "the width is 16 again");
+        for w in workers {
+            w.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn the_session_width_is_the_setting_unless_the_machine_is_over_budget() {
+        assert_eq!(session_width(16, false), 16);
+        assert_eq!(session_width(16, true), OVER_BUDGET_SESSIONS);
+        assert_eq!(session_width(1, true), 1);
     }
 }
