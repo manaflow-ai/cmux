@@ -18,6 +18,12 @@ fn item(mux: &Arc<Mux>, workspace: &str) -> (String, bool) {
     .unwrap()
 }
 
+/// The stored document: its sections and items as `sidebar.get` reads them.
+fn document(mux: &Arc<Mux>) -> Value {
+    let doc = read(mux, "sidebar.get", json!({}));
+    json!({"sections": doc["sections"], "items": doc["items"]})
+}
+
 fn row(mux: &Arc<Mux>, workspace: &str) -> Value {
     read(mux, "workspace.list", json!({}))
         .as_array()
@@ -162,4 +168,55 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
         Some("pin-workspace"),
     );
     assert_eq!(error_code(conflict), "idempotency.conflict");
+}
+
+/// A pin inside a group is stored on the member (`extra.pinned`), and the daemon
+/// opens the document as it was written. Every open used to clear that mark, so a
+/// pin inside a group could not outlive a relaunch. A document written under the
+/// rule of 2026-11-23 holds no marked member, only band rows that left their
+/// group: it opens unchanged too.
+#[test]
+fn a_stored_pin_inside_a_group_is_kept_when_the_daemon_opens_again() {
+    let session = Session::new("pin-in-group-reopen");
+    let mux = session.open();
+    let loose = empty_workspace(&mux, "loose");
+    let member = empty_workspace(&mux, "member");
+    let left = empty_workspace(&mux, "left the group");
+    let group =
+        mutate(&mux, "workspace_group.create", json!({"name": "Work"}), "group")["id"].clone();
+    for (workspace, key) in [(&member, "place-member"), (&left, "place-left")] {
+        mutate(&mux, "workspace.place", json!({"workspace": workspace, "group": group}), key);
+    }
+    // The band, and in it a row that left the group (what Pin on a member wrote before).
+    mutate(&mux, "sidebar.pin", json!({"items": [item(&mux, &loose).0]}), "pin-loose");
+    mutate(
+        &mux,
+        "sidebar.move",
+        json!({"items": [item(&mux, &left).0], "to": {"section": PINNED_SECTION_ID}}),
+        "to-band",
+    );
+    // The pin inside the group, as the document stores it.
+    let id = item(&mux, &member).0;
+    let mut stored = document(&mux)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    stored["extra"]["pinned"] = json!(true);
+    mutate(&mux, "sidebar.apply", json!({"ops": [{"op": "item.put", "item": stored}]}), "store");
+    assert_eq!(row(&mux, &member)["pinned"], true);
+    assert_eq!(row(&mux, &member)["group_id"], group);
+    let before = document(&mux);
+
+    mux.shutdown();
+    drop(mux);
+    let mux = session.open();
+    assert_eq!(document(&mux), before, "the document opens as it was written");
+    assert_eq!(row(&mux, &member)["pinned"], true, "the pin inside the group is still there");
+    assert_eq!(row(&mux, &member)["group_id"], group, "and the row is still in its group");
+    assert_eq!(row(&mux, &left)["pinned"], true, "a band row that left its group stays a band row");
+    assert_eq!(row(&mux, &left)["group_id"], Value::Null);
+    mux.shutdown();
 }
