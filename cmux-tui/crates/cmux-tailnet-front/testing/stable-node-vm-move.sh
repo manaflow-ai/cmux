@@ -307,8 +307,8 @@ if [[ -n $CMUX_CLI ]]; then
   [[ -n ${GITHUB_ACTIONS:-} && -n $APIKEY ]] && echo "::add-mask::$APIKEY"
   (umask 077; printf '%s' "$APIKEY" >"$WORK/keys/headscale-api")
   unset APIKEY
-  printf 'umask 077; exec %q --json vm tailnet mint-key --key-stdin --headscale-api --login-server http://127.0.0.1:$HS_PORT --allow-http --headscale-user %q --ephemeral --out %q <%q >%q 2>%q\n' \
-    "$CMUX_CLI" "$USER_ID" "$WORK/keys/b" "$WORK/keys/headscale-api" "$WORK/mint.json" "$WORK/mint.err" >"$WORK/mint-b.sh"
+  printf 'umask 077; exec %q --json vm tailnet mint-key --key-stdin --headscale-api --login-server http://127.0.0.1:%s --allow-http --headscale-user %q --ephemeral --out %q <%q >%q 2>%q\n' \
+    "$CMUX_CLI" "$HS_PORT" "$USER_ID" "$WORK/keys/b" "$WORK/keys/headscale-api" "$WORK/mint.json" "$WORK/mint.err" >"$WORK/mint-b.sh"
   KEY_B_CMD=(--key-b-cmd "bash $(printf %q "$WORK/mint-b.sh")")
 else
   mint b --ephemeral
@@ -328,7 +328,7 @@ if [[ -n $CMUX_CLI ]]; then
     MINTED_BY_CMUX=$(cat "$WORK/keys/b")
     result PASS mint "cmux vm tailnet mint-key wrote VM B's key once B answered ($MODE, $(jq -c '{reusable,ephemeral,expiresInSecs}' "$WORK/mint.json")) from a headscale API key; the API key stays on the runner"
   else
-    redact <"$WORK/mint.err" 2>/dev/null || true
+    { cat "$WORK/mint.err" "$WORK/mint.json"; } 2>/dev/null | redact || true
     result FAIL mint "cmux vm tailnet mint-key did not mint VM B's key"; exit 1
   fi
 fi
