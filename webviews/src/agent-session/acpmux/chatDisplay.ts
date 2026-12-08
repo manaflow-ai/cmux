@@ -186,6 +186,8 @@ export type TrayHandleSide = "left" | "middle" | "right";
 export const UNREAD_BANNER_KEY = "agentPane.display.unreadBanner";
 /// Settings > Agent Chat > Chat Minimap (Swift AgentPaneDisplaySettingsSchema has the same row).
 export const MINIMAP_KEY = "agentPane.display.minimap";
+/// The Chat Minimap's removed Full Map value (schemas/settings/source/agent-pane-display.json `aliases`).
+const RETIRED_FULL_MAP = "full";
 /// Settings > Updates > Show Feature Tips (featureTips.tsx), off unless true. Sent with the chat's keys
 /// (Swift AgentPaneDisplaySetting.followedAppPaths). Not in ChatDisplay.
 export const FEATURE_TIPS_KEY = "updates.showFeatureTips";
@@ -351,10 +353,10 @@ const family = (value: unknown): string | null => {
   return trimmed;
 };
 
-/// The Chat Minimap key's arm, or null to let the experiment decide. The key was once an on/off toggle: `true` meant the full map, and off (like no value now) left it to the experiment. Swift reads it the same (AgentPaneDisplaySettingsSchema `pageValue`).
+/// The Chat Minimap key's arm, or null to let the experiment decide. The key was once an on/off toggle: `true` meant the full map, and off (like no value now) left it to the experiment. The full map is removed (Leo, 2026-12-08), so `true` and a stored `full` read as the rail. Swift reads it the same (AgentPaneDisplaySettingsSchema `pageValue`), and so does the daemon (the row's `aliases`).
 export function resolveThreadMinimapArm(raw: unknown): ThreadMinimapArm | null {
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Values)[MINIMAP_KEY] : undefined;
-  const arm = value === true ? "full" : value;
+  const arm = value === true || value === RETIRED_FULL_MAP ? threadMinimapLayout.defaultArm : value;
   return isArm(threadMinimapLayout, arm) ? arm : null;
 }
 
@@ -818,7 +820,9 @@ function showChatDisplay(values: Values): void {
   railControlOn = railControl;
   unreadBanner = banner;
   threadMinimapArm = threadMinimap;
+  const detailChanged = detail !== chatDetail;
   chatDetail = detail;
+  if (first || detailChanged) for (const listener of detailListeners) listener(detail);
   featureTipsOn = tips;
   autoCloudLab = lab;
   setAutoCloudLab(lab);
@@ -953,6 +957,13 @@ const transcriptViewSnapshot = () => transcriptViewOfDetail(chatDetail);
 const presentationSnapshot = () => presentationOfDetail(chatDetail);
 /// The Chat Detail setting: the level of a chat without its own (conversation/chatDetailChoice.ts).
 export const defaultChatDetail = (): ChatDetail => chatDetail;
+const detailListeners = new Set<(detail: ChatDetail) => void>();
+/// Calls `listener` with the Chat Detail setting the host sends first and with each change of it,
+/// before the page's display listeners redraw (chatDetailChoice.ts drops the picks it supersedes).
+export function onDefaultChatDetail(listener: (detail: ChatDetail) => void): () => void {
+  detailListeners.add(listener);
+  return () => void detailListeners.delete(listener);
+}
 export const useDefaultChatDetail = (): ChatDetail =>
   useSyncExternalStore(subscribe, chatDetailSnapshot, chatDetailSnapshot);
 /// The default level as the old Transcript View the disclosure reads.
