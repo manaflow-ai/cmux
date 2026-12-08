@@ -681,6 +681,7 @@ impl Mirrors {
         peer_urls: &[String],
         authorization: Option<&[u8]>,
         wants: &[String],
+        sync_upstream: bool,
     ) -> bool {
         if Self::has_all(dir, wants).await {
             return true;
@@ -703,9 +704,21 @@ impl Mirrors {
                 return true;
             }
         }
-        Self::filled(dir)
-            && Self::fetch(git(), dir, upstream_url, authorization, "fetch upstream", CLONE_SYNC_LIMIT)
-                .await
+        // Only a whole clone waits for the mirror to fetch upstream first: its pack is large, so
+        // serving it here saves the download. A fetch with haves, a depth or a filter asks for a
+        // small pack: the mirror's own fetch of every ref is the slower of the two, so github.com
+        // answers it at once and the mirror fills behind it (`fill_later`).
+        sync_upstream
+            && Self::filled(dir)
+            && Self::fetch(
+                git(),
+                dir,
+                upstream_url,
+                authorization,
+                "fetch upstream",
+                CLONE_SYNC_LIMIT,
+            )
+            .await
             && Self::has_all(dir, wants).await
     }
 

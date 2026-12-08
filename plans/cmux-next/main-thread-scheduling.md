@@ -407,6 +407,7 @@ on a Mac and not measured unless its own description says so; this doc claims no
 | 2 | #40127 | merged (`ace25f3de93`): rules `observation-onchange` and `observation-scope` |
 | 3 | #40141 | open |
 | 4 | O2 #40126, O3 #40130, O4 #40213 (replaces #40142), O5 #40146, O6 #40137, O7 #40154, O9 #40220 (replaces #40149) | open; the other six are stacked on O2's branch (#40126) |
+| 4 (G4, the store drain's own writes) | `feat-cmux-next-drain-bounded` | 2026-12-07: per-tab lookup cells and `CloudFrontedChats` writes that change nothing; see "G4, measured" below |
 | 5 | none | not started |
 | 6 | none (R-SWIFT-MIRRORS W3) | not started |
 
@@ -428,6 +429,18 @@ Bench table every step fills (from 1.5, `--mode=bench`, interleaved arms):
 | 4 | Section 3 rows O2-O7 and O9 to per item, one PR per row, by the row's area owner (OWNERS.md, where the area has a row). | `LargeSessionObservationTests` (b) and (c) per row: a change of one tab wakes only that row's item, and no item observation is woken from two workspaces (red: the row's whole-session evaluation wakes on every tab). | area owners; PL-main reviews the pattern |
 | 5 | D4 and D5 from their Rust owners (notification ledger; acpmux priority window). | D4: one notification changes 1 workspace total and the app total, 0 other reads. D5: an agent step changes at most 1 priority row (the `ChatsWindowMainThreadTests` shape). | PL-daemon; PL-acpmux |
 | 6 | D3 through a `cmux-client-core` window (R-SWIFT-MIRRORS W3.2); D1 needs a new window kind (`link_places`) that R-SWIFT-MIRRORS does not list yet. This doc adds only the main-thread contract: the frame take is O(changed rows), at most one frame per refresh (V4), measured by step 0's owners. | R-SWIFT-MIRRORS I5 (fan-out) with the large session's fixture, plus this doc's 1.5 test. | R-SWIFT-MIRRORS owner |
+
+**G4, measured (2026-12-06, a session of 1,449 workspaces, about 200 working agents, build `84804ba3201f`).** The
+hang journal named `daemon.store.drain` as the owner of stalls of 0.4 to 1.1 s. The batches were small (507 drain tasks
+in a 61 s window, 3.7 s in all): the time was not in applying records. Each stall's stack stood in one of two writes
+that an apply makes once, each ending every tracking that had read a session-wide value:
+`CloudFrontedChats.rekey` (`fronts.removeValue(forKey:)` of an absent key, per created agent tab; every tab's title
+reads the fronts) and `DaemonStore.publishTabListChange` (`tabListRevision`, which every lookup of one tab by id
+read). Both are section 3's rule (one observation per item) broken at the store: a lookup of one tab now reads that
+tab's cell (`StoreIndex+TabWaits.swift`), and the rename writes only when the tab is a front. The drain stays one
+batch per frame, unsliced: main-thread-budget.md's rule (no half transaction on screen) holds, the inbox bounds a
+batch at 4,096 events, and with these two writes gone a batch's cost is its events. Tests (counts, no times):
+`TabLookupWaitsTests` and `DrainCostDoesNotGrowWithSessionTests`, at 200 and 2,000 workspaces.
 
 Order: 0 first (it measures everything else). 1 and 2 are small and independent. 3 removes the trigger rate (about
 5 x 12.5 = 62 title writes per second in the large session down to the text changes, about 2.5 per second). 4 and 5

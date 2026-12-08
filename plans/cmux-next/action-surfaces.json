@@ -7684,72 +7684,6 @@
       "args" : [
         {
           "kind" : "string",
-          "name" : "theme",
-          "required" : true
-        }
-      ],
-      "cli" : "offered",
-      "cli_name" : "terminal set-theme",
-      "context_menu" : "pointerMenuTrim",
-      "context_menus" : [
-
-      ],
-      "default_aliases" : [
-
-      ],
-      "default_chord" : null,
-      "default_shortcut" : null,
-      "id" : "terminal.setTheme",
-      "main_menu" : null,
-      "mcp" : "offered",
-      "palette" : "offered",
-      "palette_section" : {
-        "id" : "category.terminal",
-        "order" : 105,
-        "title" : "Terminal",
-        "title_key" : "category.terminal",
-        "title_table" : "Localizable"
-      },
-      "palette_suggested" : null,
-      "title" : "Set Terminal Theme…",
-      "title_key" : "action.terminal.setTheme",
-      "title_table" : "ThemeActions"
-    },
-    {
-      "args" : [
-
-      ],
-      "cli" : "offered",
-      "cli_name" : "terminal clear-theme",
-      "context_menu" : "pointerMenuTrim",
-      "context_menus" : [
-
-      ],
-      "default_aliases" : [
-
-      ],
-      "default_chord" : null,
-      "default_shortcut" : null,
-      "id" : "terminal.clearTheme",
-      "main_menu" : null,
-      "mcp" : "offered",
-      "palette" : "offered",
-      "palette_section" : {
-        "id" : "category.terminal",
-        "order" : 105,
-        "title" : "Terminal",
-        "title_key" : "category.terminal",
-        "title_table" : "Localizable"
-      },
-      "palette_suggested" : null,
-      "title" : "Reset Terminal Theme",
-      "title_key" : "action.terminal.clearTheme",
-      "title_table" : "ThemeActions"
-    },
-    {
-      "args" : [
-        {
-          "kind" : "string",
           "name" : "cwd",
           "required" : false
         },
@@ -41972,7 +41906,7 @@
         {
           "kind" : "string",
           "name" : "topic",
-          "required" : true
+          "required" : false
         }
       ],
       "cli" : "guiOnly",
@@ -41998,7 +41932,7 @@
         "title_table" : "Localizable"
       },
       "palette_suggested" : null,
-      "title" : "cmux Documentation…",
+      "title" : "cmux Documentation",
       "title_key" : "action.help.documentation",
       "title_table" : "ActionCatalog"
     },

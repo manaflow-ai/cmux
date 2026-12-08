@@ -101,15 +101,15 @@ enum MainMenu {
         })
     }
 
-    /// Builds one compact menu while retaining the catalog's category separators.
+    /// Builds one compact menu while retaining the catalog's category separators (a hidden item takes none).
     static func compactMainMenuItems(for menu: ActionMainMenu, registry: ActionRegistry) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
         var lastCategory: ActionCategory?
         for id in compactActionIDs[menu, default: []] {
             guard let descriptor = registry.descriptor(for: id), descriptor.mainMenu == menu,
-                  let item = registry.makeMenuItem(for: id) else { continue }
-            if let lastCategory, lastCategory != descriptor.category { items.append(.separator()) }
-            lastCategory = descriptor.category
+                  let item = registry.makeMainMenuItem(for: id) else { continue }
+            if !item.isHidden, let lastCategory, lastCategory != descriptor.category { items.append(.separator()) }
+            lastCategory = item.isHidden ? lastCategory : descriptor.category
             items.append(item)
         }
         return items

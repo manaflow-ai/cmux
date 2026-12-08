@@ -115,13 +115,17 @@ struct PerfSample: Codable, Equatable, Sendable {
 }
 
 /// Something the monitor saw at one moment: a stall, a layout shift, a bench starting or ending.
-/// The main thread's holds of one cause, added up (`PerfStallSampler.cause`).
+/// The main thread's holds of one cause, added up (`PerfStallSampler.cause`): the holds it had a
+/// part in, its share of their time, and the most it took of one.
 struct PerfCause: Codable, Equatable, Sendable {
     var cause: String
     var count = 0
     var totalMs: Double = 0
+    /// Of `totalMs`, what the main thread itself ran: the rest it waited (another process, the
+    /// disk, a lock, a core). A busy host makes the wait longer and leaves this as it is.
+    var cpuMs: Double = 0
     var maxMs: Double = 0
-    /// The stack of its longest hold, innermost first.
+    /// The stack of its longest part of a hold, innermost first.
     var stack = ""
 }
 

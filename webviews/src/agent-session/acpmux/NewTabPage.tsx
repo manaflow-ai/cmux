@@ -336,6 +336,7 @@ export function NewTabPage({
       pasteTarget: (target) => (kind === "agent" && fieldElement()?.contains(target) ? { uploads: false } : undefined),
       dropZone: () => fieldElement()?.closest(".acpmux-newtab") ?? null,
       dropTarget: () => fieldElement()?.closest(".acpmux-newtab-box") ?? null,
+      dropField: () => (kind === "agent" ? field.current : null),
     });
   const holdForAttachments = useSendWhenAttached(unsettled);
   const command = useNewTabCommand(
