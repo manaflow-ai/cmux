@@ -38,7 +38,8 @@ test("the web page draws every row on the page the schema layout homes it on", (
     for (const section of layout.sections) {
       for (const row of section.rows) {
         const home = homes.get(row.key);
-        if (home && home.category !== page && !KNOWN_DRIFT.has(row.key)) drift.push(`${row.key}: drawn on ${page}, homed on ${home.category}`);
+        if (home && home.category !== page && !KNOWN_DRIFT.has(row.key))
+          drift.push(`${row.key}: drawn on ${page}, homed on ${home.category}`);
       }
     }
   }
