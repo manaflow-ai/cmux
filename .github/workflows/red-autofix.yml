@@ -78,7 +78,9 @@ concurrency:
 jobs:
   triage:
     name: Triage the red
-    if: ${{ (vars.RED_AUTOFIX || 'on') != '0' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') }}
+    # The scheduled DEV build used to arrive with GITHUB_TOKEN and emit no
+    # workflow_run event. Keep its failure handling with owned-pool rescue.
+    if: ${{ (vars.RED_AUTOFIX || 'on') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out') && !(github.event.workflow_run.path == '.github/workflows/cmux-next.yml' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.actor.login == 'manaflow-glaeda-route[bot]' && startsWith(github.event.workflow_run.display_title, 'cmux NEXT DEV daily · '))) }}
     # The spare read token's mint holds an app key, so triage takes a one-job secret JIT VM (test_ci_secret_jobs_secret_jit.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 10

@@ -59,7 +59,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
 
-      # Reads and the publisher dispatch go through the manaflow-glaeda-route
+      # Reads and dispatches go through the manaflow-glaeda-route
       # App's own budget, not the GITHUB_TOKEN budget every workflow shares: it
       # was spent at 15:47Z and 16:03Z on 2026-10-26 and this dispatcher failed
       # on its first read, so neither a DEV build nor a publish was requested
@@ -79,7 +79,7 @@ jobs:
       # The tick's reads (the tip ref, the source runs, their jobs, the publish runs) go on the CI pool
       # (quota-goblin-9008/9009, CI_POOL_TOKEN_1/2, pushed by the key home) when one has 500 calls left: the
       # route App above (5067688) is the controller's and 30+ workflows' shared hour, spent to 0 every hour on
-      # 2026-11-25..28. The publisher dispatch stays on the route App token (a write; the actor stays the same).
+      # 2026-11-25..28. Dispatches stay on the write client selected below.
       # No pool token, or a pool refusal, leaves the reads on the route App as before. Leo, 2026-11-28: "use the
       # pools we have".
       - name: Pick a CI pool read token
@@ -135,11 +135,9 @@ jobs:
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
             const { owner, repo } = context.repo;
-            // `api` (the App token when minted) for reads and the publisher
-            // dispatch. The DEV build dispatch below stays on GITHUB_TOKEN
-            // (`github`): cmux-next.yml routes re-runs on
-            // triggering_actor == 'github-actions[bot]', and a run another token
-            // dispatches would start workflow_run listeners of cmux-next.
+            // Use the routing App for writes when its budget permits. The workflow
+            // token can be exhausted even when the App is healthy, as in run
+            // 48053007278. The App can be absent or below its floor at tick start.
             const appApi = process.env.APP_TOKEN ? getOctokit(process.env.APP_TOKEN) : github;
             let api = appApi;
             // Reads go on the CI pool token when one was picked; a refused or rate-limited
@@ -357,7 +355,9 @@ jobs:
               core.notice(`feat-cmux-next moved from ${sha} to ${fresh.object.sha} during this tick; asking for ${fresh.object.sha}`);
               sha = fresh.object.sha;
             }
-            await github.rest.actions.createWorkflowDispatch({
+            // Send one build request. An ambiguous POST failure may already have
+            // started a run, so the next tick checks the normal run list first.
+            await api.rest.actions.createWorkflowDispatch({
               owner,
               repo,
               workflow_id: workflow,
