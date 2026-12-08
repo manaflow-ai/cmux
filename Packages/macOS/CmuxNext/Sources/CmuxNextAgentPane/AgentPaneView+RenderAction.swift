@@ -40,7 +40,7 @@ private final class RenderActionConfirmationPresenter {
         click.shown()
     }
 
-    func wait() async -> Bool {
+    func awaitConfirmation() async -> Bool {
         if finished { return false }
         return await withCheckedContinuation { continuation in
             if finished {
@@ -108,7 +108,7 @@ extension AgentPaneView {
             self.model.modalHost.onDismissRenderAction = { [weak presenter] in presenter?.dismiss() }
             defer { self.model.modalHost.onDismissRenderAction = nil }
             return await withTaskCancellationHandler {
-                await presenter.wait()
+                await presenter.awaitConfirmation()
             } onCancel: {
                 MainDelivery().run { presenter.dismiss() }
             }

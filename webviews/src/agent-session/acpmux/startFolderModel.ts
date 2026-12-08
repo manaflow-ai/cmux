@@ -85,10 +85,11 @@ export async function pickFolder(
     use(answer.cwd);
     return undefined;
   }
+  const isHome = answer.status === "confirm" && answer.reason === "home";
   return {
     cwd: answer.cwd,
-    reason: answer.status === "confirm" && answer.reason === "home" ? "home" : "root",
-    ...(answer.status === "confirm" ? { confirmable: true } : {}),
+    reason: isHome ? "home" : "root",
+    ...(answer.status === "confirm" && !isHome ? { confirmable: true } : {}),
   };
 }
 
