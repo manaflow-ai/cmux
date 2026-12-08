@@ -33,26 +33,18 @@ extension HomeChiefProfileView {
         header.translatesAutoresizingMaskIntoConstraints = false
         footer.translatesAutoresizingMaskIntoConstraints = false
 
-        let tabsWrap = NSView()
-        tabsWrap.translatesAutoresizingMaskIntoConstraints = false
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        tabsWrap.addSubview(tabs)
-        NSLayoutConstraint.activate([
-            tabs.topAnchor.constraint(equalTo: tabsWrap.topAnchor),
-            tabs.leadingAnchor.constraint(equalTo: tabsWrap.leadingAnchor, constant: Self.popoverHorizontalInset),
-            tabs.trailingAnchor.constraint(equalTo: tabsWrap.trailingAnchor, constant: -Self.popoverHorizontalInset),
-            tabs.bottomAnchor.constraint(equalTo: tabsWrap.bottomAnchor, constant: -8),
-        ])
+        let headerDivider = HomeChiefHairlineView()
+        headerDivider.translatesAutoresizingMaskIntoConstraints = false
 
         popoverHeader = header
-        popoverTabsWrap = tabsWrap
+        popoverHeaderDivider = headerDivider
+        popoverTabsWrap = nil
         popoverFooter = footer
 
         column.orientation = .vertical
         column.alignment = .centerX
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
-        column.addArrangedSubview(computerPane)
         column.addArrangedSubview(settings)
 
         let document = FlippedView()
@@ -65,22 +57,21 @@ extension HomeChiefProfileView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(header)
-        addSubview(tabsWrap)
+        addSubview(headerDivider)
         addSubview(scroll)
         addSubview(footer)
         addSubview(closeButton)
         closeButton.isHidden = true
 
-        computerPane.translatesAutoresizingMaskIntoConstraints = false
         let clip = scroll.contentView
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            tabsWrap.topAnchor.constraint(equalTo: header.bottomAnchor),
-            tabsWrap.leadingAnchor.constraint(equalTo: leadingAnchor),
-            tabsWrap.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: tabsWrap.bottomAnchor),
+            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor),
+            headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: footer.topAnchor),
@@ -94,7 +85,6 @@ extension HomeChiefProfileView {
             column.centerXAnchor.constraint(equalTo: document.centerXAnchor),
             column.widthAnchor.constraint(equalToConstant: HomeChiefSettingsView.width),
             document.bottomAnchor.constraint(equalTo: column.bottomAnchor, constant: Self.popoverBodyBottom),
-            computerPane.widthAnchor.constraint(equalTo: column.widthAnchor, constant: -2 * Self.popoverHorizontalInset),
             closeButton.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.closeCenterY),
             closeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.closeInset),
         ])

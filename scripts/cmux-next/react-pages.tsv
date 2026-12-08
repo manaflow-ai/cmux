@@ -1,6 +1,7 @@
 # Every directory under webviews/src/pages/ (check-react-pages.py, plans/cmux-next/language-layers.md).
 # name<TAB>kind<TAB>why. Kinds: page (a full tab page), debt (native chrome or Home drawn in React: it goes
 # back to Swift, then delete the row), review (hosted inside native chrome, not judged yet).
+add-device	page	Unified draggable Add a Device and Pair Another Machine sheet
 apps	page	a full tab page
 artifacts	page	a full tab page
 bookmarks	page	a full tab page

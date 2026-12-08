@@ -50,7 +50,7 @@ public final class HomeChiefProfileView: NSView {
 
     static let columnWidth: CGFloat = 288
     static let popoverHorizontalInset: CGFloat = 14
-    static let popoverBodyTop: CGFloat = 2
+    static let popoverBodyTop: CGFloat = 8
     static let popoverBodyBottom: CGFloat = 10
     /// The expanded page's note wraps at this width, however wide the screen it stands in for.
     static let expandedNoteWidth: CGFloat = 640
@@ -148,6 +148,7 @@ public final class HomeChiefProfileView: NSView {
     let column = NSStackView()
     /// Pinned V3 popover chrome (nil on the expanded page).
     var popoverHeader: NSView?
+    var popoverHeaderDivider: NSView?
     var popoverTabsWrap: NSView?
     var popoverFooter: NSView?
     private(set) lazy var closeButton = HomeChiefCardCloseButton(label: HomeEngineStrings.closeCard, target: self, action: #selector(closeTab),
@@ -171,7 +172,7 @@ public final class HomeChiefProfileView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityIdentifier(settings == nil ? "cmux.home.chief.profile" : "cmux.home.chief.profile.panel")
         buildColumn()
-        tabs.shown = settings == nil ? [.details, .computer] : [.settings, .computer]
+        tabs.shown = settings == nil ? [.details, .computer] : [.settings]
         tabs.select(settings == nil ? .computer : .settings)
         tabs.onPick = { [weak self] _ in
             self?.refresh()
@@ -225,9 +226,9 @@ public final class HomeChiefProfileView: NSView {
     public var selectedTab: HomeChiefProfileTab { tabs.selected }
 
     /// Shows `tab` (a gesture elsewhere asked for it: the pet's Chief Pet Settings… asks for Controls).
-    /// In the V3 popover, `.details` maps to `.settings` (Controls) since Details was removed.
+    /// The Computer screen is removed from the Chief settings popover, so popover calls always show Controls.
     public func select(_ tab: HomeChiefProfileTab) {
-        let target: HomeChiefProfileTab = (settings != nil && tab == .details) ? .settings : tab
+        let target: HomeChiefProfileTab = settings != nil ? .settings : tab
         guard tabs.shown.contains(target) else { return }
         tabs.select(target)
         refresh()
@@ -236,9 +237,10 @@ public final class HomeChiefProfileView: NSView {
     /// The profile's height for its width (the popover's size).
     public func fittingHeight() -> CGFloat {
         layoutSubtreeIfNeeded()
-        if let header = popoverHeader, let tabsWrap = popoverTabsWrap, let footer = popoverFooter {
+        if let header = popoverHeader, let footer = popoverFooter {
+            let dividerHeight = popoverHeaderDivider?.fittingSize.height ?? 0
             return header.fittingSize.height
-                + tabsWrap.fittingSize.height
+                + dividerHeight
                 + Self.popoverBodyTop + column.fittingSize.height + Self.popoverBodyBottom
                 + footer.fittingSize.height
         }
@@ -294,7 +296,7 @@ public final class HomeChiefProfileView: NSView {
         guard open != isOpen else { return }
         isOpen = open
         if open {
-            computer.open()
+            if settings == nil { computer.open() }
             settings?.connections.open()
             settings?.refresh()
         } else {
@@ -306,27 +308,40 @@ public final class HomeChiefProfileView: NSView {
         refresh()
     }
 
-    /// Hides the settings body container on the Computer tab when it carries no visible failure or computer row,
-    /// eliminating empty spacing below the computer card.
+    /// Keeps the settings body visible in the popover (Computer screen was removed).
     func syncSettingsVisibility() {
         guard let settings else { return }
-        let hideSettings = tabs.selected == .computer && settings.failure.isHidden && settings.computerRow.isHidden
-        if settings.isHidden != hideSettings { settings.isHidden = hideSettings }
+        if settings.isHidden { settings.isHidden = false }
     }
 
-    /// Shows the selected tab and, on Computer, the screen or why there is none.
+    /// Shows the selected tab and, on the expanded page's Computer tab, the screen or why there is none.
     public func refresh() {
         nameLabel.stringValue = name()
         placeLabel.stringValue = place()
+        if let settings {
+            details.isHidden = true
+            computerPane.isHidden = true
+            computer.watchesScreen = false
+            gateBox.isHidden = true
+            controlBar.isHidden = true
+            shownGate = nil
+            planRetry.succeeded()
+            settings.showSection(.settings)
+            syncSettingsVisibility()
+            let shape = "popover-controls \(settings.isHidden)"
+            if shape != shownShape {
+                shownShape = shape
+                onResize()
+            }
+            return
+        }
         let tab = tabs.selected
-        details.isHidden = settings != nil || tab != .details
+        details.isHidden = tab != .details
         computerPane.isHidden = tab != .computer
-        settings?.showSection(tab)
-        syncSettingsVisibility()
         computer.watchesScreen = tab == .computer
         // The app's plan read, or the Cloud service's own answer for this Chief (it holds before the app's read answers).
         let gate = Self.gate(paid: paid() || computer.entitled, cloudChief: cloudChief(), hasComputer: computer.shown != nil,
-                             machine: settings?.attachedMachine.map { !machineGone($0) } ?? false, setsUp: setsUpLocally,
+                             machine: false, setsUp: setsUpLocally,
                              planUnreadable: !computer.entitled && planError() != nil)
         shownGate = gate
         gateBox.isHidden = gate == nil
@@ -334,7 +349,7 @@ public final class HomeChiefProfileView: NSView {
         followPlanRead(gate)
         controlBar.redraw()
         followControl()
-        let shape = "\(tab.rawValue) \(String(describing: gate)) \(controlBar.isHidden) \(settings?.isHidden ?? true)"
+        let shape = "\(tab.rawValue) \(String(describing: gate)) \(controlBar.isHidden) true"
         if shape != shownShape {
             shownShape = shape
             onResize()

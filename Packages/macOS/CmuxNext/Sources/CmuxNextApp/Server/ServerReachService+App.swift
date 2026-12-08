@@ -58,17 +58,17 @@ extension ServerMenuBarController {
     }
 }
 
-extension PairInviteDialog {
-    /// The App's Pair Another Machine card: the invite minted and watched as the signed-in user; its arrived machine
-    /// previewed and approved by Add Server's own cloud source.
+extension PairInviteModel {
+    /// The App's Pair Another Machine model: the invite minted and watched as the signed-in user;
+    /// its arrived machine previewed and approved by Add Server's own cloud source.
     @MainActor
-    static func app(services: AppServices) -> PairInviteDialog {
+    static func app(services: AppServices) -> PairInviteModel {
         let pairing = CloudPairingSource.app(feed: services.feed, auth: services.cloud.auth, cli: services.bundledCLI, inner: NoLocalServerSource(),
                                              chiefPlaced: { [weak services] in services?.home.refreshChiefTab() })
         let approver = ServerModel(source: pairing)
         approver.start()
         let qrCode = PairingQRCode()
-        let dialog = PairInviteDialog(model: PairInviteModel(
+        return PairInviteModel(
             service: .cloud(
                 team: { try await pairing.workerTeam()?.id },
                 call: { try CloudPairingSource.okValue(try await pairing.call($0, $1)) },
@@ -80,7 +80,15 @@ extension PairInviteDialog {
             approver: approver,
             // A single-use code: marked concealed and transient (nspasteboard.org) so clipboard managers do not keep it.
             copy: { SystemPasswordPasteboard().write($0, markers: [ConcealedPasteboard.concealedType, ConcealedPasteboard.transientType]) },
-            qr: { qrCode.pngData(for: $0) }))
+            qr: { qrCode.pngData(for: $0) })
+    }
+}
+
+extension PairInviteDialog {
+    /// The App's Pair Another Machine card: fallback native card sharing ``PairInviteModel/app(services:)``.
+    @MainActor
+    static func app(services: AppServices) -> PairInviteDialog {
+        let dialog = PairInviteDialog(model: PairInviteModel.app(services: services))
         dialog.isPersonEvent = { [person = PersonInputCheck(sources: services.personInput.sources)] in person.isPerson($0) }
         return dialog
     }

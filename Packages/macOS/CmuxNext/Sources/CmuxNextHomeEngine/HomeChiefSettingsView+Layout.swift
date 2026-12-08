@@ -74,7 +74,7 @@ extension HomeChiefSettingsView {
         headerView.orientation = .vertical
         headerView.alignment = .centerX
         headerView.spacing = 0
-        headerView.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 10, right: 14)
+        headerView.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
         headerView.translatesAutoresizingMaskIntoConstraints = false
         for view in [avatarButton, nameControl, hostLine] as [NSView] {
             headerView.addArrangedSubview(view)

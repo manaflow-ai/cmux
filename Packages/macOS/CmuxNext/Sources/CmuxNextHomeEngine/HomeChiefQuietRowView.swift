@@ -79,9 +79,9 @@ final class HomeChiefMicroHeader: NSView {
 /// subview so callers checking `control.superview` hide and show the whole row cleanly.
 @MainActor
 final class HomeChiefQuietRowView: NSView {
-    static let minHeight: CGFloat = 34
+    static let minHeight: CGFloat = 31
     static let horizontalPadding: CGFloat = 8
-    static let verticalPadding: CGFloat = 4
+    static let verticalPadding: CGFloat = 3
 
     let label = ThemedLabel(labelWithString: "")
     private weak var pickerChild: HomeChiefQuietPopUpButton?

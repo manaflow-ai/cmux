@@ -21,9 +21,15 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
 
     override init(frame buttonFrame: NSRect, pullsDown flag: Bool) {
         super.init(frame: buttonFrame, pullsDown: flag)
+        // NSPopUpButton's init(frame:pullsDown:) instantiates a stock NSPopUpButtonCell directly
+        // rather than consulting `cellClass`, so install our borderless right-aligned cell here.
+        let customCell = HomeChiefQuietPopUpButtonCell(textCell: "", pullsDown: flag)
+        customCell.bezelStyle = .inline
+        customCell.isBordered = true
+        self.cell = customCell
         bezelStyle = .inline
         isBordered = true
-        font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
+        font = Typography.body
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         hover = PointerHover(self) { [weak self] hovering in
@@ -95,10 +101,10 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
 /// trailing chevron, and rounded control pill on hover/press. Inherits all `NSPopUpButtonCell`
 /// designated initializers cleanly.
 final class HomeChiefQuietPopUpButtonCell: NSPopUpButtonCell {
-    static let controlHeight: CGFloat = 26
+    static let controlHeight: CGFloat = 24
     static let leadingPadding: CGFloat = 8
     static let trailingPadding: CGFloat = 20
-    static let maxWidth: CGFloat = 190
+    static let maxWidth: CGFloat = 224
 
     var titleInk: NSColor?
     var chevronInk: NSColor?

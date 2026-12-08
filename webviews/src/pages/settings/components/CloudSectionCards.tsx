@@ -534,7 +534,8 @@ function CloudBillingUsageCard({
     }
   }
 
-  const maxMachines = plan?.limits.max_saved ?? plan?.limits.max_active ?? null;
+  const rawMax = plan?.limits.max_saved ?? plan?.limits.max_active ?? null;
+  const maxMachines = rawMax !== null && Number.isFinite(rawMax) && rawMax > 0 && rawMax < 100_000 ? rawMax : null;
   const quotaParts: string[] = [];
   if (maxMachines !== null) quotaParts.push(`${machineCount} of ${maxMachines} machines`);
   else quotaParts.push(`${machineCount} machine${machineCount === 1 ? "" : "s"}`);
@@ -681,7 +682,8 @@ function CloudMachinesCard({
   const start = (safePage - 1) * MACHINES_PER_PAGE;
   const pageSlice = filtered.slice(start, start + MACHINES_PER_PAGE);
 
-  const maxMachines = plan?.limits.max_saved ?? plan?.limits.max_active ?? null;
+  const rawMax = plan?.limits.max_saved ?? plan?.limits.max_active ?? null;
+  const maxMachines = rawMax !== null && Number.isFinite(rawMax) && rawMax > 0 && rawMax < 100_000 ? rawMax : null;
   const hasAnyItems = machines.length > 0 || archives.length > 0;
 
   const runMachineOp = async (id: string, work: () => Promise<unknown>) => {
@@ -788,7 +790,9 @@ function CloudMachinesCard({
       <div className="cloud-sec-head">
         <h3 className="group-title">Machines</h3>
         <span className="cloud-sec-meta">
-          {maxMachines !== null ? `${machines.length} of ${maxMachines}` : `${machines.length}`}
+          {maxMachines !== null
+            ? `${machines.length} of ${maxMachines}`
+            : `${machines.length} ${machines.length === 1 ? "machine" : "machines"}`}
         </span>
       </div>
       <div className="rows">
@@ -906,7 +910,7 @@ function CloudMachinesCard({
                 const open = expandedId === machine.id;
                 const busy = busyId === machine.id;
                 const rate = finiteNumber(machine.hourly_rate_usd);
-                const rateText = meta.active && rate !== null && rate > 0 ? `${formatMoney(rate)}/hr` : "—";
+                const rateText = meta.active && rate !== null && rate > 0 ? `${formatMoney(rate)}/hr` : null;
                 const sizeText = machineSizeLabel(machine);
                 const snapsForMachine = snapshots.filter((s) => s.machine === machine.id);
                 return (
@@ -933,7 +937,7 @@ function CloudMachinesCard({
                         <div className="row-help">{[meta.label, sizeText].filter(Boolean).join(" · ")}</div>
                       </div>
                       <div className="row-control">
-                        <span className="cloud-m-rate">{rateText}</span>
+                        {rateText && <span className="cloud-m-rate">{rateText}</span>}
                         <span onClick={(event) => event.stopPropagation()}>
                           <Button
                             type="button"
@@ -1066,7 +1070,7 @@ function MachineDrawer({
       ? "Paused automatically when monthly spend reached your limit. Adjust on cmux.com/dashboard."
       : null);
 
-  const specSummary = [machineSizeLabel(machine), machine.origin?.label].filter(Boolean).join(" · ");
+  const footerMeta = [machineUptime(machine), machine.origin?.label].filter(Boolean).join(" · ");
 
   return (
     <div className="cloud-m-drawer">
@@ -1075,7 +1079,7 @@ function MachineDrawer({
       {totalGb !== null && (
         <div className="cloud-disk-block">
           <div className="cloud-disk-head">
-            <span className="row-title">Disk</span>
+            <span className="cloud-kv-title">Disk</span>
             <span className="cloud-meter-fig">
               {usedGb !== null ? `${usedGb} of ${totalGb} GB (${diskPct}%)` : `${totalGb} GB allocated`}
             </span>
@@ -1102,50 +1106,47 @@ function MachineDrawer({
         </div>
       )}
 
-      <div className="cloud-panel-split">
-        <div className="cloud-panel-col">
-          <div className="cloud-panel-col-head">
-            <span>Lifecycle</span>
-            <span>{machineUptime(machine)}</span>
-          </div>
-          <div className="cloud-kv-line">
-            <span className="cloud-kv-k" id={keepLabelId}>
-              Keep warm
-            </span>
-            <Switch checked={Boolean(machine.keep)} disabled={busy} labelId={keepLabelId} onToggle={onToggleKeepWarm} />
-          </div>
-          <div className="cloud-kv-line">
-            <span className="cloud-kv-k" id={idleLabelId}>
-              Idle pause
-            </span>
-            <Select
-              value={idleSelectValue}
-              disabled={busy}
-              labelId={idleLabelId}
-              onChange={(next) => onSetIdleHours(Number(next))}
-            >
-              {IDLE_HOURS_OPTIONS.map((hours) => (
-                <option key={hours} value={String(hours)}>
-                  {hours === 0 ? "Never" : `${hours} hours`}
-                </option>
-              ))}
-            </Select>
-          </div>
+      <div className="cloud-drawer-rows">
+        <div className="cloud-drawer-row">
+          <span className="cloud-kv-title" id={keepLabelId}>
+            Keep warm
+          </span>
+          <Switch checked={Boolean(machine.keep)} disabled={busy} labelId={keepLabelId} onToggle={onToggleKeepWarm} />
         </div>
 
-        <div className="cloud-panel-col">
-          <div className="cloud-panel-col-head">
-            <span>Snapshots ({snapshots.length})</span>
-            <button type="button" className="cloud-link-btn" disabled={busy} onClick={onCreateSnapshot}>
-              New snapshot
-            </button>
+        <div className="cloud-drawer-row">
+          <span className="cloud-kv-title" id={idleLabelId}>
+            Idle pause
+          </span>
+          <Select
+            value={idleSelectValue}
+            disabled={busy}
+            labelId={idleLabelId}
+            onChange={(next) => onSetIdleHours(Number(next))}
+          >
+            {IDLE_HOURS_OPTIONS.map((hours) => (
+              <option key={hours} value={String(hours)}>
+                {hours === 0 ? "Never" : `${hours} hours`}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <div className="cloud-drawer-row">
+          <div className="cloud-kv-inline">
+            <span className="cloud-kv-title">Snapshots</span>
+            <span className="cloud-kv-count">{snapshots.length}</span>
           </div>
-          {snapshots.length === 0 ? (
-            <div className="row-help">No snapshots yet.</div>
-          ) : (
-            snapshots.slice(0, 3).map((snap) => (
+          <Button type="button" size="sm" variant="subtle" disabled={busy} onClick={onCreateSnapshot}>
+            New snapshot
+          </Button>
+        </div>
+
+        {snapshots.length > 0 && (
+          <div className="cloud-snap-list">
+            {snapshots.slice(0, 3).map((snap) => (
               <div className="cloud-snap-line" key={snap.id}>
-                <span>
+                <span className="cloud-snap-meta">
                   {snap.name || snap.id} · {formatAge(snap.created_at)} · {(snap.size_mb / 1024).toFixed(1)} GB
                 </span>
                 <button
@@ -1157,18 +1158,18 @@ function MachineDrawer({
                   Restore
                 </button>
               </div>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="cloud-drawer-footer">
-        <span className="row-help">{specSummary || machine.id}</span>
+        <span className="row-help">{footerMeta || machine.id}</span>
         <div className="row-control">
           <Button type="button" size="sm" variant="subtle" disabled={busy} onClick={onOpen}>
             Open
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onDelete}>
+          <Button type="button" size="sm" variant="ghost" danger disabled={busy} onClick={onDelete}>
             Delete
           </Button>
         </div>

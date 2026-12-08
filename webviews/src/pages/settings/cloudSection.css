@@ -223,14 +223,13 @@
 }
 
 :root[data-settings-look="refined"] .settings .cloud-m-drawer {
-  margin: 0 6px 6px;
-  padding: 12px 14px;
-  border-radius: 6px;
-  border: 1px solid var(--look-line);
-  background: color-mix(in srgb, var(--polish-ink) 2.8%, transparent);
+  margin: 0;
+  padding: 12px var(--look-row-pad-x) 14px;
+  border-top: 1px solid var(--look-line);
+  background: color-mix(in srgb, var(--polish-ink) 2%, transparent);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 :root[data-settings-look="refined"] .settings .cloud-drawer-note {
@@ -245,6 +244,8 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--look-line);
 }
 
 :root[data-settings-look="refined"] .settings .cloud-disk-head {
@@ -266,47 +267,42 @@
   font-variant-numeric: tabular-nums;
 }
 
-:root[data-settings-look="refined"] .settings .cloud-panel-split {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  padding-top: 10px;
-  border-top: 1px solid var(--look-line);
-}
-
-@media (max-width: 640px) {
-  :root[data-settings-look="refined"] .settings .cloud-panel-split {
-    grid-template-columns: 1fr;
-  }
-}
-
-:root[data-settings-look="refined"] .settings .cloud-panel-col {
+:root[data-settings-look="refined"] .settings .cloud-drawer-rows {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 0;
+  gap: 2px;
 }
 
-:root[data-settings-look="refined"] .settings .cloud-panel-col-head {
+:root[data-settings-look="refined"] .settings .cloud-drawer-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--polish-muted);
+  gap: 12px;
+  min-height: 36px;
 }
 
-:root[data-settings-look="refined"] .settings .cloud-kv-line {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+:root[data-settings-look="refined"] .settings .cloud-kv-inline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-kv-title {
+  font-size: var(--text-body, 13px);
+  font-weight: 450;
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-kv-count {
   font-size: var(--text-detail, 12px);
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
 }
 
-:root[data-settings-look="refined"] .settings .cloud-kv-k {
-  color: var(--polish-muted);
+:root[data-settings-look="refined"] .settings .cloud-snap-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
 }
 
 :root[data-settings-look="refined"] .settings .cloud-snap-line {
@@ -317,6 +313,14 @@
   padding: 5px 0;
   border-top: 1px solid var(--look-line);
   font-size: var(--text-detail, 12px);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-snap-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 :root[data-settings-look="refined"] .settings .cloud-snap-line:first-of-type {

@@ -69,11 +69,10 @@ public final class AddDeviceModel {
         self.joinSleep = joinSleep
     }
 
-    /// The card opens: back to the default way (``defaultWay``), and the network's computers read
-    /// again. `way` opens on a way (the `machine.add` and `server.addServer` aliases, a CLI argument).
-    public func begin(way: AddDeviceWay? = nil) async {
+    /// Synchronously prepares the card for display so the sheet opens immediately on frame 1 without
+    /// waiting on `cmux device list --json`. Network candidates load lazily when needed.
+    public func prepareOpen(way: AddDeviceWay? = nil) {
         generation += 1
-        let mine = generation
         joinLine?.close()
         joinLine = services.machineJoin().map { MachineJoinLineModel(service: $0, clock: joinClock, sleep: joinSleep) }
         openInvite = joinLine == nil ? nil : services.pairAnotherMachine()
@@ -86,12 +85,25 @@ public final class AddDeviceModel {
         pairingCodeError = nil
         resetCopied()
         candidates = .loading
+    }
+
+    /// Loads discovered SSH/network computers on demand for the Connect over SSH screen.
+    public func loadCandidates() async {
+        let mine = generation
+        candidates = .loading
         let listing = await services.list()
         guard mine == generation else { return }
         candidates = listing.map(Candidates.loaded) ?? .unavailable
         // Only the ssh-first card moves to setup when the network has nothing to add; the pair code
         // works whatever the network lists.
         if !chosenByHand, self.way == .network, available.isEmpty { self.way = .newDevice }
+    }
+
+    /// The card opens: back to the default way (``defaultWay``), and the network's computers read
+    /// again. `way` opens on a way (the `machine.add` and `server.addServer` aliases, a CLI argument).
+    public func begin(way: AddDeviceWay? = nil) async {
+        prepareOpen(way: way)
+        await loadCandidates()
     }
 
     /// The way the card opens on: the pair code (no ssh) when the app offers it, else the network.

@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 PAGES="
+add-device
 apps
 artifacts
 bookmarks

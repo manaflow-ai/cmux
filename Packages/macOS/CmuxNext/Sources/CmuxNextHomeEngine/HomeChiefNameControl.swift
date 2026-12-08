@@ -29,9 +29,9 @@ final class HomeChiefNameControl: NSView {
         addSubview(nameBox)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),
-            displayButton.pillView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            displayButton.centerXAnchor.constraint(equalTo: centerXAnchor),
             displayButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            displayButton.pillView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -44),
+            displayButton.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -24),
             nameBox.centerXAnchor.constraint(equalTo: centerXAnchor),
             nameBox.centerYAnchor.constraint(equalTo: centerYAnchor),
             nameBox.widthAnchor.constraint(equalToConstant: Self.editorWidth),
@@ -76,21 +76,21 @@ final class HomeChiefNameControl: NSView {
             label.translatesAutoresizingMaskIntoConstraints = false
             pillView.addSubview(label)
             pencil.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
-            pencil.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: TypeScale.regular)
+            pencil.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: TypeScale.regular)
             pencil.setAccessibilityElement(false)
             pencil.translatesAutoresizingMaskIntoConstraints = false
+            pillView.addSubview(pencil)
             addSubview(pillView)
-            addSubview(pencil)
             NSLayoutConstraint.activate([
                 heightAnchor.constraint(equalToConstant: HomeChiefNameControl.pillHeight),
                 pillView.leadingAnchor.constraint(equalTo: leadingAnchor),
+                pillView.trailingAnchor.constraint(equalTo: trailingAnchor),
                 pillView.topAnchor.constraint(equalTo: topAnchor),
                 pillView.bottomAnchor.constraint(equalTo: bottomAnchor),
-                label.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: 9),
-                label.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -9),
+                label.leadingAnchor.constraint(equalTo: pillView.leadingAnchor, constant: 10),
                 label.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
-                pencil.leadingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: HomeChiefNameControl.pencilGap),
-                pencil.trailingAnchor.constraint(equalTo: trailingAnchor),
+                pencil.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: HomeChiefNameControl.pencilGap),
+                pencil.trailingAnchor.constraint(equalTo: pillView.trailingAnchor, constant: -8),
                 pencil.centerYAnchor.constraint(equalTo: pillView.centerYAnchor),
                 pencil.widthAnchor.constraint(equalToConstant: HomeChiefNameControl.pencilSide),
                 pencil.heightAnchor.constraint(equalToConstant: HomeChiefNameControl.pencilSide),
