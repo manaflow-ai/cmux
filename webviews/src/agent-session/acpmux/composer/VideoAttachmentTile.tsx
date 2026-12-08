@@ -9,7 +9,7 @@
 // the host reads it (composer/videoAttachments.ts), and when it could not, the tile is that box with
 // the play glyph on its neutral backing, never a spinner of another size and never a file chip's long
 // strip (Leo, 2026-10-26: "not for screen recordings. Don't do it for screen recordings. We know it's
-// a video. ... Just do the square. Why do we have these long-ass rectangles anyway?"). The chip is
+// a video. ... Just do the square. Why do we have these long rectangles anyway?"). The chip is
 // ready the moment it is there: it goes as its path, and the poster fills its box when the host has
 // read it (Leo, 2026-11-10: "it's 99% of the time fine for it to just to be a path and stuff, so idk
 // why it's so slow"). One nothing can play (`unplayable`: the host and Quick Look both refused it)

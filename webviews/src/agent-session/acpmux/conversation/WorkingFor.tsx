@@ -90,7 +90,7 @@ export function WorkingFor({
       )}
       {waiting ? (
         // The live spot's one shimmer, never plain or white words (Leo, 2026-11-22: "if it's in the
-        // thinking spot with the timer, it needs to have the glimmer and teh same looking fucking text").
+        // thinking spot with the timer, it needs to have the glimmer and teh same looking text").
         <WaitingWords waiting={waiting} className="cv-worked__label" />
       ) : reconnecting ? (
         <LiveLinkLine label={reconnecting} className="cv-thinking cv-worked__label" />

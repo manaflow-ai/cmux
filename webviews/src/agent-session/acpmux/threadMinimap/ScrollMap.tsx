@@ -14,6 +14,8 @@ import { useHoverIntent } from "../../../ui/hoverIntent";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { animateScroll, reducedMotion, stopScroll } from "./scrollMotion";
 import { PreviewCard } from "./PreviewCard";
+import { hideOnReaderWheel, ReaderQuiet } from "./readerWheel";
+import { focusCameFromKey } from "../../../ui/focusModality";
 import { RAIL_ACCESSIBILITY_ID, railEdge, useRailSide } from "./railSide";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { watchPress } from "../../../ui/pressRelease";
@@ -207,6 +209,29 @@ export function ScrollMap({
   const markOf = (key: string | undefined) => (key === undefined ? undefined : marks[byKey.get(key) ?? -1]);
   const cardAt = markOf(cardMark);
   const showCard = preview.shown !== null && cardAt !== undefined;
+  // The reader wheeling the transcript puts the card away, and only a real move on the map brings it
+  // back (readerWheel.ts; Leo: "bro the text getting overly hidden bug is here again"). Keyboard
+  // focus keeps its card.
+  const cardShown = useRef(false);
+  cardShown.current = showCard;
+  const [readerQuiet] = useState(() => new ReaderQuiet());
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    return hideOnReaderWheel(node, (at) => {
+      if (press.current?.moved || !cardShown.current) return;
+      const active = node.ownerDocument.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (rail.current?.contains(active) || card.current?.contains(active)) &&
+        focusCameFromKey(active)
+      )
+        return;
+      readerQuiet.hold(at);
+      setHovered(undefined);
+      dismiss();
+    });
+  }, [scroller, readerQuiet, dismiss]);
   if (!showCard && cardFocus) setCardFocus(false);
   useEscapeCloses(showCard && cardFocus, dismiss);
   const cardRow = cardAt ? rows[cardAt.row] : undefined;
@@ -381,6 +406,7 @@ export function ScrollMap({
           data-reduce={reduce || undefined}
           onPointerEnter={() => setReduce(reducedMotion())}
           onPointerMove={(event) => {
+            if (!press.current && !readerQuiet.moved(event.clientX, event.clientY)) return;
             const y = railY(event.clientY);
             const state = press.current;
             if (state && !state.moved && Math.abs(event.clientY - state.y) >= SCRUB_SLOP) {
@@ -396,6 +422,7 @@ export function ScrollMap({
           }}
           onPointerLeave={(event) => {
             if (press.current?.moved) return;
+            readerQuiet.clear();
             setPointerY(undefined);
             setHovered(undefined);
             if (!within(card.current, event.relatedTarget)) intend(null);

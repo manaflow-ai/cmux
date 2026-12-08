@@ -3,7 +3,7 @@
 
 The org's Actions artifact storage quota filled on 2026-10-24 ("Artifact storage quota has been
 hit"), and Leo's order was to keep big and long-lived artifacts on R2 or the fleet SSDs
-(2026-10-25: "just use the fucking r2 or the ssds wtf"). This repository is public, so its
+(2026-10-25: "just use the r2 or the ssds"). This repository is public, so its
 artifacts are not billed today, but a step copied into a private repository, or a visibility or
 discount change, would bill them; the rule holds here so it holds everywhere. A step in
 .github/workflows/*.yml or .github/actions/*/action.yml fails when:

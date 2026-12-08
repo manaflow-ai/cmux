@@ -20,6 +20,25 @@ emit() {
   [ -z "$out" ] || echo "mode=$1" >> "$out"
   [ -n "$out" ] || echo "$1"
 }
+if [ -n "${NIGHTLY_NEXT_SWITCH_READER:-}" ] && [ -x "$NIGHTLY_NEXT_SWITCH_READER" ]; then
+  hook_err="$(mktemp)"
+  hook_status=0
+  hook_value="$("$NIGHTLY_NEXT_SWITCH_READER" read dev_ring 2>"$hook_err")" || hook_status=$?
+  if [ "$hook_status" = 0 ]; then
+    rm -f "$hook_err"
+    hook_value="$(tr -d '[:space:]' < <(printf '%s\n' "$hook_value"))"
+    if [ "$hook_value" = on ]; then
+      emit on "switch reader dev_ring read live is 'on'"
+    else
+      emit off "switch reader dev_ring read live is '${hook_value}'; off"
+    fi
+    exit 0
+  elif [ "$hook_status" != 3 ]; then
+    hook_reason="$(head -c 300 "$hook_err" | tr '\r\n' '  ')"
+    echo "::warning title=DEV ring::switch reader failed (${hook_reason:-unknown error}); falling back to repository variable"
+  fi
+  rm -f "$hook_err"
+fi
 if [ -z "${RING_TOKEN:-}" ]; then
   echo "::warning title=DEV ring::DEV ring: live read refused (no release App token), using off"
   emit off "no token; off"

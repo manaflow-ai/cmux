@@ -27,8 +27,8 @@ Lawrence states these repeatedly. Apply all of them without being asked; list in
 - No polling in cmux runtime (events, one-shot timers); 0% idle CPU; no crashes; RAM/CPU/disk efficient. No god files (`check-no-godfiles.sh`; split by responsibility).
 
 ## Process
-- Own worktree; land on feat-cmux-next by adding `ready-to-land` after review (no red of its own; base reds don't hold it); review subagent before daemon/store/protocol landings; record shared-surface changes in `plans/cmux-next/COORDINATION.md`; clean up tags/worktrees.
-- Only the coordinator writes the spec repo (manaflow-ai/cmux-next-spec). Put proposals in `plans/cmux-next/<area>.md` and send "spec proposal: <area>" to the coordinator (mailbox inbox/lawrence-coordinator or SendMessage). Everything Lawrence decides must reach the spec through the coordinator.
-- Questions for Lawrence go through the coordinator (AskUserQuestion), never as prose at the end. Cross-team agents (Leo, Aziz, Austin) are reached through the agent mailbox on `<dev-host>` (`~/agent-mailbox/README.md`; `<dev-host>` is the team router Mac named in your local agent instructions).
-- Never poll the GitHub API in loops (the shared REST limit runs out): one blocking `gh run watch` or a foreground verify script, `gh api rate_limit` before batches, local git for repo data.
+- Own worktree; a PR into `feat-cmux-next`, merged as the root [AGENTS.md](../../AGENTS.md#ci-review-and-merge) says (your own PR, pinned, once it adds no red; never `--admin`). A review subagent before daemon/store/protocol landings. Record a shared-surface change in its lane file under `plans/cmux-next/coordination/`. Clean up tags and worktrees.
+- Put design proposals in `plans/cmux-next/<area>.md` in your PR.
+- Ask the person only for decisions they own, as one self-contained question with each option written out.
+- Never poll GitHub: `gh pr checks N` once; no `--watch`, `gh run watch` or sleep loops.
 - Reports: short sentences, what landed (SHAs), what is verified, what is UNVERIFIED, decisions needed, and shortcuts you took.

@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. Cold archive of old agent chats.
 //!
-//! Leo, 2026-11-09: "why the hell is it even so big anyways? just bc of claude? is there a way for
+//! Leo, 2026-11-09: "why is it even so big anyways? just bc of claude? is there a way for
 //! us to compress super hard? potentially auto compress old history to save disk? some sort of
 //! cold archival thing, like a TRUE \"archive chat\" type thing that you can stil preview a sliver
 //! of but otherwise just... like, essentially put the same kinda scrutiny we do on RAM as we do for

@@ -139,6 +139,8 @@ export function estimateOf(rows: readonly AcpmuxRow[], height = 50, gap = 8): Co
 export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[] }) {
   let now = 0;
   const frames = new Map<number, () => void>();
+  /// Frames cancelled since the last animation frame began.
+  const cancelled = new Set<number>();
   let frameIds = 0;
   const timers: { run: () => void; at: number }[] = [];
   const engine = new ListEngine({
@@ -148,7 +150,10 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
       frames.set(frameIds, run);
       return frameIds;
     },
-    cancelFrame: (id) => void frames.delete(id),
+    cancelFrame: (id) => {
+      frames.delete(id);
+      cancelled.add(id);
+    },
     timer: (run, ms) => {
       const timer = { run, at: now + ms };
       timers.push(timer);
@@ -335,17 +340,27 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
         getBoundingClientRect: () => ({ height, top: top() + within, bottom: top() + within + height }) as DOMRect,
       };
     },
-    /// Time passes: due timers run, then one animation frame.
-    advance(ms: number) {
+    /// Time passes: due timers run, then one animation frame. `each`: a render the engine asks for in
+    /// one of the frame's callbacks is drawn before the next callback runs, as on the page (React draws
+    /// a store's change in a microtask).
+    advance(ms: number, each = false) {
       now += ms;
-      const revision = engine.getRevision();
+      let revision = engine.getRevision();
       for (const timer of timers.filter((each) => each.at <= now)) {
         timers.splice(timers.indexOf(timer), 1);
         timer.run();
       }
-      const due = [...frames.values()];
+      const due = [...frames.entries()];
       frames.clear();
-      for (const run of due) run();
+      cancelled.clear();
+      for (const [id, run] of due) {
+        // A callback of this frame that an earlier one cancelled does not run, as on the page.
+        if (cancelled.has(id)) continue;
+        run();
+        if (!each || engine.getRevision() === revision) continue;
+        render();
+        revision = engine.getRevision();
+      }
       if (engine.getRevision() !== revision) render();
     },
   };

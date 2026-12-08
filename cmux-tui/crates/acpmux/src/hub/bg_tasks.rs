@@ -294,7 +294,60 @@ impl Hub {
         let record =
             record.ok_or_else(|| RpcError::internal("the task's runner wrote no record"))?;
         self.bg_publish(session, &dir, &record);
+        // Each start bounds the ended tasks the folder keeps, off the start's path.
+        let hub = self.clone();
+        let pruned = dir.clone();
+        drop(tokio::task::spawn_blocking(move || hub.bg_prune_ended(&pruned, unix_ms_now())));
         Ok(bg_view(&dir, &record, LIST_TAIL))
+    }
+
+    /// [`Self::bg_prune_ended`] over every chat's folder, once at the daemon's start: a chat that
+    /// never starts a task again (an old coordinator's, 8,594 tasks) is still listed by every
+    /// look over the chats.
+    pub(super) fn bg_prune_every_folder(&self) -> usize {
+        let Ok(folders) = std::fs::read_dir(crate::config::home().join("bg")) else { return 0 };
+        let now = unix_ms_now();
+        folders
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| self.bg_prune_ended(&e.path(), now))
+            .sum()
+    }
+
+    /// Removes the files of a folder's oldest ended tasks past [`BG_KEEP_ENDED`]: a task whose
+    /// runner is gone, whose end was told (its `.notified` mark, or it asked for no message), that
+    /// ended more than [`BG_PRUNE_AFTER_MS`] ago, and that is no workflow's (a `.claim`: its id is
+    /// its identity). Runs only once the folder holds [`BG_PRUNE_SLACK`] more ended tasks than it
+    /// keeps, so a start pays a scan once per that many starts, not each time.
+    ///
+    /// Why: one coordinator chat on Leo's Mac had run 8,594 tasks (34,339 files in one folder);
+    /// every list, look and relist after a start walked them all, and nothing ever removed one.
+    pub(super) fn bg_prune_ended(&self, dir: &std::path::Path, now_ms: u64) -> usize {
+        let folder = self.bg_records(dir);
+        let mut ended: Vec<_> =
+            folder.tasks.iter().filter(|t| t.record.ended_at.is_some()).collect();
+        if ended.len() <= BG_KEEP_ENDED + BG_PRUNE_SLACK {
+            return 0;
+        }
+        // Newest last: by end, then start.
+        ended.sort_by_key(|t| (t.record.ended_at, t.record.started_at));
+        let past = ended.len() - BG_KEEP_ENDED;
+        let mut removed = 0;
+        for task in ended.iter().take(past) {
+            let id = &task.record.id;
+            let told = !task.record.notify || bg_run::notified_path(dir, id).exists();
+            let old =
+                task.record.ended_at.is_some_and(|e| now_ms.saturating_sub(e) >= BG_PRUNE_AFTER_MS);
+            if !told || !old || dir.join(format!("{id}.claim")).exists() || !task.gone(dir) {
+                continue;
+            }
+            bg_remove_task_files(dir, id, folder.segments(id).unwrap_or_default());
+            removed += 1;
+        }
+        if removed > 0 {
+            tracing::info!(dir = %dir.display(), removed, "pruned ended background tasks past the kept bound");
+        }
+        removed
     }
 
     /// The environment the chat's agent runs with, so a task sees what the agent's own shell
@@ -495,7 +548,7 @@ impl Hub {
     /// Why: one coordinator chat on Leo's Mac had run 8,594 tasks, so every list answered about
     /// 10 MB (a 1 KB tail each), and hooks that only ask "does anything still run" or "how is
     /// task X" asked it 55 times a minute: 270 MB a minute of views, JSON and socket writes, the
-    /// daemon at 150-190% of a core (Leo: "you guys are fucking using 100% cpu").
+    /// daemon at 150-190% of a core (Leo: "you guys are using 100% cpu").
     pub fn bg_list_where(
         &self,
         session: &Session,
@@ -788,6 +841,32 @@ fn bg_task_ids(dir: &std::path::Path) -> std::io::Result<Vec<String>> {
         }
     }
     Ok(ids.into_iter().collect())
+}
+
+/// How many ended tasks a chat's folder keeps (`Hub::bg_prune_ended`): a list and a look read
+/// at most about this many, whatever the chat ran.
+pub(super) const BG_KEEP_ENDED: usize = 500;
+/// How far past [`BG_KEEP_ENDED`] a folder grows before a start prunes it back.
+pub(super) const BG_PRUNE_SLACK: usize = 100;
+/// An ended task stays at least this long (an hour) after its end, whatever the count.
+pub(super) const BG_PRUNE_AFTER_MS: u64 = 60 * 60 * 1000;
+
+fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// An ended task's files: its record, output segments, end mark, stop FIFO and lock. The record
+/// goes first, so a look between lists no task whose output is gone.
+fn bg_remove_task_files(dir: &std::path::Path, id: &str, segments: &[u64]) {
+    let _ = crate::home_fs::remove_file(dir.join(format!("{id}.json")));
+    for start in segments {
+        let _ = crate::home_fs::remove_file(bg_run::segment_path(dir, id, *start));
+    }
+    let _ = crate::home_fs::remove_file(bg_run::notified_path(dir, id));
+    let _ = crate::home_fs::remove_file(bg_run::ctl_path(dir, id));
+    let _ = crate::home_fs::remove_file(bg_run::lock_path(dir, id));
 }
 
 /// The folder's generation (`.generation`, made with the folder's first task when `make`). An

@@ -2,6 +2,7 @@
 import AVFoundation
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxMobileSupport
 import CmuxMobileTransport
 import PhotosUI
 import QuickLookThumbnailing
@@ -22,53 +23,23 @@ struct TerminalComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let notice = model.composerNotice {
-                Label(notice, systemImage: "exclamationmark.arrow.circlepath")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                    .padding(.leading, TerminalDockMetrics.control + 8)
-                    .accessibilityIdentifier("terminal.composer.notSent")
-            }
-            if let line = model.connectionLine {
-                // The connection's one quiet line, after 10 s of an outage; the
-                // page keeps its last frame meanwhile (no pill over it).
-                HStack(spacing: 6) {
-                    if model.connectionState.isReaching {
-                        TerminalReachingSpinner()
-                    }
-                    Text(verbatim: line)
-                    if model.shellEnded, let restart = model.restartShell {
-                        Text(verbatim: "·").accessibilityHidden(true)
-                        RetryButton(LocalizedStringKey(TerminalModel.restartShellTitle), style: .inline, action: restart)
-                            .accessibilityIdentifier("terminal.restartShell")
-                    } else if !model.shellEnded, let retry = model.reconnect {
-                        Text(verbatim: "·").accessibilityHidden(true)
-                        RetryButton(style: .inline, action: retry)
-                            .accessibilityIdentifier("terminal.retry")
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.leading, TerminalDockMetrics.control + 8)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("terminal.connectionLine")
-            }
-            if let error = model.attachmentError {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.leading, TerminalDockMetrics.control + 8)
-                    .accessibilityIdentifier("terminal.composer.attachmentError")
-            }
-            if !model.attachments.isEmpty {
+            // Nothing is said in the dock: a send that did not go, a failed attachment and the
+            // connection's line are the page's top toast (``TerminalModel/pageNotice``), so the
+            // key row and this composer keep their height (Aziz, 2026-12-04).
+            if !model.attachments.isEmpty, !model.findActive {
                 AttachmentStrip(model: model)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            GlassEffectContainer(spacing: 0) {
-                HStack(alignment: .bottom, spacing: 8) {
-                    if model.attachmentsAvailable { attachMenu }
-                    if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
-                    fieldContainer
+            if model.findActive {
+                // Find is on: its bar takes the composer's place until it is closed.
+                TerminalFindRow(model: model)
+            } else {
+                GlassEffectContainer(spacing: 0) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        if model.attachmentsAvailable { attachMenu }
+                        if let source = model.voiceSource, source.voiceAvailable, voice.isAvailable { voiceButton(source) }
+                        fieldContainer
+                    }
                 }
             }
         }
@@ -197,23 +168,26 @@ struct TerminalComposer: View {
     }
 
     private var sendButton: some View {
-        let canSend = !(model.composerText.isEmpty && model.attachments.isEmpty)
+        // SPEC 10.2: with nothing typed over a full-screen app the circle is Return (a bare
+        // Return: a coding agent's permission menu, Press Enter); off at a shell prompt.
+        let action = ComposerSendAction(draft: model.composerText, attachments: model.attachments.count, fullScreenApp: model.isTUI)
+        let canSend = action.isEnabled
         let failed = model.attachmentError != nil
         return Button {
             send()
         } label: {
             ZStack {
                 if model.isUploading {
-                    // The system's activity indicator, in the ink that reads on the fill (Aziz
-                    // 2026-12-04: "the send button's loading state should also use a native
-                    // spinner"); the circle keeps its size, so nothing moves while it sends.
+                    // The system's activity indicator, in the ink that reads on the fill; the circle
+                    // keeps its size, so nothing moves while it sends.
+                    // system-spinner-ok: Aziz 2026-12-04 (#74353), "the send button's loading state should also use a native spinner".
                     // placeholder-ok: a send in flight, which nothing cached can stand in for.
                     ProgressView()
                         .progressViewStyle(.circular)
                         .tint(Color.cmuxMobileOnAccent)
                         .accessibilityHidden(true)
                 } else {
-                    Image(systemName: failed ? "exclamationmark" : "arrow.up")
+                    Image(systemName: failed ? "exclamationmark" : action == .bareReturn ? "arrow.turn.down.left" : "arrow.up")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(failed ? AnyShapeStyle(Color.white) : canSend ? AnyShapeStyle(Color.cmuxMobileOnAccent) : AnyShapeStyle(Color.primary.opacity(0.35)))
                         .contentTransition(.symbolEffect(.replace))
@@ -223,11 +197,13 @@ struct TerminalComposer: View {
             // ↑ (send) is the primary action: a plain filled circle in the monochrome accent, never
             // blue (design/ios.md) and never Liquid Glass of its own (Aziz 2026-12-03: "The white
             // send button should not be liquid glass, just a normal material"); the field's glass
-            // around it stays. Empty (disabled): the plain fill of a control with nothing to do.
+            // around it stays. Empty at a shell prompt (disabled): the plain fill of a control with nothing to do.
             .cmuxMobilePressBackground(failed ? Color.red
                                        : canSend || model.isUploading ? Color.cmuxMobileAccent
                                        : Color.cmuxMobileFill, in: .circle)
-            .animation(.smooth(duration: 0.2).unlessReduceMotion, value: canSend)
+            // The send circle stays (it rides the field's last line); a draft turns it on with
+            // the motion every composer's send has (`ComposerSendMotion`, T18), a fade with Reduce Motion.
+            .composerSendAnimation(value: canSend)
         }
         .buttonStyle(.cmuxPressFillInLabel)
         .disabled(model.isUploading || !canSend)
@@ -236,7 +212,7 @@ struct TerminalComposer: View {
                 model.sendWithoutReturn()
             }
         }
-        .accessibilityLabel(model.isUploading ? "Sending" : failed ? "Send failed" : "Send")
+        .accessibilityLabel(model.isUploading ? "Sending" : failed ? "Send failed" : action == .bareReturn ? "Return" : "Send")
         .accessibilityIdentifier("terminal.composer.send")
     }
 

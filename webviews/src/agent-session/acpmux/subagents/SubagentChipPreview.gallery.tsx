@@ -239,7 +239,7 @@ export default componentEntry<Props>({
       play: hoverChip(".cv-subagent-done-row .cv-agent-tag"),
     },
     "near-top-hover": {
-      note: 'Leo, 2026-11-22, on a hover card drawn over its row: "and more bullshit somehow happened here". The line at the stage\'s top edge: no room above, so the card flips below the row, never onto its words.',
+      note: 'Leo, 2026-11-22, on a hover card drawn over its row: "and more nonsense somehow happened here". The line at the stage\'s top edge: no room above, so the card flips below the row, never onto its words.',
       props: { count: 9, pane: 560, done: true, edge: "top" },
       play: hoverChip(`${CHIP}:nth-of-type(2)`),
     },

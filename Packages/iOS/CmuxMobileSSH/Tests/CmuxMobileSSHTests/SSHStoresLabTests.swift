@@ -1,6 +1,9 @@
 @testable import CmuxMobileSSH
 import NIOSSH
 import Foundation
+#if canImport(Security)
+import Security
+#endif
 import Testing
 
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["CMUX_SSH_LAB"] != nil))
@@ -55,7 +58,49 @@ struct SSHStoreTests {
     }
 
     #if canImport(Security)
-    @Test func keyStoreImportsAndLoadsFromKeychain() async throws {
+    /// Whether this process can write a keychain item the way SSHKeyStore does and read it back, within
+    /// 5 s. A fleet Mac's CI step runs with no login session: every SecItemAdd answers -60008
+    /// (errAuthorizationInternal), or waits in securityd for a password nobody types (a 180 s stall
+    /// on base run 47541346627). The store's own test runs only where a keychain answers (a developer's
+    /// Mac); CmuxAuthRuntime's KeychainStackTokenStoreTests gate the same way.
+    static let keychainWritable = probeKeychain()
+
+    private static func probeKeychain() -> Bool {
+        final class Outcome: @unchecked Sendable {
+            let done = DispatchSemaphore(value: 0)
+            var status: OSStatus = errSecNotAvailable
+        }
+        let outcome = Outcome()
+        Thread.detachNewThread {
+            let scope: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "dev.cmux.ssh.tests.probe-\(UUID().uuidString)",
+                kSecAttrAccount as String: "probe",
+            ]
+            var add = scope
+            add[kSecValueData as String] = Data("probe".utf8)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            add[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+            var status = SecItemAdd(add as CFDictionary, nil)
+            if status == errSecSuccess {
+                var lookup = scope
+                lookup[kSecReturnData as String] = true
+                lookup[kSecMatchLimit as String] = kSecMatchLimitOne
+                lookup[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+                var result: CFTypeRef?
+                status = SecItemCopyMatching(lookup as CFDictionary, &result)
+            }
+            _ = SecItemDelete(scope as CFDictionary)
+            outcome.status = status
+            outcome.done.signal()
+        }
+        // The semaphore orders the write of `status` before this read; a probe that never answers is no keychain.
+        guard outcome.done.wait(timeout: .now() + .seconds(5)) == .success else { return false }
+        return outcome.status == errSecSuccess
+    }
+
+    @Test(.enabled(if: keychainWritable, "no keychain that writes and reads back an item (a CI step with no login session)"))
+    func keyStoreImportsAndLoadsFromKeychain() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-keys-\(UUID().uuidString)")
         let path = dir.appendingPathComponent("k").path
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

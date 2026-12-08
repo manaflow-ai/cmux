@@ -34,8 +34,7 @@ import Testing
         #expect(archive > 0 && menu.items[archive - 1].isSeparatorItem, "Archive does not start the closing section")
         let run = try #require(ActionRegistry.menuRun(of: menu.items[archive]))
         #expect(run.target == target, "Archive does not act on the right-clicked row")
-        let more = try #require(menu.items.first { $0.title == MenuFolder.more.title }?.submenu)
-        #expect(!more.items.contains { ActionRegistry.menuRun(of: $0)?.id == "workspace.toggleArchive" }, "Archive is still in More too")
+        #expect(menu.items.first { $0.title == MenuFolder.more.title } == nil, "workspace menu has no More submenu")
     }
 
     /// Archive adds no top-level row past the menu's cap (`everyMenuKeepsAShortTopLevel`): 12, and 14 for

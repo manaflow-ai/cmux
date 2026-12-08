@@ -8,7 +8,7 @@ import QuartzCore
 import Testing
 
 /// Group headers as glass, side by side with today's look, over a busy wallpaper behind a translucent sidebar (Leo
-/// 2026-11-05: "We can afford to put glass here, so why the f*** do we not have glass for this? ... still keeping the
+/// 2026-11-05: "We can afford to put glass here, so why do we not have glass for this? ... still keeping the
 /// colors, it's just, like, but just make it glassier", "Why is it just one solid opaque block? Why does it not have
 /// any sort of rim at all?", and on no color: "you might as well have it be at least slightly distinguishing from,
 /// like, literally depicting it as if it were unhovered"). Columns: today (the solid bar, an uncolored group drawn as

@@ -48,12 +48,15 @@ public import CmuxNextDesignTokens
         pane?.needsLayout = true
     }
 
-    /// Whether the bar shows now: there is one and the page is a New Tab page.
-    var shows: Bool { view != nil && pane?.model.newTab != nil }
+    /// The page draws its New Tab view: it is a New Tab page, and no start took the view for a chat that has no session yet.
+    private var drawsNewTab: Bool { pane.map { $0.model.newTab != nil && !$0.model.newTabViewLeft } ?? false }
+
+    /// Whether the bar shows now: there is one and the page draws its New Tab view.
+    var shows: Bool { view != nil && drawsNewTab }
 
     private var shownHeight: CGFloat {
         if shows { return max(0, height()) }
-        guard pane?.model.newTab != nil, let reservedHeight else { return 0 }
+        guard drawsNewTab, let reservedHeight else { return 0 }
         return max(0, reservedHeight())
     }
 
@@ -87,7 +90,7 @@ public import CmuxNextDesignTokens
     /// pane clips the frame's point away (the page window shows only inside the content area).
     func pageFrame(in bounds: NSRect) -> NSRect {
         let frame = contentFrame(in: bounds)
-        guard let pane, pane.page?.showsChromium == true else { return frame }
+        guard let pane, pane.page?.engineDecision.engine == .cef else { return frame }
         let band = Self.chromiumFrameBand
         return NSRect(x: frame.minX, y: pane.isFlipped ? frame.minY - band : frame.minY,
                       width: frame.width, height: frame.height + band)

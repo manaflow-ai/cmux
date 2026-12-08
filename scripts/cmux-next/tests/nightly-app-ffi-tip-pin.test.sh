@@ -77,7 +77,7 @@ EOF
 chmod +x "$stub"
 run() { # extra args go to the tip-pin script; a release path that compiles hits the failing stub
   (cd "$repo" && CMUX_APP_FFI_RELEASE_BASE="file://$store" CMUX_NIGHTLY_APP_FFI_POLL_SECONDS=1 \
-    CMUX_SWIFTPM_ARTIFACT_CACHE="$cache" CMUX_NIGHTLY_APP_FFI_BUILD="${CMUX_NIGHTLY_APP_FFI_BUILD:-$failbuild}" \
+    CMUX_SWIFTPM_ARTIFACT_CACHE="$cache" CMUX_SWIFTPM_ARTIFACT_STORE="$cache.store" CMUX_NIGHTLY_APP_FFI_BUILD="${CMUX_NIGHTLY_APP_FFI_BUILD:-$failbuild}" \
     bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh "$@" 2>&1)
 }
 pinned() { python3 -I "$repo/scripts/ci/app_ffi_pin.py" read-pin-file "$repo/Packages/macOS/CmuxNext/app-ffi-pin.json" \
@@ -100,6 +100,9 @@ out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 CMUX_NIGHTLY_APP_FFI_BUILD="$stub" ru
   || fail "a missing release did not build from source: $out"
 [[ "$(pinned)" == "$v2 "* ]] || fail "from-source pin is not the last FFI change: $(pinned)"
 [[ "$out" == *"compiles CCmuxAppFFI from that commit and links it"* ]] || fail "no from-source notice: $out"
+# The from-source zip is in the host's checksum-keyed store, which the Release build seeds its own
+# -packageCachePath cache from (app-build-release.sh seed_build_root_package_cache; run 47487073551).
+ls "$cache.store/sha256/"*.zip >/dev/null 2>&1 || fail "the from-source zip is not in the artifact store"
 [[ "$(git -C "$repo" rev-parse HEAD)" == "$u2" ]] || fail "the script committed"
 [[ "$(cat "$stubdir/built-head")" == "$u2" ]] || fail "the build did not compile the checkout at HEAD: $(cat "$stubdir/built-head")"
 git -C "$repo" diff --quiet "$v2" HEAD -- cmux-tui/crates/cmux-app-ffi \

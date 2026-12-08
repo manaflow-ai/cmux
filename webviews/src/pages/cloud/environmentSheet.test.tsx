@@ -124,6 +124,61 @@ test("summary rows drill in and back to the same draft; Cancel never writes", as
   }
 });
 
+/// Moves the pointer onto `element`, waits out ui/Tooltip's open delay on the real clock, and reads the
+/// tooltip's words (undefined when none opened).
+async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
+  await act(async () => {
+    for (const type of ["pointerover", "pointerenter", "pointermove"])
+      element.dispatchEvent(new dom.window.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    for (const type of ["mouseover", "mouseenter", "mousemove"])
+      element.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
+    const deadline = Date.now() + 5000;
+    while (!document.querySelector('[role="tooltip"]') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const tip = document.querySelector('[role="tooltip"]');
+  // The one tooltip look: the glass label, as a title tooltip draws.
+  if (tip) expect(tip.className).toContain("ui-tooltip ui-glass");
+  return tip?.textContent ?? undefined;
+}
+
+test("a row's whole value is its ui/Tooltip on hover, never a native title", async () => {
+  const mounted = await mount();
+  try {
+    const rows = Array.from(document.querySelectorAll<HTMLButtonElement>("button.env-row"));
+    expect(rows.map((row) => row.querySelector(".env-row-title")?.textContent)).toEqual([
+      "Network access",
+      "Network secrets",
+      "Setup script",
+      "Environment variables",
+    ]);
+    for (const row of rows) {
+      // The row as before: its own classes on a native button, no title.
+      expect(row.type).toBe("button");
+      expect(row.className).toBe("env-drill env-row");
+      expect(row.hasAttribute("title")).toBe(false);
+    }
+    const secrets = rows[1]!;
+    expect(await tooltipOn(secrets)).toBe(secrets.querySelector(".env-row-detail")!.textContent!);
+    expect(secrets.querySelector(".env-row-detail")?.textContent).toContain("PACKAGE_TOKEN");
+  } finally {
+    await mounted.dispose();
+  }
+});
+
+test("the default environment's read-only name is whole in its ui/Tooltip on hover, never a native title", async () => {
+  const mounted = await mount();
+  try {
+    const name = document.querySelector<HTMLInputElement>(".env-field input")!;
+    expect(name.readOnly).toBe(true);
+    expect(name.hasAttribute("title")).toBe(false);
+    expect(await tooltipOn(name)).toBe("Default");
+  } finally {
+    await mounted.dispose();
+  }
+});
+
 test("the checklist entry displays the derived Bash script and backs into the cog overview", async () => {
   const mounted = await mount("script");
   try {

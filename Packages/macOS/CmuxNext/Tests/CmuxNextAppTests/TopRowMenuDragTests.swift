@@ -22,7 +22,7 @@ import Testing
         #expect(!Self.document.isTopRow(LayoutItemID("itm_account")))
     }
 
-    /// The + button's menu (ask-890db939a2, "we want to hide? we want to do something? pick a fucking option"):
+    /// The + button's menu (ask-890db939a2, "we want to hide? we want to do something? pick a option"):
     /// only the rows that make something, no view toggle, no empty folder, no stray separator.
     @Test func thePlusMenuOnlyMakesThings() {
         let makes: Set<ActionID> = ["newBrowserWorkspace", "workspace.newAtTop"]

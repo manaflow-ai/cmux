@@ -3,7 +3,7 @@ import CmuxNextDesign
 
 /// What the cookie import card says (the host localizes it) and the icons
 /// of the browsers it can import from, most used first. One line and the
-/// answers (Leo 2026-11-08: "talks about too much irrelevant shit"); Keep in
+/// answers (Leo 2026-11-08: "talks about too much irrelevant stuff"); Keep in
 /// sync is Settings > Browser > Import (`browser.import.cookieSync`).
 public struct BrowserCookieImportOffer: Equatable {
     public var icons: [NSImage]

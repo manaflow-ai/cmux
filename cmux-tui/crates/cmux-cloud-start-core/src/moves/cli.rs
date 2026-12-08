@@ -43,8 +43,11 @@ pub struct Answer {
     pub transfer_id: Option<String>,
     /// `link sync pull`'s `sync_conflict`: the paths changed on both sides.
     pub conflicts: Vec<String>,
-    /// `link agent move`'s `machine_outdated`: the daemon it is about, `source` or `target`.
+    /// `link agent move`'s `machine_outdated` or call refusal: the daemon it is about, `source` or `target`.
     pub side: Option<String>,
+    /// `link agent move`: the step that failed (`state`, `gate`, `bulk_sync`, `connect`, `begin`,
+    /// `frozen_sync`, `receive`, `copy`, `finish`, `commit`, `give_back`, `resolve`).
+    pub failed_step: Option<String>,
     /// `link machine update`: whether the machine's cmux-tui changed.
     pub updated: bool,
     /// `link machine update`: the build the machine runs after it; with
@@ -171,6 +174,7 @@ pub fn parse(output: &Output) -> (Answer, Option<Map<String, Value>>) {
             _ => Vec::new(),
         },
         side: string(&object, "side"),
+        failed_step: string(&object, "failed_step"),
         updated: boolean(&object, "updated").unwrap_or(false),
         build: string(&object, "build"),
         not_older: boolean(&object, "not_older").unwrap_or(false),
@@ -1109,6 +1113,7 @@ pub fn read(reading: Reading, output: &Output) -> Value {
             if let Some(refusal) = verdict.refusal() {
                 reply.insert("refusal".into(), Value::String(refusal.to_owned()));
             }
+            super::target_ask::name_agent(object.as_ref(), &mut reply);
             reply.insert("verdict".into(), to_value(&verdict));
         }
         Reading::Reservation => {

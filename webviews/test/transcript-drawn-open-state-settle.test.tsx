@@ -2,7 +2,7 @@
 // Placement follows drawn state; one settle (cmuxterm-hq docs/design/transcript-motion-model.md rules
 // 5 and 8, step 1). A height drawn with a row open never places the row once it is closed (or the
 // other way): it left a hole between activity rows (Leo, 2026-11-17: "why is there this big gap when
-// i have shit expanded"). And every motion's end settles the rows: no row keeps an inline translate,
+// i have stuff expanded"). And every motion's end settles the rows: no row keeps an inline translate,
 // and every mounted row is read again.
 import { afterAll, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";

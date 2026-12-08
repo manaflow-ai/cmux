@@ -37,8 +37,9 @@ public struct ChiefSettingsView: View {
     @State private var stopNote: String?
     @State private var muted: Bool
     @State private var receipts: Bool
-    /// ``ChiefAIConsent``: off, the next send asks again.
-    @State private var aiConsent = ChiefAIConsent.isGranted
+    /// ``ChiefAIConsent``: on while an agreement covers the AI services of Chief's engine; off,
+    /// the next send asks again.
+    @State private var aiConsent: Bool
     /// The window's top safe inset (the status bar): Messages' avatar top.
     @State private var windowSafeTop: CGFloat = Self.lastWindowSafeTop
     /// The header row's top at rest, in the window (the list runs under the
@@ -63,6 +64,7 @@ public struct ChiefSettingsView: View {
         _muted = State(initialValue: session.isMuted)
         _receipts = State(initialValue: session.sendsReadReceipts)
         _report = State(initialValue: session.engineReport)
+        _aiConsent = State(initialValue: ChiefAIConsent.isGranted(for: session.aiProviders))
     }
 
     private var hasControl: Bool { session.control != nil }
@@ -107,7 +109,7 @@ public struct ChiefSettingsView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
-        .toolbar(.visible, for: .navigationBar)
+        .navigationBarOwned(.visible)
         .toolbar {
             // Messages' Edit: Chief's name and avatar, on a Mac that sets them.
             if hasControl {
@@ -127,7 +129,11 @@ public struct ChiefSettingsView: View {
         .task(id: hasControl) { await session.watchEngine() }
         // The Computer card reads the Mac's Cloud directory now and each time a Mac (re)connects.
         .task(id: computer.reload(preferring: session.macID)) { await computer.load(preferring: session.macID) }
-        .onChange(of: session.engineReport) { _, newer in if !saving { report = newer } }
+        .onChange(of: session.engineReport) { _, newer in
+            if !saving { report = newer }
+            // Another engine: the switch says whether an agreement covers its AI services.
+            aiConsent = ChiefAIConsent.isGranted(for: session.aiProviders)
+        }
         // Hide Alerts changed elsewhere (Home's pin menu): the switch follows, animated.
         .onChange(of: session.isMuted) { _, on in if muted != on { withAnimation(.default.unlessReduceMotion) { muted = on } } }
         .onChange(of: session.sendsReadReceipts) { _, on in if receipts != on { withAnimation(.default.unlessReduceMotion) { receipts = on } } }
@@ -367,18 +373,19 @@ public struct ChiefSettingsView: View {
     /// withdraw here, and a way to report a reply.
     private var aiSection: some View {
         Section {
+            // Only the person's own flip agrees or withdraws (the footer names who); the switch
+            // following another engine changes nothing stored.
             Toggle(String(localized: "mobile.chief.aiConsent.toggle", defaultValue: "Share Messages with AI", bundle: .module),
-                   isOn: $aiConsent)
+                   isOn: Binding(get: { aiConsent }, set: { on in
+                       aiConsent = on
+                       if on { ChiefAIConsent.agree(to: session.aiProviders) } else { ChiefAIConsent.withdraw() }
+                   }))
                 .tint(Color(uiColor: .systemGreen))
                 .accessibilityIdentifier("chief.settings.aiConsent")
-                .onChange(of: aiConsent) { _, on in ChiefAIConsent.set(on) }
             Button(ChiefReport.title) { ChiefReport.open(conversationID: session.conversationID) }
                 .accessibilityIdentifier("chief.settings.report")
         } footer: {
-            Text(String(format: String(localized: "mobile.chief.aiConsent.footer",
-                                       defaultValue: "Chief's replies come from third-party AI models: %@. With sharing off, Chief asks before your next message. %@",
-                                       bundle: .module),
-                        ChiefAIConsent.providers, ChiefReport.footer))
+            Text(ChiefAIConsent.footer(for: session.aiProviders, report: ChiefReport.footer))
         }
         .listRowBackground(ChiefInfoGeometry.card)
     }
@@ -490,7 +497,8 @@ public struct ChiefSettingsView: View {
             default: break
             }
         }
-        if let backend = error as? ConversationBackendError, backend.code == -1 { return backend.message }
+        // The offline Chief's own reason: -1 while its link comes back, -3 with no Mac to take it.
+        if let backend = error as? ConversationBackendError, backend.code == -1 || backend.code == -3 { return backend.message }
         // No answer from the Mac is not Chief refusing (the old copy blamed Chief for a dropped link).
         switch ChiefEngineProblem(error) {
         case .macUnreachable: return String(localized: "Can't reach your Mac. Make sure it's awake and connected, then try again.")

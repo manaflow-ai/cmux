@@ -14,6 +14,7 @@ fn app_assets_paths_are_only_production_outputs() {
         "/app/highlight-worker.js",
         "/app/image-worker.js",
         "/app/chat-snapshot.js",
+        "/app/nt-boot.js",
         "/app/__snapshot/chat.js",
     ] {
         assert!(asset(path).is_some(), "{path}");

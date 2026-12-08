@@ -6,5 +6,6 @@
   "author": "itp gate cleanup lane (claude opus 5.5, #47146)",
   "owner": "in-tree pages lane (#47146, feat-cmux-next-in-tree-pages)",
   "receipt": "Review (independent-reviewer-opus-47146arch): SHIP at b93445f4a89c19bc89708a37979f6505eb9dcd19",
-  "expiry": "2027-02-28"
+  "expiry": "2027-02-28",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

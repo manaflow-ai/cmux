@@ -143,15 +143,20 @@ export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): Cloud
       });
     } else {
       if (!entry.secretRef) continue;
-      kept.set(`folder:${name}`, { name, scope: "folder", secretRef: entry.secretRef });
+      kept.set(`folder:${name}`, {
+        name,
+        scope: "folder",
+        secretRef: entry.secretRef,
+        ...(entry.secret ? { secret: true as const } : {}),
+      });
     }
   }
   return [...kept.values()];
 }
 
 /// What a Cloud send names from the options: the team only when it is not the active one (the host switches
-/// to it first), a size the plan allows, the snapshot, the environment section's pick (Auto: none; the send
-/// prefers it over the environment chip's), variables that can go, the MCP servers picked.
+/// to it first), a size the plan allows (none picked: none, so the app's Default Machine Size applies), the snapshot, the environment section's pick (Auto: none; the send prefers it over the environment chip's),
+/// variables that can go, the MCP servers picked.
 export function cloudOptionsForSend(
   value: CloudOptionsState,
   plan: CloudPlanView,
@@ -165,7 +170,9 @@ export function cloudOptionsForSend(
   mcpServers?: string[];
 } {
   const activeTeam = teams.find((row) => row.active)?.id;
-  const team = value.team && value.team !== activeTeam ? value.team : undefined;
+  // A team the account no longer lists (a project's remembered pick, chatCloudOptions.ts) goes as none: the active team.
+  const listed = teams.length === 0 || teams.some((row) => row.id === value.team);
+  const team = value.team && value.team !== activeTeam && listed ? value.team : undefined;
   const size = allowedSize(value.size, plan);
   const environment = environmentForStart(value.environment);
   const envVars = sendableEnvVars(value.envVars);

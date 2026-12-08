@@ -92,10 +92,15 @@ extension WorkspaceTabsSource {
         switch kind {
         case .agent:
             // A new chat, ready to type; what is sent waits for the Mac's chat.
+            // Its picker shows the Mac's choices for the chat's agent at once (the last kept, then the Mac's),
+            // on the model the pick named (another agent's model picked in a started chat).
+            let picker = AgentSessionDirectory.shared.newChatPicker?(workspace.macID, Self.harness(option))
+            if case .agent(let start) = Self.kind(of: option) { picker?.preset(start) }
             let source = PendingTabAgentSource(summary: AgentSessionSummary(
                 id: id, name: "New session", harness: tab.harness ?? "claude", agentName: tab.title,
                 cwd: workspace.directory, workspaceTitle: workspace.title, macName: macName, branch: workspace.branch,
-                status: .idle, macID: workspace.macID))
+                status: .idle, macID: workspace.macID),
+                picker: picker)
             source.onPrompt = { [weak self] text, attachments in
                 guard let self, self.newTabsNow[id] != nil else { return }
                 self.newTabsNow[id]?.prompts.append((text, attachments))
@@ -189,9 +194,11 @@ extension WorkspaceTabsSource {
         store.noteOpened(tabID: real, in: workspaceID)
         let ms = Int((Self.uptime - pending.pickedAt) * 1000)
         tabsLog.notice("new tab \(id, privacy: .public) is the Mac's \(real, privacy: .public) \(ms, privacy: .public) ms after the pick")
-        // What was sent while it waited.
-        if tab.kind == .agent, !pending.prompts.isEmpty, let workspace = listedWorkspace {
+        // What was picked and sent while it waited: the picks first, so the first message runs with them.
+        let picks = pending.chat?.picker?.pickIntents ?? []
+        if tab.kind == .agent, !pending.prompts.isEmpty || !picks.isEmpty, let workspace = listedWorkspace {
             let chat = chatStore(tab, workspace)
+            for intent in picks { chat.replayPick(intent) }
             for prompt in pending.prompts { chat.send(prompt: prompt.text, attachments: prompt.attachments) }
         }
         if tab.kind == .browser, let address = pending.address, streamed.isLive {

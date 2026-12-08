@@ -133,7 +133,11 @@ async fn a_chat_carries_its_live_sessions_attention_and_latest_reply() {
     cfg.store.mode = StoreMode::Memory;
     let store = acpmux::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
-    hub.set_harness_homes(HarnessHomes { claude: h.0.join(".claude"), codex: h.0.join(".codex") });
+    hub.set_harness_homes(HarnessHomes {
+        claude: h.0.join(".claude"),
+        codex: h.0.join(".codex"),
+        antigravity: h.0.join("antigravity"),
+    });
     let mut sources = ChatSources {
         home: h.0.clone(),
         acpmux_home: h.0.join(".acpmux"),
