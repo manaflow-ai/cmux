@@ -992,7 +992,8 @@ html.cmux-immersive cmux-live-note {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 240px;
+  /* Five agents fit without scrolling: overlay scrollbars hide a fifth row below a shorter list. */
+  max-height: min(310px, 44vh);
   overflow-y: auto;
 }
 
