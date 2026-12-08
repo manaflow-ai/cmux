@@ -175,6 +175,78 @@ def summarize(runs: list, meta: dict | None = None) -> dict:
     return out
 
 
+SCROLL_NOISE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "large_session_scroll_noise.json")
+# The scenarios a verify must have measured on head once base measured them (the lane ran): a person's scroll, idle
+# and under load. The others (collapsed, pinned, burst, after the relaunch) are judged when present.
+SCROLL_REQUIRED = ("idle_flick", "stress_flick")
+
+
+def scroll_rules(path: str | None = None) -> dict:
+    """The scroll gate's thresholds: {"<scenario>.<metric>": {"pct", "abs"}} from large_session_scroll_noise.json
+    (large_session_scroll_noise.py wrote it from control runs: one build measured again and again). {} when unread."""
+    try:
+        with open(path or SCROLL_NOISE_FILE) as handle:
+            rules = json.load(handle).get("thresholds")
+        return rules if isinstance(rules, dict) else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def scroll_noise(sides: list, factor: float = 1.5) -> dict:
+    """Thresholds from control runs (pure). `sides` is a list of {metric: [values of one build on one host]}, each of
+    three or more runs. For every `<arm>.scroll_frames.<scenario>.<metric>` the noise is the widest range one build
+    showed, as a share of its median and in the metric's own unit; the threshold is `factor` times each (at least
+    10% and at least 1), so a head is called worse only when it is further from base than any control build was from
+    itself, by half again. The arm is dropped from the name only for the arm the runs measured: the keys keep it."""
+    seen: dict = {}
+    for side in sides:
+        for metric, values in side.items():
+            values = [v for v in values if number(v) is not None]
+            if ".scroll_frames." not in metric or len(values) < 3:
+                continue
+            mid, wide = statistics.median(values), max(values) - min(values)
+            entry = seen.setdefault(metric, {"pct": 0.0, "abs": 0.0, "runs": 0, "medians": []})
+            entry["abs"] = max(entry["abs"], wide)
+            entry["pct"] = max(entry["pct"], wide / abs(mid) * 100 if mid else 0.0)
+            entry["runs"] += len(values)
+            entry["medians"].append(round(mid, 3))
+    return {metric: {"pct": round(max(STABLE_PCT, entry["pct"] * factor), 1), "abs": round(max(STABLE_ABS, entry["abs"] * factor), 3),
+                     "control_range_pct": round(entry["pct"], 1), "control_range_abs": round(entry["abs"], 3),
+                     "control_runs": entry["runs"], "control_medians": entry["medians"]}
+            for metric, entry in sorted(seen.items())}
+
+
+def scroll_gate(metrics: dict, rules: dict) -> dict:
+    """The scroll-frames verdict of a base-against-head run (pure). A metric with a threshold is worse when head's
+    median is over base's by more than the threshold's share of base and by more than its absolute floor, with head's
+    whole range past base's. A required scenario base measured and head did not is `not_measured` (never a pass); a run
+    whose lane did not run on either side is `ran: False` and judges nothing."""
+    names = sorted(m for m in metrics if ".scroll_frames." in m)
+    ran = bool(names)
+    judged, bad, missing = [], [], []
+    for metric in names:
+        entry, rule = metrics[metric], rules.get(metric)
+        base, head = entry.get("base") or {}, entry.get("head") or {}
+        arm, _, scenario, key = metric.split(".", 3)
+        if base.get("n") and not head.get("n") and scenario in SCROLL_REQUIRED and key == "dropped_pct":
+            missing.append(metric)
+        if not rule or not base.get("n") or not head.get("n"):
+            continue
+        judged.append(metric)
+        delta = head["median"] - base["median"]
+        allowed = max(number(rule.get("abs")) or STABLE_ABS, abs(base["median"]) * (number(rule.get("pct")) or CHANGE_PCT) / 100)
+        if delta > allowed and head["min"] > base["max"]:
+            bad.append({"metric": metric, "base": base["median"], "head": head["median"], "allowed_over_base": round(allowed, 3),
+                        "delta_pct": round(delta / abs(base["median"]) * 100, 1) if base["median"] else None})
+    headline = {}
+    for metric in names:
+        arm, _, scenario, key = metric.split(".", 3)
+        if key in ("dropped_pct", "long_frames_pct", "worst_ms", "main_p95_ms") and scenario in ("idle_flick", "stress_flick", "stress_slow"):
+            headline[metric] = {s: (metrics[metric].get(s) or {}).get("median") for s in ("base", "head")}
+    return {"ran": ran, "judged": len(judged), "thresholds": len(rules), "worse": sorted(bad, key=lambda r: -(r["delta_pct"] or 0)),
+            "not_measured": missing, "headline": headline}
+
+
 HIGHER_IS_BETTER = ("steps_per_s", "turns_per_s")
 
 
@@ -189,13 +261,13 @@ def worse(metric: str, base: dict, head: dict) -> bool:
     return bool(apart and delta > STABLE_ABS and delta > abs(base["median"]) * CHANGE_PCT / 100)
 
 
-def verify(summary: dict, stable: list | None, target: str | None, pr: str | None) -> dict:
+def verify(summary: dict, stable: list | None, target: str | None, pr: str | None, scroll: dict | None = None) -> dict:
     """One pull request's verdict from a base-against-head run (pure). It passes only when the app launched and
     stayed up on both sides, the head's state was correct and no agent died, no metric known to hold still is worse on
     head, and its target metric (when the author named one) moved by more than the noise. `stable`: the metric names
     a three-run noise measurement found stable; without it only counts are judged, and the page says so."""
     metrics, runs = summary["metrics"], summary["runs"]
-    judged = [m for m in metrics if (m in set(stable) if stable else metrics[m]["kind"] == "count")]
+    judged = [m for m in metrics if ".scroll_frames." not in m and (m in set(stable) if stable else metrics[m]["kind"] == "count")]
     bad = sorted((m for m in judged if worse(m, metrics[m].get("base") or {}, metrics[m].get("head") or {})),
                  key=lambda m: -abs(metrics[m].get("delta_pct") or 0))
     lines = {}
@@ -227,6 +299,16 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
             reasons.append(f"{text}: not measured on head (not measured never passes)")
     if bad:
         reasons.append(f"{len(bad)} metrics worse than base beyond the noise, the largest {bad[0]}")
+    # Sidebar scroll frames (large_session_lane_scroll_frames.py), against thresholds taken from control runs.
+    frames = out["scroll_frames"] = scroll_gate(metrics, scroll_rules() if scroll is None else scroll)
+    if frames["worse"]:
+        first = frames["worse"][0]
+        reasons.append(f"{len(frames['worse'])} sidebar scroll-frame metrics worse than base beyond the control noise, the largest "
+                       f"{first['metric']} ({first['base']:g} then {first['head']:g}, allowed {first['allowed_over_base']:g} over base)")
+    if frames["not_measured"]:
+        reasons.append(f"sidebar scroll frames: not measured on head ({', '.join(frames['not_measured'][:3])}); not measured never passes")
+    if frames["ran"] and not frames["judged"]:
+        reasons.append("sidebar scroll frames ran and no threshold judged them (large_session_scroll_noise.json unread or empty)")
     if target and not out["target"]["moved_as_claimed"]:
         reasons.append(f"the target row {target} did not move by more than the noise" if out["target"]["found"] else f"no metric named {target}")
     out["verdict"] = "pass" if not reasons else "fail"
@@ -321,13 +403,24 @@ def page(summary: dict) -> str:
                 ["churn stall ms per minute, large arm (base, head)", f"{fmt(check['churn_stall_ms_per_min_large']['base'])}, {fmt(check['churn_stall_ms_per_min_large']['head'])}"],
                 ["sidebar conformance diffs (base, head)", "; ".join(f"{arm} {fmt(v['base'])}, {fmt(v['head'])}" for arm, v in check["conformance_diffs"].items())],
                 ["worse than base beyond the noise", f"{check['worse_total']} of {check['judged_metrics']} judged ({fmt(check['judged_by'])})"]]
+        frames = check.get("scroll_frames") or {}
+        if frames.get("ran"):
+            rows.append(["sidebar scroll frames worse beyond the control noise",
+                         f"{len(frames['worse'])} of {frames['judged']} judged; not measured on head: {len(frames['not_measured'])}"])
+            for metric, pair in sorted(frames.get("headline", {}).items()):
+                rows.append([fmt(metric) + " (base, head)", f"{fmt(pair['base'])}, {fmt(pair['head'])}"])
+        else:
+            rows.append(["sidebar scroll frames", "the scroll_frames lane did not run in this check"])
         if check.get("target"):
             t = check["target"]
             rows.append([f"target row {fmt(t['metric'])}", f"{fmt(t['base'])} then {fmt(t['head'])} ({fmt(t['delta_pct'])}%): moved as claimed: {fmt(t['moved_as_claimed'])}"])
         parts.append(f"<h2>Verify{' #' + fmt(check['pr']) if check.get('pr') else ''}: <b class='{check['verdict']}'>{check['verdict'].upper()}</b></h2>"
                      f"<p>{fmt(check['kind'])}." + "".join(f"<br>{fmt(r)}" for r in check["reasons"]) + "</p>" + table(["check", "result"], rows)
                      + (table(["worse on head", "base", "head", "change"], [[fmt(w["metric"]), fmt(w["base"]), fmt(w["head"]), f"{fmt(w['delta_pct'])}%"]
-                                                                            for w in check["worse"]]) if check["worse"] else ""))
+                                                                            for w in check["worse"]]) if check["worse"] else "")
+                     + (table(["scroll frames worse on head", "base", "head", "allowed over base", "change"],
+                              [[fmt(w["metric"]), fmt(w["base"]), fmt(w["head"]), fmt(w["allowed_over_base"]), f"{fmt(w['delta_pct'])}%"]
+                               for w in frames["worse"]]) if frames.get("worse") else ""))
     launch = summary.get("launch") or {}
     if launch:
         parts.append(f"<p><b class='{'pass' if launch.get('launch_ok') else 'fail'}'>launch_ok: {fmt(launch.get('launch_ok'))}</b>: "

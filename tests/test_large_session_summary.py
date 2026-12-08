@@ -170,5 +170,96 @@ class Summarize(unittest.TestCase):
             self.assertEqual(summary.main(["--run", folder]), 1)  # no report: not a success
 
 
+
+def scroll_report(dropped, worst=40.0, rows=0.0, scenarios=("idle_flick", "stress_flick")):
+    body = report()
+    body["arms"]["large"]["competitors"] = {"scroll_frames": {"summary": {
+        name: {"frames": 900, "dropped_pct": dropped, "worst_ms": worst, "rows_walked_per_frame": rows} for name in scenarios}}}
+    return body
+
+
+def scroll_runs(base, head, **more):
+    return ([{"side": "base", "n": i + 1, "report": scroll_report(v)} for i, v in enumerate(base)]
+            + [{"side": "head", "n": i + 1, "report": scroll_report(v, **more)} for i, v in enumerate(head)])
+
+
+class ScrollFrames(unittest.TestCase):
+    RULES = {"large.scroll_frames.stress_flick.dropped_pct": {"pct": 30.0, "abs": 2.0},
+             "large.scroll_frames.idle_flick.dropped_pct": {"pct": 30.0, "abs": 2.0},
+             "large.scroll_frames.stress_flick.rows_walked_per_frame": {"pct": 10.0, "abs": 1.0}}
+
+    def test_the_lane_s_numbers_are_metrics(self):
+        flat = summary.flatten(scroll_report(12.5))
+        self.assertEqual(flat["large.scroll_frames.stress_flick.dropped_pct"], 12.5)
+        self.assertEqual(flat["large.scroll_frames.idle_flick.worst_ms"], 40.0)
+
+    def test_thresholds_are_one_and_a_half_times_the_widest_control_range(self):
+        rules = summary.scroll_noise([{"large.scroll_frames.stress_flick.dropped_pct": [10.0, 12.0, 11.0]},
+                                      {"large.scroll_frames.stress_flick.dropped_pct": [20.0, 26.0, 24.0],
+                                       "large.scroll_frames.stress_flick.worst_ms": [50.0, 50.0]}])
+        rule = rules["large.scroll_frames.stress_flick.dropped_pct"]
+        self.assertEqual(rule["control_range_abs"], 6.0)
+        self.assertEqual(rule["abs"], 9.0)
+        self.assertEqual(rule["pct"], 37.5)  # 6 of a median of 24 is 25%, times 1.5
+        self.assertNotIn("large.scroll_frames.stress_flick.worst_ms", rules)  # two runs say nothing about noise
+
+    def test_a_head_inside_the_control_noise_is_not_worse(self):
+        gate = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [12.5]))["metrics"], self.RULES)
+        self.assertTrue(gate["ran"])
+        self.assertEqual(gate["worse"], [])
+        self.assertEqual(gate["judged"], 3)
+
+    def test_a_head_past_the_control_noise_is_worse_and_fails_the_verify(self):
+        made = summary.summarize(scroll_runs([10.0], [14.0]))
+        made["launch"] = {"launch_ok": True, "crash_reports": []}
+        check = summary.verify(made, None, None, "1", scroll=self.RULES)
+        self.assertEqual([w["metric"] for w in check["scroll_frames"]["worse"]],
+                         ["large.scroll_frames.idle_flick.dropped_pct", "large.scroll_frames.stress_flick.dropped_pct"])
+        self.assertEqual(check["verdict"], "fail")
+        self.assertTrue(any("scroll-frame" in reason for reason in check["reasons"]))
+
+    def test_whole_list_work_per_frame_is_worse_whatever_the_frames_say(self):
+        gate = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [10.0], rows=1500.0))["metrics"], self.RULES)
+        self.assertEqual([w["metric"] for w in gate["worse"]], ["large.scroll_frames.stress_flick.rows_walked_per_frame"])
+
+    def test_a_scenario_base_measured_and_head_did_not_never_passes(self):
+        made = summary.summarize(scroll_runs([10.0], [10.0], scenarios=("idle_flick",)))
+        made["launch"] = {"launch_ok": True, "crash_reports": []}
+        check = summary.verify(made, None, None, "1", scroll=self.RULES)
+        self.assertEqual(check["scroll_frames"]["not_measured"], ["large.scroll_frames.stress_flick.dropped_pct"])
+        self.assertEqual(check["verdict"], "fail")
+
+    def test_a_check_without_the_lane_judges_no_scroll_frames(self):
+        made = summary.summarize([{"side": "base", "n": 1, "report": report()}, {"side": "head", "n": 1, "report": report()}])
+        gate = summary.scroll_gate(made["metrics"], self.RULES)
+        self.assertEqual((gate["ran"], gate["judged"], gate["worse"], gate["not_measured"]), (False, 0, [], []))
+
+    def test_with_three_runs_a_side_overlapping_ranges_are_not_worse(self):
+        gate = summary.scroll_gate(summary.summarize(scroll_runs([10.0, 11.0, 16.0], [15.0, 15.5, 16.5]))["metrics"], self.RULES)
+        self.assertEqual(gate["worse"], [])
+
+
+class ScrollLane(unittest.TestCase):
+    def setUp(self):
+        import importlib
+        self.lane = importlib.import_module("large_session_lane_scroll_frames")
+
+    def test_dropped_refreshes_and_long_frames_are_counted_from_the_intervals(self):
+        row = self.lane.frame_metrics({"refresh_ms": 16.667, "running": True,
+                                       "intervals_ms": [16.67] * 6 + [33.33, 50.0, 16.67, 100.0],
+                                       "main_ms": [2.0] * 6 + [20.0, 40.0, 2.0, 90.0]})
+        self.assertEqual((row["frames"], row["dropped_slots"], row["expected_frames"]), (10, 8, 18))
+        self.assertEqual((row["long_frames"], row["very_long_frames"]), (3, 2))
+        self.assertEqual(row["worst_ms"], 100.0)
+        self.assertEqual(row["main_over_refresh"], 3)
+        self.assertAlmostEqual(row["dropped_pct"], 44.44, places=2)
+
+    def test_a_window_with_no_frame_is_unmeasured_not_zero(self):
+        row = self.lane.frame_metrics({"error": "unknown method"})
+        self.assertIsNone(row["frames"])
+        self.assertNotIn("dropped_pct", row)
+        self.assertEqual(self.lane.summary({"idle_flick": row}), {"idle_flick": {}})
+
+
 if __name__ == "__main__":
     unittest.main()
