@@ -404,30 +404,59 @@ class ShimPace(unittest.TestCase):
         self.assertIn("rand() * 30", shim)
 
 
+READ_POOL_ENV = "CI_READ_POOL_TOKENS"
+READ_POOL_VALUE = " ".join(f"${{{{ secrets.CI_READ_POOL_TOKEN_{i} }}}}" for i in range(1, 4))
+JOB_TOKEN = re.compile(r"\b(?:github\s*\.\s*token|secrets\s*\.\s*github_token)\b", re.IGNORECASE)
+
+
+def read_pool_jobs(document: dict) -> set[str]:
+    import yaml
+    from test_ci_fork_runner_routing import SECRET_MARKER
+
+    events = document.get("on") or {}
+    triggers = {events} if isinstance(events, str) else set(events)
+    if triggers & {"pull_request_target", "workflow_call"}:
+        return set()
+
+    shared_env = document.get("env", {})
+    jobs = set()
+    for name, job in document.get("jobs", {}).items():
+        if "runs-on" not in job:
+            continue
+        job_env = job.get("env", {}).copy()
+        job_env.pop(READ_POOL_ENV, None)
+        logger = job_env.get("BASH_ENV", shared_env.get("BASH_ENV", ""))
+        body = yaml.safe_dump([shared_env, dict(job, env=job_env)], sort_keys=False, width=100000)
+        if "api-call-log" in logger and SECRET_MARKER.search(body) and JOB_TOKEN.search(body):
+            jobs.add(name)
+    return jobs
+
 
 class ReadSpillWiring(unittest.TestCase):
-    """Every workflow that spends the job token and loads the log hands the shim the CI read pool; a
-    pull_request_target workflow never does (it may run a fork's code with this repository's secrets)."""
-
-    def test_job_token_workflows_set_the_read_pool_and_pull_request_target_ones_never(self) -> None:
-        import re
-        import yaml  # noqa: PLC0415
+    def test_read_pool_is_scoped_to_existing_secret_jobs_that_log_job_token_calls(self) -> None:
+        import yaml
 
         missing, leaked = [], []
         for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
-            text = path.read_text()
-            doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
-            on = doc.get("on") or {}
-            triggers = [on] if isinstance(on, str) else list(on)
-            env = doc.get("env") if isinstance(doc.get("env"), dict) else {}
-            if "pull_request_target" in triggers:
-                if "CI_READ_POOL_TOKEN" in text:
-                    leaked.append(path.name)
-            elif "BASH_ENV" in env and re.search(r"github\.token|secrets\.GITHUB_TOKEN", text) and \
-                    "CI_READ_POOL_TOKENS" not in env:
-                missing.append(path.name)
-        self.assertEqual(leaked, [], "a pull_request_target workflow must not get CI_READ_POOL_TOKEN_*")
-        self.assertEqual(missing, [], "set the top-level CI_READ_POOL_TOKENS the others set (copy it from ci.yml)")
+            text = path.read_text(encoding="utf-8")
+            document = yaml.load(text, Loader=yaml.BaseLoader) or {}
+            eligible = read_pool_jobs(document)
+            placed = 0
+            for name in sorted(eligible):
+                job = document["jobs"][name]
+                if job.get("env", {}).get(READ_POOL_ENV) == READ_POOL_VALUE:
+                    placed += 1
+                else:
+                    missing.append(f"{path.name}:{name}")
+
+            # A wired job has one env key and three secret references. Any extra
+            # reference could pass the pool into a reusable workflow or another job.
+            if len(re.findall(r"\bCI_READ_POOL_TOKEN(?:S|_[123])\b", text, re.IGNORECASE)) != placed * 4:
+                leaked.append(path.name)
+
+        self.assertEqual(leaked, [], "read pool references belong only in eligible job env blocks")
+        self.assertEqual(missing, [], "add the read pool env to the existing secret jobs listed")
+
 
 if __name__ == "__main__":
     unittest.main()
