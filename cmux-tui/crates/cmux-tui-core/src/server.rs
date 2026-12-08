@@ -131,7 +131,7 @@ mod list_workspaces_page;
 use list_workspaces_page::*;
 #[path = "server/list_workspaces_delta.rs"]
 pub(crate) mod list_workspaces_delta;
-use list_workspaces_delta::WORKSPACE_LIST_DELTA_CAPABILITY;
+use list_workspaces_delta::{WORKSPACE_LIST_DELTA_CAPABILITY, WORKSPACE_LIST_SYNC_CAPABILITY};
 #[cfg(unix)]
 mod agent_cli_intents;
 #[cfg(unix)]
