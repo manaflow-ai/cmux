@@ -94,9 +94,9 @@ export function ModelConnectionDialog({
   }, []);
   const connection = rowAction?.connection;
   const directClaude = provider?.kind === "claude-login" || (provider?.id === "claude-login" && !target);
-  const standaloneChatGPT = models?.personal.connections.some(
-    (row) => row.id === target && row.kind === "chatgpt-plan",
-  );
+  const dialogKey = JSON.stringify([visit, provider?.id, target, edit?.id, rowAction?.kind, connection?.id]);
+  const [deviceFallbackKey, setDeviceFallbackKey] = useState<string | null>(null);
+  const useChatGPTDeviceFallback = deviceFallbackKey === dialogKey;
   const localClaudeUnavailable =
     !cloud && directClaude
       ? models?.claudeLogin?.error === "update_claude"
@@ -106,6 +106,10 @@ export function ModelConnectionDialog({
           : undefined
       : undefined;
   const browserPending = allowChatGPTBrowser && !!models?.chatgpt.attempt;
+  const chatgptDeviceRunning =
+    provider?.id === "chatgpt" && devicePending && (models?.deviceProvider ?? "chatgpt") === "chatgpt";
+  const showChatGPTDevice =
+    provider?.id === "chatgpt" && !browserPending && (useChatGPTDeviceFallback || chatgptDeviceRunning);
   const accountFamily =
     !cloud &&
     !useSettingsClaudeLogin &&
@@ -115,7 +119,7 @@ export function ModelConnectionDialog({
     !localClaudeUnavailable
       ? directClaude
         ? "claude"
-        : (provider?.id === "chatgpt" && !standaloneChatGPT) || provider?.id === "codex-login"
+        : provider?.id === "codex-login"
           ? "codex"
           : undefined
       : undefined;
@@ -183,11 +187,7 @@ export function ModelConnectionDialog({
       }}
     >
       {(provider || rowAction) && models && (
-        <div
-          key={JSON.stringify([visit, provider?.id, target, edit?.id, rowAction?.kind, connection?.id])}
-          className="models-dialog-content"
-          data-models-dialog={provider?.id ?? rowAction?.kind}
-        >
+        <div key={dialogKey} className="models-dialog-content" data-models-dialog={provider?.id ?? rowAction?.kind}>
           <div className="models-dialog-heading" ref={focusHeading} tabIndex={-1}>
             {mark && <ModelProviderMark mark={mark} large />}
             <DialogTitle>{title}</DialogTitle>
@@ -216,9 +216,11 @@ export function ModelConnectionDialog({
                     ? cloud
                       ? "settingsWindow.models.claude.cloudBody"
                       : "settingsWindow.models.dialog.claude.description"
-                    : !cloud && provider.kind === "subscription" && isGoogleSignIn(provider.signIn)
-                      ? "settingsWindow.models.dialog.antigravity.description"
-                      : provider.dialog.description,
+                    : provider.id === "chatgpt" && !showChatGPTDevice
+                      ? "settingsWindow.models.dialog.codex-login.description"
+                      : !cloud && provider.kind === "subscription" && isGoogleSignIn(provider.signIn)
+                        ? "settingsWindow.models.dialog.antigravity.description"
+                        : provider.dialog.description,
                 )}
               </DialogDescription>
             )}
@@ -324,8 +326,31 @@ export function ModelConnectionDialog({
           {!accountFamily &&
             provider?.kind === "subscription" &&
             !directClaude &&
-            !browserPending &&
-            (cloud && (provider.id === "antigravity" || provider.id === "gemini") ? (
+            (provider.id === "chatgpt" ? (
+              showChatGPTDevice ? (
+                <ChatGPTDeviceForm
+                  signIn="chatgpt"
+                  models={models}
+                  busy={busy}
+                  run={run}
+                  onClose={onClose}
+                  onCancel={onDismiss}
+                  target={target}
+                  error={error}
+                />
+              ) : (
+                <ChatGPTBrowserForm
+                  models={models}
+                  busy={busy}
+                  failure={error}
+                  target={target}
+                  run={run}
+                  onClose={onClose}
+                  onCancel={onDismiss}
+                  onUseDeviceCode={() => setDeviceFallbackKey(dialogKey)}
+                />
+              )
+            ) : cloud && (provider.id === "antigravity" || provider.id === "gemini") ? (
               <GoogleLoginForm
                 agent={provider.id}
                 models={models}
@@ -358,11 +383,6 @@ export function ModelConnectionDialog({
                 onCancel={onDismiss}
               />
             ))}
-          {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
-              browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
-          {browserPending && !devicePending && !accountSignIn.running && (
-            <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
-          )}
         </div>
       )}
     </Dialog>

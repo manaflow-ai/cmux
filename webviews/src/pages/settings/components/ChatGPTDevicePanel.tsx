@@ -20,61 +20,109 @@ export function ChatGPTBrowserForm({
   models,
   busy,
   failure,
+  target,
   run,
   onClose,
+  onCancel,
+  onUseDeviceCode,
 }: {
   models: ModelsState;
   busy: boolean;
   failure: string | null;
+  target?: string;
   run: Run;
   onClose(): void;
+  onCancel(): void;
+  onUseDeviceCode?(): void;
 }) {
-  const { attempt, error } = models.chatgpt;
+  const chatgpt = models.chatgpt;
+  const matchingTarget = (chatgpt.target ?? undefined) === target;
+  const attempt = matchingTarget ? chatgpt.attempt : null;
+  const initialChatGPT = useRef(chatgpt);
+  const initialConnections = useRef(models.personal.connections);
   const [started, setStarted] = useState(!!attempt);
+  const [sawAttempt, setSawAttempt] = useState(!!attempt);
+  const cancelledRef = useRef(false);
+  if (attempt && !sawAttempt) setSawAttempt(true);
   const [existing] = useState(
-    () => new Set(models.personal.connections.filter(({ kind }) => kind === "chatgpt-plan").map(({ id }) => id)),
+    () =>
+      new Set(
+        models.personal.connections.filter((row) => row.kind === "chatgpt-plan" && row.signedIn).map(({ id }) => id),
+      ),
   );
-  const connected =
+  const account = target
+    ? models.personal.connections.find((row) => row.kind === "chatgpt-plan" && row.id === target)
+    : undefined;
+  const activeError =
+    matchingTarget && chatgpt.error && (!target || (started && chatgpt !== initialChatGPT.current))
+      ? chatgpt.error
+      : null;
+  const errorMessage = activeError
+    ? chatgptErrorText(activeError, { actual: chatgpt.actual, expected: chatgpt.expected })
+    : failure;
+  const completed =
     started &&
     !attempt &&
-    !error &&
-    models.personal.connections.some((row) => row.kind === "chatgpt-plan" && row.signedIn && !existing.has(row.id));
+    !activeError &&
+    !failure &&
+    !cancelledRef.current &&
+    (target
+      ? !!account?.signedIn &&
+        (!existing.has(target) || (sawAttempt && models.personal.connections !== initialConnections.current))
+      : models.personal.connections.some(
+          (row) => row.kind === "chatgpt-plan" && row.signedIn && !existing.has(row.id),
+        ) ||
+        (sawAttempt &&
+          models.personal.connections !== initialConnections.current &&
+          models.personal.connections.some((row) => row.kind === "chatgpt-plan" && row.signedIn)));
   const close = useEffectEvent(onClose);
   useEffect(() => {
-    if (connected) close();
-  }, [connected]);
+    if (completed) close();
+  }, [completed]);
 
-  if (attempt) {
-    return (
-      <div className="models-form" data-chatgpt="pending">
-        <SignInWaiting>{t("connect.codex.signingIn")}</SignInWaiting>
+  const cancel = () => {
+    cancelledRef.current = true;
+    onCancel();
+  };
+
+  return (
+    <form
+      className="models-form"
+      data-models-way="chatgpt"
+      data-chatgpt={attempt ? "pending" : errorMessage ? "error" : "browser"}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (busy || attempt) return;
+        cancelledRef.current = false;
+        setStarted(true);
+        void run({ action: "connectChatGPT", ...(target ? { id: target } : {}) });
+      }}
+    >
+      {account?.email && (
+        <output className="row-help">{t("settingsWindow.models.chatgpt.deviceSignedIn", account.email)}</output>
+      )}
+      {attempt && <SignInWaiting>{t("connect.codex.signingIn")}</SignInWaiting>}
+      {errorMessage && <ConnectionError>{errorMessage}</ConnectionError>}
+      {errorMessage && !attempt && onUseDeviceCode && (
         <Button
           type="button"
-          className="button"
-          data-models-action="cancelChatGPT"
-          onClick={() => void run({ action: "cancelChatGPT" })}
+          variant="ghost"
+          size="sm"
+          data-models-action="useChatGPTDevice"
+          disabled={busy}
+          onClick={onUseDeviceCode}
         >
-          {t("settingsWindow.cancel")}
+          {t("settingsWindow.models.chatgpt.useDeviceCode")}
         </Button>
-      </div>
-    );
-  }
-  return (
-    <div className="models-form" data-chatgpt={error ? "error" : "browser"}>
-      {(error || failure) && <ConnectionError>{error ? chatgptErrorText(error) : failure}</ConnectionError>}
-      <Button
-        type="button"
-        className="button"
-        data-models-action={error || failure ? "retryChatGPT" : "connectChatGPT"}
-        disabled={busy}
-        onClick={() => {
-          setStarted(true);
-          void run({ action: "connectChatGPT" });
-        }}
-      >
-        {t(error || failure ? "settingsWindow.models.tryAgain" : "settingsWindow.cloud.chatgpt.signIn")}
-      </Button>
-    </div>
+      )}
+      <ConnectionFooter
+        onClose={cancel}
+        busy={busy}
+        failed={!attempt && !!errorMessage}
+        connectAction="connectChatGPT"
+        loading={!!attempt || busy}
+      />
+    </form>
   );
 }
 

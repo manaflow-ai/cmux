@@ -1,7 +1,7 @@
 // User-visible behavior of Settings > Models and its connection dialogs.
 import { afterAll, afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
-import { chatgptDeviceError, mockChatGPTDevice, mockModels, runMockModels, advanceMockClaudeToken } from "./mockModels";
+import { mockChatGPTDevice, mockModels, runMockModels, advanceMockClaudeToken } from "./mockModels";
 import type { ModelsState } from "./ops";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
@@ -167,42 +167,29 @@ test("subscription rows keep their type and account details without Cloud contro
   expect(items.every((item) => item.querySelector("svg"))).toBe(true);
 });
 
-test("Connect requests browser approval, displays the device code and closes on success", async () => {
+test("Connect starts ChatGPT browser sign-in, waits for approval, and closes on success", async () => {
   const rendered = await render(mockModels.macOnly, "/settings/cloud?provider=codex&open=1");
   expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
   expect(rendered.provider.modelRuns).toEqual([]);
   await press(panel()!.querySelector(".models-dialog-heading")!, "Enter");
   await settle();
-  const waiting = panel()!.querySelector('[data-chatgpt-device="waiting"]')!;
-  expect(waiting.querySelector("code")?.textContent).toBe("MOCK-1234");
-  expect(waiting.querySelector("[data-chatgpt-device-remaining]")?.textContent).toMatch(/^\d{1,2}:\d{2}$/);
-  expect(waiting.textContent).toContain("Waiting for sign-in to complete");
-  expect(waiting.querySelector("a")?.getAttribute("href")).toBe("https://auth.openai.com/codex/device");
-  expect(action(waiting, "connectChatGPTDevice")?.disabled).toBe(true);
-  const copy = [...waiting.querySelectorAll("button")].find((button) => button.textContent === "Copy")!;
-  await click(copy);
-  expect(rendered.provider.clipboard === "MOCK-1234").toBe(true);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
+  const waiting = panel()!.querySelector('[data-chatgpt="pending"]')!;
+  expect(waiting.textContent).toContain("Waiting for you to sign in to ChatGPT");
+  expect(action(waiting, "connectChatGPT")?.disabled).toBe(true);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
 
-  jest.useFakeTimers();
-  try {
-    const { personal } = mockModels.chatgptForCloud;
-    const original = personal.connections.find((c) => c.kind === "chatgpt-plan")!;
-    const connection = { ...original, id: "chatgpt-2", email: "other@example.com" };
-    await act(async () =>
-      rendered.provider.setModels({
-        ...mockModels.chatgptForCloud,
-        personal: { ...personal, connections: [...personal.connections, connection] },
-        chatgptDevice: { phase: "connected", id: connection.id },
-      }),
-    );
-    expect(panel()?.textContent).toContain("Signed in as other@example.com");
-    expect(detail(rendered, "chatgpt-2")?.textContent).toBe("Subscription");
-    await act(async () => jest.advanceTimersByTime(1500));
-    expect(panel()).toBeNull();
-  } finally {
-    jest.useRealTimers();
-  }
+  const { personal } = mockModels.chatgptForCloud;
+  const original = personal.connections.find((c) => c.kind === "chatgpt-plan")!;
+  const connection = { ...original, id: "chatgpt-2", email: "other@example.com" };
+  await act(async () =>
+    rendered.provider.setModels({
+      ...mockModels.chatgptForCloud,
+      personal: { ...personal, connections: [...personal.connections, connection] },
+      chatgpt: { attempt: null, error: null },
+    }),
+  );
+  expect(panel()).toBeNull();
+  expect(detail(rendered, "chatgpt-2")?.textContent).toBe("Subscription");
 });
 
 test("reconnecting a standalone ChatGPT row uses that account", async () => {
@@ -213,15 +200,14 @@ test("reconnecting a standalone ChatGPT row uses that account", async () => {
     {
       ...mockModels.chatgptForCloud,
       personal: { ...personal, connections: [first, second] },
-      chatgptDevice: { phase: "connected", id: first.id },
     },
     "/settings/cloud",
   );
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt-2"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
   expect(panel()?.textContent).toContain("Signed in as other@example.com");
-  await click(action(panel()!, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: second.id, openBrowser: true }]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: second.id }]);
 });
 
 test.each([false, true])(
@@ -232,9 +218,9 @@ test.each([false, true])(
     plan.enabled = false;
     const rendered = await render(models, cloud ? "/settings/cloud" : "/settings/models");
     await chooseAction(rendered, plan.id, "signInAgain");
-    await click(action(panel()!, "connectChatGPTDevice")!);
+    await click(action(panel()!, "connectChatGPT")!);
     expect(rendered.provider.modelRuns).toEqual([
-      { action: "connectChatGPTDevice", id: plan.id, openBrowser: true, ...(cloud && { servesCloud: true }) },
+      { action: "connectChatGPT", id: plan.id, ...(cloud && { servesCloud: true }) },
     ]);
   },
 );
@@ -245,12 +231,9 @@ test("Cloud reauthentication of a disabled ChatGPT plan does not request turning
   plan.enabled = false;
   const rendered = await render(models, "/settings/cloud");
   await chooseAction(rendered, plan.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   await press(panel()!.querySelector("h2")!, "Escape");
-  expect(rendered.provider.modelRuns).toEqual([
-    { action: "connectChatGPTDevice", id: plan.id, openBrowser: true },
-    { action: "cancelChatGPTDevice" },
-  ]);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }, { action: "cancelChatGPT" }]);
 });
 
 test("a sign-in from another build offers to reconnect the same row", async () => {
@@ -269,8 +252,8 @@ test("a sign-in from another build offers to reconnect the same row", async () =
   await click(menuButton(rendered, plan.id));
   expect(menuItem("signInAgain").textContent).toBe("Sign in again");
   await click(menuItem("signInAgain"));
-  await click(action(panel()!, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", id: plan.id, openBrowser: true }]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }]);
 });
 
 test("a Kimi Code sign-in from another build directs cleanup to that build", async () => {
@@ -732,32 +715,42 @@ test("Escape closes an in-flight device dialog and cancels the attempt", async (
   expect(document.activeElement).toBe(add());
 });
 
-test.each(["models", "cloud"])("ChatGPT signs in with a device code only, in %s", async (section) => {
-  // One way in: Connect gets a device code. No second "Sign in with ChatGPT" browser button beside it,
-  // even when an earlier browser sign-in left an error.
-  const rendered = await render(
-    { ...mockModels.empty, chatgpt: mockModels.chatgptError.chatgpt },
-    `/settings/${section}`,
-  );
-  await pick("chatgpt");
-  const dialog = panel()!;
-  expect(action(dialog, "connectChatGPT")).toBeNull();
-  expect(action(dialog, "retryChatGPT")).toBeNull();
-  expect(dialog.querySelector("[data-chatgpt]")).toBeNull();
-  await click(action(dialog, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
-  await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
-  expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
-});
+test.each(["models", "cloud"])(
+  "ChatGPT signs in with browser OAuth in %s, with device fallback on error",
+  async (section) => {
+    const rendered = await render(mockModels.empty, `/settings/${section}`);
+    await pick("chatgpt");
+    const dialog = panel()!;
+    expect(action(dialog, "connectChatGPTDevice")).toBeNull();
+    expect(dialog.querySelector('[data-chatgpt="browser"]')).not.toBeNull();
+    await click(action(dialog, "connectChatGPT")!);
+    expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
+    await act(async () =>
+      rendered.provider.setModels({
+        ...mockModels.empty,
+        chatgpt: { attempt: null, error: "chatgpt.port_busy" },
+      }),
+    );
+    expect(dialog.querySelector("[role=alert]")?.textContent).toContain("Another app is using the sign-in port");
+    await click(action(dialog, "useChatGPTDevice")!);
+    await click(action(dialog, "connectChatGPTDevice")!);
+    expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "connectChatGPTDevice", openBrowser: true });
+    await act(async () => rendered.provider.setModels(mockModels.chatgptForCloud));
+    expect(connectionIds(rendered).filter((id) => id === "chatgpt")).toEqual(["chatgpt"]);
+  },
+);
 
 test("a ChatGPT browser sign-in already running still shows its wait, and Cancel stops it", async () => {
   const rendered = await render(mockModels.chatgptPending);
-  await pick("chatgpt");
   expect(panel()?.querySelector('[data-chatgpt="pending"]')?.textContent).toContain(
     "Waiting for you to sign in to ChatGPT",
   );
   expect(action(panel()!, "connectChatGPTDevice")).toBeNull();
-  await click(action(panel()!, "cancelChatGPT")!);
+  expect(action(panel()!, "connectChatGPT")?.disabled).toBe(true);
+  const cancel = [...panel()!.querySelectorAll("button")].find(
+    (button) => button.getAttribute("aria-keyshortcuts") === "Escape" && button.textContent?.includes("Cancel"),
+  )!;
+  await click(cancel);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({ action: "cancelChatGPT" });
   expect(rendered.store.getSnapshot().models?.chatgpt.attempt).toBeNull();
 });
@@ -770,15 +763,20 @@ test.each([
   ["no_chatgpt_account", "didn't allow use of its plan"],
   ["keychain_locked", "Unlock your Mac's keychain to use ChatGPT."],
   ["keychain_other_build", "This sign-in was saved by another cmux build. Sign in again to use it here."],
-])("a device failure (%s) gives a reason and allows retry", async (error, message) => {
-  const rendered = await render(chatgptDeviceError(error), "/settings/cloud?focus=card.cloudModels&provider=chatgpt");
+  ["port_busy", "Another app is using the sign-in port. Close it and retry."],
+])("a browser sign-in failure (%s) gives a reason and allows retry", async (error, message) => {
+  const rendered = await render(
+    { ...mockModels.macOnly, chatgpt: { attempt: null, error } },
+    "/settings/cloud?focus=card.cloudModels&provider=chatgpt",
+  );
   const row = panel()!;
   expect(row.querySelector("[role=alert]")?.textContent).toContain(message);
-  const retry = action(row, "connectChatGPTDevice")!;
+  const retry = action(row, "connectChatGPT")!;
   expect(retry.textContent).toContain("Try again");
+  expect(action(row, "useChatGPTDevice")).not.toBeNull();
   await click(retry);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
-  expect(row.querySelector('[data-chatgpt-device="waiting"]')).not.toBeNull();
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
+  expect(row.querySelector('[data-chatgpt="pending"]')).not.toBeNull();
 });
 
 test("an expired waiting code offers a new code in one gesture", async () => {
@@ -986,14 +984,14 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   models.personal.connections.push({ ...first, id: "chatgpt-2", email: "second@example.com" });
   const rendered = await render(models);
   await chooseAction(rendered, first.id, "signInAgain");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   await act(async () =>
     rendered.provider.setModels({
       ...models,
-      deviceTarget: first.id,
-      chatgptDevice: {
-        phase: "failed",
+      chatgpt: {
+        attempt: null,
         error: "different_account",
+        target: first.id,
         actual: "wrong@example.com",
         expected: "first@example.com",
       },
@@ -1005,10 +1003,9 @@ test.each(["same", "second"])("reopening the %s ChatGPT plan clears the previous
   await chooseAction(rendered, target, "signInAgain");
   expect(panel()?.querySelector("[role=alert]")).toBeNull();
   expect(panel()?.textContent).not.toContain("wrong@example.com");
-  await click(action(panel()!, "connectChatGPTDevice")!);
+  await click(action(panel()!, "connectChatGPT")!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
-    action: "connectChatGPTDevice",
-    openBrowser: true,
+    action: "connectChatGPT",
     id: target,
   });
 });
@@ -1057,32 +1054,32 @@ test.each(["claude-login", "codex-login", "gemini-login"])(
   },
 );
 
-test("ChatGPT in Models opens the device code without starting the Codex CLI", async () => {
+test("ChatGPT in Models uses browser OAuth without starting the Codex CLI", async () => {
   const rendered = await render(mockModels.macOnly);
   await pick("chatgpt");
-  const connect = action(panel()!, "connectChatGPTDevice")!;
+  const connect = action(panel()!, "connectChatGPT")!;
   expect(connect.textContent).toContain("Connect");
   await click(connect);
-  expect(panel()?.querySelector("code")?.textContent).toBe("MOCK-1234");
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
+  expect(panel()?.querySelector('[data-chatgpt="pending"]')).not.toBeNull();
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
   expect(rendered.provider.accountRuns).toEqual([]);
 });
 
-test("resuming a ChatGPT device attempt does not use an existing plan as a replacement target", async () => {
+test("resuming a ChatGPT browser attempt does not use an existing plan as a replacement target", async () => {
   const rendered = await render(
-    { ...mockModels.chatgptForCloud, chatgptDevice: mockChatGPTDevice() },
+    { ...mockModels.chatgptForCloud, chatgpt: { attempt: "attempt-1", error: null } },
     "/settings/cloud",
   );
-  expect(panel()?.querySelector("code")?.textContent).toBe("MOCK-1234");
+  expect(panel()?.querySelector('[data-chatgpt="pending"]')).not.toBeNull();
   expect(panel()?.textContent).not.toContain("alex@work.example.com");
   await act(async () =>
     rendered.provider.setModels({
       ...mockModels.chatgptForCloud,
-      chatgptDevice: { phase: "failed", error: "network" },
+      chatgpt: { attempt: null, error: "network" },
     }),
   );
-  await click(action(panel()!, "connectChatGPTDevice")!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true }]);
+  await click(action(panel()!, "connectChatGPT")!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
 });
 
 test("Connect Claude is one click: its progress line follows the host, then the sheet closes on the new row", async () => {
@@ -1753,7 +1750,7 @@ const providerDialogCopy = [
   [
     "chatgpt",
     "Connect with ChatGPT",
-    "cmux will use your ChatGPT plan to run Codex models. Sign in with ChatGPT and enter the device code to connect.",
+    "cmux will use your ChatGPT plan to run Codex. Sign in with ChatGPT in your browser to connect.",
     "Connect",
   ],
   [

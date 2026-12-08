@@ -130,7 +130,7 @@ test("a finished in-place sign-in reads Models again, so the row shows it", asyn
   expect(document.querySelector('[role="menuitem"][data-value="signOutClaude"]')?.textContent).toBe("Sign Out");
 });
 
-test("Sign In Again renews a standalone ChatGPT plan through its device flow on an in-place host", async () => {
+test("Sign In Again renews a standalone ChatGPT plan through browser OAuth on an in-place host", async () => {
   const rendered = await open();
   const models = structuredClone(mockModels.macLogins);
   const plan = models.personal.connections.find((row) => row.kind === "chatgpt-plan")!;
@@ -140,26 +140,22 @@ test("Sign In Again renews a standalone ChatGPT plan through its device flow on 
   await click(rendered.container.querySelector('[data-menu="connection-chatgpt"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
   const form = document.querySelector("[data-models-dialog]")!;
-  await click(form.querySelector('[data-models-action="connectChatGPTDevice"]')!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPTDevice", openBrowser: true, id: plan.id }]);
+  await click(form.querySelector('[data-models-action="connectChatGPT"]')!);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT", id: plan.id }]);
   expect(rendered.provider.accountRuns).toEqual([]);
 });
 
-test("Connect with ChatGPT on an in-place host offers one way in: Connect for a device code, no browser button", async () => {
+test("Connect with ChatGPT on an in-place host uses Codex browser OAuth with one Connect action", async () => {
   const rendered = await open();
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="chatgpt"]')!);
   const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
-  // The weird modal: Cancel / Connect plus a second full-width "Sign in with ChatGPT" (the browser sign-in).
-  expect(dialog.querySelector('[data-models-action="connectChatGPT"]')).toBeNull();
-  expect(dialog.querySelector("[data-chatgpt]")).toBeNull();
-  expect([...dialog.querySelectorAll("button")].map((button) => button.textContent)).not.toContain(
-    "Sign in with ChatGPT",
-  );
+  expect(dialog.querySelector('[data-models-action="connectChatGPTDevice"]')).toBeNull();
+  expect(dialog.querySelector('[data-chatgpt="browser"]')).not.toBeNull();
   const connect = [...dialog.querySelectorAll<HTMLButtonElement>("button[type=submit]")];
   expect(connect).toHaveLength(1);
   await click(connect[0]!);
   await settle();
-  expect(rendered.provider.accountRuns.find((run) => run.action === "signInStart")).toMatchObject({ family: "codex" });
-  expect(rendered.provider.modelRuns.some((run) => run.action === "connectChatGPT")).toBe(false);
+  expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
+  expect(rendered.provider.accountRuns).toEqual([]);
 });
