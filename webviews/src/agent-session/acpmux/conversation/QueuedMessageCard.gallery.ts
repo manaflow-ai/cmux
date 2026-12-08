@@ -3,7 +3,7 @@
 // things are queued up. It's kind of strange."): no composer-queue row. The transcript draws the
 // waiting messages as one collapsed group, "N messages from M sessions" (PendingMessagesCard.tsx),
 // each a compact received line when opened, with no "Read after this turn" (Leo, 2026-10-29: "why
-// the fuck do you guys keep doing this fucking bullshit with the red after this turn?"). A line's ⋯
+// do you guys keep doing this nonsense with the red after this turn?"). A line's ⋯
 // menu is a message's: Send now, Copy, Dismiss (QueuedMessageCard.tsx). A sub-session's note to its
 // parent through acpmux's outbox reads the same, its "From <name>:" taken for its sender (Leo,
 // 2026-10-29: "why is this styled like this?").

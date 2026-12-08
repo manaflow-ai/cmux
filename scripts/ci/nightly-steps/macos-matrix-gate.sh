@@ -30,7 +30,7 @@
 #           the VM hosts and clone them per run, not a 34.7 GB, 13.5 min download per version per night). A cached
 #           image is fetched again only when its pin changes; when a fetch would cross the floor, the least recently
 #           used other images go first, then the host's reclaimer runs. The floor never moves.
-# The largest image is fetched first, while the job waits for the DMG. Tart comes from NIGHTLY_MATRIX_TART_BIN, or the
+# The largest image is fetched first, by the host preflight before the DMG wait. Tart comes from NIGHTLY_MATRIX_TART_BIN, or the
 # images.json release unpacked to NIGHTLY_MATRIX_ROOT/tools/tart-<version>/ (downloaded and sha256-checked once).
 #
 # The pool (2026-12-04, docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont
@@ -60,9 +60,21 @@ matrix_dir="$(cd "$ci/../fuzz/macos-matrix" 2>/dev/null && pwd)"
 images="$matrix_dir/images.json"
 vm_sh="${NIGHTLY_MATRIX_VM_SH:-$matrix_dir/vm.sh}"
 dir="${RUNNER_TEMP:?}/macos-matrix"
-root="${NIGHTLY_MATRIX_ROOT:-/Users/Shared/cmux-macos-matrix}"
+# The VM image cache's own APFS volume with a size quota (hq mini-ops/ops/vm-image-volume.sh; Leo, 2026-12-04: "ok then"
+# to giving the VM image cache on fleet Macs its own volume with a quota, so a cache that grows cannot take the disk free
+# CI jobs need). A Mac that has it keeps the cache there; the 100 GB floor guards the data volume, which a pull no longer
+# writes to, so on the volume a fetch needs only the image's size free on the volume (df of a quota volume is the quota's
+# remainder, capped by the container's free space) and the host's reclaimer, which frees the data volume, is not asked.
+image_volume="${NIGHTLY_MATRIX_IMAGE_VOLUME:-/Volumes/cmux-vm-images}"
+if [ -z "${NIGHTLY_MATRIX_ROOT:-}" ] && [ -d "$image_volume/cmux-macos-matrix" ] && [ -w "$image_volume/cmux-macos-matrix" ]; then
+  root="$image_volume/cmux-macos-matrix"
+else
+  root="${NIGHTLY_MATRIX_ROOT:-/Users/Shared/cmux-macos-matrix}"
+fi
 cache="$root/cache"
 floor="${NIGHTLY_MATRIX_FLOOR_GB:-100}"
+on_volume=0
+case "$root" in "$image_volume"/*) on_volume=1; floor=0 ;; esac
 streams="${NIGHTLY_MATRIX_PULL_STREAMS:-4}"
 pull_s="${NIGHTLY_MATRIX_PULL_SECONDS:-1800}"
 waiter="${NIGHTLY_MATRIX_WAITER_JOB:-}"
@@ -111,7 +123,7 @@ free_gb() {
   kb="$(df -k "$root" 2>/dev/null | awk 'NR == 2 { print $4 }')"
   [ -n "$kb" ] || return 0
   gb=$(( kb * 1024 / 1000000000 ))
-  if [ "${NIGHTLY_MATRIX_FREE_DF:-0}" != 1 ] && [ -x /usr/bin/osascript ]; then
+  if [ "${NIGHTLY_MATRIX_FREE_DF:-0}" != 1 ] && [ "$on_volume" = 0 ] && [ -x /usr/bin/osascript ]; then
     local important
     important="$(bounded 20 /usr/bin/osascript -l JavaScript -e 'function run(a) { ObjC.import("Foundation");
       var r = $.NSURL.fileURLWithPath(a[0]).resourceValuesForKeysError(["NSURLVolumeAvailableCapacityForImportantUsageKey"], null);
@@ -203,13 +215,9 @@ make_space_from_cache() {
     evict "$m"
   done
 }
-prefetch_pid=""
 cleanup() {
-  [ -n "$prefetch_pid" ] && kill -TERM -- "-$prefetch_pid" 2>/dev/null
-  [ -n "$prefetch_pid" ] && wait "$prefetch_pid" 2>/dev/null
-  prefetch_pid=""
   local slot
-  # Every slot this gate holds (the prefetch takes the fetch slot in a subshell, under this gate's pid).
+  # Every slot this gate holds.
   for slot in "$root/slots"/*; do release_slot "$slot"; done
   local home m
   # Cached images stay for the next run; clones and any home without a finished pull of its pin go, unless another
@@ -224,8 +232,22 @@ cleanup() {
   rm -rf "${zip:-}" "$dir/dmg" "$dir/dmg.zip" "$dir"/attempt-*/work-*  # the evidence upload takes what is left
 }
 trap cleanup EXIT
-trap 'exit 143' TERM INT
+# Each phase is named; the step's timeout (or a cancel) ends the leg as cannot-run "hung at <phase>", so the leg's
+# report says where it stood instead of a bare cancel (Leo, 2026-12-06: "HOW ARE YOU NOT GOING IN TO THESE JOBS AND
+# LOOKING IN TO THE GRANULAR INDIVIDUAL FUCKING JOBS").
+phase="start"
 reason=""
+# set_phase NAME: the phase this leg is in, also in $dir/phase for the step after a timeout (nightly.yml).
+set_phase() { phase="$1"; mkdir -p "$dir" 2>/dev/null; printf '%s
+' "$1" > "$dir/phase" 2>/dev/null; return 0; }
+hung() {
+  trap - TERM INT
+  reason="hung at $phase"
+  echo "::error title=nightly-next macOS matrix::hung at $phase on $host_label (the step's timeout or a cancel)"
+  summary "### macOS matrix: hung at $phase on $host_label"
+  finish cannot-run 143
+}
+trap hung TERM INT
 finish() {  # finish VERDICT EXIT-CODE
   output verdict "$1"
   # leg.json: what nightly.yml's retry route and aggregator read (the evidence keeps it too).
@@ -349,9 +371,13 @@ fetch_locked() {
   need="$(gate need-gb --images "$images" --major "$major")" || { echo "images.json has no size for macOS $major"; return 1; }
   free="$(free_gb)"
   if [ -n "$free" ] && [ $(( free - need )) -lt "$floor" ]; then make_space_from_cache "$major" "$need"; free="$(free_gb)"; fi
-  if [ -n "$free" ] && [ $(( free - need )) -lt "$floor" ]; then make_room $(( need + floor )); free="$(free_gb)"; fi
+  if [ "$on_volume" = 0 ] && [ -n "$free" ] && [ $(( free - need )) -lt "$floor" ]; then make_room $(( need + floor )); free="$(free_gb)"; fi
   if [ -z "$free" ] || [ $(( free - need )) -lt "$floor" ]; then
-    echo "macOS $major's image needs about $need GB and $root has ${free:-an unknown number of} GB free: fetching it would take the host under its $floor GB floor"
+    if [ "$on_volume" = 1 ]; then
+      echo "macOS $major's image needs about $need GB and the VM image volume $image_volume has ${free:-an unknown number of} GB left of its quota: fetching it would overfill the cache volume"
+    else
+      echo "macOS $major's image needs about $need GB and $root has ${free:-an unknown number of} GB free: fetching it would take the host under its $floor GB floor"
+    fi
     [ -n "$free" ] && return 2
     return 1
   fi
@@ -377,18 +403,27 @@ nobody_waits() {
   summary "### macOS matrix: stopped" "" "$waiter finished, so nobody waits for this verdict; stopped $1."
   finish none 0
 }
+set_phase preflight
 nobody_waits "before the first fetch"
 
-# The largest image comes down while the DMG is still being built and signed.
-set -m
-fetch "${list[0]}" "$pull_s" > "$dir/fetch-${list[0]}.txt" 2>&1 &
-prefetch_pid=$!
-set +m
+# Host preflight, before the DMG wait: Tart answers on this host, and the largest image is on it (cached, or fetched
+# now while the DMG is still being built and signed). A host that cannot hold it says noroom here, about an hour before
+# the DMG would arrive, so its verdict (and the fallback leg, or "gate skipped: infra") comes before the build is done,
+# not after it. Why (2026-12-03, runs 47187656696..47231628853): the host's room was judged only after the DMG came, and
+# every nightly waited out its build and its matrix to learn that the host was short of disk.
+# Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-host-preflight.md
+TART_HOME="$cache/${list[0]}" bounded 60 "$tart" list --quiet > /dev/null 2>&1 \
+  || cannot_run "host preflight: Tart at $tart did not answer \`tart list\` in 60 s"
+set_phase "fetch macOS ${list[0]}"
+fetch "${list[0]}" "$pull_s" > "$dir/fetch-${list[0]}.txt" 2>&1; prefetched=$?
+cat "$dir/fetch-${list[0]}.txt"
+[ "$prefetched" -ne 2 ] || noroom "host preflight: macOS ${list[0]}: $(tail -1 "$dir/fetch-${list[0]}.txt")"
 
 if [ -n "$artifact" ]; then
   names=()
   for pair in ${artifact//,/ }; do names+=(--name "${pair#*=}"); done
-  answer="$(gh_gate await-artifact "${names[@]}" --producers "$producers" --wait-minutes "${NIGHTLY_MATRIX_DMG_WAIT_MINUTES:-240}")"
+  set_phase dmg-wait
+  answer="$(gh_gate await-artifact "${names[@]}" --producers "$producers" --wait-minutes "${NIGHTLY_MATRIX_DMG_WAIT_MINUTES:-20}")"
   case $? in
     0) ;;
     3) echo "::notice title=nightly-next macOS matrix::${answer#gone }: nothing to check"
@@ -399,6 +434,7 @@ if [ -n "$artifact" ]; then
   read -r _ artifact_name artifact_id artifact_digest < <(printf '%s\n' "$answer")
   for pair in ${artifact//,/ }; do [ "${pair#*=}" = "$artifact_name" ] && output checked "${pair%%=*}"; done
   echo "macOS matrix: checking the DMG of $artifact_name"
+  set_phase dmg-download
   mkdir -p "$dir/dmg"
   for try in 1 2 3; do
     gh_gate download-artifact --id "$artifact_id" --digest "${artifact_digest:-}" --out "$dir/dmg.zip" && break
@@ -412,6 +448,7 @@ fi
 [ -n "$dmg" ] && [ -f "$dmg" ] || cannot_run "no DMG at ${dmg:-the handed-over artifact}"
 echo "macOS matrix: checking $dmg (sha256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)) on macOS $majors, one at a time"
 deadline=$(( $(date +%s) + ${NIGHTLY_MATRIX_SECONDS:-7200} ))
+set_phase vm-check
 
 # The app is copied out of the DMG once.
 zip="$dir/app.zip"
@@ -429,6 +466,7 @@ check() {
   local major="$1" out="$dir/attempt-$2" run
   mkdir -p "$out"
   local left=$(( deadline - $(date +%s) )) wait_s="$slot_wait_s"
+  set_phase "slot-wait macOS $major"
   [ "$wait_s" -lt "$left" ] || wait_s="$left"
   if ! vm_slot="$(take_slot vm "$vm_slots" "$wait_s")"; then
     vm_slot=""
@@ -437,6 +475,7 @@ check() {
     noslot=1
     return
   fi
+  set_phase "vm-run macOS $major"
   TART_HOME="$cache/$major" TART_BIN="$tart" FUZZ_HOST_LOCK=none \
     bounded "$(( deadline - $(date +%s) ))" "$vm_sh" --majors "$major" --suite basics --work "$out/work-$major" "$zip" \
     > "$out/vm-$major.log" 2>&1
@@ -459,14 +498,15 @@ for i in "${!list[@]}"; do
   nobody_waits "before macOS $major" || true
   left=$(( deadline - $(date +%s) )); [ "$left" -lt "$pull_s" ] || left="$pull_s"
   if [ "$i" -eq 0 ]; then
-    wait "$prefetch_pid"; fetched=$?; prefetch_pid=""
-    cat "$dir/fetch-$major.txt"
-    # A prefetch that failed (the disk was low then, or the network dropped) gets one more try now.
+    fetched="$prefetched"
+    # A preflight fetch that failed for another reason than room (the network dropped) gets one more try now.
     if [ "$fetched" -ne 0 ]; then
-      fetch "$major" "$left" > "$dir/fetch-$major.txt" 2>&1; fetched=$?
+      set_phase "fetch macOS $major"
+    fetch "$major" "$left" > "$dir/fetch-$major.txt" 2>&1; fetched=$?
       cat "$dir/fetch-$major.txt"
     fi
   else
+    set_phase "fetch macOS $major"
     fetch "$major" "$left" > "$dir/fetch-$major.txt" 2>&1; fetched=$?
     cat "$dir/fetch-$major.txt"
   fi

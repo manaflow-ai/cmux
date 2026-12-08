@@ -8,10 +8,14 @@ import Testing
 import UIKit
 @testable import CmuxMobileWorkspaces
 
-/// The connection banner coming and going over the Workspaces list (gap audit A, SH-11): the rows
-/// the person reads stay where they are on screen, at the top of the list and below it. The page
-/// is built as the shell builds it (`Screens.swift`): the banner on the list inside its
-/// navigation stack.
+/// The connection banner coming and going over the Workspaces list. The page is built as the shell
+/// builds it (`Screens.swift`): the banner on the list inside its navigation stack.
+///
+/// - Below the top (gap audit A, SH-11): the rows the person reads stay where they are on screen.
+/// - At the top (T40): the banner takes its own room, as on Home. It used to float over the list's
+///   first line, and at the largest text sizes the pill covered the "Needs You" title and the first
+///   name; now the first line slides down by the banner's slot, never under the banner, and back up
+///   when it goes.
 @MainActor
 @Suite(.serialized) struct WorkspacesBannerReaderTests {
     @Observable final class Banner {
@@ -90,19 +94,27 @@ import UIKit
                 "\(step): the row being read moved from \(top) to \(now.map { "\($0)" } ?? "off screen") pt")
     }
 
-    @Test func theBannerComingAndGoingAtTheTopLeavesTheRowsInPlace() throws {
+    @Test func theBannerTakesItsRoomAtTheTopAndGivesItBack() throws {
         let host = try host()
         defer { host.window.isHidden = true }
         let before = tops(host)
         let barBottom = host.list.adjustedContentInset.top
-        let reader = try #require(reader(before, below: barBottom), "no row under the bars: \(before)")
-        let top = try #require(before[reader])
+        let insetBefore = host.list.contentInset.top
+        let first = try #require(reader(before, below: barBottom), "no row under the bars: \(before)")
+        let top = try #require(before[first])
         host.banner.state = .offline
         settle()
-        expectStill(host, reader: reader, at: top, "banner shown")
+        // The slot: 8 pt above the 36 pt capsule and 8 below it, at least.
+        let room = host.list.contentInset.top - insetBefore
+        #expect(room >= 52 - 0.5, "the list carries the banner's slot: \(room) pt")
+        let shown = tops(host)[first]
+        #expect(shown.map { abs($0 - (top + room)) <= 0.5 } == true,
+                "banner shown: the first line moved from \(top) to \(shown.map { "\($0)" } ?? "off screen") pt for a \(room) pt slot")
+        #expect(shown.map { $0 >= barBottom + room - 0.5 } == true, "banner shown: the first line starts under the banner")
         host.banner.state = nil
         settle()
-        expectStill(host, reader: reader, at: top, "banner gone")
+        #expect(abs(host.list.contentInset.top - insetBefore) <= 0.25, "banner gone: the list gave its slot back")
+        expectStill(host, reader: first, at: top, "banner gone")
     }
 
     @Test func theBannerComingAndGoingBelowTheTopLeavesTheRowsInPlace() throws {

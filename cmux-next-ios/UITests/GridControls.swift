@@ -1,9 +1,8 @@
 import XCTest
 
-/// The tab grid's controls wherever `shell.toolbarPlacement` puts them: `bottom`, the bottom bar's
-/// (+), "N Tabs" and Done with More (Close All Tabs) in the top row; `top` (DEV builds' default), New
-/// and Done in the top row, the count in the header's subtitle ("Mac · N tabs") and Close All Tabs
-/// on Done's touch and hold.
+/// The tab grid's controls. In every `shell.toolbarPlacement` the grid keeps Safari's bottom bar,
+/// (+), "N Tabs" and Done, with More (Close All Tabs) in its top row (GridBottomBarUITests); the
+/// header's subtitle also counts the tabs ("Mac · N tabs").
 extension XCUIApplication {
     /// The grid's count of `n` tabs: the bottom bar's "N Tabs" or the header's "… · N tabs".
     @MainActor
@@ -13,21 +12,15 @@ extension XCUIApplication {
                                                 "\(n) \(word)", " · \(n) \(word)")).firstMatch
     }
 
-    /// The control that opens Close All Tabs: More (bottom placement) or Done (top placement).
+    /// The control that opens Close All Tabs: More, in the grid's top row.
     @MainActor
-    var gridCloseAllControl: XCUIElement {
-        let more = buttons["tabs.overview.more"]
-        return more.exists ? more : buttons["tabs.overview.done"]
-    }
+    var gridCloseAllControl: XCUIElement { buttons["tabs.overview.more"] }
 
-    /// Opens the menu that holds Close All Tabs: taps More, or touches and holds Done.
+    /// Opens the menu that holds Close All Tabs: taps More.
     @MainActor
     func openGridCloseAllMenu() {
         let more = buttons["tabs.overview.more"]
-        if more.waitForExistence(timeout: 2) {
-            more.tap()
-        } else {
-            buttons["tabs.overview.done"].press(forDuration: 1.0)
-        }
+        _ = more.waitForExistence(timeout: 5)
+        more.tap()
     }
 }

@@ -11,8 +11,8 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
         public var isUndo: Bool
         /// The button shows the toast in full where it is, and hides it again: the whole message
         /// (no line limit) and its `detail` under it, selectable. It never ends the toast or runs
-        /// the handle's `onAction`; nothing opens elsewhere (Leo 2026-10-29: "the FUCKING details
-        /// are FUCKING STUPID BECAUSE IT TAKES YOU TO FUCKING SETTINGS????").
+        /// the handle's `onAction`; nothing opens elsewhere (Leo 2026-10-29: "the details
+        /// are stupid because it takes you to settings????").
         public var revealsDetails: Bool
 
         public init(title: String, isUndo: Bool = false, revealsDetails: Bool = false) {

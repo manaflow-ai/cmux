@@ -219,6 +219,12 @@ impl Http {
         })
     }
 
+    /// The call's own credential: the bearer, which `owner.account` also hands on in its account
+    /// token header ([`crate::account`]).
+    pub(crate) fn credential(&self) -> &str {
+        &self.credential
+    }
+
     /// `base` and `segments` (each one percent-encoded, `/` included) with `query`.
     pub(crate) fn url(&self, segments: &[&str], query: &[(&str, String)]) -> reqwest::Url {
         let mut url = self.base.clone();
@@ -301,7 +307,11 @@ impl Http {
         let mut builder =
             self.clients.fast.request(method, url).bearer_auth(&self.credential).timeout(timeout);
         for (name, value) in headers {
-            builder = builder.header(*name, value);
+            builder = match named_value(name, value) {
+                Ok(value) => builder.header(*name, value),
+                // Not a header value: the builder records the same error, which the send answers.
+                Err(_) => builder.header(*name, value),
+            };
         }
         match self.auth {
             Auth::Stack => {
@@ -316,9 +326,16 @@ impl Http {
             // RULE (cx-kvmz, hq-84): Authorization, Content-Type, Content-Length and x-cmux-team
             // only, plus the client's x-cmux-build-space (a dev build's tag, no secret) and
             // `owner.op`'s x-cmux-client-version (the app's version, no secret) and
-            // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret). The
-            // Worker's invocation log records every other header and the URL, so no other
-            // header, no query and no path part that could hold a key is ever added.
+            // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret) and the keyed
+            // start's x-cmux-acpmux-restart (the word `never`; owner.rs RESTART_HEADER). No other
+            // header, no query and no path part that could hold a key is ever added. The API
+            // Worker's invocation log records every header but Authorization; it is off in every
+            // environment (backend/apps/api/wrangler.jsonc, cx-dgsp; #75768 turned off the last,
+            // development and previews), and a log turned back on must find no key. One
+            // exception, kept from the app's Swift: `owner.account`'s x-cmux-account-token is the
+            // same token as Authorization, which the control plane's model route requires on
+            // those four routes (cloud-ts MODEL_ROUTE_ACCOUNT_HEADER; account.rs); it is marked
+            // sensitive like Authorization ([`named_value`]).
             Auth::Owner | Auth::Worker => {
                 if let Some(team) = &self.team {
                     builder = builder.header(crate::session::TEAM_HEADER, team);
@@ -446,6 +463,18 @@ pub(crate) async fn bounded_body(
 pub(crate) async fn bounded_json(response: reqwest::Response, limit: usize) -> Option<Value> {
     let body = bounded_body(response, limit).await.ok()?;
     serde_json::from_slice(&body).ok()
+}
+
+/// A named header's value. The account token is the credential itself, so it is marked
+/// sensitive as `bearer_auth` marks Authorization: HTTP/2 never indexes it in a header table and
+/// a debug print of the request shows `Sensitive`.
+fn named_value(
+    name: &str,
+    value: &str,
+) -> Result<reqwest::header::HeaderValue, reqwest::header::InvalidHeaderValue> {
+    let mut value = reqwest::header::HeaderValue::from_str(value)?;
+    value.set_sensitive(name.eq_ignore_ascii_case(crate::account::ACCOUNT_TOKEN_HEADER));
+    Ok(value)
 }
 
 fn transport_text(error: reqwest::Error) -> String {

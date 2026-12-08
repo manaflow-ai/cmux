@@ -340,8 +340,12 @@ impl Route {
         &self,
         profile: Option<&crate::config::HarnessProfile>,
     ) -> Result<(), RouteError> {
+        // A gateway launcher (`sr2 codex app-server`) runs its own route: the plan would not apply.
         if self.file.kind == RouteKind::ChatgptPlan
-            && !profile.is_some_and(|p| crate::codex_app_server::is_profile_launch(&p.argv))
+            && !profile.is_some_and(|p| {
+                crate::codex_app_server::is_profile_launch(&p.argv)
+                    && !crate::codex_app_server::is_profile_launcher(&p.argv)
+            })
         {
             return Err(RouteError::ChatgptAppServerRequired);
         }
@@ -1525,8 +1529,10 @@ pub(crate) fn set_default_binding(
         if found.file.kind == RouteKind::ChatgptPlan {
             for (name, profile) in &config.harnesses {
                 let family = crate::config::derive_family(name, profile);
+                // A gateway launcher keeps its own route; the default is the other profiles'.
                 if scope.strip_prefix("family:").is_none_or(|target| target == family)
                     && found.serves(&family)
+                    && !crate::codex_app_server::is_profile_launcher(&profile.argv)
                 {
                     found.check_local_harness(Some(profile))?;
                 }

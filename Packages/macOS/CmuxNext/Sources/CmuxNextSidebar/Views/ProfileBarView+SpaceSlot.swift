@@ -5,6 +5,20 @@ extension ProfileBarView {
     /// One slot per space, then the "+" slot, always right after the last space (Leo 2026-11-03).
     /// A scrolled strip pins the "+" to the bar's trailing edge; the dots it covers are not drawn.
     func slotRects() -> [NSRect] {
+        let key = SlotKey(count: model.profiles.count, active: activeIndex, size: bounds.size, leading: leadingInset,
+                          center: centerX, plusRides: plusRidesContent)
+        if let cache = slotCache, cache.key == key { return cache.rects }
+        let rects = computeSlotRects()
+        slotCache = (key, rects)
+        return rects
+    }
+
+    /// What places the slots, besides the design tokens (a token change lays the bar out, which drops the cache).
+    struct SlotKey: Equatable {
+        var count: Int, active: Int?, size: NSSize, leading: CGFloat?, center: CGFloat?, plusRides: Bool
+    }
+
+    private func computeSlotRects() -> [NSRect] {
         let strip = strip
         let slots = strip.slots.map { NSRect(x: $0.x, y: 0, width: $0.width, height: bounds.height) }
         guard !plusRidesContent else {

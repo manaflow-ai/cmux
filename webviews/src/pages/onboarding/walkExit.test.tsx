@@ -1,5 +1,5 @@
 // The intro walk's way out to a chat (cmux#56827, Leo: "immensely easy ways to undo and redo and whatever
-// turn shit on and off"): Start Chatting on every screen before the last ends the step with the picks
+// turn stuff on and off"): Start Chatting on every screen before the last ends the step with the picks
 // kept (the host's `next`, as Continue on the last screen); Skip still puts them back; the walk switched
 // off shows no such button.
 import { afterAll, describe, expect, test } from "bun:test";

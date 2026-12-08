@@ -7,7 +7,6 @@ use super::transcript::REPLAY_CHARS;
 use super::*;
 use crate::close_why::{CloseActor, CloseRecord, CloseWhy};
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use super::message_events::{
     embed_message_context, ensure_message_provenance, keep_message, message_context,
@@ -92,24 +91,6 @@ impl Hub {
         let control = opts.control;
         let trust_gate = opts.trust_gate;
         let no_queue = opts.no_queue;
-        let cloud_turn = opts.cloud_turn.clone();
-        if let Some(envelope) = cloud_turn.as_ref() {
-            if envelope.purpose != "execute"
-                || envelope.session != session.id
-                || envelope.turn != prompt_id
-            {
-                return Err(RpcError::invalid_params("cloud execution does not match this prompt"));
-            }
-            session
-                .validate_prepared(
-                    &prompt_id,
-                    &envelope.turn,
-                    envelope.generation,
-                    &envelope.attempt_id,
-                    None,
-                )
-                .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-        }
         // A held chat keeps what is not the person's in its inbox, with no turn
         // (`session_hold.rs`); else the surge may hold it.
         let held = match self.hold_for_session_hold(session, &prompt_id, client, &blocks, &opts)? {
@@ -266,7 +247,7 @@ impl Hub {
             && !super::subsession_guard::is_family_prompt(opts.provenance.as_ref())
             && !self.own_lane_report(session, opts.provenance.as_ref());
         // The person's own steer goes into any running turn, one another agent's message started
-        // too (Leo, 2026-11-05: "WHY THE FUCK ARE MY MESSAGES BEING QUEUED INSTEAD OF STEERING").
+        // too (Leo, 2026-11-05: "Why are my messages being queued instead of steering").
         let trigger = crate::prompt_provenance::is_trigger(opts.provenance.as_ref());
         let trigger_held = trigger || running.as_ref().is_some_and(|t| t.trigger);
         if steer
@@ -322,11 +303,6 @@ impl Hub {
             self.question_reply_pending(session, &prompt_id, asker, subagent, class, reads)
         };
         if steer_now {
-            if cloud_turn.is_some() {
-                return Err(RpcError::invalid_params(
-                    "a captured cloud turn cannot steer another turn",
-                ));
-            }
             let turn_id = running.map(|t| t.turn_id).unwrap_or_default();
             let steer_id = prompt_id.clone();
             // Steer setup can still wait on the child or family gate. Its first write and
@@ -675,55 +651,13 @@ impl Hub {
         let mut shown = (shown_src, turn.masked_preview.clone());
         turn.trigger = trigger;
         // Its sender, set with the turn so no steer and no read sees the turn without it.
-        turn.device = run.full_access_device.clone().filter(|_| control == Control::Web);
+        turn.device = self.turn_device(control, run.full_access_device.as_deref());
         // A queued prompt was accepted when it was queued; any other is, once its checks pass.
         turn.accepted = waiting;
         // Before the turn shows: a Stop from then on fences its unwritten prompt (`cancel.rs`).
         *session.unwritten_prompt.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((turn_id.to_string(), false));
         let retry = super::subagent_retry::is_retry(run.provenance.as_ref());
-        let mut cloud_exec = if let Some(envelope) = cloud_turn.as_ref() {
-            if envelope.session != session.id
-                || envelope.turn != turn_id
-                || envelope.purpose != "execute"
-                || std::env::var("CMUX_PLATFORM_WORKSPACE_ID").ok().as_deref()
-                    != Some(envelope.workspace.as_str())
-                || std::env::var("CMUX_PLATFORM_MACHINE_ID").ok().as_deref()
-                    != Some(envelope.machine.as_str())
-                || session
-                    .validate_prepared(
-                        &prompt_id,
-                        &turn_id,
-                        envelope.generation,
-                        &envelope.attempt_id,
-                        None,
-                    )
-                    .is_err()
-            {
-                let e =
-                    RpcError::invalid_params("cloud turn capability does not match this prompt");
-                self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
-                drop(guard);
-                return Err(e);
-            }
-            let origin = cmux_cloud_client::backend::platform_origin_env()
-                .ok_or_else(|| RpcError::invalid_params("Cloud platform is not configured"))?;
-            let scope = envelope.scope();
-            let auth = Arc::new(
-                crate::cloud_rewind::EphemeralCapability::new(envelope.capability.clone())
-                    .map_err(|e| RpcError::internal(e.to_string()))?,
-            );
-            let cloud = crate::cloud_rewind::CloudTurnClient::new(
-                &origin,
-                &scope.workspace,
-                &scope.machine,
-                auth,
-            )
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-            Some((cloud, scope))
-        } else {
-            None
-        };
         // Admission can wait through queueing and dispatch checks. A cancelled race
         // must refuse the prompt itself, not merely change its acceptance response.
         if let Some(race_guard) = race_guard.as_ref()
@@ -772,17 +706,6 @@ impl Hub {
                 let _ = arrived.send(());
                 let _ = release.await;
             }
-        }
-        // Claim only after every dispatch fence that can refuse the prompt has passed. The
-        // capability is one-use; every successful claim is finished below or on each early exit.
-        if let Some((cloud, scope)) = cloud_exec.as_ref()
-            && let Err(error) = cloud.claim_execution(scope).await
-        {
-            let e = RpcError::new(-32000, format!("cloud turn claim refused: {error}"));
-            self.refuse_dequeued(session, waiting, &prompt_id, &turn_id, client, &e);
-            Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
-            drop(guard);
-            return Err(e);
         }
         // An agent message's turn takes the agent messages waiting behind it (`digest.rs`), once
         // the turn has started, so none leaves the queue for a turn that never runs. A forum push
@@ -934,10 +857,6 @@ impl Hub {
             .resume_cut_ask
             .store(super::auto_resume::silent(provenance.as_ref()), Ordering::SeqCst);
         session.resumed_cut.store(false, Ordering::SeqCst);
-        // Whether this prompt's agent starts for it, for its start trace (`send_trace.rs`); read
-        // only when the session has one.
-        let trace_cold =
-            crate::send_trace::waiting(&session.id) && session.child.lock().await.is_none();
         let mut started = Box::pin(self.child_for_since(session, stops)).await;
         // A failover left the chat on a profile that cannot start: back to the profile it came
         // from, which starts this turn (`fallback_start.rs`).
@@ -967,6 +886,9 @@ impl Hub {
         let (mut child, agent_sid) = match started {
             Ok(started) => started,
             Err(mut e) => {
+                // An agent that failed to start on the keychain or its preferences may be in a
+                // login that ended: that cause, not Sign in, is what the chat says.
+                Self::retype_if_login_ended(session, &mut e, false).await;
                 // A turn the shutdown settles writes no end of its own (`start_retry.rs`).
                 let failed = self.fail_unless_shutdown_settles(
                     session,
@@ -987,7 +909,7 @@ impl Hub {
                     tracing::info!(session = %session.id, "agent start ended by the shutdown: {e}");
                     e = super::shutdown::shutting_down_error();
                 }
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+                
                 drop(guard);
                 return Err(e);
             }
@@ -999,6 +921,11 @@ impl Hub {
         let resumed = session.resumed_cut.swap(false, Ordering::SeqCst);
         // A Web steer while the agent started made this a Web turn.
         let control = session.turn().map_or(control, |t| t.control);
+        // A mode the chat held since a start that did not take it goes back on an agent that
+        // offers it now (`held_mode.rs`), before the checks below read the mode.
+        if !resumed {
+            Box::pin(self.reapply_held_mode(session)).await;
+        }
         // Starting the agent may have changed its mode (a spawn, a resume, a
         // pool claim, a replayed config): checked again before the prompt.
         if let Err(e) = self
@@ -1037,7 +964,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+            
             drop(guard);
             return Err(e);
         }
@@ -1050,7 +977,7 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+                
                 drop(guard);
                 return Err(e);
             }
@@ -1065,6 +992,7 @@ impl Hub {
                 && crate::context_inventory::append_owed_rules(
                     m.cmux_context.as_deref(),
                     m.spawn_argv.as_deref(),
+                    m.rules_in_session(),
                     &mut blocks,
                 )
         };
@@ -1093,7 +1021,7 @@ impl Hub {
             || super::inbox::is_notice(provenance.as_ref());
         if resumed {
             // Its own transcript is what it goes on from.
-        } else if session.take_rehydrate()
+        } else if self.take_rehydrate_and_save(session)
             && let Some(transcript) = self.transcript(session, REPLAY_CHARS, &prompt_id)
         {
             // The whole transcript covers what an older agent session lacked too.
@@ -1182,7 +1110,7 @@ impl Hub {
                     child.kill().await;
                 }
                 self.forum_turn_end(session, &told, false);
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+                
                 drop(guard);
                 return Err(e);
             }
@@ -1192,7 +1120,7 @@ impl Hub {
                 if resumed {
                     child.kill().await;
                 }
-                Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+                
                 drop(guard);
                 return Err(e);
             }
@@ -1216,7 +1144,7 @@ impl Hub {
             if resumed {
                 child.kill().await;
             }
-            Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+            
             drop(guard);
             return Err(e);
         }
@@ -1266,7 +1194,7 @@ impl Hub {
             confirm_team_write || delivers_context,
             None,
             || {
-                crate::send_trace::handed(&session.id, trace_cold);
+                
                 if delivers_context {
                     let mut m =
                         session.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1421,13 +1349,14 @@ impl Hub {
                                 && crate::context_inventory::append_owed_rules(
                                     m.cmux_context.as_deref(),
                                     m.spawn_argv.as_deref(),
+                                    m.rules_in_session(),
                                     &mut blocks,
                                 )
                         };
                         // The rules this message carries: owed here, or kept from the first
                         // attempt's blocks, whose write may have failed before it was confirmed.
                         let rules_in_message = rules_owed || rules_owed_here;
-                        if session.take_rehydrate()
+                        if self.take_rehydrate_and_save(session)
                             && let Some(transcript) =
                                 self.transcript(session, REPLAY_CHARS, &prompt_id)
                         {
@@ -1556,7 +1485,7 @@ impl Hub {
                 carried.as_deref(),
             )
             .await;
-        Self::finish_cloud_execution(&mut cloud_exec, session, &turn_id).await;
+        
         if let Some(c) = &carried {
             self.start_carried(session, &child, &turn_id, c, guard.take_slot(), install_turn);
         }

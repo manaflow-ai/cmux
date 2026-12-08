@@ -36,6 +36,8 @@ import Testing
         #expect(record.version == "1.0.0" && record.build == "200" && record.commit == "31583607")
         #expect(record.startedAt == "2027-01-15T08:00:00Z")
         var deadline = Self.marks
+        // A deadline reveal marks `reveal.home` and `reveal.home.by_deadline` in the same turn (DebugTimings).
+        deadline["reveal.home"] = 1700
         deadline["reveal.home.by_deadline"] = 1700
         deadline["home.first_page"] = nil
         let byDeadline = Self.record(marks: deadline)

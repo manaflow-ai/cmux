@@ -27,7 +27,6 @@ dependencies = [
  "cmux-agent-customize",
  "cmux-agent-pane-policy",
  "cmux-api-compat",
- "cmux-auto-session",
  "cmux-bounded",
  "cmux-build-space",
  "cmux-bytes",
@@ -1509,39 +1508,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-auto-session"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
-name = "cmux-autocloud"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "cmux-cloud-client",
- "cmux-cloud-config",
- "cmux-cloud-environment",
- "cmux-cloud-wire",
- "cmux-egress",
- "cmux-process",
- "cmux-scope",
- "crossterm",
- "futures-util",
- "ratatui",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "cmux-automations"
 version = "0.1.0"
 dependencies = [
@@ -1635,6 +1601,7 @@ dependencies = [
  "cmux-json",
  "cmux-process",
  "cmux-tcp-listeners",
+ "cmux-tui-platform",
  "getrandom 0.3.4",
  "hmac",
  "libc",
@@ -1805,7 +1772,6 @@ version = "1.0.0"
 dependencies = [
  "base64",
  "bytes",
- "cmux-auto-session",
  "cmux-build-space",
  "cmux-cloud-client",
  "cmux-cloud-machine",
@@ -1911,15 +1877,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-cloud-phone-acp"
-version = "0.1.0"
-dependencies = [
- "cmux-deadline",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "cmux-cloud-start-core"
 version = "0.1.0"
 dependencies = [
@@ -1928,14 +1885,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "toml",
-]
-
-[[package]]
-name = "cmux-cloud-tasks"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2418,6 +2367,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-segmentation",
 ]
 
@@ -2731,6 +2681,26 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cmux-mobile-workspaces-list"
+version = "0.1.0"
+dependencies = [
+ "cmux-layout-reducer",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "cmux-mock-codex"
+version = "0.1.0"
+dependencies = [
+ "cmux-codex-acp",
+ "serde_json",
+ "tungstenite",
 ]
 
 [[package]]
@@ -3118,7 +3088,6 @@ dependencies = [
  "getrandom 0.3.4",
  "ghostty-vt",
  "hmac",
- "hpke",
  "http",
  "hyper",
  "hyper-util",
@@ -3146,6 +3115,7 @@ dependencies = [
  "uuid",
  "x25519-dalek",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -3681,7 +3651,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",
@@ -3698,7 +3667,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
- "cmux-cloud-phone-acp",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-composer-send",
@@ -4022,7 +3990,6 @@ dependencies = [
  "cmux-app-host",
  "cmux-app-manifest",
  "cmux-apps",
- "cmux-autocloud",
  "cmux-automations",
  "cmux-braid-path",
  "cmux-browser-host",
@@ -4039,7 +4006,6 @@ dependencies = [
  "cmux-cloud-environment",
  "cmux-cloud-handlers",
  "cmux-cloud-machine",
- "cmux-cloud-phone-acp",
  "cmux-cloud-start-core",
  "cmux-cloud-wire",
  "cmux-composer-send",
@@ -4067,6 +4033,7 @@ dependencies = [
  "cmux-link",
  "cmux-live-sync",
  "cmux-migrate",
+ "cmux-mock-codex",
  "cmux-no-checkout",
  "cmux-palette-ranker",
  "cmux-panic-log",
@@ -4199,6 +4166,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "uds_windows",
  "url",
  "windows-sys 0.61.2",

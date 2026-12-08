@@ -19,7 +19,7 @@ import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next.yml"
 HEAVY = ("checks", "web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet", "swift-canary",
-         "fast-tier-fleet", "fast-tier-fleet-mac", "fast-tier", "fast-tier-cargo", "daemon-test",
+         "fast-tier-fleet", "fast-tier-mac-fleet", "fast-tier", "fast-tier-cargo", "daemon-test",
          "generated-files-linux", "generated-files", "release-compile-fast", "release-compile",
          "cmux-scheme-compile-fleet", "cmux-scheme-compile", "dev-daily-place", "crash-ends-app")
 INNER = ("vars.CI_CMUX_NEXT_AT_LAND == '1' && github.base_ref == 'feat-cmux-next' && github.event.action != 'labeled' && "

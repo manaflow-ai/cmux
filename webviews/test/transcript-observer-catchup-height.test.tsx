@@ -7,6 +7,7 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { installJsdomScroller } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -106,6 +107,12 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "offsetHeight", {
   },
 });
 
+// The shipped list's mechanism: its row observer renders synchronously (`flushSync`), and that render
+// commits a streamed token waiting in a transition, so another row grows inside the callback. The
+// anchored list's observer runs a pass and no render: no row changes under it, and the token's own
+// commit is reported by the row's observer before its frame paints (list/listEngine.test.ts "a row
+// that grows at the end keeps the end in view, without a render").
+const shippedList = drawShippedList(dom.window);
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
@@ -113,6 +120,7 @@ const { turnView } = await import("../src/agent-session/acpmux/conversation/turn
 const { streamingRow } = await import("../src/agent-session/acpmux/streamingRow");
 
 afterAll(async () => {
+  shippedList();
   await teardownDom(saved, { window: dom.window, scope });
 });
 

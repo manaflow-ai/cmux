@@ -65,6 +65,43 @@ import Testing
         #expect(TurnFailureCopy(message: nil).sentence == "The turn ended with an error.")
     }
 
+    /// I35 audit: Codex's dropped stream printed its raw URL under "Agent stopped". It is a
+    /// network failure, and reads like the unreachable one.
+    @Test func codexDroppedStreamIsANetworkFailure() {
+        let raw = "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)"
+        let copy = TurnFailureCopy(message: raw, harness: "codex", harnessName: "Codex")
+        #expect(copy.kind == .unreachable)
+        #expect(copy.sentence == "Codex could not reach its server.")
+        #expect(copy.detail == raw)
+        // The prefix is on every server failure Codex relays: a sign-in or a full context after it
+        // keeps its own kind, as on the Mac.
+        let signedOut = "stream disconnected before completion: Your refresh token has expired. Please sign in again."
+        #expect(TurnFailureCopy(message: signedOut, harness: "codex", harnessName: "Codex").kind == .subscriptionLogin)
+        let full = "stream disconnected before completion: Your input exceeds the context window of this model."
+        #expect(TurnFailureCopy(message: full, harness: "codex", harnessName: "Codex").kind != .unreachable)
+    }
+
+    /// An error no kind matches never shows a URL or a JSON body as its sentence; the raw text
+    /// stays under Details.
+    @Test func theFallbackNeverShowsAURLOrJSON() {
+        let withURL = "upstream said no: see https://example.com/status/123 for details"
+        let url = TurnFailureCopy(message: withURL, harness: "codex", harnessName: "Codex")
+        #expect(url.kind == .other)
+        #expect(url.sentence == "Codex stopped with an error.")
+        #expect(url.detail == withURL)
+
+        let withJSON = #"turn failed: [{"code":"E42","detail":"bad state"}]"#
+        let json = TurnFailureCopy(message: withJSON, harness: "claude", harnessName: "Claude")
+        #expect(json.kind == .other)
+        #expect(json.sentence == "Claude stopped with an error.")
+        #expect(json.detail == withJSON)
+
+        let innerURL = #"API Error: 400 {"error":{"type":"invalid_request_error","message":"see https://docs.example.com/errors"}}"#
+        let inner = TurnFailureCopy(message: innerURL)
+        #expect(inner.sentence == "The agent stopped with an error.")
+        #expect(inner.detail == innerURL)
+    }
+
     @MainActor @Test func retryShowsWhileTheTurnRuns() {
         final class Silent: AgentSessionSource {
             let summary = AgentSessionSummary(id: "s", name: "S", harness: "cmux", agentName: "Cmux", cwd: "~", workspaceTitle: "w", macName: "m")
@@ -75,7 +112,7 @@ import Testing
         store.apply(.userMessage(text: "hi", promptId: "p", turnId: "t", attachments: [], at: Date()))
         store.apply(.turnStarted(turnId: "t", at: Date()))
         store.apply(.retrying(attempt: 2, maxAttempts: 10, status: 503))
-        #expect(store.turns.last?.retry?.label == "Retrying (2 of 10, error 503)")
+        #expect(store.turns.last?.retry?.label == "Model API unavailable, retrying\u{2026}")
         store.apply(.turnResult(turnId: "t", status: .failed, errorText: Self.routerForbidden, at: Date()))
         #expect(store.turns.last?.retry == nil && store.turns.last?.status == .failed)
         // A retry after the turn ended changes nothing.
@@ -95,6 +132,14 @@ import Testing
         #expect(TurnFailureCopy(message: "The model is currently not available (503)").kind == .rateLimited)
         // Plain text stays as it is.
         #expect(TurnFailureCopy.plain("Already answered.") == "Already answered.")
+    }
+
+    /// A refusal whose JSON body has nothing readable is not a turn that stopped: `plainIfSaid` gives
+    /// nil, and the refusal line falls through to its own copy.
+    @Test func aRefusalWithNothingReadableFallsThrough() {
+        #expect(TurnFailureCopy.plainIfSaid(#"{"error":{"code":"x.y"}}"#) == nil)
+        #expect(TurnFailureCopy.plainIfSaid(#"{"error":{"message":"model gpt-x is not available"}}"#) != nil)
+        #expect(TurnFailureCopy.plainIfSaid("Already answered.") == "Already answered.")
     }
 }
 

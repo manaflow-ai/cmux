@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "chat.newFailed" : {
-      "comment" : "Agent pane: a transcript line or New Tab note when a new chat (on another machine, or Fix in a new worktree) did not start",
+      "comment" : "Agent pane: a transcript line or New Tab note when a new chat on another machine did not start",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

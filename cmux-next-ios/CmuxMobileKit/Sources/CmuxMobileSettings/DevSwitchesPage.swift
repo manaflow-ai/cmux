@@ -44,6 +44,15 @@ struct DevSwitchesPage: View {
                 }
             }
             Section {
+                // Every spinner style side by side and in the app's places; the Spinner switch picks the app's.
+                NavigationLink {
+                    SpinnerLab().navigationTitle(Text(verbatim: "Spinner Lab"))
+                } label: {
+                    SettingsLabel(verbatim: "Spinner Lab", symbol: "circle.dotted")
+                }
+                .accessibilityIdentifier("settings.devswitch.spinnerLab")
+            }
+            Section {
                 Button(role: .destructive) {
                     DevSwitches.apply(.resetAll)
                 } label: {
@@ -69,6 +78,7 @@ struct DevSwitchesPage: View {
 private struct DevSwitchRow: View {
     let entry: DevSwitch
     @AppStorage private var stored: String
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(entry: DevSwitch) {
         self.entry = entry
@@ -76,19 +86,66 @@ private struct DevSwitchRow: View {
     }
 
     var body: some View {
-        let current = entry.allows(stored) ? stored : entry.defaultValue
-        Picker(selection: Binding(get: { current }, set: { value in
+        // At accessibility sizes a Menu with its own label: the system picker's value wrapped
+        // past its row there and ran into the next one, and cut the title short.
+        if typeSize.isAccessibilitySize {
+            Menu {
+                Picker(selection: selection) { options } label: { EmptyView() }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    UnbrokenText(entry.title).foregroundStyle(theme.colors.label)
+                    Text(verbatim: entry.name).font(theme.type.meta.monospaced()).foregroundStyle(theme.colors.label3)
+                    HStack(spacing: 6) {
+                        Text(verbatim: valueTitle(current))
+                        Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+                    }
+                    .font(theme.type.rowTitle)
+                    .foregroundStyle(theme.colors.label2)
+                }
+                // A Menu label centers wrapped lines; the page's rows start them at the leading edge.
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .accessibilityIdentifier("settings.devswitch.\(entry.name)")
+            .accessibilityValue(Text(verbatim: entry.label(of: current)))
+        } else {
+            picker
+        }
+    }
+
+    private var current: String { entry.allows(stored) ? stored : entry.defaultValue }
+
+    private var selection: Binding<String> {
+        Binding(get: { current }, set: { value in
             // The default is no stored value, so `reset` and picking the default agree.
             if value == entry.defaultValue { UserDefaults.standard.removeObject(forKey: entry.key) } else { stored = value }
-        })) {
-            ForEach(entry.options) { option in
-                Text(verbatim: option.value == entry.defaultValue ? "\(option.label) (default)" : option.label).tag(option.value)
-            }
+        })
+    }
+
+    private func valueTitle(_ value: String) -> String {
+        let label = entry.label(of: value)
+        return value == entry.defaultValue ? "\(label) (default)" : label
+    }
+
+    @ViewBuilder private var options: some View {
+        ForEach(entry.options) { option in
+            Text(verbatim: valueTitle(option.value)).tag(option.value)
+        }
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: entry.title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
+            Text(verbatim: entry.name).font(theme.type.meta.monospaced()).foregroundStyle(theme.colors.label3)
+        }
+    }
+
+    private var picker: some View {
+        Picker(selection: selection) {
+            options
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: entry.title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
-                Text(verbatim: entry.name).font(theme.type.meta.monospaced()).foregroundStyle(theme.colors.label3)
-            }
+            title
         }
         .pickerStyle(.menu)
         .accessibilityIdentifier("settings.devswitch.\(entry.name)")

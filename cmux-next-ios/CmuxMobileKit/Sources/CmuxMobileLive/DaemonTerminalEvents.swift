@@ -39,6 +39,10 @@ enum DaemonTerminalInbound: Sendable, Equatable {
     /// frame: the session attaches again for a full resync, or in bytes mode
     /// (``DaemonTerminalSession``), so the phone never shows a wrong screen it cannot see is wrong.
     case hybridFallback(reason: String)
+    /// The daemon stopped this attach's stream because the phone fell behind
+    /// (`overflow`): nothing more comes on it, and the daemon refuses its size
+    /// refreshes (`superseded`). The session attaches again at once.
+    case streamFellBehind
 }
 
 /// Decodes attach-stream event lines (JSON, base64) and follows the alternate
@@ -137,6 +141,8 @@ struct DaemonTerminalEventParser: Sendable {
             accept(frame, into: &out)
         case "detached":
             out.append(.detached(reason: object["reason"] as? String))
+        case "overflow":
+            out.append(.streamFellBehind)
         case "size-state":
             if let state = TerminalSizeState.decode(object["state"]) {
                 out.append(.sizeState(state, selfParticipant: object["self_participant"] as? String))

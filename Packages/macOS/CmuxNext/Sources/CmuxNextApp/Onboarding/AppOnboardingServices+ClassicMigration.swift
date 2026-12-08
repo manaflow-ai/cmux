@@ -9,21 +9,6 @@ import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
 
-/// What one classic migration run did.
-struct ClassicMigrationOutcome: Equatable {
-    /// The daemon's decision for a launch's run; nil for a manual run.
-    var decision: ClassicImportReply.Decision?
-    var summary = ClassicImportSummary()
-    /// False when the person declined the import or left the prompt unanswered.
-    var confirmed = true
-    /// What the launch's run tells the person when it made nothing (a declined preview, a classic still open).
-    var notice: String?
-    /// The cmux-next workspaces it made, in order.
-    var opened: [String] = []
-    /// Why classic workspaces did not open, by classic key (the next manual run tries them again).
-    var failures: [String: String] = [:]
-}
-
 /// The one-time migration from classic cmux (plans/cmux-next/classic-migration-DESIGN.md).
 ///
 /// At launch, after restore, it brings classic's last saved session over once:

@@ -107,7 +107,6 @@ button.cv-agentmsg__toggle text 1.85
 button.cv-card-copy__button icon 1.66
 button.cv-chip.is-path icon 2.88
 button.cv-chip.is-path text 3.63
-button.cv-coach__action.cv-coach__copy icon 1.32
 button.cv-disclosure__toggle icon 2.57
 button.cv-disclosure__toggle text 2.50
 button.cv-disclosure__toggle.is-status icon 1.85

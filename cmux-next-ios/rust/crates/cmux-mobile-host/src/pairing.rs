@@ -133,6 +133,10 @@ pub struct TrustedDevice {
     /// lanes are unchanged.
     #[serde(default, deserialize_with = "crate::peer::known_grants")]
     pub grants: Vec<crate::peer::Grant>,
+    /// The device's own name as the app lists it (added 2026-12-04 for `standby.json`, PROTOCOL.md
+    /// "Starting cmux from a phone"); empty from an older app.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// What the app approved and refused, as it last said.

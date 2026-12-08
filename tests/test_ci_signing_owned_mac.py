@@ -385,6 +385,9 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             if not isinstance(job, dict) or not signing_job(job):
                 continue
             label = f"{workflow} {name}"
+            if (workflow, name) in KEY_HANDOFF_JOBS:
+                failures.extend(f"{label}: {why}" for why in key_handoff_failures(document, job))
+                continue
             runs_on = runs_on_text(job)
             if runs_on is None:
                 if workflow_jobs.audited_matrix(workflow, name) is None:
@@ -508,6 +511,41 @@ EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
 # signer's pin, and glaeda admits only signing jobs on a signing mini, so it was refused and no recovered build ever
 # published (ask-2f54cdc7fc, run 43224144950). A secret-free job reads the verify pick, never a signer's pin.
 OWNED_PICK_EXEMPT: dict[tuple[str, str], str] = {}
+# One-shot key handoffs (RFD 0265): a dispatch-only job that copies the NIGHTLY signing keys from environment
+# release-next into the signer's drop on one signing Mac, once, so the NIGHTLY job calls the signer instead of holding
+# them. It holds signing secrets on an owned Mac by design and makes no keychain, so the claim gate, the claim script
+# and SIGNING_JOBS (which count keychain jobs on a mini) do not describe it. key_handoff_failures() holds it instead
+# to the shape that makes it safe: dispatch only, nightly-next only, release-next, one runner label from a variable,
+# no checkout or action (no repo code runs beside the keys), and every secret in the one step that writes them.
+KEY_HANDOFF_JOBS: dict[tuple[str, str], str] = {
+    ("signer-key-handoff.yml", "handoff"):
+        "cmux#74735: copies the NIGHTLY Developer ID identity and the ASC key into the signer drop once; "
+        "delete with its workflow after its run",
+}
+
+
+def key_handoff_failures(document: dict, job: dict) -> list[str]:
+    """Why this job is not the safe one-shot handoff shape KEY_HANDOFF_JOBS admits, or []."""
+    failures = []
+    on = document.get("on", document.get(True))
+    if not (on == "workflow_dispatch" or (isinstance(on, dict) and set(on) == {"workflow_dispatch"})):
+        failures.append("a key handoff runs on workflow_dispatch only")
+    condition = re.sub(r"\s+", " ", str(job.get("if", "")))
+    if "github.ref == 'refs/heads/nightly-next'" not in condition or "&&" not in condition or "||" in condition:
+        failures.append("a key handoff's if: pins github.ref == 'refs/heads/nightly-next' with && and no ||")
+    environment = job.get("environment")
+    if (environment.get("name") if isinstance(environment, dict) else environment) != "release-next":
+        failures.append("a key handoff reads its secrets from environment release-next only")
+    if not re.fullmatch(r"\$\{\{\s*vars\.[A-Z0-9_]+\s*\}\}", str(job.get("runs-on", "")).strip()):
+        failures.append("a key handoff runs on one runner label from one variable")
+    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+    if any("uses" in step for step in steps):
+        failures.append("a key handoff uses no action (no checkout: no repo code runs beside the keys)")
+    if len([step for step in steps if reads_any_secret(step)]) > 1:
+        failures.append("a key handoff names its secrets in one step only")
+    if reads_any_secret(workflow_jobs.effective_env({}, job)) or reads_any_secret(document.get("env") or {}):
+        failures.append("a key handoff names no secret in job- or workflow-level env")
+    return failures
 
 
 def owned_pick_reads(jobs: dict, runs_on: str) -> list[str]:
@@ -583,6 +621,12 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
             reads = owned_pick_reads(jobs, runs_on or "")
             exclusive += bool(trait)
             picked += bool(reads)
+            if key in KEY_HANDOFF_JOBS:
+                seen.add(key)
+                if not trait:
+                    failures.append(f"{label}: in KEY_HANDOFF_JOBS but has no exclusive-class trait; drop the entry")
+                failures.extend(f"{label}: {why}" for why in key_handoff_failures(dotted(document), job))
+                continue
             if key in EXCLUSIVE_EXEMPT:
                 seen.add(key)
                 if key in GLAEDA_EXCLUSIVE_JOBS:
@@ -604,7 +648,7 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
                 failures.append(f"{label}: reads {OWNED_PICKER}'s owned pick ({', '.join(reads)}) but is not in "
                                 "signing_runner.SIGNING_JOBS, so MAX_OWNED_SIGNING never counts the mini it holds; "
                                 "add it there or to OWNED_PICK_EXEMPT with a reason")
-    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT)) - seen):
+    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT) | set(KEY_HANDOFF_JOBS)) - seen):
         failures.append(f"{key[0]} {key[1]}: exempt, but no such job")
     return failures, exclusive, picked
 
@@ -1017,6 +1061,10 @@ class SigningOwnedMacTests(unittest.TestCase):
             with self.subTest(job=name):
                 runs_on = runs_on_text(jobs[name])
                 self.assertIsNotNone(runs_on, "runs-on has a matrix value nothing resolves")
+                # republish-nightly-deltas's signer arm sat behind vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER, set nowhere;
+                # #75070 folded it out, so it runs only on the one-job JIT VM and reaches no owned Mac at all.
+                if not owned_route(jobs, jobs[name]):
+                    continue
                 self.assertTrue(runs_on.rstrip(" }").endswith("'glaeda-trusted-next-signing'"),
                                 runs_on)
                 for shared in ("CI_NIGHTLY_NEXT_BUILD_RUNNER", "CI_SIDE_LANE_RUNNER", "CI_NIGHTLY_SIGNING_POOL",
@@ -1297,6 +1345,24 @@ class ClassificationTests(unittest.TestCase):
         # Two jobs read the owned pick since #70590 and #70704 moved sign-live-code-variant, nightly-next-one and
         # nightly-next-deltas to any glaeda-trusted-next-signing runner (they read no signer pin).
         self.assertGreaterEqual(picked, 2, "no job reads the owned pick: is this the right tree?")
+
+    def test_a_key_handoff_that_leaves_its_safe_shape_is_named(self) -> None:
+        documents = workflows()
+        handoff = documents["signer-key-handoff.yml"]
+        self.assertEqual(key_handoff_failures(handoff, handoff["jobs"]["handoff"]), [])
+        job = dict(handoff["jobs"]["handoff"])
+        cases = {
+            "workflow_dispatch only": ({**handoff, "on": {"push": None}}, job),
+            "pins github.ref": (handoff, {**job, "if": "github.ref == 'refs/heads/nightly-next' || always()"}),
+            "release-next only": (handoff, {**job, "environment": "release"}),
+            "one runner label": (handoff, {**job, "runs-on": "${{ vars.A || 'glaeda-x' }}"}),
+            "uses no action": (handoff, {**job, "steps": [{"uses": "actions/checkout@v6"}, *job["steps"]]}),
+            "in one step only": (handoff, {**job, "steps": [*job["steps"], job["steps"][-1]]}),
+        }
+        for needle, (document, changed) in cases.items():
+            with self.subTest(needle):
+                found = key_handoff_failures(document, changed)
+                self.assertTrue(any(needle in why for why in found), found)
 
     @staticmethod
     def _with(documents: dict, workflow: str, name: str, job: dict) -> dict:
@@ -1639,7 +1705,9 @@ class PresenceConditionTests(unittest.TestCase):
                         self.assertEqual(route, ['glaeda-trusted-next-signing', 'glaeda-nightly-mini'])
                     else:
                         self.assertEqual(route, 'glaeda-trusted-next-signing')
-        self.assertGreaterEqual(seen, 6, "one-mini mode is gone from the signing jobs; re-check this test")
+        # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of every runs-on, so no signing job reads it today
+        # and seen is 0; the loop still holds one that reads it again to the trusted label.
+        self.assertLessEqual(seen, len(GLAEDA_EXCLUSIVE_JOBS))
 
 
 class OwnedRouteVariableTests(unittest.TestCase):
@@ -1792,12 +1860,16 @@ class ClaimScriptTests(unittest.TestCase):
             self.assertEqual(ephemeral.returncode, 0, ephemeral.stdout + ephemeral.stderr)
             self.assertIn("is ephemeral", ephemeral.stdout)
             for env in ({"RUNNER_NAME": "cmux12-glaeda-3"}, {"RUNNER_NAME": "cmux12-glaeda"},
-                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw},
+                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw, "RUNNER_OS": "macOS"},
                         {"RUNNER_NAME": "cmux12-glaeda", "GLAEDA_JOB_CLAIM": "light"}):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
                     self.assertIn("did not give the job the whole mini", refused.stdout)
+            # A Linux runner that has the fleet dir (a git mirror) is not an owned Mac.
+            linux = self.run_claim(tmp, RUNNER_NAME="linux-jit-1", CMUX_FLEET_DIR=raw, RUNNER_OS="Linux")
+            self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
+            self.assertIn("is ephemeral", linux.stdout)
             # Any hook version's exclusive claim passes: the hook sha is not checked.
             for sha in (None, "", "x" * 64, "b" * 64):
                 with self.subTest(sha=sha):

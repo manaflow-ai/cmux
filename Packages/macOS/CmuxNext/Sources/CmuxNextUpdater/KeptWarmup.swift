@@ -26,8 +26,8 @@ nonisolated enum KeptWarmup {
         let started = ContinuousClock.now
         let schemas = await StoreSchemaProbe(bundle: kept.bundle).readable()
         log.append("kept \(build): first run of its code took \(ContinuousClock.now - started)")
-        // An answer means its code ran. Recorded beside the bundle, not in it: the seal is untouched
-        // (the run changes no file's ctime either).
+        // An answer means its code ran. The answer stays beside the bundle. macOS can add xattrs to
+        // the bundle folder at first run, which the seal ignores.
         guard let schemas else { return failed(kept, by: runningBuild, log: log) }
         let file = kept.bundle.deletingLastPathComponent().appending(path: KeptVersionStore.recordName)
         guard var record = KeptRecord.read(from: file) else { return }

@@ -200,6 +200,10 @@ TEAMMATE_HOLD = ("HOLD: {login}'s merge. This revert is ready for {login} to lan
 # (scripts/ci/head_tier.py LAND_LABEL). Goal base-batch-reverts-culprit: a confirmed culprit's revert lands
 # with no person. A teammate's held revert never gets it (TEAMMATE_HOLD): it waits for them.
 LAND_LABEL = "ready-to-land"
+# A red feat-cmux-next holds the NIGHTLY, so its revert or swap-out also gets NIGHTLY_LABEL: with it, leo-workspace
+# tools/review_approve.py has an App approve the PR's head as soon as its compile is green. Leo, 2026-12-04: "we cant
+# have approval holds for these. we need to remove these in thsi case". A teammate's held revert gets neither.
+NIGHTLY_LABEL = "nightly-blocker"
 
 
 def hand_off(repo: str, number: int, author: str, api=None) -> str:
@@ -208,11 +212,12 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
     if author:
         return f"Held for {author}: not labelled {LAND_LABEL}."
     try:
-        (api or gh_api)(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [LAND_LABEL]})
+        (api or gh_api)(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [LAND_LABEL, NIGHTLY_LABEL]})
     except RuntimeError as err:
         print(f"label {LAND_LABEL} on #{number}: {err}", file=sys.stderr)
         return f"Could not label it {LAND_LABEL} ({str(err)[-160:]}); it waits for normal landing."
-    return f"Labelled {LAND_LABEL}: next-autoland lands it once it is reviewed and green."
+    return (f"Labelled {LAND_LABEL} and {NIGHTLY_LABEL}: an App approves it at compile-green, next-autoland lands it "
+            "once green.")
 
 
 # ---------------------------------------------------------------------------- GitHub and git
@@ -574,16 +579,37 @@ def list_runs(repo: str, branch: str, api=None, before: int = 0, batches: int = 
     return out
 
 
+# A run's jobs are read this many a page, at most JOBS_MAX in all. GitHub answers a full page of a big batch run's
+# jobs (their steps included) with HTTP 502 every time: from 2026-12-03 every tick failed reading batch run
+# 47012618671's (135 jobs) at per_page=100 while per_page=50 answered, so no batch started for over a day and the
+# kit's base reds went unjudged. A page that still fails that way is read again in halves, down to JOBS_PAGE_MIN.
+JOBS_PAGE = 50
+JOBS_PAGE_MIN = 10
+JOBS_MAX = 500
+
+
 def run_jobs(repo: str, run_id: int, api=None) -> list[dict]:
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
+    size = JOBS_PAGE
+    while True:
+        try:
+            return _run_jobs_paged(repo, run_id, api, size)
+        except RuntimeError as error:
+            if size <= JOBS_PAGE_MIN or not TRANSIENT_READ.search(str(error)):
+                raise
+            size = max(JOBS_PAGE_MIN, size // 2)
+            print(f"run {run_id}'s jobs: {str(error)[-120:]}; reading {size} a page", file=sys.stderr)
+
+
+def _run_jobs_paged(repo: str, run_id: int, api, size: int) -> list[dict]:
     jobs: list[dict] = []
     page = 1
     while True:
-        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}") or {}
+        data = api(f"repos/{repo}/actions/runs/{run_id}/jobs?per_page={size}&page={page}") or {}
         batch = list(data.get("jobs") or [])
         jobs += batch
-        if len(batch) < 100 or page >= 5:
-            return jobs
+        if len(batch) < size or len(jobs) >= JOBS_MAX:
+            return jobs[:JOBS_MAX]
         page += 1
 
 

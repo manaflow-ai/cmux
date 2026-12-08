@@ -267,7 +267,16 @@ test("a daemon that grants no row store: one select per chat, and the next chat 
 /// A daemon with the hold whose chat list never answers, and a host that answers `chat.rows.open`
 /// with `open`: the open's chat comes from its early attach alone (decision 289). With `list`, the
 /// list answers once it settles.
-async function listOut(open: (params: any) => Promise<unknown>, list?: Promise<void>, said?: "on") {
+/// `surfaces`: the daemon's handshake names them as the `acpmux.v2` surfaces it serves, and the
+/// page reaches it at a loopback address, as the app's pane does (its origin guess then holds).
+/// `afterHold`: that handshake answers only once the chat's hold is asked.
+async function listOut(
+  open: (params: any) => Promise<unknown>,
+  list?: Promise<void>,
+  said?: "on",
+  surfaces?: string[],
+  afterHold = false,
+) {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
@@ -288,6 +297,11 @@ async function listOut(open: (params: any) => Promise<unknown>, list?: Promise<v
       hooks.answer = async (method, params) => {
         asked.push({ to: "daemon", method, params });
         if (method === "_acpmux/watch") return list ? list.then(() => answer(method, params)) : new Promise(() => {});
+        if (method === "initialize" && surfaces) {
+          if (afterHold) await settle(() => asked.some((ask) => ask.method === "_acpmux/attach" && ask.params.hold));
+          const reply = (await answer(method, params)) as any;
+          return { ...reply, _meta: { acpmux: { ...reply._meta.acpmux, v2Surfaces: surfaces } } };
+        }
         if (method !== "_acpmux/attach" || params.hold !== true) return answer(method, params);
         const page = (await answer(method, { sessionId: params.sessionId })) as any;
         return { session: page.session, lastSeq: page.lastSeq, presence: {}, readThrough: null, hold: true };
@@ -296,7 +310,7 @@ async function listOut(open: (params: any) => Promise<unknown>, list?: Promise<v
   }
   let rows: Row[] = [];
   const connecting = AcpmuxDirectClient.connect(
-    { ...mockHost, sessionId: a },
+    { ...mockHost, sessionId: a, ...(surfaces ? { endpoint: "ws://127.0.0.1:1/acp" } : {}) },
     (snapshot) => {
       rows = snapshot.rows as Row[];
     },
@@ -477,6 +491,99 @@ test("a saved copy that says on, to a daemon without the hold this time: the cha
     resetChatRowsReceiver();
     delete scope[SNAPSHOT_GLOBAL];
     scope.cmuxAcpmuxMockCapabilities = ["attach-hold-v1"];
+  }
+});
+
+// The shipped default: a daemon with the hold and no `acpmux.v2` chat surface. Each new page asked the
+// store for its chat, the daemon refused the sub, and the chat attached three times (the early
+// attach, the hold, the plain one after the fall) with a detach between. The handshake now names the
+// surfaces, so the page asks the store for nothing there.
+test("a daemon whose handshake names no chat surface: one plain attach with the handshake, no host open", async () => {
+  const run = await listOut(async (params) => ({ sid: params.sid }), Promise.resolve(), undefined, []);
+  const client = await run.connecting;
+  try {
+    await settle(() => run.rows().length > 0);
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(run.hostPosts()).toEqual([]);
+    expect(run.attaches()).toHaveLength(1);
+    expect(run.attaches()[0]!.params.hold).toBeUndefined();
+    // The one attach went out with the handshake, before the chat list was asked (0-RTT, kept).
+    const attach = run.asked.findIndex((ask) => ask.method === "_acpmux/attach");
+    const list = run.asked.findIndex((ask) => ask.method === "_acpmux/watch");
+    expect(attach).toBeLessThan(list);
+    expect(run.asked.some((ask) => ask.method === "_acpmux/detach")).toBe(false);
+    // The next chat is not asked of the store either.
+    await client.select(run.b);
+    await settle(() => run.asked.some((ask) => ask.method === "_acpmux/attach" && ask.params.sessionId === run.b));
+    expect(run.hostPosts()).toEqual([]);
+    expect(client.selectedSessionId).toBe(run.b);
+  } finally {
+    client.close?.();
+    resetChatRowsReceiver();
+  }
+});
+
+// A page whose saved copy says on guesses the hold before its handshake (0-RTT). The handshake then
+// names no chat surface: whatever went out on the guess is a miss, and the chat draws from one plain
+// attach. `afterHold`: the hold itself is out when the handshake answers, else only the host's open.
+for (const afterHold of [false, true])
+  test(`a saved copy that says on, to a daemon that names no chat surface (${afterHold ? "its hold already sent" : "its switch asked"}): the chat opens on v1`, async () => {
+    const { chatRowsState } = await import("./rows/chatSource");
+    scope[SNAPSHOT_GLOBAL] = { rows: "on" };
+    const run = await listOut(
+      async (params) => ({ sid: params.sid }),
+      Promise.resolve(),
+      undefined,
+      ["list"],
+      afterHold,
+    );
+    const client = await run.connecting;
+    try {
+      // The chat draws from a plain attach: a hold gives it no page, and no fall of its sub is waited for.
+      await settle(() => run.rows().length > 0);
+      for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(run.attaches().map((ask) => ask.params.hold)).toEqual(afterHold ? [true, undefined] : [undefined]);
+      // The guess asked the host once, and that open is closed.
+      const opened = run.hostPosts().filter((post) => post.method === "chat.rows.open");
+      const closed = run.hostPosts().filter((post) => post.method === "chat.rows.close");
+      expect(opened).toHaveLength(1);
+      expect(closed).toHaveLength(1);
+      expect(client.chatRows.holds(run.a)).toBe(false);
+      expect(client.selectedSessionId).toBe(run.a);
+      // The chat's next saved copy says no `on`, so the page after this one guesses plain.
+      expect(chatRowsState()).not.toBe("on");
+      expect(client.chatRows.hostSaidOn()).toBe(false);
+    } finally {
+      client.close?.();
+      resetChatRowsReceiver();
+      delete scope[SNAPSHOT_GLOBAL];
+    }
+  });
+
+test("a daemon whose handshake names the chat surface: the chat is asked of the store, as before the field", async () => {
+  let sid = "";
+  const run = await listOut(
+    async (params) => {
+      sid = String(params.sid);
+      return { sid };
+    },
+    Promise.resolve(),
+    "on",
+    ["books", "chat", "list"],
+  );
+  const client = await run.connecting;
+  try {
+    await settle(() => run.attaches().length > 0 && sid !== "");
+    expect(run.attaches()[0]!.params.hold).toBe(true);
+    (globalThis as { cmuxChatRows?: { receive(event: unknown): void } }).cmuxChatRows!.receive({
+      batch: 1,
+      changes: recorded("window", sid),
+    });
+    await settle(() => run.rows().length === 11);
+    expect(run.attaches().map((ask) => ask.params.hold)).toEqual([true]);
+  } finally {
+    client.close?.();
+    resetChatRowsReceiver();
   }
 });
 

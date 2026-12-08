@@ -1,6 +1,6 @@
 // The fisheye lens (glass.css "FISHEYE"): a small round glass that magnifies and bends the page
 // under it, as Apple's liquid glass lens does (Leo, 2026-10-21, on Jump to latest: "I want, like
-// glassier stuff. I want it to be like a fucking glass, like a lens thing, like a fisheye. I want
+// glassier stuff. I want it to be like a glass, like a lens thing, like a fisheye. I want
 // more fisheye!"). Chromium runs an SVG filter as a backdrop filter, so the disc draws the page's
 // own pixels (the transcript text) through a barrel displacement: the middle zooms in, the rim
 // squeezes, and nothing past the rim is sampled. WebKit draws nothing for an SVG backdrop filter, so

@@ -1,0 +1,10 @@
+{
+  "name": "@cloud-ts/cli",
+  "private": true,
+  "type": "module",
+  "bin": { "cloud-ts": "./src/main.ts" },
+  "scripts": {
+    "build": "bun build --compile --minify src/main.ts --outfile dist/cloud-ts",
+    "bench": "bun bench-startup.ts"
+  }
+}

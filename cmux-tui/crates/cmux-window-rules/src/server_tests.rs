@@ -193,13 +193,121 @@ fn source_refusals_pass_through() {
 
 #[test]
 fn an_approve_settle_before_approving_is_ignored_and_ended_is_not_found() {
-    let (state, effect) = approval_step(
-        Approval { code: CODE.into(), ..Approval::default() },
-        ApprovalEvent::ApproveSettled { reject: None },
-    );
+    let looking_up = Approval {
+        phase: ApprovalPhase::LookingUp {
+            code: CODE.into(),
+            typed: Vec::new(),
+            name: None,
+            run_chief: None,
+            candidate: None,
+        },
+    };
+    let (state, effect) = approval_step(looking_up, ApprovalEvent::ApproveSettled { reject: None });
     assert_eq!(effect, ApprovalEffect::Wait);
-    let (_, effect) = approval_step(state, ApprovalEvent::Ended);
+    assert_eq!(state.phase_label(), "looking_up");
+    let (ended, effect) = approval_step(state, ApprovalEvent::Ended);
     assert_eq!(effect, ApprovalEffect::refuse(Refusal::NotFound));
+    assert_eq!(ended.phase_label(), "finished");
+}
+
+#[test]
+fn duplicate_lookup_settled_while_approving_emits_no_second_approve() {
+    let start = ApprovalEvent::Start {
+        code: CODE.into(),
+        words: Some("copper lantern meadow violet".into()),
+        name: None,
+        run_chief: Some(false),
+    };
+    let (state, effect) = approval_step(Approval::default(), start);
+    assert_eq!(state.phase_label(), "looking_up");
+    assert_eq!(effect, ApprovalEffect::Lookup { code: CODE.into() });
+
+    let (state, effect) =
+        approval_step(state, ApprovalEvent::Candidate { found: Some(candidate()) });
+    assert_eq!(effect, ApprovalEffect::Wait);
+
+    let (state, effect) = approval_step(state, ApprovalEvent::LookupSettled { reject: None });
+    assert_eq!(state.phase_label(), "approving");
+    assert!(matches!(effect, ApprovalEffect::Approve { .. }));
+
+    // Duplicate LookupSettled (success or rejection) must be ignored while approving.
+    let (state, dup_ok) = approval_step(state, ApprovalEvent::LookupSettled { reject: None });
+    assert_eq!(dup_ok, ApprovalEffect::Wait);
+    assert_eq!(state.phase_label(), "approving");
+    let (state, dup_reject) =
+        approval_step(state, ApprovalEvent::LookupSettled { reject: Some("late".into()) });
+    assert_eq!(dup_reject, ApprovalEffect::Wait);
+    assert_eq!(state.phase_label(), "approving");
+
+    // Round-trip over the wire format preserves Approving phase.
+    let wire = serde_json::to_value(&state).ok();
+    assert_eq!(
+        wire.as_ref().and_then(|v| v.get("approving")).and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    let restored = wire.and_then(|v| serde_json::from_value::<Approval>(v).ok());
+    assert_eq!(restored, Some(state.clone()));
+
+    let (finished, done) = approval_step(state, ApprovalEvent::ApproveSettled { reject: None });
+    assert_eq!(done, approved());
+    assert_eq!(finished.phase, ApprovalPhase::Finished);
+    assert_eq!(finished.phase_label(), "finished");
+
+    // Wire round-trip preserves Finished phase too.
+    let finished_back = serde_json::to_value(&finished)
+        .ok()
+        .and_then(|v| serde_json::from_value::<Approval>(v).ok());
+    assert_eq!(finished_back, Some(finished.clone()));
+
+    // Events after Finished wait without re-emitting Finish.
+    let (still_finished, after) =
+        approval_step(finished, ApprovalEvent::LookupSettled { reject: None });
+    assert_eq!(after, ApprovalEffect::Wait);
+    assert_eq!(still_finished.phase, ApprovalPhase::Finished);
+}
+
+#[test]
+fn start_with_empty_words_resets_state_to_idle() {
+    let (state, _) = approval_step(
+        Approval::default(),
+        ApprovalEvent::Start {
+            code: CODE.into(),
+            words: Some("copper lantern meadow violet".into()),
+            name: Some("lab".into()),
+            run_chief: Some(true),
+        },
+    );
+    let (looking_up, _) =
+        approval_step(state, ApprovalEvent::Candidate { found: Some(candidate()) });
+    assert_eq!(looking_up.phase_label(), "looking_up");
+
+    let (reset, effect) = approval_step(
+        looking_up.clone(),
+        ApprovalEvent::Start {
+            code: CODE.into(),
+            words: Some("   --- 123 ".into()),
+            name: None,
+            run_chief: None,
+        },
+    );
+    assert_eq!(effect, ApprovalEffect::refuse(Refusal::WordsMissing));
+    assert_eq!(reset.phase, ApprovalPhase::Idle);
+    assert_eq!(reset.phase_label(), "idle");
+
+    // Stale lookup settle after empty Start must not approve the prior candidate.
+    let (still_idle, late) = approval_step(reset, ApprovalEvent::LookupSettled { reject: None });
+    assert_eq!(late, ApprovalEffect::Wait);
+    assert_eq!(still_idle.phase, ApprovalPhase::Idle);
+
+    // Same when restarting with None words from Approving.
+    let (approving, _) = approval_step(looking_up, ApprovalEvent::LookupSettled { reject: None });
+    assert_eq!(approving.phase_label(), "approving");
+    let (reset_from_approving, effect) = approval_step(
+        approving,
+        ApprovalEvent::Start { code: CODE.into(), words: None, name: None, run_chief: None },
+    );
+    assert_eq!(effect, ApprovalEffect::refuse(Refusal::WordsMissing));
+    assert_eq!(reset_from_approving.phase, ApprovalPhase::Idle);
 }
 
 #[test]

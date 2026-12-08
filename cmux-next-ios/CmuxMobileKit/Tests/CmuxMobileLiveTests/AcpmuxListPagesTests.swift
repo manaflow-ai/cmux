@@ -167,9 +167,8 @@ import Testing
     }
 
     /// A Cloud machine's chats (CLOUD-4): a chat the phone was asked to open that is not in the
-    /// first page is not reported unavailable while the older pages are read; it opens when its
-    /// page lands. Only a chat missing from the whole list is unavailable.
-    @Test func aPreferredOlderChatIsNotUnavailableUntilTheWholeListIsRead() async throws {
+    /// first page is listed once the older pages are read, and the list is whole only then.
+    @Test func aPreferredOlderChatIsListedOnceTheWholeListIsRead() async throws {
         let mac = Self.mac()
         defer { mac.release() }
         let hub = AcpmuxHub()
@@ -177,21 +176,18 @@ import Testing
         let bound = Task { await hub.bind(mac) }
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         #expect(hub.sessions["s200"] == nil && !hub.listWhole)
-        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
-        #expect(!CloudChatList.preferredUnavailable("gone", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
 
         mac.release()
         #expect(await events.loaded(atLeast: 250) == 250)
         #expect(hub.listWhole)
         #expect(hub.sessions["s200"] != nil)
-        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
-        #expect(CloudChatList.preferredUnavailable("gone", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
+        #expect(hub.sessions["gone"] == nil)
         await bound.value
     }
 
-    /// A read of older chats that stopped short never reports the asked-for chat unavailable: it
+    /// A read of older chats that stopped short never marks the list whole: the asked-for chat
     /// may be on a page not read.
-    @Test func aStoppedReadNeverReportsThePreferredChatUnavailable() async throws {
+    @Test func aStoppedReadNeverMarksTheListWhole() async throws {
         let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<100))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
         mac.release()
         let hub = AcpmuxHub()
@@ -200,7 +196,6 @@ import Testing
         // The rest stops at its unreadable page (a stop that lets no row go sends no `sessionsLoaded`).
         await hub.restOfList?.value
         #expect(!hub.listWhole)
-        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
         await bound.value
         await hub.bind(nil)
     }

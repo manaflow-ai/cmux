@@ -71,7 +71,6 @@ pub mod sub_fork_run;
 pub mod sub_fork_wire;
 pub mod tier_gate;
 pub mod work_place;
-pub mod work_vm_login;
 pub mod work_wire;
 
 /// AutoCloud's hidden settings key (RFD 0144), off unless the settings file says `true`.
@@ -85,9 +84,36 @@ pub fn auto_cloud_on() -> bool {
     matches!(user_settings::read(), Settings::Parsed(doc) if auto_cloud_in(&doc))
 }
 
-/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string).
+/// The Labs feature flag over all of AutoCloud (default off; `cmux_tui_util::user_settings`).
+pub use cmux_tui_util::user_settings::LABS_AUTO_CLOUD_KEY;
+
+/// Whether a parsed settings document turns the `labs.autoCloud` flag on (`true` only). Every
+/// AutoCloud reader in this crate goes through it: AutoCloud is not ready for launch, so with the
+/// flag off `cloud.autoCloud` and `cloud.autoCloudEnroll` read as off.
+/// `CMUX_LABS_AUTOCLOUD` (`cmux_tui_util::user_settings::LABS_AUTO_CLOUD_ENV`) wins when set.
+pub fn labs_auto_cloud_in(doc: &Value) -> bool {
+    use cmux_tui_util::user_settings as us;
+    us::labs_auto_cloud_env().unwrap_or_else(|| us::labs_auto_cloud_in(doc))
+}
+
+/// Whether the `labs.autoCloud` flag is on in the settings file now; a missing or unreadable
+/// file is off.
+pub fn labs_auto_cloud_on() -> bool {
+    use crate::user_settings::{self, Settings};
+    if let Some(on) = cmux_tui_util::user_settings::labs_auto_cloud_env() {
+        return on;
+    }
+    matches!(user_settings::read(), Settings::Parsed(doc) if labs_auto_cloud_in(&doc))
+}
+
+/// What a request for AutoCloud gets while the `labs.autoCloud` flag is off.
+pub const LABS_AUTO_CLOUD_OFF: &str = "AutoCloud is not available yet (labs.autoCloud is off)";
+
+/// Whether a parsed settings document turns AutoCloud on (`true` only, never a truthy string),
+/// behind the `labs.autoCloud` flag ([`labs_auto_cloud_in`]).
 pub fn auto_cloud_in(doc: &Value) -> bool {
-    crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
+    labs_auto_cloud_in(doc)
+        && crate::user_settings::value(doc, AUTO_CLOUD_KEY) == Some(Value::Bool(true))
 }
 
 use crate::host_drain_hold as hold;
@@ -788,14 +814,36 @@ fn tier(registry: Option<&Value>, name: &str) -> Option<(usize, String)> {
     let order = registry.pointer("/lane_place/placement_preference")?.as_array()?;
     let order: Vec<&str> = order.iter().map(Value::as_str).collect::<Option<_>>()?;
     let distinct = order.iter().enumerate().all(|(i, p)| order.iter().take(i).all(|q| q != p));
-    let known = order.iter().all(|p| PROVIDERS.contains(p) || machines.contains_key(*p));
+    // Any provider a machine declares names a tier too, as lane-place's `placement_tiers` reads
+    // it: the list leads with cherry, scaleway, ovh and hetzner-robot, and before this only
+    // freestyle and gcp counted, so the whole list read as malformed, no host got a tier, and
+    // the most room won: a GCP lane VM ahead of owned hosts with room (2026-12-01).
+    let declared =
+        |p: &str| machines.values().any(|m| m.get("provider").and_then(Value::as_str) == Some(p));
+    let known =
+        order.iter().all(|p| PROVIDERS.contains(p) || machines.contains_key(*p) || declared(p));
     if !distinct || !known {
         return None;
     }
     let want = canonical(name);
     let (key, m) = machines.iter().find(|(n, m)| machine_names(n, m).contains(&want))?;
     let place = |want: &str| order.iter().enumerate().find(|(_, o)| **o == want);
-    let (at, of) = place(key).or_else(|| place(provider(key, m)?))?;
+    if let Some((at, of)) = place(key) {
+        return Some((at, (*of).to_owned()));
+    }
+    let own = provider(key, m)?;
+    // Dedicated, flat-paid hardware (a declared provider that is not an hourly cloud nor a
+    // machine's name) shares the best tier listed for any of them, as lane-place does: room
+    // and load pick among cherry, scaleway, ovh and hetzner-robot, not the list's order.
+    let dedicated = |p: &str| !PROVIDERS.contains(&p) && !machines.contains_key(p) && declared(p);
+    if dedicated(own) {
+        return order
+            .iter()
+            .enumerate()
+            .find(|(_, p)| dedicated(p))
+            .map(|(at, of)| (at, (*of).to_owned()));
+    }
+    let (at, of) = place(own)?;
     Some((at, (*of).to_owned()))
 }
 

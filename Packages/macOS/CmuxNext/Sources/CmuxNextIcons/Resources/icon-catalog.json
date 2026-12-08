@@ -288,6 +288,12 @@
    "family": "agent"
   },
   {
+   "name": "agent.switch",
+   "meaning": "A chat switched to another agent's model (the transcript's Switched models line).",
+   "sf": "arrow.left.arrow.right",
+   "family": "agent"
+  },
+  {
    "name": "alarm",
    "meaning": "Alarm",
    "sf": "alarm",

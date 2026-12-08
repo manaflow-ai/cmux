@@ -6,7 +6,7 @@ import { join } from "node:path";
 // arc Spinner with the class acpmux-harness-spinner, and the Harnesses screen's CSS ring spinner used
 // the same class unscoped. App.tsx imports that screen statically, so its 35% border ring loaded
 // everywhere and drew a circle behind the notice's arc. The class belongs to the screen's rows only.
-// Since Leo 2026-11-02 ("WHY THE F*** ARE YOU GUYS POSSIBLY DIFFERING THE F***ING SPINNERS") the row
+// Since Leo 2026-11-02 ("Why are you guys possibly differing the spinners") the row
 // draws the one shared Spinner (ChatGPT's ring, whose faint track is part of the look), so the class
 // only places it and never draws a ring of its own.
 const css = readFileSync(join(import.meta.dir, "../src/agent-session/acpmux/harnesses/harnesses.css"), "utf8");

@@ -126,6 +126,22 @@ public final class TabStripView: NSView {
             reportCornerLead()
         }
     }
+    /// Active website chrome color (0xAARRGGBB) from the visible browser tab, or nil for non-website tabs.
+    /// Connected Tab Sheet matches the active folder tab and its fillets to this color.
+    public var activeTabSiteChromeARGB: UInt32? {
+        didSet {
+            guard oldValue != activeTabSiteChromeARGB else { return }
+            applyActiveSiteChrome()
+            if CornerFlush.current.isOn { CornerFlushChrome.stripDidChange(self) }
+        }
+    }
+
+    private func applyActiveSiteChrome() {
+        for (id, cell) in cells {
+            let next = id == model.selectedID ? activeTabSiteChromeARGB : nil
+            if cell.siteChromeARGB != next { cell.siteChromeARGB = next }
+        }
+    }
 
     /// Builds right-click menus from the App's action registry. With no
     /// provider (or a nil menu for a chip), right-clicking a chip opens the
@@ -484,7 +500,7 @@ public final class TabStripView: NSView {
         guard shown != isShownInWindow else { return }
         isShownInWindow = shown
         hoverCards.unregister(hoverCard)
-        windowMain.observe(shown ? window : nil) { [weak self] isMain in self?.cells.values.forEach { $0.isWindowMain = isMain } }
+        windowMain.observe(shown ? window : nil) { [weak self] isMain in self?.cells.values.forEach { $0.isWindowMain = isMain }; PaneTabRowFieldRow.relay(from: self) }
         windowVisibility.observe(shown ? window : nil) { [weak self] visible in self?.cells.values.forEach { $0.isWindowVisible = visible } }
         for cell in cells.values { cell.isStripShown = shown }
         guard shown else {
@@ -598,9 +614,10 @@ public final class TabStripView: NSView {
         // One gap before the first tab and after the last, the pill's top gap on this screen's pixel grid
         // (`Metrics.tabStripEndGap`, `TabStripMetrics.endGap(scale:)`).
         let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
-        let leading = padding
+        // Align the first tab flush with the content card's leading edge (4 pt right of the sidebar line in Flat).
+        let leading = (isPaneTabRow && CornerFlush.current.isOn) ? 0 : padding
         windowControlsInset = computeWindowControlsInset()
-        appliedTabTop = computeTabTop()
+        let top = computeTabTop(); if top != appliedTabTop { appliedTabTop = top; PaneTabRowFieldRow.relay(from: self) } // a field in the tab row sits on the tabs' top
         let viewport = max(0, bounds.width - leading - padding - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))
         tabsClip.frame = CGRect(x: leading + windowControlsInset, y: 0, width: viewport, height: bounds.height)
         if viewport != lastViewportWidth {
@@ -640,5 +657,5 @@ public final class TabStripView: NSView {
     var viewportWidth: CGFloat { tabsClip.bounds.width }
 
     /// The tabs' top as the last layout applied it (``computeTabTop()``), so every frame drawn between layouts agrees.
-    var tabTop: CGFloat { appliedTabTop ?? computeTabTop() }
+    public var tabTop: CGFloat { appliedTabTop ?? computeTabTop() }
 }

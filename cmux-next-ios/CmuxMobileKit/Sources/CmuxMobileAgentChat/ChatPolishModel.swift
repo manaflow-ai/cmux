@@ -46,7 +46,8 @@ public struct AgentSessionDetails: Hashable, Sendable {
 
 /// The chat's lasting grant (`_acpmux/permission_groups` `chatAllowance`).
 public struct AgentChatPermissions: Hashable, Sendable {
-    /// An Allow for This Chat is in force (made on the Mac: a phone can't make one).
+    /// An Allow for This Chat is in force (acpmux's grouped permission card gives it; the phone
+    /// answers each ask on its own, Always allow included, and shows no grouped card yet).
     public var allowedForChat: Bool
     /// Permission groups still waiting on an answer.
     public var openGroups: Int

@@ -153,53 +153,6 @@ final class PagedListGalleryUITests: XCTestCase {
         shot(lab, "grouped-ax-xl", when: any(lab.app, "grouped.row.scan"))
         lab.app.terminate()
 
-        // Agent Chats on the list: rows, the edge loading and failed, empty.
-        lab = open("agentchats:pages")
-        shot(lab, "agentchats-rows", when: any(lab.app, "agentChats.row.chat-0"))
-        lab.app.terminate()
-        // The older page never answers here (`stall`), so the spinner is still there when it is shot.
-        lab = open("agentchats:stall")
-        if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
-            let loading = any(lab.app, "agentChats.list.edge.loading")
-            for _ in 0..<4 where !loading.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
-            shot(lab, "agentchats-edge-loading", when: loading, timeout: 5)
-        } else {
-            missing.append("agentchats-edge-loading")
-        }
-        lab.app.terminate()
-        lab = open("agentchats:edgefail")
-        if any(lab.app, "agentChats.row.chat-0").waitForExistence(timeout: 10) {
-            let failed = any(lab.app, "agentChats.list.edge.failed")
-            for _ in 0..<12 where !failed.exists { lab.app.collectionViews["agentChats.list"].swipeUp(velocity: .fast) }
-            shot(lab, "agentchats-edge-failed", when: failed)
-        } else {
-            missing.append("agentchats-edge-failed")
-        }
-        lab.app.terminate()
-        lab = open("agentchats:empty")
-        shot(lab, "agentchats-empty", when: any(lab.app, "agentChats.list.empty"))
-        lab.app.terminate()
-        // CHATS-LIVE: a chat working and one needing you, told while open; chats started on the Mac
-        // counted on the "N new" pill above a reader who scrolled down.
-        lab = open("agentchats:live")
-        let chat0 = any(lab.app, "agentChats.row.chat-0")
-        if chat0.waitForExistence(timeout: 10) {
-            lab.app.buttons["agentChats.gallery.work"].tap()
-            lab.app.buttons["agentChats.gallery.work"].tap()
-            shot(lab, "agentchats-live-needs-you", when: chat0, timeout: 3)
-            let chats = lab.app.collectionViews["agentChats.list"]
-            for _ in 0..<2 {
-                let start = chats.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.8))
-                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -420)), withVelocity: .slow,
-                            thenHoldForDuration: 0.3)
-            }
-            for _ in 0..<2 { lab.app.buttons["agentChats.gallery.new"].tap() }
-            shot(lab, "agentchats-live-pill", when: lab.app.buttons["agentChats.newPill"])
-        } else {
-            missing.append("agentchats-live")
-        }
-        lab.app.terminate()
-
         lab.record("gallery-\(look)", #"{"look":"\#(look)","missing":[\#(missing.map { "\"\($0)\"" }.joined(separator: ","))]}"#)
         XCTAssertTrue(missing.isEmpty, "states that did not show (\(look)): \(missing.joined(separator: ", "))")
     }
