@@ -1181,7 +1181,7 @@ impl Hub {
             super::prompt_sender::run_params(&agent_sid, json!(wire), &run, provenance.as_ref())
         };
         crate::gauges::prompt_leg(|l| &l.to_agent);
-        let mut result = super::steer_end::agent_prompt_hook(
+        let mut result = Box::pin(super::steer_end::agent_prompt_hook(
             session,
             &child,
             params,
@@ -1214,7 +1214,7 @@ impl Hub {
                 self.codex_goal_after_prompt(session, &child, &agent_sid);
                 self.title_after_prompt(session)
             },
-        )
+        ))
         .await;
         if lifted {
             child.person_turn(false).await;
@@ -1383,7 +1383,7 @@ impl Hub {
                                 Err(e) => Err(e),
                                 Ok(_) if stopped => Err(stopped_before_prompt()),
                                 Ok(wire) => {
-                                    super::steer_end::agent_prompt_hook(
+                                    Box::pin(super::steer_end::agent_prompt_hook(
                                         session,
                                         &child2,
                                         // Its sender and marks as on the first write.
@@ -1418,7 +1418,7 @@ impl Hub {
                                             self.watch_stalled_turn(session, None);
                                             self.inbox_prompt_written(session, &prompt_id);
                                         },
-                                    )
+                                    ))
                                     .await
                                 }
                             };

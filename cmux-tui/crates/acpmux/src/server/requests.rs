@@ -1607,7 +1607,7 @@ async fn fork_session(
         // from before its admission: a Cancel while it is admitted stops it too.
         let token = params.pointer("/_meta/acpmux/cancelToken").and_then(Value::as_str);
         let fork = async {
-            let admitted = hub.admit_new(ask(conn, &params, &who)).await?;
+            let admitted = Box::pin(hub.admit_new(ask(conn, &params, &who))).await?;
             if crate::hub::fork_cancel::cancelled() {
                 return Err(crate::hub::fork_cancel::cancelled_refusal());
             }
@@ -1646,7 +1646,7 @@ async fn fork_session(
         // One fork per `requestId`: a retry after a restart gets the fork it made
         // (`hub/fork_request.rs`, cmux#50084).
         let request = params.pointer("/_meta/acpmux/requestId").and_then(Value::as_str);
-        hub.fork_once(&s, request, hub.fork_cancellable(token, fork)).await?
+        Box::pin(hub.fork_once(&s, request, hub.fork_cancellable(token, fork))).await?
     };
     // Onto another harness from a remote device: the mode a chat that device starts runs
     // in (`session/new` above), its family's reviewed asking default, or the fork is
