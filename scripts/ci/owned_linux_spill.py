@@ -114,3 +114,21 @@ def unrung(runs_on: str) -> str:
     """`runs-on` as attempt 1 sees it: each rung() back to its owned label. Guards that judge the attempt-1 route
     (the gate label, the secret JIT label, the write-token JIT label) read this; the spill itself is judged here."""
     return _RUNG.sub(lambda match: match.group(1), runs_on)
+
+
+# Jobs that keep their owned label on every attempt: release, signing and deploy credentials stay on our one-job VMs
+# (the coordinator relaying Leo, 2026-12-08: CI test and gate secrets only; signing and release keys untouched). A
+# release or signing secret or environment (tests/test_ci_secret_jobs_secret_jit.py RELEASE_*), or a production,
+# staging or deploy environment or database credential.
+KEEP_SECRET = re.compile(
+    r"secrets\.(?:CMUX_RELEASE_APP\w*|\w*(?:SIGN|NOTAR|APPLE|_P12|PRIVATE_KEY|SPARKLE|ASC_|RELEASE|MIGRATOR|DATABASE"
+    r"|DEPLOY|PROD|CLOUDFLARE_API|FREESTYLE_API)\w*)")
+KEEP_ENVIRONMENT = re.compile(r"release|sign|promote|notar|production|staging|deploy|prod\b")
+
+
+def keeps_owned(job: dict) -> bool:
+    """A job whose secrets or environment must never reach a vendor VM: it keeps its owned label on every attempt."""
+    import json  # noqa: PLC0415
+    environment = job.get("environment")
+    environment = str((environment.get("name") if isinstance(environment, dict) else environment) or "")
+    return bool(KEEP_SECRET.search(json.dumps(job)) or KEEP_ENVIRONMENT.search(environment))

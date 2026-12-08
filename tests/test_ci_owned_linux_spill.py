@@ -53,6 +53,13 @@ class LabelClass(unittest.TestCase):
                       "nscloud-ubuntu-24.04-amd64-4x16", "glaeda-linux-arm64", ""):
             self.assertFalse(spill.one_job(label), label)
 
+    def test_deploy_and_release_credentials_keep_the_owned_label(self) -> None:
+        self.assertTrue(spill.keeps_owned({"environment": "cmux-next-production"}))
+        self.assertTrue(spill.keeps_owned({"steps": [{"env": {"U": "${{ secrets.CMUX_NEXT_PG_MIGRATOR_URL }}"}}]}))
+        self.assertTrue(spill.keeps_owned({"steps": [{"env": {"K": "${{ secrets.CMUX_RELEASE_APP_KEY }}"}}]}))
+        self.assertFalse(spill.keeps_owned({"environment": "ci-routing-agent",
+                                            "steps": [{"env": {"K": "${{ secrets.CMUX_BOT_APP_KEY }}"}}]}))
+
     def test_the_spill_is_a_namespace_label_no_owned_runner_registers(self) -> None:
         # cmuxterm-hq runner_pool.py POOL_LABELS registers every blacksmith-*vcpu-ubuntu-2404 label on reused VMs;
         # no owned runner registers an nscloud-* label, so a secret job's re-run there gets a fresh VM.
@@ -110,6 +117,17 @@ def runs_on_lines():
                 yield path.name, job_id, runs_on
 
 
+def kept_owned() -> set[tuple[str, str]]:
+    """Release and signing jobs (test_ci_secret_jobs_secret_jit), and every job owned_linux_spill.keeps_owned()."""
+    kept = {(name, job_id) for name, job_id, _ in secret_jit.release_linux_jobs()}
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        document = yaml.safe_load(path.read_text())
+        for job_id, body in ((document or {}).get("jobs") or {}).items() if isinstance(document, dict) else ():
+            if isinstance(body, dict) and spill.keeps_owned(body):
+                kept.add((path.name, job_id))
+    return kept
+
+
 # Workflows that keep their one-job label on every attempt, each with its reason. The test fails when one is no longer
 # needed.
 EXCEPTIONS = {
@@ -122,7 +140,7 @@ EXCEPTIONS = {
 
 class Detector(unittest.TestCase):
     def test_every_one_job_owned_linux_label_spills_on_a_re_run(self) -> None:
-        release = {(name, job_id) for name, job_id, _ in secret_jit.release_linux_jobs()}
+        release = kept_owned()
         offenders = [f"{name} {job_id}: {spill.unguarded(runs_on)}" for name, job_id, runs_on in runs_on_lines()
                      if spill.unguarded(runs_on) and (name, job_id) not in release and name not in EXCEPTIONS]
         self.assertEqual(offenders, [], "write each one-job owned Linux label as owned_linux_spill.rung(LABEL) "
@@ -132,8 +150,8 @@ class Detector(unittest.TestCase):
         unguarded = {name for name, _, runs_on in runs_on_lines() if spill.unguarded(runs_on)}
         self.assertEqual(sorted(set(EXCEPTIONS) - unguarded), [])
 
-    def test_release_jobs_keep_their_key_label_on_every_attempt(self) -> None:
-        release = {(name, job_id) for name, job_id, _ in secret_jit.release_linux_jobs()}
+    def test_release_and_deploy_jobs_keep_their_owned_label_on_every_attempt(self) -> None:
+        release = kept_owned()
         spilled = [f"{name} {job_id}" for name, job_id, runs_on in runs_on_lines()
                    if (name, job_id) in release and spill.SPILL in runs_on]
         self.assertEqual(spilled, [])
