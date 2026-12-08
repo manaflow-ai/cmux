@@ -323,6 +323,8 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
     /// A decoded picture handed to the main thread for one draw (the layer's renderer
     /// takes pictures from any thread; nothing else touches it there).
     private struct Picture: @unchecked Sendable { let pixels: CVPixelBuffer }
+    /// A layer handed to the main thread (only touched there).
+    private struct LayerBox: @unchecked Sendable { let layer: CALayer }
 
     private func enqueue(_ pixels: CVPixelBuffer) {
         var description: CMVideoFormatDescription?
@@ -345,11 +347,18 @@ public final class BrowserVideoDecoder: @unchecked Sendable {
         // (a field beside the access unit in RemoteBrowserWire), use that value here instead of
         // sampling the picture; it is exact where a page's top row is an image.
         if let color = Self.topColor(of: pixels) {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            topEdge.backgroundColor = color.cgColor
             renderer.enqueue(sample)
-            CATransaction.commit()
+            // The edge layer is in the app's view tree. Changing it in a transaction
+            // committed on this decode queue laid out the app's windows off the main thread,
+            // and Auto Layout aborted the app (_AssertAutoLayoutOnAllowedThreadsOnly from enqueue).
+            let edge = LayerBox(layer: topEdge)
+            let cgColor = color.cgColor
+            DispatchQueue.main.async {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                edge.layer.backgroundColor = cgColor
+                CATransaction.commit()
+            }
             let key = color.key
             if key != lastTopKey {
                 lastTopKey = key
