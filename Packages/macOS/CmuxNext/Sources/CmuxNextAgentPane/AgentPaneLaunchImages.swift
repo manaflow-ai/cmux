@@ -41,10 +41,10 @@ public final class AgentPaneLaunchImages {
     private let reader: LaunchFileReader
     /// Drops the read's pages after ``prefetch(on:keep:mark:)``'s `keep`.
     private let discard: DemandTimer
-    /// Released pages' dormant records (AgentPageHibernation): a page built again draws its old frame until
+    /// Released pages' kept frames (AgentPageHibernation): a page built again draws its old frame until
     /// it paints, as at launch. The record is the row; its frame's encoded bytes are a file of `heldFrames`,
     /// so a hidden chat costs app memory a record, not its picture (100 hidden chats held 50 to 200 MB of PNGs).
-    private var held: [String: DormantRecord] = [:]
+    private var held: [String: Held] = [:]
     /// The held frames' files (a temporary directory of this launch, under its disk budget, oldest out first).
     private lazy var heldFrames = HibernationSnapshots(capacityBytes: Self.heldFramesCapacity)
     /// The held frames' disk budget: 256 MB is 130 to 500 chat frames at 2x.
@@ -70,6 +70,29 @@ public final class AgentPaneLaunchImages {
     private nonisolated struct Page: Sendable {
         let image: CGImage
         let size: NSSize
+    }
+
+    /// A released page's kept frame: its dormant record (the frame's point size and look), and where it was taken.
+    ///
+    /// A page's picture is of its web contents, which are not always the whole content area of its pane: a New Tab
+    /// page lies under its address row. Kept and asked for by one size, such a picture was never found again, and a
+    /// Chromium chat's, declared a point taller than the area, neither.
+    private nonisolated struct Held: Sendable {
+        var record: DormantRecord
+        /// Where the frame's pixels go in the content area: points, origin top-left, y down (``AgentPagePicture/page``).
+        var page: CGRect
+        /// The content area's size when the frame was taken: what a pane asks with (``AgentPagePicture/pane``).
+        var pane: CGSize
+    }
+
+    /// How far an asking pane's content area may be from the one a frame was taken in and still be the same area, in
+    /// points: layout rounds a fraction of a point either way.
+    nonisolated static let paneTolerance: CGFloat = 0.5
+
+    /// Whether a pane whose content area is `asked` is the one a frame taken in `pane` was kept for. A pane not laid
+    /// out yet (zero) asks for whatever is kept.
+    nonisolated static func isSamePane(_ asked: CGSize, _ pane: CGSize) -> Bool {
+        asked == .zero || (abs(asked.width - pane.width) <= paneTolerance && abs(asked.height - pane.height) <= paneTolerance)
     }
 
     /// - Parameters:
@@ -145,19 +168,36 @@ public final class AgentPaneLaunchImages {
         return true
     }
 
-    /// `key`'s last page for its pane's first frame, at once, never waiting. A released page's frame
-    /// comes first, once, when the pane still has its size (zero: not laid out yet) and appearance:
-    /// after a resize or a light/dark switch the pane shows its loading state instead. Then the page the
-    /// last quit saved, once, if the launch read has ended; before then nil (the pane shows its loading
-    /// state, as with no saved page).
+    /// `key`'s last page for its pane's first frame, at once, never waiting (``takePicture(_:size:appearance:where:)``,
+    /// the picture alone).
     public func take(_ key: String, size: NSSize = .zero, appearance: NSAppearance.Name? = nil) -> NSImage? {
-        if let record = held.removeValue(forKey: key) {
+        takePicture(key, size: size, appearance: appearance)?.image
+    }
+
+    /// `key`'s last page for its pane's first frame, with where its pixels go in the pane's content area, at once,
+    /// never waiting. A released page's frame comes first, once, when it was taken in a content area of `size`
+    /// (``isSamePane(_:_:)``; zero: not laid out yet) and in `appearance`: after a resize or a light/dark switch the
+    /// pane shows its loading state instead. Then the page the last quit saved, once, if the launch read has ended;
+    /// before then nil (the pane shows its loading state, as with no saved page).
+    ///
+    /// An ask a kept frame does not answer leaves it kept: the ask that matches (the pane laid out, or in its own
+    /// look again) still finds it, and so does the hover card (``lastPage(_:appearance:)``). It goes when it is
+    /// handed out, and with ``drop(_:)``.
+    ///
+    /// - Parameter covers: Whether the pane may draw this picture for its page; a picture it may not draw is not
+    ///   handed out and stays kept.
+    public func takePicture(_ key: String, size: NSSize = .zero, appearance: NSAppearance.Name? = nil,
+                            where covers: (NSImage) -> Bool = { _ in true }) -> AgentPagePicture? {
+        if let kept = held[key], kept.record.appearance == appearance?.rawValue, Self.isSamePane(size, kept.pane) {
             // Read before the file goes: the image stays drawable once the store deleted it.
-            let frame = heldFrames.image(for: key)
-            heldFrames.remove(key)
-            let frameSize = NSSize(width: record.width, height: record.height)
-            if let frame, record.appearance == appearance?.rawValue, size == .zero || size == frameSize {
-                return NSImage(cgImage: frame, size: frameSize)
+            if let frame = heldFrames.image(for: key) {
+                let image = NSImage(cgImage: frame, size: kept.page.size)
+                if covers(image) {
+                    drop(key)
+                    return AgentPagePicture(image: image, page: kept.page, pane: kept.pane)
+                }
+            } else {
+                held[key] = nil // the store's budget let it go
             }
         }
         guard let read else { return nil }
@@ -165,33 +205,49 @@ public final class AgentPaneLaunchImages {
             mark("agent_pane.launch_image_missed")
             return nil
         }
-        guard let page = pages[key], taken.insert(key).inserted else { return nil }
-        return NSImage(cgImage: page.image, size: page.size)
+        guard let page = pages[key], !taken.contains(key) else { return nil }
+        let image = NSImage(cgImage: page.image, size: page.size)
+        guard covers(image) else { return nil }
+        taken.insert(key)
+        return AgentPagePicture(filling: image)
     }
 
     /// `key`'s last page without handing it out: a released page's held frame, else the page the last quit saved
     /// while the launch read keeps it. The hover card's miniature shows it for a chat not on screen since (#51768).
     /// A held frame taken in the other light or dark look than `appearance` is skipped, as ``take(_:size:appearance:)`` does.
     public func lastPage(_ key: String, appearance: NSAppearance.Name? = nil) -> CGImage? {
-        if let record = held[key], appearance == nil || record.appearance == nil || record.appearance == appearance?.rawValue {
+        if let record = held[key]?.record, appearance == nil || record.appearance == nil || record.appearance == appearance?.rawValue {
             if let frame = heldFrames.image(for: key) { return frame }
             held[key] = nil // the store's budget let it go
         }
         return (delivered ?? read?.value)?[key]?.image
     }
 
-    /// Holds `image` as tab `key`'s frame until ``take(_:size:appearance:)`` or ``drop(_:)``.
+    /// Holds `frame` as tab `key`'s frame until ``take(_:size:appearance:)`` or ``drop(_:)``: a picture of a whole
+    /// content area of `size` (a page with no native row above it).
     @discardableResult
     public func hold(_ key: String, _ frame: CGImage, size: NSSize, appearance: NSAppearance.Name?) async -> Bool {
-        guard size.width > 0, size.height > 0 else { return false }
+        await hold(key, frame, page: CGRect(origin: .zero, size: size), pane: size, appearance: appearance)
+    }
+
+    /// Holds `frame` as tab `key`'s frame until ``takePicture(_:size:appearance:where:)`` or ``drop(_:)``.
+    ///
+    /// - Parameters:
+    ///   - page: Where the frame's pixels go in its pane's content area: points, origin top-left, y down. Its size
+    ///     is the frame's point size.
+    ///   - pane: The content area's size now: a pane asks with it.
+    @discardableResult
+    public func hold(_ key: String, _ frame: CGImage, page: CGRect, pane: CGSize, appearance: NSAppearance.Name?) async -> Bool {
+        guard page.width > 0, page.height > 0 else { return false }
         let data = await Task.detached(priority: .utility) { frame.pageImageData() }.value
         guard let data else {
             drop(key)
             return false
         }
         heldFrames.insert(HibernationSnapshots.Picture(data: data, image: frame), for: key)
-        held[key] = DormantRecord(kind: .agentChat, key: key, width: size.width, height: size.height,
-                                  appearance: appearance?.rawValue, frameBytes: data.count)
+        held[key] = Held(record: DormantRecord(kind: .agentChat, key: key, width: page.width, height: page.height,
+                                               appearance: appearance?.rawValue, frameBytes: data.count),
+                         page: page, pane: pane)
         return true
     }
 

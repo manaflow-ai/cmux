@@ -53,9 +53,10 @@ struct AgentPaneDocumentCoverTests {
         _ = await view.model.respond(to: AgentPaneRequest(body: ["method": "pane.painted"]))
     }
 
-    /// An opaque picture of the page's size, standing in for its snapshot.
+    /// An opaque picture of the page's web contents, at their size, standing in for its snapshot (a Chromium page's
+    /// view is a point taller than its web contents, and its picture is of the contents).
     private static func picture(of view: AgentPaneView) -> NSImage {
-        let size = view.topBar.pageFrame(in: view.bounds).size
+        let size = view.topBar.contentFrame(in: view.bounds).size
         let image = NSImage(size: size)
         image.lockFocus()
         NSColor.systemTeal.setFill()

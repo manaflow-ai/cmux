@@ -66,6 +66,19 @@ struct HeldPicturePageRectTests {
                 "a pane a quarter of a point off the picture's own got no picture")
     }
 
+    /// A picture the pane may not draw for its page now (no alpha over a page that is see-through now) is not handed
+    /// out, and it was lost to that ask all the same. It stays kept for the pane that may draw it.
+    @Test func aPictureThePaneMayNotDrawStaysKept() async throws {
+        let images = AgentPaneLaunchImages(directory: nil)
+        let size = NSSize(width: 4, height: 4)
+        #expect(await images.hold("tab_chat", try Self.bitmap(), size: size, appearance: nil))
+
+        #expect(images.takePicture("tab_chat", size: size, where: { _ in false }) == nil, "a picture the pane may not draw was handed out")
+        #expect(images.heldFrameCounts.count == 1, "the ask that may not draw the picture removed it")
+        let picture = try #require(images.takePicture("tab_chat", size: size), "the pane that may draw the picture got none")
+        #expect(picture.page == CGRect(origin: .zero, size: size) && picture.pane == size, "a whole-area picture does not fill its area: \(picture.page) \(picture.pane)")
+    }
+
     #if DEBUG
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.daemonStopped }
@@ -94,7 +107,7 @@ struct HeldPicturePageRectTests {
 
     /// A chat shown in Chromium, laid out at ``area`` out of any window (a chat not on screen, as a released one
     /// is), whose engine answers a picture of its viewport: nothing of the pane's own picture path is replaced.
-    private static func chromiumChat() async throws -> AgentPaneView {
+    private static func chromiumChat(answering capture: String? = nil) async throws -> AgentPaneView {
         _ = NSApplication.shared
         let terminations = AgentPageTerminations()
         terminations.afterTurn = { _ in }
@@ -108,8 +121,8 @@ struct HeldPicturePageRectTests {
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()
         let engine = try #require(hosting.made.last, "setup: the chat's page was not made in Chromium")
-        let jpeg = try viewportJPEG(area)
-        engine.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(jpeg)"}"# : nil }
+        let picture = try capture ?? viewportJPEG(area)
+        engine.answer = { method, _ in method == "Page.captureScreenshot" ? #"{"data":"\#(picture)"}"# : nil }
         return view
     }
 
@@ -200,6 +213,79 @@ struct HeldPicturePageRectTests {
         #expect(picture.page.size == picture.image.size, "the picture's place is not as large as the picture: \(picture.page) \(picture.image.size)")
         #expect(abs(picture.pane.width - Self.area.width) <= 0.5 && abs(picture.pane.height - Self.area.height) <= 0.5,
                 "the picture is not of this content area: \(picture.pane)")
+    }
+
+    /// The points of the page's bottom that these tests paint as its composer.
+    private static let composer: CGFloat = 20
+
+    /// A bitmap of `width` by `height` pixels, blue with its bottom `band` rows red: a page with its composer at the bottom.
+    private static func pageWithComposer(width: Int, height: Int, band: Int) throws -> CGImage {
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: band)) // y runs up: the bottom rows
+        return try #require(context.makeImage())
+    }
+
+    /// Whether each row of `image`, from the top, is the composer's red at its middle pixel. `image` is drawn into
+    /// `rect` (pixels, y up) of a bitmap of `pixels`, with no smoothing, as a layer at the screen's scale shows it.
+    private static func composerRows(of image: CGImage, in rect: CGRect, pixels: (width: Int, height: Int)) throws -> [Bool] {
+        let context = try #require(CGContext(data: nil, width: pixels.width, height: pixels.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1)) // neither color of the page: a row the picture leaves bare
+        context.fill(CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+        context.interpolationQuality = .none
+        context.draw(image, in: rect)
+        let data = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        // The bitmap's first row in memory is its top row.
+        return (0..<pixels.height).map { row in
+            let pixel = data + row * context.bytesPerRow + (pixels.width / 2) * 4
+            return pixel[0] > 150 && pixel[2] < 120 // red, with room for a lossy copy of the picture
+        }
+    }
+
+    /// 2026-12-07: a chat's kept picture has to lie on the page it stands in for, to the pixel: the composer the person
+    /// types in must not move when the live page takes over. Declared a point taller than its pixels, a Chromium
+    /// picture was laid over the page stretched, its rows a fraction of a point off, more the higher up. Drawn where
+    /// it says (its `page` rectangle, at its own size), a released chat's picture has every row of the composer where
+    /// the engine drew it.
+    @Test func aChromiumChatsKeptPictureLiesOnItsLivePageToThePixelAtTheComposer() async throws {
+        let scale = 2
+        let pixels = (width: Int(Self.area.width) * scale, height: Int(Self.area.height) * scale)
+        let band = Int(Self.composer) * scale
+        // What the engine draws in its viewport: the live page, pixel for pixel. A PNG, so no row of it is smoothed.
+        let live = try Self.pageWithComposer(width: pixels.width, height: pixels.height, band: band)
+        let png = try #require(NSBitmapImageRep(cgImage: live).representation(using: .png, properties: [:])).base64EncodedString()
+        let view = try await Self.chromiumChat(answering: png)
+        defer { view.close() }
+        try Self.requireChromiumChat(view)
+        let images = AgentPaneLaunchImages(directory: nil)
+        let released = await AgentPaneHibernationCapture(view: view).capture(
+            key: "tab_chat", images: images, requiresFrame: false,
+            wake: { _ in AgentPaneWakeState() },
+            snapshot: { await AgentPaneHibernationCapture(view: $0).frame() })
+        #expect(released.kept == nil)
+        let picture = try #require(images.takeCoveringPicture("tab_chat", newTab: false, size: view.bounds.size,
+                                                             appearance: view.launchImageAppearance, in: view),
+                                   "the released chat has no kept picture to compare")
+        let kept = try #require(picture.image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+
+        // The live page: the engine's pixels in the web contents' rectangle of the content area.
+        let contents = view.pictureArea
+        let liveRows = try Self.composerRows(
+            of: live, in: CGRect(x: contents.minX * CGFloat(scale), y: (Self.area.height - contents.maxY) * CGFloat(scale),
+                                 width: contents.width * CGFloat(scale), height: contents.height * CGFloat(scale)), pixels: pixels)
+        // The kept picture as its pane draws it: at its `page` origin (top-left, y down), at the size it declares.
+        let keptRows = try Self.composerRows(
+            of: kept, in: CGRect(x: picture.page.minX * CGFloat(scale), y: (Self.area.height - picture.page.minY - picture.image.size.height) * CGFloat(scale),
+                                 width: picture.image.size.width * CGFloat(scale), height: picture.image.size.height * CGFloat(scale)), pixels: pixels)
+
+        try #require(liveRows.filter { $0 }.count == band && liveRows.suffix(band).allSatisfy { $0 }, "setup: the live page's composer is not its bottom \(band) rows")
+        let firstLive = liveRows.firstIndex(of: true), firstKept = keptRows.firstIndex(of: true)
+        #expect(firstKept == firstLive, "the composer starts at row \(String(describing: firstKept)) in the kept picture and at row \(String(describing: firstLive)) on the live page")
+        #expect(keptRows == liveRows, "the kept picture's composer rows are not the live page's")
     }
     #endif
 }

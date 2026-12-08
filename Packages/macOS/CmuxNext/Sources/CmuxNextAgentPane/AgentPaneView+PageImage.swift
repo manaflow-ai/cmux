@@ -79,17 +79,17 @@ extension AgentPaneView {
 }
 
 extension AgentPaneLaunchImages {
-    /// `key`'s last page (``take(_:size:appearance:)``) when it may stand in for the page in `scope`
-    /// (``AgentPaneView/savedPictureCovers(_:newTab:in:)``): a saved picture with no alpha over a page that is clear
-    /// now (an older version's Chromium JPEG of a see-through page) is black where the page is clear, so it is nil
-    /// and the pane shows its loading state instead.
+    /// `key`'s last page (``takeCoveringPicture(_:newTab:size:appearance:in:)``), the picture alone.
     public func takeCovering(_ key: String, newTab: Bool, size: NSSize, appearance: NSAppearance.Name?, in scope: NSView) -> NSImage? {
-        take(key, size: size, appearance: appearance).flatMap { AgentPaneView.savedPictureCovers($0, newTab: newTab, in: scope) ? $0 : nil }
+        takeCoveringPicture(key, newTab: newTab, size: size, appearance: appearance, in: scope)?.image
     }
 
-    /// ``takeCovering(_:newTab:size:appearance:in:)`` with where the picture draws in a content area of `size`
-    /// (``AgentPagePicture``): the whole area, as every picture kept today.
+    /// `key`'s last page (``takePicture(_:size:appearance:where:)``) for a pane whose content area is `size`, with
+    /// where its pixels go in that area (``AgentPagePicture``), when it may stand in for the page in `scope`
+    /// (``AgentPaneView/savedPictureCovers(_:newTab:in:)``): a saved picture with no alpha over a page that is clear
+    /// now (an older version's Chromium JPEG of a see-through page) is black where the page is clear, so it is nil
+    /// and the pane shows its loading state instead. A picture that may not stand in stays kept.
     public func takeCoveringPicture(_ key: String, newTab: Bool, size: NSSize, appearance: NSAppearance.Name?, in scope: NSView) -> AgentPagePicture? {
-        takeCovering(key, newTab: newTab, size: size, appearance: appearance, in: scope).map(AgentPagePicture.init(filling:))
+        takePicture(key, size: size, appearance: appearance) { AgentPaneView.savedPictureCovers($0, newTab: newTab, in: scope) }
     }
 }

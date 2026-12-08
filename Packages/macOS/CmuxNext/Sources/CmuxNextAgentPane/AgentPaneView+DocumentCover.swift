@@ -51,7 +51,8 @@ extension AgentPaneView {
         // left over the new document, so that document gets the cover too.
         let loadingStays = loadingView.superview === self && !loadingView.isLeaving
         guard model.hasPainted, !loadingStays, crashNotice == nil, reloadCover == nil else { return }
-        let place = topBar.pageFrame(in: bounds)
+        // Over the page's web contents, which is what its picture shows (a Chromium page's view is a point taller).
+        let place = topBar.contentFrame(in: bounds)
         let picture = cover.picture(size: place.size, appearance: launchImageAppearance)
         if cover.isShown {
             // A fresh picture of the old document that landed before its reload committed replaces the older one.
@@ -155,7 +156,7 @@ extension AgentPaneView {
                                                   "first_paint_ms": recovery.milliseconds, "picture": recovery.picture])
     }
 
-    /// The cover follows the page's place; a picture of another size gives way to the loading state.
+    /// The cover follows the page's web contents; a picture of another size gives way to the loading state.
     func layOutDocumentCover(_ place: NSRect) {
         let cover = documentCover
         guard cover.isShown, cover.view.superview === self else { return }
@@ -183,7 +184,7 @@ extension AgentPaneView {
         let cover = documentCover
         guard model.hasPainted, !cover.pageEnded, !pageIsFrozen, window != nil, !isHiddenOrHasHiddenAncestor, cover.documentsSince == 0,
               !cover.isShown || (fresh && cover.cause == .reload), cover.mayCapture(fresh: fresh) else { return }
-        let size = topBar.pageFrame(in: bounds).size
+        let size = topBar.contentFrame(in: bounds).size
         guard size.width > 0, size.height > 0 else { return }
         let appearance = launchImageAppearance
         let serial = cover.captureStarted()
