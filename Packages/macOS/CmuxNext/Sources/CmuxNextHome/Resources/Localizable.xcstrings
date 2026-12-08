@@ -21021,133 +21021,133 @@
       }
     },
     "home.chief.new.place.cloud": {
-      "comment": "New Chief sheet, Runs On popup item: the default, the Chief runs on the hosted cmux Cloud. cmux Cloud is a product name.",
+      "comment": "New Chief sheet, Runs On popup item: the default, the Chief runs on cmux's hosted Cloud (not a machine of its own, not this Mac).",
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux Cloud"
+            "value": "Hosted by cmux"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "مستضاف لدى cmux"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Hostovano na cmux-u"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Hostet af cmux"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Bei cmux gehostet"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Alojado en cmux"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Hébergé par cmux"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Ospitato da cmux"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "cmux がホスト"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "បង្ហោះដោយ cmux"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "cmux 호스팅"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Driftet av cmux"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Hostowane przez cmux"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Hospedado pela cmux"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "На серверах cmux"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "โฮสต์โดย cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "cmux tarafından barındırılır"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "На серверах cmux"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "Do cmux lưu trữ"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "由 cmux 托管"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Cloud"
+            "value": "由 cmux 代管"
           }
         }
       }

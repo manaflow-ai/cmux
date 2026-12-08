@@ -246,8 +246,8 @@ enum HomeConversationStrings {
     static var chiefBackend: String { String(localized: "home.chief.new.backend", defaultValue: "Backend", bundle: .localizedModule) }
     /// New Chief's Runs On row: where a cloud engine's Chief runs.
     static var chiefPlace: String { String(localized: "home.chief.new.place", defaultValue: "Runs On", bundle: .localizedModule) }
-    /// Runs On's default: the cloud `chief.create`.
-    static var chiefPlaceCloud: String { String(localized: "home.chief.new.place.cloud", defaultValue: "cmux Cloud", bundle: .localizedModule) }
+    /// Runs On's default: cmux's hosted Cloud (the cloud `chief.create`).
+    static var chiefPlaceCloud: String { String(localized: "home.chief.new.place.cloud", defaultValue: "Hosted by cmux", bundle: .localizedModule) }
     /// Runs On: a Cloud machine of the Chief's own.
     static var chiefPlaceOwnMachine: String {
         String(localized: "home.chief.new.place.ownMachine", defaultValue: "Its Own Cloud Machine", bundle: .localizedModule)
