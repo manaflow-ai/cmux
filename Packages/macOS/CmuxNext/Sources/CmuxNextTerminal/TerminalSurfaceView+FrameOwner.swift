@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextTerminalGeometry
 import GhosttyNextKit
 
 /// A terminal's size request while its window's commit owns its frame (``TerminalSurfaceView/place(_:anchor:)``).
@@ -40,6 +41,12 @@ struct TerminalFrameOwnership {
     var resizeGeneration: UInt64 = 0
     /// What waits for the frame drawn at the size a reveal gave it (``TerminalSurfaceView/whenRedrawn(_:)``).
     var revealWaiters: [() -> Void] = []
+    /// The grid that last went to the program from this view (``TerminalSurfaceView/gridGoes(_:)``).
+    var sentGrid: TerminalGridSize?
+    /// A zoom moves this terminal's pane, its grid went to a program that cleared its primary screen at the grid
+    /// before, and no full-screen program draws: the terminal keeps its last picture for the program's repaint
+    /// (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``). Cleared at the zoom's end.
+    var keepsForRepaint = false
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Tests: what ``TerminalSurfaceView/aheadIsDrawn`` answers (false: a renderer that never draws the frame of the
     /// size drawn ahead); nil: what Ghostty says.

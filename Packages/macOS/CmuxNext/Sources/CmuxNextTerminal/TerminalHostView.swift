@@ -382,6 +382,8 @@ public final class TerminalHostView: NSView {
     var followsResizeGesture = false
     /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
     var commitMotionRides = 0
+    /// The commit motion that moves this host's pane is a zoom (``paneCommitMotionWillZoom()``), until its end.
+    var commitMotionZooms = false
     /// A layout change's wait for this terminal's frame of its new size (``commitWillResize(by:ready:)``).
     var commitWait = TerminalCommitWait()
 
