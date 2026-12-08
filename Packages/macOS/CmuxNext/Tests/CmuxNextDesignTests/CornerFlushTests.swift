@@ -34,7 +34,7 @@ import Testing
 
     @Test func tightHasNoGapOnTheSidebarSide() {
         #expect(CornerFlush.tight.sidebarGap == 0)
-        #expect(CornerFlush.flush.sidebarGap == CornerFlush.flush.gap)
+        #expect(CornerFlush.flush.sidebarGap == max(0, CornerFlush.flush.gap - Metrics.sidebarBorderWidth))
         #expect(CornerFlush.off.sidebarGap == nil)
     }
 
