@@ -24,7 +24,7 @@ public final class AgentPaneNewTabFrame {
     public private(set) var content = Content()
     /// Bumped on every content change: a frame from an older generation shows old content.
     public private(set) var generation: UInt64 = 0
-    private var frames: [(image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64)] = []
+    private var frames: [(picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64)] = []
     /// Frames kept: the sizes of a split workspace's panes and of the whole area.
     static let sizes = 4
 
@@ -34,21 +34,32 @@ public final class AgentPaneNewTabFrame {
     /// size): it has no size to pick a frame by, and the newest frame of any size drew a split pane's page top-left
     /// in a new workspace's whole area until its page painted (Lawrence 2026-11-19: Cmd-N's page shifted). Its page
     /// asks again at the layout that gives it a size (``AgentPageRedraw/askPictureAtNewSize(of:)``).
-    public func image(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
-        guard size != .zero else { return nil }
-        return frames.last { $0.generation == generation && $0.appearance == appearance && size == $0.size }?.image
-    }
-
-    /// ``image(size:appearance:)`` with where it draws in a content area of `size` (``AgentPagePicture``): the whole
-    /// area, as every frame kept today.
+    ///
+    /// The picture is the PAGE's, with where the page lay in its pane (``AgentPagePicture/page``): under an address
+    /// row it is lower and shorter than the pane. It is kept by the pane's size (within half a point: the size a
+    /// spare is parked at and the size its pane then has are worked out apart), never by its own: every parked spare
+    /// has its row, and a store that asked for a picture as large as the pane kept none (2026-12-07).
     public func picture(size: CGSize, appearance: NSAppearance.Name?) -> AgentPagePicture? {
-        image(size: size, appearance: appearance).map(AgentPagePicture.init(filling:))
+        guard size != .zero else { return nil }
+        return frames.last { $0.generation == generation && $0.appearance == appearance && AgentPagePicture.sameSize(size, $0.picture.pane) }?.picture
     }
 
-    /// Keeps `image` as the frame at `size` and `appearance`, the newest one.
+    /// ``picture(size:appearance:)`` for a caller that draws at its pane's top-left corner, or that works only with
+    /// such pictures (the split prefetch): only a picture that fills its pane, so one taken under a row is never
+    /// drawn a row too high.
+    public func image(size: CGSize, appearance: NSAppearance.Name?) -> NSImage? {
+        picture(size: size, appearance: appearance).flatMap { $0.fillsItsPane ? $0.image : nil }
+    }
+
+    /// Keeps `image`, a picture that fills a pane of `size`, as the newest one at `size` and `appearance`.
     func store(_ image: NSImage, size: CGSize, appearance: NSAppearance.Name?, generation: UInt64) {
-        frames.removeAll { $0.size == size && $0.appearance == appearance }
-        frames.append((image, size, appearance, generation))
+        store(AgentPagePicture(image: image, page: CGRect(origin: .zero, size: size), pane: size), appearance: appearance, generation: generation)
+    }
+
+    /// Keeps `picture` as the newest one for its pane's size and `appearance`.
+    func store(_ picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64) {
+        frames.removeAll { AgentPagePicture.sameSize($0.picture.pane, picture.pane) && $0.appearance == appearance }
+        frames.append((picture, appearance, generation))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
     }
 
@@ -91,13 +102,16 @@ public final class AgentPaneNewTabFrame {
                       view.window != nil, !view.isHiddenOrHasHiddenAncestor else { return }
                 let size = host.bounds.size, appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
                 let takenAt = self.generation, before = self.shows(view.model)
-                guard size != .zero, before.0, self.image(size: size, appearance: appearance) == nil else { return }
+                // The page fills `host` and its picture is its own area there, under its row (``AgentPaneView/pictureArea``).
+                let area = view.pictureArea
+                guard size != .zero, AgentPagePicture.sameSize(view.frame.size, size), before.0, self.picture(size: size, appearance: appearance) == nil else { return }
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
-                      let snapshot = await redraw.snapshot(), snapshot.size == size, view.snapshotKeepsClearAreas,
+                      AgentPagePicture.sameSize(view.frame.size, size), view.pictureArea == area,
+                      let snapshot = await redraw.snapshot(), AgentPagePicture.sameSize(snapshot.size, area.size), view.snapshotKeepsClearAreas,
                       takenAt == self.generation, self.shows(view.model) == before else { return }
-                self.store(snapshot, size: size, appearance: appearance, generation: takenAt)
+                self.store(AgentPagePicture(image: snapshot, page: CGRect(origin: area.origin, size: snapshot.size), pane: size), appearance: appearance, generation: takenAt)
             }
         }
     }
@@ -158,5 +172,17 @@ extension AgentPageRedraw {
     func paneWired(_ view: AgentPaneView) {
         pictureAskedAt = .zero
         if view.model.newTab != nil, !view.model.hasPainted { view.needsLayout = true }
+    }
+}
+
+extension AgentPagePicture {
+    /// The picture covers its whole pane: a page with no bar over it. Only such a picture can be drawn at the pane's
+    /// top-left corner.
+    var fillsItsPane: Bool { page.origin == .zero && Self.sameSize(page.size, pane) }
+
+    /// Whether a picture of `size` is one of a rectangle of `other`: within half a point, as one size comes from a
+    /// view and the other from the picture's pixels.
+    static func sameSize(_ size: CGSize, _ other: CGSize) -> Bool {
+        abs(size.width - other.width) < 0.5 && abs(size.height - other.height) < 0.5
     }
 }

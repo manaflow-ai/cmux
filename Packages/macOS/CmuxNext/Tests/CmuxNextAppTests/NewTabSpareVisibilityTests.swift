@@ -47,7 +47,9 @@ struct NewTabSpareVisibilityTests {
                 view.redraw.nextFrameOverride = { nextFrames.append($0) }
                 view.redraw.snapshotOverride = { [weak view] in
                     guard let view else { return nil }
-                    let image = NSImage(size: view.frame.size, flipped: false) { rect in
+                    // As large as the page's own picture is: its area under the pool's address row, not the pane
+                    // (a picture given at the pane's size hid that no real one was kept, 2026-12-07).
+                    let image = NSImage(size: view.pictureArea.size, flipped: false) { rect in
                         NSColor.red.setFill()
                         rect.fill()
                         return true
@@ -69,11 +71,12 @@ struct NewTabSpareVisibilityTests {
             let frames = AgentPaneNewTabFrame.shared
             let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
             let initial = try #require(snapshots.last)
-            #expect(view.redraw.takeRememberedFrame(size: view.frame.size, appearance: appearance) === initial)
+            try #require(view.showsToolbarRow && view.pictureArea.minY > 0, "fixture: the parked spare has no address row over its page")
+            #expect(view.redraw.takeRememberedPicture(size: view.frame.size, appearance: appearance)?.image === initial)
             // A first-page response arrives after the initial cover was taken.
             frames.chatsAnswered(.init(chats: [], nextCursor: nil, ready: true, enabled: true, design: captureID + "-replacement"),
                                  query: .init(text: nil, cursor: nil, limit: 50), to: view.model)
-            #expect(frames.image(size: host.bounds.size, appearance: appearance) == nil)
+            #expect(frames.picture(size: host.bounds.size, appearance: appearance) == nil)
             let beforeReplacement = snapshots.count
             frames.capture(view, in: host)
             #expect(view.redraw.givesNewTabFrame)
@@ -82,11 +85,12 @@ struct NewTabSpareVisibilityTests {
             nextFrames.removeFirst()()
             try await PasswordManagerRouteTests.until({ !view.redraw.givesNewTabFrame })
             #expect(!view.isHidden, "the replacement cover must leave the parked renderer warm")
-            let cover = try #require(frames.image(size: host.bounds.size, appearance: appearance))
-            #expect(cover.isValid && cover.size == host.bounds.size, "the replacement must be a usable cover")
+            let kept = try #require(frames.picture(size: host.bounds.size, appearance: appearance))
+            let cover = kept.image
+            #expect(cover.isValid && cover.size == view.pictureArea.size && kept.page == view.pictureArea, "the replacement must be a usable cover, in the page's area")
             try #require(snapshots.count == beforeReplacement + 2)
             #expect(cover === snapshots[beforeReplacement], "the shared cover must be the replacement snapshot")
-            #expect(view.redraw.takeRememberedFrame(size: view.frame.size, appearance: appearance) === snapshots.last,
+            #expect(view.redraw.takeRememberedPicture(size: view.frame.size, appearance: appearance)?.image === snapshots.last,
                     "the parked page must remember its replacement cover while staying warm")
 
             // Adoption during another capture invalidates its eventual sleep callback.
