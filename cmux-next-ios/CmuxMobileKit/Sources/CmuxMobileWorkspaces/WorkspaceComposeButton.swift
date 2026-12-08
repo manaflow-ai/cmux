@@ -245,7 +245,7 @@ private struct WorkspaceComposeHost: ViewModifier {
                     model: WorkspaceComposeOptions.make(creator: creator, store: store, filter: filter, macText: macText,
                                                         tabBrowsesFolders: browsesFolders),
                     creator: creator,
-                    maxHeight: max(WorkspaceCompose.size * 3, screen.height - WorkspaceCompose.gap - 24),
+                    maxHeight: max(WorkspaceCompose.size * 3, screen.height * 0.8 - WorkspaceCompose.gap),
                     choose: choose
                 )
                 .frame(width: width)
@@ -319,6 +319,7 @@ struct WorkspaceComposePanel: View {
     let creator: WorkspaceCreator
     let maxHeight: CGFloat
     let choose: (WorkspaceComposeChoice) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     func displayName(_ mac: MacDevice) -> String { model.sameNames.displayName(mac) }
 
@@ -367,7 +368,7 @@ struct WorkspaceComposePanel: View {
             groups.append(AnyView(VStack(spacing: 0) {
                 if showsMac { macRow(mac) }
                 if model.canNewGroup {
-                    row("New Workspace Group", "An empty group to fill on \(name)", symbol: "rectangle.stack.badge.plus",
+                    row("New Workspace Group", "An empty group to fill", symbol: "rectangle.stack.badge.plus",
                         id: "workspaces.newGroup") { choose(.newGroup(mac)) }
                 }
             }))
@@ -450,11 +451,12 @@ struct WorkspaceComposePanel: View {
         HStack(spacing: 14) {
             tile(symbol)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                // One line each, as Slack's; at Accessibility sizes two, so a title still reads whole.
+                Text(title).font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 Text(detail)
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2.color)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             }
             Spacer(minLength: 8)
             if chevron {

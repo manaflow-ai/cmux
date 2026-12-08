@@ -74,7 +74,7 @@ final class WorkspaceComposeCaptureUITests: UIStateCaptureCase {
                 C.steps([{ Self.open(app) }, { C.tap(C.any(app, "workspaces.newTerminal"), "Terminal row") }, { C.pause(1.5); return nil }])
             },
             // No Mac to start on: the menu says why.
-            Scene(group: g, id: "no-mac", args: ["-cmux-mobile-demo", "connect-mac"], settle: 3) { app in Self.open(app) },
+            Scene(group: g, id: "no-mac", args: Self.list + ["-cmux-mobile-mock-macs-offline", "YES"]) { app in Self.open(app) },
             // Feed has the same button and menu.
             Scene(group: g, id: "feed-closed", args: Self.feed),
             Scene(group: g, id: "feed-open", args: Self.feed) { app in Self.open(app) },
