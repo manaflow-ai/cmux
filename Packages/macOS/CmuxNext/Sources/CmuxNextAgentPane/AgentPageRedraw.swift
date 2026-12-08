@@ -152,36 +152,41 @@ public final class AgentPageRedraw {
         // A Chromium picture draws the page's clear areas black (``PageWebView/snapshotKeepsClearAreas``):
         // checked before and after, as the page can move to or from Chromium while its picture is taken.
         guard page?.snapshotKeepsClearAreas ?? true else { return rememberChromiumFrame(of: pane, model: model, appearance: appearance, completion: completion) }
-        let (size, area, place, generation) = (pane.frame.size, pane.pictureArea, pane.superview, AgentPaneNewTabFrame.shared.generation)
-        // task-owner: one snapshot; dropped when the page moved or resized meanwhile
+        let (size, area, place, generation, screen) = (pane.frame.size, pane.pictureArea, pane.superview, AgentPaneNewTabFrame.shared.generation, model.newTab)
+        // task-owner: one snapshot; dropped when the page moved, resized or took another context meanwhile
         Task { @MainActor [weak self, weak page, weak pane, weak place] in
             defer { completion() }
             let image = await self?.snapshot()
             guard let image, AgentPagePicture.sameSize(image.size, area.size), page?.snapshotKeepsClearAreas ?? true,
-                  let pane, pane.superview === place, pane.frame.size == size, pane.pictureArea == area else { return }
+                  let pane, pane.superview === place, pane.frame.size == size, pane.pictureArea == area,
+                  AgentPaneNewTab.stillDraws(screen, model.newTab) else { return }
             let picture = AgentPagePicture(image: image, page: CGRect(origin: area.origin, size: image.size), pane: size)
             self?.remembered = (picture, appearance, generation)
-            guard generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
-            AgentPaneNewTabFrame.shared.store(picture, appearance: appearance, generation: generation)
+            // The app's picture is a New Tab screen's, kept with that screen.
+            guard let screen, generation == AgentPaneNewTabFrame.shared.generation, AgentPaneNewTabFrame.shared.shows(model).0 else { return }
+            AgentPaneNewTabFrame.shared.store(picture, appearance: appearance, generation: generation, screen: screen)
         }
     }
 
     /// A parked spare in Chromium gives the app's New Tab frame at its size (``AgentPaneNewTabFrame``), a PNG that keeps
     /// the page's clear areas (``PageWebView/clearAreaSnapshot()``): what a New Tab page in Chromium that has not painted
-    /// draws until it does (Cmd-T with no spare to adopt). Once per size, appearance and content: a frame already held is
-    /// not taken again, as the PNG costs the main thread more than the JPEG.
+    /// draws until it does (Cmd-T with no spare to adopt). Once per size, appearance, content and screen: a frame already
+    /// held is not taken again, as the PNG costs the main thread more than the JPEG. One held of another screen (the
+    /// spare was given another folder's context since) is no frame of this page: it is taken, so the next page of
+    /// this screen draws its own folder, not the one before.
     private func rememberChromiumFrame(of pane: AgentPaneView, model: AgentPaneModel, appearance: NSAppearance.Name?, completion: @escaping @MainActor () -> Void) {
         let frames = AgentPaneNewTabFrame.shared
-        let (size, area, place, generation) = (pane.frame.size, pane.pictureArea, pane.superview, frames.generation)
-        guard let page, size != .zero, frames.picture(size: size, appearance: appearance) == nil else { return completion() }
+        let (size, area, place, generation, screen) = (pane.frame.size, pane.pictureArea, pane.superview, frames.generation, model.newTab)
+        guard let page, let screen, size != .zero, frames.picture(size: size, appearance: appearance, screen: screen) == nil else { return completion() }
         // task-owner: one snapshot; dropped when the page moved, resized or drew other content meanwhile
         Task { [weak page, weak pane, weak place, weak model] in
             defer { completion() }
             let image = await page?.clearAreaSnapshot()
             // The picture is the page's viewport: as large as the page's area in the pane, not as the pane.
             guard let image, AgentPagePicture.sameSize(image.size, area.size), let pane, pane.superview === place, pane.frame.size == size,
-                  pane.pictureArea == area, generation == frames.generation, let model, frames.shows(model).0 else { return }
-            frames.store(AgentPagePicture(image: image, page: CGRect(origin: area.origin, size: image.size), pane: size), appearance: appearance, generation: generation)
+                  pane.pictureArea == area, generation == frames.generation, let model, frames.shows(model).0,
+                  model.newTab?.drawsSameScreen(as: screen) == true else { return }
+            frames.store(AgentPagePicture(image: image, page: CGRect(origin: area.origin, size: image.size), pane: size), appearance: appearance, generation: generation, screen: screen)
         }
     }
 

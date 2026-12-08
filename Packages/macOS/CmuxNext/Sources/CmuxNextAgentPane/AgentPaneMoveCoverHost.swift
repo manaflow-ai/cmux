@@ -22,7 +22,7 @@ extension AgentPaneView {
     public func coverMove(in host: any AgentPaneMoveCoverHost, size: CGSize, limit: Duration, mark: @escaping (String) -> Void) {
         let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         let own = redraw.takeRememberedFrame(size: size, appearance: appearance)
-        let image = size == .zero || host.launchImageView != nil ? nil : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance)
+        let image = size == .zero || host.launchImageView != nil ? nil : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance, screen: model.newTab)
         mark(image == nil ? "newTab.cover.none \(size) \(String(describing: appearance))" : own != nil ? "newTab.cover.own" : "newTab.cover")
         if let image {
             host.showLaunchImage(image, limit: limit)
