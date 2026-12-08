@@ -940,4 +940,9 @@ class ReplayOwnCrateTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1; whole it took
+    # 635 s of python-tests-reading-changes' 900 s (cmux#75666 land-gates 0b3d3ed2, 2026-12-08).
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    unittest_shard.main()
