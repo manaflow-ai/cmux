@@ -1011,18 +1011,24 @@ def crate_of(path: str) -> str:
 
 def orphan_names(repo: Path, base: str) -> dict[str, set[str]]:
     """Per crate folder (crate_of()), the identifiers BASE..HEAD deletes from its Rust more often than it adds back."""
-    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", base, "HEAD", "--",
-                           f"{ROOT}/*.rs")
+    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/",
+                           "--dst-prefix=b/", base, "HEAD", "--", f"{ROOT}/*.rs")
     removed: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     added: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    # A file's `---`/`+++` lines come before its first hunk: with -U0 a removed line that reads `-- x` is `--- x`.
     old_crate = new_crate = ""
+    header = False
     for line in diff.splitlines():
-        if line.startswith("--- "):
-            old_crate = crate_of(line[6:].removeprefix(f"{ROOT}/")) if line.startswith("--- a/") else ""
+        if line.startswith("diff --git "):
+            header, old_crate, new_crate = True, "", ""
             continue
-        if line.startswith("+++ "):
-            new_crate = crate_of(line[6:].removeprefix(f"{ROOT}/")) if line.startswith("+++ b/") else ""
+        if header and not line.startswith("@@"):
+            if line.startswith("--- a/"):
+                old_crate = crate_of(line[6:].removeprefix(f"{ROOT}/"))
+            elif line.startswith("+++ b/"):
+                new_crate = crate_of(line[6:].removeprefix(f"{ROOT}/"))
             continue
+        header = False
         if line.startswith("-") and old_crate:
             for name in IDENTIFIER.findall(line[1:]):
                 removed[old_crate][name] += 1
