@@ -49,7 +49,7 @@ nonisolated enum CEFStoreBackup {
     /// The label of the copy ``CEFKeyTagMigration`` takes before it rewrites values.
     static let keyTagLabel = "before-key-tag"
 
-    private static let privateFolder: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+    private static var privateFolder: [FileAttributeKey: Any] { [.posixPermissions: 0o700] }
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "cef.store-backup")
 
     /// The folder that holds the copies of `root`'s stores.
