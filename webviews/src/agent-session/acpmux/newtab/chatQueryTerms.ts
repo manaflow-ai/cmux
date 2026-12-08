@@ -1,6 +1,6 @@
 // The All chats search's operators as the field holds them (ask-b75ea23533, Leo 2026-11-18:
 // "recency is usually what's desired"). acpmux reads them (cmux-tui chats/terms.rs: `since:7d`,
-// `before:`, `harness:`, `in:`, `title:`, `-word`, `"a phrase"`); the When menu writes its
+// `before:`, `agent:` (or `harness:`), `in:`, `title:`, `-word`, `"a phrase"`); the When menu writes its
 // `since:` into the field, so what the menu chose is what the search says.
 
 export type ChatRecency = "any" | "day" | "week" | "month";

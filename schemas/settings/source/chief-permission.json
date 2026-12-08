@@ -19,7 +19,7 @@
           },
           "help": {
             "key": "settings.chief.permissionMode.help",
-            "text": "How the Chief's own turns handle permissions. Bypass runs every command without asking. Auto lets a safety check decide each command. Manual refuses each change that would need approval. Applies from the next turn."
+            "text": "How the Chief's own turns handle permissions. Full Access runs every command without asking. Auto lets a safety check decide each command. Manual refuses each change that would need approval. Applies from the next turn."
           },
           "kind": "choice",
           "choices": [
@@ -27,7 +27,7 @@
               "value": "bypassPermissions",
               "title": {
                 "key": "settings.choice.chiefPermissionMode.bypass",
-                "text": "Bypass"
+                "text": "Full Access"
               }
             },
             {

@@ -214,7 +214,7 @@ import { isDefaultChoice } from "./defaultChoice";
 import { applySwitch, browserSwitchClock, HarnessSwitch } from "./harnessSwitch";
 import { liveAsk } from "./liveAsk";
 import { NewChatPrewarm, type PrewarmTarget } from "./newChatPrewarm";
-import { harnessModeName, highestMode } from "./harnessModes";
+import { cmuxModeName, highestMode } from "./harnessModes";
 import { cloudIdentityKept, type CloudIdentityView, sameNewChat } from "./cloudRun";
 import { useComposerKeyboard } from "./composerFocus";
 import { type AutomationCompose } from "./automation";
@@ -1043,11 +1043,12 @@ function chatOnPeer(snapshot: AcpmuxSnapshot): boolean {
   return snapshot.origin === "peer" || !!summary?.peer || !!listedPeer;
 }
 
-/// Native label of the current mode when it is its family's highest (Claude Code's Bypass permissions, Codex's Full access), else nothing.
+/// The current mode's name when it is its family's highest, else nothing: "Full access" for one that skips
+/// approvals (Claude Code's Bypass permissions, Codex's Full access), as the access menu names it.
 function fullAccessModeName(summary: AcpmuxSnapshot["summary"]): string | undefined {
   const current = summary?.modes?.currentModeId;
   if (!current || highestMode(summary?.family, summary?.harness)?.id !== current) return undefined;
-  return harnessModeName(summary?.family, summary?.harness, current);
+  return cmuxModeName(summary?.family, summary?.harness, current, translate("picker.fullAccess"));
 }
 
 /// The host closes a New Tab page (`AgentPaneView.discardUnsentChat`).
