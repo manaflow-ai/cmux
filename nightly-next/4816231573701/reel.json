@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "build": "4816231573701",
+  "notes": "notes/4816231573701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 77615,
+      "title": "ci(deps-heal): fail the run when a planned fix's App token does not mint",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77661,
+      "title": "release rails: image-staleness reads a cfg-gated element of the capability vec",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77645,
+      "title": "docs: note-206 names no private infra",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77640,
+      "title": "iOS kit: TabBarPressTests imports UIKit only on iOS, so macOS swift test compiles again",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77564,
+      "title": "fix(acpmux): one shared transcript listing instead of a stat per project folder per tracker",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76345,
+      "title": "acpmux: a Codex adapter launch asks the codex its profile names, so a Chief codex turn keeps cmux (base red)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76345/hv-2fa014ec26fc-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 77616,
+      "title": "ci(cmux-next): compile Swift test targets on a pull request again",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76218,
+      "title": "fix(mobile host): a same-URL reload during a site-data read discards the export",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77591,
+      "title": "Run the CEF shim compile on base pushes",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77540,
+      "title": "worktree care: walk each /tmp entry once, then answer from the walk memo",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77619,
+      "title": "fix(cmux-next): base red: Package.swift dependency lists as the check asks",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77612,
+      "title": "ci: a job measured at 12 GiB or more never overflows to the bare CI_OVERFLOW_LINUX size",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77649,
+      "title": "cloud-chat-proof: wait for the stub chat's machine; DEV app ships the Cloud v2 bridge",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77636,
+      "title": "cmux-vm: record the current base image package fingerprint in the lock",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77515,
+      "title": "test(next): the Chief history test stays on A before opening the Chief",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77499,
+      "title": "cmux-tui release builds (main, rc/**): 16 codegen units for the giant crates, as every other ref",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
