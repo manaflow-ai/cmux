@@ -28,7 +28,6 @@ export const CATEGORY_CARDS = [
   "backdrops",
   "mobile",
   "devices",
-  "chiefPet",
   "density",
   "textSize",
   "replayIntro",

@@ -3,8 +3,7 @@
 // no daemon connection of its own: it reads and writes through the host's page relay to the Chief
 // owner (`cmux.chief.profile.*`) and the host's harness center (`cmux.chief.backend.*`), as Home's
 // editor does; the person's click on Save, Undo or a backend is the gesture the host confirms.
-// A Chief with no picture of its own wears the chosen pet character (`home.chiefPetMascot`, orb
-// by default, whether or not the pet floats), as every other Chief surface does: never a letter.
+// A Chief with no picture of its own shows its initials on a neutral tile, as Home's avatar does.
 // The Engine row (`home.chiefEngine`, Leo's list 89(3)) leads the card: which Chief Home opens,
 // Auto (this Mac's optchat-chief while it runs, else Hosted; #64), This Mac or Hosted. Each
 // Chief's own harness stays in its editor.
@@ -20,10 +19,10 @@ import {
   type HomeChiefBackend,
 } from "../../home-channels/types";
 import { formatString, type Strings } from "../../shared/i18n";
-import { useRowState, useStore } from "../context";
+import { useStore } from "../context";
 import { rowsByKey } from "../schema";
 import { locale, t } from "../strings";
-import { CHIEF_PET_MASCOT, chiefPetMascot } from "./ChiefPetCard";
+import { graphemePrefix, initials } from "../../../ui/initials";
 import { SettingRow } from "./SettingRow";
 import { CHIEF_ENGINE, CHIEFS_ROWS } from "../cardRows";
 
@@ -67,8 +66,6 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
   const host = useMemo(() => new ChiefHost(store.chiefCalls), [store]);
   const strings = useMemo(settingsStrings, []);
-  const character = useRowState(CHIEF_PET_MASCOT).value;
-  const mascot = chiefPetMascot(character).art;
   // What the card listed when it was last drawn (a section visited again) draws in the first frame;
   // the reads below replace it.
   const [account] = useState(() => store.cardAccount());
@@ -197,11 +194,11 @@ export function ChiefsCard({ focus = null }: { focus?: string | null }) {
               }}
             >
               <span className="chiefs-picture" aria-hidden="true">
-                <img
-                  src={pictures.get(chief.id) ?? mascot}
-                  alt=""
-                  data-mascot={pictures.has(chief.id) ? undefined : ""}
-                />
+                {pictures.has(chief.id) ? (
+                  <img src={pictures.get(chief.id)} alt="" />
+                ) : (
+                  <span className="chiefs-initial">{graphemePrefix(initials(chief.name || "?"), 2)}</span>
+                )}
               </span>
               <span className="row-main">
                 <span className="row-label">

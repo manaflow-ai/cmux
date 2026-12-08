@@ -2445,10 +2445,12 @@ mark {
   height: 100%;
   object-fit: cover;
 }
-/* Pixel-art mascots stay crisp and uncropped, as in the pet card. */
-.chiefs-picture img[data-mascot] {
-  object-fit: contain;
-  image-rendering: pixelated;
+/* No picture: the Chief's initials on the neutral tile, as Home's avatar draws them. */
+.chiefs-initial {
+  color: var(--muted-text);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1;
 }
 .chiefs-backend {
   flex: none;

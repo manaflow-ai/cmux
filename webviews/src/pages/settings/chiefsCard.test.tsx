@@ -4,6 +4,7 @@
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
+import { graphemePrefix, initials } from "../../ui/initials";
 
 const restore = installDom();
 afterAll(() => restore());
@@ -131,36 +132,27 @@ test("New Chief opens the editor empty; Back returns to the list", async () => {
   page.unmount();
 });
 
-/** The picture a row draws: the img's src, whether it is a pixel-art mascot (drawn crisp, uncropped), and the letter disc's text if it draws one instead. */
+/** The picture a row draws: the img's src, or the initials tile's text if it draws one instead. */
 const picture = (row: HTMLElement) => ({
   src: row.querySelector<HTMLImageElement>(".chiefs-picture img")?.getAttribute("src") ?? null,
-  mascot: row.querySelector(".chiefs-picture img")?.hasAttribute("data-mascot") ?? false,
   initial: row.querySelector(".chiefs-initial")?.textContent ?? null,
 });
-const art = async (id: string) =>
-  (await import("./components/ChiefPetCard")).CHIEF_PET_MASCOTS.find((entry) => entry.id === id)!.art;
+/** A row's Chief name initials, as Home's avatar tile draws them (two graphemes at most). */
+const initialsOf = (row: HTMLElement) =>
+  graphemePrefix(initials(row.querySelector(".row-title")?.textContent || "?"), 2);
 
-test("a Chief with no picture of its own wears the chosen pet character, never a letter", async () => {
-  // The default character (orb), with the pet itself off.
-  let page = await renderPage({ path: "/settings/chief" });
+test("a Chief with no picture of its own shows its initials, no image", async () => {
+  const page = await renderPage({ path: "/settings/chief" });
   await settle();
-  let rows = [...card(page.container).querySelectorAll<HTMLElement>("[data-chief]")];
-  const orb = { src: await art("orb"), mascot: true, initial: null };
-  expect(rows.map(picture)).toEqual([orb, orb]);
-  page.unmount();
-  // A chosen character, still with the pet off.
-  page = await renderPage({ path: "/settings/chief", mock: { values: { "home.chiefPetMascot": "fox" } } });
-  await settle();
-  rows = [...card(page.container).querySelectorAll<HTMLElement>("[data-chief]")];
-  const fox = { src: await art("fox"), mascot: true, initial: null };
-  expect(rows.map(picture)).toEqual([fox, fox]);
+  const rows = [...card(page.container).querySelectorAll<HTMLElement>("[data-chief]")];
+  expect(rows.map(picture)).toEqual(rows.map((row) => ({ src: null, initial: initialsOf(row) })));
+  expect(rows.every((row) => picture(row).initial !== "")).toBe(true);
   page.unmount();
 });
 
-test("a Chief with its own picture keeps it; the others wear the character", async () => {
+test("a Chief with its own picture keeps it; the others show their initials", async () => {
   const page = await renderPage({
     path: "/settings/chief",
-    mock: { values: { "home.chiefPetMascot": "moon" } },
     setup: (provider) => {
       provider.chiefs[1]!.avatar = { sha256: "sha-release", media_type: "image/png" };
       provider.chiefAvatars.set("agent_release", { media_type: "image/png", data: "UkVM" });
@@ -169,8 +161,8 @@ test("a Chief with its own picture keeps it; the others wear the character", asy
   await settle();
   const rows = [...card(page.container).querySelectorAll<HTMLElement>("[data-chief]")];
   expect(rows.map(picture)).toEqual([
-    { src: await art("moon"), mascot: true, initial: null },
-    { src: "data:image/png;base64,UkVM", mascot: false, initial: null },
+    { src: null, initial: initialsOf(rows[0]!) },
+    { src: "data:image/png;base64,UkVM", initial: null },
   ]);
   page.unmount();
 });

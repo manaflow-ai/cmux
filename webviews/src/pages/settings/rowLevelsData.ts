@@ -353,10 +353,10 @@ export const ROW_LEVELS: {
     "agents.subsessions.maxDepth": "hidden",
     "agents.autoRetry.intervalSeconds": "hidden",
     "agents.cacheCompact.minContextPercent": "hidden",
-    "home.bubbleColors.sent": "hidden",
-    "home.bubbleColors.sentText": "hidden",
-    "home.bubbleColors.received": "hidden",
-    "home.bubbleColors.receivedText": "hidden",
+    "home.bubbleColors.sent": "more",
+    "home.bubbleColors.sentText": "more",
+    "home.bubbleColors.received": "more",
+    "home.bubbleColors.receivedText": "more",
     "home.chiefDock.openBeside": "more",
     "chief.reactionClassifier.harness": "hidden",
     "chief.reactionClassifier.model": "hidden",
@@ -625,7 +625,7 @@ export const ROW_LEVELS: {
     chief: [
       {
         into: "settings.group.chiefChat",
-        from: ["settings.group.chiefPet"],
+        from: [],
         title: "Chat",
       },
       {

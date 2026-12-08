@@ -1699,21 +1699,10 @@ Object.assign(variants, {
     steps: [click('[data-chief="agent_release"]'), wait('[data-card="chiefs"] section.chief-editor')],
     note: "A Chief row opens its editor in the card: backend, lock and history, never a dialog.",
   }),
-  // Settings > Chief's look with the pet off (the default): the Chief's character stays checked.
-  "chief-pet-off": variant("chief", {
-    focus: "home.chiefPetMascot",
-    note: "Chief Pet, pet off: the chosen character (Orb) is checked; Show Pet floats it.",
-  }),
-  // Settings > Chief's look with Mochi, the first animated set, picked and the pet shown.
-  "chief-pet-mochi": variant("chief", {
-    focus: "home.chiefPetMascot",
-    options: { values: { "home.chiefPetMascot": "mochi", "home.chiefPetEnabled": true } },
-    note: "Chief Pet with Mochi picked: the preview and the checked card show its static frame.",
-  }),
-  // Settings > Chief > Look's foot: the chat's Bubble Style, the row a search for it lands on.
+  // Settings > Chief > Chat: the chat's Bubble Style, the row a search for it lands on.
   "chief-look-bubbles": variant("chief", {
     focus: "home.chiefBubbleStyle",
-    note: "Look: the pet, the characters, then Bubble Style at the card's foot (no Chief Chat card of its own).",
+    note: "Chat: Bubble Style and Show the Feed in Chief in the Chief Chat card.",
   }),
   "agents-add-custom": variant("agents", {
     focus: "agents.add",
@@ -2204,7 +2193,6 @@ export default settingsPageEntry({
     "pages/settings/components/ArtBrowser.tsx",
     "pages/settings/components/BackdropLink.tsx",
     "pages/settings/components/BackdropScope.tsx",
-    "pages/settings/components/ChiefPetCard.tsx",
     "pages/settings/components/ChannelsCard.tsx",
     "pages/settings/components/ImportSuggestionsCard.tsx",
     "pages/settings/components/VoiceInputCard.tsx",

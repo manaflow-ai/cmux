@@ -23,7 +23,6 @@
     {"id": "backdrops"},
     {"id": "mobile"},
     {"id": "devices"},
-    {"id": "chiefPet"},
     {"id": "density", "note": "The density tiles, preview and custom density editor (plans/cmux-next/density-DESIGN.md)."},
     {"id": "textSize", "note": "General's first card (David Beyer, 2026-11-20: Settings was overwhelming and had no sidebar font size he could find): one Text Size for the sidebar, tabs, menus and chat (appearance.metrics.chromeFontSize) and the density beside it (appearance.density), in the picker the Set Up cmux card draws too (webviews ui/TextSizePicker)."},
     {"id": "replayIntro", "note": "Settings > General, right under Text Size: Replay the Intro reopens the Make cmux Yours step on the current settings (the palette's home.makeItYours, run through cmux.app.action.run); the first-run flag is untouched (decision d-eedbe6969c, ask-b9fd9d4f9c)."},
@@ -412,16 +411,15 @@
           "id": "chief",
           "title": {"key": "settings.category.chief", "text": "Chief"},
           "symbol": "crown",
-          "note": "Every Chief setting on one page (Leo 2026-10-20: the name pill's popover is the quick version; its All Chief Settings link opens this): Chiefs lists every Chief, each opening its editor (name, picture, backend; u2586); the Chief Pet card (ChatGPT's Mini & Pets; the Chief's look, its one home since Personalization folded into Appearance) draws the preview, Show/Hide and the characters from its group's two rows; then the chat's look. Voice input (the message box's mic) shows only in builds with Debug Settings. Notices last: a row that opens Notifications (the Chief's notices are the app's notifications; their rows keep their one home there).",
+          "note": "Every Chief setting on one page (Leo 2026-10-20: the name pill's popover is the quick version; its All Chief Settings link opens this): Chiefs lists every Chief, each opening its editor (name, picture, backend; u2586); then the chat's look. Voice input (the message box's mic) shows only in builds with Debug Settings. Notices last: a row that opens Notifications (the Chief's notices are the app's notifications; their rows keep their one home there).",
           "groups": [
             {"group": "settings.group.chiefChat", "note": "How the Chief chat's bubbles look (the theme's colours, or iMessage's)."},
             {"group": "settings.group.chiefDock", "note": "The Chief window dock (Cmd-I): its edge, and whether links from the Chief keep it docked."},
-            {"group": "settings.group.chiefPet", "note": "The Chief pet floating over every app, and its character."},
             {"group": "settings.group.chiefEngine", "note": "Which Chief Home opens; the Chiefs card draws it as its Engine row."},
             {"group": "settings.group.chiefReactions", "note": "Whether a tapback on a Chief message can start a turn, and the classifier that decides (a416)."},
             {"group": "settings.group.chiefSubagents", "note": "Whether the Chief may route each subagent to the harness best at its task (spawn harness)."}
           ],
-          "lead": ["chiefs", "chiefPet", "voiceInput"],
+          "lead": ["chiefs", "voiceInput"],
           "trail": ["notices"]
         },
         {
