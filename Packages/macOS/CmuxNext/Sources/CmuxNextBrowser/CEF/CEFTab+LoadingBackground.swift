@@ -119,6 +119,7 @@ extension CEFTab {
     func documentDidFinishLoad() {
         if documentSettled { samplePageBackdrop() }
         documentDidPaint()
+        PageChromeSamplingState.schedule(for: self)
     }
 
     /// The committed document painted content (`documentDidPaint`), or its
@@ -144,7 +145,7 @@ extension CEFTab {
         if settled { documentSettled = true }
         applyPageBackground()
         applyOcclusion()
-        if settled, !pageChromeSampledWhileVisible { samplePageBackdrop() }
+        if settled, !pageChromeSampling.sampledWhileVisible { samplePageBackdrop() }
     }
 
     /// The tab's view moved or its theme scope changed: a page still on

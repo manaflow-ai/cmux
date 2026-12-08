@@ -43,7 +43,7 @@ final class TabCell {
             guard oldValue != isLifted else { return }
             updateLift()
             // The flush corner's foot comes off while the tab is lifted, and back on the drop.
-            if cornerFoot > 0, isSelected { layoutLayers() }
+            if cornerFoot > 0, isSelected, !ConnectedSheetTabDrag.keepsConnected(self) { layoutLayers() }
         }
     }
     /// The strip's window is main (in front); off, the selected tab's fill is dimmer (never
@@ -88,8 +88,8 @@ final class TabCell {
     var cornerFeetSkipsLeading = false {
         didSet { if cornerFeetSkipsLeading != oldValue, isSelected { layoutLayers() } }
     }
-    /// The selected tab runs into the card (``cornerFoot``); a lifted (dragged) tab is a pill again.
-    var runsIntoCard: Bool { cornerFoot > 0 && isSelected && !isLifted }
+    /// The selected tab runs into the card (``cornerFoot``); stays connected during in-strip drag on Connected Tab Sheet.
+    var runsIntoCard: Bool { cornerFoot > 0 && isSelected && (!isLifted || ConnectedSheetTabDrag.keepsConnected(self)) }
     /// The active website's chrome color (0xAARRGGBB), applied while this tab connects into the card.
     var siteChromeARGB: UInt32? {
         didSet { if oldValue != siteChromeARGB, isSelected { updateColors(animated: false) } }
@@ -360,7 +360,7 @@ final class TabCell {
         let elevation = PopupStyle.elevation2
         backgroundLayer.shadowRadius = elevation.layerRadius
         backgroundLayer.shadowOffset = elevation.layerOffset(flipped: true)
-        Motion.tabs.set(backgroundLayer, "shadowOpacity", to: Float(isLifted ? elevation.alpha : 0), fade: .lift)
+        Motion.tabs.set(backgroundLayer, "shadowOpacity", to: Float(isLifted && !ConnectedSheetTabDrag.keepsConnected(self) ? elevation.alpha : 0), fade: .lift)
         updateStacking()
         if isLifted { titleFade.stopMarquee(animated: false) }
         // The lifted fill reads as solid from the first frame, so nothing it
@@ -428,7 +428,7 @@ final class TabCell {
             let folderCGColor = site?.fill ?? (Palette.folderTabFill ?? selection).cgColor
             if runsIntoCard { backgroundLayer.backgroundColor = gooFill == nil ? folderCGColor : nil }
             for feet in [cornerFeetLayer, gooFill] { feet?.fillColor = folderCGColor }
-            if isLifted && !shellActivePill {
+            if isLifted && !shellActivePill && !runsIntoCard {
                 // The floating-card token (`Palette.elevatedBackground`, the window a step toward the text) keeps the
                 // tabs sliding under it quiet: solid when opaque, thicker glass when translucent.
                 // glass-opaque-allow: `dragLiftFill` keeps it translucent over glass; solid only in an opaque window.
