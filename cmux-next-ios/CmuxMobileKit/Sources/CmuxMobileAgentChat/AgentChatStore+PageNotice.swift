@@ -14,7 +14,7 @@ extension AgentChatStore {
     /// (``LinkNoticeGrace/delay``), as a terminal's line has; "Updating…" with nothing to tap.
     public var pageNotice: PageNotice? {
         if let error = clientError {
-            return PageNotice(.page(error, symbol: "exclamationmark.circle", id: "agentChat.clientError"),
+            return PageNotice(.page(error, symbol: ToastSymbol.warning, id: "agentChat.clientError"),
                               dismiss: { [weak self] in self?.clientError = nil })
         }
         guard let line = connectionLine else { return nil }

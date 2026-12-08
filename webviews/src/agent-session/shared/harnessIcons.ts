@@ -68,6 +68,14 @@ export function parseSessionIcon(value: unknown): HarnessIconSpec | undefined {
   return spec && spec.kind !== "glyph" && spec.kind !== "monogram" ? spec : undefined;
 }
 
+/**
+ * The mark id of a model provider's brand ("provider:particle"), for a picker entry or chip that shows the provider
+ * and not a harness. A bare brand id is also a harness id a person may have made ("particle", a profile of their
+ * own with `icon = "opencode"`), and a profile's icon wins over the brand its id suggests (AgentMark): the Cloud
+ * picker's Particle entry then drew that profile's icon. This id names no harness, so only the brand answers it.
+ */
+export const providerMarkId = (brand: string): string => `provider:${brand}`;
+
 /** A `data:` URL of an image icon (the pages' CSP allows `data:` images only). */
 export function harnessIconImageURL(spec: Extract<HarnessIconSpec, { kind: "image" }>): string {
   return `data:${spec.mime};base64,${spec.data}`;
@@ -84,12 +92,7 @@ const CLOUD_BRIDGE = "cloud-v2";
 
 // Replaced, never mutated, on each change: the map is the useSyncExternalStore snapshot, so a
 // compiled (memoized) component that reads it re-renders when an icon changes.
-// Marks the page knows before any list: a model provider with a picker entry of its own and no artwork in
-// design/agent-icons yet draws a monogram (Particle, the Cloud plan's included models: cloudV2Inference.ts).
-const BUILT_IN: readonly (readonly [string, HarnessIconSpec])[] = [
-  ["particle", { kind: "monogram", text: "P", hue: 258, source: "default" }],
-];
-let icons: ReadonlyMap<string, HarnessIconSpec> = new Map(BUILT_IN);
+let icons: ReadonlyMap<string, HarnessIconSpec> = new Map();
 const listeners = new Set<() => void>();
 
 const same = (a: HarnessIconSpec | undefined, b: HarnessIconSpec | undefined) =>
