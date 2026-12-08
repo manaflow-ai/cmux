@@ -9,10 +9,8 @@
 # style, so this file sets it to `disabled` before .zshrc runs, and until the
 # first prompt a .zshrc that sets another mode (or deletes the style) leaves
 # it `disabled`. After that, `zstyle` is the builtin again; `omz update`
-# still updates when asked. The app's layer
-# (Resources/cmux-cli-path/zsh/.zshenv) carries the same functions; both
-# running leaves one hook.
-if [[ -o interactive ]]; then
+# still updates when asked. If both integrations run, one hook remains.
+if [[ -o 'interactive' ]]; then
     'builtin' 'zstyle' ':omz:update' mode disabled
     zstyle() {
         'builtin' 'zstyle' "$@"
