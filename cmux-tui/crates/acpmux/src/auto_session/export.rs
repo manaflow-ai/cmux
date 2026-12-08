@@ -26,6 +26,9 @@ pub(crate) mod snapshot;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "export/ignore_tests.rs"]
 mod ignore_tests;
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "export/way_back_tests.rs"]
+mod way_back_tests;
 
 use std::sync::Arc;
 
