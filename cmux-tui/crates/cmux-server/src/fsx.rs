@@ -89,36 +89,48 @@ pub fn mode_of(meta: &fs::Metadata) -> u32 {
 /// `mode` (so a secret is never readable by others, not even briefly),
 /// fsync, rename over `path`, fsync of the directory.
 pub fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
-    let tmp = temp_sibling(path, "tmp");
-    let result = (|| -> io::Result<()> {
-        let mut file = open_new(&tmp, mode)?;
+    atomic_write_with_mtime(path, bytes, mode, None)
+}
+
+fn atomic_write_with_mtime(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    modified: Option<SystemTime>,
+) -> Result<()> {
+    atomic_replace(path, mode, |tmp| {
+        let mut file = open_new(tmp, mode)?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        drop(file);
-        set_mode(&tmp, mode)?;
-        fs::rename(&tmp, path)?;
-        if let Some(dir) = path.parent() {
-            sys::fsync_dir(dir)?;
+        if let Some(modified) = modified {
+            file.set_modified(modified)?;
         }
         Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result.ctx(path.display())
+    })
 }
 
 /// Copies `source` to `path` like [`atomic_write`]: a new temporary file
 /// (`O_EXCL`, a random name, so a planted file or symlink there is never
 /// written through), created with `mode`, fsync, one rename over `path`.
 pub fn atomic_copy(source: &Path, path: &Path, mode: u32) -> Result<()> {
-    let tmp = temp_sibling(path, "tmp");
-    let result = (|| -> io::Result<()> {
+    atomic_replace(path, mode, |tmp| {
         let mut from = File::open(source)?;
-        let mut file = open_new(&tmp, mode)?;
+        let mut file = open_new(tmp, mode)?;
         io::copy(&mut from, &mut file)?;
         file.sync_all()?;
-        drop(file);
+        Ok(from)
+    })
+}
+
+fn atomic_replace<T>(
+    path: &Path,
+    mode: u32,
+    stage: impl FnOnce(&Path) -> io::Result<T>,
+) -> Result<()> {
+    let tmp = temp_sibling(path, "tmp");
+    let result = (|| -> io::Result<()> {
+        // For a copy, keep the source descriptor open until publication finishes.
+        let _source = stage(&tmp)?;
         set_mode(&tmp, mode)?;
         fs::rename(&tmp, path)?;
         if let Some(dir) = path.parent() {
@@ -198,26 +210,7 @@ fn write_fresh_if(
         return Ok(false);
     };
     let modified = old.and_then(|(_, modified)| modified);
-    let tmp = temp_sibling(path, "tmp");
-    let result = (|| -> io::Result<()> {
-        let mut file = open_new(&tmp, mode)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        if let Some(modified) = modified {
-            file.set_modified(modified)?;
-        }
-        drop(file);
-        set_mode(&tmp, mode)?;
-        fs::rename(&tmp, path)?;
-        if let Some(dir) = path.parent() {
-            sys::fsync_dir(dir)?;
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    result.ctx(path.display())?;
+    atomic_write_with_mtime(path, &bytes, mode, modified)?;
     Ok(true)
 }
 
