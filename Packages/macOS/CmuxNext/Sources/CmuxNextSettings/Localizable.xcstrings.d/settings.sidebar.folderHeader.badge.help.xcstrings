@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.folderHeader.badge.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With Group by Folder, each folder header starts with a colored badge of its initials."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "مع التجميع حسب المجلد، يبدأ كل عنوان مجلد بشارة ملونة بأحرفه الأولى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Uz grupisanje po mapi, svako zaglavlje mape počinje obojenom oznakom s inicijalima."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Med Gruppér efter mappe starter hver mappeoverskrift med et farvet mærke med forbogstaverne."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bei Gruppieren nach Ordner beginnt jede Ordnerüberschrift mit einem farbigen Abzeichen ihrer Initialen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Con Agrupar por carpeta, cada encabezado empieza con una insignia de color con sus iniciales."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Avec Grouper par dossier, chaque en-tête de dossier commence par une pastille colorée de ses initiales."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Con Raggruppa per cartella, ogni intestazione inizia con un badge colorato con le iniziali."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "フォルダでグループ化すると、各フォルダの見出しの先頭に頭文字の色付きバッジが付きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ពេលដាក់ជាក្រុមតាមថត ក្បាលថតនីមួយៗចាប់ផ្តើមដោយស្លាកពណ៌នៃអក្សរដើម។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "폴더별 그룹에서 각 폴더 머리글 앞에 이니셜이 담긴 색상 배지가 붙습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Med Grupper etter mappe starter hver mappeoverskrift med et farget merke med initialene."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Przy grupowaniu według folderu każdy nagłówek zaczyna się kolorową plakietką z inicjałami."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Com Agrupar por pasta, cada cabeçalho começa com um selo colorido com as iniciais."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "При группировке по папкам каждый заголовок начинается с цветного значка с инициалами."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เมื่อจัดกลุ่มตามโฟลเดอร์ หัวโฟลเดอร์แต่ละอันจะขึ้นต้นด้วยป้ายสีของอักษรย่อ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Klasöre göre gruplamada her klasör başlığı baş harflerini taşıyan renkli bir rozetle başlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Під час групування за теками кожен заголовок починається з кольорового значка з ініціалами."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Khi nhóm theo thư mục, mỗi tiêu đề thư mục bắt đầu bằng huy hiệu màu với chữ cái đầu."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "按文件夹分组时，每个文件夹标题前都有一个带首字母的彩色徽章。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "依資料夾分組時，每個資料夾標題前都有一個帶首字母的彩色徽章。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

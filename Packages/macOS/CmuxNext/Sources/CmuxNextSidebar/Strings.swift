@@ -25,6 +25,8 @@ enum Strings {
     }
     /// The footer's Search button: its VoiceOver label and tooltip.
     static var searchButton: String { String(localized: "sidebar.search", defaultValue: "Search", bundle: .localizedModule) }
+    static var footerSourceControl: String { String(localized: "sidebar.footerIcons.sourceControl", defaultValue: "Source Control", bundle: .localizedModule) }
+    static var footerUsage: String { String(localized: "sidebar.footerIcons.usage", defaultValue: "Usage", bundle: .localizedModule) }
     /// The thin rail's VoiceOver label (`sidebar.style` = rail).
     static var railLabel: String { String(localized: "sidebar.rail.label", defaultValue: "Workspaces", bundle: .localizedModule) }
     static var rename: String { String(localized: "sidebar.rename", defaultValue: "Rename", bundle: .localizedModule) }
