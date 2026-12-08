@@ -38,6 +38,30 @@ import Testing
         #expect(!text.isTruncated)
     }
 
+    @Test func theScreenAndTheHistorySizeAreAskedForTogether() async throws {
+        // Neither needs the other's reply, so a pane without history costs one round trip.
+        let held = HeldTmux()
+        let reader = RemoteTmuxPaneTextReader(query: held.query)
+
+        let read = Task { await reader.read(paneId: 4, budget: Self.unbounded) }
+        try await waitUntil { held.pending.count == 2 }
+        #expect(Set(held.pending.map(\.command)) == [
+            "display-message -p -t %4 -F \"#{history_size} #{pane_width} #{alternate_on}\"",
+            "capture-pane -p -J -t %4",
+        ])
+        // Answer whatever is asked from here on, so a reader that asks one at a time still ends.
+        let answering = Task { @MainActor in
+            while !Task.isCancelled {
+                held.answerAll { $0.hasPrefix("display-message") ? .lines(["0 80 0"]) : .lines(["$ prompt"]) }
+                await Task.yield()
+            }
+        }
+        defer { answering.cancel() }
+
+        let text = try #require(await read.value)
+        #expect(text.lines == ["$ prompt"])
+    }
+
     @Test func aFullScreenAppIsReadFromItsScreenOnly() async throws {
         let far = ScriptedTmux(replies: [
             "display-message": .lines(["0 120 1"]),
@@ -258,6 +282,35 @@ import Testing
 
 extension RemoteTmuxPaneTextReaderTests {
     static var unbounded: RemoteTmuxFindWindowTextBudget { RemoteTmuxFindWindowTextBudget(bytes: .max) }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("condition never held")
+                return
+            }
+            await Task.yield()
+        }
+    }
+}
+
+/// Holds every command until the test answers it, to show which are in flight together.
+@MainActor
+final class HeldTmux {
+    private(set) var pending: [(command: String, continuation: CheckedContinuation<RemoteTmuxRawQueryOutcome, Never>)] = []
+
+    var query: @MainActor (String) async -> RemoteTmuxRawQueryOutcome {
+        { [self] command in
+            await withCheckedContinuation { pending.append((command, $0)) }
+        }
+    }
+
+    func answerAll(_ reply: (String) -> RemoteTmuxRawQueryOutcome) {
+        let answering = pending
+        pending = []
+        for (command, continuation) in answering { continuation.resume(returning: reply(command)) }
+    }
 }
 
 /// A far end that answers by command prefix and records what it was asked.

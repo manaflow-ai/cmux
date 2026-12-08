@@ -41,26 +41,24 @@ import Testing
         #expect(model.results.map(\.candidate.id) == [first.id, second.id])
     }
 
-    @Test func panesOnOneHostAreReadOneAtATimeWhileHostsReadInParallel() async throws {
-        let a1 = RemoteTmuxFindWindowSearchTests.pane(window: 1, name: "a1", order: 0, host: "alpha")
-        let a2 = RemoteTmuxFindWindowSearchTests.pane(window: 2, name: "a2", order: 1, host: "alpha")
-        let b1 = RemoteTmuxFindWindowSearchTests.pane(window: 3, name: "b1", order: 2, host: "beta")
+    @Test func panesOnOneHostAreReadSeveralAtATime() async throws {
+        // Each read waits on a round trip to the host, so reading a host's panes one
+        // after another took one round trip per pane before the next could start.
+        let panes = (0..<3).map {
+            RemoteTmuxFindWindowSearchTests.pane(window: $0 + 1, name: "w\($0)", order: $0, host: "alpha")
+        }
         let reads = ReadGate()
         let model = RemoteTmuxFindWindowModel(environment: .init(
-            candidates: { [a1, a2, b1] },
+            candidates: { panes },
             readText: { candidate, _ in await reads.wait(for: candidate.id) },
             jump: { _ in }
         ))
 
         model.open()
-        try await waitUntil { reads.waiting.count == 2 }
-        #expect(reads.waiting == [a1.id, b1.id])
-
-        reads.release(a1.id, lines: [])
-        try await waitUntil { reads.waiting.contains(a2.id) }
-        #expect(reads.waiting == [b1.id, a2.id])
-        reads.release(b1.id, lines: [])
-        reads.release(a2.id, lines: [])
+        try await waitUntil { reads.waiting.count == panes.count }
+        #expect(Set(reads.waiting) == Set(panes.map(\.id)))
+        for pane in panes { reads.release(pane.id, lines: []) }
+        try await waitUntil { !model.isReadingHistory }
         model.close()
     }
 
