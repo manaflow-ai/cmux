@@ -257,14 +257,14 @@ fn a_theme_file_sets_the_terminal_font_and_the_sidebar_shape() {
     );
 }
 
-/// The sidebar's rows are part of a look: density, text size, status icons,
+/// The sidebar's rows are part of a look: density, status icons,
 /// grouping and the row's own elements, so one file restyles the sidebar. A
 /// per-kind row override and what the sidebar holds (chats) stay out.
 #[test]
 fn a_theme_file_sets_how_the_sidebar_rows_draw() {
     let file = overlay(
         r#"{
-          "sidebar.density": "compact", "sidebar.textSize": "large", "sidebar.detailedStatusIcons": true,
+          "sidebar.density": "compact", "sidebar.detailedStatusIcons": true,
           "sidebar.showColors": false, "sidebar.groupBy": "none", "workspaceColors.indicatorStyle": "dot",
           "sidebar.workspaceRow.icon": false, "sidebar.workspaceRow.working": true,
           "sidebar.workspaceRow.secondLineOrder": ["branch"],
@@ -278,7 +278,6 @@ fn a_theme_file_sets_how_the_sidebar_rows_draw() {
             "sidebar.detailedStatusIcons",
             "sidebar.groupBy",
             "sidebar.showColors",
-            "sidebar.textSize",
             "sidebar.workspaceRow.icon",
             "sidebar.workspaceRow.secondLineOrder",
             "sidebar.workspaceRow.working",

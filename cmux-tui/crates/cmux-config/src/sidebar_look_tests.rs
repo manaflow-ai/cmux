@@ -88,7 +88,6 @@ fn a_look_never_sets_row_height_width_or_motion() {
     // The keys that move the pane or a row: none may be on the grid list.
     for key in [
         "sidebar.density",
-        "sidebar.textSize",
         "sidebar.style",
         "sidebar.side",
         "sidebar.minimal",

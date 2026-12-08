@@ -342,6 +342,14 @@
       "why": "Minimal workspace rows, every row element a setting (2026-10-06, WorkspaceRowSetting.legacyPaths)."
     },
     {
+      "key": "sidebar.textSize",
+      "migrated_by_app": true,
+      "reason": "the sidebar's text follows Density (appearance.density) like the rest of the app",
+      "since": "2026-12-08",
+      "until": "2027-02-06",
+      "why": "No other area had its own text size, and Density already scales the sidebar with everything else (2026-12-08). On launch the app moves Density one step larger for Large and two for Larger, at most Spacious, then drops the key (SettingsController.migrateSidebarTextSize)."
+    },
+    {
       "key": "agentPane.display.pinnedPlan",
       "reason": "cmux shows no agent to-do list",
       "since": "2026-11-24",

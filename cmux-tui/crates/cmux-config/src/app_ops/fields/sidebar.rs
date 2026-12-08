@@ -167,7 +167,7 @@ pub(super) fn sidebar_sections(root: &Value) -> (Value, Vec<Value>) {
     }
     cx.flag("sidebar.priorityView.enabled");
     cx.flag("sidebar.priorityView.shown");
-    for key in ["sidebar.groupBy", "sidebar.density", "sidebar.textSize", "sidebar.style"] {
+    for key in ["sidebar.groupBy", "sidebar.density", "sidebar.style"] {
         cx.choice(key);
     }
     cx.flag("sidebar.showChats");

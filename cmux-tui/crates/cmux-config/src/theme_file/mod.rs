@@ -121,7 +121,6 @@ const LOOK_KEYS: [&str; 49] = [
     "sidebar.look",
     "sidebar.drawnMenus",
     "sidebar.density",
-    "sidebar.textSize",
     "sidebar.groupHeader.background",
     "sidebar.groupPalette",
     "sidebar.groupGradient",
