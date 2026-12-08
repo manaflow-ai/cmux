@@ -193,28 +193,32 @@ final class UpdatedCardView: NSView {
 
     /// Each line's baseline from the top of `string` laid out `width` wide (TextKit's own line breaking).
     private static func baselines(_ string: NSAttributedString, width: CGFloat) -> [CGFloat] {
-        let (manager, container) = textKit(string, width: width)
-        manager.ensureLayout(for: container)
-        var out: [CGFloat] = []
-        var glyph = 0
-        let count = manager.numberOfGlyphs
-        while glyph < count {
-            var range = NSRange()
-            let fragment = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &range)
-            out.append(fragment.minY + manager.location(forGlyphAt: glyph).y)
-            glyph = NSMaxRange(range)
+        let (storage, manager, container) = textKit(string, width: width)
+        return withExtendedLifetime(storage) {
+            manager.ensureLayout(for: container)
+            var out: [CGFloat] = []
+            var glyph = 0
+            let count = manager.numberOfGlyphs
+            while glyph < count {
+                var range = NSRange()
+                let fragment = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: &range)
+                out.append(fragment.minY + manager.location(forGlyphAt: glyph).y)
+                glyph = NSMaxRange(range)
+            }
+            return out
         }
-        return out
     }
 
-    private static func textKit(_ string: NSAttributedString, width: CGFloat) -> (NSLayoutManager, NSTextContainer) {
+    /// The storage comes back too: a layout manager does not keep its storage, so a caller holds it (with
+    /// `withExtendedLifetime`) for as long as it asks the manager anything; freed, the manager has no glyphs.
+    private static func textKit(_ string: NSAttributedString, width: CGFloat) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
         let storage = NSTextStorage(attributedString: string)
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: NSSize(width: max(width, 1), height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
-        return (manager, container)
+        return (storage, manager, container)
     }
 
     override func layout() {
@@ -285,9 +289,8 @@ final class UpdatedCardView: NSView {
             }
             return
         }
-        let (manager, container) = Self.textKit(noteString(text), width: l.noteWidth)
-        let range = manager.glyphRange(for: container)
-        manager.drawGlyphs(forGlyphRange: range, at: l.noteOrigin)
+        let (storage, manager, container) = Self.textKit(noteString(text), width: l.noteWidth)
+        withExtendedLifetime(storage) { manager.drawGlyphs(forGlyphRange: manager.glyphRange(for: container), at: l.noteOrigin) }
     }
 
     // MARK: Click to copy, drag to move
@@ -323,9 +326,10 @@ final class UpdatedCardView: NSView {
         guard let text, let range = text.headline.range(of: text.name) else { return .zero }
         let l = layout(width: bounds.width)
         let title = titleString(text)
-        let (manager, container) = Self.textKit(title, width: 10_000)
-        let glyphs = manager.glyphRange(forCharacterRange: NSRange(range, in: text.headline), actualCharacterRange: nil)
-        let rect = manager.boundingRect(forGlyphRange: glyphs, in: container)
+        let (storage, manager, container) = Self.textKit(title, width: 10_000)
+        let rect = withExtendedLifetime(storage) {
+            manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: NSRange(range, in: text.headline), actualCharacterRange: nil), in: container)
+        }
         return rect.offsetBy(dx: l.titleOrigin.x, dy: l.titleOrigin.y).intersection(
             NSRect(x: l.titleOrigin.x, y: 0, width: l.titleWidth, height: bounds.height))
     }
