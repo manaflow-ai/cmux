@@ -252,7 +252,16 @@ pub struct Pairing {
     /// left: `Some(false)` off, None removed), against which a late claim is read
     /// ([`Pairing::vouch`]).
     narrowed: StdMutex<HashMap<String, (u64, Option<bool>)>>,
+    /// The phone credentials [`Pairing::issue_phone`] replaced (the Mac app issues each paired
+    /// phone a new one whenever its link to acpmux starts: each launch, each reconnect), by the
+    /// record name they were replaced under (`phone-<link id>`), oldest first, at most
+    /// [`REPLACED_KEPT`] per name: what the phone sent under an old one is still that phone's
+    /// ([`Pairing::current_phone`]). Removing the phone drops its name's. In memory only.
+    replaced: StdMutex<HashMap<String, std::collections::VecDeque<String>>>,
 }
+
+/// How many replaced credentials of one phone [`Pairing::current_phone`] still follows.
+const REPLACED_KEPT: usize = 4;
 
 /// How many narrowings [`Pairing::unvouch`] keeps before it drops those over
 /// [`NARROWED_KEPT_MS`] older than the newest.
@@ -278,6 +287,7 @@ impl Default for Pairing {
             revoked: tokio::sync::watch::channel(0).0,
             vouched: StdMutex::default(),
             narrowed: StdMutex::default(),
+            replaced: StdMutex::default(),
         }
     }
 }
@@ -488,8 +498,16 @@ impl Pairing {
         let token = random_secret()?;
         let id = store::new_id("dv")?;
         let now = crate::store::now_ms();
+        // Held across the change: a `current_phone` that no longer finds the old record finds the
+        // name it was replaced under.
+        let mut kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
         let (device, replaced) = self.change(|s| s.issue_phone(name, &token, &id, now))?;
         if let Some(old) = replaced {
+            let ids = kept.entry(name.to_owned()).or_default();
+            ids.push_back(old.clone());
+            while ids.len() > REPLACED_KEPT {
+                ids.pop_front();
+            }
             self.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(old);
             self.revoked.send_modify(|n| *n += 1);
         }
@@ -511,7 +529,26 @@ impl Pairing {
         if id.starts_with(VOUCHED_PHONE_PREFIX) {
             return self.vouched().get(id).copied().unwrap_or(false);
         }
+        // A phone's replaced credential reads as the phone's record now (`current_phone`).
+        let id = self.current_phone(id).unwrap_or_else(|| id.to_owned());
         self.lock().store.devices.iter().any(|d| d.id == id && d.grants_full_access())
+    }
+
+    /// The live phone record device `id` is now: `id` itself, or, for a credential the Mac app
+    /// replaced when it issued the same phone a new one ([`Pairing::issue_phone`]), the live
+    /// phone record under the exact record name it was replaced under. None once that phone was
+    /// removed, for a replaced id past the last [`REPLACED_KEPT`], and for any other id.
+    pub fn current_phone(&self, id: &str) -> Option<String> {
+        let live = |d: &Device| d.role == Role::Phone && d.revoked_ms.is_none();
+        if self.lock().store.devices.iter().any(|d| d.id == id && live(d)) {
+            return Some(id.to_owned());
+        }
+        let kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
+        let name = kept.iter().find(|(_, ids)| ids.iter().any(|old| old == id)).map(|(n, _)| n);
+        let name = name?.clone();
+        drop(kept);
+        let inner = self.lock();
+        inner.store.devices.iter().find(|d| d.name == name && live(d)).map(|d| d.id.clone())
     }
 
     /// Whether device `id` is the owner's own paired phone now: a live `phone` record. Only the
@@ -535,11 +572,7 @@ impl Pairing {
     /// ([`VOUCHED_PHONE_PREFIX`]) is one. Read from the store on every call, as
     /// [`Pairing::own_phone`] is.
     pub fn paired_phone(&self, id: &str) -> bool {
-        self.lock()
-            .store
-            .devices
-            .iter()
-            .any(|d| d.id == id && d.role == Role::Phone && d.revoked_ms.is_none())
+        self.current_phone(id).is_some()
     }
 
     /// Turn the Full-access setting of a live device (by id or name) on or off. A phone's open
@@ -558,6 +591,11 @@ impl Pairing {
         let revoked = self.change(|s| s.revoke(key, now))?;
         let open = match &revoked {
             store::Revoked::Device(d, _) => {
+                // A removed phone's replaced credentials are no one's: a phone paired again
+                // under the same name is a new one.
+                if d.role == Role::Phone {
+                    self.replaced.lock().unwrap_or_else(|e| e.into_inner()).remove(&d.name);
+                }
                 self.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(d.id.clone());
                 self.lock().open.get(&d.id).copied().unwrap_or(0)
             }

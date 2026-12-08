@@ -769,6 +769,71 @@ async fn a_prompt_the_phone_queued_runs_as_the_app_only_while_its_full_access_ho
     }
 }
 
+/// The Mac app issues the phone a new credential at each launch and sync reconnect: a new record
+/// replaces the old one and keeps its Full access. A prompt the phone queued under the old one is
+/// still that phone's (`Pairing::current_phone`): it runs while Full access stays on, and is
+/// refused once the phone is removed after the reissue, also when it is paired again.
+#[tokio::test]
+async fn a_prompt_the_phone_queued_outlives_its_credential_being_reissued() {
+    for (tag, removed) in [("reissue-kept", false), ("reissue-gone", true)] {
+        let mut f = fixture(tag).await;
+        let s = f.phone.started(&f.d, "fagent").await;
+        let fifo = f.d.join("gate");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        let gate = format!("gate: {}", fifo.display());
+        let busy = f.person.send(method::SESSION_PROMPT, prompt(&s, &gate)).await;
+        wait_events(&mut f.person, &s, "before-gate").await;
+        let _queued = f.phone.send(method::SESSION_PROMPT, prompt(&s, "queued-from-phone")).await;
+        wait_events(&mut f.person, &s, "queued-from-phone").await;
+        let (again, _) = f.hub.pairing.issue_phone("phone-iphone").unwrap();
+        assert_ne!(again.id, f.phone_id, "{tag}: a new record");
+        let now = f.hub.pairing.current_phone(&f.phone_id);
+        assert_eq!(now.as_deref(), Some(again.id.as_str()), "{tag}: the old id reads as the new");
+        assert!(f.hub.pairing.full_access(&again.id), "{tag}: the new record keeps Full access");
+        if removed {
+            let r = f.person.call(method::MUX_PAIR_REVOKE, json!({"id": again.id})).await;
+            assert!(r.get("error").is_none(), "{tag}: {r}");
+            drop(f.hub.pairing.issue_phone("phone-iphone").unwrap());
+        }
+        tokio::task::spawn_blocking(move || std::fs::write(fifo, "go")).await.unwrap().unwrap();
+        assert!(f.person.reply(busy).await.get("error").is_none(), "{tag}");
+        let ended = if removed { "remote.full_access_ended" } else { "echo: queued-from-phone" };
+        wait_events(&mut f.person, &s, ended).await;
+        let events = f.person.call("_acpmux/events", json!({"sessionId": s, "limit": 500})).await;
+        let read = events.to_string().contains("echo: queued-from-phone");
+        assert_eq!(read, !removed, "{tag}: whether its agent read it: {events}");
+        f.hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&f.d);
+    }
+}
+
+/// A turn the phone runs as the app, in a mode that does not ask, goes on when the Mac app issues
+/// the phone a new credential and then another device's Full access goes off: the policies held
+/// again (`Hub::hold_policies_again`) read the phone's replaced id as its record now.
+#[tokio::test]
+async fn a_phones_running_turn_outlives_its_credential_being_reissued() {
+    let mut f = fixture("reissue-turn").await;
+    let s = f.phone.started(&f.d, "claude").await;
+    let bypass = json!({"sessionId": s, "modeId": "bypassPermissions"});
+    let r = f.phone.call(method::SESSION_SET_MODE, bypass).await;
+    assert!(r.get("error").is_none(), "{r}");
+    let _turn = f.phone.send(method::SESSION_PROMPT, prompt(&s, "long-step")).await;
+    let running = |r: &Value| !r["result"]["turn"].is_null();
+    while !running(&f.person.call(method::MUX_INFO, json!({"sessionId": s})).await) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(f.hub.pairing.issue_phone("phone-iphone").unwrap());
+    let r = f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.off_id})).await;
+    assert!(r.get("error").is_none(), "{r}");
+    for _ in 0..50 {
+        let r = f.person.call(method::MUX_INFO, json!({"sessionId": s})).await;
+        assert!(running(&r), "the phone's turn ended: {}", r["result"]["lastTurn"]);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    f.hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&f.d);
+}
+
 /// MDM (or the team policy) turning `sessions.allowFullAccess` off holds the owner's phone as it
 /// holds the Mac app: no switch into a mode that skips approvals, no approve-all start.
 #[tokio::test]

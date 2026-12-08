@@ -663,7 +663,8 @@ impl Hub {
     /// while [`Self::owner_phone_as_app`] still holds: a prompt it queued, or a steer its agent
     /// reads as a turn of its own, after the person turned the phone's Full access off or removed
     /// the phone is refused (`remote.full_access_ended`), never run as the Mac app. The phone may
-    /// send it again under the rules it has now.
+    /// send it again under the rules it has now. A credential the Mac app issued the phone since
+    /// is the same phone ([`crate::pairing::Pairing::current_phone`]).
     pub(crate) fn phone_as_app_ended(
         &self,
         control: Control,

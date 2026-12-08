@@ -467,3 +467,51 @@ fn a_joined_machine_is_on_the_mesh_by_the_name_it_joined_with() {
         assert_eq!(mesh_host_of(Some(&joined(unusable)), host()), "ubuntu", "{unusable:?}");
     }
 }
+
+/// The Mac app issues a paired phone a new credential whenever its link to acpmux starts: each
+/// replaced id still reads as that phone's live record (`current_phone`), its Full access with
+/// it, for the last `REPLACED_KEPT` replacements of that record name, never another phone's.
+#[test]
+fn a_phones_replaced_credentials_read_as_its_record_now() {
+    let p = Pairing::default();
+    let (first, _) = p.issue_phone("phone-link-a").unwrap();
+    let (other, _) = p.issue_phone("phone-link-b").unwrap();
+    assert_eq!(p.current_phone(&first.id).as_deref(), Some(first.id.as_str()), "live itself");
+    assert_eq!(p.current_phone("dv-unknown"), None);
+    let (second, _) = p.issue_phone("phone-link-a").unwrap();
+    let (third, _) = p.issue_phone("phone-link-a").unwrap();
+    for old in [&first.id, &second.id, &third.id] {
+        assert_eq!(p.current_phone(old).as_deref(), Some(third.id.as_str()), "double replace");
+        assert!(p.paired_phone(old) && p.full_access(old) && p.own_phone(old));
+    }
+    // Off on the current record is off for every replaced id, and on again is on.
+    p.set_full_access(&third.id, false).unwrap();
+    assert!(!p.full_access(&first.id) && p.paired_phone(&first.id));
+    p.set_full_access(&third.id, true).unwrap();
+    // The other phone's replaced id reads only as that phone's record (its own record name).
+    let (other_now, _) = p.issue_phone("phone-link-b").unwrap();
+    assert_eq!(p.current_phone(&other.id).as_deref(), Some(other_now.id.as_str()));
+    // Past the cap the oldest replaced id is no one's.
+    let mut ids = vec![third.id.clone()];
+    for _ in 0..REPLACED_KEPT {
+        ids.push(p.issue_phone("phone-link-a").unwrap().0.id);
+    }
+    let newest = ids.last().unwrap().clone();
+    assert_eq!(p.current_phone(&first.id), None, "past the cap");
+    for old in &ids[ids.len() - REPLACED_KEPT..] {
+        assert_eq!(p.current_phone(old).as_deref(), Some(newest.as_str()));
+    }
+    // Removed, then paired again under the same name: no replaced id comes back, and the other
+    // phone's still reads as its own.
+    p.revoke(&newest).unwrap();
+    for old in &ids {
+        assert_eq!(p.current_phone(old), None, "removed");
+        assert!(!p.paired_phone(old) && !p.full_access(old));
+    }
+    let (again, _) = p.issue_phone("phone-link-a").unwrap();
+    assert_eq!(p.current_phone(&again.id).as_deref(), Some(again.id.as_str()));
+    for old in &ids {
+        assert_eq!(p.current_phone(old), None, "paired again is a new phone");
+    }
+    assert_eq!(p.current_phone(&other.id).as_deref(), Some(other_now.id.as_str()));
+}
