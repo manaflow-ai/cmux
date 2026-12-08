@@ -365,4 +365,37 @@ import Testing
             }
         }
     }
+
+    /// N3: the held list kept on disk. A relaunch (a new `HeldLists` over the same folder) seeds
+    /// from it and asks `since`: one reply, the renamed row only, no row read by id.
+    @Test func aRelaunchAsksOnlyForWhatChanged() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "held-lists-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let daemon = SyncDaemon(count: 1_500, perReply: 25)
+        let (_, held) = try await Self.read(daemon)
+        let before = WorkspaceSync.HeldLists(directory: folder)
+        before.hold(held, for: "mac-1")
+        before.flush()
+
+        let relaunched = WorkspaceSync.HeldLists(directory: folder)
+        let seed = try #require(relaunched.load(for: "mac-1"))
+        #expect(seed.isComplete && seed.heldIDs.count == 1_500)
+        daemon.rename(900, "after the relaunch")
+        let (requests, replies) = (daemon.requests.count, daemon.replies)
+        let (list, _) = try await Self.read(daemon, from: seed)
+        #expect(daemon.replies - replies == 1, "one since")
+        let byID = daemon.requests.dropFirst(requests).contains { ($0["since"] as? [String: Any])?["ids"] != nil }
+        #expect(!byID, "no row read by id")
+        #expect(Self.rows(list).first { $0.id == 900 }?.name == "after the relaunch")
+        #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
+
+        // Another run of the Mac's daemon: the kept list is read again from the Mac.
+        daemon.epoch = "e2"
+        let (again, _) = try await Self.read(daemon, from: seed)
+        #expect(Self.rows(again).map(\.name) == daemon.current.map(\.name))
+        // A forgotten Mac leaves no file a relaunch would read.
+        relaunched.forget("mac-1")
+        relaunched.flush()
+        #expect(WorkspaceSync.HeldLists(directory: folder).load(for: "mac-1") == nil)
+    }
 }

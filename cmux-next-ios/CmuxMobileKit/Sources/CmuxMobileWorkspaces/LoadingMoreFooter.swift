@@ -46,6 +46,22 @@ struct LoadingMoreFooter: View {
 }
 
 extension WorkspacesList {
+    /// Puts a loading line after the last row of each Mac in `loading` among `entries` (its id
+    /// `loadingMore.<mac>`), and notes the Macs placed. A Mac with no row there gets none here.
+    static func placeLoadingLines(_ entries: inout [(String, WorkspacesListItem)], loading: Set<String>,
+                                  placed: inout Set<String>) {
+        guard !loading.isEmpty else { return }
+        var last: [String: Int] = [:]
+        for (index, entry) in entries.enumerated() {
+            if case let .row(model) = entry.1, loading.contains(model.workspace.macID) { last[model.workspace.macID] = index }
+        }
+        // From the end, so an insert never moves a place still to use.
+        for (macID, index) in last.sorted(by: { $0.value > $1.value }) {
+            entries.insert(("loadingMore.\(macID)", .loadingMore), at: index + 1)
+            placed.insert(macID)
+        }
+    }
+
     /// Whether the list ends in the loading line: a Mac it shows reads the rest of its list.
     static func listLoadsMore(_ loading: Set<String>, scope: String?) -> Bool {
         guard !loading.isEmpty else { return false }

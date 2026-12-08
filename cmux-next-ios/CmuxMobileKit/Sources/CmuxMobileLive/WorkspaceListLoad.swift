@@ -243,6 +243,42 @@ public struct WorkspaceListLoad: @unchecked Sendable {
         closed[id] = max(closed[id] ?? seq, seq)
     }
 
+    // MARK: Kept across launches
+
+    /// The load as a JSON object to keep on disk (``HeldLists``): what a relaunch needs to ask the
+    /// Mac only for what changed past the cursor. Nil before a cursor.
+    func encoded() -> Data? {
+        guard let cursor, let epoch else { return nil }
+        let object: [String: Any] = [
+            "version": 1, "epoch": epoch, "cursor_epoch": cursor.epoch, "cursor_seq": cursor.seq,
+            "order": order, "order_seq": orderSeq, "header": header, "settled": settled,
+            "rows": rows.map { ["seq": $0.value.seq, "row": $0.value.row] as [String: Any] },
+            "closed": closed.map { [$0.key, $0.value] },
+        ]
+        return try? JSONSerialization.data(withJSONObject: object)
+    }
+
+    /// A load ``encoded()`` kept; nil for anything else.
+    init?(encoded data: Data) {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              object["version"] as? Int == 1, let epoch = object["epoch"] as? String,
+              let cursorEpoch = object["cursor_epoch"] as? String, let cursorSeq = object["cursor_seq"] as? Int,
+              let order = Self.ints(object["order"]), let orderSeq = object["order_seq"] as? Int,
+              let header = object["header"] as? [String: Any], let rows = object["rows"] as? [[String: Any]] else { return nil }
+        self.epoch = epoch
+        cursor = Cursor(epoch: cursorEpoch, seq: cursorSeq)
+        self.order = order
+        self.orderSeq = orderSeq
+        self.header = header
+        settled = object["settled"] as? Bool ?? false
+        for entry in rows {
+            guard let seq = entry["seq"] as? Int, let row = entry["row"] as? [String: Any],
+                  let id = (row["id"] as? NSNumber)?.intValue else { continue }
+            self.rows[id] = (seq, row)
+        }
+        for pair in object["closed"] as? [[Int]] ?? [] where pair.count == 2 { closed[pair[0]] = pair[1] }
+    }
+
     // MARK: Snapshots
 
     /// The rows of the order's top that are held, as a `list-workspaces` reply's data (the

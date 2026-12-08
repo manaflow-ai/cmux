@@ -1,5 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
+import Foundation
 import SwiftUI
 import Testing
 import UIKit
@@ -28,6 +30,30 @@ import UIKit
         let host = UIHostingController(rootView: LoadingMoreFooter().environment(\.dynamicTypeSize, size))
         let fitted = host.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
         #expect(fitted.height <= WorkspaceRow.minHeight - 20 + 0.5, "\(size): \(fitted.height) pt")
+    }
+
+    static func row(_ id: String, mac: String) -> (String, WorkspacesListItem) {
+        let ws = Workspace(id: id, macID: mac, title: id, directory: "~", tabs: [], lastActivityAt: Date())
+        return (id, .row(WorkspaceRowModel(workspace: ws, status: .idle, isStale: false, tracksMacData: false, canManage: true,
+                                           canArrange: true, canDuplicate: true, canMoveUp: false, canMoveDown: false)))
+    }
+
+    /// In All Macs, the line goes under the loading Mac's last row, not at the end of every Mac's
+    /// rows; a Mac that is not loading gets none (review N2 of #77177).
+    @Test func theLineSitsUnderTheLoadingMacsRows() {
+        var entries = [Self.row("a1", mac: "A"), Self.row("a2", mac: "A"), Self.row("b1", mac: "B"), Self.row("b2", mac: "B")]
+        var placed: Set<String> = []
+        WorkspacesList.placeLoadingLines(&entries, loading: ["A"], placed: &placed)
+        #expect(entries.map(\.0) == ["a1", "a2", "loadingMore.A", "b1", "b2"])
+        #expect(placed == ["A"])
+        var both = [Self.row("a1", mac: "A"), Self.row("b1", mac: "B"), Self.row("a2", mac: "A")]
+        placed = []
+        WorkspacesList.placeLoadingLines(&both, loading: ["A", "B"], placed: &placed)
+        #expect(both.map(\.0) == ["a1", "b1", "loadingMore.B", "a2", "loadingMore.A"])
+        var none = [Self.row("b1", mac: "B")]
+        placed = []
+        WorkspacesList.placeLoadingLines(&none, loading: ["A"], placed: &placed)
+        #expect(none.count == 1 && placed.isEmpty, "a Mac with no row shown gets its line at the list's end instead")
     }
 }
 #endif

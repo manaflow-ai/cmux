@@ -1549,27 +1549,100 @@ extension WorkspaceSync {
     /// What `isUnchanged` reads as the daemon's `unchanged` answer.
     nonisolated static let unchangedReply = Data(#"{"ok":true,"data":{"unchanged":true,"workspaces":[]}}"#.utf8)
 
-    /// The list each Mac's line last read with `workspace-list-sync-v1`, at its cursor, for this run
-    /// of the app: the next line to the same Mac asks only for what changed past it. Not kept
-    /// across launches (the launch snapshot holds the rows, not their ids and cursor).
+    /// The list each Mac's line last read with `workspace-list-sync-v1`, at its cursor: the next
+    /// line to the same Mac asks only for what changed past it. Kept on disk too (beside the launch
+    /// snapshot, `cmux-mobile-live/held-lists`), written off the main actor at most every
+    /// ``writeEvery``, so a relaunch shows the cached rows and asks `since` instead of reading
+    /// every row again (N3 of the #77177 review). A file another daemon run or a cursor the Mac's
+    /// ring let go only costs the cold read it replaces (`too_old`, a new epoch).
     final class HeldLists: @unchecked Sendable {
+        static let writeEvery: DispatchTimeInterval = .seconds(2)
         private let lock = NSLock()
         private var loads: [String: WorkspaceListLoad] = [:]
+        /// Macs read from disk already (found or not).
+        private var read: Set<String> = []
+        /// Macs whose load waits to be written.
+        private var dirty: Set<String> = []
+        private var writeScheduled = false
+        private let directory: URL?
+        private let queue = DispatchQueue(label: "dev.cmux.mobile.held-lists", qos: .utility)
+
+        init(directory: URL?) {
+            self.directory = directory
+        }
+
+        private func file(_ macID: String) -> URL? {
+            let safe = macID.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : "_" }.joined()
+            return directory?.appending(path: "\(safe).json")
+        }
 
         func load(for macID: String) -> WorkspaceListLoad? {
-            lock.withLock { loads[macID] }
+            if let held = lock.withLock({ loads[macID] }) { return held }
+            guard lock.withLock({ read.insert(macID).inserted }), let url = file(macID),
+                  let data = try? Data(contentsOf: url), let load = WorkspaceListLoad(encoded: data) else { return nil }
+            return lock.withLock {
+                if loads[macID] == nil { loads[macID] = load }
+                return loads[macID]
+            }
         }
 
         func hold(_ load: WorkspaceListLoad, for macID: String) {
-            lock.withLock { loads[macID] = load }
+            lock.withLock {
+                loads[macID] = load
+                read.insert(macID)
+                dirty.insert(macID)
+            }
+            scheduleWrite()
         }
 
         func forget(_ macID: String) {
-            _ = lock.withLock { loads.removeValue(forKey: macID) }
+            lock.withLock {
+                loads.removeValue(forKey: macID)
+                read.insert(macID)
+                dirty.insert(macID)
+            }
+            scheduleWrite()
+        }
+
+        private func scheduleWrite() {
+            guard directory != nil else { return }
+            let schedule = lock.withLock {
+                defer { writeScheduled = true }
+                return !writeScheduled
+            }
+            guard schedule else { return }
+            queue.asyncAfter(deadline: .now() + Self.writeEvery) { [self] in writeDirty() }
+        }
+
+        private func writeDirty() {
+            let pending = lock.withLock {
+                writeScheduled = false
+                defer { dirty = [] }
+                return dirty.map { ($0, loads[$0]) }
+            }
+            guard let directory else { return }
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            for (macID, load) in pending {
+                guard let url = file(macID) else { continue }
+                if let data = load?.encoded() {
+                    try? data.write(to: url, options: .atomic)
+                } else {
+                    try? FileManager.default.removeItem(at: url)
+                }
+            }
+        }
+
+        /// Writes what waits now (tests).
+        func flush() {
+            queue.sync { writeDirty() }
         }
     }
 
-    nonisolated static let heldLists = HeldLists()
+    nonisolated static let heldLists = HeldLists(directory: {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appending(path: "cmux-mobile-live/held-lists", directoryHint: .isDirectory)
+    }())
 
     /// The Macs whose daemon served `workspace-list-sync-v1` at their last setup.
     nonisolated static let syncMacsKey = "cmuxMobile.workspaces.syncMacs"

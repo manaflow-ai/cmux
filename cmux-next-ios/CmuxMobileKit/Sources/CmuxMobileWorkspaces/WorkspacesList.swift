@@ -820,6 +820,7 @@ public struct WorkspacesList: View {
         }
         // Every row the list would draw with no window, for where the window is in it (`rowsAfter`).
         var rowsInAll = inbox.needsYou.count + inbox.pinned.count
+        var loadingPlaced: Set<String> = []
         // A run's title or header draws on the page its first row is on (`WorkspacesListPages.header`).
         if inbox.asleepNote == .overRows, pages.skip == 0 { add("asleep", [("asleep", .asleep(allOfflineNote(inbox, overRows: true)))]) }
         if !inbox.needsYou.isEmpty {
@@ -881,6 +882,9 @@ public struct WorkspacesList: View {
                     entries += rows(section.workspaces)
                 }
             }
+            // The loading line goes under the last row of each Mac still reading its list (in All
+            // Macs, under that Mac's rows, not at the end of every Mac's).
+            if !pages.cut { Self.placeLoadingLines(&entries, loading: store.listsLoadingMore, placed: &loadingPlaced) }
             add("recent", entries)
         }
         for fold in inbox.folds where fold.isForcedOpen || input.unfolded.contains(fold.mac.id) { rowsInAll += fold.workspaces.count }
@@ -902,8 +906,8 @@ public struct WorkspacesList: View {
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
         if inbox.isLoading, !inbox.folds.isEmpty, !pages.cut { add("loading", [("loading", .loading)]) }
-        // A Mac whose list shows its top while the rest is read: the line under the rows held.
-        if !pages.cut, Self.listLoadsMore(store.listsLoadingMore, scope: input.scopeMacID) {
+        // A Mac reading its list with no row placed above (none shown yet): its line at the end.
+        if !pages.cut, loadingPlaced.isEmpty, Self.listLoadsMore(store.listsLoadingMore, scope: input.scopeMacID) {
             add("loadingMore", [("loadingMore", .loadingMore)])
         }
         model.pageWindow = input.pages
