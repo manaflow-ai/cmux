@@ -147,10 +147,8 @@ public final class TabStripView: NSView {
     /// provider (or a nil menu for a chip), right-clicking a chip opens the
     /// group editor bubble.
     public var contextMenuProvider: TabContextMenuProvider?
-    /// Native menu tracking; injectable for interaction tests without a nested event loop.
-    var presentNewTabMenu: (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
-        menu.popUp(positioning: nil, at: point, in: view)
-    }
+    /// Menu presentation; injectable for interaction tests without a visible window.
+    var presentNewTabMenu: ((NSMenu, NSPoint, NSView) -> Void)?
     /// Inline rename (`TabInlineRename`).
     private(set) lazy var inlineRename = TabInlineRename(strip: self)
     // MARK: Views

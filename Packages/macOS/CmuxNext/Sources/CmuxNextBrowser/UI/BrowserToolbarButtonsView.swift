@@ -198,11 +198,9 @@ public final class BrowserToolbarButtonsView: NSStackView {
         if window != nil { refresh() }
     }
 
-    /// Shows `menu` at a point of a view and returns when it closes (`NSMenu.popUp`). Tests
-    /// replace it: a real menu runs its own tracking loop.
-    var popUpMenu: (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
-        menu.popUp(positioning: nil, at: point, in: view)
-    }
+    /// Shows `menu` at a point of a view and returns when it closes. Tests replace it: a real
+    /// menu runs its own tracking loop.
+    var popUpMenu: ((NSMenu, NSPoint, NSView) -> Void)?
 
     /// The button's view, the anchor for its menu.
     public func button(_ button: BrowserToolbarButton) -> NSView? { buttons[button] }
@@ -227,8 +225,15 @@ public final class BrowserToolbarButtonsView: NSStackView {
             // Pressed while the menu is open, normal again when it closes (Chrome).
             let pressed = anchor as? ChromeIconButton
             pressed?.isMenuOpen = true
-            self.popUpMenu(menu, CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: PopupPlacement.defaultGap), anchor)
-            pressed?.isMenuOpen = false
+            let point = CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: PopupPlacement.defaultGap)
+            if let popUpMenu = self.popUpMenu {
+                popUpMenu(menu, point, anchor)
+                pressed?.isMenuOpen = false
+                return
+            }
+            GlassMenu.popUpOrFallback(menu, from: anchor, preferred: .below, onClose: { pressed?.isMenuOpen = false }) {
+                menu.popUp(positioning: nil, at: point, in: anchor)
+            }
         }
     }
 

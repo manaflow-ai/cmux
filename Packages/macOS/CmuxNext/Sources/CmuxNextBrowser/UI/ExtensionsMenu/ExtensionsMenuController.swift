@@ -264,10 +264,14 @@ final class ExtensionsMenuController {
         MainRunLoopBlock.perform { [weak self, weak view] in
             guard let self, let view, view.window != nil else { return }
             self.presentedContextMenu = menu
+            let finish: @MainActor () -> Void = { [weak self, weak view] in
+                self?.presentedContextMenu = nil
+                (view as? ExtensionsMenuHoverButton)?.refreshHover()
+                (view?.superview as? ExtensionsMenuItemView)?.refreshHover()
+            }
+            if GlassMenu.popUp(menu, from: view, preferred: .below, onClose: finish) { return }
             menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: view, gap: 0), in: view)
-            self.presentedContextMenu = nil
-            (view as? ExtensionsMenuHoverButton)?.refreshHover()
-            (view.superview as? ExtensionsMenuItemView)?.refreshHover()
+            finish()
         }
     }
 

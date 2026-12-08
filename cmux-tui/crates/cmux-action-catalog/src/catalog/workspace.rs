@@ -781,7 +781,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "plus.square.dashed",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "create", 0)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 0)], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group new-workspace",
         ..Action::DEFAULT
@@ -836,7 +836,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "archivebox.circle",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 108)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 500)], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group toggle-archive",
         ..Action::DEFAULT
@@ -849,7 +849,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "envelope.open",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 110)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "identity", 4)], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group mark-read",
         ..Action::DEFAULT
@@ -888,7 +888,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "rectangle.stack.badge.minus",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 500).label(t("Localizable", "menu.group.ungroup", "Ungroup"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 501).label(t("Localizable", "menu.group.ungroup", "Ungroup"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group ungroup",
         ..Action::DEFAULT
@@ -901,7 +901,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "trash",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 600)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 503)], ..SurfacePlan::DEFAULT },
         arguments: &[args::CONFIRM.optional()],
         targets: &["workspace-group"],
         cli_name: "workspace-group delete",

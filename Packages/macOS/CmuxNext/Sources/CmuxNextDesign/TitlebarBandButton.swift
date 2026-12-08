@@ -186,16 +186,27 @@ public final class TitlebarBandButton: ClickableButton {
     /// to a row and release to run it; a plain click leaves it open. The action still runs
     /// for a keyboard or VoiceOver press.
     public var pressMenu: (() -> NSMenu?)?
-    /// Shows a menu under the button (tests record it instead).
+    /// Optional anchor view for ``presentMenu`` (for split buttons whose menu aligns to the leading button).
+    public weak var menuAnchorView: NSView?
+    /// Shows a menu under the button as a ``GlassMenu`` (tests record it instead).
     public var presentMenu: @MainActor (NSMenu, TitlebarBandButton) -> Void = { menu, button in
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: PopupPlacement.defaultGap), in: button)
+        let anchor = button.menuAnchorView ?? button
+        if GlassMenu.popUp(menu, from: anchor, preferred: .below, onClose: { [weak button] in button?.setMenuOpen(false) }) {
+            button.holdsGlassMenu = true
+            return
+        }
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
     }
 
     /// The right-click (and Control-click) menu opens while the button is disabled too (Back
     /// with nowhere to go still lists Recently Closed); its click and long press stay off.
     public var opensMenuWhenDisabled = false
-    /// Shows the right-click menu (tests record it instead).
+    /// Shows the right-click menu as a ``GlassMenu`` (tests record it instead).
     public var presentContextMenu: @MainActor (NSMenu, NSEvent, TitlebarBandButton) -> Void = { menu, event, button in
+        if GlassMenu.popUpContextMenu(menu, for: event, in: button, onClose: { [weak button] in button?.setMenuOpen(false) }) == nil {
+            button.holdsGlassMenu = true
+            return
+        }
         NSMenu.popUpContextMenu(menu.withoutSystemItems(), with: event, for: button)
     }
 
@@ -205,16 +216,19 @@ public final class TitlebarBandButton: ClickableButton {
     /// the menu it opened is open).
     public var onMenuOpenChange: ((Bool) -> Void)?
 
+    private var holdsGlassMenu = false
+
+    private func setMenuOpen(_ open: Bool) {
+        isHighlighted = open
+        hover.state.pressed = open
+        onMenuOpenChange?(open)
+    }
+
     /// Shows `menu` with the button pressed (lit) for as long as it is open.
     private func showMenu(_ show: () -> Void) {
-        isHighlighted = true
-        hover.state.pressed = true
-        onMenuOpenChange?(true)
-        defer {
-            isHighlighted = false
-            hover.state.pressed = false
-            onMenuOpenChange?(false)
-        }
+        holdsGlassMenu = false
+        setMenuOpen(true)
+        defer { if !holdsGlassMenu { setMenuOpen(false) } }
         show()
     }
 

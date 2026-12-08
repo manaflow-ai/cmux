@@ -190,7 +190,10 @@ final class HomeHeaderButton: ClickableButton {
         super.mouseDown(with: event)
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(contextMenu?() ?? super.menu(for: event)) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let menu = contextMenu?() else { return super.menu(for: event) }
+        return GlassMenu.popUpContextMenu(menu, for: event, in: self)
+    }
 
     private func setPressed(_ pressed: Bool) {
         hover.state.pressed = pressed

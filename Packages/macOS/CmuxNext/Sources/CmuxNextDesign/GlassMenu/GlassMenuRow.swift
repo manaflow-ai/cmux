@@ -63,7 +63,8 @@ struct GlassMenuRow {
         @MainActor init(_ item: NSMenuItem) {
             hidden = item.isHidden || item.isAlternate
             separator = item.isSeparatorItem
-            hasView = item.view != nil
+            // Keep MenuIdentityHeaderView (rename field + color swatches); skip arbitrary NSMenuItem custom views.
+            hasView = item.view != nil && !(item.view is MenuIdentityHeaderView)
         }
     }
 

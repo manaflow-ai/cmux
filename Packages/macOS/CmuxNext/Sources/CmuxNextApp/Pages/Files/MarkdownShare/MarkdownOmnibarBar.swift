@@ -127,6 +127,7 @@ final class MarkdownOmnibarBar: NSView {
     private func popUpShareMenu() {
         let anchor = toolbar.addressBar.pageInfoAnchor
         let menu = shareMenu()
+        if GlassMenu.popUp(menu, from: anchor, preferred: .below) { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
     }
 

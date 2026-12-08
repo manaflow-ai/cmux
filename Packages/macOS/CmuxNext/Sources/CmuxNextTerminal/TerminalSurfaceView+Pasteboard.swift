@@ -71,7 +71,9 @@ extension TerminalSurfaceView: NSMenuItemValidation {
 
     public override func menu(for event: NSEvent) -> NSMenu? {
         // The terminal's rows highlight as the sidebar's and the tab strip's do: a wash of its theme's accent.
-        if let session, let menu = session.delegate?.terminalSession(session, contextMenuFor: event) { return menu.themeRows(in: themeScope.fullStrength) }
+        if let session, let menu = session.delegate?.terminalSession(session, contextMenuFor: event) {
+            return GlassMenu.popUpContextMenu(menu.themeRows(in: themeScope.fullStrength), for: event, in: self)
+        }
         let menu = NSMenu()
         if hasSelection {
             menu.addItem(withTitle: String(localized: "terminal.menu.copy", defaultValue: "Copy", bundle: .localizedModule), action: #selector(copy(_:)), keyEquivalent: "")
@@ -80,7 +82,7 @@ extension TerminalSurfaceView: NSMenuItemValidation {
         menu.addItem(.separator())
         menu.addItem(withTitle: String(localized: "terminal.menu.selectAll", defaultValue: "Select All", bundle: .localizedModule), action: #selector(selectAll(_:)), keyEquivalent: "")
         for item in menu.items { item.target = self }
-        return NSMenu.withoutSystemItems(menu)
+        return GlassMenu.popUpContextMenu(menu, for: event, in: self)
     }
 
     // MARK: Drag and drop

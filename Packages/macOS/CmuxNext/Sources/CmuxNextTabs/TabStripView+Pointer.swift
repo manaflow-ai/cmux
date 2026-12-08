@@ -277,9 +277,9 @@ extension TabStripView {
     }
 
     public override func menu(for event: NSEvent) -> NSMenu? {
-        let menu = contextMenu(for: event)
-        if let menu { menuTracking.begin(menu) }
-        return NSMenu.withoutSystemItems(menu)
+        guard let menu = contextMenu(for: event) else { return nil }
+        menuTracking.begin(menu)
+        return GlassMenu.popUpContextMenu(menu, for: event, in: self, onClose: { [weak self] in self?.menuTracking.end() })
     }
 
     private func contextMenu(for event: NSEvent) -> NSMenu? {
@@ -335,18 +335,18 @@ extension TabStripView {
     func showNewTabMenu(anchor: NSView? = nil) {
         guard let menu = contextMenuProvider?(.newTabButton), !menu.items.isEmpty else { return }
         hoverCards.dismiss(.action)
-        let anchor = anchor ?? newTabButton
-        let fromChooser = anchor === newTabMenuButton
-        // Runs last (defers run in reverse): a ⌄ shown only on hover hides again once the menu and its light are gone.
-        defer { updateChooserReveal() }
+        let anchor = anchor ?? newTabButton, fromChooser = anchor === newTabMenuButton
+        let finish = { [weak self] in
+            self?.menuTracking.end(); if fromChooser { self?.newTabMenuButton.isHighlighted = false }; self?.updateChooserReveal()
+        }
         if fromChooser { newTabMenuButton.isHighlighted = true }
-        defer { if fromChooser { newTabMenuButton.isHighlighted = false } }
         let origin = CmuxPopoverAnchor.menuPoint(for: anchor, in: self, gap: 2)
-        // Only the control that opened the menu stays lit: the + for hold/right-click, the chooser for its own press.
         menuTracking.begin(menu, fromNewTabButton: !fromChooser)
         updateChooserReveal()
-        presentNewTabMenu(menu, origin, self)
-        menuTracking.end()
+        if let presentNewTabMenu { presentNewTabMenu(menu, origin, self); finish(); return }
+        GlassMenu.popUpOrFallback(menu, from: anchor, preferred: .below, onClose: finish) {
+            menu.popUp(positioning: nil, at: origin, in: self)
+        }
     }
 
     /// Closes a tab once (a tab the model dropped is closing already). Mouse closes enter

@@ -316,7 +316,7 @@ final class SidebarPriorityRowView: NSView {
     /// the hover buttons.
     override func menu(for event: NSEvent) -> NSMenu? {
         let sidebar = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? SidebarView }.first
-        return NSMenu.withoutSystemItems(sidebar?.contextMenuProvider?(.priorityChat(entry.id)))
+        return GlassMenu.popUpContextMenu(sidebar?.contextMenuProvider?(.priorityChat(entry.id)), for: event, in: self)
     }
 
     override func mouseUp(with event: NSEvent) {

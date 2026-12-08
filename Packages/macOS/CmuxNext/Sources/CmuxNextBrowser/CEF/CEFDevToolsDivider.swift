@@ -132,7 +132,7 @@ final class CEFDevToolsDivider: NSView {
         let close = NSMenuItem(title: Strings.devToolsClose, action: #selector(closeItem(_:)), keyEquivalent: "")
         close.target = self
         menu.addItem(close)
-        return NSMenu.withoutSystemItems(menu)
+        return GlassMenu.popUpContextMenu(menu, for: event, in: self)
     }
 
     @objc private func dockItem(_ sender: NSMenuItem) {

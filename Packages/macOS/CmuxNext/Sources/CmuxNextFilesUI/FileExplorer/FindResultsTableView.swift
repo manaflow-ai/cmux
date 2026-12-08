@@ -20,6 +20,6 @@ package final class FindResultsTableView: NSTableView {
         let row = row(at: convert(event.locationInWindow, from: nil))
         guard row >= 0 else { return nil }
         if !selectedRowIndexes.contains(row) { selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
-        return NSMenu.withoutSystemItems(contextMenu?())
+        return GlassMenu.popUpContextMenu(contextMenu?(), for: event, in: self)
     }
 }

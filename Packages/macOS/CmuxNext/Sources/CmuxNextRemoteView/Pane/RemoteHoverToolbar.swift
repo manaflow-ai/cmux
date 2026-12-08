@@ -223,6 +223,7 @@ final class RemoteHoverToolbar: NSView {
         let placeholder = NSMenuItem(title: RemoteViewStrings.displayPlaceholder, action: nil, keyEquivalent: "")
         placeholder.isEnabled = false
         menu.addItem(placeholder)
+        if GlassMenu.popUp(menu, from: displayButton, preferred: .below) { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: displayButton, gap: PopupPlacement.defaultGap), in: displayButton)
     }
 
@@ -233,6 +234,7 @@ final class RemoteHoverToolbar: NSView {
         keep.state = keepsShown ? .on : .off
         keep.setAccessibilityIdentifier("remote.keepToolbarShown")
         menu.addItem(keep)
+        if GlassMenu.popUp(menu, from: moreButton, preferred: .below) { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: moreButton, gap: PopupPlacement.defaultGap), in: moreButton)
     }
 
@@ -249,6 +251,7 @@ final class RemoteHoverToolbar: NSView {
             item.state = preset == quality ? .on : .off
             menu.addItem(item)
         }
+        if GlassMenu.popUp(menu, from: qualityButton, preferred: .below) { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: qualityButton, gap: PopupPlacement.defaultGap), in: qualityButton)
     }
 }

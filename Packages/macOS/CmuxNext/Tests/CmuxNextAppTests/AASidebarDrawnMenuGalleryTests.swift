@@ -34,16 +34,15 @@ import Testing
         return menu
     }
 
-    /// A row a GlassMenu draws for each row of the system menu: drawn, the header is not installed, so Rename… and the
-    /// color submenu stay rows instead of a row view the GlassMenu would drop.
+    /// A GlassMenu keeps the identity header (name field + swatches) and every action row of the menu.
     @Test func theDrawnMenuKeepsEveryRow() throws {
         let system = Self.rowMenu(drawn: false), drawn = Self.rowMenu(drawn: true)
         #expect(system.items.first?.view is MenuIdentityHeaderView, "the system menu keeps its name and swatches header")
-        #expect(drawn.items.allSatisfy { $0.view == nil }, "the drawn menu has no row view")
+        #expect(drawn.items.first?.view is MenuIdentityHeaderView, "the drawn menu keeps its name and swatches header")
         let rows = GlassMenuRow.rows(of: drawn).compactMap(\.item)
-        #expect(rows.contains { ActionRegistry.menuRun(of: $0)?.id == "renameWorkspace" }, "Rename… is a row")
+        #expect(rows.first?.view is MenuIdentityHeaderView, "GlassMenuRow retains the identity header")
         #expect(rows.contains { $0.submenu != nil }, "the submenus are rows")
-        let titles = Set(rows.map(\.title))
+        let titles = Set(rows.filter { $0.view == nil }.map(\.title))
         let systemRows = system.items.filter { !$0.isSeparatorItem && !$0.isHidden && $0.view == nil }
         for item in systemRows { #expect(titles.contains(item.title), "\(item.title) is missing from the drawn menu") }
         for item in rows where !item.keyEquivalent.isEmpty { #expect(GlassMenuRow.shortcut(item) != nil, "\(item.title) lost its shortcut") }

@@ -43,10 +43,11 @@ final class MachineBadgeView: NSView {
     /// The chip's menu (the host's machine actions); nil: no menu.
     var makeMenu: (() -> NSMenu?)?
 
-    override func menu(for event: NSEvent) -> NSMenu? { NSMenu.withoutSystemItems(makeMenu?()) }
+    override func menu(for event: NSEvent) -> NSMenu? { GlassMenu.popUpContextMenu(makeMenu?(), for: event, in: self) }
 
     override func mouseDown(with event: NSEvent) {
         guard let menu = makeMenu?() else { return super.mouseDown(with: event) }
+        if GlassMenu.popUp(menu, from: self, preferred: .below) { return }
         menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: PopupPlacement.defaultGap), in: self)
     }
 

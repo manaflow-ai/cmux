@@ -58,9 +58,9 @@ public struct WebContextMenu {
         return menu
     }
 
-    /// Pops the menu up at `point` in `webView` (`zoom`: CSS px to points) on the next turn of the
-    /// run loop, so the page call that asked returns first, and calls `done` once with the chosen
-    /// row's id, or nil.
+    /// Pops the menu up as a ``GlassMenu`` at `point` in `webView` (`zoom`: CSS px to points) on
+    /// the next turn of the run loop, so the page call that asked returns first, and calls `done`
+    /// once with the chosen row's id, or nil.
     public func present(in webView: NSView, zoom: CGFloat, done: @escaping @MainActor (String?) -> Void) {
         let picked = WebContextMenuPick()
         let shown = menu { picked.id = $0 }
@@ -70,6 +70,10 @@ public struct WebContextMenu {
                 // A view in no window cannot anchor a menu (AppKit raises): dismissed.
                 guard let webView, webView.window != nil else { return done(nil) }
                 let at = webView.isFlipped ? local : CGPoint(x: local.x, y: webView.bounds.height - local.y)
+                if webView.window?.isVisible == true,
+                   GlassMenu.popUpAtPointer(shown, at: at, in: webView, onFinished: { _ in done(picked.id) }) {
+                    return
+                }
                 shown.popUpAtPointer(at, in: webView)
                 done(picked.id)
             }
@@ -93,10 +97,15 @@ final class WebContextMenuChoice: NSObject {
 }
 
 extension NSMenu {
-    /// Opens a page menu at a view-local pointer, with AppKit tracking inside the clicked window.
+    /// Opens a page or pointer menu at a view-local point as a ``GlassMenu`` in visible windows,
+    /// falling back to AppKit tracking only when the window is not visible (tests).
     @MainActor
     public func popUpAtPointer(_ point: CGPoint, in view: NSView) {
         guard let window = view.window else { return }
+        if window.isVisible {
+            _ = GlassMenu.popUpAtPointer(self, at: point, in: view)
+            return
+        }
         let pointer = window.convertPoint(toScreen: view.convert(point, to: nil))
         let anchor = CGRect(origin: pointer, size: .zero)
         let screen = PopupPlacement.screen(for: anchor, fallback: window)?.visibleFrame ?? window.frame

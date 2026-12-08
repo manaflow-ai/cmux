@@ -49,9 +49,13 @@ public final class OverflowButton: ClickableButton {
     /// A menu that opens on press, like a pop-up button (the pane toolbar's): press, drag to a row
     /// and release to run it. VoiceOver's press runs ``onPress``, else opens this menu.
     public var pressMenu: (() -> NSMenu?)?
-    /// Shows a press menu under the button (tests record it instead).
+    /// Shows a press menu under the button as a ``GlassMenu`` (tests record it instead).
     public var presentMenu: @MainActor (NSMenu, OverflowButton) -> Void = { menu, button in
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: PopupPlacement.defaultGap), in: button)
+        button.showsMenu = true
+        if !GlassMenu.popUp(menu, from: button, preferred: .below, onClose: { [weak button] in button?.showsMenu = false }) {
+            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: PopupPlacement.defaultGap), in: button)
+            button.showsMenu = false
+        }
     }
     /// The button's right-click menu; nil keeps AppKit's.
     public var menuProvider: (() -> NSMenu?)?
@@ -152,7 +156,8 @@ public final class OverflowButton: ClickableButton {
     }
 
     override public func menu(for event: NSEvent) -> NSMenu? {
-        menuProvider?() ?? super.menu(for: event)
+        guard let menu = menuProvider?() else { return super.menu(for: event) }
+        return GlassMenu.popUpContextMenu(menu, for: event, in: self)
     }
 
     private func renderGlyph() {

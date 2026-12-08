@@ -345,10 +345,7 @@ public final class SidebarView: NSView {
         newWorkspaceOptionsButton.symbolPointSize = { SidebarStyle.toolbarMenuChevronPointSize }
         // The chooser opens under the whole split button, from the +'s leading edge, as a
         // toolbar menu item's does.
-        newWorkspaceOptionsButton.presentMenu = { [weak self] menu, button in
-            let anchor: NSView = self?.newButton ?? button
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
-        }
+        newWorkspaceOptionsButton.menuAnchorView = newButton
         newWorkspaceOptionsButton.pressMenu = { [weak self] in self?.list.contextMenuProvider?(.newButton) }
         newWorkspaceOptionsButton.target = self
         newWorkspaceOptionsButton.action = #selector(openNewWorkspaceOptions)
@@ -569,7 +566,7 @@ public final class SidebarView: NSView {
 
     /// A bottom-band right-click no piece took opens the band's menu: Show for its hidden pieces (cx-wab7m).
     override public func menu(for event: NSEvent) -> NSMenu? {
-        convert(event.locationInWindow, from: nil).y >= footer.frame.minY ? contextMenuProvider?(.footer) : super.menu(for: event)
+        convert(event.locationInWindow, from: nil).y >= footer.frame.minY ? GlassMenu.popUpContextMenu(contextMenuProvider?(.footer), for: event, in: self) : super.menu(for: event)
     }
 
     // MARK: Hover reveal

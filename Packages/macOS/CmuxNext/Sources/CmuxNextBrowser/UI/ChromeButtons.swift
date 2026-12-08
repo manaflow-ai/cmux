@@ -245,7 +245,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        isEnabled ? NSMenu.withoutSystemItems(menuProvider?() ?? super.menu(for: event)) : nil
+        isEnabled ? (menuProvider?().map { GlassMenu.popUpContextMenu($0, for: event, in: self) } ?? super.menu(for: event)) : nil
     }
 
     /// A right-click presses a button whose press opens a menu (the toolbar's
@@ -306,8 +306,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
         MainRunLoopBlock.perform { [weak self] in
             guard let self, window != nil else { return }
             isMenuOpen = true
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: PopupPlacement.defaultGap), in: self)
-            isMenuOpen = false
+            GlassMenu.popUpOrFallback(menu, from: self, preferred: .below, onClose: { [weak self] in self?.isMenuOpen = false }) { menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: PopupPlacement.defaultGap), in: self) }
         }
     }
 
