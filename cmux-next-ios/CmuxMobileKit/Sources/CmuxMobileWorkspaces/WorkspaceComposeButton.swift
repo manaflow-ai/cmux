@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
@@ -448,8 +449,13 @@ struct WorkspaceComposePanel: View {
 
     /// Slack's row: a rounded tile with the symbol, the title in bold and its line under it.
     private func rowLabel(_ title: String, _ detail: String, symbol: String, chevron: Bool = false) -> some View {
+        rowLabel(title, detail, chevron: chevron) { tile(symbol) }
+    }
+
+    private func rowLabel(_ title: String, _ detail: String, chevron: Bool = false,
+                          @ViewBuilder tile: () -> some View) -> some View {
         HStack(spacing: 14) {
-            tile(symbol)
+            tile()
             VStack(alignment: .leading, spacing: 2) {
                 // One line each, as Slack's; at Accessibility sizes two, so a title still reads whole.
                 Text(title).font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
@@ -498,22 +504,39 @@ struct WorkspaceComposePanel: View {
         .accessibilityValue(displayName(mac))
     }
 
+    /// Agent ▸: the Mac's agents, each in a terminal workspace of its own. Its tile is the agents
+    /// themselves, their own marks overlapping as Slack stacks avatars (Aziz, 2026-12-07: not the
+    /// sparkle every app uses for AI), and the submenu lists each by its mark.
     @ViewBuilder private func agentWorkspace(_ options: WorkspaceCreationOptions) -> some View {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
-            row(Self.agentName(harness), "\(Self.agentName(harness)) in its own terminal", symbol: "sparkle",
-                id: "workspaces.newAgentWorkspace.\(harness)") {
+            Button {
                 choose(.create(.agent(harness), nil, model.target?.id))
+            } label: {
+                rowLabel(Self.agentName(harness), "\(Self.agentName(harness)) in its own terminal") {
+                    ComposeAgentTile(harnesses: [harness])
+                }
             }
+            .buttonStyle(.cmuxPressFill)
+            .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
             Menu {
                 ForEach(harnesses, id: \.self) { harness in
-                    Button(Self.agentName(harness), systemImage: "sparkle") { choose(.create(.agent(harness), nil, model.target?.id)) }
-                        .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
+                    Button {
+                        choose(.create(.agent(harness), nil, model.target?.id))
+                    } label: {
+                        Label {
+                            Text(Self.agentName(harness))
+                        } icon: {
+                            ComposeAgentMenuIcon(harness: harness)
+                        }
+                    }
+                    .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
                 }
             } label: {
-                rowLabel("Agent", harnesses.map(Self.agentName).joined(separator: ", ") + " in a terminal",
-                         symbol: "sparkle", chevron: true)
+                rowLabel("Agent", harnesses.map(Self.agentName).joined(separator: ", ") + " in a terminal", chevron: true) {
+                    ComposeAgentTile(harnesses: harnesses)
+                }
             }
             .buttonStyle(.cmuxPressFill)
             .accessibilityIdentifier("workspaces.newAgentWorkspace")
@@ -612,6 +635,50 @@ struct WorkspaceComposePanel: View {
     }
 }
 
+
+/// The Agent row's tile: the Mac's agents as their own marks (`AgentAvatar`, the circles the Feed
+/// and the chat draw), the first up and to the leading side, the next overlapping it down and to
+/// the trailing side with a ring of the panel cut around it, as Slack stacks avatars. One agent is
+/// one larger mark. More than two show the first two.
+struct ComposeAgentTile: View {
+    let harnesses: [String]
+
+    var body: some View {
+        let shown = Array(harnesses.prefix(2))
+        ZStack {
+            if shown.count == 1, let only = shown.first {
+                AgentAvatar(harness: only, side: 30)
+            } else {
+                ForEach(Array(shown.enumerated()), id: \.offset) { index, harness in
+                    AgentAvatar(harness: harness, side: 24)
+                        // The ring: the second mark reads as in front of the first.
+                        .padding(index == 0 ? 0 : 1.5)
+                        .background(index == 0 ? Color.clear : theme.colors.surface.color, in: .circle)
+                        .offset(x: index == 0 ? -6 : 6, y: index == 0 ? -6 : 6)
+                }
+            }
+        }
+        .frame(width: 36, height: 36)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One agent's mark for a system menu item, which draws only an image: its avatar's glyph for
+/// this appearance (`AgentAvatarMark.rendered`), else its fallback symbol.
+struct ComposeAgentMenuIcon: View {
+    let harness: String
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        let rendered = AgentAvatarMark.rendered(harness: harness, side: 36, scale: scale)
+        if rendered.isMark, let glyph = rendered.glyph(dark: colorScheme == .dark) {
+            Image(uiImage: glyph)
+        } else {
+            Image(systemName: AgentAvatarMark.fallbackSymbol(harness))
+        }
+    }
+}
 
 #if DEBUG
 /// DEBUG launch arguments that act once per launch.
