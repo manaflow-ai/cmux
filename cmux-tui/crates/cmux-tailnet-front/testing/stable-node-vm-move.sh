@@ -113,9 +113,17 @@ trap 'exit 130' INT TERM
 curl -fsSL --retry 5 -o "$WORK/bin/headscale" "$HEADSCALE_URL"
 echo "$HEADSCALE_SHA256  $WORK/bin/headscale" | sha256sum -c --quiet -
 chmod 755 "$WORK/bin/headscale"
-# The VMs install the same tarball (tailnet-move-vms.ts --tarball), so every node runs one release.
-TARBALL=$(curl -fsS --retry 3 'https://pkgs.tailscale.com/stable/?mode=json' | jq -r '.Tarballs.amd64')
-[[ $TARBALL == tailscale_*_amd64.tgz ]] || { result FAIL setup "no tailscale tarball name ($TARBALL)"; exit 1; }
+# The VMs install the same tarball (tailnet-move-vms.ts --tarball), so every node runs one release: the
+# front's own, libtailscale's tailscale.com at cmux-tailnet's build.rs pin, never pkgs' latest. headscale
+# (v0.27) gives every peer the asking node's capver, so a newer client (1.106.4, capver 152) took the 1.104.1
+# front for a hybrid-handshake peer and sent it post-quantum handshakes it cannot read (run 48153649866:
+# front "wg: Received message with unknown type", client "tx 20340 rx 0", TSMP ping timed out, socks code 1).
+LIBTS_PIN=$(sed -n 's/^const PINNED: &str = "\([0-9a-f]\{40\}\)";$/\1/p' "$HERE/../../cmux-tailnet/build.rs")
+[[ $LIBTS_PIN =~ ^[0-9a-f]{40}$ ]] || { result FAIL setup "no libtailscale pin in cmux-tailnet/build.rs"; exit 1; }
+TS_VERSION=$(curl -fsSL --retry 5 "https://raw.githubusercontent.com/tailscale/libtailscale/$LIBTS_PIN/go.mod" \
+  | awk '$1 == "tailscale.com" { sub(/^v/, "", $2); print $2 }')
+[[ $TS_VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { result FAIL setup "no tailscale.com version in libtailscale $LIBTS_PIN go.mod"; exit 1; }
+TARBALL="tailscale_${TS_VERSION}_amd64.tgz"
 curl -fsSL --retry 5 -o "$WORK/bin/ts.tgz" "https://pkgs.tailscale.com/stable/$TARBALL"
 TS_SHA=$(curl -fsSL --retry 5 "https://pkgs.tailscale.com/stable/$TARBALL.sha256")
 echo "$TS_SHA  $WORK/bin/ts.tgz" | sha256sum -c --quiet -
