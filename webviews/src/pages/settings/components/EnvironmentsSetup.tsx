@@ -1,14 +1,14 @@
-// Where a person sets up how their Cloud machines start: a compact list of their projects (local folders
-// from `worktree.list` and configured Cloud environments, plus `No folder` for the account's Default and an
-// Add project / repository picker), drilling into each project's dedicated setup subpage: environment variables
-// (root `/` + nested directory `.env` tabs; ⌘V a `.env` fills rows at once), setup script, network access
-// toggles, and host-routed network secrets. Drawn with Settings' native single-card hairline chrome (never
-// containers inside containers).
+// Settings > Environments: compact single-line list of projects (deduplicated local folders from
+// `worktree.list` + configured Cloud environments + `+ Add project…` + `No folder`), drilling into a
+// clean project subpage built strictly with Settings' shared design tokens (`--font-ui`, `--font-mono`,
+// `--text-*`, `--ds-space-*`, hairline single-container cards — zero containers inside containers).
 //
-// Signed out, it draws only the sign-in prompt and asks for nothing: variables and secrets belong to an account,
-// so none is read or written before the app knows whose they are (projectSetup.ts).
+// Deep links from the composer's Cloud options (`projects/<envId>-<part>`, `projects/project__<name>-<part>`,
+// `projects/repo__<owner>__<name>-<part>`) land directly on that project's subpage and scroll to the exact
+// section. For a folder/repo with no Cloud environment saved yet, the subpage opens immediately in a ready
+// draft and creates the environment transparently on the first save gesture.
 //
-// Every request goes through `cmux.settings.cloud_environment` to the platform's `/v1/cloud-environments`.
+// Signed out, it draws only the sign-in prompt and asks for nothing.
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   nestedEnvDirectoriesFromFiles,
@@ -18,32 +18,39 @@ import {
   ROOT_DIRECTORY,
   writeDirectoryEnvVars,
 } from "../../cloud/environmentDirectories";
-import { EnvironmentValues } from "../../cloud/EnvironmentFields";
 import {
+  DEFAULT_SECRET_HEADER,
   environmentPatch,
+  headerIssue,
+  headerText,
+  hostsValid,
   rowId,
+  secretHosts,
+  secretNeedsValue,
+  secretRoutesSupported,
   type CloudEnvironment,
   type EnvironmentClient,
   type EnvironmentDraft,
+  type EnvironmentSecret,
+  type SecretDraft,
   type VariableDraft,
 } from "../../cloud/environmentModel";
-import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv } from "../../shared/dotenv";
+import { DOTENV_LINE_BREAK, KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../shared/dotenv";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { EnvironmentStore, type EnvironmentState } from "../../cloud/environmentStore";
 import { environmentErrorKeys, useEnvironmentReads } from "../../cloud/environmentView";
 import { L } from "../../cloud/strings";
-import type { Strings } from "../../shared/i18n";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
-import { useSettingsSelector, useStore } from "../context";
+import { useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
+import { sectionHref } from "../router";
 import type { SettingsState, SettingsStore, WorktreeProject } from "../store";
-import { locale, t } from "../strings";
+import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
-import "../../cloud/environment.css";
 
 /** The editor's client over the Settings page's host. */
 function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
@@ -55,15 +62,6 @@ function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
     create: (environment) => store.cloudEnvironment("cloud.environment.create", { environment }),
   };
 }
-
-/** The editor's strings from the Settings table, which carries the Cloud page's `environment.` keys. */
-const sheetStrings: Strings = {
-  get language() {
-    return locale();
-  },
-  t: (key) => t(key),
-  format: (key, ...args) => t(key, ...args),
-};
 
 type Listing =
   | { kind: "loading" }
@@ -79,23 +77,63 @@ type ProjectPart = "variables" | "script" | "secrets" | "network";
 const PROJECT_PARTS = new Set<ProjectPart>(["variables", "script", "secrets", "network"]);
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-function parseProjectFocus(focus: string | null): {
+type PendingProject = {
+  name: string;
+  repo?: string;
+  path?: string;
+};
+
+type ParsedFocus = {
   openSubpage: boolean;
   envId: string | null;
+  pendingProject: PendingProject | null;
   section: ProjectPart | null;
-} {
+};
+
+function parseProjectFocus(focus: string | null): ParsedFocus {
   if (!focus || focus.includes(".") || focus === "cloudEnvironments") {
-    return { openSubpage: false, envId: null, section: null };
+    return { openSubpage: false, envId: null, pendingProject: null, section: null };
   }
   if (PROJECT_PARTS.has(focus as ProjectPart)) {
-    return { openSubpage: true, envId: null, section: focus as ProjectPart };
+    return { openSubpage: true, envId: null, pendingProject: null, section: focus as ProjectPart };
   }
+  let head = focus;
+  let section: ProjectPart | null = null;
   const dash = focus.lastIndexOf("-");
   if (dash > 0) {
     const suffix = focus.slice(dash + 1) as ProjectPart;
-    if (PROJECT_PARTS.has(suffix)) return { openSubpage: true, envId: focus.slice(0, dash), section: suffix };
+    if (PROJECT_PARTS.has(suffix)) {
+      head = focus.slice(0, dash);
+      section = suffix;
+    }
   }
-  return { openSubpage: true, envId: focus, section: null };
+  if (head.startsWith("repo__")) {
+    const parts = head.slice("repo__".length).split("__");
+    const owner = parts[0]?.trim();
+    const repoName = parts.slice(1).join("__").trim();
+    if (owner && repoName) {
+      return {
+        openSubpage: true,
+        envId: null,
+        pendingProject: { name: repoName, repo: `${owner}/${repoName}` },
+        section,
+      };
+    }
+  }
+  if (head.startsWith("project__")) {
+    const name = head.slice("project__".length).trim();
+    if (name) {
+      return { openSubpage: true, envId: null, pendingProject: { name }, section };
+    }
+  }
+  return { openSubpage: true, envId: head, pendingProject: null, section };
+}
+
+function normalizeMatchKey(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
 }
 
 function shortFolderPath(folderPath: string): string {
@@ -133,31 +171,47 @@ function dedupeProjects(projects: readonly WorktreeProject[]): WorktreeProject[]
   return [...byName.values()];
 }
 
-function findMatchingEnvironment(
-  project: WorktreeProject,
+function findMatchingEnvironmentByName(
+  name: string,
+  repo: string | undefined,
   environments: readonly CloudEnvironment[],
 ): CloudEnvironment | undefined {
-  const name = project.name.trim().toLowerCase();
-  if (!name) return undefined;
+  const lower = name.trim().toLowerCase();
+  const norm = normalizeMatchKey(name);
+  const lowerRepo = repo?.trim().toLowerCase();
   return environments.find((env) => {
     if (env.is_default) return false;
-    if (env.name.trim().toLowerCase() === name) return true;
+    if (lowerRepo && env.repo?.trim().toLowerCase() === lowerRepo) return true;
+    if (env.name.trim().toLowerCase() === lower) return true;
+    if (norm && normalizeMatchKey(env.name) === norm) return true;
     const repoLeaf = env.repo?.split("/").at(-1)?.trim().toLowerCase();
-    return repoLeaf === name;
+    return repoLeaf === lower || (norm !== "" && repoLeaf !== undefined && normalizeMatchKey(repoLeaf) === norm);
   });
 }
 
 function findMatchingProject(
-  env: CloudEnvironment,
+  name: string,
+  repo: string | null | undefined,
   projects: readonly WorktreeProject[],
 ): WorktreeProject | undefined {
-  if (env.is_default) return undefined;
-  const envName = env.name.trim().toLowerCase();
-  const repoLeaf = env.repo?.split("/").at(-1)?.trim().toLowerCase();
+  const lower = name.trim().toLowerCase();
+  const norm = normalizeMatchKey(name);
+  const repoLeaf = repo?.split("/").at(-1)?.trim().toLowerCase();
   return projects.find((project) => {
     const pName = project.name.trim().toLowerCase();
-    return pName === envName || (repoLeaf !== undefined && pName === repoLeaf);
+    return (
+      pName === lower ||
+      (norm !== "" && normalizeMatchKey(pName) === norm) ||
+      (repoLeaf !== undefined && pName === repoLeaf)
+    );
   });
+}
+
+function primaryDefaultEnvironment(environments: readonly CloudEnvironment[]): CloudEnvironment | undefined {
+  return (
+    environments.find((row) => row.is_default && row.scope === "personal") ??
+    environments.find((row) => row.is_default)
+  );
 }
 
 function compactEnvironmentMeta(row: CloudEnvironment): string {
@@ -168,6 +222,25 @@ function compactEnvironmentMeta(row: CloudEnvironment): string {
   if (nestedCount > 0) parts.push(`${nestedCount} .env`);
   if (row.network.mode === "limited") parts.push(t(L.envLimited));
   return parts.join(" · ");
+}
+
+function syntheticProjectEnvironment(project: PendingProject): CloudEnvironment {
+  const now = new Date(0).toISOString();
+  return {
+    id: `__pending__${project.name}`,
+    scope: "personal",
+    name: project.name,
+    is_default: false,
+    repo: project.repo ?? null,
+    setup_script: null,
+    env_vars: [],
+    secrets: [],
+    network: { mode: "full", package_managers: true, domains: [] },
+    created_at: now,
+    updated_at: now,
+    updated_by: "",
+    secret_routes: true,
+  };
 }
 
 /** `title`: the heading over the list; the host names it for where it is mounted. */
@@ -242,24 +315,26 @@ type AddMode = "repo" | "project" | null;
 
 function Environments({ title, focus }: { title: string; focus: string | null }) {
   const store = useStore();
+  const router = useSettingsRouter();
   const accounts = useSettingsSelector(accountsOf);
   const github = accounts?.github;
   const [client] = useState(() => settingsEnvironmentClient(store));
-  const [editor] = useState(() => new EnvironmentStore(client));
   const [listing, setListing] = useState<Listing>({ kind: "loading" });
   const [projects, setProjects] = useState<WorktreeProject[]>([]);
   const [query, setQuery] = useState("");
   const initialFocus = parseProjectFocus(focus);
   const [subpageOpen, setSubpageOpen] = useState<boolean>(initialFocus.openSubpage);
   const [picked, setPicked] = useState<string | null>(initialFocus.envId);
+  const [pendingProject, setPendingProject] = useState<PendingProject | null>(initialFocus.pendingProject);
   const [targetSection, setTargetSection] = useState<ProjectPart | null>(initialFocus.section);
-  // A link that names another environment or section (or clears focus back to the list) while the page is open.
+  // A deep link that names another environment, folder, or section (or clears focus) while Settings is already open.
   const [linked, setLinked] = useState(focus);
   if (focus !== linked) {
     setLinked(focus);
     const parsed = parseProjectFocus(focus);
     setSubpageOpen(parsed.openSubpage);
     setPicked(parsed.envId);
+    setPendingProject(parsed.pendingProject);
     setTargetSection(parsed.section);
   }
   const [busy, setBusy] = useState(false);
@@ -267,7 +342,39 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const [addMode, setAddMode] = useState<AddMode>(null);
   const [addingName, setAddingName] = useState("");
   const [justSaved, setJustSaved] = useState(false);
-  // Only the newest read lands: Refresh during the read a save starts must not let the older reply overwrite it.
+
+  const pendingRef = useRef<PendingProject | null>(pendingProject);
+  pendingRef.current = pendingProject;
+  const createdFromPendingRef = useRef<((created: CloudEnvironment) => void) | null>(null);
+
+  // Client adapter that transparently creates an unconfigured project's Cloud environment on first save gesture.
+  const [editor] = useState(() => {
+    const adapter: EnvironmentClient = {
+      list: () => client.list(),
+      get: async (id) => {
+        if (id.startsWith("__pending__") && pendingRef.current) {
+          return syntheticProjectEnvironment(pendingRef.current);
+        }
+        return client.get(id);
+      },
+      update: async (id, patch) => {
+        if (id.startsWith("__pending__") && pendingRef.current) {
+          const pending = pendingRef.current;
+          const created = await client.create!({ name: pending.name, setup_script: null });
+          const fullPatch = pending.repo && patch.repo === undefined ? { ...patch, repo: pending.repo } : patch;
+          const updated = Object.keys(fullPatch).length > 0 ? await client.update(created.id, fullPatch) : created;
+          createdFromPendingRef.current?.(updated);
+          return updated;
+        }
+        return client.update(id, patch);
+      },
+      derive: (options) => client.derive(options),
+      create: client.create,
+    };
+    return new EnvironmentStore(adapter);
+  });
+
+  // Only the newest read lands: Refresh during an in-flight read must not let an older reply overwrite it.
   const generation = useRef(0);
   const refresh = useCallback(async () => {
     const mine = ++generation.current;
@@ -276,7 +383,6 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     try {
       next = { kind: "listed", environments: orderedEnvironments(await client.list()) };
     } catch (failure) {
-      // Cloud is off by policy, or the app refused (signed out elsewhere): one line instead of the list.
       next = failureCode(failure) === "cloud_disabled" ? { kind: "unavailable" } : { kind: "failed" };
     }
     const worktreeResult = await projectsPromise;
@@ -288,18 +394,47 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   useEffect(() => {
     void refresh();
     const reads = generation;
-    // Leaving (or signing out) closes the editor: typed secret values are never kept, and a list read still in
-    // flight lands nowhere.
     return () => {
       ++reads.current;
       editor.close();
     };
   }, [editor, refresh]);
+
   const environments = listing.kind === "listed" ? listing.environments : [];
-  const shown = subpageOpen ? selectedEnvironment(environments, picked) : undefined;
+
+  // Resolve a deep-linked or clicked unconfigured project against existing environments/local folders.
+  const resolvedPendingMatch =
+    pendingProject && listing.kind === "listed"
+      ? findMatchingEnvironmentByName(pendingProject.name, pendingProject.repo, environments)
+      : undefined;
+  const resolvedPendingProject =
+    pendingProject && !resolvedPendingMatch
+      ? (() => {
+          const local = findMatchingProject(pendingProject.name, pendingProject.repo, projects);
+          return local
+            ? { ...pendingProject, name: local.name, path: pendingProject.path ?? local.path }
+            : pendingProject;
+        })()
+      : null;
+
+  const shown: CloudEnvironment | undefined = subpageOpen
+    ? resolvedPendingMatch
+      ? resolvedPendingMatch
+      : resolvedPendingProject
+        ? syntheticProjectEnvironment(resolvedPendingProject)
+        : selectedEnvironment(environments, picked)
+    : undefined;
   const shownId = shown?.id;
   const openId = useRef<string | undefined>(undefined);
   const editorState = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
+
+  createdFromPendingRef.current = (created) => {
+    openId.current = created.id;
+    setPendingProject(null);
+    setPicked(created.id);
+    void refresh();
+  };
+
   useEffect(() => {
     if (!subpageOpen) {
       if (openId.current !== undefined || editorState.open) {
@@ -333,8 +468,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     }
   }, [draft, original, subpageOpen, targetSection]);
 
-  // Save directly inside the user's gesture (blur, Enter, paste, button click, toggle). Never on a background timer:
-  // `cmux.settings.cloud_environment` writes require an active user gesture (`cmux.settings.user_only`).
+  // Save directly inside the user's gesture (blur, Enter, paste, button click, toggle).
   const commitSave = useCallback(
     async ({ silentInvalid = false, silentGesture = false } = {}) => {
       const saved = await editor.save({ stayOpen: true, silentInvalid, silentGesture });
@@ -359,12 +493,12 @@ function Environments({ title, focus }: { title: string; focus: string | null })
       const isPath = trimmed.startsWith("/") || trimmed.startsWith("~/");
       const envName = isRepo || isPath ? (trimmed.split("/").at(-1) ?? trimmed) : trimmed;
       try {
-        // Made once, by this click; then listed and opened in its subpage like any other.
         const created = await client.create!({ name: envName, setup_script: null });
         if (isRepo) {
           await client.update(created.id, { repo: trimmed }).catch(() => undefined);
         }
         openId.current = undefined;
+        setPendingProject(null);
         setPicked(created.id);
         setSubpageOpen(true);
         await refresh();
@@ -387,6 +521,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   const openEnvironmentSubpage = (id: string) => {
     openId.current = undefined;
     setTargetSection(null);
+    setPendingProject(null);
     setPicked(id);
     setSubpageOpen(true);
   };
@@ -395,7 +530,15 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     openId.current = undefined;
     setTargetSection(null);
     setSubpageOpen(false);
+    setPendingProject(null);
     setPicked(null);
+    if (focus) {
+      try {
+        router.history.replace(sectionHref("projects"));
+      } catch {
+        // Standalone mount without route transition.
+      }
+    }
     void refresh();
   };
 
@@ -405,12 +548,12 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   // Unified project rows (deduplicated local folders paired with their Cloud environment if one exists).
   const pairedEnvIds = new Set<string>();
   const projectRows = projects.map((project) => {
-    const matched = findMatchingEnvironment(project, environments);
+    const matched = findMatchingEnvironmentByName(project.name, undefined, environments);
     if (matched) pairedEnvIds.add(matched.id);
     return { project, env: matched };
   });
   const unconfiguredProjects = projectRows.filter((item) => !item.env).map((item) => item.project);
-  const defaultEnvironments = environments.filter((row) => row.is_default);
+  const defaultEnv = primaryDefaultEnvironment(environments);
   const extraEnvironments = environments.filter((row) => !row.is_default && !pairedEnvIds.has(row.id));
 
   const filteredProjectRows = normalizedQuery
@@ -425,18 +568,14 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     ? extraEnvironments.filter(
         (row) =>
           row.name.toLowerCase().includes(normalizedQuery) ||
-          (row.repo?.toLowerCase().includes(normalizedQuery) ?? false) ||
-          (row.team_name?.toLowerCase().includes(normalizedQuery) ?? false),
+          (row.repo?.toLowerCase().includes(normalizedQuery) ?? false),
       )
     : extraEnvironments;
-  const filteredDefaultEnvironments = normalizedQuery
-    ? defaultEnvironments.filter(
-        (row) =>
-          "no folder".includes(normalizedQuery) ||
-          row.name.toLowerCase().includes(normalizedQuery) ||
-          (row.team_name?.toLowerCase().includes(normalizedQuery) ?? false),
-      )
-    : defaultEnvironments;
+  const showNoFolder =
+    defaultEnv !== undefined &&
+    (!normalizedQuery ||
+      "no folder".includes(normalizedQuery) ||
+      defaultEnv.name.toLowerCase().includes(normalizedQuery));
 
   const canQuickCreate =
     listing.kind === "listed" &&
@@ -449,10 +588,12 @@ function Environments({ title, focus }: { title: string; focus: string | null })
 
   const needsGitHubApp = Boolean(github && !github.signIn && github.connections.length === 0 && github.canConnect);
 
-  // Subpage view: Capy-style clean project hero header + 4 single-container config sections.
+  // Subpage view: quiet breadcrumb back bar + clean project hero heading + 4 single-container config sections.
   if (subpageOpen && listing.kind === "listed" && shown) {
-    const teamLabel = shown.scope === "team" ? shown.team_name || t("settingsPage.cloudEnvironments.scopeTeam") : null;
-    const matchedProject = findMatchingProject(shown, projects);
+    const matchedProject =
+      resolvedPendingProject?.path !== undefined
+        ? { path: resolvedPendingProject.path, name: resolvedPendingProject.name }
+        : findMatchingProject(shown.name, shown.repo, projects);
     const displayTitle = shown.is_default ? "No folder" : shown.name;
     const subtitle = matchedProject
       ? shortFolderPath(matchedProject.path)
@@ -467,7 +608,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
           <Button
             type="button"
             variant="ghost"
-            className="button project-setup-back"
+            size="sm"
+            className="project-setup-back"
             data-environments="back"
             onClick={goBackToList}
           >
@@ -489,6 +631,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
               <Button
                 type="button"
                 variant="solid"
+                size="sm"
                 className="button"
                 data-environments="save"
                 onClick={() => void commitSave({ silentInvalid: false, silentGesture: false })}
@@ -499,6 +642,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             <Button
               icon
               variant="ghost"
+              size="sm"
+              className="project-setup-quiet-btn"
               data-environments="refresh"
               disabled={busy}
               onClick={() => {
@@ -516,12 +661,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             <Icon name={shown.is_default ? "cloud" : shown.repo ? "link" : "folder"} />
           </span>
           <div className="project-setup-hero-text">
-            <div className="project-setup-hero-title-row">
-              <h2 className="project-setup-hero-title">{displayTitle}</h2>
-              {teamLabel && <span className="badge">{teamLabel}</span>}
-            </div>
+            <h2 className="project-setup-hero-title">{displayTitle}</h2>
             {subtitle && (
-              <p className={matchedProject || shown.repo ? "row-help font-mono" : "row-help"}>{subtitle}</p>
+              <p className={matchedProject || shown.repo ? "row-help project-setup-mono" : "row-help"}>{subtitle}</p>
             )}
           </div>
         </div>
@@ -535,8 +677,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     );
   }
 
-  // List view: compact single-line project picker matching the composer's folder picker (+ Add project menu & No folder).
-  const totalCount = projectRows.length + extraEnvironments.length + defaultEnvironments.length;
+  // List view: compact single-line project picker matching the composer's folder picker (+ Add menu & No folder).
+  const totalCount = projectRows.length + extraEnvironments.length + (defaultEnv ? 1 : 0);
   return (
     <section ref={sectionRootRef} data-environments-view="list">
       <GroupHeader title={title} help={t("settingsPage.cloudEnvironments.intro")}>
@@ -561,7 +703,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                   <span className="project-setup-menu-row">
                     <Icon name="folder" className="project-setup-menu-icon" />
                     <span className="project-setup-menu-name">{project.name}</span>
-                    <span className="project-setup-menu-detail font-mono">{parentFolderPath(project.path)}</span>
+                    <span className="project-setup-menu-detail project-setup-mono">
+                      {parentFolderPath(project.path)}
+                    </span>
                   </span>
                 </MenuItem>
               ))}
@@ -607,6 +751,8 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         <Button
           icon
           variant="ghost"
+          size="sm"
+          className="project-setup-quiet-btn"
           data-environments="refresh"
           disabled={busy}
           onClick={() => void run(refresh)}
@@ -713,8 +859,6 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         {listing.kind === "listed" &&
           filteredProjectRows.map(({ project, env }) => {
             const meta = env ? compactEnvironmentMeta(env) : "";
-            const teamLabel =
-              env?.scope === "team" ? env.team_name || t("settingsPage.cloudEnvironments.scopeTeam") : null;
             return (
               <button
                 key={project.path}
@@ -734,8 +878,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                   <span className="project-setup-list-dot" aria-hidden="true">
                     ·
                   </span>
-                  <span className="project-setup-list-detail font-mono">{parentFolderPath(project.path)}</span>
-                  {teamLabel && <span className="badge">{teamLabel}</span>}
+                  <span className="project-setup-list-detail project-setup-mono">
+                    {parentFolderPath(project.path)}
+                  </span>
                 </span>
                 {meta && <span className="project-setup-list-meta">{meta}</span>}
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />
@@ -745,8 +890,6 @@ function Environments({ title, focus }: { title: string; focus: string | null })
         {listing.kind === "listed" &&
           filteredExtraEnvironments.map((row) => {
             const meta = compactEnvironmentMeta(row);
-            const teamLabel =
-              row.scope === "team" ? row.team_name || t("settingsPage.cloudEnvironments.scopeTeam") : null;
             return (
               <button
                 key={row.id}
@@ -764,10 +907,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                       <span className="project-setup-list-dot" aria-hidden="true">
                         ·
                       </span>
-                      <span className="project-setup-list-detail font-mono">{row.repo}</span>
+                      <span className="project-setup-list-detail project-setup-mono">{row.repo}</span>
                     </>
                   )}
-                  {teamLabel && <span className="badge">{teamLabel}</span>}
                 </span>
                 {meta && <span className="project-setup-list-meta">{meta}</span>}
                 <Icon name="chevron.forward" className="project-setup-list-chevron" />
@@ -814,34 +956,30 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                 </span>
               </button>
             )}
-            {filteredDefaultEnvironments.map((row) => {
-              const meta = compactEnvironmentMeta(row);
-              const teamLabel =
-                row.scope === "team" ? row.team_name || t("settingsPage.cloudEnvironments.scopeTeam") : null;
-              return (
-                <button
-                  key={row.id}
-                  type="button"
-                  className="row project-setup-list-row"
-                  data-environment-row={row.id}
-                  data-environment-no-folder=""
-                  disabled={busy}
-                  onClick={() => openEnvironmentSubpage(row.id)}
-                >
-                  <Icon name="folder" className="project-setup-list-icon" />
-                  <span className="project-setup-list-main">
-                    <span className="project-setup-list-name">No folder</span>
-                    <span className="project-setup-list-dot" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="project-setup-list-detail">{t("settingsPage.cloudEnvironments.default")}</span>
-                    {teamLabel && <span className="badge">{teamLabel}</span>}
+            {showNoFolder && defaultEnv && (
+              <button
+                key={defaultEnv.id}
+                type="button"
+                className="row project-setup-list-row"
+                data-environment-row={defaultEnv.id}
+                data-environment-no-folder=""
+                disabled={busy}
+                onClick={() => openEnvironmentSubpage(defaultEnv.id)}
+              >
+                <Icon name="folder" className="project-setup-list-icon" />
+                <span className="project-setup-list-main">
+                  <span className="project-setup-list-name">No folder</span>
+                  <span className="project-setup-list-dot" aria-hidden="true">
+                    ·
                   </span>
-                  {meta && <span className="project-setup-list-meta">{meta}</span>}
-                  <Icon name="chevron.forward" className="project-setup-list-chevron" />
-                </button>
-              );
-            })}
+                  <span className="project-setup-list-detail">{t("settingsPage.cloudEnvironments.default")}</span>
+                </span>
+                {compactEnvironmentMeta(defaultEnv) && (
+                  <span className="project-setup-list-meta">{compactEnvironmentMeta(defaultEnv)}</span>
+                )}
+                <Icon name="chevron.forward" className="project-setup-list-chevron" />
+              </button>
+            )}
           </>
         )}
       </div>
@@ -849,7 +987,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   );
 }
 
-/** Standard Settings card section (`GroupHeader` with descriptor + single hairline `.rows` card). */
+/** Settings section with clean title, helpful descriptor, quiet right actions, and ONE hairline `.rows` card. */
 function SettingsCardPart({
   name,
   title,
@@ -867,15 +1005,19 @@ function SettingsCardPart({
 }) {
   return (
     <div className="group project-setup-section" data-project-setup-part={name}>
-      <GroupHeader title={title} help={help}>
-        {actions}
-      </GroupHeader>
+      <div className="project-setup-section-head">
+        <div className="project-setup-section-copy">
+          <h3 className="project-setup-section-title">{title}</h3>
+          {help && <p className="row-help">{help}</p>}
+        </div>
+        {actions && <div className="project-setup-section-actions">{actions}</div>}
+      </div>
       <div className={cardClassName ? `rows ${cardClassName}` : "rows"}>{children}</div>
     </div>
   );
 }
 
-/** The picked project's setup cards, rendered with Settings' native `.group` / `.rows` / `.row` chrome. */
+/** The picked project's setup cards, rendered with Settings' native typography and hairline single-card chrome. */
 function EnvironmentEditor({
   editor,
   onCommit,
@@ -888,7 +1030,6 @@ function EnvironmentEditor({
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot);
   const { readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(editor, state);
   const { draft, original } = state;
-  const strings = sheetStrings;
   const [revealVars, setRevealVars] = useState(false);
   return (
     <div className="project-setup-editor">
@@ -924,7 +1065,7 @@ function EnvironmentEditor({
                     variant="ghost"
                     size="sm"
                     icon
-                    className="project-setup-kv-eye"
+                    className="project-setup-quiet-btn"
                     aria-label={t(revealVars ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
                     title={t(revealVars ? "settingsWindow.menus.hide" : "settingsWindow.menus.show")}
                     aria-pressed={revealVars}
@@ -945,11 +1086,7 @@ function EnvironmentEditor({
               </SettingsCardPart>
               <ProjectSetupScriptCard state={state} store={editor} deriveStillTrying={deriveStillTrying} />
               <ProjectNetworkCard draft={draft} store={editor} onCommit={onCommit} />
-              <SettingsCardPart name="secrets" title={t(L.envSecrets)} help={t(L.envSecretHostsNote)}>
-                <div className="row project-setup-secrets-row">
-                  <EnvironmentValues draft={draft} store={editor} strings={strings} secrets />
-                </div>
-              </SettingsCardPart>
+              <ProjectSecretsCard draft={draft} original={original} store={editor} onCommit={onCommit} />
             </>
           )}
         </div>
@@ -980,11 +1117,23 @@ function ProjectSetupScriptCard({
       actions={
         <>
           {state.derivedScript !== undefined && state.draft?.script !== null && (
-            <Button type="button" variant="ghost" className="button" onClick={() => store.edit({ script: null })}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="project-setup-quiet-btn"
+              onClick={() => store.edit({ script: null })}
+            >
               {t(L.envScriptReset)}
             </Button>
           )}
-          <Button type="button" variant="ghost" className="button" onClick={() => fileInputRef.current?.click()}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="project-setup-quiet-btn"
+            onClick={() => fileInputRef.current?.click()}
+          >
             {t(L.envChooseFile)}
           </Button>
           <input
@@ -1001,7 +1150,8 @@ function ProjectSetupScriptCard({
           <Button
             type="button"
             variant="ghost"
-            className="button"
+            size="sm"
+            className="project-setup-quiet-btn"
             onClick={() => {
               if (!navigator.clipboard) return store.error("copy");
               void navigator.clipboard.writeText(script).then(
@@ -1017,7 +1167,7 @@ function ProjectSetupScriptCard({
     >
       <div className="env-code project-setup-script-flush">
         <textarea
-          className="font-mono project-setup-script-textarea"
+          className="project-setup-script-textarea"
           aria-label={t(L.envScript)}
           rows={5}
           spellCheck={false}
@@ -1063,10 +1213,12 @@ function ProjectNetworkCard({
         <div className="row-main">
           <div className="row-label">
             <div className="row-title" id={fullId}>
-              {t(L.envFull)}
+              Full internet access
             </div>
             <div className="row-help">
-              {isFull ? "Machines can reach any host on the internet." : t(L.envLimited)}
+              {isFull
+                ? "Machines can reach any host on the internet."
+                : "Only allow package managers and domains listed below."}
             </div>
           </div>
           <div className="row-control">
@@ -1111,7 +1263,7 @@ function ProjectNetworkCard({
               <div className="row-help">{t(L.envDomainsHint)}</div>
             </div>
             <textarea
-              className="font-mono project-setup-domains-textarea"
+              className="project-setup-domains-textarea"
               aria-label={t(L.envDomains)}
               rows={3}
               spellCheck={false}
@@ -1123,6 +1275,287 @@ function ProjectNetworkCard({
         </>
       )}
     </SettingsCardPart>
+  );
+}
+
+const BLANK_SECRET_ROW = "project-secret-blank";
+
+/** Settings-native Network secrets card matching Environment variables' clean flat hairline table & shared fonts. */
+function ProjectSecretsCard({
+  draft,
+  original,
+  store,
+  onCommit,
+}: {
+  draft: EnvironmentDraft;
+  original: CloudEnvironment;
+  store: EnvironmentStore;
+  onCommit: () => void;
+}) {
+  const routes = secretRoutesSupported(original);
+  const existing = original.secrets;
+  const rows: SecretDraft[] = draft.secrets.length > 0 ? draft.secrets : [{ id: BLANK_SECRET_ROW, name: "", value: "" }];
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const commitSecrets = (next: SecretDraft[], immediate = false) => {
+    const kept = next
+      .filter((row) => row.id !== BLANK_SECRET_ROW || row.name !== "" || row.value !== "")
+      .map((row) => (row.id === BLANK_SECRET_ROW ? { ...row, id: rowId() } : row));
+    store.edit({ secrets: kept });
+    if (immediate) onCommit();
+  };
+
+  const editRow = (id: string | undefined, patch: Partial<SecretDraft>) => {
+    commitSecrets(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  };
+
+  const fillDotenv = (index: number, text: string, replaceAt: boolean): boolean => {
+    const pairs = parseDotenv(text);
+    if (!pairs) return false;
+    const fresh = (pair: DotenvPair): SecretDraft => ({ id: rowId(), name: pair.name, value: pair.value });
+    const fixed = existing.some((item) => item.name === rows[index]?.name);
+    commitSecrets(mergeDotenv(rows, index, pairs, fresh, replaceAt && !fixed));
+    return true;
+  };
+
+  return (
+    <SettingsCardPart
+      name="secrets"
+      title={t(L.envSecrets)}
+      help={t(L.envSecretHostsNote)}
+      cardClassName="project-setup-kv-card"
+      actions={
+        <>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="project-setup-quiet-btn env-add"
+            onClick={() => commitSecrets([...rows, { id: rowId(), name: "", value: "" }])}
+          >
+            {t(L.envAdd)}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="project-setup-quiet-btn"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {t(L.envImportDotenv)}
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            hidden
+            aria-label={t(L.envImportDotenv)}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              void file.text().then(
+                (text) => {
+                  if (!fillDotenv(rows.length - 1, text, false)) store.error("file");
+                },
+                () => store.error("file"),
+              );
+            }}
+          />
+        </>
+      }
+    >
+      <div className="project-setup-kv">
+        <div className="project-setup-kv-head">
+          <span>{t(L.envKey)}</span>
+          <span>{t(L.envValue)}</span>
+          <span aria-hidden="true" />
+        </div>
+        <div className="project-setup-kv-rows">
+          {rows.map((row, index) => {
+            const stored = existing.find((item) => item.name === row.name);
+            const isBlank = row.id === BLANK_SECRET_ROW && row.name === "" && row.value === "";
+            return (
+              <div className="project-setup-kv-item" key={row.id ?? index}>
+                <div className="project-setup-kv-row">
+                  <input
+                    type="text"
+                    className="project-setup-kv-input project-setup-kv-input-key"
+                    aria-label={t(L.envSecretName)}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder="API_TOKEN"
+                    value={row.name}
+                    readOnly={stored !== undefined}
+                    onPaste={(event) => {
+                      if (fillDotenv(index, event.clipboardData.getData("text/plain"), true)) event.preventDefault();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        onCommit();
+                      }
+                    }}
+                    onChange={(event) => editRow(row.id, { name: event.target.value })}
+                    onBlur={(event) => {
+                      const trimmed = event.target.value.trim();
+                      if (trimmed !== row.name) editRow(row.id, { name: trimmed });
+                    }}
+                  />
+                  <input
+                    type="password"
+                    className="project-setup-kv-input project-setup-kv-input-value"
+                    aria-label={t(L.envSecretValue)}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder={stored ? "••••••••" : "sk-..."}
+                    value={row.value}
+                    aria-invalid={
+                      (routes && (!headerText(row.value) || secretNeedsValue(row, stored))) || undefined
+                    }
+                    onPaste={(event) => {
+                      const text = event.clipboardData.getData("text/plain");
+                      if (DOTENV_LINE_BREAK.test(text.trim()) && fillDotenv(index, text, true)) event.preventDefault();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        onCommit();
+                      }
+                    }}
+                    onChange={(event) => editRow(row.id, { value: event.target.value })}
+                  />
+                  {!isBlank ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      icon
+                      className="project-setup-kv-action"
+                      aria-label={`${t(L.envRemove)} ${row.name || t(L.envSecretName)}`}
+                      onClick={() =>
+                        commitSecrets(
+                          rows.filter((item) => item.id !== row.id),
+                          true,
+                        )
+                      }
+                    >
+                      <Icon name="xmark" />
+                    </Button>
+                  ) : (
+                    <span className="project-setup-kv-spacer" aria-hidden="true" />
+                  )}
+                </div>
+                {routes && (
+                  <ProjectSecretRouteRow
+                    row={row}
+                    stored={stored}
+                    onChange={(patch) => editRow(row.id, patch)}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </SettingsCardPart>
+  );
+}
+
+function ProjectSecretRouteRow({
+  row,
+  stored,
+  onChange,
+}: {
+  row: SecretDraft;
+  stored?: EnvironmentSecret;
+  onChange(patch: Partial<SecretDraft>): void;
+}) {
+  const [editingHosts, setEditingHosts] = useState(false);
+  const [headerOpen, setHeaderOpen] = useState(false);
+  const header = row.header ?? DEFAULT_SECRET_HEADER;
+  const hostsBad = !editingHosts && !hostsValid(row.hosts);
+  const hostless =
+    !editingHosts && !secretHosts(row.hosts).length && (stored !== undefined || row.name !== "" || row.value !== "");
+  const headerProblem = headerIssue(row.header);
+  const valueBad = !headerText(row.value);
+  const retype = secretNeedsValue(row, stored);
+  const issueKey = hostsBad
+    ? L.envInvalidHosts
+    : hostless
+      ? L.envSecretNoHosts
+      : valueBad
+        ? L.envInvalidValue
+        : headerProblem === "route"
+          ? L.envReservedHeader
+          : headerProblem
+            ? L.envInvalidHeader
+            : retype
+              ? L.envSecretRetype
+              : undefined;
+
+  return (
+    <div className="project-setup-secret-route">
+      <div className="project-setup-secret-hosts">
+        <span className="project-setup-secret-label">{t(L.envSecretHosts)}</span>
+        <input
+          type="text"
+          className="project-setup-secret-host-input"
+          aria-label={t(L.envSecretHosts)}
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="api.example.com"
+          value={row.hosts ?? ""}
+          aria-invalid={hostsBad || hostless || undefined}
+          onFocus={() => setEditingHosts(true)}
+          onBlur={() => setEditingHosts(false)}
+          onChange={(event) => onChange({ hosts: event.target.value })}
+        />
+        <button
+          type="button"
+          className="project-setup-secret-header-toggle"
+          aria-expanded={headerOpen}
+          onClick={() => setHeaderOpen((open) => !open)}
+        >
+          <Icon
+            name="chevron.forward"
+            className={headerOpen ? "project-setup-secret-chevron is-open" : "project-setup-secret-chevron"}
+          />
+          <span>{t(L.envSecretHeader)}</span>
+          <span className="project-setup-mono project-setup-secret-header-preview">
+            {header.name}: {header.format}
+          </span>
+        </button>
+      </div>
+      {headerOpen && (
+        <div className="project-setup-secret-header-fields">
+          <input
+            type="text"
+            className="project-setup-kv-input project-setup-kv-input-key"
+            aria-label={t(L.envSecretHeaderName)}
+            placeholder={DEFAULT_SECRET_HEADER.name}
+            spellCheck={false}
+            value={header.name}
+            onChange={(event) => onChange({ header: { ...header, name: event.target.value } })}
+          />
+          <input
+            type="text"
+            className="project-setup-kv-input"
+            aria-label={t(L.envSecretHeaderFormat)}
+            placeholder={DEFAULT_SECRET_HEADER.format}
+            spellCheck={false}
+            value={header.format}
+            onChange={(event) => onChange({ header: { ...header, format: event.target.value } })}
+          />
+        </div>
+      )}
+      {issueKey && <p className="project-setup-secret-error">{t(issueKey)}</p>}
+    </div>
   );
 }
 
@@ -1395,7 +1828,7 @@ function DirectoryEnvironmentValues({
               onClick={() => setAddingDir(true)}
             >
               <Icon name="plus" />
-              {directories.length === 1 && <span>{t(L.envAdd)}</span>}
+              <span>{directories.length === 1 ? "Add folder" : t(L.envAdd)}</span>
             </button>
           )}
         </div>
@@ -1440,7 +1873,7 @@ function DirectoryEnvironmentValues({
                     autoCapitalize="off"
                     autoCorrect="off"
                     spellCheck={false}
-                    placeholder={t(L.envKey)}
+                    placeholder="NODE_ENV"
                     aria-label={t(L.envKey)}
                     data-project-setup-nested-key={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
                     data-project-setup-key={keyAttr}
@@ -1463,7 +1896,7 @@ function DirectoryEnvironmentValues({
                     autoCapitalize="off"
                     autoCorrect="off"
                     spellCheck={false}
-                    placeholder={t(L.envValue)}
+                    placeholder="production"
                     aria-label={t(L.envValue)}
                     data-project-setup-nested-value={directory !== ROOT_DIRECTORY ? keyAttr : undefined}
                     data-project-setup-value={keyAttr}
@@ -1515,7 +1948,7 @@ function DirectoryEnvironmentValues({
                 {looksSecret && (
                   <small className="project-setup-kv-secret-tip">
                     {t(L.envLooksSecret)}{" "}
-                    <button type="button" className="env-link" onClick={() => moveToSecrets(row)}>
+                    <button type="button" className="project-setup-inline-link" onClick={() => moveToSecrets(row)}>
                       {t(L.envMoveToSecrets)}
                     </button>
                   </small>

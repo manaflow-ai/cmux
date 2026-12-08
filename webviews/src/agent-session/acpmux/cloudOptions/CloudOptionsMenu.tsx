@@ -13,7 +13,7 @@ import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
-import { quickEnvironment } from "./envQuick";
+import { folderDisplayName, matchingFolderEnvironment, quickEnvironment } from "./envQuick";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
@@ -45,6 +45,28 @@ type ProjectSetupPart = "variables" | "script" | "secrets" | "network";
 
 function projectFocusToken(environment: string | undefined, part: ProjectSetupPart): string {
   return environment ? `${environment}-${part}` : part;
+}
+
+/** Encodes a selected folder or repo that does not yet have a saved Cloud environment as an ASCII focus token
+ *  (`project__<name>` or `repo__<owner>__<name>`) accepted by Swift `AgentPaneModel.settingsRoute`. */
+function unconfiguredProjectFocus(cwd: string | undefined, repo: string | undefined): string | undefined {
+  const cleanPart = (raw: string) =>
+    raw
+      .trim()
+      .replace(/[^A-Za-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+  if (repo?.includes("/")) {
+    const [owner, name] = repo.split("/");
+    const cleanOwner = cleanPart(owner ?? "");
+    const cleanName = cleanPart(name ?? "");
+    if (cleanOwner && cleanName) return `repo__${cleanOwner}__${cleanName}`.slice(0, 100);
+  }
+  const folder = folderDisplayName(cwd);
+  if (folder) {
+    const clean = cleanPart(folder);
+    if (clean) return `project__${clean}`.slice(0, 100);
+  }
+  return undefined;
 }
 
 /// The composer's Cloud options trigger, right beside the Cloud picker while a new chat runs on Cloud (or Auto,
@@ -84,23 +106,33 @@ export function CloudOptionsMenu({
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
-  const [activeEnv, setActiveEnv] = useState<CloudEnvironment | null>(null);
+  const envScopeKey = `${value.environment ?? ""}|${cwd ?? ""}|${repo ?? ""}`;
+  const [envLookup, setEnvLookup] = useState<{
+    key: string;
+    matched: CloudEnvironment | null;
+    active: CloudEnvironment | null;
+  } | null>(null);
   const [networkSaving, setNetworkSaving] = useState(false);
   const envReadSeq = useRef(0);
+  const activeEnv = envLookup?.key === envScopeKey ? envLookup.active : null;
+  const matchedEnv = envLookup?.key === envScopeKey ? envLookup.matched : null;
 
   useEffect(() => {
     if (!open || locked) return;
     const mine = ++envReadSeq.current;
+    const scopeKey = envScopeKey;
     void call("cloud.environment.list", {})
       .then((list) => {
         if (mine !== envReadSeq.current) return;
         const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        setActiveEnv(quickEnvironment(environments, value.environment, cwd, repo) ?? null);
+        const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
+        const active = quickEnvironment(environments, value.environment, cwd, repo) ?? null;
+        setEnvLookup({ key: scopeKey, matched, active });
       })
       .catch(() => {
-        if (mine === envReadSeq.current) setActiveEnv(null);
+        if (mine === envReadSeq.current) setEnvLookup({ key: scopeKey, matched: null, active: null });
       });
-  }, [call, cwd, locked, open, repo, value.environment]);
+  }, [call, cwd, envScopeKey, locked, open, repo, value.environment]);
 
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
@@ -113,32 +145,55 @@ export function CloudOptionsMenu({
     );
   };
 
-  // Opens Settings > Environments directly on the chat's environment subpage and requested section.
+  // Opens Settings > Environments directly on the chat's selected project/folder (or Default when No folder)
+  // and scrolls straight to the requested section.
   const openEnvironmentSetup = (part: ProjectSetupPart) => {
     setOpen(false);
     if (value.environment && value.environment !== AUTO_ENVIRONMENT) {
       openSettings("projects", projectFocusToken(value.environment, part));
       return;
     }
-    if (activeEnv) {
-      openSettings("projects", projectFocusToken(activeEnv.id, part));
+    const resolveTarget = (environments: readonly CloudEnvironment[]) => {
+      const folderMatch = matchingFolderEnvironment(environments, cwd, repo);
+      if (folderMatch) return folderMatch.id;
+      const projectToken = unconfiguredProjectFocus(cwd, repo);
+      if (projectToken) return projectToken;
+      return quickEnvironment(environments, value.environment, cwd, repo)?.id ?? environmentForStart(value.environment);
+    };
+    if (envLookup?.key === envScopeKey) {
+      const target =
+        matchedEnv?.id ?? unconfiguredProjectFocus(cwd, repo) ?? activeEnv?.id ?? environmentForStart(value.environment);
+      openSettings("projects", projectFocusToken(target, part));
       return;
     }
     void call("cloud.environment.list", {})
       .then((list) => {
         const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        const matched = quickEnvironment(environments, value.environment, cwd, repo);
-        const target = matched?.id ?? environmentForStart(value.environment);
-        openSettings("projects", projectFocusToken(target, part));
+        openSettings("projects", projectFocusToken(resolveTarget(environments), part));
       })
-      .catch(() => openSettings("projects", projectFocusToken(environmentForStart(value.environment), part)));
+      .catch(() =>
+        openSettings(
+          "projects",
+          projectFocusToken(unconfiguredProjectFocus(cwd, repo) ?? environmentForStart(value.environment), part),
+        ),
+      );
   };
 
   const toggleNetworkAccess = (fullAccess: boolean) => {
     if (!activeEnv || disabled || networkSaving) return;
     const previous = activeEnv;
+    const scopeKey = envScopeKey;
     const nextNetwork = { ...previous.network, mode: fullAccess ? ("full" as const) : ("limited" as const) };
-    setActiveEnv({ ...previous, network: nextNetwork });
+    const optimistic = { ...previous, network: nextNetwork };
+    setEnvLookup((current) =>
+      current && current.key === scopeKey
+        ? {
+            ...current,
+            active: optimistic,
+            matched: current.matched?.id === previous.id ? optimistic : current.matched,
+          }
+        : current,
+    );
     setNetworkSaving(true);
     void call("cloud.environment.update", {
       id: previous.id,
@@ -146,11 +201,28 @@ export function CloudOptionsMenu({
     })
       .then((updated) => {
         if (updated && typeof updated === "object" && "id" in updated && "network" in updated) {
-          setActiveEnv(updated as CloudEnvironment);
+          const next = updated as CloudEnvironment;
+          setEnvLookup((current) =>
+            current && current.key === scopeKey
+              ? {
+                  ...current,
+                  active: next,
+                  matched: current.matched?.id === next.id ? next : current.matched,
+                }
+              : current,
+          );
         }
       })
       .catch(() => {
-        setActiveEnv(previous);
+        setEnvLookup((current) =>
+          current && current.key === scopeKey
+            ? {
+                ...current,
+                active: previous,
+                matched: current.matched?.id === previous.id ? previous : current.matched,
+              }
+            : current,
+        );
       })
       .finally(() => {
         setNetworkSaving(false);

@@ -44,11 +44,12 @@ test("Settings > Environments lists compact project rows, Add project…, and No
   expect(noFolder.dataset.environmentRow).toBe(mockDefaultEnvironment.id);
   expect(noFolder.textContent).toContain("No folder");
 
-  // Clicking No folder opens the Default subpage with hero header (no Name/GitHub repo inputs) and all sections.
+  // Clicking No folder opens the Default subpage with hero header (no Team badge, no Name/GitHub repo inputs).
   await click(noFolder);
   await settle();
   expect(card(page.container).querySelector('[data-environments-view="detail"]')).not.toBeNull();
   expect(heroTitle(page.container)).toBe("No folder");
+  expect(card(page.container).querySelector(".project-setup-hero .badge")).toBeNull();
   expect(methods(page.provider)).toEqual(["cloud.environment.list", "cloud.environment.get"]);
   const parts = Array.from(card(page.container).querySelectorAll<HTMLElement>("[data-project-setup-part]"));
   expect(parts.map((part) => part.dataset.projectSetupPart)).toEqual([
@@ -87,6 +88,31 @@ test("deep-linking to a project and section opens directly in its subpage and sc
     );
     expect(heroTitle(page.container)).toBe(mockTeamEnvironment.name);
     expect(scrolled).toContain("network");
+
+    // Switching deep-link while Settings is already open redirects straight to the newly picked unconfigured folder.
+    await act(async () => {
+      page.history.push("/settings/projects?focus=project__fresh-app-script");
+    });
+    await settle();
+    await settle();
+    expect(heroTitle(page.container)).toBe("fresh-app");
+    expect(scrolled).toContain("script");
+
+    // Editing and blurring creates the environment on demand and writes the patch.
+    const textarea = document.querySelector<HTMLTextAreaElement>(".env-code textarea")!;
+    await changeValue(textarea, "bun install\n");
+    await act(async () => {
+      textarea.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+    });
+    await settle();
+    expect(page.provider.cloudEnvironments.calls).toContainEqual({
+      method: "cloud.environment.create",
+      params: { environment: { name: "fresh-app", setup_script: null } },
+    });
+    expect(page.provider.cloudEnvironments.calls).toContainEqual({
+      method: "cloud.environment.update",
+      params: { id: "env_000000000000000000000003", patch: { setup_script: "bun install\n" } },
+    });
     page.unmount();
   } finally {
     window.HTMLElement.prototype.scrollIntoView = origScroll;

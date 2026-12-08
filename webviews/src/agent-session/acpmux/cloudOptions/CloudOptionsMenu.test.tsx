@@ -345,6 +345,48 @@ test("Network access row toggles full vs limited internet across its full width 
   });
 });
 
+test("selecting an unconfigured folder after opening with No folder deep-links to that folder, never stale Default", async () => {
+  const container = installDom();
+  setCloudTeamsForTest([{ id: "team_0", name: "Personal", personal: true, active: true }]);
+  setCloudPlanForTest({ state: "active", id: "next_plus", maxSize: "md" });
+  const calls: { method: string; params: Record<string, unknown> }[] = [];
+  const call = async (method: string, params: Record<string, unknown>) => {
+    calls.push({ method, params });
+    if (method === "cloud.environment.list") return ENVIRONMENTS;
+    return {};
+  };
+  await act(async () => {
+    root = createRoot(container);
+    root.render(<CloudOptionsMenu value={{}} onChange={() => undefined} call={call} />);
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='cloudOptions']")!.click());
+  await settle();
+  await settle();
+  // First click with No folder targets env_default.
+  await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!);
+  expect(calls.filter((c) => c.method === "action.run").at(-1)?.params).toEqual({
+    id: "openSettings",
+    section: "projects",
+    environment: "env_default-variables",
+  });
+
+  // Now the user picks a folder that has no Cloud environment saved yet and clicks Setup script.
+  await act(async () => {
+    root!.render(
+      <CloudOptionsMenu value={{}} cwd="/Users/austin/manaflow/new-app" onChange={() => undefined} call={call} />,
+    );
+  });
+  await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='cloudOptions']")!.click());
+  await settle();
+  await settle();
+  await clickCapturingLinks(() => document.querySelector<HTMLElement>("[data-value='cloudOptions.script']")!);
+  expect(calls.filter((c) => c.method === "action.run").at(-1)?.params).toEqual({
+    id: "openSettings",
+    section: "projects",
+    environment: "project__new-app-script",
+  });
+});
+
 test("with no app, Environment variables falls back to a Settings link in the build's own scheme", async () => {
   // A dev build answers only cmux-dev-<tag>://; a cmux:// link opened another installed cmux, or nothing.
   setLinkScheme("cmux-dev-envmaster");
