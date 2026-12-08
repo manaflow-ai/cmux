@@ -182,6 +182,16 @@ key=$(rbh_commit_ids "$r/e.git" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host)
 [[ $(rbh_tree_ids "$r/e.out" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host) == "$key" ]] || fail "kept extract: ids differ from its commit"
 printf 'changed\n' >>"$r/e.out/cmux-tui/crates/host/lib.rs"
 [[ $(rbh_tree_ids "$r/e.out" "${RBH_CACHE_PATHS[@]}" cmux-tui/crates/host) != "$key" ]] || fail "kept extract: a changed file still verified"
+# A shallow checkout that holds REV (here through alternates, as CI's warm checkouts do) still reads the cache: it
+# could not lend REV, so skipping the cache meant a silent lone fetch.
+g clone -q --depth 1 "file://$r/remote" "$r/shallow-has"
+printf '%s\n' "$(git -C "$r/remote" rev-parse --path-format=absolute --git-path objects)" >"$(git -C "$r/shallow-has" rev-parse --path-format=absolute --git-path objects/info/alternates)"
+git -C "$r/shallow-has" cat-file -e "$third^{commit}" || fail "shallow-has: setup"
+out=$(CMUX_SOURCE_CACHE_URL="file://$cache" ORIGIN_NET_TRIES=1 rbh_fetch_source "$r/shallow-has" "$r/e2.git" "$third" "file://$r/gone" 2>&1) || fail "shallow with REV: $out"
+grep -q "read from the source cache" < <(printf '%s\n' "$out") || fail "shallow with REV skipped the cache: $out"
+# The lone fetch says so too.
+out=$(rbh_fetch_source "$r/shallow" "$r/e3.git" "$third" "file://$r/remote" 2>&1) || fail "lone fetch: $out"
+grep -q "source $third: fetched alone from" < <(printf '%s\n' "$out") || fail "lone fetch printed no line: $out"
 cache_put "$third" corrupt
 out=$(CMUX_SOURCE_CACHE_URL="file://$cache" rbh_fetch_source "$r/shallow" "$r/f.git" "$third" "file://$r/remote" 2>&1) || fail "damaged pack falls through: $out"
 grep -q "does not read as git objects" < <(printf '%s\n' "$out") || fail "damaged pack named: $out"

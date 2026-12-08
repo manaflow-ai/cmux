@@ -424,6 +424,64 @@ fn a_native_wrappers_numbered_agent_name_relays_to_the_agent() {
     }
 }
 
+/// `sr2 claude2 --autocompact N --app ARGS` consumes its own flags: its `claude` carries ARGS but
+/// not that run, and a tree of only that `claude` and its MCP server stayed up for good.
+#[test]
+fn a_wrappers_own_flags_need_not_reach_its_agent() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
+    let sr2 = &format!("/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app {args}");
+    let claude = format!("/home/u/.local/bin/claude --settings /tmp/s.json {args}");
+    let idle = vec![under(11, 10, &claude), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&idle, sr2, &servers), Census::Clear));
+    // Another session's claude shares only the wrapper's own flags: still other work.
+    let other = "/home/u/.local/bin/claude --autocompact 157125 --app -p --session-id OTHER";
+    let found = vec![under(11, 10, other), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&found, sr2, &servers), Census::Busy { pid: 11, .. }));
+    // A wrapper whose args are only its own flags has nothing to tell its agent by.
+    let bare = "/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app";
+    let agent = vec![under(11, 10, "/home/u/.local/bin/claude --settings /tmp/s.json")];
+    assert!(matches!(census_of(&agent, bare, &servers), Census::Busy { pid: 11, .. }));
+}
+
+/// A `<defunct>` child runs nothing: it never keeps a harness up (`proc_table.rs` skips it).
+#[test]
+fn a_zombie_child_never_keeps_a_harness_up() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let table = "10 1 10 S claude -p\n11 10 10 S /home/u/cmux mcp serve\n\
+                 12 10 10 Z (zsh) <defunct>\n13 12 10 Z (ugrep) <defunct>\n";
+    let found = crate::agent_host::tree::under_in(table, 10, 1).unwrap();
+    assert!(found.iter().all(|p| p.pid == 11));
+    assert!(matches!(census(&found, &servers), Census::Clear));
+}
+
+/// Bash-tool shells left by a finished turn (and what runs under them) do not keep a harness up;
+/// any other program under the harness still does.
+#[test]
+fn leftover_bash_tool_shells_let_a_harness_end() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let idle = vec![
+        under(11, 10, "/home/u/cmux mcp serve"),
+        under(12, 10, "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null"),
+        under(13, 12, "ugrep -r x ."),
+        under(14, 10, "/bin/bash -c fifo=$1 out=$2 limit=$3 cat"),
+        under(15, 14, "tail -f /tmp/out"),
+    ];
+    assert!(matches!(census(&idle, &servers), Census::Clear));
+    for extra in [
+        under(16, 10, "/usr/bin/python3 -m http.server 8000"),
+        under(16, 10, "/bin/zsh -c echo hi"),
+        under(16, 10, "/bin/zsh -c source /tmp/not-a-snapshot.sh"),
+    ] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(matches!(census(&found, &servers), Census::Busy { pid: 16, .. }));
+    }
+}
+
 /// A Python framework build (Homebrew's, python.org's) runs a script as
 /// `.../Python.framework/Versions/X/Resources/Python.app/Contents/MacOS/Python SCRIPT ARGS`, not as
 /// the `python3` its `#!` line names. The census took every Python MCP server (agent-memory,

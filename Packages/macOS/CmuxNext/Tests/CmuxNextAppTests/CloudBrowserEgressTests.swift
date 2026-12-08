@@ -56,16 +56,28 @@ nonisolated struct CloudBrowserEgressTests {
 
     @Test func automaticNeverReachesThisMacsNetworks() {
         for text in ["10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.1.1",
-                     "127.0.0.1", "0.0.0.0", "224.0.0.1"] {
+                     "198.18.0.1", "198.19.255.1", "192.0.0.1", "127.0.0.1", "0.0.0.0", "224.0.0.1"] {
             #expect(ProxyConnection.isPrivateNetwork(.ipv4(IPv4Address(text)!)), "\(text)")
         }
-        for text in ["fe80::1", "fd00::1", "fc12::1", "::1", "::ffff:192.168.1.1", "ff02::1"] {
+        for text in ["fe80::1", "fec0::1", "fd00::1", "fc12::1", "::1", "::ffff:192.168.1.1", "::ffff:0.1.2.3",
+                     "::ffff:0:192.168.1.1", "64:ff9b::192.168.1.1", "64:ff9b::10.0.0.1", "64:ff9b:1::1",
+                     "2002:c0a8:0101::1", "ff02::1"] {
             #expect(ProxyConnection.isPrivateNetwork(.ipv6(IPv6Address(text)!)), "\(text)")
         }
         for text in ["8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.0.1"] {
             #expect(!ProxyConnection.isPrivateNetwork(.ipv4(IPv4Address(text)!)), "\(text)")
         }
         #expect(!ProxyConnection.isPrivateNetwork(.ipv6(IPv6Address("2606:4700::1111")!)))
+        // Unresolved names fail closed: only validated numeric IPs may be dialed directly.
+        #expect(!ProxyConnection.isAddressAllowed(.name("example.com", nil), loopback: false, privateNetworks: false))
+        #expect(!ProxyConnection.isAddressAllowed(.name("example.com", nil), loopback: false, privateNetworks: true))
+        #expect(!ProxyConnection.isAddressAllowed(.name("localhost", nil), loopback: true, privateNetworks: true))
+        // Loopback routes only allow actual loopback addresses, never 0.0.0.0 or private/metadata IPs.
+        #expect(ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("127.0.0.1")!), loopback: true, privateNetworks: false))
+        #expect(ProxyConnection.isAddressAllowed(.ipv6(IPv6Address("::1")!), loopback: true, privateNetworks: false))
+        #expect(!ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("0.0.0.0")!), loopback: true, privateNetworks: true))
+        #expect(!ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("169.254.169.254")!), loopback: true, privateNetworks: true))
+        #expect(!ProxyConnection.isAddressAllowed(.ipv4(IPv4Address("192.168.1.1")!), loopback: true, privateNetworks: false))
         let opener = RecordingOpener()
         #expect(!CloudBrowserEgress.automatic.route(machineName: "m", opener: opener).reachesPrivateNetworks)
         // The person chose this Mac: its network is theirs to reach.
@@ -110,8 +122,12 @@ nonisolated struct CloudBrowserEgressTests {
     @Test(.timeLimit(.minutes(1))) func automaticRefusesAPublicNameThatResolvesToThisMac() async throws {
         let harness = try await Harness()
         defer { harness.stop() }
-        let reply = try await harness.get("http://rebind.example:\(harness.localPort)/", egress: .automatic)
-        #expect(reply.hasPrefix("HTTP/1.1 403"))
+        // Neither open nor closed ports get a TCP handshake: both return 403 before connecting (no port-scan oracle).
+        let openReply = try await harness.get("http://rebind.example:\(harness.localPort)/", egress: .automatic)
+        let closedReply = try await harness.get("http://rebind.example:1/", egress: .automatic)
+        #expect(openReply.hasPrefix("HTTP/1.1 403"))
+        #expect(closedReply.hasPrefix("HTTP/1.1 403"))
+        #expect(harness.acceptedCount == 0)
         #expect(harness.opener.hosts.isEmpty)
     }
 
@@ -120,6 +136,7 @@ nonisolated struct CloudBrowserEgressTests {
         defer { harness.stop() }
         let reply = try await harness.get("http://rebind.example:\(harness.localPort)/", egress: .local)
         #expect(reply.hasPrefix("HTTP/1.1 403"))
+        #expect(harness.acceptedCount == 0)
         #expect(harness.opener.hosts.isEmpty)
     }
 
@@ -146,6 +163,29 @@ nonisolated struct CloudBrowserEgressTests {
         let rest = try? await Harness.read(client)
         #expect(rest == nil || rest == "")
         #expect(proxy.dropConnections(for: "unknown") == 0)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingAListenerEndsConnectionsAndRemovesItsRoute() async throws {
+        let opener = RecordingOpener(holdsOpen: true)
+        let proxy = RemoteLocalhostProxy()
+        defer { proxy.stop() }
+        let port = try await proxy.listen(for: "m-local", route: CloudBrowserEgress.cloud.route(machineName: "m", opener: opener))
+        let client = try await Harness.connect(port: port)
+        defer { client.cancel() }
+        try await client.sendAll(Data("CONNECT localhost:3000 HTTP/1.1\r\nHost: localhost:3000\r\n\r\n".utf8))
+        let established = try await Harness.read(client)
+        #expect(established.hasPrefix("HTTP/1.1 200"))
+        #expect(proxy.closeListener(for: "m-local") == 1)
+        #expect(proxy.machinePorts["m-local"] == nil)
+        #expect(proxy.route(forListenerPort: port) == nil)
+        let rest = try? await Harness.read(client)
+        #expect(rest == nil || rest == "")
+    }
+
+    @Test func emptyHostResolvesToNoAddresses() async {
+        let resolver = DirectAddressResolver()
+        #expect(await resolver.resolve(host: "", port: 80).isEmpty)
+        #expect(await resolver.resolve(host: "[]", port: 80).isEmpty)
     }
 }
 
@@ -202,6 +242,14 @@ private nonisolated final class FixedTunnel: LoopbackTunnel, @unchecked Sendable
     }
 }
 
+/// Thread-safe counter for test listeners.
+private nonisolated final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func bump() { lock.withLock { n += 1 } }
+    var value: Int { lock.withLock { n } }
+}
+
 /// The proxy's credential listener with a fake machine, and an HTTP server on this Mac's loopback. `rebind.example`
 /// resolves to that loopback (DNS rebinding toward this Mac).
 private nonisolated final class Harness: @unchecked Sendable {
@@ -210,6 +258,8 @@ private nonisolated final class Harness: @unchecked Sendable {
     let server: NWListener
     let localPort: UInt16
     let proxyPort: UInt16
+    private let accepted = Counter()
+    var acceptedCount: Int { accepted.value }
 
     static func response(_ body: String) -> Data {
         Data("HTTP/1.1 200 OK\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8)
@@ -221,7 +271,9 @@ private nonisolated final class Harness: @unchecked Sendable {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
         let server = try NWListener(using: parameters)
+        let accepted = self.accepted
         server.newConnectionHandler = { connection in
+            accepted.bump()
             connection.start(queue: .global())
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { _, _, _, _ in
                 connection.send(content: Harness.response("local"), contentContext: .finalMessage, isComplete: true,

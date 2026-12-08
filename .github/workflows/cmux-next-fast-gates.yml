@@ -72,7 +72,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: fast-gates-${{ github.event.pull_request.number || inputs.pr }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
+  # A pull request run that skips the gates (resolve's `if`: the land tier, a draft) posts nothing, so it keys a
+  # group of its own and never cancels a run that gates: as pr router's callee in the shared group it cancelled the
+  # landing dispatch (cmux#75859, run 47730963766: the push's pull_request event came 16 min late). A dispatch and a
+  # pull request run that gates still share the group, so two verdicts for one head never post at once.
+  group: fast-gates-${{ github.event.pull_request.number || inputs.pr }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}${{ github.event_name == 'pull_request' && !(!github.event.pull_request.draft && ((contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && format('-nogates-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -436,6 +440,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
           BASE: ${{ steps.resolve.outputs.base }}
+          # pulls/N/files rows (status, path, previous path) are a file list only when every row is a file: on an HTTP
+          # error gh writes the error body to stdout, and cmux#75859's dispatch (run 47723636270) routed a rate-limit
+          # body's lines as paths, matched none and skipped the Rust compile. No row, or one that is not a file, is no
+          # list: the gates and the compiles run.
+          PR_FILES_OK: &pr-files-ok >-
+            $1 !~ /^(added|removed|modified|renamed|copied|changed|unchanged)$/ || $2 == "" { bad = 1 }
+            END { exit bad || NR == 0 }
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
@@ -444,8 +455,15 @@ jobs:
               || { echo "::notice title=fast check route::the base is not checked out, so every gate runs"; exit 0; }
             files="$RUNNER_TEMP/fast-check-route-files.tsv"
             changed="$RUNNER_TEMP/fast-check-route-changed.txt"
-            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-              --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files"
+            # The list is written only once it is read and checked; the compile route reads it after this step.
+            if ! gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+                --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files.part" \
+              || { [[ -s "$files.part" ]] && ! awk -F'\t' "$PR_FILES_OK" "$files.part"; }; then
+              rm -f "$files.part"
+              echo "::notice title=fast check route::#$PR's file list could not be read, so every gate runs"
+              exit 0
+            fi
+            mv "$files.part" "$files"
             count=$(wc -l < "$files")
             if (( count == 0 || count >= 3000 )); then
               echo "::notice title=fast check route::#$PR lists $count files, so every gate runs"
@@ -469,8 +487,8 @@ jobs:
 
       # A dispatch is the run whose verdict lands the pull request (the head merged with the current tip), so it compiles
       # what the change touches there too: compile-rust runs on that merge and post folds its result into the status.
-      # The base's router on the route step's file list (or one pulls/N/files read when it wrote none); no list routes
-      # the compile on (cmux_next_fast_gates.py compile_route). Before, only a pull_request event compiled, on a merge
+      # The base's router on the route step's file list (or one pulls/N/files read when it wrote none); no list (a failed
+      # read, or rows that are not files: PR_FILES_OK) routes the compile on (cmux_next_fast_gates.py compile_route). Before, only a pull_request event compiled, on a merge
       # ref as old as the last push, and the landing verdict compiled nothing (cmux#67401, 2026-11-29).
       - name: Route the compile on the merged tree (dispatch)
         id: compile-route
@@ -481,13 +499,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
           BASE: ${{ steps.resolve.outputs.base }}
+          PR_FILES_OK: *pr-files-ok
         run: |
           set -uo pipefail
           files="$RUNNER_TEMP/fast-check-route-files.tsv"
           changed="$RUNNER_TEMP/compile-route-changed.txt"
-          if [[ ! -s "$files" ]]; then
-            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
-              --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files" 2>/dev/null || : > "$files"
+          # The route step's list when it holds one, else one read of our own; neither is no list (all compiles run).
+          if ! awk -F'\t' "$PR_FILES_OK" "$files" 2>/dev/null; then
+            # A read cut short (a later page failed) passes the row check too, so gh's own exit status counts.
+            if ! gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" \
+                --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv' > "$files" 2>/dev/null \
+              || ! awk -F'\t' "$PR_FILES_OK" "$files" 2>/dev/null; then
+              : > "$files"
+            fi
           fi
           # Both sides of a rename; 3,000 files is the API's cap, so a list that long may be cut: no list.
           if (( $(wc -l < "$files") < 3000 )); then awk -F'\t' '{ print $2; if ($3 != "") print $3 }' "$files" > "$changed"; else : > "$changed"; fi
@@ -905,6 +929,7 @@ jobs:
       locks: ${{ steps.route.outputs.locks }}
       # The TypeScript workspaces the change reaches (cmux_next_fast_gates.py TS_WORKSPACES), comma-separated.
       ts_workspaces: ${{ steps.route.outputs.ts_workspaces }}
+      static: ${{ steps.route.outputs.static }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -942,7 +967,7 @@ jobs:
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false locks=false tests="" ts=""
+          swift=false rust=false locks=false tests="" ts="" static=true
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
@@ -963,20 +988,23 @@ jobs:
             fi
             # The TypeScript workspaces no other pull request job typechecks (cmux_next_fast_gates.py ts_route).
             ts="$(python3 -I scripts/ci/cmux_next_fast_gates.py compile-route --changed "$RUNNER_TEMP/changed.txt" | sed -n 's/^ts_workspaces=//p')"
+            static="$(python3 -I scripts/ci/fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/changed.txt")" || static=true
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-}"
-          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-} static=$static"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; echo "static=$static"; } >> "$GITHUB_OUTPUT"
 
   # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
   # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run
   # 46286537254: 15 reds, the checks job red on 5 of 5 base tier runs, 2026-11-29). Each guard whose inputs the change
   # touches runs here; a red the base has too is base debt (a warning), so only a red this pull request adds fails.
-  # Like compile-route it skips no land tier (no build, about 3 minutes); vars.CI_FAST_STATIC_CHECKS=0 turns it off.
+  # The compile route skips this job only when it found no applicable guards.
+  # vars.CI_FAST_STATIC_CHECKS=0 turns it off.
   static-checks:
     name: static checks (changed inputs)
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    needs: compile-route
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(needs.compile-route.result == 'success' && needs.compile-route.outputs.static == 'false') && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
@@ -1012,7 +1040,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -uo pipefail
-          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA"             --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 60 --queued-max 120)" || word=none
+          word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --base "$BASE_SHA" \
+            --repo "$GITHUB_REPOSITORY" --pr "$PR" --phase fast-static-checks --wait 360 --no-record 60 --queued-max 120)" || word=none
           case "$word" in
             pass)
               echo "verdict=pass" >> "$GITHUB_OUTPUT"
@@ -1024,15 +1053,58 @@ jobs:
               echo "::notice title=Static checks::no controller verdict ($word); running on Actions fallback" ;;
           esac
 
+      - name: Key the fallback concurrency comparison
+        id: concurrency-key
+        if: ${{ steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
+            key="$(python3 -I scripts/ci/fast_gate_static_checks.py --base HEAD^1 --head HEAD --concurrency-key)"
+            echo "key=$key" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reuse the fallback concurrency comparison
+        id: concurrency-result
+        if: ${{ steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: fast-static-concurrency
+          key: ${{ steps.concurrency-key.outputs.key }}
+
       - name: Run the checks job's guards the change reaches
+        id: static-guards
         if: ${{ steps.controller.outputs.verdict != 'pass' }}
         timeout-minutes: 12
+        env:
+          CONCURRENCY_HIT: ${{ steps.concurrency-result.outcome == 'success' && steps.concurrency-result.outputs.hit == 'true' }}
+          CONCURRENCY_KEY: ${{ steps.concurrency-key.outputs.key }}
         run: |
           set -euo pipefail
           if ! git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then
             echo "no merge commit (the head conflicts with its base): nothing to judge"; exit 0
           fi
-          python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY"
+          reuse=()
+          if [[ "$CONCURRENCY_HIT" == true ]]; then
+            reuse=(--concurrency-hit)
+          elif [[ -n "$CONCURRENCY_KEY" ]]; then
+            reuse=(--concurrency-receipt "$GITHUB_OUTPUT")
+          fi
+          python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY" ${reuse[@]+"${reuse[@]}"}
+
+      - name: Save the green fallback concurrency comparison
+        if: ${{ success() && steps.static-guards.outputs.concurrency_pass == 'true' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/tree-result
+        with:
+          mode: save
+          job: fast-static-concurrency
+          key: ${{ steps.concurrency-key.outputs.key }}
 
   # The build fleet's Debug compile of the app at the pull request's head (fleet_compile_result.py --phase app-debug,
   # the swift-canary step's record; naming the pull request submits it, so this read starts it at the push, not when
@@ -1829,6 +1901,7 @@ jobs:
       # ios-reliability-matrix's protocol job saves this on each feat-cmux-next push (cargo test --locked --workspace);
       # `cargo test --no-run` below builds the same artifacts, so a warm entry leaves only the change to compile.
       - name: Restore the cargo build cache
+        id: ios-rust-cache
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 6
         continue-on-error: true
@@ -1841,7 +1914,21 @@ jobs:
           key: ios-reliability-matrix-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-next-ios/rust/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
-      - name: Compile the cmux-next-ios/rust workspace at the merge
+      # The compile step's name carries the receipt CI timing reads: the restore step runs under the 10 s that timing records keep, so its own name never reaches them.
+      # warm: the exact key; seeded: an older entry left a target dir; cold: nothing restored.
+      - name: Read the cargo cache state
+        id: ios-rust-state
+        if: ${{ steps.merge.outputs.reach == 'true' }}
+        timeout-minutes: 1
+        env:
+          HIT: ${{ steps.ios-rust-cache.outputs.cache-hit }}
+        run: |
+          if [[ "$HIT" == true ]]; then state=warm
+          elif [[ -d cmux-next-ios/rust/target ]]; then state=seeded
+          else state=cold; fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+      - name: Compile the cmux-next-ios/rust workspace at the merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)
         if: ${{ steps.merge.outputs.reach == 'true' }}
         timeout-minutes: 20
         working-directory: cmux-next-ios/rust

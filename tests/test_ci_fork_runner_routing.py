@@ -243,16 +243,6 @@ OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
 # jobs it needs.
 # (workflow, job) -> why a merge-gating job takes another route.
 TRUSTED_RUNNER_EXEMPT = {
-    ("merge-group-policy-checks.yml", "cla-assistant"): (
-        "merge_group-only restatement of a check every queued pull request already passed: one echo "
-        "step, permissions {}, no checkout; it routes on LINUX_RUNNER / RUNNER_POOLS.linux_4, which "
-        "the Linux failover variables can move between providers"
-    ),
-    ("merge-group-policy-checks.yml", "cla-policy-guard"): (
-        "merge_group-only restatement of a check every queued pull request already passed: one echo "
-        "step, permissions {}, no checkout; it routes on LINUX_RUNNER / RUNNER_POOLS.linux_4, which "
-        "the Linux failover variables can move between providers"
-    ),
 }
 # (workflow, job) -> why a job whose name could report a required context only through a part nothing resolves
 # (job_lists_routing.unresolved_name_jobs) is not one. Any other such job counts as merge-gating, so it must take
