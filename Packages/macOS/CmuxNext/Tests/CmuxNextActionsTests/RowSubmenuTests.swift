@@ -4,7 +4,7 @@ import Testing
 
 /// A New Tab menu row's own submenu (Leo, 2026-11-18: "you should be able to click the chevron next to teh + of new
 /// tab and just go there"): an action's row opens its owner's submenu and keeps its run. Screen Sharing ▸ was the
-/// first such row; it is palette-only now (``PaletteOnlyActions``), so these hold the rule on New Terminal Tab.
+/// first such row; it is palette-only now (``ActionID/isPaletteOnly``), so these hold the rule on New Terminal Tab.
 @MainActor
 struct RowSubmenuTests {
     private static let id: ActionID = "newSurface"

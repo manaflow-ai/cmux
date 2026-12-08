@@ -6,8 +6,9 @@ nonisolated extension OmnibarStep {
     /// The row Enter takes now: the keyboard selection, unless it is the
     /// default row of rows made for older text.
     var chosenRow: BrowserSuggestion? {
-        guard state.phase == .editing, let selected = state.popup.selected,
-              state.popup.rows.indices.contains(selected), selected > 0 || !state.popup.stale else { return nil }
+        guard state.hasFocus, let selected = state.popup.selected,
+              state.popup.rows.indices.contains(selected),
+              (state.isZeroPrefix ? !state.popup.stale : (selected > 0 || !state.popup.stale)) else { return nil }
         return state.popup.rows[selected]
     }
 

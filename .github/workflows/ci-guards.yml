@@ -2450,6 +2450,7 @@ jobs:
           python3 tests/test_ci_tui_routes_avoid_nightly_label.py
           python3 tests/test_ci_tui_rerun_leg_rereads_pool.py
           python3 tests/test_cmux_tui_fallback_lost_leg.py
+          python3 tests/test_cmux_tui_linux_cross_clears.py
 
       - name: Validate the cmux_next_ daemon-tests gate and its marker
         if: ${{ !cancelled() && matrix.group == 'ci' }}
