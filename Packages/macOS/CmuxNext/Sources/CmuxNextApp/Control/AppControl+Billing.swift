@@ -24,7 +24,7 @@ extension AppControl {
                 // The success page's "Open cmux" returns to this build, not classic `cmux://`.
                 let scheme = await MainActor.run { services.cloud.configuration.callbackScheme }
                 do {
-                    request = try BillingCheckoutRequest(plan: params["plan"]?.stringValue ?? "pro",
+                    request = try BillingCheckoutRequest(plan: params["plan"]?.stringValue ?? BillingCheckoutRequest.defaultNextPlan,
                                                          team: (params["teamId"] ?? params["team_id"])?.stringValue, scheme: scheme)
                 } catch let invalid as BillingCheckoutRequest.Invalid {
                     throw ControlError.invalidParams(invalid.description)

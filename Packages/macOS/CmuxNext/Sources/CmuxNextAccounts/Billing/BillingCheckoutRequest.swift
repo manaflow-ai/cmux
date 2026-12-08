@@ -3,8 +3,10 @@ package import Foundation
 /// The body of `POST /api/billing/checkout` (web, native checkout): the plan,
 /// the team for a Team plan, and the app's callback scheme, so the success page's "Open cmux"
 /// returns to the app that started the checkout (cmux NEXT, a tagged build) instead of classic
-/// `cmux://`. Plan ids are web billing's: `go` is cmux Plus ($15/mo), then pro, max and team.
+/// `cmux://`. Plan ids are web billing's, including `next_plus`, `next_pro`, and `next_max`.
 package nonisolated struct BillingCheckoutRequest: Sendable {
+    package static let defaultNextPlan = "next_pro"
+
     package struct Invalid: Error, Sendable, CustomStringConvertible {
         package let description: String
 

@@ -23,6 +23,6 @@ extension AppServices: ChiefComputerHost {
     func openChiefComputerDesktop(machine: String) {}
     func createCloudMachine(name: String?) async throws -> String { throw CancellationError() }
     func showChiefSettings() { try? settingsWindow.show(section: nil, focus: true, route: "#/settings/chief") }
-    func upgradeToPaidPlan() async { await paidPlanUpgrade().start(plan: "pro", source: .cloudRefusal, fallback: nil) }
+    func upgradeToPaidPlan() async { await paidPlanUpgrade().start(source: .cloudRefusal) }
     func moveDefaultChiefToCloud() { _ = registry.perform(ChiefMoveHandlers.actionID, invocation: ActionInvocation(arguments: ["target": .string(ChiefMoveTargets.cloudID)], origin: .user)) }
 }

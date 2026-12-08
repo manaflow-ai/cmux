@@ -196,6 +196,48 @@ export interface ImmersivePayload {
     mobileQR: boolean;
     cloud: boolean;
   };
+  /** Set while onboarding stepped aside for another app, panel or permission alert (System Settings, a sign-in). */
+  handoffWait?: { reason: string; placement: string } | null;
+}
+
+const HANDOFF_WAIT_STEPS: Record<string, { where: string; step: string }> = {
+  accessibility: { where: "System Settings", step: "Turn on cmux Computer Use under Accessibility." },
+  screenRecording: {
+    where: "System Settings",
+    step: "Turn on cmux Computer Use under Screen & System Audio Recording.",
+  },
+  fullDiskAccess: { where: "System Settings", step: "Turn on cmux under Full Disk Access." },
+  folderAccess: { where: "the folder window", step: "Choose the browser’s folder, then Allow Access." },
+  importFiles: { where: "the file window", step: "Choose the files your browser exported." },
+  passwordCSV: { where: "your browser", step: "Export your passwords, then choose the file." },
+  passwordAuthorization: { where: "the password prompt", step: "Confirm with Touch ID or your Mac’s password." },
+  agentSignIn: { where: "the sign-in window", step: "Finish signing in, then come back here." },
+  externalLink: { where: "another app", step: "Come back here when you’re done." },
+};
+
+/** The card's line while the person is in another app, panel or prompt: what to do, where it opened, the way back. */
+function HandoffWaitNote({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const wait = state.handoffWait;
+  if (!wait) return null;
+  const copy = HANDOFF_WAIT_STEPS[wait.reason] ?? HANDOFF_WAIT_STEPS.externalLink;
+  const where =
+    wait.placement === "otherDisplay"
+      ? " It opened on your other display."
+      : wait.placement === "followed"
+        ? " This window moved to the display it opened on."
+        : "";
+  return (
+    <div className="imm-settings-wait" role="status" aria-live="polite" data-placement={wait.placement}>
+      <div className="imm-settings-wait-title">Waiting for you in {copy.where}</div>
+      <div className="imm-settings-wait-detail">
+        {copy.step}
+        {where}
+      </div>
+      <button type="button" className="imm-quiet-link" onClick={() => send("handoffReturn")}>
+        I’m Done
+      </button>
+    </div>
+  );
 }
 
 const STAGE_NAMES = ["Splash", "Live Tour", "Agents", "Permissions", "Import", "Make Yours", "Card"];
@@ -972,6 +1014,8 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           </button>
         </div>
 
+        <HandoffWaitNote state={state} send={send} />
+
         <button
           type="button"
           className="imm-primary-full"
@@ -1106,6 +1150,8 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
             )}
           </div>
         </div>
+
+        <HandoffWaitNote state={state} send={send} />
 
         <div className="imm-perms-actions">
           {state.allPermissionsGranted ? (
@@ -1708,6 +1754,8 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             {phase === "failed" && imp?.failure && <div className="imm-import-note">{imp.failure}</div>}
           </>
         )}
+
+        <HandoffWaitNote state={state} send={send} />
 
         <div className="imm-perms-actions">
           {access ? (

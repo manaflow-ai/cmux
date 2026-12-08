@@ -34,10 +34,12 @@ pub(super) enum Verb {
     Portal { team: Option<String>, open: OpenMode },
 }
 
-/// The plans cmux-next sells, the same Stripe products classic sells.
-/// Plus keeps web billing's historical plan id `go`.
+/// NEXT and classic products use distinct billing IDs. Classic Plus keeps the historical `go` ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Plan {
+    NextPlus,
+    NextPro,
+    NextMax,
     Plus,
     Pro,
     Max,
@@ -47,6 +49,9 @@ pub(super) enum Plan {
 impl Plan {
     fn id(self) -> &'static str {
         match self {
+            Plan::NextPlus => "next_plus",
+            Plan::NextPro => "next_pro",
+            Plan::NextMax => "next_max",
             Plan::Plus => "go",
             Plan::Pro => "pro",
             Plan::Max => "max",
@@ -112,7 +117,10 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         "checkout" | "upgrade" | "subscribe" => {
             let options = Options::parse(tail)?;
             options.no_positionals("billing checkout")?;
-            let plan = match options.plan.as_deref().unwrap_or("pro") {
+            let plan = match options.plan.as_deref().unwrap_or("next_pro") {
+                "next_plus" => Plan::NextPlus,
+                "next_pro" => Plan::NextPro,
+                "next_max" => Plan::NextMax,
                 "plus" | "go" => Plan::Plus,
                 "pro" => Plan::Pro,
                 "max" => Plan::Max,
@@ -242,6 +250,7 @@ pub(super) fn checkout_text(value: &Value, messages: &BillingMessages) -> String
         ("already_active", _) => messages.already_active.to_owned(),
         (_, "none") => return url.to_owned(),
         ("portal", "cmux") | ("portal", "default") => messages.opened_switch.to_owned(),
+        ("dashboard", _) => messages.opened_portal.to_owned(),
         (_, "cmux") if link => messages.opened_cmux_link.to_owned(),
         (_, "cmux") => messages.opened_cmux.to_owned(),
         _ => messages.opened_default.to_owned(),

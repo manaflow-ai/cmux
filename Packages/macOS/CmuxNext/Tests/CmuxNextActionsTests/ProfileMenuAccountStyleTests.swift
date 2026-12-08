@@ -19,10 +19,10 @@ struct ProfileMenuAccountStyleTests {
 
         let rows = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
         #expect(rows == ["profileMenu.person", "-", "profileMenu.team", "profileMenu.team", "-",
-                         "cmux.action.openSettings", "cmux.action.chief.openUsage", "-",
+                         "cmux.action.openSettings", "cmux.action.usage.open", "-",
                          "cmux.action.sendFeedback", "profileMenu.help", "-",
                          "cmux.action.palette.auth.signOut"])
-        let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
+        let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.usage.open" })
         #expect(usage.title == "Usage")
     }
 
@@ -65,11 +65,12 @@ struct ProfileMenuAccountStyleTests {
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
     }
 
-    /// A build with no usage to show (no local Chief) leaves Usage out instead of drawing it disabled.
-    @Test func usageIsLeftOutWhereTheBuildHasNone() {
+    /// A build with no local Chief still shows Usage: it opens Usage & Billing, whose plan and Cloud every build has.
+    @Test func usageStaysWhereTheBuildHasNoLocalChief() {
         let registry = Self.registry()
         registry.bindUnavailable("chief.openUsage", reason: "No local Chief")
         let ids = ProfileMenuBuilder(registry: registry).makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
+        #expect(ids.contains("cmux.action.usage.open"))
         #expect(!ids.contains("cmux.action.chief.openUsage"))
         #expect(ids.contains("cmux.action.openSettings"))
     }
@@ -82,6 +83,7 @@ struct ProfileMenuAccountStyleTests {
                                "palette.auth.signIn", "help.documentation", "palette.searchShortcuts", "updates.whatsNew",
                                "sendFeedback", "newTab", "newWindow", "palette.openCloudPane", "palette.checkForUpdates"]
         for id in ids { registry.bind(id) {} }
+        ProfileMenuBuilderTests.registerUsage(registry)
         registry.argumentSuggestions = { source in
             guard source == ActionSuggestions.cloudTeams else { return [] }
             return [ActionEnumCase(value: "cmux", title: "cmux", subtitle: "Team", symbol: "person.2"),
