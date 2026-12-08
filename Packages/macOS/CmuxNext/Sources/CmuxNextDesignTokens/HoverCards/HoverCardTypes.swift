@@ -23,13 +23,17 @@ public nonisolated struct HoverTarget: Hashable, Sendable {
     /// should not be able to hover mouse over horiztonal tab preview popover thing. for vertical tab
     /// preview, yes tho").
     public var enterable: Bool
+    /// Whether this target's default delay uses pointer-stop settle (`nil` inherits `HoverCardCoordinator.delaySettles`).
+    public var settles: Bool?
 
-    public init(id: HoverTargetID, window: Int, delay: Duration, leave: HoverCardLeave = .lingers, enterable: Bool = true) {
+    public init(id: HoverTargetID, window: Int, delay: Duration, leave: HoverCardLeave = .lingers, enterable: Bool = true,
+                settles: Bool? = nil) {
         self.id = id
         self.window = window
         self.delay = delay
         self.leave = leave
         self.enterable = enterable
+        self.settles = settles
     }
 }
 

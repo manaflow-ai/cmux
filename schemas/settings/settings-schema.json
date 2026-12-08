@@ -1963,7 +1963,7 @@
         "symbol" : "folder",
         "title" : {
           "key" : "settings.category.projects",
-          "text" : "Projects & Setup"
+          "text" : "Environments"
         },
         "trail" : [
 
@@ -97813,7 +97813,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : 1300,
+      "default" : 400,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.sidebar",
@@ -99234,7 +99234,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : 1300,
+      "default" : 400,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.sidebar",

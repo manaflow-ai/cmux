@@ -22,6 +22,7 @@ extension HoverCardSettings {
         options.workspaceGroups = groupsWorkspaceGroups
         options.tabGroups = groupsTabGroups
         options.delay = .milliseconds(Int(groupsDelayMilliseconds.rounded()))
+        options.delayIsSet = groupsDelayIsSet
         options.order = GroupHoverCardOptions.Order(rawValue: groupsOrder.rawValue) ?? .status
         let range = GroupHoverCardOptions.maxMembersRange
         options.maxMembers = min(max(Int(groupsMaxMembers.rounded()), range.lowerBound), range.upperBound)

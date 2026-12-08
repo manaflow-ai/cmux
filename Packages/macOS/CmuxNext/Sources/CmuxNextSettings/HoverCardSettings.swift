@@ -26,6 +26,8 @@ public nonisolated struct HoverCardSettings: Sendable, Equatable {
     public var groupsTabGroups = HoverCardSettings.groupsTabGroupsDefault
     /// Milliseconds the pointer rests on a group before its card opens.
     public var groupsDelayMilliseconds = HoverCardSettings.groupsDelayDefault
+    /// Whether `sidebar.hoverCards.groups.delay` was set in the file (fixed wait, no settle).
+    public var groupsDelayIsSet = false
     public var groupsOrder = HoverCardSettings.groupsOrderDefault
     public var groupsMaxMembers = HoverCardSettings.groupsMaxMembersDefault
     public var groupsShowsStatus = HoverCardSettings.groupsSectionStatusDefault
@@ -58,7 +60,10 @@ public nonisolated struct HoverCardSettings: Sendable, Equatable {
         if var groups = ConfigFieldReader(root, at: ["sidebar", "hoverCards", "groups"], diagnostics: &diagnostics) {
             if let value = groups.bool("workspaceGroups") { settings.groupsWorkspaceGroups = value }
             if let value = groups.bool("tabGroups") { settings.groupsTabGroups = value }
-            if let value = groups.number("delay", range: groupsDelayRange) { settings.groupsDelayMilliseconds = value }
+            if let value = groups.number("delay", range: groupsDelayRange) {
+                settings.groupsDelayMilliseconds = value
+                settings.groupsDelayIsSet = true
+            }
             if let value = groups.choice("order", GroupHoverCardOrderSetting.self) { settings.groupsOrder = value }
             if let value = groups.number("maxMembers", range: groupsMaxMembersRange) { settings.groupsMaxMembers = value.rounded() }
             diagnostics += groups.diagnostics

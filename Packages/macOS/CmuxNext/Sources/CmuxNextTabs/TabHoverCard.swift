@@ -147,7 +147,8 @@ final class TabHoverCardController: HoverCardSource {
         return HoverCardHit(
             target: HoverTarget(id: Self.targetID(target.id), window: window.windowNumber,
                                 delay: target.id.isGroupChip ? DesignSettings.shared.groupHoverCard.delay : delay, leave: leave,
-                                enterable: enterable),
+                                enterable: enterable,
+                                settles: target.id.isGroupChip ? !DesignSettings.shared.groupHoverCard.delayIsSet : nil),
             anchor: target.anchor
         )
     }

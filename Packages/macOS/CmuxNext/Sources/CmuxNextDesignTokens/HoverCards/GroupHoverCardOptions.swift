@@ -44,9 +44,10 @@ public nonisolated struct GroupHoverCardOptions: Sendable, Hashable {
     public var workspaceGroups = true
     /// Tab strip group chips open a card.
     public var tabGroups = true
-    /// How long the pointer rests on a group before its card opens: the same Chrome delay as every
-    /// hover card (`HoverIntentTiming.cardDelay`, Lawrence 2026-11-15: "consistent between every thing").
+    /// How long the pointer rests on a group before its card opens (`HoverIntentTiming.cardDelay`, 400 ms).
     public var delay: Duration = HoverIntentTiming.cardDelay
+    /// Whether `sidebar.hoverCards.groups.delay` was set explicitly in config (fixed wait, no settle).
+    public var delayIsSet = false
     /// Which part leads.
     public var order: Order = .status
     /// The parts that show; a part not in the set is left out.

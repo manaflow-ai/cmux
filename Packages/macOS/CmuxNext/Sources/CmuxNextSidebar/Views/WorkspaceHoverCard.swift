@@ -113,7 +113,7 @@ final class WorkspaceHoverCardController: HoverCardSource {
         if let group = list.hoverCardGroup(at: point), let anchor = list.hoverCardBand(forGroup: group) {
             // A group waits its own, longer delay: the person rests on it "for a while".
             return HoverCardHit(target: HoverTarget(id: Self.targetID(group), window: window.windowNumber,
-                                                    delay: DesignSettings.shared.groupHoverCard.delay, leave: leave),
+                                                    delay: DesignSettings.shared.groupHoverCard.delay, leave: leave, settles: !DesignSettings.shared.groupHoverCard.delayIsSet),
                                 anchor: anchor)
         }
         guard let id = list.hoverCardWorkspace(at: point), let anchor = list.hoverCardBand(for: id),

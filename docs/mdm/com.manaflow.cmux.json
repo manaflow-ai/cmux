@@ -7005,7 +7005,7 @@
       "type" : "string"
     },
     "sidebar.hoverCards.delay" : {
-      "default" : 1300,
+      "default" : 400,
       "description" : "How long the pointer rests before a card opens.",
       "maximum" : 5000,
       "minimum" : 0,
@@ -7019,7 +7019,7 @@
       "type" : "boolean"
     },
     "sidebar.hoverCards.groups.delay" : {
-      "default" : 1300,
+      "default" : 400,
       "description" : "How long the pointer rests on a group before its summary card opens.",
       "maximum" : 5000,
       "minimum" : 0,
