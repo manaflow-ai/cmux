@@ -252,17 +252,9 @@ private nonisolated enum SaveShimLog {
     static func library() throws -> CEFShimLibrary {
         let version: @convention(c) () -> Int32 = { 39 }
         let createWindow: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, _, _, _, _, _ in 1 }
-        let answer: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32 = { dialogID, multiple, paths in
-            SaveShimLog.fileDialogAnswers.append(.init(dialogID: dialogID, multiple: multiple, paths: paths.map { String(cString: $0) } ?? ""))
-            return 1
-        }
-        let pageCommand: @convention(c) (Int32, Int32) -> Int32 = { browser, command in
-            SaveShimLog.pageCommands.append(.init(browser: browser, command: command))
-            return 1
-        }
-        let contextMenuDone: @convention(c) (Int32, Int32, Int32) -> Void = { token, command, _ in
-            SaveShimLog.contextMenuResults.append(.init(token: token, command: command))
-        }
+        let answer: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32 = saveShimFileDialogAnswer
+        let pageCommand: @convention(c) (Int32, Int32) -> Int32 = saveShimPageCommand
+        let contextMenuDone: @convention(c) (Int32, Int32, Int32) -> Void = saveShimContextMenuDone
         let nothing: @convention(c) () -> Int = { 0 }
         return try CEFShimLibrary.resolving { name in
             switch name {
@@ -275,4 +267,26 @@ private nonisolated enum SaveShimLog {
             }
         }
     }
+}
+
+private func saveShimFileDialogAnswer(
+    _ dialogID: Int32,
+    _ multiple: Int32,
+    _ paths: UnsafePointer<CChar>?
+) -> Int32 {
+    SaveShimLog.fileDialogAnswers.append(.init(
+        dialogID: dialogID,
+        multiple: multiple,
+        paths: paths.map { String(cString: $0) } ?? ""
+    ))
+    return 1
+}
+
+private func saveShimPageCommand(_ browser: Int32, _ command: Int32) -> Int32 {
+    SaveShimLog.pageCommands.append(.init(browser: browser, command: command))
+    return 1
+}
+
+private func saveShimContextMenuDone(_ token: Int32, _ command: Int32, _: Int32) {
+    SaveShimLog.contextMenuResults.append(.init(token: token, command: command))
 }
