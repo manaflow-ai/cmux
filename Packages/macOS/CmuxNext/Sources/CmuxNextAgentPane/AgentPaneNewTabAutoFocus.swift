@@ -3,7 +3,8 @@ import Foundation
 /// Scripts coordinating New Tab HTML composer auto-focus suppression with `webviews/.../newtab/autoFocusSuppression.ts`.
 /// Used when native chrome over a New Tab page (e.g. `NewTabOmnibarRow` on Cmd-L or click) takes the keyboard
 /// before `nt-boot.js` or lazily-loaded React (`NewTabScreen` / `NewTabPage`) finishes mounting.
-public enum AgentPaneNewTabAutoFocus {
+public struct AgentPaneNewTabAutoFocus {
+    public init() {}
     /// Suppresses pending/future auto-focus in both early `nt-boot.js` and hydrated React.
     public static let suppressScript =
         "(() => { window.__cmuxNewTabSuppressAutoFocus = true; "
