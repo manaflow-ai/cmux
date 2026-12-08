@@ -67,7 +67,7 @@ fi
 git checkout -- "$file"
 # In-app: launch the warm build, patch liveCodeProbe() (CmuxNextControl/Routing/LiveCodeProbe.swift) and read the
 # running app's debug.live_probe answer change, so the harness sees the patched function run, not only its symbol.
-app="$(cat "$out/warm/app-path" 2>/dev/null || true)"
+app="$(sed -n "/^App path:/{n;s/^ *//;p;}" "$out/warm/reload.log" | tail -n 1)"
 t=$SECONDS
 if [ -d "$app" ]; then
   python3 scripts/measure/live-probe.py --app "$app" --log "$out/warm/xcodebuild.log" --out "$out" > "$out/live-probe.log" 2>&1; rc=$?
