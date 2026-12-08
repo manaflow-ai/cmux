@@ -75,7 +75,7 @@ class FatLegsNeverOneShot(unittest.TestCase):
 
     def test_our_own_servers_come_before_a_hand_set_overflow_variable(self) -> None:
         # Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS EVERY TIME". vars.CMUX_TUI_FAT_RUNNER named
-        # Blacksmith while the pool writer said our fleet had room, and the fat legs queued 42-54 min there.
+        # Blacksmith while the pool writer said our fleet had room, and the fat legs queued there.
         for job in OWNED_FIRST_CALLERS:
             with self.subTest(job=job):
                 self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", "blacksmith-32vcpu-ubuntu-2404"),
