@@ -271,8 +271,8 @@ extension AppServices {
     }
 
     private func orderedNormalControllers() -> [WindowController] {
-        let front = windows.active, recency = Dictionary(windows.registry.value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min), rank = { (c: WindowController) in c === front ? -1 : (recency[c.state.id] ?? recency.count) }
-        return windows.controllers.filter { !windows.isIncognito(window: $0.state.id) }.sorted { rank($0) < rank($1) }
+        let recency = Dictionary(windows.registry.value.recency.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        return windows.controllers.filter { !windows.isIncognito(window: $0.state.id) }.sorted { (recency[$0.state.id] ?? recency.count) < (recency[$1.state.id] ?? recency.count) }
     }
 
     func launchRecordSnapshot(images: [String: LaunchRecordImage], socketPath: String) -> LaunchRecordSnapshot {
