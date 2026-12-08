@@ -64,7 +64,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # Shallow: the helper only needs ghostty's HEAD. A full fetch of every
+          # cmux branch and tag ran past this job's 20 min on two Macs (run 48110395355).
           submodules: recursive
 
       - name: Install zig

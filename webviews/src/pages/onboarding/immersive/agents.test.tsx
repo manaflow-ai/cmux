@@ -90,10 +90,21 @@ test("both lists are labelled, More agents is a heading, and each row says its s
 });
 
 test("Claude Code and Codex lead the installed agents whatever order they come in", async () => {
-  const installed = (id: string, name: string) => ({ id, name, auth: "signedIn" as const, offersSignIn: false, icon: null });
+  const installed = (id: string, name: string) => ({
+    id,
+    name,
+    auth: "signedIn" as const,
+    offersSignIn: false,
+    icon: null,
+  });
   const { root } = await mount({
     ...agents,
-    rows: [installed("gemini", "Gemini CLI"), installed("codex", "Codex"), installed("opencode", "OpenCode"), installed("claude", "Claude Code")],
+    rows: [
+      installed("gemini", "Gemini CLI"),
+      installed("codex", "Codex"),
+      installed("opencode", "OpenCode"),
+      installed("claude", "Claude Code"),
+    ],
   });
   const rows = [...root.querySelectorAll<HTMLElement>(".imm-agents .onb-agent")].map((row) => row.dataset.agent);
   expect(rows).toEqual(["claude", "codex", "gemini", "opencode"]);
