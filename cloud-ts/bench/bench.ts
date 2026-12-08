@@ -21,6 +21,8 @@ const { values: a } = parseArgs({
     model: { type: "string" },
     json: { type: "string" },
     prompt: { type: "string", default: "Reply with exactly: ok" },
+    // resume: park the agent first (its link closed, as before a VM pause) and keep it frozen this long
+    "park-hold": { type: "string" },
   },
 });
 const agent = a.agent as AgentKind;
@@ -79,6 +81,19 @@ async function run(body: Record<string, unknown>): Promise<ThreadInfo> {
   return t;
 }
 
+/**
+ * A pause the way a VM's is: the agent parks (closes its link, SIGUSR1) and is then frozen (the local driver's
+ * SIGSTOP) for `holdMs`, so the resume after it waits for the agent to see the resume and dial again.
+ */
+async function parkedPause(mid: string, holdMs: number) {
+  const c = app.control as unknown as { links: Map<string, unknown>; machines: Map<string, { providerId: string }>; o: { driver: { procs: Map<string, { pid: number }> } } };
+  const pid = c.o.driver.procs.get(c.machines.get(mid)!.providerId)!.pid;
+  process.kill(pid, "SIGUSR1");
+  await until(() => !c.links.has(mid), 10_000);
+  await app.control.pauseMachine(mid);
+  await Bun.sleep(holdMs);
+}
+
 const results: Record<string, StartMarks[]> = {};
 const push = (k: string, m: StartMarks) => (results[k] ??= []).push(m);
 
@@ -96,7 +111,8 @@ for (let i = 0; i < N; i++) {
   }
   if (paths.includes("resume") && lastMachine) {
     await until(() => warmAgentReady(lastMachine));
-    await app.control.pauseMachine(lastMachine);
+    if (a["park-hold"] !== undefined) await parkedPause(lastMachine, Number(a["park-hold"]));
+    else await app.control.pauseMachine(lastMachine);
     push("resume", (await run({ machineId: lastMachine })).marks);
   }
   if (paths.includes("cold")) {
