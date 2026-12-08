@@ -305,6 +305,7 @@ function mockCloudMachine(id: string, name: string, status: CloudMachine["status
     last_active_at: null,
     idle_policy: { idle_seconds: 1800 },
     error: null,
+    revision: "1",
   };
 }
 
