@@ -156,7 +156,7 @@ test("Add project with Cloud picked on this Mac offers Folder on this Mac, which
     macPaths: true,
     onBrowse: () => void (browsed += 1),
   });
-  expect(await addProjectSources(window, popup)).toEqual(["folders", "browse", "url"]);
+  expect(await addProjectSources(window, popup)).toEqual(["browse", "folders", "url"]);
   await act(async () => window.document.querySelector<HTMLElement>('[data-source="browse"]')!.click());
   await act(async () => Promise.resolve());
   expect(browsed).toBe(1);
