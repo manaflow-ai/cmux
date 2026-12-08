@@ -113,10 +113,10 @@ public final class ImmersiveOnboardingController {
     private var lastScrubBeat1Phase: Int = -1
     private var layoutGeneration: Int = 0
 
-    /// Stay above the Dock and Menu Bar even if the user clicks another display; only yield
-    /// floating level during Permissions so System Settings can open cleanly in front.
+    /// Stay above the Dock and Menu Bar even if the user clicks another display; yield floating
+    /// level during Permissions, Pricing Wall, or Cloud so System Settings or browser checkout can open in front.
     private var shouldFloatAboveDock: Bool {
-        isAppActive || state.stage != .permissions
+        isAppActive || (state.stage != .permissions && state.stage != .pricingWall && state.stage != .cloud)
     }
 
     public init(
@@ -1072,7 +1072,7 @@ public final class ImmersiveOnboardingController {
             }
             syncOnboardingFocusAndRing(stage: .splash, beat: beat)
 
-        case .agents, .permissions, .importData, .welcomeCard:
+        case .agents, .permissions, .mobileQR, .importData, .pricingWall, .cloud, .welcomeCard:
             isAnimatingSplashExpansion = false
             beat4RowTrackTask?.cancel()
             beat4RowTrackTask = nil

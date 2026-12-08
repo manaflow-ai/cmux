@@ -243,24 +243,22 @@ final class OnboardingService {
     }
 
     func showImmersiveOnboarding(startingAt stage: ImmersiveStage = .splash, beat: TourBeat = .chat, showDevBar: Bool = false, initialBackdropAlpha: Double = 1, savedPresentationOptions: NSApplication.PresentationOptions? = nil) {
+        services.featureFlags.refreshInBackground()
         if let existing = immersiveController, existing.isPresented {
-            if showDevBar { existing.state.showDevBar = true }
+            if showDevBar { existing.state.showDevBar = true }; existing.state.isSignedInToCmux = services.cloud.isSignedIn
             existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
         }
         let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry, defaults: firstLaunchDefaults)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
-        immersiveHost = host; immersiveController = controller
-        let syncFlags: @MainActor () -> Void = { [weak self, weak controller] in
-            guard let self, let controller else { return }
-            controller.state.featureFlags = OnboardingFeatureFlags(
-                pricingWall: self.services.featureFlags.peekBool(.onboardingPricingWall),
-                mobileQR: self.services.featureFlags.peekBool(.onboardingMobileQR),
-                cloud: self.services.featureFlags.peekBool(.onboardingCloud)
-            )
-        }
-        syncFlags()
-        immersiveFlagsUnsubscribe?()
-        immersiveFlagsUnsubscribe = services.featureFlags.observeUpdates(syncFlags)
+        immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
+        immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
+            read: { [weak self] in self.map { OnboardingFeatureFlags(pricingWall: $0.services.featureFlags.peekBool(.onboardingPricingWall), mobileQR: $0.services.featureFlags.peekBool(.onboardingMobileQR), cloud: $0.services.featureFlags.peekBool(.onboardingCloud)) } ?? OnboardingFeatureFlags() },
+            isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
+            refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
+            observe: { services.featureFlags.observeUpdates($0) },
+            recordExposure: { [weak self] s in _ = s == .mobileQR ? self?.services.featureFlags.bool(.onboardingMobileQR) : s == .pricingWall ? self?.services.featureFlags.bool(.onboardingPricingWall) : s == .cloud ? self?.services.featureFlags.bool(.onboardingCloud) : nil },
+            openBilling: { [weak self] plan in guard let self else { return }; Task { await self.services.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(plan), source: .palette) } }, // task-owner: one upgrade start
+            signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() })
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
