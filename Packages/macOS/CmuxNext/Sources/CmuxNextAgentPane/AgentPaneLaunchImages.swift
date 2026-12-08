@@ -280,11 +280,12 @@ public final class AgentPaneLaunchImages {
     }
 
     /// Reads and decodes the held frames of `keys` off the main thread ahead of their panes' asks, the likeliest
-    /// first: the released tabs a person can switch to next (the other tabs of the panes on screen). Only as many
-    /// as are kept decoded count (``readyLimits``); the rest stay files, read when asked for.
+    /// first: the tabs a person can switch to next (the other tabs of a pane on screen, the nearest first). A key
+    /// with no held frame is skipped, so a caller passes every tab, released or not. Only as many as are kept
+    /// decoded count (``readyLimits``); the rest stay files, read when asked for.
     public func prepare(_ keys: [String]) {
         // The likeliest last, so it is the most recently used and the last to go.
-        for key in keys.prefix(ready.limits.count).reversed() {
+        for key in keys.filter({ held[$0] != nil }).prefix(ready.limits.count).reversed() {
             if ready.use(key) != nil { continue }
             guard decodes.count < ready.limits.count else { continue }
             readAhead(key)

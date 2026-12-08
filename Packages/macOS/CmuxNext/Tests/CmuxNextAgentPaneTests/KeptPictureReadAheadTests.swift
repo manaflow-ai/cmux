@@ -106,6 +106,22 @@ struct KeptPictureReadAheadTests {
         #expect(probe.reads == [false, false], "the prepared pictures were not each read once, off the main thread: \(probe.reads)")
     }
 
+    /// The caller passes every other tab of its pane, released or not: a tab with no kept picture does not use up
+    /// one of the few places.
+    @Test(.timeLimit(.minutes(1))) func preparingSkipsTheTabsThatKeepNoPicture() async throws {
+        let probe = ReadProbe()
+        let images = AgentPaneLaunchImages(directory: nil, reader: probe.reader)
+        for index in 0..<24 {
+            #expect(await images.hold("tab_\(index)", try Self.bitmap(), size: Self.size, appearance: nil))
+        }
+        await images.heldFramesSettled()
+
+        images.prepare((0..<20).map { "tab_live_\($0)" } + ["tab_0"])
+        await images.readAheadSettled()
+        #expect(images.take("tab_0", size: Self.size) != nil, "a released tab behind twenty live ones was not prepared")
+        #expect(probe.reads == [false], "the one kept picture was not read once, off the main thread: \(probe.reads)")
+    }
+
     /// A pane that asked and then lost its picture (the tab closed, or its live page showed) still hears that the
     /// read ended, and the picture read for it is not kept.
     @Test(.timeLimit(.minutes(1))) func aPictureDroppedWhileItIsReadIsNotKept() async throws {
