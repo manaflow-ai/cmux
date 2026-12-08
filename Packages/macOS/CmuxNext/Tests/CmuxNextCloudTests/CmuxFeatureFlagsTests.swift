@@ -136,4 +136,60 @@ struct CmuxFeatureFlagsTests {
         #expect(exposures?.first?["key"] as? String == pricingKey)
         cont.finish()
     }
+
+    @Test func liveToggleNotifiesObserversAndFlipsBackAndForth() async {
+        let defaults = freshDefaults()
+        let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
+        let qrKey = CmuxFeatureFlag.onboardingMobileQR.key
+        let cloudKey = CmuxFeatureFlag.onboardingCloud.key
+        let remoteOn = Mutex<Bool>(false)
+        let transport = CmuxFeatureFlagsTransport { req in
+            let on = remoteOn.withLock { $0 }
+            let json = """
+            {
+              "env": "production",
+              "etag": "\\"\(on ? "rev2" : "rev3")\\"",
+              "evaluatedAt": "2026-12-08T05:00:00Z",
+              "ttlSeconds": 300,
+              "flags": {
+                "\(pricingKey)": { "key": "\(pricingKey)", "value": \(on), "reason": "fallthrough", "revision": \(on ? 2 : 3) },
+                "\(qrKey)": { "key": "\(qrKey)", "value": \(on), "reason": "fallthrough", "revision": \(on ? 2 : 3) },
+                "\(cloudKey)": { "key": "\(cloudKey)", "value": \(on), "reason": "fallthrough", "revision": \(on ? 2 : 3) }
+              }
+            }
+            """
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(json.utf8), resp)
+        }
+        let store = CmuxFeatureFlagsStore(
+            apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
+            telemetryAllowed: { false },
+            channel: "nightly",
+            appVersion: "2.0.0",
+            defaults: defaults,
+            environment: [:],
+            transport: transport
+        )
+        var updates = 0
+        let unsub = store.observeUpdates { updates += 1 }
+        defer { unsub() }
+
+        #expect(await store.refresh())
+        #expect(store.peekBool(.onboardingPricingWall) == false)
+        #expect(updates == 1)
+
+        remoteOn.withLock { $0 = true }
+        #expect(await store.refresh())
+        #expect(store.peekBool(.onboardingPricingWall) == true)
+        #expect(store.peekBool(.onboardingMobileQR) == true)
+        #expect(store.peekBool(.onboardingCloud) == true)
+        #expect(updates == 2)
+
+        remoteOn.withLock { $0 = false }
+        #expect(await store.refresh())
+        #expect(store.peekBool(.onboardingPricingWall) == false)
+        #expect(store.peekBool(.onboardingMobileQR) == false)
+        #expect(store.peekBool(.onboardingCloud) == false)
+        #expect(updates == 3)
+    }
 }
