@@ -197,6 +197,8 @@ def main(argv: list[str]) -> int:
     for t in tests:
         cmd += ["--path", t["path"]]
     child_env = {k: v for k, v in os.environ.items() if k != HEAD_OUT_ENV}
+    # Keep the selection list from splitting the first test header in a captured log.
+    sys.stdout.flush()
     return subprocess.run(cmd, cwd=ROOT, env=child_env).returncode
 
 

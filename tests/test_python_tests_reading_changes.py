@@ -109,5 +109,37 @@ class BasePushSelectionTests(unittest.TestCase):
         self.assertLessEqual(len(lane), self.step.CAP)
 
 
+class ReplayOutputTests(unittest.TestCase):
+    def test_first_failure_keeps_its_header_after_long_selection_output(self) -> None:
+        import python_tests_reading_changes as step
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts = root / "scripts" / "ci"
+            scripts.mkdir(parents=True)
+            launcher = scripts / Path(step.__file__).name
+            launcher.write_bytes(Path(step.__file__).read_bytes())
+            (scripts / "focused_tests.py").write_text(
+                "def plan(root, files):\n"
+                "    return {'python': [{'path': 'tests/test_gate.py', 'lane': 'linux-guard',"
+                " 'why': 'x' * 9000}]}\n"
+            )
+            (scripts / "run_python_test_lane.py").write_text(
+                "print('==> tests/test_gate.py FAILED (exit 1) in 0.1s')\n"
+                "print('FAIL: test_gate')\n"
+                "print('==> 1 tests in 0.1s (jobs=1, serial=0); 1 failed')\n"
+                "print('FAILED: tests/test_gate.py (exit 1)')\n"
+                "raise SystemExit(1)\n"
+            )
+            paths = root / "changed.txt"
+            paths.write_text("workflow.yml\n")
+            result = subprocess.run(
+                [sys.executable, "-E", str(launcher), "--paths-file", str(paths)], capture_output=True,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr.decode())
+            head_out = root / "head-output.txt"
+            head_out.write_bytes(result.stdout)
+            self.assertEqual(step.head_failed_paths(head_out), {"tests/test_gate.py"})
+
+
 if __name__ == "__main__":
     unittest.main()
