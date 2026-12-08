@@ -37,7 +37,7 @@ public final class AgentToolsCLISource: AgentToolsSource {
     }
 
     public func agentToolsAgents() async -> [AgentToolsAgent] {
-        await agentToolsReport()?.agents ?? []
+        await agentToolsReport()?.agents.filter(\.installed) ?? []
     }
 
     public func agentToolsReport() async -> AgentToolsReport? {

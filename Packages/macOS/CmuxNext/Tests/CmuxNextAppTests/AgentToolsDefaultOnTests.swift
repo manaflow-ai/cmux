@@ -11,7 +11,7 @@ import Testing
 @MainActor @Suite(.serialized) struct AgentToolsDefaultOnTests {
     // MARK: The report `cmux setup mcp` prints
 
-    @Test func theSetupReportListsInstalledAgentsAndWhetherTheyGetCmuxTools() throws {
+    @Test func theSetupReportListsEveryAgentAndWhetherItGetsCmuxTools() throws {
         let report = """
         {"state": "ok", "clients": [
           {"id": "claude", "name": "Claude Code", "installed": true, "state": "terminals", "user_action": null},
@@ -21,7 +21,8 @@ import Testing
         """
         let agents = try #require(AgentToolsAgent.agents(setupReport: Data(report.utf8)))
         #expect(agents == [AgentToolsAgent(id: "claude", name: "Claude Code", state: .terminals),
-                           AgentToolsAgent(id: "codex", name: "Codex", state: .ready)])
+                           AgentToolsAgent(id: "codex", name: "Codex", state: .ready),
+                           AgentToolsAgent(id: "gemini", name: "Gemini", state: .notInstalled, installed: false)])
         let failed = #"{"clients": [{"id": "claude", "name": "Claude Code", "installed": true, "state": "failed"}]}"#
         #expect(AgentToolsAgent.agents(setupReport: Data(failed.utf8))?.map(\.state) == [.failed])
         #expect(AgentToolsAgent.agents(setupReport: Data("not json".utf8)) == nil)

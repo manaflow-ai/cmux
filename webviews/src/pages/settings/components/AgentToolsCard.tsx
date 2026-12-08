@@ -1,6 +1,8 @@
-// Settings > Agents > Agents on This Mac & Use Outside cmux, under the `agents.cmuxMcp` row:
-// shows each coding agent found on this Mac and whether it receives cmux's MCP tools when started
-// inside cmux, plus clean per-agent commands with copy confirmation for running agents outside cmux.
+// Settings > Agents > Agents on This Mac, under the `agents.cmuxMcp` row: one list of every coding
+// agent cmux knows (`cmux setup mcp`, from cmux's harness registry, so a new harness shows here on
+// its own), whether each gets cmux's MCP tools when cmux starts it, and, behind its own disclosure,
+// the line that gives it cmux's tools when it starts outside cmux (Copy), or why it has none.
+// Agents not on this Mac stay behind Show All Agents.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
@@ -8,26 +10,81 @@ import { useCardMemory, useStore } from "../context";
 import type { AgentToolsCardRow, AgentToolsCardRun, AgentToolsCardState } from "../ops";
 import { t } from "../strings";
 
-function parseManualAgent(line: string): { id: string | null; label: string } {
-  const trimmed = line.trim();
-  if (/^claude\b/i.test(trimmed)) return { id: "claude", label: "Claude Code" };
-  if (/^codex\b/i.test(trimmed)) return { id: "codex", label: "Codex" };
-  if (/^cursor\b/i.test(trimmed)) return { id: "cursor", label: "Cursor" };
-  if (/^gemini\b/i.test(trimmed)) return { id: "gemini", label: "Gemini CLI" };
-  const cmd = trimmed.split(/\s+/)[0] ?? "Terminal";
-  return { id: null, label: cmd };
+type Pill = { status: "success" | "warning" | "quiet"; label: string };
+
+function statusPillFor(row: AgentToolsCardRow): Pill {
+  switch (row.state) {
+    case "terminals":
+      return {
+        status: "success",
+        label: row.chatsOnly
+          ? t("settingsWindow.agentTools.state.activeChats")
+          : t("settingsWindow.agentTools.state.active"),
+      };
+    case "failed":
+      return { status: "warning", label: t("settingsWindow.agentTools.state.failed") };
+    case "notInstalled":
+      return { status: "quiet", label: t("settingsWindow.agentTools.state.notInstalled") };
+    case "noTools":
+      return { status: "quiet", label: t("settingsWindow.agentTools.state.noTools") };
+    default:
+      return { status: "quiet", label: t("settingsWindow.agentTools.state.ready") };
+  }
 }
 
-function statusPillFor(state: AgentToolsCardRow["state"]): { status: string; label: string; warn: boolean } {
-  if (state === "terminals") return { status: "success", label: "Active in cmux", warn: false };
-  if (state === "failed") return { status: "warning", label: t("settingsWindow.agentTools.state.failed"), warn: true };
-  return { status: "quiet", label: t("settingsWindow.agentTools.state.ready"), warn: false };
+/** A host from before each row carried its line sent them in one list: give each row its own. */
+function withLines(rows: AgentToolsCardRow[], manual: string[] | undefined): AgentToolsCardRow[] {
+  if (!manual?.length || rows.some((row) => row.manual !== undefined)) return rows;
+  return rows.map((row) => ({
+    ...row,
+    manual: manual.find((line) => line.trim().split(/\s+/)[0] === row.id) ?? null,
+  }));
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      className="agent-tools-check"
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.8 7.4 5.7 10.3 11.2 4.2" />
+    </svg>
+  );
+}
+
+function Chevron() {
+  return (
+    <svg
+      className="bg-shelf-chevron"
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m4.2 6.2 3.8 3.8 3.8-3.8" />
+    </svg>
+  );
 }
 
 export function AgentToolsCard() {
   const store = useStore();
   const [state, setState] = useCardMemory<AgentToolsCardState>("agentTools");
   const [busy, setBusy] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const [copiedLine, setCopiedLine] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // One read when the card first mounts (it writes nothing).
@@ -77,8 +134,18 @@ export function AgentToolsCard() {
     }, 1800);
   };
 
-  const rows = state?.rows ?? [];
-  const manual = state?.manual ?? [];
+  const toggle = (id: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const rows = withLines(state?.rows ?? [], state?.manual);
+  const installed = rows.filter((row) => row.installed !== false);
+  const hidden = rows.length - installed.length;
+  const shown = showAll ? rows : installed;
   const on = state?.choice !== "off";
   const working = busy || (state?.applying ?? false);
 
@@ -113,18 +180,20 @@ export function AgentToolsCard() {
               </div>
             </div>
           </div>
-        ) : rows.length === 0 ? (
-          <div className="rows">
-            <div className="row">
-              <div className="empty" data-agent-tools-none="">
-                {t("settingsWindow.agentTools.none")}
-              </div>
-            </div>
-          </div>
         ) : (
           <div className="rows">
-            {rows.map((row) => {
-              const pill = statusPillFor(row.state);
+            {installed.length === 0 && !showAll && (
+              <div className="row">
+                <div className="empty" data-agent-tools-none="">
+                  {t("settingsWindow.agentTools.none")}
+                </div>
+              </div>
+            )}
+            {shown.map((row) => {
+              const pill = statusPillFor(row);
+              const hasOutside = Boolean(row.manual || row.manualNote);
+              const expanded = open.has(row.id);
+              const isCopied = row.manual != null && copiedLine === row.manual;
               return (
                 <div
                   key={row.id}
@@ -141,29 +210,55 @@ export function AgentToolsCard() {
                     </div>
                     <div className="row-control accounts-buttons">
                       <span
-                        className={pill.warn ? "agent-tools-status badge-warning" : "agent-tools-status"}
+                        className={
+                          pill.status === "warning" ? "agent-tools-status badge-warning" : "agent-tools-status"
+                        }
                         data-status={pill.status}
                       >
-                        {pill.status === "success" && (
-                          <svg
-                            className="agent-tools-check"
-                            width="14"
-                            height="14"
-                            viewBox="0 0 14 14"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.75"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                          >
-                            <path d="M2.8 7.4 5.7 10.3 11.2 4.2" />
-                          </svg>
-                        )}
+                        {pill.status === "success" && <CheckIcon />}
                         {pill.label}
                       </span>
                     </div>
                   </div>
+                  {hasOutside && (
+                    <div className="agent-tools-outside">
+                      <Button
+                        bare
+                        type="button"
+                        className="devices-advanced-toggle"
+                        aria-expanded={expanded}
+                        data-agent-tools-action="outside"
+                        onClick={() => toggle(row.id)}
+                      >
+                        <span>{t("settingsWindow.agentTools.outside")}</span>
+                        <Chevron />
+                      </Button>
+                      {expanded &&
+                        (row.manual ? (
+                          <div className="agent-tools-manual-row" data-agent-tools-manual="">
+                            <code className="agent-tools-code font-mono selectable" data-agent-tools-manual-line="">
+                              {row.manual}
+                            </code>
+                            <Button
+                              type="button"
+                              variant="subtle"
+                              size="sm"
+                              className={isCopied ? "button agent-tools-copied" : "button"}
+                              data-agent-tools-action="copy"
+                              onClick={() => copyCommand(row.manual!)}
+                            >
+                              {isCopied
+                                ? t("settingsWindow.agentTools.manual.copied")
+                                : t("settingsWindow.agentTools.manual.copy")}
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="row-help" data-agent-tools-manual-note="">
+                            {row.manualNote}
+                          </div>
+                        ))}
+                    </div>
+                  )}
                   {row.leftover && (
                     <div className="accounts-body accounts-body-flush agent-tools-leftover">
                       <div className="agent-tools-leftover-head">
@@ -191,6 +286,23 @@ export function AgentToolsCard() {
                 </div>
               );
             })}
+            {hidden > 0 && (
+              <div className="row agent-tools-more-row">
+                <Button
+                  bare
+                  type="button"
+                  className="devices-advanced-toggle"
+                  aria-expanded={showAll}
+                  data-agent-tools-action="showAll"
+                  onClick={() => setShowAll((value) => !value)}
+                >
+                  <span>
+                    {showAll ? t("settingsWindow.agentTools.showInstalled") : t("settingsWindow.agentTools.showAll")}
+                  </span>
+                  <Chevron />
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
@@ -201,46 +313,6 @@ export function AgentToolsCard() {
           </div>
         )}
       </section>
-
-      {manual.length > 0 && (
-        <section className="group" data-agent-tools-manual="">
-          <h3 className="group-title">Use cmux Tools Outside cmux</h3>
-          <p className="accounts-sec-desc">Run a command in your terminal to connect agents started outside cmux.</p>
-          <div className="rows">
-            {manual.map((line) => {
-              const agent = parseManualAgent(line);
-              const isCopied = copiedLine === line;
-              return (
-                <div key={line} className="row agent-tools-manual-row">
-                  <div className="agent-tools-manual-head">
-                    <div className="agent-tools-manual-agent">
-                      {agent.id && (
-                        <span className="agent-tools-mini-icon" aria-hidden="true">
-                          <AgentMark agent={agent.id} size={16} />
-                        </span>
-                      )}
-                      <span className="row-title">{agent.label}</span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="subtle"
-                      size="sm"
-                      className={isCopied ? "button agent-tools-copied" : "button"}
-                      data-agent-tools-action="copy"
-                      onClick={() => copyCommand(line)}
-                    >
-                      {isCopied ? "Copied" : t("settingsWindow.agentTools.manual.copy")}
-                    </Button>
-                  </div>
-                  <code className="agent-tools-code font-mono selectable" data-agent-tools-manual-line="">
-                    {line}
-                  </code>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

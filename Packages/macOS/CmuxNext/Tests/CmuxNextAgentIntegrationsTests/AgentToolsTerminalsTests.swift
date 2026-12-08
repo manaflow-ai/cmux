@@ -15,8 +15,23 @@ struct AgentToolsTerminalsTests {
         ]}
         """
         let agents = try #require(AgentToolsAgent.agents(setupReport: Data(report.utf8)))
-        #expect(agents.map(\.state.rawValue) == ["terminals", "terminals"])
-        #expect(agents.map(\.id) == ["claude", "codex"])
+        #expect(agents.map(\.state.rawValue) == ["terminals", "terminals", "notInstalled"])
+        #expect(agents.map(\.id) == ["claude", "codex", "gemini"])
+        #expect(agents.filter(\.installed).map(\.id) == ["claude", "codex"])
+    }
+
+    /// Each agent carries its own outside-cmux line, or why it has none, and whether cmux's tools
+    /// reach it only in agent chats; an agent whose bridge refuses cmux's servers says so.
+    @Test func eachAgentCarriesItsOwnLineOrWhyNot() throws {
+        let report = #"{"clients": [{"id": "gemini", "name": "Gemini CLI", "installed": true, "state": "terminals", "in_cmux": "chats", "manual": "gemini mcp add --scope user cmux /x/cmux mcp serve", "manual_note": null}, {"id": "pi", "name": "Pi", "installed": false, "state": "not_applicable", "in_cmux": "chats", "manual": null, "manual_note": "Pi has no MCP support by design"}, {"id": "openclaw", "name": "OpenClaw", "installed": true, "state": "no_tools", "in_cmux": "never"}]}"#
+        let agents = try #require(AgentToolsAgent.agents(setupReport: Data(report.utf8)))
+        #expect(agents == [
+            AgentToolsAgent(id: "gemini", name: "Gemini CLI", state: .terminals, chatsOnly: true,
+                            manual: "gemini mcp add --scope user cmux /x/cmux mcp serve"),
+            AgentToolsAgent(id: "pi", name: "Pi", state: .notInstalled, installed: false, chatsOnly: true,
+                            manualNote: "Pi has no MCP support by design"),
+            AgentToolsAgent(id: "openclaw", name: "OpenClaw", state: .noTools),
+        ])
     }
 
     /// Only `terminals` gives the agent cmux's tools; before the person's yes an agent is ready.

@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No Claude Code or Codex found on this Mac."
+            "value" : "No coding agents found on this Mac."
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لم يُعثر على Claude Code أو Codex على هذا الـ Mac."
+            "value" : "لم يُعثر على وكلاء برمجة على هذا الـ Mac."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Na ovom Macu nema Claude Codea ni Codexa."
+            "value" : "Na ovom Macu nisu pronađeni agenti za kodiranje."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hverken Claude Code eller Codex fundet på denne Mac."
+            "value" : "Der blev ikke fundet nogen kodeagenter på denne Mac."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Weder Claude Code noch Codex auf diesem Mac gefunden."
+            "value" : "Auf diesem Mac wurden keine Coding-Agenten gefunden."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se encontró Claude Code ni Codex en este Mac."
+            "value" : "No se encontraron agentes de código en este Mac."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ni Claude Code ni Codex trouvés sur ce Mac."
+            "value" : "Aucun agent de code trouvé sur ce Mac."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Né Claude Code né Codex trovati su questo Mac."
+            "value" : "Nessun agente di programmazione trovato su questo Mac."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この Mac に Claude Code も Codex もありません。"
+            "value" : "この Mac にコーディングエージェントが見つかりません。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "រកមិនឃើញ Claude Code ឬ Codex នៅលើ Mac នេះទេ។"
+            "value" : "រកមិនឃើញភ្នាក់ងារសរសេរកូដនៅលើ Mac នេះទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 Mac에서 Claude Code나 Codex를 찾지 못했습니다."
+            "value" : "이 Mac에서 코딩 에이전트를 찾을 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verken Claude Code eller Codex funnet på denne Macen."
+            "value" : "Fant ingen kodeagenter på denne Macen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Na tym Macu nie znaleziono Claude Code ani Codex."
+            "value" : "Nie znaleziono agentów kodujących na tym Macu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhum Claude Code ou Codex encontrado neste Mac."
+            "value" : "Nenhum agente de código encontrado neste Mac."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На этом Mac нет ни Claude Code, ни Codex."
+            "value" : "На этом Mac не найдено агентов для кода."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่พบ Claude Code หรือ Codex ใน Mac เครื่องนี้"
+            "value" : "ไม่พบเอเจนต์เขียนโค้ดบน Mac เครื่องนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu Mac’te Claude Code veya Codex bulunamadı."
+            "value" : "Bu Mac'te kodlama ajanı bulunamadı."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На цьому Mac немає ні Claude Code, ні Codex."
+            "value" : "На цьому Mac не знайдено агентів для коду."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không tìm thấy Claude Code hay Codex trên máy Mac này."
+            "value" : "Không tìm thấy tác tử lập trình nào trên Mac này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这台 Mac 上没有找到 Claude Code 或 Codex。"
+            "value" : "在这台 Mac 上未找到编程代理。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "這台 Mac 上沒有找到 Claude Code 或 Codex。"
+            "value" : "在這台 Mac 上找不到程式設計代理。"
           }
         }
       }
