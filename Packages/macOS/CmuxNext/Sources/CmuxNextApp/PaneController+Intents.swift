@@ -443,8 +443,8 @@ extension PaneController {
         }
         // A browser tab offers the engine it is not on.
         let other: ActionID = tab.browserEngine == BrowserEngineTag.cef.rawValue ? "browser.openInChromium" : "browser.openInWebKit"
-        // Terminal themes and keep-running do not apply to a page.
-        let entries = registry.contextMenuEntries(for: .tab, removing: kept.union([other, "terminal.setTheme", "terminal.clearTheme", "terminal.keep", TabRestart.action, CloudMove.action, CloudBringBack.action]))
+        // Keep-running does not apply to a page.
+        let entries = registry.contextMenuEntries(for: .tab, removing: kept.union([other, "terminal.keep", TabRestart.action, CloudMove.action, CloudBringBack.action]))
         return registry.makeContextMenu(for: .tab, target: target, entries: entries, implied: .browserFocused, arguments: arguments, customize: true, machineID: machineID)
     }
 
@@ -459,7 +459,7 @@ extension PaneController {
                                     sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
                                     registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID)
             if selection.count <= 1 { prependOwnRows(to: menu, tab: id.rawValue, model: tab(id)) }
-            return menu.themeRows(in: view.themeScope.fullStrength)
+            return (services.agentTabs.isAgentTab(id.rawValue, machine: daemon.machineID) ? menu.namingAgentChatLink() : menu).themeRows(in: view.themeScope.fullStrength)
         case .group(let group), .savedGroup(let group):
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }
             return registry.makeContextMenu(for: .tabGroup, target: ActionTargetRef(kind: .tabGroup, id: group.rawValue),

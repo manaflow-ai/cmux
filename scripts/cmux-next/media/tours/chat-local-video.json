@@ -1,0 +1,152 @@
+{
+  "title": "Agent chat: a screen recording an agent sends shows its first frame and length and plays on a click",
+  "settings": {
+    "appearance": {
+      "theme": "light:Soft Blue Light,dark:Soft Blue"
+    }
+  },
+  "steps": [
+    {
+      "title": "chat: a new agent chat",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "palette.newAgentChat",
+          "focus": true
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "reply: the agent sends a screen recording it just made, on a line of its own (debug fixture \"video\")",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "seed_rows",
+          "fixture": "video"
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "Light",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "light: the recording's first frame and length, ready to play",
+      "wait": 6,
+      "shot": {
+        "name": "light"
+      }
+    },
+    {
+      "title": "Dark",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "dark"
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "dark: the recording's first frame and length, ready to play",
+      "wait": 2,
+      "shot": {
+        "name": "dark"
+      }
+    },
+    {
+      "title": "A narrow window",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            760,
+            720
+          ]
+        }
+      },
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "narrow: the recording fits the column",
+      "wait": 2,
+      "shot": {
+        "name": "narrow"
+      }
+    },
+    {
+      "title": "A wide window again",
+      "rpc": {
+        "method": "debug.window_frame",
+        "params": {
+          "frame": [
+            80,
+            80,
+            1100,
+            720
+          ]
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "Light again",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "light"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "Click the recording's poster: it plays in place, with no Load click",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "click",
+          "selector": ".cv-media.is-video .cv-media__poster"
+        }
+      },
+      "wait": 2,
+      "shot": {
+        "name": "playing"
+      }
+    },
+    {
+      "title": "Still playing",
+      "wait": 2,
+      "shot": {
+        "name": "still-playing"
+      }
+    },
+    {
+      "title": "Back to the system appearance",
+      "rpc": {
+        "method": "debug.appearance",
+        "params": {
+          "mode": "system"
+        }
+      },
+      "wait": 1,
+      "shot": false
+    }
+  ]
+}
