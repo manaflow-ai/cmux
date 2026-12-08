@@ -11,7 +11,9 @@ import AppKit
     static func rows(_ list: SidebarListView, for key: SidebarRowKey, hidden: Set<SidebarRowKey>) -> [SidebarRow] {
         switch key {
         case .group:
-            return list.displayed.rows.filter { hidden.contains($0.key) }
+            // The hidden rows the list draws, in its order: each is looked up by its key, so the lift reads the
+            // group's rows and not every row of the list.
+            return hidden.compactMap { list.displayed.position(of: $0) }.sorted().map { list.displayed.rows[$0] }
         default:
             return list.displayed.row(for: key).map { [$0] } ?? []
         }
@@ -60,16 +62,35 @@ import AppKit
             return (view, line.drawsOverRows)
         }
         for (view, over) in lineViews where !over { container.addSubview(view) }
-        for row in rows {
-            let view = rowView(list, row)
-            let rowFrame = list.frame(for: row)
-            view.frame = rowFrame.offsetBy(dx: -block.minX, dy: -block.minY)
-            view.autoresizingMask = [.width]
-            container.addSubview(view)
-        }
         for (view, over) in lineViews where over { container.addSubview(view) }
+        // A row is drawn when it can first be seen (`SidebarLiftBlockView`): the cut card's rows, and the rows the
+        // list's window shows of the whole group now, while the card shrinks to its cut.
+        container.setRows(rows.map { row in
+            SidebarLiftBlockView.Row(frame: list.frame(for: row).offsetBy(dx: -block.minX, dy: -block.minY)) { [weak list] in
+                list.map { rowView($0, row) }
+            }
+        }, under: lineViews.first { $0.1 }?.0)
+        container.show(first: cardRows)
+        showRows(list, of: container, at: block.origin)
         return container
     }
+
+    /// The rows the cut card shows wherever it stands: a group's header and the three rows under it
+    /// (`SidebarGroupDragPlan.cardHeight`).
+    static let cardRows = 4
+
+    /// Gives the rows of `block` (a lifted group's content, standing at `origin` in the list) that the list's window
+    /// shows there their views. A list with nothing to cut it shows them all.
+    static func showRows(_ list: SidebarListView, of block: SidebarLiftBlockView, at origin: NSPoint) {
+        guard block.hasWaitingRows else { return }
+        let visible = list.visibleRect
+        guard !visible.isEmpty else { return block.showAll() }
+        block.show(visible.insetBy(dx: 0, dy: -reach).offsetBy(dx: -origin.x, dy: -origin.y))
+    }
+
+    /// How far past the list's window a lifted block's rows are drawn: the card moves and the list scrolls a little
+    /// before the next look at it.
+    private static let reach: CGFloat = 120
 
     /// A multi-selection's card (Leo 2026-11-08: "ours vs edge's group moving i think we need to make ours more like
     /// edge and chrome"): every selected row the list draws, stacked in `ids` order (the order the drop and the drag's
@@ -111,10 +132,4 @@ import AppKit
         (content as? GroupHeaderRowView)?.isEditing = false
         return content
     }
-}
-
-/// The lifted content of a block drag: a group's header and member rows.
-final class SidebarLiftBlockView: NSView {
-    nonisolated override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
