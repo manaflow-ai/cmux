@@ -454,7 +454,9 @@ public final class DesignSettings {
     public var sidebarSurface: SidebarSurface = .same
     /// `appearance.chromeStyle`: the window look whose defaults the finer
     /// keys refine (`ChromeStyle`).
-    public var chromeStyle: ChromeStyle = .default
+    public var chromeStyle: ChromeStyle = .flat {
+        didSet { if chromeStyle != oldValue { ThemeScope.app.store.repaintAll() } }
+    }
     /// `appearance.toolbarButtonStyle`: how a pane's top right buttons and the tab bar's + draw (`ToolbarButtonStyle`).
     public var toolbarButtonStyle: ToolbarButtonStyle = .standard
     /// `appearance.titleAreaContrast`: how strongly the chrome around the content (the titlebar, the tab

@@ -144,6 +144,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             importer: importerPayload,
             importerCanStart: importerModel.canStart,
             importerFlowProgress: importerModel.explainerProgress,
+            classicImport: .init(state.classicImport),
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
             density: state.model.makeItYours.choices.density,
             densities: state.model.makeItYours.densities.map { .init(id: $0.id, name: $0.name) },
@@ -151,14 +152,13 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             background: state.model.makeItYours.choices.background,
             backgrounds: backdropPayloads,
             cues: OnboardingSoundEngine.Cue.allCases.map { .init(id: $0.rawValue, label: $0.label) },
-            completedShortcuts: Array(state.completedShortcuts).sorted()
+            completedShortcuts: Array(state.completedShortcuts).sorted(),
+            featureFlags: state.featureFlags
         )
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
-        if op == "cmux.onboarding.state" {
-            return try Self.json(payload())
-        }
+        if op == "cmux.onboarding.state" { return try Self.json(payload()) }
         if op == "cmux.onboarding.focused" {
             state.model.agents.refresh(recheck: true)
             state.loadAgentIcons()
@@ -167,9 +167,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             }
             return [:]
         }
-        guard op == "cmux.onboarding.immersive" else {
-            throw PageError.unknownOp(op)
-        }
+        guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
         case "splashIntroMounted":
@@ -317,6 +315,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "importPasswordsCSV":
             state.sound.play(.interact)
             state.model.importer.importPasswordsFromCSV()
+        case "importClassic": state.startClassicImport()
         case "setWorkStyle":
             if let raw = params["value"]?.stringValue, let style = WorkStyle(rawValue: raw) {
                 state.model.makeItYours.setWorkStyle(style)
@@ -493,6 +492,7 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var importer: OnboardingPageState.Importer?
     var importerCanStart: Bool
     var importerFlowProgress: Double?
+    var classicImport: ImmersiveClassicImportPayload?
     var workStyle: String
     var density: String
     var densities: [DensityItem]
@@ -501,4 +501,5 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var backgrounds: [BackdropItem]
     var cues: [CueItem]
     var completedShortcuts: [String]
+    var featureFlags: OnboardingFeatureFlags
 }

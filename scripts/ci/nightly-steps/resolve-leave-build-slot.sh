@@ -60,16 +60,22 @@ leave() {
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
   yielded_to="$(newer_run_url "$1")"
-  # Not "${yielded_to:-...'s...}": macOS /bin/bash 3.2 reads an apostrophe inside ${...} in double quotes as a quote
-  # and the whole script stops parsing (signing-keychain-macos.yml bash32-syntax, after cmux#75676).
-  [[ -n "$yielded_to" ]] || yielded_to="the newer push's run"
   {
     echo "### Yielded, built nothing"
-    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` ($yielded_to); nothing from this run is published."
+    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` (${yielded_to:-the run of the newer push}); nothing from this run is published."
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to $yielded_to"
+  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to ${yielded_to:-the run of the newer push}"
   exit 0
 }
+# Another run can publish while this job waits for the signer. Recheck the resolved
+# source before starting the build. A running sibling cannot prove publication.
+if [[ -n "${IN_SLOT:-}" && -n "${BUILD_SHA:-}" ]] &&
+    bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$BUILD_SHA"; then
+  echo "superseded=true" >> "$GITHUB_OUTPUT"
+  echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
+  echo "::notice title=Nightly already published::the required feeds already contain $BUILD_SHA; leaving the signer slot"
+  exit 0
+fi
 current="$(next_head)"
 if moved "$current" && [[ -n "${LOOP_RETRY:-}" || "${SUPERSEDE_SKIP:-}" == 1 ]]; then
   leave "$current"
