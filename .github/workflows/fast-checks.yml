@@ -501,17 +501,19 @@ jobs:
             | sudo -n tee /etc/apt/apt.conf.d/99cmux-acquire-timeouts >/dev/null || true
           start=$SECONDS
           # A stalled mirror is not retried as is: run 48094139211 timed out its first try with one
-          # "Ign:" package every 30 s from the runner's preset mirror, and its retry found that apt
-          # still holding the dpkg lock. The second try stops the first apt and uses archive.ubuntu.com.
-          if ! timeout --kill-after=15 210 "$pw" install-deps "${browsers[@]}"; then
+          # "Ign:" package every 30 s from the runner's preset mirror, and its retry found the first
+          # apt still holding the dpkg lock: timeout(1) had signalled sudo, whose command runs in its
+          # own session. So timeout runs as root, inside sudo, where its process group holds apt, and
+          # the second try uses archive.ubuntu.com.
+          deps() { sudo -n env "PATH=$PATH" timeout --kill-after=15 210 "$pw" install-deps "${browsers[@]}"; }
+          if ! deps; then
             echo "::warning title=Playwright setup::host library install (${browsers[*]}), attempt 1, past its 210 s limit or failed; retrying on archive.ubuntu.com"
-            sudo -n pkill -x apt-get || true
             for _ in $(seq 30); do pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break; sleep 1; done
             sudo -n timeout 120 dpkg --configure -a || true
             sudo -n sed -i -E -e 's#mirror\+file:[^ ]+#http://archive.ubuntu.com/ubuntu/#g' \
               -e 's#https?://[a-z0-9.-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?#http://archive.ubuntu.com/ubuntu/#g' \
               /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
-            timeout --kill-after=15 210 "$pw" install-deps "${browsers[@]}" || {
+            deps || {
               echo "::error title=Playwright setup::apt could not install the host libraries for ${browsers[*]} in two 210 s tries, the second on archive.ubuntu.com (a stalled package mirror shows as Ign: lines above)"
               exit 1
             }
