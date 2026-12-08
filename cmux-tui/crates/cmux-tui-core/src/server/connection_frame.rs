@@ -207,6 +207,9 @@ fn handle_frame(
     if let Some(keep_open) = scripts::try_handle(mux, client, message, writer) {
         return keep_open;
     }
+    if let Some(keep_open) = action_history::try_handle(mux, client, message, writer) {
+        return keep_open;
+    }
     #[cfg(unix)]
     if let Some(keep_open) = fs_wire::try_handle(mux, client, message, writer) {
         return keep_open;

@@ -97,6 +97,7 @@ extension ActionRegistry {
             }
         }
         runObserver?(id, handed)
+        for observer in actionRunObservers { observer(id, handed) }
     }
 }
 #endif

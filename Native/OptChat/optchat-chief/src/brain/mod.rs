@@ -252,9 +252,14 @@ pub enum Input {
         id: String,
         into_chief_group: bool,
     },
-    /// Workspace `key` is gone (it could not open, or the user closed it): the
-    /// next `control show|hide` opens a new one.
+    /// Workspace `key` is gone (it could not open, or the user closed it).
     SubagentWorkspaceFailed {
+        id: String,
+        key: String,
+    },
+    /// The action journal confirmed the user closed workspace `key`: do not
+    /// retire its slot key or silently reopen/recreate it.
+    SubagentWorkspaceUserClosed {
         id: String,
         key: String,
     },
@@ -2007,6 +2012,9 @@ impl Brain {
                 self.sub_workspace_slot(&id, name, slot)
             }
             Input::SubagentWorkspaceFailed { id, key } => self.sub_workspace_failed(&id, &key),
+            Input::SubagentWorkspaceUserClosed { id, key } => {
+                self.sub_workspace_user_closed(&id, &key)
+            }
             Input::SubagentWorkspaceMoved {
                 id,
                 into_chief_group,

@@ -121,6 +121,8 @@ final class AppServices {
     let cloudEnvironmentSwitch = CloudEnvironmentSwitch()
     /// This build's error journal (nothing reads its logs at rest): Help > Copy Logs reads it.
     var errorJournal: ErrorJournalService?
+    /// Lock-free user and agent action journal (`cmux history`).
+    private(set) lazy var actionJournal = ActionJournalService(environment: environment)
     /// Agents' and scripts' Cloud machine creates waiting on the person in every window's sidebar card.
     let machineAsks = SidebarAsks()
     /// Set and Clear Space Terminal Defaults…: one run at a time per space.
@@ -844,15 +846,27 @@ final class AppServices {
         browserHost = AppBrowserHost(services: self)
         browserHost?.start()
         notifications.start(services: self)
-        keyRouter.onTyping = { [weak self] window in self?.notifications.noteTyping(in: window) }
+        actionJournal.install(on: self)
+        emptyWorkspaces.isWorkspaceClosedByUser = { [weak self] key in
+            self?.actionJournal.journal.wasWorkspaceClosedByUser(workspaceKey: key.rawValue) == true
+        }
+        keyRouter.onTyping = { [weak self] window in
+            guard let self else { return }
+            self.notifications.noteTyping(in: window)
+            self.actionJournal.noteTyping(in: window, services: self)
+        }
         // Builds with the detector (Nightly, bench, Debug) log each new main-thread blocking site once
         // (kind + image UUID + offset frames only); Release compiles the detector out and this does nothing.
         blocking.install(sink: BlockingLogSink())
         (NSApp as? CmuxApplication)?.mouseDownObserver = { [weak self] event in
             let app = NSApp as? CmuxApplication
+            let synthetic = app?.currentEventIsSynthetic ?? false
             self?.notifications.noteMouseDown(in: event.window, at: event.locationInWindow, left: event.type == .leftMouseDown,
                                               screen: event.type == .leftMouseDown ? app?.mouseDownScreenLocation : nil,
-                                              synthetic: app?.currentEventIsSynthetic ?? false)
+                                              synthetic: synthetic)
+            if let self {
+                self.actionJournal.noteMouseDown(event: event, synthetic: synthetic, services: self)
+            }
             self?.browserHost?.noteInput(event)
             // A click anywhere ends link hints and a waiting chord (it may move the keyboard).
             self?.linkHints.cancel()

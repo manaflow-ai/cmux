@@ -395,6 +395,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // The window focus rules (cmux-focus-core) run in-process over the app FFI.
                 "CCmuxAppFFI",
                 "CmuxNextAccounts",
+                "CmuxNextActionJournal",
                 "CmuxNextActions",
                 "CmuxNextAgentActivity",
                 "CmuxNextAgentCursor",
@@ -2430,6 +2431,18 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextCompatTests",
             dependencies: ["CmuxNextCompat"],
             swiftSettings: uiSwiftSettings
+        ),
+        // The user & agent action journal (`cmux history`): lock-free ring buffer flushed
+        // off the main actor to size-rotated append-only JSONL files.
+        .target(
+            name: "CmuxNextActionJournal",
+            dependencies: ["CmuxNextCompat"],
+            swiftSettings: daemonSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextActionJournalTests",
+            dependencies: ["CmuxNextActionJournal"],
+            swiftSettings: daemonSwiftSettings
         ),
         // The error journal (`cmux errors`): one bounded, deduplicated NDJSON log of the
         // app's warnings, errors, faults and crashes, written off the main actor.

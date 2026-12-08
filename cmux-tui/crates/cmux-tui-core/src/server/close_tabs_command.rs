@@ -35,6 +35,28 @@ pub(super) fn run(
         "close-tabs takes at most {MAX_CLOSE_TABS_SURFACES} surfaces"
     );
     let surfaces = resolve_tab_refs(mux, surfaces)?;
+    let tab_snapshots: Vec<(Option<String>, Option<String>, Option<String>, Option<String>)> = mux
+        .with_state(|state| {
+            surfaces
+                .iter()
+                .map(|surface_id| {
+                    let tab_id =
+                        state.resource_indexes.tab_ids.get(surface_id).map(ToString::to_string);
+                    let term_id = state
+                        .surfaces
+                        .get(surface_id)
+                        .and_then(|s| s.terminal_public_id())
+                        .map(|t| t.as_str().to_owned());
+                    let ws_info = state
+                        .pane_of(*surface_id)
+                        .and_then(|pane| state.screen_of(pane))
+                        .and_then(|(ws_idx, _)| state.workspaces.get(ws_idx))
+                        .map(|ws| (ws.public_id.to_string(), ws.key.clone()));
+                    let (ws_id, ws_key) = ws_info.unzip();
+                    (ws_id, ws_key, tab_id, term_id)
+                })
+                .collect()
+        });
     let outcome = mux.close_tabs_for_with_sizing(
         surfaces,
         end_terminals,
@@ -42,6 +64,26 @@ pub(super) fn run(
         close_sizing,
         &workspace_mutation,
     )?;
+    if !outcome.replayed {
+        for (ws_id, ws_key, tab_id, term_id) in tab_snapshots {
+            if tab_id.is_some() || term_id.is_some() {
+                mux.action_journal.record_mutation(
+                    crate::action_journal::ActionKind::Close,
+                    "tab",
+                    "tab.close",
+                    &workspace_mutation.actor,
+                    &workspace_mutation.origin,
+                    ws_id,
+                    ws_key,
+                    tab_id,
+                    None,
+                    term_id,
+                    None,
+                    None,
+                );
+            }
+        }
+    }
     let mut reply = json!({
         "closed": outcome.closed(),
         "terminals": batch_close_terminals_json(&outcome),

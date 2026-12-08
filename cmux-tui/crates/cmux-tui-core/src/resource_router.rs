@@ -5,6 +5,7 @@
 
 use cmux_json::JsonSet as _;
 
+mod action_record;
 mod auxiliary;
 mod browser_engine;
 pub(crate) mod browser_import;
@@ -151,7 +152,11 @@ pub(crate) fn handle_parsed_resource_request(
     let operation = request.envelope.operation;
     // Opt-in usage patterns: the operation's wire name (a catalog constant), one atomic load when off.
     cmux_usage_patterns::count("operation", operation.wire_name());
+    let tracked = action_record::begin(mux, &request);
     let result = validate_operation_outcome(operation, dispatch_resource_request(mux, request));
+    if let (Some(tracked), Ok(outcome)) = (tracked, &result) {
+        action_record::finish(mux, tracked, outcome);
+    }
     match result {
         Ok(result) => ResponseEnvelope::success(id, result),
         Err(error) => ResponseEnvelope::failure(id, error),

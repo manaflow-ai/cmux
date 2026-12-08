@@ -33,6 +33,7 @@ pub(super) use run::{
     safe_to_resend,
 };
 
+pub(super) mod action_history;
 mod agent_open;
 mod batch;
 pub(super) mod call;
@@ -174,6 +175,8 @@ pub(super) enum AppCommand {
         /// `open -`: stop at the first failed URL.
         stop_on_failure: bool,
     },
+    /// `cmux history [--since ...] [--kind ...] [--actor ...] [--json]`: action journal.
+    ActionHistory(action_history::Request),
     /// `app call`: one method of a debug build (app/call.rs).
     DebugCall {
         method: String,
@@ -613,6 +616,9 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
             let wait = events::EventsWait { until, timeout };
             AppCommand::Events { params: Value::Object(params), wait }
         }
+        // User & agent action journal: `cmux history [--since 1h] [--kind close] [--actor user] [--json]`.
+        ("history", None | Some("actions")) => action_history::parse(rest)?,
+        ("history", Some(arg)) if arg.starts_with('-') => action_history::parse(rest)?,
         // Alias of `home invite-to-team`.
         ("team", Some("invite")) => {
             run_action("home invite-to-team", rest.get(1..).unwrap_or_default(), ActionName::Cli)?
@@ -999,6 +1005,9 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
         return Ran::Done(command.run(global));
     }
     match &command {
+        AppCommand::ActionHistory(request) => {
+            return Ran::Done(action_history::run(global, request));
+        }
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, command)),
         AppCommand::Live(command) => {
@@ -1176,6 +1185,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::Right { params, then } => return right::run(global, stream, params, *then),
         AppCommand::PasskeyWait { params, limit } => {
             return Ran::Done(passkey::run(global, stream, &params, limit));
+        }
+        AppCommand::ActionHistory(request) => {
+            return Ran::Done(action_history::run(global, &request));
         }
         AppCommand::Version => return Ran::Done(version::run(global)),
         AppCommand::Nightly(command) => return Ran::Done(nightly::run(global, &command)),

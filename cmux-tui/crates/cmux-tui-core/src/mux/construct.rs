@@ -213,6 +213,9 @@ impl Mux {
         let launch_identity = crate::launch_credential::LaunchIdentity::load(
             registry.session_journal_database_path().as_deref().and_then(Path::parent),
         );
+        let action_journal = crate::action_journal::ActionJournal::open(
+            registry.session_journal_database_path().as_deref().and_then(Path::parent),
+        );
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.
@@ -512,6 +515,7 @@ impl Mux {
             #[cfg(unix)]
             shell_runs: crate::shell_runs::ShellRuns::default(),
             history: crate::history_ops::HistoryHost::default(),
+            action_journal,
             surface_operation_admission: Arc::new(
                 crate::worker_admission::ServerSurfaceOperationAdmission::new(lane_on),
             ),

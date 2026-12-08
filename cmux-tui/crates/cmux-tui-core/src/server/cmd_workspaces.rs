@@ -150,14 +150,45 @@ pub(super) fn create_workspace(
         first_tab.validate()?;
     }
     let workspace_mutation = workspace_mutation(mux, client, &mutation)?;
+    if let Some(requested_key) = key.as_deref()
+        && !crate::action_journal::is_user_mutation(&workspace_mutation)
+        && mux.action_journal.was_workspace_closed_by_user(None, Some(requested_key))
+    {
+        anyhow::bail!(
+            "refused: workspace {requested_key} was closed by the user; do not recreate it without an explicit user ask"
+        );
+    }
     let placement = mux.create_empty_workspace_with_mutation(
-        name,
+        name.clone(),
         key,
         mutation.expected_generation.as_deref(),
         mutation.expected_revision,
         &workspace_mutation,
         explicit_name,
     )?;
+    if !placement.replayed {
+        let ws_public_id = mux.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .find(|ws| ws.id == placement.workspace)
+                .map(|ws| ws.public_id.to_string())
+        });
+        mux.action_journal.record_mutation(
+            crate::action_journal::ActionKind::Open,
+            "workspace",
+            "workspace.create",
+            &workspace_mutation.actor,
+            &workspace_mutation.origin,
+            ws_public_id,
+            Some(placement.key.clone()),
+            None,
+            None,
+            None,
+            name,
+            None,
+        );
+    }
     // `workspace-first-tab-v1`: the first tab in the same request. A replayed
     // create replays a keyed tab and makes no second unkeyed one; a tab that
     // cannot be made takes the workspace this request made back.
@@ -209,6 +240,29 @@ pub(super) fn move_workspace(
         mutation.expected_revision,
         &workspace_mutation,
     )?;
+    if result.changed && !result.replayed {
+        let ws_public_id = mux.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .find(|ws| Some(ws.id) == result.workspace)
+                .map(|ws| ws.public_id.to_string())
+        });
+        mux.action_journal.record_mutation(
+            crate::action_journal::ActionKind::Move,
+            "workspace",
+            "workspace.move",
+            &workspace_mutation.actor,
+            &workspace_mutation.origin,
+            ws_public_id,
+            Some(result.key.clone()),
+            None,
+            None,
+            None,
+            None,
+            result.index.map(|i| format!("index={i}")),
+        );
+    }
     let (registry_id, generation) = mux.registry_identity();
     Ok(json!({
         "workspace": result.workspace,
@@ -255,6 +309,36 @@ pub(super) fn set_workspace_metadata(
         mutation.expected_revision,
         &workspace_mutation,
     )?;
+    if result.changed
+        && !result.replayed
+        && let Some(is_pinned) = pinned
+    {
+        let ws_public_id = mux.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .find(|ws| Some(ws.id) == result.workspace)
+                .map(|ws| ws.public_id.to_string())
+        });
+        mux.action_journal.record_mutation(
+            if is_pinned {
+                crate::action_journal::ActionKind::Pin
+            } else {
+                crate::action_journal::ActionKind::Unpin
+            },
+            "workspace",
+            if is_pinned { "workspace.pin" } else { "workspace.unpin" },
+            &workspace_mutation.actor,
+            &workspace_mutation.origin,
+            ws_public_id,
+            Some(result.key.clone()),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+    }
     let presentation = mux.presentation_snapshot();
     let record = presentation.workspace(&result.key).cloned().unwrap_or_default();
     let (registry_id, generation) = mux.registry_identity();
@@ -398,6 +482,29 @@ pub(super) fn close_workspace(
         anyhow::bail!("bad request: close-workspace takes a reason only with end_terminals");
     }
     let workspace_mutation = workspace_mutation(mux, client, &mutation)?;
+    let snapshot_before = mux.with_state(|state| {
+        let ws = workspace.and_then(|id| state.workspaces.iter().find(|w| w.id == id)).or_else(
+            || key.as_deref().and_then(|k| state.workspaces.iter().find(|w| w.key == k)),
+        )?;
+        let mut tabs = Vec::new();
+        for screen in &ws.screens {
+            for pane_id in screen.root.pane_ids_vec() {
+                if let Some(pane) = state.panes.get(&pane_id) {
+                    for surface_id in &pane.tabs {
+                        let tab_id =
+                            state.resource_indexes.tab_ids.get(surface_id).map(ToString::to_string);
+                        let term_id = state
+                            .surfaces
+                            .get(surface_id)
+                            .and_then(|s| s.terminal_public_id())
+                            .map(|t| t.as_str().to_owned());
+                        tabs.push((tab_id, term_id));
+                    }
+                }
+            }
+        }
+        Some((ws.public_id.to_string(), ws.key.clone(), ws.name.clone(), tabs))
+    });
     let (result, closed_ids) = if ending.terminals {
         let (result, outcome) = mux.close_workspace_ending_terminals_for(
             workspace,
@@ -421,6 +528,44 @@ pub(super) fn close_workspace(
         )?;
         (result, None)
     };
+    if result.changed && !result.replayed {
+        let (ws_id, ws_key, ws_title, member_tabs) = snapshot_before
+            .unwrap_or_else(|| (String::new(), result.key.clone(), String::new(), Vec::new()));
+        let ws_id_opt = (!ws_id.is_empty()).then_some(ws_id);
+        let title_opt = (!ws_title.is_empty()).then_some(ws_title);
+        mux.action_journal.record_mutation(
+            crate::action_journal::ActionKind::Close,
+            "workspace",
+            "workspace.close",
+            &workspace_mutation.actor,
+            &workspace_mutation.origin,
+            ws_id_opt.clone(),
+            Some(ws_key.clone()),
+            None,
+            None,
+            None,
+            title_opt,
+            None,
+        );
+        for (tab_id, term_id) in member_tabs {
+            if tab_id.is_some() || term_id.is_some() {
+                mux.action_journal.record_mutation(
+                    crate::action_journal::ActionKind::Close,
+                    "tab",
+                    "workspace.close.member",
+                    &workspace_mutation.actor,
+                    &workspace_mutation.origin,
+                    ws_id_opt.clone(),
+                    Some(ws_key.clone()),
+                    tab_id,
+                    None,
+                    term_id,
+                    None,
+                    None,
+                );
+            }
+        }
+    }
     let (registry_id, generation) = mux.registry_identity();
     let mut reply = json!({
         "workspace": result.workspace,
@@ -514,12 +659,35 @@ pub(super) fn rename_workspace(
     let result = mux.rename_workspace_with_name_authority(
         workspace,
         key.as_deref(),
-        name,
+        name.clone(),
         &name_authority,
         mutation.expected_generation.as_deref(),
         mutation.expected_revision,
         &workspace_mutation,
     )?;
+    if result.changed && !result.replayed {
+        let ws_public_id = mux.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .find(|ws| Some(ws.id) == result.workspace)
+                .map(|ws| ws.public_id.to_string())
+        });
+        mux.action_journal.record_mutation(
+            crate::action_journal::ActionKind::Rename,
+            "workspace",
+            "workspace.rename",
+            &workspace_mutation.actor,
+            &workspace_mutation.origin,
+            ws_public_id,
+            Some(result.key.clone()),
+            None,
+            None,
+            None,
+            Some(name),
+            None,
+        );
+    }
     let (registry_id, generation) = mux.registry_identity();
     Ok(json!({
         "workspace": result.workspace,

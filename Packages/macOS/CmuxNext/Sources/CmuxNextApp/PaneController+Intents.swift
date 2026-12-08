@@ -18,21 +18,109 @@ import os
 extension PaneController {
     func handle(_ intent: TabStripIntent) {
         switch intent {
-        case .select(let id): select(id)
-        case .close(let id, _): CloseUndoToasts.close(in: self, [id])
-        case .closeOthers(let keep): CloseUndoToasts.close(in: self, stripModel.closedByCloseOthers(keeping: keep), selecting: stripModel.selectionKeeping(keep))
+        case .select(let id):
+            services.actionJournal.recordUIEvent(
+                kind: .focus,
+                targetKind: "tab",
+                actionID: "tabStrip.select",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id
+            )
+            select(id)
+        case .close(let id, _):
+            services.actionJournal.recordUIEvent(
+                kind: .close,
+                targetKind: "tab",
+                actionID: "tabStrip.close",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id
+            )
+            CloseUndoToasts.close(in: self, [id])
+        case .closeOthers(let keep):
+            let closing = stripModel.closedByCloseOthers(keeping: keep)
+            for id in closing {
+                services.actionJournal.recordUIEvent(
+                    kind: .close,
+                    targetKind: "tab",
+                    actionID: "tabStrip.closeOthers",
+                    workspaceID: state?.workspaceID,
+                    tabID: id.rawValue,
+                    paneID: paneKey,
+                    windowID: state?.id
+                )
+            }
+            CloseUndoToasts.close(in: self, closing, selecting: stripModel.selectionKeeping(keep))
         // Pinned tabs after `id` stay, as in Chrome.
-        case .closeToRight(let id): CloseUndoToasts.close(in: self, stripModel.closedByCloseToRight(of: id), selecting: stripModel.selectionKeeping(id))
-        case .reorder(let id, _, let to): StripOrder.reorder(id, to: to, in: self)
+        case .closeToRight(let id):
+            let closing = stripModel.closedByCloseToRight(of: id)
+            for closedID in closing {
+                services.actionJournal.recordUIEvent(
+                    kind: .close,
+                    targetKind: "tab",
+                    actionID: "tabStrip.closeToRight",
+                    workspaceID: state?.workspaceID,
+                    tabID: closedID.rawValue,
+                    paneID: paneKey,
+                    windowID: state?.id
+                )
+            }
+            CloseUndoToasts.close(in: self, closing, selecting: stripModel.selectionKeeping(id))
+        case .reorder(let id, _, let to):
+            services.actionJournal.recordUIEvent(
+                kind: .move,
+                targetKind: "tab",
+                actionID: "tabStrip.reorder",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id
+            )
+            StripOrder.reorder(id, to: to, in: self)
         case .reorderTabs(let order): StripOrder.reorder(toward: order, in: self)
         case .newTab(_, let opensWorkspace, let sameKind):
             StripNewTab.request(pane: paneKey, machineID: daemon.machineID, opensWorkspace: opensWorkspace, sameKind: sameKind) {
                 _ = services.registry.perform($0, invocation: $1)
             }
-        case .pin(let id), .unpin(let id): setPinned(id, pinned: { if case .pin = intent { true } else { false } }())
+        case .pin(let id), .unpin(let id):
+            let pinning: Bool = { if case .pin = intent { true } else { false } }()
+            services.actionJournal.recordUIEvent(
+                kind: pinning ? .pin : .unpin,
+                targetKind: "tab",
+                actionID: pinning ? "tabStrip.pin" : "tabStrip.unpin",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id
+            )
+            setPinned(id, pinned: pinning)
         case .rename(let id): rename(id)
-        case .renameCommitted(let id, let name): commitRename(id, name: name)
-        case .duplicate(let id): newTerminalTab(cwd: tab(id)?.cwd)
+        case .renameCommitted(let id, let name):
+            services.actionJournal.recordUIEvent(
+                kind: .rename,
+                targetKind: "tab",
+                actionID: "tabStrip.rename",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id,
+                title: name
+            )
+            commitRename(id, name: name)
+        case .duplicate(let id):
+            services.actionJournal.recordUIEvent(
+                kind: .open,
+                targetKind: "tab",
+                actionID: "tabStrip.duplicate",
+                workspaceID: state?.workspaceID,
+                tabID: id.rawValue,
+                paneID: paneKey,
+                windowID: state?.id
+            )
+            newTerminalTab(cwd: tab(id)?.cwd)
         // The speaker click runs Mute Tab, the menu's, palette's and CLI's one path.
         case .toggleAudioMute(let id):
             _ = services.registry.perform(BrowserTabAudio.toggleActionID,

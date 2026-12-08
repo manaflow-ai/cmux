@@ -341,6 +341,9 @@ pub struct QueuedStart {
     /// Messages the Chief told it while it was queued: they go in after
     /// its task.
     pub extra: Option<String>,
+    /// True when the user previously closed this subagent's workspace: resume
+    /// the session without opening a replacement workspace.
+    pub skip_workspace: bool,
 }
 
 /// Where cloud subagents run (plans/cmux-next/cloud-subagents-DESIGN.md):
@@ -1214,6 +1217,21 @@ impl Spawner {
         s: &SubagentSettings,
         peer: Option<&str>,
     ) -> Result<String, String> {
+        self.start_one_with_workspace(spawn, id, task, view, floor, s, peer, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_one_with_workspace(
+        &self,
+        spawn: &str,
+        id: &str,
+        task: &str,
+        view: &str,
+        floor: Option<&str>,
+        s: &SubagentSettings,
+        peer: Option<&str>,
+        skip_workspace: bool,
+    ) -> Result<String, String> {
         let began = Instant::now();
         let peer = peer.map(str::to_owned);
         // Claude only through acpmux's own Claude Code adapter (harness_gate).
@@ -1439,6 +1457,13 @@ impl Spawner {
         self.agents.start_prompt(&session, blocks, &prompt_id, tx)?;
         let _ = self.to_brain(Input::SubagentPrompted { id: id.to_owned() });
         self.forward_answer(id, &session, &prompt_id, rx);
+        if skip_workspace {
+            self.trace.emit(
+                "subagent.workspace.skipped_user_closed",
+                json!({"id": id, "spawn": spawn}),
+            );
+            return Ok("workspace skipped (previously closed by user)".to_owned());
+        }
         // The chat replays its history when the tab attaches, so the
         // workspace can follow the prompt.
         let Some(workspaces) = &self.workspaces else {
@@ -1770,7 +1795,7 @@ impl Spawner {
             None => w.task.clone(),
         };
         // Queued ones are local: a cloud subagent never queues.
-        match self.start_one(
+        match self.start_one_with_workspace(
             &w.spawn,
             id,
             &task,
@@ -1778,6 +1803,7 @@ impl Spawner {
             w.floor.as_deref(),
             &w.launch,
             None,
+            queued.skip_workspace,
         ) {
             Ok(note) => (self.log)(&format!("subagent {id} started from the queue: {note}")),
             Err(e) => fail(&e),

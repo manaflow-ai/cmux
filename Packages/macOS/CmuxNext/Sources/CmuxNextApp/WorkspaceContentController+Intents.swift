@@ -10,6 +10,15 @@ extension WorkspaceContentController {
     func handle(_ intent: LayoutIntent) {
         switch intent {
         case .focus(let pane):
+            services.actionJournal.recordUIEvent(
+                kind: .focus,
+                targetKind: "pane",
+                actionID: "layout.focusPane",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                paneID: pane.rawValue,
+                windowID: state.id
+            )
             // Mouse-down in a pane or layout keyboard navigation. A press in a workspace shown beside the focused one
             // (`sidebar.multiView`) focuses it first: a parked content's pane is not in the window's topology.
             if isParked, state.isOnScreenBeside(workspace.id) { services.windows.show(workspaceID: workspace.id, in: state) }
@@ -24,6 +33,15 @@ extension WorkspaceContentController {
             let commands = LayoutSizeCommands(wire, transaction: gestureTransactions.number(for: sizes.transaction), batch: daemon.supports(DaemonCapability.layoutSizesBatch.rawValue), expectedLayoutRevision: expectedRevision)
             sendGesture(sizes.transaction, label: commands.label, layoutSizing: isAutomatedSizing, sizeWrite: true) { try await commands.send(on: $0) }
         case .setColumnDock(_, let anyPane, let dock, let transaction):
+            services.actionJournal.recordUIEvent(
+                kind: dock != nil ? .pin : .unpin,
+                targetKind: "pane",
+                actionID: dock != nil ? "layout.dockColumn" : "layout.undockColumn",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                paneID: anyPane.rawValue,
+                windowID: state.id
+            )
             // Hidden until the daemon serves it; a stale intent rolls back.
             guard daemon.supports(DaemonCapability.dockColumns.rawValue), let handle = handles.panes[anyPane] else {
                 return layoutModel.rejectTransaction(transaction)
@@ -40,6 +58,15 @@ extension WorkspaceContentController {
         case .setRowHeights(let column, let heights, let fit):
             setRowHeights(column, heights: heights, fit: fit)
         case .newRow(let below, let height):
+            services.actionJournal.recordUIEvent(
+                kind: .split,
+                targetKind: "pane",
+                actionID: "layout.newRow",
+                workspaceID: workspace.id,
+                workspaceKey: workspace.key?.rawValue,
+                paneID: below.rawValue,
+                windowID: state.id
+            )
             guard daemon.supports(DaemonCapability.rows.rawValue), let handle = handles.panes[below] else {
                 return services.registry.refuse(daemon.missingCapabilityMessage(DaemonCapability.rows.rawValue))
             }

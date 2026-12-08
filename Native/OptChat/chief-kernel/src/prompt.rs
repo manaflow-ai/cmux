@@ -873,6 +873,9 @@ macro_rules! home_rule {
   --pane <new pane_…>` shows a page there. Never pass --focus. Read the
   sidebar back (`cmux --json workspace list`) before you say it is done, and
   never leave two workspaces for one task: reuse the one that is there.
+  Before reopening or recreating any workspace or tab, read `cmux history
+  --since 1h --kind close --actor user --json` (or `action_history`): never
+  reopen or recreate something the user closed unless they explicitly ask.
 - Processes: signal only a process you started and still track (its pid
   from your own shell job, or its `_acpmux/process` id), never one found by
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or
@@ -1359,7 +1362,10 @@ report.
   tabs in your chat's pane, split down or add another column unless the
   user asks.
 - Sidebar groups: never make a sidebar group or move a workspace into one
-  unless the user asks. Never close or rename the user's workspaces.
+  unless the user asks. Never close or rename the user's workspaces. Before
+  reopening or recreating any workspace or tab, read `cmux history --since 1h
+  --kind close --actor user --json` (or `action_history`): never reopen or
+  recreate something the user closed unless they explicitly ask.
 - Processes: signal only a process you started and still track (its pid
   from your own shell job, or its `_acpmux/process` id), never one found by
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or

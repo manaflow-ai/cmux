@@ -301,6 +301,7 @@ impl Brain {
             "the top of the sidebar".to_owned()
         };
         if let Some(key) = sub.workspace.clone() {
+            let ws_id = sub.ws_id.clone();
             let tx = self.tx.clone();
             let log = self.log.clone();
             std::thread::spawn(move || {
@@ -318,19 +319,32 @@ impl Brain {
                         }
                         outcome("done", text)
                     }
-                    // The user closed it: a show or hide opens a new one there.
+                    // If the user closed the workspace (confirmed by the action journal),
+                    // refuse to reopen/recreate it without an explicit user ask.
                     Err(e) if e.contains("does not list") => {
-                        let _ = tx.send(Input::SubagentWorkspaceFailed {
-                            id: id.clone(),
-                            key,
-                        });
-                        outcome(
-                            "noop",
-                            format!(
-                                "{id}'s workspace is gone (closed by the user?); control(action: \"{}\", id: \"{id}\") again opens a new one in {place}",
-                                if into_chief_group { "hide" } else { "show" }
-                            ),
-                        )
+                        if workspaces.was_closed_by_user(Some(&key), ws_id.as_deref()) {
+                            let _ = tx.send(Input::SubagentWorkspaceUserClosed {
+                                id: id.clone(),
+                                key,
+                            });
+                            outcome(
+                                "refused",
+                                format!(
+                                    "{id}'s workspace was closed by the user (recorded in `cmux history --kind close --actor user`); do not reopen or recreate it without an explicit user ask"
+                                ),
+                            )
+                        } else {
+                            let _ = tx.send(Input::SubagentWorkspaceFailed {
+                                id: id.clone(),
+                                key,
+                            });
+                            outcome(
+                                "noop",
+                                format!(
+                                    "{id}'s workspace is gone; check `cmux history --kind close --actor user` before reopening it"
+                                ),
+                            )
+                        }
                     }
                     Err(e) => {
                         log(&format!("subagent {id}: moving its workspace: {e}"));
@@ -342,6 +356,22 @@ impl Brain {
                 };
                 let _ = reply.send(answer);
             });
+            return;
+        }
+        let slot_key = sub.workspace_slot.as_ref().map(|s| s.key.as_str());
+        if sub.workspace_closed_by_user
+            || workspaces.was_closed_by_user(slot_key, sub.ws_id.as_deref())
+        {
+            if let Some(s) = self.state.sub_mut(&id) {
+                s.workspace_closed_by_user = true;
+            }
+            self.save();
+            let _ = reply.send(outcome(
+                "refused",
+                format!(
+                    "{id}'s workspace was closed by the user (see `cmux history --kind close --actor user`); do not reopen or recreate it without an explicit user ask"
+                ),
+            ));
             return;
         }
         let Some(session) = sub.session_id.clone() else {

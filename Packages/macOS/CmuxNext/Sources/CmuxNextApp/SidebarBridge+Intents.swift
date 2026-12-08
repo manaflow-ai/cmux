@@ -58,6 +58,16 @@ extension SidebarBridge {
         case .select(let id):
             // A placeholder row is no workspace: never claimed or shown.
             guard !model.isPlaceholder(id) else { return }
+            let selectedWorkspace = services.machines.workspace(id: id.rawValue)?.0
+            services.actionJournal.recordUIEvent(
+                kind: .focus,
+                targetKind: "workspace",
+                actionID: "sidebar.select",
+                workspaceID: id.rawValue,
+                workspaceKey: selectedWorkspace?.key?.rawValue,
+                windowID: state.id,
+                title: selectedWorkspace?.title
+            )
             model.apply(intent)
             // A pick in this window's sidebar shows here, also a workspace another window lists.
             services.windows.show(workspaceID: id.rawValue, in: state, from: .thisWindow)
@@ -74,11 +84,32 @@ extension SidebarBridge {
             services.windows.show(workspaceID: id.rawValue, in: state, from: .thisWindow)
             command("workspace.open_url", on: daemon, for: intent) { c in try await WorkspaceOpenURLClient(c).open(url, inWorkspace: resource) }
         case .reorder(let ids, let position):
+            if let first = ids.first {
+                let ws = services.machines.workspace(id: first.rawValue)?.0
+                services.actionJournal.recordUIEvent(
+                    kind: .move,
+                    targetKind: "workspace",
+                    actionID: "sidebar.reorder",
+                    workspaceID: first.rawValue,
+                    workspaceKey: ws?.key?.rawValue,
+                    windowID: state.id,
+                    title: ws?.title
+                )
+            }
             // A pending edit, as on the personal path: each command's echo shows no step between.
             SidebarDaemonReorder.reorder(ids, to: position, in: model.sections, edit: rows.edits.add(intent), bridge: self)
         case .rename(let id, let name):
             model.apply(intent)
             guard let (workspace, daemon) = services.machines.workspace(id: id.rawValue), let key = workspace.key else { return }
+            services.actionJournal.recordUIEvent(
+                kind: .rename,
+                targetKind: "workspace",
+                actionID: "sidebar.rename",
+                workspaceID: id.rawValue,
+                workspaceKey: key.rawValue,
+                windowID: state.id,
+                title: name
+            )
             command("rename-workspace", on: daemon, for: intent, change: .renameWorkspace(key: key, name: name)) { c in _ = try await c.renameWorkspace(key, to: name) }
         case .close(let ids):
             // The row's close button is an entrypoint of `closeWorkspace`, so it asks the same confirmation and ends the terminals too.

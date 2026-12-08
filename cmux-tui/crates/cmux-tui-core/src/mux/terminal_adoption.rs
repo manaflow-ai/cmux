@@ -222,7 +222,12 @@ impl Mux {
                     )?;
                     self.emit_terminal_registry_changed(&registry, revision);
                     terminal = Some(imported);
-                } else if orphan_hosts::recoverable(&options, &record_path, &record) {
+                } else if orphan_hosts::recoverable(&options, &record_path, &record)
+                    && !self
+                        .action_journal
+                        .was_workspace_closed_by_user(None, Some(&record.workspace_key))
+                    && !self.action_journal.was_surface_closed_by_user(&record.terminal_id)
+                {
                     match self.recover_orphan_terminal(&record, &mut recovery_workspace) {
                         Ok(recovered) => terminal = Some(recovered),
                         Err(error) => {

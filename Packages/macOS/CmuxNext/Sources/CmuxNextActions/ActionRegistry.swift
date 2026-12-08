@@ -199,6 +199,8 @@ public final class ActionRegistry {
     /// What the App's top pages mean for runs (``install(_:)``); nil: no top pages.
     @ObservationIgnored public internal(set) var topPageRules: ActionTopPageRules?
     /// Sees every handler run after it ran (the tips card's local usage flags).
+    /// Invoked after `runObserver` for each registered observer (for example, the action journal).
+    @ObservationIgnored public var actionRunObservers: [@MainActor (ActionID, ActionInvocation) -> Void] = []
     @ObservationIgnored public var runObserver: (@MainActor (ActionID, ActionInvocation) -> Void)?
     /// The key window's claim on a run (``KeyWindowRoute``), asked first by `perform` and menu validation.
     @ObservationIgnored public var keyWindowRoute: (@MainActor (ActionID, ActionInvocation) -> KeyWindowRoute?)?
