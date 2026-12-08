@@ -1792,6 +1792,19 @@ def test_cmux_tui_preflight_seeds_canonical_key_before_docs_skip():
     assert '--version v2-legacy "$SOURCE_COMMIT"' in inspect
 
 
+def test_public_manifest_verification_uses_overflow_after_special_routes() -> None:
+    artifacts = yaml.load(workflow("cmux-tui-artifacts.yml"), Loader=yaml.BaseLoader)
+    verify = artifacts["jobs"]["verify-publish"]
+    assert verify["runs-on"] == (
+        "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
+        " || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next'"
+        " || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl'"
+        " || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name"
+        " != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+    )
+    assert verify["permissions"] == {"contents": "read"}
+
+
 def test_feat_tip_adopts_missing_commit_manifest_and_cdn_gate_is_final():
     artifacts = workflow("cmux-tui-artifacts.yml")
     preflight = workflow_job(artifacts, "tree-preflight")
