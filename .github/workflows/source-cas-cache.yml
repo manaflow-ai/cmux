@@ -1,13 +1,13 @@
-name: Prism CI cache bucket
+name: Source CAS cache bucket
 
-# The Prism source cache: R2 bucket prism-ci-cache-next in the cmux account,
+# The Source CAS cache: R2 bucket source-cas-cache-next in the cmux account,
 # private; source-cas/v1/ objects expire after 30 days. Pushes check only.
 # A manual dispatch mints one bucket-scoped write token and uploads its S3
 # credential sealed to the dispatching host's RSA public key.
 on:
   push:
     branches: [feat-cmux-next]
-    paths: [.github/workflows/prism-ci-cache.yml, scripts/ci/prism-ci-cache-bucket.py, scripts/ci/repo-archive-store-bucket.py]
+    paths: [.github/workflows/source-cas-cache.yml, scripts/ci/source-cas-cache-bucket.py, scripts/ci/repo-archive-store-bucket.py]
   workflow_dispatch:
     inputs:
       seal_pubkey:
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: prism-ci-cache
+  group: source-cas-cache
   cancel-in-progress: false
 
 env:
@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /.gitmodules
-            scripts/ci/prism-ci-cache-bucket.py
+            scripts/ci/source-cas-cache-bucket.py
             scripts/ci/repo-archive-store-bucket.py
             scripts/ci/deadline_http.py
             .gitmodules
@@ -50,14 +50,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" = workflow_dispatch ]; then
-            python3 scripts/ci/prism-ci-cache-bucket.py create "$RUNNER_TEMP/sealed"
+            python3 scripts/ci/source-cas-cache-bucket.py create "$RUNNER_TEMP/sealed"
           else
-            python3 scripts/ci/prism-ci-cache-bucket.py check
+            python3 scripts/ci/source-cas-cache-bucket.py check
           fi
       - if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: prism-ci-cache-credentials.sealed
+          name: source-cas-cache-credentials.sealed
           path: ${{ runner.temp }}/sealed
           retention-days: 1
           if-no-files-found: error
