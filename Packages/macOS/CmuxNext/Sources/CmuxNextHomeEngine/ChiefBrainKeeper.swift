@@ -69,7 +69,7 @@ public final class ChiefBrainKeeper {
     @discardableResult
     public func ownerConnected(homeOpened: Bool) -> Bool {
         // concurrency-allow: one small stat per owner connect
-        let ranBefore = FileManager.default.fileExists(atPath: home.hostLock.path)
+        let ranBefore = FileManager.default.fileExists(atPath: home.hostMemory.path)
         let reply: HomeRules.KeeperEnsureReply? = try? HomeRules.chiefBrain(
             "keeper_owner_connected",
             HomeRules.KeeperOwnerConnectedRequest(homeOpened: homeOpened, hostRanBefore: ranBefore, keeper: view()))
