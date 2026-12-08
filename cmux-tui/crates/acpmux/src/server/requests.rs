@@ -81,7 +81,15 @@ fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcErro
             "hold attach kinds must contain at most 16 non-empty exact kinds",
         ));
     }
-    for name in ["limit", "afterSeq", "beforeSeq", "maxBytes", "toolOutputMaxBytes", "settled"] {
+    for name in [
+        "limit",
+        "afterSeq",
+        "beforeSeq",
+        "maxBytes",
+        "toolOutputMaxBytes",
+        "joinChunks",
+        "settled",
+    ] {
         if params.get(name).is_some() {
             return Err(RpcError::invalid_params(format!("hold attach does not accept {name}")));
         }
@@ -1840,9 +1848,7 @@ async fn dispatch_method(
                 }
                 // The VM provisioning exec (root) gives an unsigned daemon its key
                 // (`daemon/provision.rs`); an agent, the daemon's own user, never can.
-                (false, _)
-                    if matches!(conn.transport, Transport::LocalStream { provisioner: true }) =>
-                {
+                (false, _) if conn.transport.provisioner() => {
                     return hub.person.provision(key);
                 }
                 (false, _) => false,
@@ -3030,19 +3036,6 @@ async fn dispatch_method(
                 .await
                 .map_err(|e| RpcError::internal(format!("session search stopped: {e}")))?
         }
-        // What a chat said and did is its person's (C5): the local socket and the app only.
-        method::MUX_REVIEW_BRIEF => {
-            if !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
-                return Err(RpcError::method_not_found(method::MUX_REVIEW_BRIEF));
-            }
-            let s = hub.resolve(session_key(&params)?)?;
-            let root = params.get("root").and_then(Value::as_str).map(str::to_owned);
-            // A chat's first brief reads its log: off the runtime.
-            let hub = Arc::clone(hub);
-            tokio::task::spawn_blocking(move || hub.review_brief(&s, root.as_deref()))
-                .await
-                .map_err(|e| RpcError::internal(format!("review brief stopped: {e}")))?
-        }
         // Only the person writes the library: an agent's or a remote client's save could
         // replace a prompt the person types, or shadow one from `agentPane.savedPrompts`.
         method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => {
@@ -3493,8 +3486,9 @@ async fn dispatch_method(
             // Never a peer daemon's link, which attaches hidden for the people it carries.
             let quiet_hidden = params.get("quietHidden") == Some(&Value::Bool(true))
                 && conn.origin != Origin::Peer;
-            if params.get("hold") == Some(&Value::Bool(true)) {
-                let filter = hold_attach_filter(&params)?;
+            let subscribe = |event_stream, filter| {
+                // Opening a hibernated chat on screen wakes its agent, unless an earlier daemon
+                // hibernated it (`hub/idle.rs` `wake_for`); a CLI's read does not (`attach_shows`).
                 if attach_shows(conn, &params) {
                     hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
                     if person_asks(conn) {
@@ -3506,21 +3500,19 @@ async fn dispatch_method(
                     conn,
                     &s,
                     SubOpts {
-                        event_stream: true,
+                        event_stream,
                         filter,
                         hidden,
                         idle: !hidden && params.get("attending") == Some(&Value::Bool(false)),
-                        remote: false,
-                        remote_peer: None,
-                        remote_presence: None,
-                        rows: None,
                         omit_time_breakdown: omits_time_breakdown(&params),
                         quiet_hidden,
-                        left_out: 0,
-                        left_from: 0,
-                        stream_sent: 0,
+                        ..SubOpts::default()
                     },
                 );
+            };
+            if params.get("hold") == Some(&Value::Bool(true)) {
+                let filter = hold_attach_filter(&params)?;
+                subscribe(true, filter);
                 let detail = hub.session_detail(&s);
                 let last = s.meta().last_seq;
                 let presence = if view::a_link(conn) {
@@ -3559,35 +3551,7 @@ async fn dispatch_method(
             }
             let filter = crate::hub::EventFilter::parse(params.get("kinds"))?;
             let event_stream = params.get("eventStream").and_then(Value::as_bool).unwrap_or(false);
-            // Opening a hibernated chat on screen wakes its agent, unless an earlier daemon
-            // hibernated it (`hub/idle.rs` `wake_for`); a CLI's read does not (`attach_shows`).
-            if attach_shows(conn, &params) {
-                hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
-                // The person opening a held chat in the app lets it run (`hub/session_hold.rs`).
-                if person_asks(conn) {
-                    hub.release_session_hold_for_person(&s);
-                }
-            }
-            view::attach(
-                hub,
-                conn,
-                &s,
-                SubOpts {
-                    event_stream,
-                    filter: filter.clone(),
-                    hidden,
-                    idle: !hidden && params.get("attending") == Some(&Value::Bool(false)),
-                    remote: false,
-                    remote_peer: None,
-                    remote_presence: None,
-                    rows: None,
-                    omit_time_breakdown: omits_time_breakdown(&params),
-                    quiet_hidden,
-                    left_out: 0,
-                    left_from: 0,
-                    stream_sent: 0,
-                },
-            );
+            subscribe(event_stream, filter.clone());
             let settled_key = match settled {
                 Some((_, Some(view))) => {
                     let key = view.key.clone();
@@ -3620,7 +3584,8 @@ async fn dispatch_method(
             // `hub/tool_output_cut.rs`); live records always go whole.
             let page_filter = filter
                 .omitting_superseded(params.get("maxBytes").is_some_and(|b| !b.is_null()))
-                .cutting_tool_output(events::tool_output_max(&params));
+                .cutting_tool_output(events::tool_output_max(&params))
+                .joining_chunks(events::joins_chunks(&params));
             let read = || {
                 hub.events_page(
                     &s.id,
@@ -4138,9 +4103,8 @@ async fn dispatch_method(
                 .with_data(json!({"reason": "restart.handoff_check_failed"})));
             }
             let checked = handoff.is_some();
-            // A take-over start's ask for this daemon's listeners (`daemon/listener_handover.rs`):
-            // from the unix socket only, to a side socket in this home that the asking process
-            // listens on. Sent before the stop begins; a failure only means it binds as before.
+            // A take-over start's ask for the listeners (`daemon/listener_handover.rs`), over
+            // the unix socket to a side socket it listens on; a failure: it binds as before.
             #[cfg(unix)]
             let handed: Vec<&'static str> = match (
                 params.get(crate::daemon::listener_handover::PARAM).and_then(Value::as_str),
@@ -4150,10 +4114,7 @@ async fn dispatch_method(
                 (Some(side), Origin::Local, crate::sender_harness::SocketPeer::Pid(asker)) => {
                     let side = std::path::PathBuf::from(side);
                     let home = crate::config::home();
-                    let conns = params
-                        .get(crate::daemon::listener_handover::PARAM_CONNS)
-                        .and_then(Value::as_bool)
-                        == Some(true);
+                    let conns = crate::daemon::listener_handover::asked_conns(&params);
                     match tokio::task::spawn_blocking(move || {
                         crate::daemon::listener_handover::hand(&home, &side, asker, conns)
                     })
@@ -4181,6 +4142,7 @@ async fn dispatch_method(
             };
             #[cfg(not(unix))]
             let handed: Vec<&'static str> = Vec::new();
+            super::machine_enroll::begin_carrier_handover_if(hub, !handed.is_empty());
             crate::daemon::supervision::stopping(crate::daemon::supervision::shutdown_cause(
                 &shutdown_reason(&params),
                 restart,

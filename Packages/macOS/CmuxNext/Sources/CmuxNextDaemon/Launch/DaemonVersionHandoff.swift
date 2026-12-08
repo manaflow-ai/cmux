@@ -302,8 +302,29 @@ extension DaemonLauncher {
     /// Sent with no request of `connection` in flight; requests made meanwhile go to the next
     /// daemon (`DaemonConnection.quietHandoff`), so a handoff never cuts a Home send.
     private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection) async -> Bool {
-        await connection.quietHandoff { [self] in
+        if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) {
+            return await connection.quietHandoff { [self] in await takeOver(identity) }
+        }
+        return await connection.quietHandoff { [self] in
             await shutDown(identity) { try await connection.request($0) }
+        }
+    }
+
+    /// The owner capability for a warm takeover (RFD 0082 path 4, `cmux-tui-core` `server/takeover.rs`).
+    static let takeOverCapability = "daemon-takeover-v1"
+
+    /// Warm takeover (RFD 0082 path 4): `server ensure --take-over-from PID:GENERATION` starts the
+    /// bundled owner beside the running one, which hands it the listening socket and the session, so
+    /// the socket never goes away and views resume from their offsets instead of a replay from row 0.
+    /// No stop is sent. The old owner exits once it handed over; nothing waits that out, since the
+    /// socket already reaches the new owner. False when the takeover failed; the old owner then runs on.
+    private func takeOver(_ identity: DaemonIdentity) async -> Bool {
+        defer { handoff.cancel(pid: identity.pid) }
+        do {
+            _ = try await ensure(takingOverFrom: identity)
+            return true
+        } catch {
+            return false
         }
     }
 

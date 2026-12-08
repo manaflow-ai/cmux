@@ -204,7 +204,7 @@ def test_daemon_tests_never_take_a_mac() -> None:
             if context["github.repository_owner"] != "manaflow-ai":
                 assert label == "ubuntu-24.04", where
             elif nightly:  # a whole one-job VM: the acpmux lib test compile outgrew a 14 GiB pool slot
-                assert label == "cmux-gcp-nightly-jit-x64", (where, label)
+                assert label == "cmux-need-secret-nightly", (where, label)
             else:
                 assert label == "cmux-linux", (where, label)
 
@@ -286,5 +286,15 @@ def main() -> int:
     return 1 if failures else 0
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    import unittest
+
+    unittest.main()
