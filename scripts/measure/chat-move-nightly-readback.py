@@ -323,12 +323,15 @@ def wait_signed_in(out: Path) -> tuple[bool, str]:
 
 
 def read_place_settled(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict, int]:
-    """read_place, asked again while the answer is a retryable refusal (the sign-in hold), up to 45 s."""
+    """read_place, asked again while the answer is a retryable refusal (the sign-in hold) or `cloud.list_unread`
+    (an app just launched has not loaded its Cloud machines; the CLI says to run it again: run 48056119731), up to
+    45 s."""
     deadline, tries = time.monotonic() + RETRYABLE_READ_S, 0
     while True:
         tries += 1
         status, read = read_place(cli, env, sid, place)
-        if status == "already" or '"retryable":true' not in status.replace(" ", "").replace('\\"', '"'):
+        flat = status.replace(" ", "").replace('\\"', '"')
+        if status == "already" or ('"retryable":true' not in flat and "cloud.list_unread" not in flat):
             return status, read, tries
         if time.monotonic() >= deadline:
             return status, read, tries

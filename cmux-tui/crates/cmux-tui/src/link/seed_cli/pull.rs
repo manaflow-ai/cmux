@@ -319,6 +319,8 @@ pub(super) fn keep(
         filling: None,
         hop: None,
         snapshot: None,
+        // A pull brings changes back; it never changes which side is the source.
+        promoted: record::load(local, remote).ok().flatten().and_then(|kept| kept.promoted),
     };
     // A record that could not be kept only makes the next pull merge from
     // the older base, where what came back already matches both sides.
