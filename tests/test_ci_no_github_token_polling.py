@@ -306,6 +306,8 @@ ALLOWED: dict[str, str] = {
         'retry only: ios_internal_builder.py _gh_api tries 4 times, 10/20/40 s apart, only after a failed call',
     "nightly-golden-compile.yml: Release compile (the nightly's Xcode, defines and settings)":
         'bounded wait: nightly-app-ffi-tip-pin.sh waits for the published FFI source only within its configured deadline, then compiles from the checkout',
+    'nightly-golden-compile.yml: Collect the first compiler diagnostic':
+        'local-only: nightly_golden.py error-line reads the build log and makes no GitHub calls; the scanner sees the shared rate-limit writer loop but this mode never reaches it',
     'nightly-golden-compile.yml: Record the verdict and alert on a failure':
         'retry only: nightly_golden.py retries transient GitHub reads four times with 5/15/25 s waits, then fails; rate-limit writes have the job budget',
     'nightly.yml: Build nightly app (Release)':
