@@ -1943,8 +1943,8 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
     let mut b = Builder { o, m, gap_height, rows: Vec::new(), y: m.top_padding, gap_y: None };
     let filtering = o.filter_matches.is_some();
     let machine_count = sections.iter().filter(|s| s.machine().is_some()).count();
-    let lists_any_machine_row =
-        sections.iter().any(|s| s.machine().is_some() && !s.nodes.is_empty());
+    let with_rows =
+        sections.iter().filter(|s| s.machine().is_some() && !s.nodes.is_empty()).count();
     let mut previous_was_machine = false;
     let mut after_block: Option<f64> = None;
     let mut shown_empty_machine = false;
@@ -2061,7 +2061,7 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
         if recents.is_some() && machine.is_some() && nodes.is_empty() && !gap_here {
             continue;
         }
-        if flat && nodes.is_empty() && !gap_here && (lists_any_machine_row || shown_empty_machine) {
+        if flat && nodes.is_empty() && !gap_here && (with_rows > 0 || shown_empty_machine) {
             continue;
         }
         if flat && nodes.is_empty() {
@@ -2153,7 +2153,7 @@ pub fn make(sections: &[Section], base: &Metrics, o: &Options) -> Layout {
             _ => None,
         };
         let by_folder =
-            o.grouping.groups_by_folder() && machine.is_some() && machine_count == 1 && !filtering;
+            o.grouping.groups_by_folder() && machine.is_some() && with_rows <= 1 && !filtering;
         if !by_folder {
             let fold = FoldId::list(&sid, None);
             let ids: Vec<Option<&str>> = nodes

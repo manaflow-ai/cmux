@@ -134,7 +134,7 @@ nonisolated enum SidebarLayoutWire {
         init(_ ws: SidebarWorkspace, machine: String?, metrics m: SidebarLayoutMetrics, options o: SidebarLayoutOptions) {
             let content = o.rowContent(ws, machine: machine)
             (id, title, done, archived, needsYou) = (ws.id.rawValue, ws.title, ws.taskStatus == .done, ws.isArchived, ws.agentChip == .needsYou)
-            (lastActivity, folder, height, treeFold) = (ws.lastActivity?.timeIntervalSince1970, ws.folder, m.height(for: content), content.treeFold)
+            (lastActivity, folder, height, treeFold) = (ws.lastActivity?.timeIntervalSince1970, ws.groupingFolder, m.height(for: content), content.treeFold)
             statusSection = snake(o.grouping.section(ws).rawValue)
             agentState = agentStates[SidebarAgentState.of(ws, lane: o.sessionTree?.states[ws.id])] ?? "idle"
             machineId = ws.machineID.rawValue
