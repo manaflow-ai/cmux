@@ -95,6 +95,12 @@ const press = async (element: HTMLElement) => {
 const face = () => dom.window.document.querySelector(".acpmux-location-button")?.textContent ?? "";
 const openSources = () => press(menuItem("Add project…")!);
 const extraFolder = "Add another folder to this chat";
+/// Add project… → Folder on this Mac: the host's folder panel.
+const chooseFolder = async () => {
+  await openFolderMenu();
+  await openSources();
+  await press(dom.window.document.querySelector<HTMLElement>('.acpmux-add-project-palette [data-source="browse"]')!);
+};
 
 test("a peer folder menu adds a folder beside its project, and × removes it", async () => {
   const { root, changes } = await renderTray({
@@ -212,6 +218,43 @@ test("picking a starting Cloud machine drops this machine's extra folders at onc
     expect(cloud).toEqual(["vm-ready"]);
     expect(changes.at(-1)).toBeUndefined();
     expect(changes.length).toBe(1);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+/// A folder panel that stays open until the test answers it; `calls` counts the panels opened.
+function heldPanel() {
+  const answers: ((path: string | undefined) => void)[] = [];
+  return {
+    answers,
+    open: () =>
+      new Promise<string | undefined>((resolve) => {
+        answers.push(resolve);
+      }),
+  };
+}
+
+// Review of #36964 (F3): a second Add folder… while the host's folder panel is still open opens no
+// second panel; the open one's answer still counts.
+test("a second Add folder… while the folder panel is open opens no second panel", async () => {
+  const panel = heldPanel();
+  const picked: string[] = [];
+  const { root, changes } = await renderTray({
+    onBrowseProject: () => panel.open(),
+    onProject: (cwd: string) => picked.push(cwd),
+  });
+  try {
+    await chooseFolder();
+    await chooseFolder();
+    expect(panel.answers.length).toBe(1);
+    expect(changes).toEqual([]);
+    await act(async () => panel.answers[0]!("/Users/me/picked"));
+    await settle();
+    expect(picked).toEqual(["/Users/me/picked"]);
+    // Answered, the next Add folder… opens a panel again.
+    await chooseFolder();
+    expect(panel.answers.length).toBe(2);
   } finally {
     await act(async () => root.unmount());
   }
