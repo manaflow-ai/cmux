@@ -2663,6 +2663,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
+    /// Records before the oldest prompt read, over the records from it to the newest (a record's
+    /// seq counts up from the chat's first).
+    public var earlierShare: Double? {
+        guard let before = earlierBefore, before > 0, lastSeq > before else { return nil }
+        return Double(before) / Double(lastSeq - before)
+    }
+
     /// Fan-out calls from the hub bypass the generation fan-out to avoid recursion.
     fileprivate func loadEarlierHistoryPage() { loadEarlierHistoryDirect() }
 
