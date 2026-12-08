@@ -131,7 +131,7 @@ import Testing
         #expect(!chrome.addressBar.annotateButton.isHidden, "replacement web tab restores Annotate Page immediately after retirement")
     }
 
-    @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() throws {
+    @Test func wakingAddressPreservesTrailingOmnibarIconsAcrossPendingAndBlankStates() async throws {
         let engine = MockBrowserEngine(kind: .cef)
         let pageURL = try #require(URL(string: "https://example.com/app"))
         let otherURL = try #require(URL(string: "https://other.example/"))
@@ -161,6 +161,8 @@ import Testing
         // then emit `about:blank` while starting: the hold must survive `.addressPending` and keep every trailing icon.
         waking.simulate(.addressPending(pageURL))
         waking.simulate(.urlChanged(try #require(URL(string: "about:blank"))))
+        // The chrome renders a state change in a later main-actor turn (`ObservationLoop`): let it run first.
+        for _ in 0..<8 { await Task.yield() }
         #expect(bar.displayedText == "example.com/app")
         #expect(!bar.egressButton.isHidden)
         #expect(!bar.annotateButton.isHidden)
@@ -168,6 +170,7 @@ import Testing
 
         // Once a real load commits a different URL, the hold ends and the live address takes over.
         waking.load(otherURL)
+        for _ in 0..<8 { await Task.yield() }
         #expect(bar.displayedText == "other.example")
         #expect(!bar.annotateButton.isHidden)
     }
