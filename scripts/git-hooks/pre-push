@@ -91,7 +91,7 @@ phase() {  # phase NAME: end the running phase (if any) and start NAME; `phase "
 }
 finish() {
     local status=$?
-    rm -f "$REFS_FILE" "$REFS_FILE.let-through"
+    rm -f "$REFS_FILE" "$REFS_FILE.let-through" "$REFS_FILE.swift-paths"
     (( TIMED )) || return 0
     local failed="$PHASE"
     phase ""
@@ -601,15 +601,25 @@ if [[ -n "${CMUX_PREPUSH_TYPECHECK_SKIP_REASON:-}" ]]; then
     echo "pre-push: typecheck skipped: $CMUX_PREPUSH_TYPECHECK_SKIP_REASON" >&2
 elif (( HAS_WORK_TREE )); then
     TYPECHECK_CHANGED=()
-    while IFS=' ' read -r _ T_LOCAL _ T_REMOTE; do
-        [[ -n "${T_LOCAL:-}" && ! "$T_LOCAL" =~ ^0+$ ]] || continue
-        T_BASE="$T_REMOTE"
-        [[ "$T_BASE" =~ ^0+$ ]] && T_BASE="$(git -C "$REPO_ROOT" merge-base "$T_LOCAL" origin/feat-cmux-next 2>/dev/null || true)"
-        [[ -n "$T_BASE" ]] || continue
-        while IFS= read -r f; do
-            [[ "$f" == *.swift && -f "$REPO_ROOT/$f" ]] && TYPECHECK_CHANGED+=("$f")
-        done < <(git -C "$REPO_ROOT" diff --name-only --diff-filter=AM "$T_BASE" "$T_LOCAL" 2>/dev/null || true)
-    done < "$REFS_FILE"
+    # Use the same push scope as the gate above. A new branch may have been cut from main or another integration ref.
+    SCOPE_STATUS=0
+    if [[ -f "$CHECKS/push_range.py" ]]; then
+        bounded "Swift typecheck scope" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
+            "$PYTHON3_BIN" -I "$CHECKS/push_range.py" "$REPO_ROOT" "$PUSHED_REMOTE" < "$REFS_FILE" > "$REFS_FILE.swift-paths" || SCOPE_STATUS=$?
+    else
+        echo "pre-push: push_range.py is missing; rerun scripts/install-git-hooks.sh." >&2
+        SCOPE_STATUS=2
+    fi
+    if (( SCOPE_STATUS == 2 )); then
+        echo "pre-push: Swift typecheck scope unavailable; CI's swift build-break lint checks it." >&2
+        printf '%s\n' "Swift typecheck scope" >> "$REFS_FILE.let-through"
+    elif (( SCOPE_STATUS != 0 )); then
+        exit "$SCOPE_STATUS"
+    else
+        while IFS= read -r -d '' f; do
+            [[ -f "$REPO_ROOT/$f" ]] && TYPECHECK_CHANGED+=("$f")
+        done < "$REFS_FILE.swift-paths"
+    fi
     if (( ${#TYPECHECK_CHANGED[@]} )); then
         if [[ -f "$TYPECHECK_LINT" ]]; then
             bounded "swift break lint" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \

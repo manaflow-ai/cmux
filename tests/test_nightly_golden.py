@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -80,15 +81,21 @@ class MoveGoldenTest(unittest.TestCase):
     """12-06: the write to refs/golden/compile returned HTTP 504, the caller dropped it, the ref stayed behind."""
     A, B = "a" * 40, "b" * 40
 
-    def run_move(self, reads, write_ok, compare="ahead"):
+    def run_move(self, reads, write_ok, compare="ahead", push_ok=False):
         reads = list(reads)
         writes = []
+        self.pushes = []
 
         def gh_call(*a, **k):
             writes.append(a)
             return write_ok
+
+        def push_ref(repo, sha, expect):
+            self.pushes.append((repo, sha, expect))
+            return push_ok
         with mock.patch.object(golden, "read_golden", side_effect=lambda r: reads.pop(0)), \
                 mock.patch.object(golden, "gh_call", side_effect=gh_call), \
+                mock.patch.object(golden, "push_ref", side_effect=push_ref), \
                 mock.patch.object(golden, "gh_json", side_effect=lambda path: {
                     "status": compare if f"/compare/{self.A}...{self.B}" in path else "behind"}), \
                 mock.patch.object(golden.time, "sleep") as nap:
@@ -114,6 +121,13 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(len(writes), 3)
 
+    def test_the_write_skips_githubs_ancestry_walk(self):
+        # 12-07 05:00Z-13:00Z: force=false PATCHes 504'd for eight hours; the compare already proved "ahead".
+        ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], True)
+        self.assertTrue(ok)
+        self.assertIn("force=true", writes[0])
+        self.assertNotIn("force=false", writes[0])
+
     def test_a_504_whose_write_landed_is_not_rewritten(self):
         ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], False)
         self.assertTrue(ok)
@@ -128,6 +142,67 @@ class MoveGoldenTest(unittest.TestCase):
         ok, writes = self.run_move([("error", "")] * 10, True)
         self.assertFalse(ok)
         self.assertEqual(writes, [])
+
+    def test_the_ref_moves_by_git_push_leased_on_the_read_value(self):
+        # 12-07 20:13Z-20:23Z: every forced PATCH of run 47902137273 came back 504; the push needs no REST write.
+        ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], False, push_ok=True)
+        self.assertTrue(ok)
+        self.assertEqual(writes, [])
+        self.assertEqual(self.pushes, [("o/r", self.B, self.A)])
+
+    def test_a_missing_ref_is_created_by_the_rest_write(self):
+        ok, writes = self.run_move([("missing", ""), ("ok", self.B)], True, push_ok=True)
+        self.assertTrue(ok)
+        self.assertEqual(self.pushes, [])
+        self.assertEqual(len(writes), 1)
+
+    def test_a_failed_push_falls_back_to_the_rest_write(self):
+        ok, writes = self.run_move([("ok", self.A), ("ok", self.B)], True, push_ok=False)
+        self.assertTrue(ok)
+        self.assertEqual(len(self.pushes), 1)
+        self.assertEqual(len(writes), 1)
+
+    def test_an_older_commit_is_never_pushed(self):
+        ok, _ = self.run_move([("ok", self.A)], True, compare="behind", push_ok=True)
+        self.assertTrue(ok)
+        self.assertEqual(self.pushes, [])
+
+    def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        fetch, push = [c.args[0] for c in run.call_args_list]
+        # the shallow checkout learns the ref's commit first, so the push sends the difference, not the tree
+        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
+        cmd, kw = push, run.call_args.kwargs
+        self.assertEqual(cmd[:2], ["git", "push"])
+        self.assertIn(f"--force-with-lease=refs/golden/compile:{self.A}", cmd)
+        self.assertEqual(cmd[-2:], ["https://github.com/o/r.git", f"{self.B}:refs/golden/compile"])
+        self.assertFalse(any("tok-secret" in part or part.startswith("+") for part in cmd))
+        self.assertEqual(kw["env"]["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
+        self.assertTrue(kw["env"]["GIT_CONFIG_VALUE_0"].startswith("AUTHORIZATION: basic "))
+
+    def test_push_ref_fails_soft(self):
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 1, "", "! [rejected] (stale info)")):
+            self.assertFalse(golden.push_ref("o/r", self.B, self.A))
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 90)):
+            self.assertFalse(golden.push_ref("o/r", self.B, self.A))
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "", "GITHUB_TOKEN": ""}), \
+                mock.patch.object(golden.subprocess, "run") as run:
+            self.assertFalse(golden.push_ref("o/r", self.B, self.A))
+            run.assert_not_called()
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 128, "", "fatal: 503")) as run:
+            self.assertFalse(golden.push_ref("o/r", self.B, self.A))
+            self.assertEqual(run.call_count, 1)  # a failed fetch never pushes the whole tree
+        with mock.patch.object(golden.subprocess, "run") as run:
+            self.assertFalse(golden.push_ref("o/r", self.B, ""))
+            run.assert_not_called()
 
     def test_a_lost_ref_move_fails_the_step(self):
         with mock.patch.object(golden, "gh_call", return_value=True), \
@@ -161,6 +236,54 @@ class GhCallTest(unittest.TestCase):
                 mock.patch.object(golden.time, "sleep"):
             self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=0))
 
+
+class GhRunTransientTest(unittest.TestCase):
+    """Every gh api call (reads, writes, the rate-limit probe) retries GitHub's transient 5xx and timeouts, bounded."""
+
+    def proc(self, rc, out="", err=""):
+        return mock.Mock(returncode=rc, stdout=out, stderr=err)
+
+    def test_a_504_read_of_the_ref_is_retried(self):
+        runs = [self.proc(1, err="gh: HTTP 504: We couldn't respond to your request in time."),
+                self.proc(1, err="Get \"https://api.github.com/...\": net/http: TLS handshake timeout"),
+                self.proc(0, out='{"object": {"sha": "%s"}}' % ("a" * 40))]
+        with mock.patch.object(golden.subprocess, "run", side_effect=runs), \
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertEqual(golden.read_golden("o/r"), ("ok", "a" * 40))
+        self.assertEqual([c.args[0] for c in nap.call_args_list], list(golden.TRANSIENT_WAITS[:2]))
+
+    def test_a_hung_gh_is_a_retry_not_a_crash(self):
+        runs = [subprocess.TimeoutExpired(["gh"], 60), self.proc(0, out='{"status": "ahead"}')]
+        with mock.patch.object(golden.subprocess, "run", side_effect=runs), mock.patch.object(golden.time, "sleep"):
+            self.assertEqual(golden.gh_json("repos/o/r/compare/a...b"), {"status": "ahead"})
+
+    def test_a_502_write_is_retried(self):
+        runs = [self.proc(1, err="HTTP 502: Bad Gateway"), self.proc(0)]
+        with mock.patch.object(golden.subprocess, "run", side_effect=runs) as run, \
+                mock.patch.object(golden.time, "sleep"):
+            self.assertTrue(golden.gh_call("repos/o/r/git/refs/golden/compile", "-X", "PATCH", wait_s=0))
+        self.assertEqual(run.call_count, 2)
+
+    def test_the_retries_are_bounded(self):
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, err="HTTP 503")) as run, \
+                mock.patch.object(golden.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                golden.gh_json("repos/o/r/compare/a...b")
+        self.assertEqual(run.call_count, len(golden.TRANSIENT_WAITS) + 1)
+        self.assertLessEqual(run.call_count, 4)
+
+    def test_a_404_is_not_retried(self):
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, err="HTTP 404: Not Found")) as run, \
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertEqual(golden.read_golden("o/r"), ("missing", ""))
+        self.assertEqual(run.call_count, 1)
+        nap.assert_not_called()
+
+    def test_no_gh_api_call_bypasses_the_retry(self):
+        src = (Path(golden.__file__)).read_text()
+        # the one inside gh_run, plus _git's, which runs only git (the push_ref ref move), never gh
+        self.assertEqual(src.count("subprocess.run("), 2)
+        self.assertEqual(src.count('subprocess.run(["git", *args]'), 1)
 
 class AlertTest(unittest.TestCase):
     def test_alert_names_the_error_and_the_likeliest_pr(self):
