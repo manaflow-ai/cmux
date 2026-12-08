@@ -75,9 +75,9 @@ extension AppActions {
         let ctx = AppActionContext(services: services)
         do {
             if invocation.target?.kind == .tab || invocation["tab"]?.targetValue != nil {
-                if let key = LinkHandlers.agentTab(invocation, services: services) {
+                if let target = LinkHandlers.agentTab(invocation, context: ctx) {
                     let title = ctx.daemonTab(invocation)?.tab.displayTitle ?? ""
-                    return HomeMessageRouting.mention(title, link: try services.link(agentTab: key))
+                    return HomeMessageRouting.mention(title, link: try services.link(agentTab: target.id, machineID: target.machineID))
                 }
                 if let (tab, _) = ctx.daemonTab(invocation) {
                     return HomeMessageRouting.mention(tab.displayTitle, link: try services.link(tab: tab))

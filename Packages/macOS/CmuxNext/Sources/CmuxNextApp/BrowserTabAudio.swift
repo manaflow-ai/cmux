@@ -3,6 +3,7 @@ import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextSidebar
 import CmuxNextTabs
+import Foundation
 
 /// A browser tab's sound in the tab strip and its mute actions (cx-d0d.24,
 /// Chrome's tab audio indicator): a speaker while the page plays sound,
@@ -42,10 +43,17 @@ enum BrowserTabAudio {
         cache.existingBrowser(key)?.tab as? Page
     }
 
-    /// `toggleTabAudioMute`: mutes the tab's page, or unmutes it.
+    /// `toggleTabAudioMute`: mutes the selected pages together, or unmutes them when all are muted.
+    /// The tab strip speaker and direct calls toggle only their target.
     static func toggleMute(_ ctx: AppActionContext, _ invocation: ActionInvocation) {
-        guard let page = targetPage(ctx, invocation) else { return }
-        page.setAudioMuted(!page.state.isAudioMuted)
+        guard invocation.actsOnTabSelection else {
+            guard let page = targetPage(ctx, invocation) else { return }
+            page.setAudioMuted(!page.state.isAudioMuted)
+            return
+        }
+        guard let pages = selectionPages(ctx, invocation) else { return }
+        guard let muted = muteTarget(for: pages) else { return ctx.refuse(RefusalStrings.audioMuteNeedsPage) }
+        for page in pages where page.state.isAudioMuted != muted { page.setAudioMuted(muted) }
     }
 
     /// `tab.muteAudio` (`muted`) and `tab.unmuteAudio`.
@@ -87,12 +95,33 @@ enum BrowserTabAudio {
         workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).compactMap { page($0.id, in: cache) }
     }
 
-    /// The tab menu's row reads as the change it makes ("Mute Tab" or
-    /// "Unmute Tab", Chrome's Mute site / Unmute site), titled from the
-    /// direct actions.
-    static func targetTitle(_ registry: ActionRegistry, _ cache: TabContentCache, _ invocation: ActionInvocation) -> String? {
-        guard let target = invocation.target, target.kind == .tab, let page = page(target.id, in: cache) else { return nil }
-        return registry.descriptor(for: page.state.isAudioMuted ? "tab.unmuteAudio" : "tab.muteAudio")?.title
+    /// Whether a selection has a live browser page the toggle can act on.
+    static func hasSelectionPages(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> Bool {
+        selectionPages(ctx, invocation)?.isEmpty == false
+    }
+
+    /// The tab menu's row reads as the change it makes, using singular titles for one mutable page.
+    static func targetTitle(_ registry: ActionRegistry, _ ctx: AppActionContext, _ invocation: ActionInvocation) -> String? {
+        guard let target = invocation.target, target.kind == .tab else { return nil }
+        let pages = if invocation.actsOnTabSelection {
+            registry.withoutRefusals { selectionPages(ctx, invocation) ?? [] }
+        } else {
+            page(target.id, in: ctx.services.cache).map { [$0] } ?? []
+        }
+        guard let muted = muteTarget(for: pages) else { return nil }
+        if pages.count == 1 { return registry.descriptor(for: muted ? "tab.muteAudio" : "tab.unmuteAudio")?.title }
+        return muted
+            ? String(localized: "tabSelection.muteAudio", defaultValue: "Mute Tabs", table: "Handlers", bundle: .module.inAppLanguage)
+            : String(localized: "tabSelection.unmuteAudio", defaultValue: "Unmute Tabs", table: "Handlers", bundle: .module.inAppLanguage)
+    }
+
+    private static func selectionPages(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> [Page]? {
+        ctx.actionTabs(invocation)?.tabs.compactMap { page($0.id, in: ctx.services.cache) }
+    }
+
+    private static func muteTarget(for pages: [Page]) -> Bool? {
+        guard !pages.isEmpty else { return nil }
+        return pages.contains { !$0.state.isAudioMuted }
     }
 
     private static func targetPage(_ ctx: AppActionContext, _ invocation: ActionInvocation) -> Page? {

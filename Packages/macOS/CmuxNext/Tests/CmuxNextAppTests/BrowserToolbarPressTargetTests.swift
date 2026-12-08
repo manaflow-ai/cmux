@@ -39,6 +39,35 @@ import Testing
         #expect(page === entry)
     }
 
+    @Test func moreMenuDeveloperToolsUsesItsTabWithoutAFocusedWebView() throws {
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let context = AppActionContext(services: services)
+        let registry = services.registry
+        let tabKey = "toolbar-press-devtools"
+        let (entry, window) = onScreen(tabKey, in: services)
+        defer { window.close(); services.cache.release(tabKey) }
+        BrowserHandlers.bind(into: registry, context: context)
+
+        let id: ActionID = "toggleBrowserDeveloperTools"
+        let target = ActionTargetRef(kind: .tab, id: tabKey)
+        let invocation = ActionInvocation(target: target)
+        let menu = registry.makeBrowserMoreMenu(tabKey: tabKey, buttons: [], chromium: false, zoomRow: { _ in nil })
+        menu.update()
+        let item = try #require(menu.items.first { ActionRegistry.menuRun(of: $0)?.id == id })
+
+        #expect(DevToolsHandlers.noTargetReason(context) != nil)
+        #expect(ActionRegistry.menuRun(of: item)?.target == target)
+        #expect(item.isEnabled)
+        guard case .browser(let tab) = try DevToolsHandlers.target(invocation, context) else {
+            Issue.record("Developer Tools should resolve the menu's browser tab")
+            return
+        }
+        #expect(tab === entry.tab)
+        #expect(!ActionTargetReasons.canPerform(id, invocation: ActionInvocation(), in: registry))
+        #expect(!RegistryKeyBindings(registry).canPerform(id, in: registry.context))
+        #expect(registry.action(for: id)?.paletteUnavailableReason?() == WebDevToolsLimit.noWebView.message)
+    }
+
     @Test func eachTabsPressActsOnItsOwnPage() throws {
         let services = AppServices(environment: AppEnvironment.current([:]))
         let context = AppActionContext(services: services)

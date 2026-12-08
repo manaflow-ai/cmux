@@ -10,9 +10,11 @@
 @MainActor
 public enum ActionTargetReasons {
     /// Sets the target-aware reason of a bound action.
-    public static func set(_ id: ActionID, in registry: ActionRegistry, _ reason: @escaping @MainActor (ActionInvocation) -> String?) {
+    public static func set(_ id: ActionID, in registry: ActionRegistry, checksFocusedTargetForShortcut: Bool = false,
+                           _ reason: @escaping @MainActor (ActionInvocation) -> String?) {
         guard var action = registry.action(for: id) else { return }
         action.targetUnavailableReason = reason
+        action.checksFocusedTargetForShortcut = checksFocusedTargetForShortcut
         registry.register(action)
     }
 

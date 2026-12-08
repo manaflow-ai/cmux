@@ -27,14 +27,18 @@ enum DevToolsHandlers {
 
     // MARK: Target
 
-    /// The web view an inspector action acts on: the invocation's tab or
-    /// pane, else the active window's focused web view.
+    /// The web view in the targeted tab or pane, or the focused web view for an untargeted invocation.
     static func target(_ invocation: ActionInvocation, _ context: AppActionContext) throws -> WebInspectorTarget {
-        if invocation.target != nil {
-            if let entry = try? context.page(invocation) { return .browser(entry.tab) }
-            if targets(context).appPages, let pane = context.scope(invocation).pane, let page = WebInspectorTargets.page(in: pane.view) {
+        if let explicit = invocation.target {
+            if let entry = try? context.page(invocation), explicit.kind != .tab || entry.key == explicit.id {
+                return .browser(entry.tab)
+            }
+            if targets(context).appPages, let pane = context.scope(invocation).pane,
+               explicit.kind != .tab || pane.stripModel.selectedID?.rawValue == explicit.id,
+               let page = WebInspectorTargets.page(in: pane.view) {
                 return page
             }
+            throw ActionFailure(message: WebDevToolsLimit.noWebView.message)
         }
         guard let target = targets(context).target(in: context.services.windows.active) else {
             throw ActionFailure(message: WebDevToolsLimit.noWebView.message)
@@ -47,9 +51,11 @@ enum DevToolsHandlers {
         WebInspectorTargets(appPages: DesignSettings.shared.pageDeveloperTools)
     }
 
-    /// Why the inspector actions are disabled now: no focused web view.
-    static func noTargetReason(_ context: AppActionContext) -> String? {
-        targets(context).target(in: context.services.windows.active) == nil ? WebDevToolsLimit.noWebView.message : nil
+    /// Why the inspector action is disabled for this invocation.
+    static func noTargetReason(_ context: AppActionContext, invocation: ActionInvocation = ActionInvocation()) -> String? {
+        context.registry.withoutRefusals {
+            (try? target(invocation, context)) == nil ? WebDevToolsLimit.noWebView.message : nil
+        }
     }
 
     private static func reason(_ command: WebDevToolsCommand, _ context: AppActionContext) -> String? {

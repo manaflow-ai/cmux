@@ -48,6 +48,8 @@ public struct RegistryKeyBindings {
     /// a person's key may take a recovery past (``ActionRecovery``: Sign In, then the action).
     public func canPerform(_ id: ActionID, in context: ActionContext) -> Bool {
         guard let action = registry.action(for: id), registry.isAvailable(id, in: context) else { return false }
+        if action.checksFocusedTargetForShortcut,
+           action.targetUnavailableReason?(ActionInvocation(keyContext: context)) != nil { return false }
         if action.isEnabled() { return true }
         var invocation = ActionInvocation()
         invocation.keyContext = context

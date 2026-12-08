@@ -168,8 +168,12 @@ extension TabHandlers {
     /// The mute actions (`BrowserTabAudio`): the strip's and the sidebar row's speakers run the toggles.
     private static func bindAudio(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         registry.bind(BrowserTabAudio.toggleActionID, invoke: { BrowserTabAudio.toggleMute(ctx, $0) })
+        ActionTargetVisibility.hide(BrowserTabAudio.toggleActionID, in: registry) { [weak registry] invocation in
+            guard invocation.actsOnTabSelection, let registry else { return false }
+            return registry.withoutRefusals { !BrowserTabAudio.hasSelectionPages(ctx, invocation) }
+        }
         ActionTargetTitles.set(BrowserTabAudio.toggleActionID, in: registry) { [weak registry] invocation in
-            registry.flatMap { BrowserTabAudio.targetTitle($0, ctx.services.cache, invocation) }
+            registry.flatMap { BrowserTabAudio.targetTitle($0, ctx, invocation) }
         }
         registry.bind("tab.muteAudio", invoke: { BrowserTabAudio.setMuted(true, ctx, $0) })
         registry.bind("tab.unmuteAudio", invoke: { BrowserTabAudio.setMuted(false, ctx, $0) })

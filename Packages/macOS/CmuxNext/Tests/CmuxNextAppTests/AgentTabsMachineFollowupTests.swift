@@ -1,13 +1,15 @@
+import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextTabs
 import Foundation
 import Testing
 
 /// Two machines can list a chat under one tab id (a forked machine keeps its tab ids). The
-/// follow-ups of #36767 (F1–F3): each path below finds its chat on its own machine.
+/// follow-ups of #36767: each path below finds its chat on its own machine.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
 struct AgentTabsMachineFollowupTests {
     static func tabs() -> AgentTabStore {
@@ -47,6 +49,39 @@ struct AgentTabsMachineFollowupTests {
             tabs.sessions[AgentTabKey(machine: "forked-machine", key: id)] = "s-there"
             #expect(tabs.pageHandler(id, machine: local.machine) != nil, "this Mac's chat lost its page handler to a same-id tab elsewhere")
         }
+    }
+
+    @Test func copyChatLinkUsesTheTargetMachineWhenTabsShareAnID() {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let registry = services.registry
+        LinkHandlers.bind(into: registry, context: AppActionContext(services: services))
+        var copied: [String] = []
+        registry.copyText = { copied.append($0) }
+
+        let tabID = "tab_forked"
+        let tab = ActionTargetRef(kind: .tab, id: tabID)
+        let source = AgentTabKey(machine: "source", key: tabID)
+        let fork = AgentTabKey(machine: "fork", key: tabID)
+        let sourceMenu = ActionInvocation(target: tab).onMachine(source.machine)
+        let forkMenu = ActionInvocation(target: tab).onMachine(fork.machine)
+        services.agentTabs.sessions[source] = "s-source"
+        services.agentTabs.sessions[fork] = "s-fork"
+
+        let action: ActionID = "palette.copySurfaceLink"
+        #expect(registry.perform(action, invocation: sourceMenu))
+        #expect(registry.perform(action, invocation: forkMenu))
+        let expected = ["\(services.linkScheme)://session/s-source", "\(services.linkScheme)://session/s-fork"]
+        #expect(copied == expected)
+
+        // A new chat on the fork must use its own availability, even when the source has a session.
+        let tree = DaemonStore()
+        let pending = AgentSessionRef(host: "install:fork", session: nil, harness: "claude")
+        services.agentTabs.sessions[fork] = nil
+        services.agentTabs.lookupScoped = { $0 == fork ? (pending, tree) : nil }
+        #expect(ActionTargetReasons.reason(for: action, invocation: forkMenu, in: registry) == RefusalStrings.agentTabHasNoSession)
+        #expect(!registry.perform(action, invocation: forkMenu))
+        #expect(copied == expected)
     }
 
     /// F3: a second start of a new remote chat joins the running one after the tree dropped the
