@@ -88,7 +88,7 @@ struct SidebarSlideClockTests {
         design.calmMode = .off
         Motion.reduceMotionOverride = false
         design.chromeStyle = .shell
-        ChromeTunables.mainPaneGutter.override = 6
+        TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, .number(6))
         defer {
             design.animationsEnabled = saved.0
             design.disabledAnimationCategories = saved.1
@@ -96,7 +96,7 @@ struct SidebarSlideClockTests {
             design.calmMode = saved.3
             Motion.reduceMotionOverride = saved.4
             design.chromeStyle = saved.5
-            ChromeTunables.mainPaneGutter.override = saved.6
+            TunableStore.shared.set(ChromeTunables.mainPaneGutter.key, saved.6?.tunableValue)
         }
 
         let sidebar = SidebarContainerView(model: SidebarModel())

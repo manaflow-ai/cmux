@@ -1,11 +1,12 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextSignposts
 
 /// The input event being dispatched now: the one source the key router, the menu key gate, the action
 /// signposts' input age and the key-down checks read.
 ///
 /// `NSApplication.sendEvent` dispatches each event inside ``dispatching(_:_:)`` (the App's `CmuxApplication`),
-/// and so does a key the App routes itself outside `sendEvent` (`debug.key`, a held key replayed: the key
+/// and so does a key the App routes itself outside `sendEvent` (`debug.key`; a held key replayed: the key
 /// router's `dispatchingSynthetic`). Nested dispatches (a synthetic event sent from inside another dispatch, a
 /// menu or modal run loop) see the innermost event. `NSApp.currentEvent` is never read: it is the last event
 /// AppKit dequeued, not the one given to `sendEvent`, and it keeps that event after its dispatch ends, so a socket
@@ -39,6 +40,10 @@ public final class InputDispatchContext {
     private let uptime: () -> TimeInterval
     /// When the last scroll event was dispatched here, on ``uptime``.
     private var lastScroll: TimeInterval?
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The events dispatched here since launch (``debugReport``).
+    public private(set) var debugCounts = DebugCounts()
+    #endif
 
     /// A context with no event being dispatched.
     ///
@@ -92,10 +97,62 @@ public final class InputDispatchContext {
         defer {
             let dispatch = stack.removeLast()
             if dispatch.isScroll { scrollFrames.end(target: dispatch.layoutTook ? .layout : .content) }
+            #if DEBUG || CMUX_BENCH_HOOKS
+            debugCounts.count(event.type, layoutTook: dispatch.layoutTook)
+            #endif
         }
         return try body()
     }
 }
+
+#if DEBUG || CMUX_BENCH_HOOKS
+extension InputDispatchContext {
+    /// The events dispatched through a context since launch, by kind: how a bench proves that the input it synthesized
+    /// reached the context the app asks whether a person's input is under way (`debug.input_dispatch`). Each event
+    /// counts when its dispatch ends.
+    public struct DebugCounts: Sendable, Equatable {
+        public var scrolls = 0
+        /// Of ``scrolls``, those the layout took (``InputDispatchContext/noteLayoutTookScroll()``).
+        public var scrollsLayoutTook = 0
+        public var keyDowns = 0
+        /// Mouse-button presses, any button.
+        public var clicks = 0
+        /// Every other event: key-ups, moves, drags, releases, flag changes.
+        public var others = 0
+
+        public init() {}
+
+        mutating func count(_ type: NSEvent.EventType, layoutTook: Bool) {
+            switch type {
+            case .scrollWheel: scrolls += 1; if layoutTook { scrollsLayoutTook += 1 }
+            case .keyDown: keyDowns += 1
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown: clicks += 1
+            default: others += 1
+            }
+        }
+    }
+
+    /// `debug.input_dispatch`'s part from this context: whether an event is in dispatch now, whether a scroll or any
+    /// input is under way (``scrollUnderWay``, ``inputUnderWay``: what background work asks before it runs), and the
+    /// counts since launch. A bench reads it before and after the input it synthesizes.
+    public var debugReport: [String: Any] {
+        ["in_dispatch": event != nil, "scroll_under_way": scrollUnderWay, "input_under_way": inputUnderWay,
+         "dispatched": ["scrolls": debugCounts.scrolls, "scrolls_layout_took": debugCounts.scrollsLayoutTook,
+                        "key_downs": debugCounts.keyDowns, "clicks": debugCounts.clicks, "others": debugCounts.others]]
+    }
+
+    /// Sends a synthesized scroll to `window` where the app gets a real one, before this returns (`SyntheticInput.send`).
+    /// `appDispatches`: the application's own `sendEvent` dispatches inside this context (the App's does; a test's
+    /// plain application does not, so this does). True when the layout took the scroll, false when it went on to the
+    /// window; nil, with nothing sent, when the event cannot be addressed to `window`.
+    public func debugSendScroll(_ event: NSEvent, to window: NSWindow, appDispatches: Bool) -> Bool? {
+        let took = debugCounts.scrollsLayoutTook
+        let sent = appDispatches ? SyntheticInput.send(event, addressedTo: window)
+            : dispatching(event) { SyntheticInput.send(event, addressedTo: window) }
+        return sent ? debugCounts.scrollsLayoutTook > took : nil
+    }
+}
+#endif
 
 /// Which part of a scroll `event` is: momentum first (a coast carries no gesture phase), then the gesture
 /// phase, and a mouse-wheel notch when it has neither.

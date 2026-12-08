@@ -159,6 +159,10 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     var rowContents = RowContentCache()
     /// The replies of the `sidebar_list_rules` folds, kept by the model across passes (``RustReplyCache``).
     var listRules = RustReplyCache<ListRule, ListReply>()
+    /// The `row_chip` rule's answers of these options (`WorkspaceRowContent.rowChip`); nil (the default) asks Rust for
+    /// every row of every layout, as before. On with `CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=1` in the app's environment.
+    var rowChips: RustReplyCache<String?, Bool>? = SidebarLayoutOptions.memoizesRowChips ? RustReplyCache() : nil
+    static let memoizesRowChips = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO"] == "1"
     /// The workspace list is hidden (`sidebar.showProjects` off): no rows.
     public var hidesWorkspaces = false
     /// `sidebar.groupBy`. Group by Folder: the only machine's loose rows sit under a header per
@@ -246,7 +250,7 @@ nonisolated extension SidebarLayoutOptions {
         }
         // What the agent needs, for the row's accessibility label only: a row draws no status words
         // (Leo 2026-10-21), its badge's dot says it. Worded on the main actor by the row view.
-        if let chip = WorkspaceRowContent.rowChip(ws.agentChip) { content.chip = chip }
+        if let chip = WorkspaceRowContent.rowChip(ws.agentChip, memo: rowChips) { content.chip = chip }
         // A row that already has a second line says there what its agent does now; a one-line row
         // keeps its height, so rows do not grow and shrink as agents start and stop.
         if content.titleParts == nil, content.detail != nil, let step = ws.agentStep {

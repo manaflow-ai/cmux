@@ -147,6 +147,11 @@ path = "tests/test_bench_coverage_map.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_bench_hooks_guard.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bench_hooks_guard.py"
+
+[[test]]
 path = "tests/test_bench_relevance_map.py"
 lane = "linux-guard"
 
@@ -619,6 +624,26 @@ lane = "linux-guard"
 path = "tests/test_large_session_bench.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_bench.py"
+
+[[test]]
+path = "tests/test_large_session_frame_rules.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_frame_rules.py"
+
+[[test]]
+path = "tests/test_large_session_lane_input.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_lane_input.py"
+
+[[test]]
+path = "tests/test_large_session_lane_motion.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_lane_motion.py"
+
+[[test]]
+path = "tests/test_large_session_runner.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_large_session_runner.py"
 
 [[test]]
 path = "tests/test_large_session_summary.py"

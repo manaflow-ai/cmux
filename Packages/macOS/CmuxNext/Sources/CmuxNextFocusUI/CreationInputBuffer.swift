@@ -13,7 +13,7 @@ public final class CreationInputBuffer {
     private var events: [(event: NSEvent, creation: Int?, pane: String?)] = []
     private var laneTabs: [Int: String] = [:] // creation's provisional tab, kept after reply
     private var laneMachines: [Int: String] = [:] // machine each creation's terminal is on, when known
-    private var adopted = 0 // lanes adopted from another hold (`prepend(_:issuer:)`)
+    private var adopted = 0, leavesPane = false // lanes adopted from another hold (`prepend(_:issuer:)`); a creation of this hold can move the focused pane (``makerRunsNow``)
     private var pending: [Int: UInt64] = [:]
     private var awaited: Set<UInt64> = []
     private var earlyTabs: [Int: String] = [:] // pending creations whose view takes keys before reply
@@ -53,7 +53,7 @@ public final class CreationInputBuffer {
     /// (its keys reach the daemon by terminal id, which queues them, cx-wb5.78).
     /// `tab`: the provisional tab the creation shows, so a close of it can cancel the hold (`cancel(tab:)`).
     /// `machine`: the machine the creation's terminal is on (its keys reach it there when its view is gone). `newTerminal`: a New Terminal Tab, which owns the keys typed for it (``NewTerminalKeys``); `standInSends`: its stand-in's view sends keys by the terminal's id before the daemon made it.
-    /// `typesIntoTab`: false for a tab that is no terminal (a new browser tab): a close of `tab` still cancels it, but no key is bound to it as a terminal's (its keys run again into what has the keyboard, its omnibar).
+    /// `typesIntoTab`: false for a tab that is no terminal (a new browser tab): a close of `tab` still cancels it, but no key is bound to it as a terminal's (its keys run again into what has the keyboard, its omnibar). `staysInPane`: the creation makes a tab in a pane that stays the focused one (``makerRunsNow``).
     /// `newWorkspace`: the creation makes a new workspace with its terminal; the keys typed for it wait until the window
     /// shows that workspace with its terminal, also after the person left it (``shownWorkspaceToWaitFor``,
     /// ``leftWorkspaceWithKeys``), and are dropped when it fails or has not shown by the hold's limit
@@ -63,8 +63,8 @@ public final class CreationInputBuffer {
     /// `pressTerminal`, `personMoves`: a new workspace's: the terminal that had the keyboard at the press, and the count of
     /// the person's focus choices then (``FocusState/personMoveSeq``, ``pressLanes``).
     public func open(generation: UInt64, earlyTab: String? = nil, tab: String? = nil, machine: String? = nil, newWorkspace: Bool = false,
-                     newTerminal: Bool = false, standInSends: Bool = true, typesIntoTab: Bool = true, pressTerminal: HeldLane? = nil, personMoves: UInt64 = 0, at start: ContinuousClock.Instant = .now) -> Ticket {
-        nextID += 1
+                     newTerminal: Bool = false, standInSends: Bool = true, typesIntoTab: Bool = true, staysInPane: Bool = false, pressTerminal: HeldLane? = nil, personMoves: UInt64 = 0, at start: ContinuousClock.Instant = .now) -> Ticket {
+        nextID += 1; if !staysInPane { leavesPane = true }
         (newestCreation, newestOpenedAt) = (nextID, start)
         if newWorkspace, let pressTerminal { pressLanes[nextID] = (pressTerminal, personMoves) }
         armReplyBound()
@@ -78,11 +78,10 @@ public final class CreationInputBuffer {
         return Ticket(id: nextID, owner: ObjectIdentifier(self))
     }
 
-    /// Lifecycle phase of a single ticket across the buffer's maps (`absent` once purged by `cancel(tab:)`).
-    public nonisolated enum TicketPhase: String, Equatable, Sendable, CustomStringConvertible {
-        case pending, closing, answeringClose, resolved, failed, stranded, absent
-        public var phaseLabel: String { rawValue }
-        public var description: String { phaseLabel }
+    /// Whether a key that makes another tab in its pane (``TabKey/makes``: Ctrl-`, Cmd-T) runs now, in its own turn, and never waits in this hold (create-burst, 2026-12-07: a fast or held Ctrl-` made one tab for each round trip of the daemon, and went on after the last key). Each creation of the hold makes a tab in a pane that stays the focused one, so the key's pane and its tabs are there now and it needs no reply. A split, a new workspace and a close's read move the focus, and a hold for a cold surface or page has no creation: their keys wait as before.
+    /// And no key held now runs later as typed or as a shortcut: only plain keys of a creation's own terminal are held (their lane takes them there, whatever is made meanwhile), so no act passes the act of a key that the person pressed before it.
+    public var makerRunsNow: Bool {
+        holdsCreation && !leavesPane && awaitedTab == nil && !awaitsPage && events.allSatisfy { $0.creation != nil && $0.event.modifierFlags.isDisjoint(with: [.command, .control]) }
     }
 
     /// Atomically removes `id` from every per-ticket map so partial cancellation leaks cannot occur.

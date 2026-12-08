@@ -36,10 +36,10 @@ fn legacy_registry(name: &str) -> (PathBuf, WorkspaceRegistry, Vec<(String, Stri
         let db = registry.connection.get();
         db.execute_batch(
             "DELETE FROM journal_segment_kinds;
-             DELETE FROM journal_segment_reducer_records;
+             DELETE FROM journal_segment_reducer_packs;
              DELETE FROM meta WHERE key IN (
                'journal_segment_kinds_backfill', 'journal_segment_kinds_backfill_through',
-               'journal_segment_kinds_backfill_end', 'journal_segment_reducer_records_backfill'
+               'journal_segment_kinds_backfill_end', 'journal_segment_reducer_packs_backfill'
              );",
         )
         .unwrap();
@@ -138,7 +138,7 @@ fn a_backfill_finished_before_it_wrote_kind_maps_starts_over() {
         db.execute("DELETE FROM journal_segment_kinds", []).unwrap();
         db.execute(
             "UPDATE meta SET value = json_set(value, '$.kind_map', 1)
-             WHERE key = 'journal_segment_reducer_records_backfill'",
+             WHERE key = 'journal_segment_reducer_packs_backfill'",
             [],
         )
         .unwrap();

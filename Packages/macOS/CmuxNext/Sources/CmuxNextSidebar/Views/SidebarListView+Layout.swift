@@ -183,13 +183,6 @@ extension SidebarListViewComponents {
         let visible = enclosingScrollView?.contentView.bounds ?? bounds
         return visible.insetBy(dx: 0, dy: -SidebarStyle.overscan)
     }
-    /// Responsive scrolling (`SidebarScrollView`) asks for content past the visible rows before it scrolls there off
-    /// the main thread. The list prepares exactly the rows it realizes, and says so (`realizeVisibleRows` keeps
-    /// `preparedContentRect` the realization rect), so AppKit never counts a row as drawn that has no view.
-    override func prepareContent(in rect: NSRect) {
-        super.prepareContent(in: realizationRect())
-        realizeVisibleRows()
-    }
     /// `newRowsInPlace`: a reveal jumps after this apply. A new row this apply gives no view (outside the rows drawn
     /// now) is not opening: the jump draws it whole in its slot (`RowMotion.place`), since its gap is open by then and
     /// a row growing from nothing there would show an empty slot. A new row this apply draws opens with its gap.
@@ -641,6 +634,7 @@ extension SidebarListViewComponents {
         defer { reportGooeySelection() } // a scroll moves the selected row under the window's shade
         chatHistory.followScroll()
         let realize = realizationRect()
+        var leavers: [WorkspaceRowView]? // the views this move frees, found once a row needs one (+ScrollTick)
         for index in displayed.rowIndices(from: realize.minY, to: realize.maxY) {
             let row = displayed.rows[index]
             guard rowViews[row.key] == nil else { continue }
@@ -648,7 +642,7 @@ extension SidebarListViewComponents {
             listWork.laidOut()
             guard target.intersects(realize) else { continue }
             let opening = openingRows[row.key].flatMap { $0.until > CACurrentMediaTime() ? $0 : nil }
-            let view = dequeue(row.key, rebinding: opening == nil)
+            let view = opening == nil ? scrollView(for: row.key, leavers: &leavers) : dequeue(row.key, rebinding: false)
             view.targetSize = target.size
             configure(view, row: row, animated: false)
             if view.superview !== self { addSubview(view, positioned: .above, relativeTo: decorations) } // a parked view is still here (`recycle`)
@@ -673,12 +667,16 @@ extension SidebarListViewComponents {
     private func pruneOffscreenNow() {
         let keepRect = realizationRect().insetBy(dx: 0, dy: -SidebarStyle.pruneMargin)
         // Only realized rows can be pruned: visit those, not every row.
-        for (key, view) in rowViews {
-            guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != stuckHeader?.key,
-                  inlineRename.session?.key != key, key != groupEditor.shownGroup.map(SidebarRowKey.group) else { continue }
+        for (key, view) in rowViews where leaves(key, keepRect) {
             recycle(view)
             rowViews[key] = nil
         }
+    }
+    /// Whether realized row `key` is out of `keepRect` and free to give its view up (not stuck, renamed or edited).
+    func leaves(_ key: SidebarRowKey, _ keepRect: NSRect) -> Bool {
+        guard let row = displayed.row(for: key), !frame(for: row).intersects(keepRect), key != stuckHeader?.key,
+              inlineRename.session?.key != key, key != groupEditor.shownGroup.map(SidebarRowKey.group) else { return false }
+        return true
     }
     /// The selectable rows in visual order (placeholders left out).
     var visibleWorkspaceOrder: [WorkspaceID] {
