@@ -791,7 +791,13 @@ export function ComposerPickers({
     } else if (
       targetEffort &&
       targetEffort !== runningEffort &&
-      (effort ? effortTakes(targetEffort, efforts.map((choice) => choice.id), hasUltracode) : presession)
+      (effort
+        ? effortTakes(
+            targetEffort,
+            efforts.map((choice) => choice.id),
+            hasUltracode,
+          )
+        : presession)
     )
       pickEffort(targetEffort);
   };
