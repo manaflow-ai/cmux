@@ -255,14 +255,14 @@ private final class NullCarrier: RemoteRdByteCarrier, @unchecked Sendable {
     @Test func aCopyWhileViewOnlyIsNeverSentLater() async {
         let pasteboard = FakePasteboard()
         let channel = FakeChannel()
-        var control = false
-        let bridge = RemoteClipboardBridge(channel: channel, pasteboard: pasteboard, holdsControl: { control })
+        let control = OSAllocatedUnfairLock(initialState: false)
+        let bridge = RemoteClipboardBridge(channel: channel, pasteboard: pasteboard, holdsControl: { control.withLock { $0 } })
         bridge.start()
         await bridge.flushForTesting()
         pasteboard.copyElsewhere("private")
         bridge.checkNow()
         await bridge.flushForTesting()
-        control = true
+        control.withLock { $0 = true }
         bridge.checkNow()
         await bridge.flushForTesting()
         #expect(channel.offered.isEmpty)
