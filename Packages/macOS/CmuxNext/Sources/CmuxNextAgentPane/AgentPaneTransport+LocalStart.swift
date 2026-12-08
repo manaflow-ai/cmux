@@ -64,7 +64,7 @@ extension AgentPaneTransport {
     /// Local start and composer-preflight methods allowed for canonical folders strictly under `~`
     /// without a single-use gesture credit (cmux#74853) and without widening `addedRoots`.
     private nonisolated static let localStartMethods: Set<String> = [
-        "session/new", "_acpmux/harnesses", "_acpmux/start_mode", "_acpmux/session/auth", "_acpmux/prewarm",
+        "session/new", "session/fork", "_acpmux/harnesses", "_acpmux/start_mode", "_acpmux/session/auth", "_acpmux/prewarm",
     ]
 
     /// Returns the canonical primary `cwd` when a local `session/new` or composer preflight may
@@ -90,17 +90,17 @@ extension AgentPaneTransport {
     }
 
     /// Methods that a broad folder above `~` (such as `/`) explicitly confirmed via "Trust folder"
-    /// (`confirmedStartFolders`) may target at its exact canonical `cwd`, without widening
-    /// `addedRoots` for arbitrary file-open or preview reads across the disk.
+    /// (`confirmedStartFolders`, or an already-attached pane-scoped session's own folder) may target
+    /// at its exact canonical `cwd`, without widening `addedRoots` for arbitrary file-open or preview reads.
     private nonisolated static let confirmedStartMethods: Set<String> = [
-        "session/new", "acp.trust.get", "acp.trust.set",
+        "session/new", "session/fork", "acp.trust.get", "acp.trust.set",
         "_acpmux/harnesses", "_acpmux/start_mode", "_acpmux/session/auth", "_acpmux/prewarm",
     ]
 
     /// Returns the canonical `cwd` when the user explicitly confirmed this broad folder (such as `/`)
-    /// via the "Trust folder" prompt (`workspace.useFolder` with `confirm: true` + gesture).
-    /// On `session/new`, requires no `additionalDirectories` so confirming `/` never lets unrelated
-    /// extra directories bypass root checks.
+    /// via the "Trust folder" prompt (`workspace.useFolder` with `confirm: true` + gesture) or when
+    /// an already-attached session of this pane lives at that exact folder.
+    /// On `session/new` / `session/fork`, requires no `additionalDirectories`.
     @concurrent nonisolated static func confirmedStartCwd(
         rawCwd: String?,
         refusedPath: String? = nil,
@@ -111,7 +111,7 @@ extension AgentPaneTransport {
     ) async -> String? {
         guard !remoteWire, !confirmedStartFolders.isEmpty, !facts.harnessEnable,
               let method = facts.method, confirmedStartMethods.contains(method),
-              method != "session/new" || !hasAdditionalDirectories,
+              (method != "session/new" && method != "session/fork") || !hasAdditionalDirectories,
               let rawCwd, let canonicalCwd = AcpmuxPathPolicy.canonical(rawCwd),
               confirmedStartFolders.contains(canonicalCwd) else {
             return nil
@@ -139,10 +139,12 @@ extension AgentPaneTransport {
             return .underHome(free)
         }
         let hasExtraDirs = box.withParam("additionalDirectories") { ($0 as? [Any])?.isEmpty == false }
-        if let confirmed = await Self.confirmedStartCwd(rawCwd: rawCwd, refusedPath: refusedPath, facts: facts,
-                                                        remoteWire: remoteWire, hasAdditionalDirectories: hasExtraDirs,
-                                                        confirmedStartFolders: confirmedStartFolders) {
-            return .confirmedExact(confirmed)
+        var confirmed = confirmedStartFolders
+        for sessionFolder in sessions.allFolders() { confirmed.insert(sessionFolder) }
+        if let match = await Self.confirmedStartCwd(rawCwd: rawCwd, refusedPath: refusedPath, facts: facts,
+                                                    remoteWire: remoteWire, hasAdditionalDirectories: hasExtraDirs,
+                                                    confirmedStartFolders: confirmed) {
+            return .confirmedExact(match)
         }
         return nil
     }

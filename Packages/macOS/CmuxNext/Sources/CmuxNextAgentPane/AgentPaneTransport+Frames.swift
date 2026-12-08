@@ -370,10 +370,7 @@ extension AgentPaneTransport {
         if facts.needsPathCheck, !remoteWire {
             var result = await checkPathsInScope(box)
             guard id == current, self.socket === socket else { return .stop(.staleConnection) }
-            // A local `session/new` whose primary `cwd` is strictly under `~` passes without a
-            // single-use gesture credit (cmux#74853) and without widening `addedRoots` (acpmux's
-            // own trust gate still governs the folder, and `additionalDirectories` outside roots
-            // still require an existing root or a real gesture).
+            // A local start/preflight under `~` or a confirmed broad folder passes without widening `addedRoots`.
             var localStartRoot: ExtraStartRoot?
             if case .failure(let refusal) = result, refusal.error == .pathOutsideRoots, let folder = refusal.outsidePath,
                let freeCwd = await extraStartRoot(for: box, refusedPath: folder, facts: facts) {

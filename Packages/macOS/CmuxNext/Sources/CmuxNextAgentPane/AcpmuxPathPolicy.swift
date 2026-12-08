@@ -84,35 +84,21 @@ nonisolated enum AcpmuxPathPolicy {
         public var home: String? = nil
         /// Folders the user added or picked by a gesture: roots as given.
         public var granted: [String] = []
-        /// Broad folders above `~` (such as `/`) explicitly confirmed via "Trust folder" for this
-        /// frame only: matched by exact canonical equality (never subtree `contains`), so confirming
-        /// `/` permits `cwd: "/"` without authorizing `/etc` or arbitrary `additionalDirectories`.
+        /// Broad folders above `~` (e.g. `/`) explicitly confirmed via "Trust folder": exact match only.
         public var confirmedExactFolders: [String] = []
-        /// The pane's cmux workspace key, from the host (never the page): a local `session/new`
-        /// carries it as `_meta.acpmux.workspaceId` (``stampWorkspace(_:id:)``).
+        /// The pane's cmux workspace key (`_meta.acpmux.workspaceId`).
         public var workspaceID: String?
-        /// The folders the host itself handed the page as a new chat's folder (the handshake's,
-        /// the tab's, the workspace's), as given: a `session/new` cwd equal to one that no longer
-        /// exists was never the person's pick, so it re-resolves like a missing cwd (to
-        /// ``fillCwd``, else ``agentHome``) instead of refusing the start (a reboot wipes them).
+        /// Inherited host folders; if missing after reboot, re-resolves instead of refusing.
         public var inheritedCwds: [String] = []
-        /// The adopt the app seeded this pane with, when it names the terminal agent to end, from the host
-        /// (never the page): the `session/new` that adopts that conversation carries the agent as
-        /// `_meta.acpmux.endsTerminal` (``stampEndsTerminal(_:of:)``).
+        /// Adopted terminal agent metadata (`_meta.acpmux.endsTerminal`).
         public var endsTerminal: AgentPaneAdopt?
 
         public init(roots: [String], gestureRoots: [String] = [], fillCwd: String? = nil, agentHome: AgentHomeFill? = nil,
                     home: String? = nil, granted: [String] = [], confirmedExactFolders: [String] = [],
                     workspaceID: String? = nil, inheritedCwds: [String] = []) {
-            self.inheritedCwds = inheritedCwds
-            self.roots = roots
-            self.gestureRoots = gestureRoots
-            self.fillCwd = fillCwd
-            self.agentHome = agentHome
-            self.home = home
-            self.granted = granted
-            self.confirmedExactFolders = confirmedExactFolders
-            self.workspaceID = workspaceID
+            self.inheritedCwds = inheritedCwds; self.roots = roots; self.gestureRoots = gestureRoots
+            self.fillCwd = fillCwd; self.agentHome = agentHome; self.home = home; self.granted = granted
+            self.confirmedExactFolders = confirmedExactFolders; self.workspaceID = workspaceID
         }
     }
 
