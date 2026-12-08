@@ -3640,6 +3640,8 @@
         }
       },
       "demosTitle": "Guardalo in azione",
+      "demosPrevious": "Precedente",
+      "demosNext": "Successivo",
       "demos": {
         "columns": {
           "caption": "Le colonne scorrono di lato; ognuna mantiene la sua larghezza.",
