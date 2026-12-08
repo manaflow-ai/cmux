@@ -371,7 +371,9 @@ test("a scrollIntoView that returns a Promise never breaks a tab change or the m
   };
   await openMenu();
   await click(tab("Codex"));
-  expect(tab("Codex").hasAttribute("data-hl")).toBe(true);
+  // The first tab's effect ran before a tab was highlighted; this second change runs the Codex tab's cleanup.
+  await click(tab("Claude"));
+  expect(tab("Claude").hasAttribute("data-hl")).toBe(true);
   await act(async () => root!.unmount());
   root = undefined;
 });
