@@ -466,6 +466,12 @@ final class ListReaderWatchProbe: NSObject {
     private var rowOrder: [String] = []
     private var rowPlaces: [String: Int] = [:]
     private var lastTranslation: CGFloat = 0
+    /// The touch is on the list's scroll indicator (told from the gesture, `step`), and the frames
+    /// in a row that said so.
+    private var fingerOnIndicator = false
+    private var indicatorFrames = 0
+    /// How near the list's side edge a finger on its scroll indicator is (points).
+    static let indicatorEdge: CGFloat = 28
     private var lastPanState: UIGestureRecognizer.State = .possible
     private var lastInBounds = false
     private var lastInset: UIEdgeInsets?
@@ -657,16 +663,38 @@ final class ListReaderWatchProbe: NSObject {
         let bottom = max(top, list.contentSize.height - list.bounds.height + inset.bottom)
         let inBounds = offset >= top - 0.5 && offset <= bottom + 0.5
         let codeMoved = codeScrolls && lastCodeOffset.map { abs($0 - offset) > 0.01 } ?? false
+        let went = lastCodeOffset.map { offset - $0 } ?? 0
         lastCodeOffset = offset
+        // A finger on the list's scroll indicator moves the list far more than it moves itself:
+        // nothing to measure a row against. It is told from the gesture: at the list's side edge,
+        // and the list goes the way the finger does and further (a finger on the list moves it
+        // the other way, and as far). Two such frames in a row, and the touch is the indicator's
+        // until it lifts (one frame alone can be an apply's own offset change under a finger).
+        let step = translation - lastTranslation
+        var onIndicatorNow = false
+        if state == .changed, lastPanState == .changed {
+            let x = pan.location(in: list).x
+            let atEdge = min(x - list.bounds.minX, list.bounds.maxX - x) < Self.indicatorEdge
+            if abs(step) > 0.5 {
+                onIndicatorNow = atEdge && went * step > 0 && abs(went) > abs(step) * 2
+                indicatorFrames = onIndicatorNow ? indicatorFrames + 1 : 0
+                if indicatorFrames >= 2 { fingerOnIndicator = true }
+            }
+        } else if state != .began, state != .changed {
+            fingerOnIndicator = false
+            indicatorFrames = 0
+        }
+        let indicatorHeld = fingerOnIndicator || onIndicatorNow || (name.flatMap { ListApplyProbe.shared.indicatorHeld[$0]?() } ?? false)
         let motion: ListReaderWatch.Motion
-        if !codeMoved, !insetChanged, list.isDecelerating, wasDecelerating, inBounds, lastInBounds,
+        if !codeMoved, !insetChanged, !indicatorHeld, list.isDecelerating, wasDecelerating, inBounds, lastInBounds,
            state != .began, state != .changed, let interval {
             // A coast inside the list's bounds, the finger off it: measured against the coast itself.
             let frame = link?.duration ?? 1.0 / 60
             motion = .coasting(frames: max(1, Int((interval / frame).rounded())),
                                decay: CGFloat(pow(Double(list.decelerationRate.rawValue), frame * 1000)))
-        } else if codeMoved || insetChanged || list.isDecelerating || !inBounds || !lastInBounds {
-            // UIKit's own moves: a coast's first frame, a bounce or rubber band, the bars or the search drawer.
+        } else if codeMoved || insetChanged || indicatorHeld || list.isDecelerating || !inBounds || !lastInBounds {
+            // UIKit's own moves: a coast's first frame, a bounce or rubber band, the bars or the search
+            // drawer, the scroll indicator under a finger.
             motion = .moving
         } else if state == .changed, lastPanState == .changed {
             motion = .dragging(translation - lastTranslation)

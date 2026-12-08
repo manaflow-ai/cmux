@@ -88,8 +88,9 @@ enum TabHandlers {
                 }
             }
         })
-        // A page tab or another Mac's chat alone (or a selection of only those) has nothing to duplicate.
-        ctx.setTargetReason("duplicateTab") { invocation in
+        // A page tab or another Mac's chat alone (or a selection of only those) has nothing to duplicate:
+        // omit Duplicate Tab from right-click menus while keeping the CLI/MCP/palette refusal reason.
+        ActionTargetVisibility.gate("duplicateTab", in: registry) { invocation in
             ctx.tab(invocation).flatMap { pane, clicked in duplicates(ctx.actingTabs(invocation, pane, clicked), in: pane, ctx).refusal }
         }
         ctx.services.closedTabs = ClosedTabsFeed(services: ctx.services)

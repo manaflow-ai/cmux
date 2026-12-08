@@ -99,7 +99,8 @@
   },
   "NSApplication call:sendAction/3:to,from": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSApplication call:sendEvent/1": {
    "26.5.2": true,
@@ -577,15 +578,18 @@
   },
   "NSMenuItem call:copy/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSObject call:forwardingTarget/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSObject call:responds/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSPanel call:addChildWindow/2:ordered": {
    "26.5.2": true,
@@ -613,7 +617,11 @@
   },
   "NSPanel call:close/0": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
+  },
+  "NSPanel call:constrainFrameRect/2:to": {
+   "27.0": true
   },
   "NSPanel call:endSheet/1": {
    "27.0": true,
@@ -712,7 +720,8 @@
   },
   "NSPanel call:setFrame/2:display": {
    "26.6": true,
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -803,7 +812,8 @@
   },
   "NSSearchFieldCell call:fieldEditor/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSSecureTextField call:becomeFirstResponder/0": {
    "26.5.2": true,
@@ -871,7 +881,8 @@
   },
   "NSSplitView call:resizeSubviews/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSSplitView call:viewDidMoveToWindow/0": {
    "27.0.1": true,
@@ -883,11 +894,13 @@
   },
   "NSSplitView call:viewWillMove/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSStackView call:layout/0": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSStackView call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -1138,7 +1151,8 @@
   },
   "NSTextFieldCell call:fieldEditor/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSTextView call:copy/1": {
    "26.5.2": true,
@@ -1182,7 +1196,8 @@
   },
   "NSTextView call:draw/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSTextView call:keyDown/1": {
    "26.5.2": true,
@@ -1193,7 +1208,8 @@
    "26.6": true
   },
   "NSTextView call:layout/0": {
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSTextView call:mouseDown/1": {
    "26.5.2": true,
@@ -1229,7 +1245,8 @@
   },
   "NSTextView call:performKeyEquivalent/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSTextView call:resignFirstResponder/0": {
    "26.5.2": true,
@@ -1253,7 +1270,8 @@
    "26.6": true
   },
   "NSTextView call:setFrameSize/1": {
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSTextView call:setMarkedText/3:selectedRange,replacementRange": {
    "26.5.2": true,
@@ -1301,7 +1319,8 @@
    "26.6": true
   },
   "NSTextView call:viewDidMoveToSuperview/0": {
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSTextView get:textContainerOrigin/0": {
    "27.0.1": true,
@@ -1356,7 +1375,8 @@
   "NSView call:addSubview/1": {
    "27.0.1": true,
    "27.2.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSView call:addSubview/3:positioned,relativeTo": {
    "26.5.2": true,
@@ -1835,7 +1855,8 @@
   },
   "NSWindow call:removeChildWindow/1": {
    "27.0.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSWindow call:resignKey/0": {
    "26.5.2": true,
@@ -1848,12 +1869,14 @@
   "NSWindow call:selectNextKeyView/1": {
    "27.0.1": true,
    "27.2.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSWindow call:selectPreviousKeyView/1": {
    "27.0.1": true,
    "27.2.1": true,
-   "26.6": true
+   "26.6": true,
+   "27.0": true
   },
   "NSWindow call:sendEvent/1": {
    "26.5.2": true,
@@ -2035,6 +2058,9 @@
    "26.5.1": true,
    "27.0": true,
    "26.6": true
+  },
+  "WKWebView call:viewDidUnhide/0": {
+   "27.0": true
   },
   "WKWebView call:willOpenMenu/2:with": {
    "26.5.2": true,

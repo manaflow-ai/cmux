@@ -140,44 +140,49 @@ public final class HomeChiefConnectionsSection: NSStackView {
     private(set) var shown: [HomeChiefConnection] = []
     private var isOpen = false
     private var watch: Task<Void, Never>?
-    private var rowViews: [HomeChiefConnection.Provider: (row: NSView, status: ThemedLabel, link: HomeChiefLinkButton)] = [:]
-    /// The rows' group: one fill, a hairline between rows (``HomeChiefFormGroup``).
-    private let group = HomeChiefFormGroup()
+    private var rowViews: [HomeChiefConnection.Provider: (row: NSView, status: ThemedLabel, link: HomeChiefQuietActionButton)] = [:]
+    /// The rows' flat V3 list: borderless at rest with quiet row hover fills.
+    private let group = NSStackView()
     private let failure = HomeChiefSettingsView.footnote(HomeEngineStrings.connectionFailed)
 
     public init() {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
-        spacing = Metrics.space2
+        spacing = 2
         setAccessibilityIdentifier("cmux.home.chief.connections")
-        let header = HomeChiefSettingsView.sectionHeader(HomeEngineStrings.connectionsSection)
+        let header = HomeChiefMicroHeader(HomeEngineStrings.connectionsSection)
         addFull(header)
+        group.orientation = .vertical
+        group.alignment = .leading
+        group.spacing = 2
         addFull(group)
         for provider in HomeChiefConnection.Provider.allCases {
             let title = ThemedLabel(labelWithString: (provider == .gmail ? HomeEngineStrings.connectionGmail : HomeEngineStrings.connectionCalendar))
             title.font = Typography.body
+            title.ink = .primary
             let status = ThemedLabel(labelWithString: "")
-            status.font = Typography.body
+            status.font = Typography.system(size: TypeScale.caption, weight: TypeScale.regular)
             status.ink = .secondary
             status.lineBreakMode = .byTruncatingMiddle
             status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let link = HomeChiefLinkButton(title: HomeEngineStrings.connectionConnect, target: self, action: #selector(linked(_:)))
+            let labels = NSStackView(views: [title, status])
+            labels.orientation = .vertical
+            labels.alignment = .leading
+            labels.spacing = 1
+            labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let link = HomeChiefQuietActionButton(title: HomeEngineStrings.connectionConnect, target: self, action: #selector(linked(_:)))
             link.identifier = NSUserInterfaceItemIdentifier(provider.rawValue)
             link.setAccessibilityIdentifier("cmux.home.chief.connection.\(provider.rawValue)")
-            let spacer = NSView()
-            spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-            let row = NSStackView(views: [title, spacer, status, link])
-            row.orientation = .horizontal
-            row.alignment = .firstBaseline
-            row.spacing = Metrics.space2
-            group.add(row)
+            let row = HomeChiefQuietRowView(leading: labels, trailing: link, minHeight: 36)
+            group.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
             rowViews[provider] = (row, status, link)
         }
         failure.ink = .danger
-        failure.preferredMaxLayoutWidth = HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset
+        failure.preferredMaxLayoutWidth = HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset - 16
         failure.isHidden = true
-        addFull(failure)
+        addFull(HomeChiefQuietRowView.inset(failure, horizontal: 8, top: 2, bottom: 2, hidden: true))
         isHidden = true
     }
 
@@ -235,9 +240,11 @@ public final class HomeChiefConnectionsSection: NSStackView {
                 resized = true
             }
             views.status.stringValue = row.status
+            views.status.isHidden = row.status.isEmpty
             views.status.toolTip = row.status
             if let title = row.actionTitle {
-                views.link.linkTitle = title
+                views.link.actionTitle = title
+                views.link.isDestructive = row.action == .disconnect
                 views.link.isHidden = false
             } else {
                 views.link.isHidden = true
@@ -245,6 +252,7 @@ public final class HomeChiefConnectionsSection: NSStackView {
         }
         if failure.isHidden == view.failureShown { resized = true }
         failure.isHidden = !view.failureShown
+        failure.superview?.isHidden = !view.failureShown
         // Nothing to connect and nothing failed: no Connections section at all.
         group.isHidden = view.groupHidden
         if isHidden != view.hidden, source != nil {

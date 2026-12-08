@@ -331,10 +331,6 @@
       "class": "apple-app-build",
       "picker_followup": "CI v2 R2 (#75095): mac-gui on attempt 1 while CI_PR_POOL_OWNED is 1; its picker, which no runs-on reached, is deleted."
     },
-    "cloud-rd-link-readback.yml#readback": {
-      "class": "macos-runtime-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-mobile-ffi.yml#apple": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -352,10 +348,6 @@
     },
     "cmux-next-car-guards.yml#mac": {
       "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-daemon-macos-shadow.yml#cmux-next-daemon-macos-shadow": {
-      "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "cmux-next-dev-daily.yml#sign": "apple-signing-release",
@@ -483,11 +475,11 @@
     "pr-pipeline.yml#ios": "apple-ios",
     "cmux-next-pr-pipeline-ios-batch.yml#ios": "apple-ios",
     "ios-screenshots.yml#screenshots": "apple-ios",
-    "ios-streamed-validate.yml#validate": {
+    "ios-testflight.yml#upload": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "ios-testflight.yml#upload": {
+    "ios-streamed-validate.yml#validate": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -692,7 +684,10 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next.yml#fast-tier-fleet-mac": "apple-swift-tests",
+    "cmux-next.yml#fast-tier-mac-fleet": {
+      "class": "apple-swift-tests",
+      "picker_followup": "Kept in the maintainers notes."
+    },
     "cmux-next.yml#swift-test-fleet": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -809,10 +804,6 @@
     },
     "fleet-compile-check.yml#compile-check": {
       "class": "apple-app-build",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "ios-base-bisect.yml#bisect": {
-      "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "ios-link-ffi-cache-seed.yml#seed": {
