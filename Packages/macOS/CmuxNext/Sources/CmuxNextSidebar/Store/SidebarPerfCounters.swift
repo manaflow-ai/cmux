@@ -18,9 +18,9 @@ import Foundation
 /// - `block_patches`: list blocks drawn again in place with every height kept (a pinned workspace's status or progress).
 /// - `main_ns`: main-thread time spent in the measured paths, nanoseconds.
 /// - `order_builds`: `SidebarModel.workspaceOrder` builds (one per structural change at most, never per query).
-/// - `group_status_reads`: member states read to choose a group header's status mark (`SidebarGroup.statusRollUp`,
-///   `hasBusyAndUnread`, `loadingActivity`): a header configure owes one read of each member, however many answers
-///   it draws from them (the mark, the working and unread pair, its spinner).
+/// - `group_status_reads`: member states read to choose a group header's status mark (`SidebarGroup.headerRollUp`,
+///   and `loadingActivity` where a caller still asks it alone): one read of each member per header configure,
+///   however many answers the header draws from them (the mark, the working and unread pair, its spinner).
 /// - `mirror_ns`: main-thread time in `SidebarMirror` calls (request encode, the Rust call, reading the reply), nanoseconds.
 /// - `row_invalidations`: listed rows whose observed content changed (`SidebarRowFeed`): one change in one workspace
 ///   marks that workspace's row only, never every row (TYPING UNDER LOAD F6).
