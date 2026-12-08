@@ -483,6 +483,7 @@ fn daemon_backoff(text: &str) -> Option<Duration> {
     if !text.contains("budget is spent") {
         return None;
     }
+    // retry-prompt-ok: parses the daemon's "retry after N s" text; no person reads it
     let secs = text
         .split("retry after ")
         .nth(1)

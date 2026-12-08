@@ -24,7 +24,6 @@ webviews/src/agent-session/acpmux/composer/dropOverlay.css: .acpmux-drop-sheet {
 webviews/src/agent-session/acpmux/composerAttachments.css: .acpmux-pdf-sheet { border-radius: 3px }
 webviews/src/agent-session/acpmux/composerAttachments.css: .acpmux-pdf-sheet.is-large { border-radius: 6px }
 webviews/src/agent-session/acpmux/composerLocation.css: .acpmux-composer-strip { border-radius: var(--acpmux-strip-radius, 18px) var(--acpmux-strip-radius, 18px) 0 0 }
-webviews/src/agent-session/acpmux/composerLocation.css: .acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface { border-radius: 10px }
 webviews/src/agent-session/acpmux/composerLocation.css: :root[data-top-strip="bump"] .acpmux-composer-strip { border-radius: 10px 10px 5px 5px }
 webviews/src/agent-session/acpmux/composerLook.css: :where(:root:not([data-top-strip="plain"])) .acpmux-composer[data-composer-look="codex"] > .acpmux-c { border-radius: 14px 14px 0 0 }
 webviews/src/agent-session/acpmux/computerUse/computerUsePreview.css: .acpmux-cu-preview__close { border-radius: 50% }
@@ -53,7 +52,6 @@ webviews/src/agent-session/acpmux/styles.css: .acpmux-dictation-notice { border-
 webviews/src/agent-session/acpmux/styles.css: .acpmux-dictation-settings,.acpmux-dictation-dismiss { border-radius: 6px }
 webviews/src/agent-session/acpmux/styles.css: .acpmux-host-error-card { border-radius: 12px }
 webviews/src/agent-session/acpmux/styles.css: .acpmux-open-app-card { border-radius: var(--ds-radius-xl) }
-webviews/src/agent-session/acpmux/styles.css: .acpmux-permission-panel .acpmux-permission-card { border-radius: 6px }
 webviews/src/agent-session/acpmux/styles.css: .acpmux-secret-card { border-radius: 12px }
 webviews/src/agent-session/acpmux/subagents/AgentCard.css: .cv-agent-card { border-radius: var(--grid-cards-radius) }
 webviews/src/agent-session/acpmux/subagents/subagents.css: .ui-card.acpmux-agent-card__popup { border-radius: var(--ds-radius-popup) }
