@@ -552,15 +552,20 @@ impl Pairing {
     /// each, `replaced` first as [`Pairing::issue_phone`] and [`Pairing::revoke`] take them: a
     /// reissue or a removal is wholly before or wholly after it, never between its two reads.
     fn resolved_phone(&self, id: &str) -> Option<(String, bool)> {
+        self.resolved(id, |d| (d.id.clone(), d.grants_full_access()))
+    }
+
+    /// What `read` takes from the live phone record device `id` is now
+    /// ([`Pairing::current_phone`]), read under the locks that find it.
+    fn resolved<T>(&self, id: &str, read: impl Fn(&Device) -> T) -> Option<T> {
         let kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
         let inner = self.lock();
         let live = |d: &&Device| d.role == Role::Phone && d.revoked_ms.is_none();
-        let found = |d: &Device| (d.id.clone(), d.grants_full_access());
         if let Some(d) = inner.store.devices.iter().filter(live).find(|d| d.id == id) {
-            return Some(found(d));
+            return Some(read(d));
         }
         let name = kept.iter().find(|(_, ids)| ids.iter().any(|old| old == id)).map(|(n, _)| n)?;
-        inner.store.devices.iter().filter(live).find(|d| &d.name == name).map(found)
+        inner.store.devices.iter().filter(live).find(|d| &d.name == name).map(read)
     }
 
     /// Whether `id` is a phone credential the Mac app replaced with a newer one
@@ -584,9 +589,9 @@ impl Pairing {
     /// The record name of the live phone `id` is now ([`Pairing::current_phone`]): the Mac app
     /// issues one phone every credential under one name, so a run kept to run later names its
     /// phone by it, across reissues and restarts (`hub/phone_sender.rs`). None once removed.
+    /// Read under the locks that find it, so a removal in between never names a removed phone.
     pub fn phone_name(&self, id: &str) -> Option<String> {
-        let id = self.current_phone(id)?;
-        self.lock().store.devices.iter().find(|d| d.id == id).map(|d| d.name.clone())
+        self.resolved(id, |d| d.name.clone())
     }
 
     /// The live phone record named `name` that a run kept since `since_ms` names now: none when

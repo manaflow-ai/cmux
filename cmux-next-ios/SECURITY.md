@@ -108,11 +108,23 @@ where a section below says otherwise, this section wins.
 - **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
   pairing record's name (`phoneAsApp`, `hub/phone_sender.rs`), which the person gives it; the
   phone's own request names no sender. Read back, it is the live phone record of that name,
-  unless a phone of that name was removed since: then it is refused. A record from before records
-  named their sender runs as the Mac app's only when acpmux wrote it itself (a trigger, an inbox
-  notice, its compactions) or the Mac never paired a phone; any other is refused once with
-  `remote.sender_unknown`. A turn that was already running at such a restart (adopted, carried
-  or continued) is the Mac app's, as it was.
+  unless a phone of that name was removed since the record that named it: then it is refused. That
+  record is the newest to name the sender: an edit (whose editor it names), a copy put back in the
+  queue (a lost start, an unread steer), a cut turn's continuation, the turn result that names a
+  carried turn. A phone removed and paired again under its name before that record is the phone
+  that sent it. A carried turn or a continuation of a Web turn names no machine.
+- **Records from before the update:** a Local record from before records named their sender runs
+  as the Mac app's when acpmux wrote it itself (a trigger, an inbox notice, its compactions), when
+  its provenance says it came another way than the app's connection (`transport`, which acpmux
+  stamps: an agent's message over the unix socket; the phone served as the app comes only as
+  `app`), or when the Mac never paired a phone. Any other, the person's and the phone's alike
+  (nothing in it tells them apart), is held: it never goes in by itself, and waits for the
+  person's Resume or Send now, which take it over as theirs under the stricter of its rules and
+  theirs, so the phone's Send now runs it as that phone's. Not kept across a restart: one that has
+  not run waits again. A dispatch that reaches one anyway refuses it with
+  `remote.sender_unknown`. A Retry of a failed Local turn that waited through the update is the
+  Mac app's. A turn that was already running at such a restart (adopted, carried or continued) is
+  the Mac app's, as it was.
 
 ## Who the peer is
 

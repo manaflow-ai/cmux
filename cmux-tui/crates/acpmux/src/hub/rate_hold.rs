@@ -871,7 +871,7 @@ impl Hub {
             session
                 .queue()
                 .iter()
-                .filter(|q| q.held && q.run.agent.is_some())
+                .filter(|q| q.held && q.run.agent.is_some() && !q.sender_unknown())
                 .map(|q| q.prompt_id.clone()),
         );
         self.resume_held(session, &release);

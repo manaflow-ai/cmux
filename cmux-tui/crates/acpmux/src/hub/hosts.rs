@@ -59,9 +59,9 @@ pub(super) struct OpenWork {
     turn_carried: bool,
     /// The person's own prompt started this turn (`turn_started` `persons`).
     turn_persons: bool,
-    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`), which
-    /// never logged its start: the restart came in between.
-    carry_next: Option<(String, Value)>,
+    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`, and when),
+    /// which never logged its start: the restart came in between.
+    carry_next: Option<(String, Value, u64)>,
     /// A Web steer raised the turn the open one carried into, before the open one's end was
     /// logged (`turn_control` for another turn): that turn is a Web turn (`carried_turn.rs`).
     next_raised: bool,
@@ -1045,8 +1045,8 @@ impl Hub {
             };
             self.recover_carried(session, child, turn, None, continues);
         } else if work.turn.is_none()
-            && let Some((from, record)) = &work.carry_next
-            && let Some(next) = super::carried_turn::NextTurn::from_record(record, self)
+            && let Some((from, record, at)) = &work.carry_next
+            && let Some(next) = super::carried_turn::NextTurn::from_record(record, self, *at)
         {
             let super::carried_turn::NextTurn { carried, next, continues } = next;
             let begin = Some((from.clone(), carried));

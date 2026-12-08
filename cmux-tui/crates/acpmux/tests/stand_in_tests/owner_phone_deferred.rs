@@ -137,23 +137,119 @@ async fn a_continuation_of_the_phones_cut_turn_runs_as_the_app_only_while_its_fu
 }
 
 /// A handoff the phone served as the app starts prompts its target as that phone: the target's
-/// turn names it, so it runs as the app only while the phone's Full access holds.
+/// first prompt names it, so it runs as the app only while the phone's Full access holds. Waiting
+/// behind the person's turn there, it runs as the phone's when nothing changed, and is refused
+/// then (`phone_sweep.rs`) when the person turns the phone's Full access off or removes it.
 #[tokio::test]
 async fn a_handoff_the_phone_starts_runs_its_target_as_the_phone() {
-    let mut f = fixture("handoff").await;
-    let src = f.phone.started(&f.d, "fagent").await;
-    let r = f.phone.prompt(&src, "some work").await;
-    assert!(r.get("error").is_none(), "{r}");
-    let p = json!({"sessionId": src, "harness": "claude", "handoffKey": "k1"});
-    let h = f.phone.call("_acpmux/handoff_prepare", p).await;
-    let id = h["result"]["handoffId"].as_str().unwrap_or_else(|| panic!("{h}")).to_owned();
-    let target = h["result"]["target"]["sessionId"].as_str().unwrap().to_owned();
-    let start =
-        json!({"handoffId": id, "revision": 1, "checkpoint": {"ref": "abc123", "attest": true}});
-    let r = f.phone.call("_acpmux/handoff_start", start).await;
-    assert_eq!(r["result"]["outcome"], json!("started"), "{r}");
-    let started = first(&mut f.person, &target, "turn_started", 10, |_| true).await;
-    assert_eq!(started["control"], "local", "{started}");
-    assert_eq!(started["device"], "phone-iphone", "the target's turn is the phone's: {started}");
+    for case in ["kept", "off", "removed"] {
+        let mut f = fixture(&format!("handoff-{case}")).await;
+        let src = f.phone.started(&f.d, "fagent").await;
+        let r = f.phone.prompt(&src, "some work").await;
+        assert!(r.get("error").is_none(), "{case}: {r}");
+        let p = json!({"sessionId": src, "harness": "claude", "handoffKey": "k1"});
+        let h = f.phone.call("_acpmux/handoff_prepare", p).await;
+        let id = h["result"]["handoffId"].as_str().unwrap_or_else(|| panic!("{h}")).to_owned();
+        let target = h["result"]["target"]["sessionId"].as_str().unwrap().to_owned();
+        // The person's turn in the target, held open (`fake_claude.py` "gated").
+        let gates = f.d.join("gates");
+        let gated = format!("gated: {}", gates.display());
+        let busy = f.person.send(method::SESSION_PROMPT, prompt(&target, &gated)).await;
+        wait_events(&mut f.person, &target, "gated turn 1").await;
+        let start = json!({"handoffId": id, "revision": 1,
+            "checkpoint": {"ref": "abc123", "attest": true}});
+        let r = f.phone.call("_acpmux/handoff_start", start).await;
+        assert_eq!(r["result"]["outcome"], json!("started"), "{case}: {r}");
+        let prompt_id = r["result"]["promptId"].as_str().unwrap().to_owned();
+        let theirs = |m: &Value| m["promptId"] == prompt_id.as_str();
+        let queued = first(&mut f.person, &target, "queued", 10, theirs).await;
+        assert_eq!(queued["phoneAsApp"], "phone-iphone", "{case}: it is the phone's: {queued}");
+        match case {
+            "off" => full_access_off(&mut f).await,
+            "removed" => {
+                let r = f.person.call(method::MUX_PAIR_REVOKE, json!({"id": f.phone_id})).await;
+                assert!(r.get("error").is_none(), "{r}");
+            }
+            _ => {}
+        }
+        if case != "kept" {
+            let removed = first(&mut f.person, &target, "queue_removed", 10, theirs).await;
+            assert_eq!(removed["reason"], "remote.full_access_ended", "{case}: {removed}");
+        }
+        let gate = gates.with_extension("1.tmp");
+        std::fs::write(&gate, "read").unwrap();
+        std::fs::rename(&gate, format!("{}.1", gates.display())).unwrap();
+        assert!(f.person.reply(busy).await.get("error").is_none(), "{case}");
+        if case == "kept" {
+            let started = first(&mut f.person, &target, "turn_started", 10, theirs).await;
+            assert_eq!(started["control"], "local", "{started}");
+            assert_eq!(started["device"], "phone-iphone", "the phone's turn: {started}");
+        } else {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let ran = events(&mut f.person, &target).await;
+            let ran = ran.iter().any(|e| e["kind"] == "turn_started" && theirs(&e["msg"]));
+            assert!(!ran, "{case}: the handoff's prompt ran");
+        }
+        done(f).await;
+    }
+}
+
+/// Opens gate `n` of a "gated" turn (`fake_claude.py`) with `how`.
+fn open(gates: &std::path::Path, n: u32, how: &str) {
+    let tmp = gates.with_extension(format!("{n}.tmp"));
+    std::fs::write(&tmp, how).unwrap();
+    std::fs::rename(&tmp, format!("{}.{n}", gates.display())).unwrap();
+}
+
+/// The phone's steer that Claude Code reads after the turn it went into ended starts a turn of
+/// Claude Code's own, the phone's (`carried_turn.rs` `run_carried`), and a steer into that one
+/// another: each carry checks the phone's Full access as it begins, the first and every later
+/// one. The first runs; once that is off (here with no sweep), the next is cancelled.
+#[tokio::test]
+async fn every_carry_of_the_phones_turn_ends_once_its_full_access_ended() {
+    let mut f = fixture("carry-again").await;
+    let s = f.person.started(&f.d, "claude").await;
+    let gates = f.d.join("gates");
+    let gated = format!("gated: {}", gates.display());
+    let turn = f.person.send(method::SESSION_PROMPT, prompt(&s, &gated)).await;
+    wait_events(&mut f.person, &s, "gated turn 1").await;
+    let mut from = first(&mut f.person, &s, "turn_started", 10, |_| true).await["turnId"].clone();
+    let mut steers = Vec::new();
+    for n in 1..=2u32 {
+        let (text, id) = (format!("PHONE-STEER-{n}"), format!("p-phone-{n}"));
+        let steer = json!({"sessionId": s, "prompt": [{"type": "text", "text": text}],
+                           "_meta": {"acpmux": {"promptId": id, "steer": true}}});
+        steers.push(f.phone.send(method::SESSION_PROMPT, steer).await);
+        // On Claude Code's stdin, where it waits for the gate.
+        let on_stdin = |e: &acpmux::store::EventRecord| {
+            e.kind == "claude.stdin" && e.msg.to_string().contains(&text)
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !f.hub.events(&s, 0, 10_000).unwrap().iter().any(on_stdin) {
+            assert!(std::time::Instant::now() < deadline, "steer {n} never reached Claude Code");
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        if n == 2 {
+            // Off with no sweep: only the next carry's own check sees it.
+            f.hub.pairing.set_full_access(&f.phone_id, false).unwrap();
+        }
+        open(&gates, n, "end");
+        let next = |m: &Value| m["carried"]["fromTurnId"] == from;
+        let started = first(&mut f.person, &s, "turn_started", 15, next).await;
+        assert_eq!(started["device"], "phone-iphone", "carry {n} is the phone's: {started}");
+        from = started["turnId"].clone();
+        let cancelled = |m: &Value| m["turnId"] == from;
+        let all = events(&mut f.person, &s).await;
+        let cancel = all.iter().find(|e| e["kind"] == "remote_floor_cancel");
+        if n == 1 {
+            assert!(cancel.is_none(), "the first carry runs: {cancel:?}");
+        } else {
+            let cancel = first(&mut f.person, &s, "remote_floor_cancel", 10, cancelled).await;
+            assert_eq!(cancel["reason"], "remote.full_access_ended", "{cancel}");
+        }
+    }
+    let r = f.person.reply(turn).await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "the person's turn: {r}");
+    open(&gates, 3, "end");
     done(f).await;
 }

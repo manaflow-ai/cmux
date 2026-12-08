@@ -148,8 +148,8 @@ impl Hub {
     /// Why a turn past its dispatch check sends no prompt now, if it does not: a Web turn the
     /// floor fired for in the gap (a mode write), or whose machine's Full access ended since
     /// (`full_access_hold`); a Local one from the phone served as the app whose Full access ended
-    /// or that was removed since (`Hub::phone_as_app_ended`), with that refusal. Logged as
-    /// `prompt_refused` too, so its reason outlives a connection the phone lost meanwhile. After
+    /// or that was removed since (`Hub::phone_as_app_ended`), with that refusal. The phone's is
+    /// logged as `prompt_refused` too, so its reason outlives a connection it lost meanwhile. After
     /// its prompt went out, the floor's cancel reaches the agent after the prompt.
     pub(super) fn floor_refusal(
         &self,
@@ -163,14 +163,12 @@ impl Hub {
             let held = self.full_access_hold(&session.meta(), control, device).is_err();
             held.then_some("remote.full_access_device")
         };
-        let e = match control {
-            Control::Web => {
-                let reason = self.remote_floor_breach(session).or_else(full_access_ended)?;
-                RpcError::new(-32000, "the remote floor cancelled this turn before its prompt")
-                    .with_data(json!({"reason": reason}))
-            }
-            _ => self.phone_as_app_ended(control, device)?,
-        };
+        if control == Control::Web {
+            let reason = self.remote_floor_breach(session).or_else(full_access_ended)?;
+            let e = "the remote floor cancelled this turn before its prompt";
+            return Some(RpcError::new(-32000, e).with_data(json!({"reason": reason})));
+        }
+        let e = self.phone_as_app_ended(control, device)?;
         let msg =
             json!({"promptId": prompt_id, "turnId": turn_id, "error": e.message, "data": e.data});
         self.append(session, "mux", "prompt_refused", msg);

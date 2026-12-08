@@ -141,12 +141,12 @@ impl QueuedPrompt {
     /// A surge digest has no agent sender, so it was held as the person's prompt: a coordinator
     /// whose turns hit "429 no non-exhausted claude accounts" spent its three retries and then
     /// sat on "queue paused" for 19 hours with the digest undelivered (2026-11-30
-    /// 03:24Z; Leo: the coordinators were "stuck ... doing nothing").
+    /// 03:24Z; Leo: the coordinators were "stuck ... doing nothing"). One whose sender is unknown
+    /// waits for the person (`phone_sender.rs`).
     pub(super) fn goes_in_by_itself(&self) -> bool {
-        let provenance = self.run.provenance.as_ref();
-        self.run.agent.is_some()
-            || super::inbox::is_notice(provenance)
-            || super::surge_triage::is_digest(provenance)
+        let p = self.run.provenance.as_ref();
+        let own = super::inbox::is_notice(p) || super::surge_triage::is_digest(p);
+        (self.run.agent.is_some() || own) && !self.sender_unknown()
     }
 
     /// Whether a failed turn's hold of it waits for the person's Resume (`queue_paused`). Another
@@ -1644,7 +1644,7 @@ impl Hub {
             if pending || self.logged_prompt(session, &prompt_id).is_some() {
                 continue;
             }
-            let Some(queued) = self.queued_copy(session, &e.msg, &turn_id) else {
+            let Some(queued) = self.queued_copy_of(session, &e, &turn_id) else {
                 tracing::warn!(session = %session.id, prompt = %prompt_id, "an unstarted prompt cannot be rebuilt; a resend runs it");
                 continue;
             };

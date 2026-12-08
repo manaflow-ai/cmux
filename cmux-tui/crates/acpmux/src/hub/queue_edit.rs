@@ -320,6 +320,15 @@ impl Hub {
         if !prompt_id.is_empty() {
             reply.set("promptId", json!(prompt_id));
         }
+        // One whose sender is unknown waits for this (`phone_sender.rs`): it is theirs now.
+        let lets_go = match op {
+            "resume" => Some(None),
+            "send_now" | "steer" | "interrupt" => Some(Some(prompt_id)),
+            _ => None,
+        };
+        if let Some(named) = lets_go {
+            self.take_over_unknown(session, named, (control, trust_gate, device), editor);
+        }
         let new_value = match op {
             "update" => {
                 let edit = Edit::parse(params)?;

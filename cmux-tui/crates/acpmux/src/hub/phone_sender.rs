@@ -11,11 +11,16 @@
 //! - Read back, the name is the live phone record of that name, unless the person removed a phone
 //!   of that name since the record was written (`Pairing::phone_named`): then no device, and the
 //!   run is refused (`remote.full_access_ended`).
-//! - A Local record written before records named their sender has no [`KEY`]. One acpmux itself
-//!   wrote (a trigger's, an inbox notice, its own compactions) or kept on a Mac that never paired
-//!   a phone runs as the Mac app's; any other may be the phone's, which nothing in it tells
-//!   apart, and is refused once ([`SENDER_UNKNOWN`], `remote.sender_unknown`).
+//! - A Local record written before records named their sender has no [`KEY`]. It is the Mac's
+//!   when acpmux itself wrote it (a trigger's, an inbox notice, its own compactions), when its
+//!   provenance says it came by another way than the app's connection (`transport`, which acpmux
+//!   stamps: the phone served as the app comes only as `app`), or on a Mac that never paired a
+//!   phone. Any other may be the phone's or the person's, which nothing in it tells apart
+//!   ([`SENDER_UNKNOWN`]): queued, it waits for the person's Resume or Send now, which take it
+//!   over as theirs ([`Hub::take_over_unknown`]); it never goes in by itself, and a dispatch that
+//!   still reaches it refuses it (`remote.sender_unknown`).
 
+use crate::hub::queue::{PromptRun, QueuedPrompt};
 use crate::hub::{Control, Hub};
 use serde_json::{Value, json};
 
@@ -59,10 +64,14 @@ impl Hub {
             Some(_) => None,
             None => {
                 let p = crate::prompt_provenance::recorded(msg);
+                // How it came, as acpmux stamped it: an agent's message over the unix socket, a
+                // trigger's. A provenance from before stamps is older than the phone as the app.
+                let transport = |p: &Value| p.get(crate::prompt_provenance::TRANSPORT).cloned();
                 let own = crate::prompt_provenance::is_trigger(p.as_ref())
                     || crate::hub::inbox::is_notice(p.as_ref())
                     || crate::hub::idle::cache_compact::is_own(p.as_ref())
                     || crate::hub::cold_wake::is_own(p.as_ref())
+                    || p.as_ref().is_some_and(|p| transport(p) != Some(json!("app")))
                     || !self.pairing.ever_paired_phone();
                 (!own).then(|| SENDER_UNKNOWN.to_owned())
             }
@@ -118,6 +127,46 @@ impl Hub {
         }
     }
 
+    /// A Resume (`prompt_id` none: every held prompt goes) or Send now of `prompt_id` by `editor`
+    /// under `control` from `device` (`queue_edit.rs`): each queued prompt it lets go whose sender
+    /// is unknown ([`SENDER_UNKNOWN`]) is theirs now, under the stricter of its rules and theirs
+    /// (`PromptRun::restricted`), so the phone's words run as the app only on the phone's own
+    /// Send now, and the person's on theirs. Send now takes one only its sender may change
+    /// (`author::may_change`). Not kept across a restart: one that had not run yet waits again.
+    pub(in crate::hub) fn take_over_unknown(
+        &self,
+        session: &crate::hub::Session,
+        prompt_id: Option<&str>,
+        (control, trust_gate, device): (Control, bool, Option<&str>),
+        editor: crate::author::Editor<'_>,
+    ) {
+        let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let named = |q: &QueuedPrompt| match prompt_id {
+            None => true,
+            Some(id) => id == q.prompt_id && crate::author::may_change(editor, q.sender()).is_ok(),
+        };
+        for q in queue.iter_mut().filter(|q| q.sender_unknown() && named(q)) {
+            let run = PromptRun { full_access_device: None, ..(*q.run).clone() };
+            q.run = std::sync::Arc::new(run.restricted(control, trust_gate, device));
+        }
+    }
+
+    /// The `queued` copy of the prompt logged as `e` (`Hub::queued_copy`), naming the sender `e`
+    /// names as of when `e` was written: a phone removed since, even one paired again under its
+    /// name, is no longer its sender.
+    pub(in crate::hub) fn queued_copy_of(
+        &self,
+        session: &crate::hub::Session,
+        e: &crate::store::EventRecord,
+        turn_id: &str,
+    ) -> Option<Value> {
+        let mut queued = self.queued_copy(session, &e.msg, turn_id)?;
+        let control = Control::from_recorded(e.msg.get("control").and_then(Value::as_str));
+        let sender = self.restored_phone(&e.msg, control, e.at);
+        queued[KEY] = self.phone_record(control, sender.as_deref());
+        Some(queued)
+    }
+
     /// The live phone record named `name` for a run kept since `at`, else [`PHONE_GONE`]. A
     /// sender no phone was when it was written stays so, whatever a phone is named since.
     fn phone_now(&self, name: &str, at: u64) -> String {
@@ -125,6 +174,14 @@ impl Hub {
             return name.to_owned();
         }
         self.pairing.phone_named(name, at).unwrap_or_else(|| PHONE_GONE.to_owned())
+    }
+}
+
+impl QueuedPrompt {
+    /// Whether its sender is unknown ([`SENDER_UNKNOWN`]): it waits for the person's Resume or
+    /// Send now, never goes in by itself (`QueuedPrompt::goes_in_by_itself`).
+    pub(in crate::hub) fn sender_unknown(&self) -> bool {
+        self.run.full_access_device.as_deref() == Some(SENDER_UNKNOWN)
     }
 }
 

@@ -136,8 +136,9 @@ impl NextTurn {
     }
 
     /// The turn a `turn_result`'s `carriedTo` names ([`NextTurn::record`]), its sender read back
-    /// by `hub` (`Hub::logged_device`).
-    pub(super) fn from_record(record: &Value, hub: &Hub) -> Option<Self> {
+    /// by `hub` as of `at`, when that `turn_result` was logged (`Hub::logged_device`): a phone
+    /// removed since is no longer its sender, one removed before it and paired again still is.
+    pub(super) fn from_record(record: &Value, hub: &Hub, at: u64) -> Option<Self> {
         let text = |k: &str| record.get(k).and_then(Value::as_str).map(str::to_owned);
         let ids = record.get("promptIds").and_then(Value::as_array);
         let carried = Carried {
@@ -159,7 +160,7 @@ impl NextTurn {
         };
         let flag = |k: &str| record.get(k).and_then(Value::as_bool).unwrap_or(false);
         next.trigger = flag("trigger");
-        next.device = hub.logged_phone(control, text("device").as_deref(), 0);
+        next.device = hub.logged_phone(control, text("device").as_deref(), at);
         let continues = Continues {
             from: None,
             trust_gate: flag("trustGate"),
@@ -541,7 +542,7 @@ impl Hub {
                         prompt_id,
                         turn_id,
                         control: turn.control,
-                        device: turn.device.as_deref(),
+                        device: turn.device.as_deref().filter(|_| turn.control == Control::Local),
                         trust_gate: c.trust_gate,
                         not_before: super::auto_resume::reset_hint::error_reset_at(
                             e.data.as_ref(),

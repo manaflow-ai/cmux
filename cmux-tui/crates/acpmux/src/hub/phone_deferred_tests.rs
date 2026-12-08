@@ -1,7 +1,7 @@
 //! What the phone served as the app sent and acpmux keeps to run later runs as the app only
 //! while that phone's Full access holds (`phone_sender.rs`): read back after a restart, joined
 //! with other messages, edited, steered or copied back into the queue, it keeps its sender. A
-//! record written before records named one may be the phone's and is refused once.
+//! record written before records named one waits for the person (`phone_upgrade_tests.rs`).
 
 use super::*;
 use crate::hub::digest::DigestTurn;
@@ -79,15 +79,13 @@ async fn a_restored_prompt_runs_for_whoever_its_record_names() {
 
 /// The phone's prompt queued while it was served as the app, restored after a restart: run when
 /// nothing changed; refused with `remote.full_access_ended` (and logged so) when its Full access
-/// went off, the phone was removed, or removed and paired again under its name; one written
-/// before records named their sender is refused with `remote.sender_unknown`.
+/// went off, the phone was removed, or removed and paired again under its name.
 #[tokio::test]
 async fn a_phones_restored_prompt_runs_as_the_app_only_while_its_full_access_holds() {
-    for case in ["kept", "reissued", "off", "removed", "repaired", "older"] {
+    for case in ["kept", "reissued", "off", "removed", "repaired"] {
         let (hub, s) = chat().await;
         let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
-        let sender = (case != "older").then(|| json!("phone"));
-        hub.append(&s, "mux", "queued", queued(case, "local", sender));
+        hub.append(&s, "mux", "queued", queued(case, "local", Some(json!("phone"))));
         tokio::time::sleep(Duration::from_millis(5)).await;
         match case {
             "reissued" => drop(hub.pairing.issue_phone("phone").unwrap()),
@@ -120,7 +118,6 @@ async fn a_phones_restored_prompt_runs_as_the_app_only_while_its_full_access_hol
         let (read, reason) = ended.unwrap_or_else(|| panic!("{case}: neither ran nor refused"));
         let want = match case {
             "kept" | "reissued" => "",
-            "older" => "remote.sender_unknown",
             _ => "remote.full_access_ended",
         };
         assert_eq!(reason, want, "{case}");
@@ -224,12 +221,103 @@ async fn the_phones_edit_of_a_waiting_prompt_is_the_phones() {
 }
 
 /// A prompt copied back into the queue (a lost start, a steer a restart left unread) keeps who
-/// sent it.
+/// sent it as of when it was sent (`Hub::queued_copy_of`): a phone removed since, though paired
+/// again under its name, is not its sender.
 #[tokio::test]
 async fn a_prompt_copied_back_into_the_queue_keeps_its_sender() {
+    for repaired in [false, true] {
+        let (hub, s) = chat().await;
+        let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+        let mut steer = queued("steer", "local", Some(json!("phone")));
+        steer["steer"] = json!(true);
+        hub.append(&s, "mux", "user_message", steer);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        if repaired {
+            drop(hub.pairing.revoke(&phone.id).unwrap());
+            drop(hub.pairing.issue_phone("phone").unwrap());
+        }
+        let unread = json!({"error": {"message": crate::claude_stdio::STEER_NO_TURN}});
+        hub.steer_answered_unread(&s, Some("steer"), &unread);
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        let copy = events.iter().find(|e| e.kind == "queued" && e.msg["promptId"] == "steer");
+        let copy = copy.expect("copied back");
+        // As a restart reads the copy back.
+        let sender = hub.restored_phone(&copy.msg, Control::Local, copy.at);
+        let ended = hub.phone_as_app_ended(Control::Local, sender.as_deref()).is_some();
+        assert_eq!(ended, repaired, "repaired {repaired}: {}", copy.msg);
+        hub.shutdown_all().await;
+    }
+}
+
+/// A restored prompt's sender is its newest editor's, read as of that edit (`queue_restore.rs`):
+/// the phone paired again that rewrote the removed one's prompt runs it as the app. An update that
+/// names no sender (`transfer_out.rs`) keeps the first record's, as of that record.
+#[tokio::test]
+async fn a_restored_edit_is_its_editors_as_of_the_edit() {
+    // The first record's sender, the update's, and whether it runs as the app no longer.
+    let cases = [
+        ("repaired-edit", Some(json!("phone")), Some(json!("phone")), false),
+        ("repaired-unnamed", Some(json!("phone")), None, true),
+        ("mac-unnamed", Some(Value::Null), None, false),
+    ];
+    for (case, first, update, ends) in cases {
+        let (hub, s) = chat().await;
+        let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
+        hub.append(&s, "mux", "queued", queued(case, "local", first));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        drop(hub.pairing.revoke(&phone.id).unwrap());
+        drop(hub.pairing.issue_phone("phone").unwrap());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        let mut edit = queued(case, "local", update);
+        edit["text"] = json!("edited");
+        hub.append(&s, "mux", "queue_updated", edit);
+        hub.restore_queue(&s);
+        let q = s.queue().into_iter().find(|q| q.prompt_id == case).expect(case);
+        let device = q.run.full_access_device.as_deref();
+        let ended = hub.phone_as_app_ended(Control::Local, device);
+        assert_eq!(ended.is_some(), ends, "{case}: {device:?}");
+        hub.shutdown_all().await;
+    }
+}
+
+/// A Web turn's continuation runs for no machine: only the phone served as the app's Local turn
+/// keeps its sender across a cut (`CutTurn::device`), as only a Local record names one after a
+/// restart. Kept, a Web turn's Full-access machine would carry on a turn another Web client
+/// steered since (no machine's then) as that machine's, outside the chat's asking mode.
+#[tokio::test]
+async fn a_web_turns_continuation_names_no_machine() {
     let (hub, s) = chat().await;
-    let msg = json!({"promptId": "p-1", "turnId": "t-1", "text": "hi", "control": "local",
-        "prompt": [{"type": "text", "text": "hi"}], "phoneAsApp": "phone"});
-    let copy = hub.queued_copy(&s, &msg, "t-2").expect("its blocks rebuild");
-    assert_eq!(copy.get("phoneAsApp"), Some(&json!("phone")), "{copy}");
+    {
+        let mut config = hub.config.write().await;
+        let root = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        config.web_roots = vec![root.to_string_lossy().into_owned()];
+        config.web_asking_modes.insert("fake".into(), vec!["normal".into(), "strict".into()]);
+        config.auto_resume_delays_ms = Some(vec![50]);
+    }
+    let opts = PromptOptions {
+        control: Control::Web,
+        full_access_device: Some("dv-machine".into()),
+        prompt_id: Some("p-cut".into()),
+        ..PromptOptions::default()
+    };
+    let blocks = vec![json!({"type": "text", "text": "net-fail-once: build it"})];
+    let first = hub.prompt_with(&s, blocks, "test", false, opts).await;
+    assert!(first.is_err(), "the first send is cut: {first:?}");
+    let resumed = |e: &&crate::store::EventRecord| {
+        e.kind == "turn_started"
+            && e.msg["promptId"].as_str().is_some_and(|p| p.starts_with("p-cut~"))
+    };
+    let mut started = None;
+    for _ in 0..500 {
+        let events = hub.events(&s.id, 0, 10_000).unwrap();
+        started = events.iter().find(resumed).map(|e| e.msg.clone());
+        if started.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let started = started.expect("the continuation started");
+    assert_eq!(started["control"], "web", "{started}");
+    assert_eq!(started["device"], Value::Null, "{started}");
+    hub.shutdown_all().await;
 }

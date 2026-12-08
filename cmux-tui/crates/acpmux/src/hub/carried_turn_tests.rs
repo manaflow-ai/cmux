@@ -132,10 +132,10 @@ async fn a_carried_turns_record_keeps_the_line_it_showed() {
         next: t,
         continues: Continues::default(),
     };
-    let back = NextTurn::from_record(&next.record(Control::Local, Value::Null), &hub).unwrap();
+    let back = NextTurn::from_record(&next.record(Control::Local, Value::Null), &hub, 0).unwrap();
     assert_eq!(back.next.masked_preview, "coord-deputy: Merged #1");
     let old = json!({"turnId": "t-3", "promptId": "p-3", "prompt": "[coord] Fix it", "client": "acpmux-cli#1", "seq": 2});
-    assert_eq!(NextTurn::from_record(&old, &hub).unwrap().next.masked_preview, "coord: Fix it");
+    assert_eq!(NextTurn::from_record(&old, &hub, 0).unwrap().next.masked_preview, "coord: Fix it");
 }
 
 #[tokio::test]
@@ -148,11 +148,11 @@ async fn trigger_quiet_carry_preserves_verified_origin_across_restart() {
     assert!(next.trigger);
     assert!(continues.trigger);
     let record = NextTurn { carried, next, continues }.record(Control::Local, Value::Null);
-    let restored = NextTurn::from_record(&record, &hub).unwrap();
+    let restored = NextTurn::from_record(&record, &hub, 0).unwrap();
     assert!(restored.next.trigger);
     assert!(restored.continues.trigger);
     let old = json!({"turnId":"old", "promptId":"p", "seq":1});
-    assert!(!NextTurn::from_record(&old, &hub).unwrap().next.trigger);
+    assert!(!NextTurn::from_record(&old, &hub, 0).unwrap().next.trigger);
 }
 
 /// A carried turn whose steers were all lane reports runs on reports only: it reports
@@ -321,28 +321,31 @@ async fn a_carried_turn_on_the_phone_as_the_apps_steer_holds_to_its_full_access(
     assert_eq!(reason, Some(json!("remote.full_access_ended")));
 }
 
-/// A steer the phone served as the app sent, carried into one turn and on into the next: each
-/// carry checks its phone's Full access as it begins (`begin_carried`), the first and every
-/// later one, so a carry after the phone's Full access went off is cancelled, not run as the app.
+/// A restart reads a carried turn's sender as of the `turn_result` that named it (`hosts.rs`
+/// `carry_next`): the phone removed and paired again under its name before that keeps its turn,
+/// as the app while its Full access holds; removed after it, it no longer does.
 #[tokio::test]
-async fn every_carry_of_the_phones_turn_ends_once_its_full_access_ended() {
-    let (hub, s) = chat().await;
+async fn a_carried_turn_of_a_phone_paired_again_keeps_it_across_a_restart() {
+    let (hub, _) = chat().await;
+    let (old, _) = hub.pairing.issue_phone("phone").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    hub.pairing.revoke(&old.id).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let (phone, _) = hub.pairing.issue_phone("phone").unwrap();
-    let mut first = TurnInfo::prompted("phone", "work", "t-1", "p-1", Control::Local);
-    first.device = Some(phone.id.clone());
+    let mut t = TurnInfo::prompted("phone", "work", "t-2", "p-2", Control::Local);
+    t.device = Some(phone.id.clone());
     let carried = Carried { seq: 1, prompt_ids: vec![] };
-    let (two, continues) = hub.carried_turn(&s, Some(&first), &carried);
-    assert_eq!(two.device.as_deref(), Some(phone.id.as_str()));
-    *s.turn.lock().unwrap() = Some(two.clone());
-    hub.begin_carried(&s, "t-1", &two, &carried, &continues);
-    assert_eq!(*s.floor.floor_cancelled_turn.lock().unwrap(), None, "Full access on: it runs");
-    hub.pairing.set_full_access(&phone.id, false).unwrap();
-    let carried = Carried { seq: 2, prompt_ids: vec![] };
-    let (three, continues) = hub.carried_turn(&s, Some(&two), &carried);
-    *s.turn.lock().unwrap() = Some(three.clone());
-    hub.begin_carried(&s, &two.turn_id, &three, &carried, &continues);
-    let cancelled = s.floor.floor_cancelled_turn.lock().unwrap().clone();
-    assert_eq!(cancelled.as_deref(), Some(three.turn_id.as_str()), "the later carry ends too");
+    let next = NextTurn { carried, next: t, continues: Continues::default() };
+    let record = next.record(Control::Local, hub.recorded_device(Control::Local, Some(&phone.id)));
+    let logged = crate::store::now_ms();
+    let back = NextTurn::from_record(&record, &hub, logged).unwrap();
+    assert_eq!(back.next.device.as_deref(), Some(phone.id.as_str()), "{record}");
+    assert!(hub.phone_as_app_ended(Control::Local, back.next.device.as_deref()).is_none());
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    hub.pairing.revoke(&phone.id).unwrap();
+    drop(hub.pairing.issue_phone("phone").unwrap());
+    let back = NextTurn::from_record(&record, &hub, logged).unwrap();
+    assert!(hub.phone_as_app_ended(Control::Local, back.next.device.as_deref()).is_some());
 }
 
 /// Who a Local carried turn runs for when its lines came from more than one sender: a line whose

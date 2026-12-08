@@ -57,7 +57,7 @@ pub(in crate::hub) struct RefusedRules<'a> {
     pub trust_gate: bool,
     /// The family sender its prompt spoke for (`subsession_guard::is_family`).
     pub from: Option<&'a str>,
-    /// The paired device that sent it (`CutTurn::device`).
+    /// The phone served as the app that sent its Local prompt (`CutTurn::device`).
     pub device: Option<&'a str>,
     /// The refused prompt's own slash command, resent as itself rather than a generic continue.
     pub slash: Option<&'a str>,

@@ -270,9 +270,13 @@ impl Hub {
             let Some(trust_gate) = saved.get("trustGate").and_then(Value::as_bool) else { return };
             let Some(_error) = text("error") else { return };
             let from = text("from").map(str::to_owned);
-            // A Local one's sender by its phone's record name (`phone_sender.rs`).
+            // A Local one's sender by its phone's record name (`phone_sender.rs`). One from before
+            // records named it is the Mac app's: an agent's (`person` false) never came from the
+            // phone, and the person's own Retry stays theirs across the update that named it.
+            let named = saved.get(crate::hub::remote_floor::phone_sender::KEY).is_some();
             let full_access_device = match Control::from_recorded(Some(&control)) {
-                Control::Local => self.restored_phone(&saved, Control::Local, saved_at),
+                Control::Local if named => self.restored_phone(&saved, Control::Local, saved_at),
+                Control::Local => None,
                 _ => text("fullAccessDevice").map(str::to_owned),
             };
             // Recorded since the rate-limit gate (`retry_turn.rs` `retry_rate_gate`); an older

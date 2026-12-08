@@ -669,7 +669,7 @@ impl Hub {
     /// reads as a turn of its own, after the person turned the phone's Full access off or removed
     /// the phone is refused (`remote.full_access_ended`), never run as the Mac app. The phone may
     /// send it again under the rules it has now. A credential the Mac app issued the phone since
-    /// is the same phone ([`crate::pairing::Pairing::current_phone`]).
+    /// is the same phone, for its last 256 ([`crate::pairing::Pairing::current_phone`]).
     pub(crate) fn phone_as_app_ended(
         &self,
         control: Control,
@@ -689,7 +689,7 @@ impl Hub {
         Some(
             RpcError::new(
                 -32000,
-                "this phone's Full access ended after it sent this (turned off on the Mac, or the phone was removed); send it again",
+                "this phone's Full access ended after it sent this (turned off on the Mac, the phone removed, or it reconnected too many times since); send it again",
             )
             .with_data(json!({"reason": "remote.full_access_ended"})),
         )

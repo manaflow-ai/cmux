@@ -303,15 +303,17 @@ async fn adoption_finds_a_carried_turn_whose_prompt_had_not_gone_out() {
         json!({"turnId": "t1", "status": "completed", "carriedTo": to}),
         false,
     );
+    let result_at = log.records.last().map(|r| r.at);
     // A Web steer raised the carried turn before its start was logged.
     log.push("mux", "turn_control", json!({"turnId": "t2", "control": "web"}), false);
     let (hub, root) = hub_with(1, &log).await;
     let session = hub.resolve("chat0").unwrap();
     let work = hub.open_work(&session, "inc");
     assert!(work.turn.is_none());
-    let (from, record) = work.carry_next.clone().expect("the carried turn is named");
+    let (from, record, at) = work.carry_next.clone().expect("the carried turn is named");
     assert_eq!(from, "t1");
-    let next = super::super::carried_turn::NextTurn::from_record(&record, &hub).unwrap();
+    assert_eq!(Some(at), result_at, "its sender is read as of its turn_result");
+    let next = super::super::carried_turn::NextTurn::from_record(&record, &hub, 0).unwrap();
     assert_eq!((next.next.turn_id.as_str(), next.next.prompt_id.as_str()), ("t2", "p-late"));
     assert_eq!(next.next.control, Control::Web, "raised before its start");
     assert!(next.continues.trust_gate, "its trust gate");

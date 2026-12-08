@@ -379,8 +379,8 @@ pub(super) struct CutTurn<'a> {
     pub prompt_id: &'a str,
     pub turn_id: &'a str,
     pub control: Control,
-    /// The paired device that sent its prompt (`PromptOptions::full_access_device`): its
-    /// continuation is that sender's too, checked again at its dispatch.
+    /// The phone served as the app that sent its Local prompt (`PromptOptions::full_access_device`):
+    /// its continuation is that phone's too, checked again at its dispatch. None for any other.
     pub device: Option<&'a str>,
     pub trust_gate: bool,
     pub error: &'a str,

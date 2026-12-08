@@ -561,7 +561,7 @@ impl Hub {
             control,
             trust_gate,
             from: super::subsession_guard::family_from(run.provenance.as_ref()),
-            device: run.full_access_device.as_deref(),
+            device: run.full_access_device.as_deref().filter(|_| control == Control::Local),
             slash: super::auto_resume::resent_command(&refused_prompt_text),
             goes_on: !crate::prompt_provenance::is_trigger(run.provenance.as_ref())
                 && !super::idle::cache_compact::is_own(run.provenance.as_ref())
@@ -1212,7 +1212,7 @@ impl Hub {
                 self.title_after_prompt(session)
             },
         );
-        // Its sender's Full access ended in the waits since the check above: never written.
+        // Not written if its sender's Full access ended since the check; after it, the sweep's.
         let mut result = self.unless_phone_ended(control, device.as_deref(), hook).await;
         if lifted {
             child.person_turn(false).await;
@@ -1504,7 +1504,7 @@ impl Hub {
                 prompt_id: &prompt_id,
                 turn_id: &turn_id,
                 control,
-                device: device.as_deref(),
+                device: device.as_deref().filter(|_| control == Control::Local),
                 trust_gate,
                 error: super::turn_errors::continuation_error(agent_error.as_deref(), &e.message),
                 not_before: super::auto_resume::reset_hint::error_reset_at(

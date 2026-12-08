@@ -95,13 +95,15 @@ impl Hub {
 
     /// The queued prompts of `session` that the phone's Full access no longer covers leave the
     /// queue, refused: each one's call answers the refusal, as one an inbox digest took answers
-    /// that digest's turn (`queue.rs` `gone_reply`).
+    /// that digest's turn (`queue.rs` `gone_reply`). One whose sender is unknown stays, held for
+    /// the person (`phone_sender.rs`).
     fn refuse_queued_ended(&self, session: &Arc<Session>) {
         let ended: Vec<_> = session
             .queue
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
+            .filter(|q| !q.sender_unknown())
             .filter_map(|q| {
                 let e =
                     self.phone_as_app_ended(q.run.control, q.run.full_access_device.as_deref())?;

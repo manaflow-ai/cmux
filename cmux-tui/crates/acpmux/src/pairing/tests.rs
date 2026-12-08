@@ -543,3 +543,38 @@ fn revoking_an_earlier_pairings_record_again_keeps_the_phone_paired_now() {
     assert_eq!(p.current_phone(&paired.id), None);
     assert!(!p.replaced_phone(&paired.id));
 }
+
+/// A phone's record name, read while the Mac app issues it new credentials, is always its name
+/// ([`Pairing::phone_name`]): read under the locks that find its live record, a reissue between
+/// finding the record and reading its name never makes it a removed phone's.
+#[test]
+fn a_phones_name_holds_while_the_mac_app_reissues_it() {
+    for _ in 0..20 {
+        let p = std::sync::Arc::new(Pairing::default());
+        let (first, _) = p.issue_phone("phone-link-a").unwrap();
+        let reissues = {
+            let p = p.clone();
+            // Fewer than `REPLACED_KEPT`: the first id reads as the phone throughout.
+            std::thread::spawn(move || {
+                for _ in 0..REPLACED_KEPT - 1 {
+                    drop(p.issue_phone("phone-link-a").unwrap());
+                }
+            })
+        };
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let (p, id) = (p.clone(), first.id.clone());
+                std::thread::spawn(move || {
+                    let mut lost = 0;
+                    for _ in 0..2_000 {
+                        lost += usize::from(p.phone_name(&id).as_deref() != Some("phone-link-a"));
+                    }
+                    lost
+                })
+            })
+            .collect();
+        let lost: usize = readers.into_iter().map(|r| r.join().unwrap()).sum();
+        reissues.join().unwrap();
+        assert_eq!(lost, 0, "reads of the phone's name that found none");
+    }
+}
