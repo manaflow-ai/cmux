@@ -68,6 +68,68 @@ import Testing
         }
     }
 
+    /// The card's leading edge inside the gap a held row keeps under a group's last member, with the drag's target
+    /// "after that member, in the group": the place the group-end rule reads the most from (the member's row, the
+    /// headers of every group that ends there and the last slot under each). The random sweep's gap is anywhere in the
+    /// list, so it seldom stands there; this one puts it under the last member of each group in turn.
+    @Test func anEdgeInTheGapUnderAGroupsLastMemberIsTheWholeListsAnswer() {
+        let card: CGFloat = 28
+        for seed in 1...2 {
+            var lists = SidebarDragWindowLists(seed: UInt64(seed * 977 + 5))
+            let layout = lists.layout(160)
+            let eager = Self.eagerSlots(layout, width: 240)
+            let table = Self.table(eager, full: seed == 1)
+            let windowed = Self.doc.geometry(layout, width: 240, acceptance: table)
+            var whole = SidebarDragGeometry(slots: eager, acceptance: table)
+            let outline = (indent: SidebarIndent(step: SidebarStyle.groupGutter), leading: CGFloat(8), width: CGFloat(224))
+            var checked = 0
+            for (index, member) in eager.enumerated() where member.kind == .row && member.parent != nil && checked < 30 {
+                // The last member of its group: the slot after it is not one of the group's.
+                if index + 1 < eager.count, eager[index + 1].parent == member.parent { continue }
+                checked += 1
+                let current = SidebarDocTarget(section: member.section, parent: member.parent, after: member.key)
+                let gapY = member.frame.maxY + layout.rowSpacing, gapHeight = card + layout.rowSpacing
+                for outlined in [false, true] {
+                    whole.outline = outlined ? outline : nil
+                    windowed.outline = outlined ? outline : nil
+                    for up in [false, true] {
+                        for into in stride(from: CGFloat(-6), through: gapHeight + 6, by: 5) {
+                            // The leading edge `into` points into the gap: the card's bottom moving down, its top moving up.
+                            let top = up ? gapY + into : gapY + into - card
+                            for x in [CGFloat(20), 200] {
+                                let edge = windowed.edgeY(top: top, bottom: top + card, x: x, movingUp: up, gapY: gapY, gapHeight: gapHeight,
+                                                          current: current, reversing: false)
+                                let wholeEdge = whole.edgeY(top: top, bottom: top + card, x: x, movingUp: up, gapY: gapY, gapHeight: gapHeight,
+                                                            current: current, reversing: false)
+                                guard edge == wholeEdge else {
+                                    Issue.record("edgeY under \(member.key), \(into) pt into its gap: \(String(describing: edge)), the whole list's \(String(describing: wholeEdge)) (seed \(seed), up \(up), x \(x), outline \(outlined))")
+                                    return
+                                }
+                                guard let edge else { continue }
+                                let point = CGPoint(x: x, y: edge)
+                                guard windowed.hit(point) == whole.hit(point) else {
+                                    Issue.record("hit at the edge's \(point) under \(member.key): \(String(describing: windowed.hit(point))), the whole list's \(String(describing: whole.hit(point))) (seed \(seed), outline \(outlined))")
+                                    return
+                                }
+                            }
+                        }
+                    }
+                    // At the member's bottom edge and just under it: after the group that ends there.
+                    for under in [CGFloat(0), 0.25, 0.5, 0.75] {
+                        for x in [CGFloat(20), 200] {
+                            let point = CGPoint(x: x, y: member.frame.maxY + under)
+                            guard windowed.hit(point) == whole.hit(point) else {
+                                Issue.record("hit \(under) pt under \(member.key): \(String(describing: windowed.hit(point))), the whole list's \(String(describing: whole.hit(point))) (seed \(seed), x \(x), outline \(outlined))")
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+            #expect(checked >= 5, "the list has groups with members (seed \(seed): \(checked))")
+        }
+    }
+
     /// Lists of about `count` rows, with an acceptance table (`full`) or none.
     private func sweep(count: Int, full: Bool) {
         for seed in 1...4 {
