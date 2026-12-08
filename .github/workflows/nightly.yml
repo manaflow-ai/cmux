@@ -6341,6 +6341,7 @@ jobs:
       attempt: ${{ steps.acquire.outputs.attempt }}
       published: ${{ steps.acquire.outputs.published }}
     steps:
+      - *github-token-for-git
       - &checkout-nightly-source-admission
         uses: *a-checkout
         with:
@@ -7227,6 +7228,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *github-token-for-git
       - *checkout-nightly-source-admission
       - name: Release the reservation if the signer did not adopt it
         env:
@@ -7249,6 +7251,7 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *github-token-for-git
       - uses: *a-checkout
         with:
           persist-credentials: false
