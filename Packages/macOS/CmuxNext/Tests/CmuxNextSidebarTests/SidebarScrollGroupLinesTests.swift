@@ -21,8 +21,8 @@ import Testing
         let group = { (id: String, names: [String]) in
             SidebarNode.group(SidebarGroup(id: GroupID(id), name: id, color: .green, workspaces: names.map(ws)))
         }
-        let nodes = [group("lines-first", (0..<3).map { "first-\($0)" }), group(tall.rawValue, (0..<count).map { "tall-\($0)" }),
-                     group("lines-last", (0..<3).map { "last-\($0)" })] + (0..<40).map { SidebarNode.workspace(ws("loose-\($0)")) }
+        let nodes: [SidebarNode] = [group("lines-first", (0..<3).map { "first-\($0)" }), group(tall.rawValue, (0..<count).map { "tall-\($0)" }),
+                                    group("lines-last", (0..<3).map { "last-\($0)" })] + (0..<40).map { SidebarNode.workspace(ws("loose-\($0)")) }
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: nodes + extra)], activeWorkspaceID: nil)
         let sidebar = SidebarView(model: model, design: DesignSettings())
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 900), styleMask: [.borderless],
