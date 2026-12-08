@@ -30,7 +30,17 @@ import WebKit
         #expect(BrowserPagePicture.framed(page, offPage) == nil, "a part off the page is no picture")
     }
 
-    @Test func copyPutsThePictureOnThePasteboardAndTellsThePage() async throws {
+    /// Whether this process reaches a pasteboard server: a fleet test step often does not, and there every write
+    /// fails and every read returns nil (`AttachmentSourceTests.hasPasteboard`; aws-m4pro-3, 2026-12-08).
+    nonisolated private static let hasPasteboard: Bool = {
+        let board = NSPasteboard(name: NSPasteboard.Name("cmux-page-picture-probe-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        return board.setString("probe", forType: .string) && board.string(forType: .string) == "probe"
+    }()
+
+    @Test(.enabled(if: hasPasteboard, "needs a pasteboard server"))
+    func copyPutsThePictureOnThePasteboardAndTellsThePage() async throws {
         let tab = MockBrowserEngine().makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com/")))
         defer { tab.close() }
         tab.snapshotPixelSize = CGSize(width: 800, height: 600)
