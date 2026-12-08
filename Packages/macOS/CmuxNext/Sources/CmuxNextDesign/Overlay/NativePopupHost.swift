@@ -197,15 +197,19 @@ public final class NativePopupHost {
         isClosing = false
         self.anchor = anchor
         panel.ignoresMouseEvents = false
-        panel.setFrame(PopupStyle.standard.windowFrame(forCard: frame), display: true)
-        panel.contentView?.layoutSubtreeIfNeeded()
-        if panel.parent !== window {
-            panel.parent?.removeChildWindow(panel)
-            window.addChildWindow(panel, ordered: .above)
-        }
-        panel.level = window.level
-        // Opens like every native popup (no flash); a popup already open stays put.
         if opening, !panel.isVisible { panel.alphaValue = 0 }
+        let reparenting = panel.parent !== window
+        if reparenting { panel.parent?.removeChildWindow(panel) }
+        let activeLookChanged = panel.prepareInheritedActiveLook(for: window)
+        panel.setFrame(PopupStyle.standard.windowFrame(forCard: frame), display: false)
+        if reparenting { window.addChildWindow(panel, ordered: .above) }
+        panel.level = window.level
+        panel.contentView?.layoutSubtreeIfNeeded()
+        if !(makeKey && panel.canBecomeKey), opening || activeLookChanged {
+            panel.refreshInheritedActiveLook()
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+        panel.displayIfNeeded()
         if makeKey { panel.makeKeyAndOrderFront(nil) } else { panel.orderFront(nil) }
         if opening {
             let pivot = panel.popupPivot(toward: anchor)

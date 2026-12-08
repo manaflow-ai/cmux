@@ -121,9 +121,14 @@ public final class PopupFade {
         isClosing = false
         window.ignoresMouseEvents = false
         if !window.isVisible { window.alphaValue = 0 }
-        if window.parent !== parent {
-            window.parent?.removeChildWindow(window)
-            parent.addChildWindow(window, ordered: .above)
+        let reparenting = window.parent !== parent
+        if reparenting { window.parent?.removeChildWindow(window) }
+        let activeLookChanged = window.prepareInheritedActiveLook(for: parent)
+        if reparenting { parent.addChildWindow(window, ordered: .above) }
+        window.contentView?.layoutSubtreeIfNeeded()
+        if opening || activeLookChanged {
+            window.refreshInheritedActiveLook()
+            window.contentView?.layoutSubtreeIfNeeded()
         }
         window.orderFront(nil)
         // The icon picker is a menu-like control: the instant-menu rule applies
