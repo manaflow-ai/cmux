@@ -2,7 +2,7 @@ name: Tailnet stable node move (real staging VMs)
 
 # The stable tailnet node's move with two real staging Cloud machines as its backends:
 # cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh. A throwaway headscale runs as a plain
-# process on this runner (reached from the VMs through a bore.pub TCP relay), acpmux built with --features
+# process on this runner (reached from the VMs through a public TCP relay, bore.pub or else Pinggy), acpmux built with --features
 # tailnet hosts the front (node `cmux`), scripts/cmux-next/tailnet-move-vms.ts starts cmux-test-<run>-tailnet-move-a and -b
 # and joins each with its own single-use ephemeral key, and the run moves workspace default A -> B under
 # move_probe.py load and prints stable-node-e2e.sh's rows (reach, move numbers, restart identity).

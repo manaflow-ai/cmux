@@ -5,7 +5,7 @@
 # On a throwaway tailnet nobody else is on, every local piece an unprivileged process of the runner user
 # (no docker, no sudo, no tun device: the job runs pull request code with secrets, so its runner has none):
 #   headscale   the pinned release binary (sqlite, MagicDNS test.cmux) on a free loopback port, reached from
-#               the VMs through a bore.pub TCP tunnel (raw TCP, so Tailscale's control upgrade passes;
+#               the VMs through a public TCP relay, bore.pub or else Pinggy (raw TCP, so Tailscale's control upgrade passes;
 #               the control protocol is Noise-encrypted end to end, so the relay sees no keys).
 #               No embedded DERP: bore carries TCP only, so the nodes use Tailscale's public DERP map.
 #   backends    two staging VMs (scripts/cmux-next/tailnet-move-vms.ts up), each a userspace tailscaled
@@ -26,6 +26,7 @@
 # Usage: stable-node-vm-move.sh ACPMUX_BINARY [CMUX_BINARY]
 # env: CMUX_DOGFOOD_STACK_EMAIL, CMUX_DOGFOOD_STACK_PASSWORD, PRODUCT_TEAM (tailnet-move-vms.ts);
 #      RUN (machine name part, default GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT); OUT (rows file);
+#      RELAY (bore|pinggy, default bore.pub then pinggy);
 #      PROBE_S (default 20), MOVE_AT_S (default 8), INTERVAL_S (default 0.1); KEEP=1
 set -euo pipefail
 
@@ -138,38 +139,78 @@ tsd() {
 ts() { local name=$1; shift; "$WORK/bin/tailscale" --socket="$WORK/ts-$name/sock" "$@"; }
 
 # ---------------------------------------------------------------- the control port, reachable from the VMs
+# A public TCP relay to 127.0.0.1:$HS_PORT: bore.pub first, then Pinggy's free TCP tunnel (ssh -R on :443,
+# 60 min per tunnel, longer than this job's relay use). Run 48022905930: bore.pub:7835 refused every dial
+# (down since 12-01, ekzhang/bore#206), so one relay is a single point of failure. RELAY=bore|pinggy forces one.
 mkdir -m 700 "$WORK/bore"
-curl -fsSL --retry 5 -o "$WORK/bore/bore.tgz" "$BORE_URL"
-echo "$BORE_SHA256  $WORK/bore/bore.tgz" | sha256sum -c --quiet -
-tar -xzf "$WORK/bore/bore.tgz" -C "$WORK/bore" bore
-"$WORK/bore/bore" local "$HS_PORT" --to bore.pub >"$WORK/bore/log" 2>&1 &
-BORE_PID=$!
-PORT=""
-for _ in $(seq 1 60); do
-  PORT=$(grep -oE 'listening at bore\.pub:[0-9]+' "$WORK/bore/log" | grep -oE '[0-9]+$' | head -1 || true)
-  [[ -n $PORT ]] && break
-  sleep 0.5
-done
-[[ -n $PORT ]] || { cat "$WORK/bore/log"; result FAIL setup "bore.pub gave no port"; exit 1; }
-CONTROL="http://bore.pub:$PORT"
-log "control URL $CONTROL (bore.pub TCP relay to this runner's 127.0.0.1:$HS_PORT)"
-# Run 45621004035: the relay answered /health at 13:20 and refused the VMs' joins at 13:25 ("connection
-# refused" on bore.pub:$PORT), so the client's session had dropped. Keep it up: reconnect at once, asking for
-# the same port, and log each drop so a refusal in a later step names its cause.
-BORE_FIRST=$BORE_PID
-(
-  trap 'kill "$child" 2>/dev/null; exit 0' TERM
-  child=$BORE_FIRST
-  while :; do
-    wait "$child" 2>/dev/null || true
-    kill -0 "$child" 2>/dev/null && { sleep 2; continue; }
-    echo "[$(date +%H:%M:%S)] bore session to bore.pub:$PORT dropped; reconnecting on the same port" >>"$WORK/bore/drops"
-    "$WORK/bore/bore" local "$HS_PORT" --to bore.pub --port "$PORT" >>"$WORK/bore/log" 2>&1 &
-    child=$!
-    sleep 1
+RELAY_HOST="" PORT=""
+relay_bore() {
+  curl -fsSL --retry 5 -o "$WORK/bore/bore.tgz" "$BORE_URL"
+  echo "$BORE_SHA256  $WORK/bore/bore.tgz" | sha256sum -c --quiet -
+  tar -xzf "$WORK/bore/bore.tgz" -C "$WORK/bore" bore
+  "$WORK/bore/bore" local "$HS_PORT" --to bore.pub >"$WORK/bore/log" 2>&1 &
+  BORE_PID=$!
+  local _
+  for _ in $(seq 1 30); do
+    PORT=$(grep -oE 'listening at bore\.pub:[0-9]+' "$WORK/bore/log" | grep -oE '[0-9]+$' | head -1 || true)
+    [[ -n $PORT ]] && break
+    kill -0 "$BORE_PID" 2>/dev/null || break
+    sleep 0.5
   done
-) &
-BORE_PID="$! $BORE_FIRST"
+  if [[ -z $PORT ]]; then
+    kill "$BORE_PID" 2>/dev/null || true; BORE_PID=""
+    log "bore.pub gave no port: $(tail -1 "$WORK/bore/log" 2>/dev/null)"
+    return 1
+  fi
+  RELAY_HOST=bore.pub
+  # Run 45621004035: the relay answered /health at 13:20 and refused the VMs' joins at 13:25 ("connection
+  # refused" on bore.pub:$PORT), so the client's session had dropped. Keep it up: reconnect at once, asking
+  # for the same port, and log each drop so a refusal in a later step names its cause.
+  local first=$BORE_PID
+  (
+    trap 'kill "$child" 2>/dev/null; exit 0' TERM
+    child=$first
+    while :; do
+      wait "$child" 2>/dev/null || true
+      kill -0 "$child" 2>/dev/null && { sleep 2; continue; }
+      echo "[$(date +%H:%M:%S)] bore session to bore.pub:$PORT dropped; reconnecting on the same port" >>"$WORK/bore/drops"
+      "$WORK/bore/bore" local "$HS_PORT" --to bore.pub --port "$PORT" >>"$WORK/bore/log" 2>&1 &
+      child=$!
+      sleep 1
+    done
+  ) &
+  BORE_PID="$! $first"
+}
+relay_pinggy() {
+  command -v ssh >/dev/null 2>&1 || { log "pinggy: ssh not on PATH"; return 1; }
+  # Anonymous (no key, no password): BatchMode keeps it from prompting; the known_hosts file is this run's.
+  ssh -p 443 -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$WORK/bore/known_hosts" \
+    -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes -R "0:127.0.0.1:$HS_PORT" tcp@free.pinggy.io \
+    </dev/null >"$WORK/bore/log" 2>&1 &
+  BORE_PID=$!
+  local _ url=""
+  for _ in $(seq 1 40); do
+    url=$(grep -oE 'tcp://[A-Za-z0-9.-]+:[0-9]+' "$WORK/bore/log" | head -1 || true)
+    [[ -n $url ]] && break
+    kill -0 "$BORE_PID" 2>/dev/null || break
+    sleep 0.5
+  done
+  if [[ -z $url ]]; then
+    kill "$BORE_PID" 2>/dev/null || true; BORE_PID=""
+    log "pinggy gave no address: $(tail -1 "$WORK/bore/log" 2>/dev/null)"
+    return 1
+  fi
+  url=${url#tcp://}
+  RELAY_HOST=${url%:*} PORT=${url##*:}
+}
+case ${RELAY:-auto} in
+  bore) relay_bore || true ;;
+  pinggy) relay_pinggy || true ;;
+  *) relay_bore || relay_pinggy || true ;;
+esac
+[[ -n $PORT ]] || { cat "$WORK/bore/log"; result FAIL setup "no TCP relay gave a port (bore.pub, pinggy)"; exit 1; }
+CONTROL="http://$RELAY_HOST:$PORT"
+log "control URL $CONTROL (TCP relay to this runner's 127.0.0.1:$HS_PORT)"
 control_up() { # control_up WHY: the relay still reaches headscale, else FAIL with its drop log
   local _
   for _ in $(seq 1 30); do curl -fsS -m 5 "$CONTROL/health" >/dev/null 2>&1 && return 0; sleep 1; done
