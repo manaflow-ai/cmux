@@ -77,6 +77,18 @@ pub fn terminal_harness_refusal(name: &str) -> RpcError {
     .with_data(json!({"reason": "harness.terminal", "harness": name}))
 }
 
+/// Whether a new chat may start on `head` (a family or profile name): it resolves to a
+/// harness here that is not unavailable and runs over ACP (not a terminal harness).
+pub fn starts_chats(cfg: &crate::config::Config, head: &str) -> bool {
+    cfg.resolve_harness(head).is_ok_and(|name| {
+        !cfg.unavailable.contains_key(&name)
+            && cfg
+                .harnesses
+                .get(&name)
+                .is_some_and(|p| p.kind != crate::config::HarnessKind::Terminal)
+    })
+}
+
 pub fn profile_takes_model_at_spawn(profile: &HarnessProfile) -> bool {
     // Claude Code takes `--model` at spawn (`claude_stdio::spawn_plan`).
     // Switching it after start with session/set_model makes Claude Code

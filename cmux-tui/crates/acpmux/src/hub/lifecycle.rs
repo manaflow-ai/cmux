@@ -5,7 +5,9 @@ use super::policy_mode::refusal_record;
 use super::*;
 
 use super::adoption::{Adoption, adopted_in, start_folder};
-use super::new_request::{claude_resume_refusal, suffixed_name_among, unique_name_among};
+use super::new_request::{
+    claude_resume_refusal, starts_chats, suffixed_name_among, unique_name_among,
+};
 // `turns.rs` names it here.
 pub(super) use super::new_request::profile_takes_model_at_spawn;
 use super::resolve::{Draft, Resolved, draft_meta};
@@ -143,6 +145,15 @@ impl Hub {
             .map(|s| s.id.clone());
         // An adopted session's harness names the head unless one was given.
         let harness = harness.or_else(|| adopt.as_ref().and_then(|a| a.harness.clone()));
+        // A chat opened for the person (`cmux agents chat new`, an agent's or a script's) that
+        // names no agent or model starts where their New Tab would in that folder
+        // (`person/picked.rs`): the agent and model the app picked last, not the daemon's own
+        // default harness or the saved default of another harness.
+        let for_person = opened_for_person && !remote && adopt.is_none() && preset.is_none();
+        let pick_folder = cwd.as_deref().and_then(|p| p.to_str()).map(str::to_owned);
+        let picked_head = (for_person && harness.is_none())
+            .then(|| self.person.picked_harness(pick_folder.as_deref()))
+            .flatten();
         // A harness installed since the catalog loaded serves this start (`rediscover.rs`).
         self.rediscover_head(harness.as_deref(), preset.as_deref()).await;
         // Resolution is a lookup, never a guess: preset → head (family or
@@ -161,6 +172,9 @@ impl Hub {
             preset_plain,
         ) = {
             let cfg = self.config.read().await;
+            // The picked agent only while it is here and runs (as the New Tab's `newTabStart`);
+            // else the daemon's default harness, as before.
+            let harness = harness.or_else(|| picked_head.filter(|h| starts_chats(&cfg, h)));
             let r =
                 self.resolve_new(&cfg, harness, &preset, model.as_deref(), remote, cwd.as_deref())?;
             // Held to asking: checked on this profile, under this read (`require_asking.rs`).
@@ -230,8 +244,22 @@ impl Hub {
         let effort_pinned = effort.is_some() || !eligible || profile.effort.is_some();
         let pinned_model =
             if model_pinned { model.or_else(|| defaults.model.clone()) } else { None };
+        // The person's last pick on this agent stands in for a saved default it lacks, as the
+        // New Tab's `defaultModel` reads it: a Settings row or saved default still wins.
+        let picked_model = (for_person && eligible && !model_pinned && defaults.model.is_none())
+            .then(|| self.person.picked_model(agent, pick_folder.as_deref()))
+            .flatten();
+        let with_pick;
+        let saved = match picked_model {
+            Some(model) => {
+                with_pick =
+                    crate::config::SessionDefaults { model: Some(model), ..defaults.clone() };
+                &with_pick
+            }
+            None => &defaults,
+        };
         let (start_model, start_effort, unfit_effort) = if eligible {
-            self.start_defaults(agent, &profile, &defaults, pinned_model.as_deref())
+            self.start_defaults(agent, &profile, saved, pinned_model.as_deref())
         } else {
             (None, None, None)
         };
