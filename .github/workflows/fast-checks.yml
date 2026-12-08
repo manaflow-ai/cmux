@@ -145,7 +145,7 @@ jobs:
     # 2026-11-29), and every cmux-linux fallback honors CI_OVERFLOW_LINUX.
     # inputs.runner is broker-controlled and limited to this allowlist so a
     # caller cannot inject an arbitrary runner label.
-    runs-on: ${{ needs.admit.outputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ needs.admit.outputs.runner || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_m || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 195
     defaults:
       run:
