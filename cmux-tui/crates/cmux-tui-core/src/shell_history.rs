@@ -104,6 +104,10 @@ pub(crate) enum Recording {
     /// Every finished command goes to the history store, and the newest is
     /// kept as with [`Recording::LastCommand`].
     History,
+    /// Only mirror secret-scrubbed finished commands into `Mux::action_journal`
+    /// without writing to the opt-in SQLite command history store or exposing
+    /// `terminal_last_command`.
+    ActionJournal,
 }
 
 /// Per-terminal state between marks.

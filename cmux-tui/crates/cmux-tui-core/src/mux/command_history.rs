@@ -51,13 +51,16 @@ impl Mux {
     }
 
     /// What the terminals' command trackers do: the history store when it
-    /// records, else the last command alone while freeing is on, else nothing.
+    /// records, else the last command alone while freeing is on, else
+    /// action-journal mirroring when enabled, else nothing.
     pub(crate) fn shell_recording(&self) -> crate::shell_history::Recording {
         use crate::shell_history::Recording;
         if self.terminal_command_history_enabled() {
             Recording::History
         } else if self.terminal_last_command.load(Ordering::Acquire) {
             Recording::LastCommand
+        } else if self.action_journal.is_enabled() {
+            Recording::ActionJournal
         } else {
             Recording::Off
         }
@@ -73,7 +76,7 @@ impl Mux {
         terminal_id: &str,
     ) -> Option<crate::state::kept_tab_store::LastCommand> {
         use crate::shell_history::Recording;
-        if self.shell_recording() == Recording::Off {
+        if !matches!(self.shell_recording(), Recording::History | Recording::LastCommand) {
             return None;
         }
         let (public_id, runtime) = {
@@ -162,11 +165,21 @@ impl Mux {
         terminal: TerminalPublicId,
         commands: Vec<FinishedCommand>,
     ) {
-        if !self.terminal_command_history_enabled() {
+        let history_enabled = self.terminal_command_history_enabled();
+        let journal_enabled = self.action_journal.is_enabled();
+        if !history_enabled && !journal_enabled {
             return;
         }
         // An incognito terminal's commands are not kept (incognito_terminals.rs).
         if self.output_store.is_private(self, &terminal) {
+            return;
+        }
+        if journal_enabled {
+            for command in &commands {
+                record_shell_command_in_action_journal(self, &terminal, command);
+            }
+        }
+        if !history_enabled {
             return;
         }
         let Some(sender) = self.command_history_sender() else {
@@ -174,7 +187,6 @@ impl Mux {
             return;
         };
         for command in commands {
-            record_shell_command_in_action_journal(self, &terminal, &command);
             match sender.try_send(CommandHistoryMessage::Append(terminal.clone(), command)) {
                 Ok(()) => {}
                 Err(TrySendError::Full(_)) => self.report_internal_diagnostic(

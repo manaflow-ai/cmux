@@ -215,11 +215,12 @@ pub(super) fn begin(mux: &Mux, client: u64, cmd: &Command) -> Option<TrackedV12C
     };
 
     let actor = origin_gate::connection_actor(mux, client);
-    // Avoid misclassifying relayed app commands that lack a MutationRequest as direct user
-    // closes when the macOS app already records them in app-actions.jsonl with exact actor.
-    if kind == ActionKind::Typing && matches!(actor, Actor::Frontend { .. }) {
-        // The macOS app's KeyRouter already records user typing presence with 1s coalescing
-        // and secure-input checks; skip duplicate Frontend terminal.send records.
+    // The macOS app's KeyRouter already records user typing presence with 1s coalescing
+    // and secure-input checks; skip duplicate Frontend / untagged local terminal.send records.
+    if kind == ActionKind::Typing
+        && (matches!(actor, Actor::Frontend { .. } | Actor::Legacy)
+            || matches!(&actor, Actor::User { id } if id == "user_local"))
+    {
         return None;
     }
 

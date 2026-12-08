@@ -213,9 +213,16 @@ impl Mux {
         let launch_identity = crate::launch_credential::LaunchIdentity::load(
             registry.session_journal_database_path().as_deref().and_then(Path::parent),
         );
-        let action_journal = crate::action_journal::ActionJournal::open(
-            registry.session_journal_database_path().as_deref().and_then(Path::parent),
-        );
+        // Share `<daemonStateDir>/action-journal/` with the macOS app (sibling of `history/`
+        // and `machine-id`, one level above `<session>-<hash>/workspace-registry.sqlite3`).
+        let action_journal_root = registry
+            .session_journal_database_path()
+            .as_deref()
+            .and_then(Path::parent)
+            .and_then(|session_dir| session_dir.parent().or(Some(session_dir)))
+            .map(Path::to_path_buf);
+        let action_journal =
+            crate::action_journal::ActionJournal::open(action_journal_root.as_deref());
         // One stage S1 switch for the mux (R-DAEMON-STATE): on, the values a person's key reads are published (the
         // state's routes, the client registry's facts, the link peers, the host proxy authors) and the surface
         // admission budget reserves with atomics.

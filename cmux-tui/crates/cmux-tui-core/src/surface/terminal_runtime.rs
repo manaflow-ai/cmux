@@ -235,7 +235,14 @@ impl PtyTerminalRuntime {
         let now_ms = crate::workspace_registry::unix_epoch_ms().unwrap_or(0);
         let finished: Vec<_> =
             marks.into_iter().filter_map(|mark| tracker.apply(mark, now_ms, &mut screen)).collect();
-        if recording == Recording::History { finished } else { Vec::new() }
+        if matches!(
+            recording,
+            Recording::History | Recording::LastCommand | Recording::ActionJournal
+        ) {
+            finished
+        } else {
+            Vec::new()
+        }
     }
 
     /// A command started (OSC 133 `C`) while the daemon offers agent hooks:

@@ -199,7 +199,13 @@ A wait has no default timeout: agents pass --timeout. Start the wait before
 the action it waits for, or pass --after <seq> so replayed events count.";
 
 const HISTORY_HELP: &str = "\
-usage: cmux history list [--kind <kind,...>] [--range <range>] [--profile <profile>] [--limit <n>]
+usage: cmux history [--since 1h] [--kind <kind>] [--actor user|all|agent|chief] [--all] [--target <kind>] [--workspace <ws_…>] [--limit <n>] [--json]
+       cmux history actions [--since 1h] [--kind <kind>] [--all] [--json]
+         Read the user & agent action journal (workspace/tab/pane opens & closes, renames, splits,
+         menu/shortcut commands, clicks, scrubbed shell commands, chat sends, and typing presence
+         without keystrokes). Defaults to --actor user (only your own actions inside cmux);
+         pass --all or --actor all|agent|chief to include agent/CLI/MCP actions.
+       cmux history list [--kind <kind,...>] [--range <range>] [--profile <profile>] [--limit <n>]
        cmux history search <text> [--kind <kind,...>] [--range <range>] [--profile <profile>] [--limit <n>]
        cmux history remove <entry id>...
        cmux history remove-site <host> [--profile <profile>]

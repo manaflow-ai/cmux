@@ -220,6 +220,9 @@ final class ActionJournalService {
 
     private func recordActionRun(id: ActionID, invocation: ActionInvocation, services: AppServices) {
         guard journal.isEnabled else { return }
+        // Skip internal nested sub-actions dispatched inside a top-level user action
+        // (e.g. `nextSidebarTab` internally triggering `home.openChief` / `home.openConversation`).
+        if ActionRunScope.current != nil && invocation.isPersonsOwnRun { return }
         let canonicalID = services.registry.canonicalID(for: id)
         let canonical = canonicalID.rawValue
         let (actorKind, actorName) = Self.classifyActor(invocation: invocation)
@@ -239,15 +242,25 @@ final class ActionJournalService {
         } else {
             activeWindow?.state.id
         }
-        let workspaceID: String? = if case .workspace = invocation.target?.kind {
+        let rawWorkspaceID: String? = if case .workspace = invocation.target?.kind {
             invocation.target?.id
         } else {
             activeWindow?.state.workspaceID
         }
-        // Only perform store lookup for workspace-targeted actions (skip on tab/pane hot paths).
-        let workspaceInfo = targetKind == "workspace" ? workspaceID.flatMap { services.machines.workspace(id: $0)?.0 } : nil
-        let workspaceKey = workspaceInfo?.key?.rawValue
-        let workspaceTitle = workspaceInfo?.title
+        // Index lookup avoids `@Observable` tracking; only resolve workspace details on workspace ops.
+        let workspaceInfo = targetKind == "workspace"
+            ? rawWorkspaceID.flatMap {
+                services.machines.local.store.workspace(indexedID: $0)
+                    ?? services.machines.workspace(id: $0)?.0
+            }
+            : nil
+        let workspaceID = workspaceInfo?.resourceID?.rawValue ?? rawWorkspaceID
+        let workspaceKey = workspaceInfo?.key?.rawValue ?? (targetKind == "workspace" ? rawWorkspaceID : nil)
+        let workspaceTitle: String? = {
+            guard let info = workspaceInfo else { return nil }
+            if let title = info.title, !title.isEmpty { return title }
+            return info.name.isEmpty ? nil : info.name
+        }()
         let paneID: String? = if case .pane = invocation.target?.kind {
             invocation.target?.id
         } else {

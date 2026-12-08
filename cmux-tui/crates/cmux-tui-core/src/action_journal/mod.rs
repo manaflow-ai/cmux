@@ -291,6 +291,8 @@ struct WakeState {
 struct Shared {
     pub enabled: AtomicBool,
     ring: LockFreeRing<ActionRecord>,
+    last_typing_ms: AtomicU64,
+    last_typing_hash: AtomicU64,
     flush_pending: AtomicBool,
     wake_lock: Mutex<WakeState>,
     wake_cv: Condvar,
@@ -347,6 +349,8 @@ impl ActionJournal {
         let shared = Arc::new(Shared {
             enabled: AtomicBool::new(enabled),
             ring: LockFreeRing::new(),
+            last_typing_ms: AtomicU64::new(0),
+            last_typing_hash: AtomicU64::new(0),
             flush_pending: AtomicBool::new(false),
             wake_lock: Mutex::new(WakeState {
                 flush_requested: false,
@@ -389,11 +393,22 @@ impl ActionJournal {
             return false;
         }
         record = record.sanitized();
-        if record.seq == 0 {
-            record.seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
-        }
         if record.at_ms == 0 {
             record.at_ms = now_unix_ms();
+        }
+        // Coalesce high-frequency daemon typing bursts per (actor, surface) to 1 event/sec.
+        if record.kind == ActionKind::Typing.as_str() {
+            let hash = fnv1a64_pair(&record.actor, record.surface_id.as_deref().unwrap_or(""));
+            let prev_ms = self.shared.last_typing_ms.load(Ordering::Relaxed);
+            let prev_hash = self.shared.last_typing_hash.load(Ordering::Relaxed);
+            if prev_hash == hash && record.at_ms.saturating_sub(prev_ms) < 1_000 {
+                return false;
+            }
+            self.shared.last_typing_ms.store(record.at_ms, Ordering::Relaxed);
+            self.shared.last_typing_hash.store(hash, Ordering::Relaxed);
+        }
+        if record.seq == 0 {
+            record.seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         }
         if record.source.is_none() {
             record.source = Some("daemon".to_owned());
@@ -878,6 +893,21 @@ pub fn now_unix_ms() -> u64 {
         .ok()
         .and_then(|d| u64::try_from(d.as_millis()).ok())
         .unwrap_or(0)
+}
+
+fn fnv1a64_pair(a: &str, b: &str) -> u64 {
+    let mut hash: u64 = 14_695_981_039_346_656_037;
+    for byte in a.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    hash ^= 0xff;
+    hash = hash.wrapping_mul(1_099_511_628_211);
+    for byte in b.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    hash
 }
 
 /// Formats unix epoch milliseconds as RFC 3339 / ISO 8601 UTC (`YYYY-MM-DDTHH:MM:SS.mmmZ`)

@@ -471,3 +471,23 @@ fn kill_switch_disables_recording_cleanly() {
     let resp = journal.query(&ActionQuery::default());
     assert!(resp.entries.is_empty());
 }
+
+#[test]
+fn typing_bursts_coalesce_per_actor_and_surface() {
+    let dir = TestTempDir::new("typing-coalesce");
+    let journal = ActionJournal::open(Some(dir.path()));
+    for i in 0..10u64 {
+        let mut rec = sample_record(ActionKind::Typing, "surface", "agent:1", ActorKind::Agent);
+        rec.at_ms = 1_700_000_000_000 + i * 50;
+        rec.surface_id = Some("surface_14".to_owned());
+        let accepted = journal.record(rec);
+        assert_eq!(accepted, i == 0, "only first burst event within 1s should be recorded");
+    }
+    // After 1 second, the next typing event is accepted again.
+    let mut later = sample_record(ActionKind::Typing, "surface", "agent:1", ActorKind::Agent);
+    later.at_ms = 1_700_000_001_500;
+    later.surface_id = Some("surface_14".to_owned());
+    assert!(journal.record(later));
+    let resp = journal.query(&ActionQuery::default());
+    assert_eq!(resp.entries.len(), 2);
+}
