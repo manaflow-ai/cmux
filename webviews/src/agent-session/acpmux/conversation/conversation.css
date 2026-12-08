@@ -1672,8 +1672,10 @@ img.cv-user__image {
 .cv-li__bullet--2 {
   background: currentColor;
 }
+/* The box (markdown-task-checkbox.css: max(14px, 0.875em)) plus an 8 px gap: 22 px at chat sizes,
+   wider when a larger text size grows the box. */
 .cv-list > li.cv-task {
-  padding-left: 22px;
+  padding-left: max(22px, calc(0.875em + 8px));
 }
 /* Adjacent lists (a task list after a numbered list) read as one list: no gap between. */
 .cv-list:has(+ .cv-list) {
@@ -1683,18 +1685,19 @@ img.cv-user__image {
 .cv-list.cv-tasks[data-depth="0"] {
   padding-left: var(--cv-list-indent, 28px);
 }
+/* The shared task checkbox (markdown-task-checkbox.css), the markdown page's look, centered on
+   the item's first line. */
 .cv-checkbox {
   position: absolute;
   left: 0.5px;
-  top: 0.35em;
+  top: var(--cmux-markdown-checkbox-top);
   --cmux-markdown-checkbox-secondary: var(--agent-muted);
   --cmux-markdown-checkbox-accent: var(--agent-accent);
   --cmux-markdown-checkbox-ink: var(--agent-on-accent);
-  box-shadow: inset 0 0 0 1px var(--cv-strong-rule);
 }
 /* appearance.borders none: retain a quiet fill so an open task remains visible without a ring. */
-:root[data-borders="none"] .cv-checkbox {
-  box-shadow: none;
+:root[data-borders="none"] .cv-checkbox:not(.is-checked) {
+  border-color: transparent;
   background: var(--cv-check-fill);
 }
 
