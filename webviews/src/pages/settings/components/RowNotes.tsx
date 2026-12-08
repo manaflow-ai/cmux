@@ -26,30 +26,7 @@ function RowNote({ note, disabled }: { note: RowNoteData; disabled: boolean }) {
   const store = useStore();
   // Turn Off writes Plain Backgrounds itself: it is off-limits when that key is managed.
   const plainManaged = useSettingsSelector((state) => state.managed.has(PLAIN_BACKGROUNDS_KEY));
-  const file = note.file ?? "";
   switch (note.kind) {
-    case "setByThemeFile":
-    case "overThemeFile":
-      return (
-        <output className="notice row-note" data-row-note={note.kind}>
-          <Icon name="layers" />
-          <span className="notice-text">
-            {t(
-              note.kind === "setByThemeFile" ? "settingsPage.note.setByThemeFile" : "settingsPage.note.overThemeFile",
-              file,
-            )}
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="link-button"
-            onClick={() => void store.openThemeFile()}
-          >
-            {t("settingsPage.theme.file.open")}
-          </Button>
-        </output>
-      );
     case "plainBackgrounds":
       return (
         <output className="notice row-note" data-row-note={note.kind}>
