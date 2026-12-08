@@ -1,5 +1,6 @@
 import CmuxNextActions
 import CmuxNextHostedChief
+import CmuxNextSettings
 import Foundation
 
 // `cmux cloud computer-control` and `cmux cloud chief-computer` for Hosted Chief.

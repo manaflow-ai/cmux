@@ -15,8 +15,10 @@ import CmuxNextTabs
 import Foundation
 
 /// App adapters for ``CloudChatFocus`` and Cloud v2 machine tools (terminal, browser, New Tab picks, and browser badges).
+typealias CloudChatFocus = CmuxNextCloud.CloudChatFocus
+
 @MainActor
-extension CloudChatFocus {
+extension CmuxNextCloud.CloudChatFocus {
     /// ``LinkOpener/Make`` with what runs once the tab it opens is in the pane.
     typealias HeldMake = @MainActor (_ pane: PaneController, _ placed: (@MainActor (SurfaceID) -> Void)?, _ landed: (@MainActor () -> Void)?) -> Bool
 

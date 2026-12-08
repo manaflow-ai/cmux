@@ -276,17 +276,7 @@ extension WindowManager {
     /// through the usual ephemeral placement. An incognito `windowID` takes none of them: closing it
     /// would discard them, so reconcile gives them to a normal window.
     func fileOpenedMachine(of workspaceID: String, into windowID: String) {
-        guard !fillingOpenedMachine, opensMachine(workspaceID), services.machines.daemon(forWorkspace: workspaceID) != nil else { return }
-        return
-        // Only the ids that resolve to this machine, as reconcile counts them: a key a clone shares
-        // with another unopened machine resolves there, and filing it would open that machine.
-        for workspace in daemon.store.workspaces where !value.isIncognito(windowID) && workspace.id != workspaceID && value.owner(of: workspace.id) == nil
-            && claims.pending[workspace.id] == nil && !EphemeralWorkspaces.isEphemeral(workspace.id, self)
-            && services.machines.workspace(id: workspace.id)?.1 === daemon {
-            claims.pending[workspace.id] = windowID
-            claims.quiet.insert(workspace.id)
-        }
-        reconcileMembership()
+        _ = (workspaceID, windowID)
     }
 
     /// Moves workspaces into an existing window and selects the first there;

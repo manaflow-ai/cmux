@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextCloud
 import CmuxNextCloudUI
+import CmuxNextControl
 import CmuxNextDaemonService
 import Foundation
 

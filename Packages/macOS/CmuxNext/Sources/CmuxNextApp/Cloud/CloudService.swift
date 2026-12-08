@@ -12,6 +12,7 @@ import CmuxNextDevices
 import CmuxNextHomeEngine
 import CmuxNextHostedChief
 import CmuxNextPhoneAccess
+import CmuxNextWakeups
 import Foundation
 import Observation
 import os
@@ -217,7 +218,8 @@ final class CloudService {
         observers.append(Task { await CloudCredentialRegistration.follow(local.store, connection: { [weak local] in local?.connection }, provider: provider) })
     }
 
-    func readPlan(account: [String?]) {
+    func readPlan(account: [String?]? = nil) {
+        let account = account ?? self.account
         planGeneration += 1; let generation = planGeneration
         planTask?.cancel(); planTask = Task { [weak self] in
             guard let self else { return }
@@ -261,7 +263,7 @@ final class CloudService {
         return { path, body in
             let bearer = try await auth.tokens().access
             let reply = try await InstallHTTPTransport(baseURL: base, buildSpace: space, machineIO: io)
-                .send(path, json: body, bearer: bearer, headers: team.flatMap { $0.isEmpty ? nil : ["x-cmux-team": $0] } ?? [:], attempt: .seconds(30))
+                .send(path, json: body, bearer: bearer, headers: team.flatMap { $0.isEmpty ? nil : ["x-cmux-team": $0] } ?? [:], attempt: 30)
             return reply.body
         }
     }
