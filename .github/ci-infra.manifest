@@ -1015,6 +1015,8 @@ df618721230c386ebac17a0c8bd195a1e0201af534505c5faf330fe04d3dcb6b  scripts/ci/pol
 5d8e157e92d258e5bb9d0908f07f043c2847ec859dce551dc6e1ca3304835170  scripts/ci/pool-warm-target.sh
 22aaad5ca349b1fe9cd3010e9161790de4eeaf934164351eb4b2e0ac83d6e3d3  scripts/ci/post_edit_checks.py
 6034f2605f89568f45093012607664daaaaedee5207436615cf6c559f6af7a5e  scripts/ci/post_merge_batch.py
+4f9bf75b7096301b20bfae21b083276f50e1471541c1bf92a044839fd13d7180  scripts/ci/gate_read.py
+d87cde10de8dcf93c664f0355d976fca2b130b69baa9d80f6aa7e9044d0eb8cf  scripts/ci/source-cas-cache-bucket.py
 0870ce1a3bb9bf5a4147b3c6999825ad34d20d46c48a7dccbfe136d73936f823  scripts/ci/pr-media-ocr-tests/Package.swift
 c74b52346666b57282bdfcf10998e30468791d2dafc5798a7588ae6fab04b619  scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/Frames/15a9a010-r3fg-light-faint-dots.png
 d3784dbfd1412d5f5d8e31dc862b30baba291360be2e3b05a1dc51dbd04fc6c6  scripts/ci/pr-media-ocr-tests/Tests/PRMediaOCRTests/Frames/15a9a010-r3fg-light.png
