@@ -24,11 +24,18 @@ import { newIdempotencyKey, type BillingSummary } from "../ops";
 import { rowsByKey } from "../schema";
 import { cloudBillingQuery, cloudMachinesQuery, cloudPlanQuery, cloudSnapshotsQuery } from "../sectionQueries";
 import { locale } from "../strings";
+import {
+  CLOUD_GITHUB_AUTH_MODE_KEY,
+  CLOUD_USE_MY_GITHUB_LOGIN_KEY,
+  CloudGitHubLoginRowBody,
+  syncCloudUseMyGitHubLogin,
+  useLocalGitHubAccountName,
+} from "./CloudGitHubRows";
 import { GitHubAccountsCard } from "./GitHubAccountsCard";
 import { CloudModelsCard } from "./ModelsCard";
+import { RowStatus } from "./SettingRow";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 
-const SHARE_GITHUB_KEY = "cloud.useMyGitHubLogin";
 const MACHINES_PER_PAGE = 5;
 const CLOUD_CACHE_KEY = "cmux.settings.cloud.snapshot.v1";
 
@@ -351,28 +358,48 @@ function CloudSignedOutCard({ busy }: { busy: boolean }) {
 
 function ShareGitHubLoginRow() {
   const store = useStore();
-  const state = useRowState(SHARE_GITHUB_KEY);
+  const state = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
+  const modeState = useRowState(CLOUD_GITHUB_AUTH_MODE_KEY);
+  const hasConnectedApp = useSettingsSelector((s) => (s.accounts?.github?.connections.length ?? 0) > 0);
+  const localGitHubAccount = useLocalGitHubAccountName();
   const labelId = useId();
   const checked = state.value === true;
   const disabled = !state.connected || !state.readable || state.managed !== null;
+  const modeWritable = modeState.connected && modeState.readable && modeState.managed === null;
+  const summary = localGitHubAccount
+    ? `Use @${localGitHubAccount} via this Mac while cmux is open.`
+    : "Use this Mac's gh login while cmux is open.";
   return (
-    <div className="row" data-row-key={SHARE_GITHUB_KEY}>
+    <div
+      className="row"
+      data-row-key={CLOUD_USE_MY_GITHUB_LOGIN_KEY}
+      data-managed={state.managed ? "" : undefined}
+      tabIndex={-1}
+    >
       <div className="row-main">
         <div className="row-label">
           <div className="row-title" id={labelId}>
-            Share GitHub login
+            Proxy local GitHub login
           </div>
-          <div className="row-help">Reuse your GitHub credentials inside Cloud machines</div>
+          <div className="row-help">{summary}</div>
+          <RowStatus settingKey={CLOUD_USE_MY_GITHUB_LOGIN_KEY} state={state} />
         </div>
         <div className="row-control">
           <Switch
             checked={checked}
             disabled={disabled}
             labelId={labelId}
-            onToggle={(on) => void store.set(SHARE_GITHUB_KEY, on)}
+            onToggle={(next) =>
+              syncCloudUseMyGitHubLogin(store, next, {
+                modeValue: modeState.value,
+                modeWritable,
+                hasConnectedApp,
+              })
+            }
           />
         </div>
       </div>
+      <CloudGitHubLoginRowBody />
     </div>
   );
 }
