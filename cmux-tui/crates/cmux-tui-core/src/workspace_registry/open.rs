@@ -693,6 +693,7 @@ impl WorkspaceRegistry {
             // After the repair: it can tombstone terminals too.
             resource_store::prune_agent_records_of_closed_terminals_at_open(&tx)?;
             public_projection_store::prune_stale_notification_reads_at_open(&tx)?;
+            public_projection_store::prune_stale_notification_acks_at_open(&tx)?;
             terminal_keep_store::classify_legacy_terminals(&tx)?;
             // Additive: also on a registry a build before the table wrote.
             terminal_unplaced_store::create_terminal_unplaced_schema(&tx)?;

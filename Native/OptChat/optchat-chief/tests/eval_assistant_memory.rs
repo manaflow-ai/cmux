@@ -74,9 +74,19 @@ fn the_prompt_says_to_decide_instead_of_asking() {
 }
 
 #[test]
-fn the_prompt_keeps_status_replies_to_one_bullet_per_task() {
+fn the_prompt_keeps_status_replies_short_named_and_by_theme() {
     let p = optchat_chief::prompt::claude_md(None);
-    assert!(p.contains("then one bullet per task"), "status shape");
+    let flat = p.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains("bullet per project or theme, never per agent"),
+        "status shape"
+    );
+    assert!(
+        flat.contains("never by an agent id, workspace id, sha, run or pull request number"),
+        "names, not numbers"
+    );
+    assert!(flat.contains("one point per message"), "text-message size");
+    assert!(flat.contains("Routing first:"), "router first");
     assert!(
         p.contains("then a \"Needs you\" list only when"),
         "needs-you first"

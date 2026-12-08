@@ -73,7 +73,7 @@ enum RemoteGroupHandlers {
             let machines = context.services.machines
             switch route(machine, machines) {
             case .wakeServer: machines.server(machine)?.wake()
-            case .retryCloud: machines.session(machine)?.retry()
+            case .retryCloud: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             case .ssh: _ = registry.perform("remote.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: invocation.origin))
             case .none: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             }
@@ -99,7 +99,7 @@ enum RemoteGroupHandlers {
 
     private static func route(_ machine: String, _ machines: MachineRegistry) -> MachineReconnectRoute {
         MachineReconnectRoute(isLocal: machine == MachineRegistry.localID, isSSH: machines.sshSession(machine) != nil,
-                              isServer: machines.server(machine) != nil, isCloud: machines.session(machine) != nil)
+                              isServer: machines.server(machine) != nil, isCloud: false)
     }
 
     /// The daemon session of the invocation's machine (target or `machine` argument).

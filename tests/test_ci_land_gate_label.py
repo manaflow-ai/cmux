@@ -9,7 +9,7 @@ cmux-linux, the persistent pool's one FIFO label. On 2026-12-06 that label held 
 #73582's dispatch (run 47675818148, 16:53Z) waited 54 min for `resolve` to start, then its `post` queued on cmux-linux
 again at 17:53Z; #72796's (47676721009) waited 48 min for `resolve` and its gates queued again; #73683's (47678897208)
 `resolve` had not started 40 min in. land stopped each with checks_running ("dispatched at HEAD N s ago"). CLA policy
-guard jobs on `cmux-gcp-gate-jit-x64` started 3 s to 4.5 min after queueing over the same hour.
+guard jobs on `cmux-need-gate` started 3 s to 4.5 min after queueing over the same hour.
 
 The gate label is first-served on every owned host (cmux#75067 moved pr-router's land-tier route and posts there for
 the same reason on 2026-12-05). So on a dispatch, `post` and every job it needs lead with that label right after the
@@ -26,7 +26,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-GATE_LABEL = "cmux-gcp-gate-jit-x64"
+GATE_LABEL = "cmux-need-gate"
 FORK = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && "
         "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
 DISPATCH_LEAD = FORK + "github.event_name == 'workflow_dispatch' && '" + GATE_LABEL + "' || "
