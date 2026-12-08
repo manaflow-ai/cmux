@@ -28,10 +28,12 @@
 #                                   defaults, no sign-in carried, nothing kept by remove --keep-sign-in); the copy
 #                                   carries its own Screen Sharing helper under a new id too, so Accessibility and
 #                                   Screen Recording read the copy's grants, never the installed NIGHTLY helper's;
-#                                   and it runs with HOME=NAME/home (an empty home with its own login keychain,
-#                                   PATH the system's, ACPMUX_HARNESS_SEARCH=home), so no agent CLI, ~/.claude or
-#                                   ~/.codex of the account is found or touched: an Install or a Sign In in the copy
-#                                   lands in NAME/home. Its app data, TCC rows and helper go with remove. Opened from
+#                                   and it runs with HOME=NAME/home (an empty home with its own login keychain),
+#                                   so no ~/.claude, ~/.codex or settings of the account is read or touched: a Sign
+#                                   In in the copy lands in NAME/home. The agent CLIs installed on this Mac stay
+#                                   found: PATH is the account's login-shell PATH (fresh_path), as the model picker
+#                                   and Settings find them (Leo, 2026-12-08, of a from-zero copy: "i saw "install"
+#                                   for claude and codex and it was a bit weird since they were already installed"). Its app data, TCC rows and helper go with remove. Opened from
 #                                   Finder or the Dock it keeps that HOME too (its LSEnvironment; measured with
 #                                   `env -i open`); only `launch` makes its keychain anew after a restart.
 #   side-instance.sh launch NAME [--parked|--shown|--front] [--env KEY=VALUE] [-- ARGS...]
@@ -272,6 +274,21 @@ tcc_reset() {
   local tcc="${SIDE_INSTANCE_TCCUTIL:-/usr/bin/tccutil}"
   [[ -n "$1" && -x "$tcc" ]] || return 0
   "$tcc" reset All "$1" >/dev/null 2>&1 || true
+}
+
+# --fresh: the account's login-shell PATH (its ~/.local/bin, Homebrew, the npm global bin), so a from-zero copy
+# resets config and sign-ins but never hides the agent CLIs this Mac has: the copy's acpmux finds them as the
+# model picker does. Read from the account's own login shell with the account's HOME; the usual install folders
+# follow it, then the system's. SIDE_INSTANCE_FRESH_PATH stands in (tests).
+fresh_path() {
+  if [[ -n "${SIDE_INSTANCE_FRESH_PATH:-}" ]]; then printf '%s' "$SIDE_INSTANCE_FRESH_PATH"; return 0; fi
+  local account shell login=""
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+  shell="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_shell)')"
+  [[ -x "$shell" ]] || shell=/bin/zsh
+  login="$(HOME="$account" perl -e 'alarm 10; exec @ARGV' "$shell" -ilc 'printf "\n__CMUX_PATH__%s\n" "$PATH"' </dev/null 2>/dev/null \
+    | sed -n 's/^__CMUX_PATH__//p' | tail -1)" || login=""
+  printf '%s' "${login:+$login:}$account/.local/bin:$account/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
 # --fresh: HOME's own login keychain (HOME/Library/Keychains/login.keychain-db, the default the Security framework
@@ -636,8 +653,7 @@ PY
       rm -rf "${dir:?}/home"
       mkdir -p "$dir/home" && chmod 700 "$dir/home"
       plist_set "$plist" LSEnvironment:HOME "$dir/home"
-      plist_set "$plist" LSEnvironment:PATH "/usr/bin:/bin:/usr/sbin:/sbin"
-      plist_set "$plist" LSEnvironment:ACPMUX_HARNESS_SEARCH home
+      plist_set "$plist" LSEnvironment:PATH "$(fresh_path)"
       fresh_keychain "$dir/home"
       fresh_helper "$app" "$from" "$label" "$helper_id"
     fi
@@ -743,7 +759,7 @@ PY
       fresh_keychain "$dir/home"
       # `open` hands the app this shell's environment, whose HOME and PATH win over the copy's LSEnvironment
       # (measured: the copy ran with the account's HOME and this shell's PATH); --env wins over both.
-      open_args+=(--env HOME="$dir/home" --env PATH=/usr/bin:/bin:/usr/sbin:/sbin)
+      open_args+=(--env HOME="$dir/home" --env PATH="$(fresh_path)")
     fi
     [[ "$placement" == front ]] || open_args+=(-g)
     if [[ "$placement" == parked ]]; then

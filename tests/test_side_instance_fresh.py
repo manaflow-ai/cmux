@@ -4,7 +4,7 @@
 Leo, 2026-12-07: "ok but that was too happy of a path / my things are already configured / how do we get a
 from-zero state of stuff". A copy showed Accessibility Done (it read the installed NIGHTLY helper's grants) and every
 agent CLI of the account Connected. A fresh copy gets a new bundle id per make, its own Screen Sharing helper under a
-new id, HOME=NAME/home with ACPMUX_HARNESS_SEARCH=home, no kept sign-in, and its TCC rows reset; remove resets them
+new id, HOME=NAME/home (the account's login PATH, so installed agent CLIs stay found), no kept sign-in, and its TCC rows reset; remove resets them
 again. PlistBuddy, codesign, xattr, defaults, security and tccutil are stand-ins.
 """
 
@@ -31,7 +31,8 @@ class SideInstanceFreshTests(remake.SideInstanceRemakeTests):
         for tool in ("tccutil", "security"):
             (bin_dir / tool).chmod(0o755)
         self.env.update(SIDE_INSTANCE_TCCUTIL=str(bin_dir / "tccutil"), SIDE_INSTANCE_SECURITY=str(bin_dir / "security"),
-                        SIDE_INSTANCE_BOOT_ID="1")
+                        SIDE_INSTANCE_BOOT_ID="1",
+                        SIDE_INSTANCE_FRESH_PATH="/Users/me/.local/bin:/opt/homebrew/bin:/usr/bin")
 
     def nightly_with_helper(self) -> Path:
         app = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
@@ -58,7 +59,10 @@ class SideInstanceFreshTests(remake.SideInstanceRemakeTests):
         env = plist["LSEnvironment"]
         side = (self.tmp / "side").resolve()
         self.assertEqual(env["HOME"], str(side / "pr-1/home"))
-        self.assertEqual(env["ACPMUX_HARNESS_SEARCH"], "home")
+        # From zero resets config and sign-ins, never hides installed CLIs (Leo, 2026-12-08: "i saw "install" for
+        # claude and codex and it was a bit weird since they were already installed"): the account's PATH.
+        self.assertNotIn("ACPMUX_HARNESS_SEARCH", env)
+        self.assertEqual(env["PATH"], "/Users/me/.local/bin:/opt/homebrew/bin:/usr/bin")
         self.assertTrue((self.tmp / "side/pr-1/home/Library/Keychains/login.keychain-db").exists())
         lib = copy / "Contents/Library"
         self.assertEqual(sorted(p.name for p in lib.iterdir()), ["cmux fresh Helper.app"])
