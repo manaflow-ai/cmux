@@ -40,7 +40,7 @@ extension KeyRouter {
         if implied.terminal, !facts.typingOutsideFocusedTerminal { bits.insert(.terminalFocused) }
         if implied.browser { bits.insert(.browserFocused) }
         if implied.agent { bits.insert(.agentPaneFocused) }
-        if facts.omnibarFocused || { if case .addressBar = focus.resolved { true } else { false } }() { bits.insert(.omnibarFocused) }
+        if case .addressBar = focus.resolved { bits.insert(.omnibarFocused) } else if facts.omnibarFocused { bits.insert(.omnibarFocused) }
         bits.formUnion(pageContext(pageID: facts.pageID, markdownReadOnly: facts.markdownReadOnly))
         if facts.textBoxFocused { bits.insert(.textBoxFocused) }
         if isPhone(focus.resolved, internalPage: facts.internalPage) { bits.insert(.simulatorFocused) }
