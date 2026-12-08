@@ -64,19 +64,13 @@ test("a seeded local pick shows inherited harness and model before a session sta
   expect(seeded.summary?.pendingEffort).toBe("high");
 
   // Cloud/Auto picks, active switches, and started sessions are never overridden.
-  expect(
-    withSeededLocalPick(drafted, { harness: "codex" }, { cloudPicked: true, autoPicked: false }),
-  ).toBe(drafted);
-  expect(
-    withSeededLocalPick(drafted, { harness: "codex" }, { cloudPicked: false, autoPicked: true }),
-  ).toBe(drafted);
+  expect(withSeededLocalPick(drafted, { harness: "codex" }, { cloudPicked: true, autoPicked: false })).toBe(drafted);
+  expect(withSeededLocalPick(drafted, { harness: "codex" }, { cloudPicked: false, autoPicked: true })).toBe(drafted);
   const started = {
     sessionId: "s1",
     summary: { sessionId: "s1", harness: "claude", model: "opus" },
   } as unknown as AcpmuxSnapshot;
-  expect(
-    withSeededLocalPick(started, { harness: "codex" }, { cloudPicked: false, autoPicked: false }),
-  ).toBe(started);
+  expect(withSeededLocalPick(started, { harness: "codex" }, { cloudPicked: false, autoPicked: false })).toBe(started);
 });
 
 test("empty QuickSurface centers vertically while transcript/floating states stay bottom-aligned", () => {

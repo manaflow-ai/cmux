@@ -4970,8 +4970,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   /// Cloud as where this new chat runs: wherever Sandboxed is, in an empty local chat, on a pick-only page, or in the quick launcher with Cloud v2.
   const cloudOfferable =
-    !onOtherMachinePage &&
-    (sandboxOfferable || quickCloud || (surface !== "quick" && emptyLocalChat) || pickOnlyChat);
+    !onOtherMachinePage && (sandboxOfferable || quickCloud || (surface !== "quick" && emptyLocalChat) || pickOnlyChat);
   const cloudOffered = sandbox.checked && cloudOfferable;
   /// The tab's Sandboxed result (sandboxRun.ts SandboxTab): its run (running, receipt, or an answer that may hide a live Run) or a refusal before any Run.
   const sandboxView = sandbox.view();
@@ -5444,11 +5443,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// Cloud themselves (`includedIsDefault`): held as the page's Cloud pick, never remembered (it is the backend's
   /// default, not theirs). Before paint, so the chip never draws another agent first once the offer is known.
   const includedOfferId = cloudIncludedOffer?.id;
-  useLayoutEffect(() => {
+  const preselectIncludedOffer = useEffectEvent(() => {
     if (!cloudIncludedOffer || !includedIsDefault(cloudIncludedOffer, cloudAgentPick() ?? rememberedCloudAgentPick()))
       return;
     includedPreselectedHere.current = true;
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
+  });
+  useLayoutEffect(() => {
+    if (!includedOfferId) return;
+    preselectIncludedOffer();
   }, [includedOfferId]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)
@@ -8894,10 +8897,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       projectDraft !== undefined
         ? withDraftFolder(withPick, projectDraft)
         : withCloudStartFolder(withPick, cloudStartFolderShown);
-    return withSeededLocalPick(drafted, seededLocalPick, {
-      cloudPicked,
-      autoPicked,
-    });
+    return withSeededLocalPick(drafted, seededLocalPick, { cloudPicked, autoPicked });
   }, [
     snapshot,
     projectDraft,

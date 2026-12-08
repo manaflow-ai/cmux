@@ -312,7 +312,7 @@ test("a page whose chat runs on another machine never offers or picks Cloud", ()
 
   const source = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
   expect(source).toMatch(
-    /const onOtherMachinePage = pageOnOtherMachine\(\{ cloudMachineID, origin: snapshot\.origin, summary: snapshot\.summary \}\);/,
+    /const onOtherMachinePage = pageOnOtherMachine\(\{\s*cloudMachineID,\s*origin: snapshot\.origin,\s*summary: snapshot\.summary,?\s*\}\);/,
   );
   expect(source).toMatch(
     /const cloudOfferable =\s*!onOtherMachinePage &&\s*\(sandboxOfferable \|\| quickCloud \|\| \(surface !== "quick" && emptyLocalChat\) \|\| pickOnlyChat\);/,
