@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.choice.chromeStyle.panes" : {
+    "settings.choice.chromeStyle.connectedTabSheet" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Panes"
+            "value" : "Connected Tab Sheet"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أجزاء"
+            "value" : "ورقة ألسنة متصلة"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Okna"
+            "value" : "Povezani list kartica"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ruder"
+            "value" : "Forbundet faneark"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bereiche"
+            "value" : "Verbundenes Tab-Blatt"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paneles"
+            "value" : "Hoja de pestañas conectada"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Panneaux"
+            "value" : "Feuille d'onglets connectée"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Riquadri"
+            "value" : "Foglio schede connesso"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ペイン"
+            "value" : "連結タブシート"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ផ្ទាំង"
+            "value" : "សន្លឹកផ្ទាំងភ្ជាប់គ្នា"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "창 분할"
+            "value" : "연결된 탭 시트"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ruter"
+            "value" : "Tilkoblet faneark"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Panele"
+            "value" : "Połączony arkusz kart"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Painéis"
+            "value" : "Folha de abas conectada"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Панели"
+            "value" : "Связанный лист вкладок"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "บานหน้าต่าง"
+            "value" : "แผ่นแท็บเชื่อมต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bölmeler"
+            "value" : "Bağlı Sekme Sayfası"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Панелі"
+            "value" : "Пов'язаний аркуш вкладок"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ngăn"
+            "value" : "Trang tab liền mạch"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "窗格"
+            "value" : "相连标签页"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "窗格"
+            "value" : "相連標籤頁"
           }
         }
       }
