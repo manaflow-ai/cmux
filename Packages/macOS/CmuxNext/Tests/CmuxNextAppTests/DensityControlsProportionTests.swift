@@ -60,8 +60,9 @@ struct DensityControlsProportionTests {
             let close = try #require(cell.closeButtonRect)
             let plate = try #require(cell.closeBackgroundLayer)
             let glyph = try #require(cell.closeGlyphLayer)
-            // Helium's hover (Lawrence 2026-11-28: "must perfectly match helium"): its 4 pt corner, centered on the x.
-            #expect(plate.cornerRadius == 4, "\(preset): plate corner \(plate.cornerRadius)")
+            // Match the workspace row close button: proportional continuous corner, centered on the x.
+            #expect(plate.cornerRadius == min(Metrics.buttonCornerRadius(proportionalTo: plate.bounds.width), plate.bounds.width / 2),
+                    "\(preset): plate corner \(plate.cornerRadius)")
             #expect(abs(plate.frame.midX - close.midX) <= 0.5 && abs(plate.frame.midY - close.midY) <= 0.5, "\(preset): plate \(plate.frame), x \(close)")
             #expect(cell.layer.bounds.contains(plate.frame) && !plate.frame.intersects(cell.iconLayer.frame))
             #expect(plate.frame.contains(glyph.frame))
