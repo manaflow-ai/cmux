@@ -21,6 +21,13 @@ Only git's own lock line is a held lock (`git_lock_held`): a permission failure 
 URL with ".lock" in it fails at once with its own error (cmux#41716 review F1: any ".lock" or "Unable to create"
 in the error was waited on for up to 600 s, which stalled CI and hid the error).
 
+`branch_file(root, branch, path)` is the same rule for a file on another branch (main's copy of a rule a test
+compares against): it reads origin/<branch>:<path>, fetching origin's <branch> into refs/remotes/origin/<branch>
+first when the checkout has no such ref (a fleet snapshot, a single-branch or shallow CI clone), and returns
+(text, None) or (None, why). A test used to run `git show origin/main:...` and fail with exit 128 where the
+ref was absent (tests/test_nightly_next_supersede.py on the fleet pool, 2026-12-08), or skip silently.
+`require_branch_file` fails on CI and skips elsewhere with that reason, as require_history does.
+
 Load this module by path, never `import git_history`: tests run as `python3 -I` have no script
 directory on sys.path.
 """
@@ -45,6 +52,7 @@ GIT_LOCK_WAIT_SECONDS = 600
 # The same words with another reason ("': Permission denied") are a real error, not a held lock.
 GIT_LOCK_LINE = re.compile(r"^(?:fatal|error): Unable to create '(?P<path>[^\n]+\.lock)': File exists\.$", re.MULTILINE)
 LOCK_HELD = "git lock held: "
+PUBLIC_ORIGIN = "https://github.com/manaflow-ai/cmux.git"
 
 
 class _GitLockHeld(Exception):
@@ -168,6 +176,52 @@ def require_history(root: Path, shas: Iterable[str], depth: int = 1) -> None:
     reason = missing_history(root, shas, depth)
     if reason is None:
         return
+    if on_ci():
+        raise AssertionError(reason)
+    raise unittest.SkipTest(reason)
+
+
+def _show(root: Path, ref: str, path: str) -> subprocess.CompletedProcess:
+    return _git(root, "show", f"{ref}:{path}")
+
+
+def branch_file(root: Path, branch: str, path: str) -> tuple[str | None, str | None]:
+    """origin/<branch>:<path> from `root`, fetching origin's <branch> first when the ref is absent."""
+    ref = f"refs/remotes/origin/{branch}"
+    shown = _show(root, ref, path)
+    if shown.returncode == 0:
+        return shown.stdout, None
+    errors: list[str] = []
+    try:
+        with _FetchLock(root):
+            if _show(root, ref, path).returncode != 0:
+                errors = _fetch(root, [f"+refs/heads/{branch}:{ref}"], 1)
+    except TimeoutError:
+        errors = _fetch(root, [f"+refs/heads/{branch}:{ref}"], 1)
+    except _GitLockHeld as held:
+        errors = [str(held)]
+    if _show(root, ref, path).returncode != 0 and _git(root, "remote", "get-url", "origin").returncode != 0:
+        # A snapshot with no origin remote (the fleet pool's): this repository's own public URL.
+        url = os.environ.get("CMUX_TESTS_ORIGIN_URL", PUBLIC_ORIGIN)
+        try:
+            done = _git(root, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--depth=1", url,
+                        f"+refs/heads/{branch}:{ref}", timeout=FETCH_TIMEOUT_SECONDS)
+            if done.returncode != 0:
+                errors.append(f"git fetch {url}: {done.stderr.strip() or done.returncode}")
+        except subprocess.TimeoutExpired:
+            errors.append(f"git fetch {url} took over {FETCH_TIMEOUT_SECONDS}s")
+    shown = _show(root, ref, path)
+    if shown.returncode == 0:
+        return shown.stdout, None
+    detail = "; ".join(errors) if errors else shown.stderr.strip()
+    return None, f"needs origin/{branch}:{path}: not in this checkout and could not be fetched ({detail})"
+
+
+def require_branch_file(root: Path, branch: str, path: str) -> str:
+    """The file's text, or fail on CI and skip elsewhere naming why it could not be read."""
+    text, reason = branch_file(root, branch, path)
+    if text is not None:
+        return text
     if on_ci():
         raise AssertionError(reason)
     raise unittest.SkipTest(reason)

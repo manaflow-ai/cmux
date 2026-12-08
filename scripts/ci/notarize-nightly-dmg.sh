@@ -126,8 +126,11 @@ if [ -z "$CONTINUE_STATE" ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
 fi
 # The DMG around the stapled app is signed after Apple's wait, also in a
 # continuation, so its signing inputs must be present before any submission.
+# A continuation whose DMG is already the one around the stapled app
+# (stapled_app=true, nightly-next-one since the signer split) signs nothing.
 if [ "$SKIP_NOTARIZATION" != true ] && [ "$STAPLE_APP_IN_DMG" = true ] \
   && [ "${CMUX_NOTARY_SUBMIT_ONLY:-false}" != true ] \
+  && ! { [ -n "$CONTINUE_STATE" ] && grep -qx 'stapled_app=true' "$CONTINUE_STATE"; } \
   && { [ -z "${APPLE_SIGNING_IDENTITY:-}" ] || [ -z "${APPLE_CERTIFICATE_BASE64:-}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; }; then
   echo "Missing APPLE_SIGNING_IDENTITY, APPLE_CERTIFICATE_BASE64 or APPLE_CERTIFICATE_PASSWORD: the DMG around the stapled app is signed again (CMUX_STAPLE_APP_IN_DMG=false ships the app unstapled)" >&2
   exit 1

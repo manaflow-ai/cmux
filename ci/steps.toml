@@ -4635,8 +4635,9 @@ title = "Rust third-party notices (as the nightly generates them)"
 about = "the third-party notices generate from this tree's Rust crates and Swift packages, every license accepted, and cmux-rd's release license gate passes for both Linux targets"
 needs = ["rust"]
 nightly = [
-  "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
+  "nightly.yml:nightly-next-sign-app:Generate third-party notices (cmux-next)",
   "nightly.yml:nightly-next-prebuild:Generate third-party notices (cmux-next)",
+  "nightly.yml:nightly-next-build:Generate third-party notices (cmux-next)",
   "nightly.yml:build-nightly-app:Generate third-party notices (cmux-next)",
 ]
 inputs = [

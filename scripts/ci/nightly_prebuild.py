@@ -33,7 +33,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from github_refusal import describe  # noqa: E402
 
-CONSUMER_JOB = "nightly-next-one"
+CONSUMER_JOB = "nightly-next-sign-app"
 PREBUILD_JOB = "nightly-next-prebuild"
 TAKE_STEP = "Take the prebuilt app"
 PRODUCTS = Path("build-universal/Build/Products/Release")

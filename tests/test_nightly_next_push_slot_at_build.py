@@ -152,7 +152,11 @@ for values in itertools.product(*choices.values()):
             failures.append(f"{name} with {vars_ctx}: decide's one_job is {str(one_job).lower()}, so the workflow-level "
                             f"group must be {want!r}, got {group!r}")
 
-one_concurrency = ONE.get("concurrency") or {}
+# The push slot is per signer Mac, so the first signer visit holds it since the signer split
+# (docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-sign-notary-off-signer.md); nightly-next-one runs off it.
+SLOT_JOB_ID = "nightly-next-sign-app" if "nightly-next-sign-app" in JOBS else "nightly-next-one"
+SLOT_JOB = JOBS[SLOT_JOB_ID]
+one_concurrency = SLOT_JOB.get("concurrency") or {}
 one_group = str(one_concurrency.get("group", ""))
 if one_concurrency.get("cancel-in-progress") is not False:
     failures.append("nightly-next-one's group must never cancel a started build (cancel-in-progress: false)")
@@ -178,7 +182,7 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
             if group != "nightly-next-one-push":
                 failures.append(f"{name} with slots={count!r} mini={mini!r} must keep the shared group, got {group!r}")
 PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
-if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
+if "pick-nightly-next-signer" not in (SLOT_JOB.get("needs") or []):
     failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
 pick_if = str(PICK_JOB.get("if", ""))
 for clause in ("github.ref == 'refs/heads/nightly-next'", "github.event_name == 'push'",
@@ -286,8 +290,12 @@ else:
         if "needs.resolve-nightly-cmux-tui-client.outputs.tip_sha" not in str(retry_env.get("TIP_SHA", "")) \
                 or "inputs.nightly_next_loop_retry" not in str(retry_env.get("RETRY", "")):
             failures.append("the retry step reads the commit that left (TIP_SHA) and this run's retry count (RETRY)")
-    if "steps.one-leave.outputs.pending" not in str((ONE.get("outputs") or {}).get("left_pending", "")):
-        failures.append("nightly-next-one outputs left_pending (it left before nightly-next moved)")
+    # Since the signer split the leave step runs in the first signer visit; nightly-next-one forwards its output.
+    if "steps.one-leave.outputs.pending" not in str((SLOT_JOB.get("outputs") or {}).get("left_pending", "")):
+        failures.append(f"{SLOT_JOB_ID} outputs left_pending (it left before nightly-next moved)")
+    if SLOT_JOB is not ONE and f"needs.{SLOT_JOB_ID}.outputs.left_pending" not in str(
+            (ONE.get("outputs") or {}).get("left_pending", "")):
+        failures.append(f"nightly-next-one forwards {SLOT_JOB_ID}'s left_pending")
     checkout = next((s for s in wake.get("steps", []) if "actions/checkout" in str(s.get("uses", ""))), {})
     if "scripts/cmux-next/lib" not in str((checkout.get("with") or {}).get("sparse-checkout", "")):
         failures.append("wake-nightly-next-tick checks out scripts/cmux-next/lib (origin-net.sh, the ls-remote read)")
@@ -336,10 +344,10 @@ CLEANUP = {"Delete signing keychain before runtime checks",
            "Delete signing keychain after the DMG signature", "Release the nightly-next publish lease",
            "Bound the kept Rust target directories (warm nightly-next builder)", "Stop the helper builds still running",
            "Cleanup keychain", "Wipe this job's credentials and temp files"}
-one_steps = ONE.get("steps") or []
+one_steps = SLOT_JOB.get("steps") or []
 leave_at = next((i for i, s in enumerate(one_steps) if s.get("id") == "one-leave"), None)
 if leave_at is None:
-    failures.append("nightly-next-one has no leave step (id one-leave) after the slot admits it")
+    failures.append(f"{SLOT_JOB_ID} has no leave step (id one-leave) after the slot admits it")
 else:
     leave_step = one_steps[leave_at]
     names = [s.get("name") for s in one_steps]
@@ -372,8 +380,10 @@ else:
             skipped = bare.endswith("&& !env.LEFT_SLOT") and ("||" not in bare or bare.startswith("("))
         if not skipped:
             failures.append(f"nightly-next-one's step {name!r} must skip when the run left the slot (!env.LEFT_SLOT)")
-    if "steps.one-leave.outputs.superseded" not in str((ONE.get("outputs") or {}).get("left", "")):
-        failures.append("nightly-next-one outputs left (the run left the slot and published nothing)")
+    if "steps.one-leave.outputs.superseded" not in str((SLOT_JOB.get("outputs") or {}).get("left", "")):
+        failures.append(f"{SLOT_JOB_ID} outputs left (the run left the slot and published nothing)")
+    if SLOT_JOB is not ONE and f"needs.{SLOT_JOB_ID}.outputs.left" not in str((ONE.get("outputs") or {}).get("left", "")):
+        failures.append(f"nightly-next-one forwards {SLOT_JOB_ID}'s left")
     for job_id in ("published-build", "attest-nightly-remote-daemon"):
         if "needs.nightly-next-one.outputs.left != 'true'" not in str(JOBS.get(job_id, {}).get("if", "")):
             failures.append(f"{job_id} must not run for a nightly-next-one that left the slot")
