@@ -187,8 +187,8 @@ SCROLL_REQUIRED = SCROLL_GATED
 # The lane's scenarios in the order it runs them: a page shows this whole block per side, never one row of it.
 SCROLL_BLOCK = ("idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fling", "stress_wheel_fling_pointer", "stress_flick",
                 "stress_slow", "stress_burst", "stress_still", "stress_wheel_fling_late", "stress_still_late",
-                "stress_wheel_fling_filmed", "between_ramps_still", "ramp2_still", "ramp2_wheel_fling", "collapsed_flick",
-                "pinned_flick", "launch_flick")
+                "stress_wheel_fling_filmed", "collapsed_flick", "pinned_flick", "after_load_flick", "between_ramps_still",
+                "ramp2_still", "ramp2_wheel_fling", "launch_flick")
 SCROLL_SHOWN = ("frames", "expected_frames", "dropped_pct", "main_ms_per_frame", "main_p95_ms", "frame_p95_ms", "worst_ms", "stalls",
                 "stall_ms", "turns_still_running", "error", "not_applicable", "warning", "slices", "sampled_slice", "unsampled_dropped_pct",
                 "stall_owners")

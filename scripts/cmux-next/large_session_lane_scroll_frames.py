@@ -50,13 +50,15 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
                                  which names the short intervals the stall journal does not record
   stress_wheel_fling_filmed      scroll-only runs: the stressed wheel fling once more with the app's own window recorder
                                  on (`debug.motion` `record_*`), the movie beside the report; told, never gated
-  between_ramps_still,           a second ramp, after the first load has ended and the app is at rest again (15 s
+  collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
+  pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
+  after_load_flick               the same one-round flick with nothing pinned, straight after: beside pinned_flick it
+                                 says what the pins cost, beside idle_flick what the load before it left behind
+  between_ramps_still,           a second ramp, last in the lane, when the app is at rest again (15 s
   ramp2_still,                   stills with no load until one drops under 5% of its refreshes, at most four): the
   ramp2_wheel_fling              load started again and the order reversed, the still first (4 s in, where the first
                                  window has the fling), then the fling. Not the first ramp: the app has been through
                                  the first window's tabs and turns. Told, never gated
-  collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
-  pinned_flick                   five workspaces pinned (`palette.toggleWorkspacePin`), then unpinned
   after_relaunch.launch_flick    the flick as soon as the relaunched app lists the session (the relaunch phase)
 The stressed wheel fling is the headline: a person's session is never idle. Every scenario also names who held the
 main thread in its stalls (`stall_owners`: owner, stalls, ms), from the stacks the journal kept, named with the run's
@@ -931,27 +933,6 @@ def run(arm) -> dict:
                         rows[FILMED]["turns_still_running"] = load.driver.poll() is None
             finally:
                 out["load"] = load.end()
-            # A second ramp (2026-12-08), after the first has ended: is the first fling mild because it is first? The
-            # load is started again and the order reversed: the still where the first window has the fling (4 s in),
-            # then the fling. First the app at rest again: 15 s stills with no load until one drops under 5% of its
-            # refreshes (at most four), each told. Not the first ramp: the app has been through the first window.
-            try:
-                rest = out["between_ramps"] = []
-                for _ in range(4):
-                    scenario("between_ramps_still", still)
-                    rest.append(rows["between_ramps_still"].get("dropped_pct"))
-                    if number(rest[-1]) is not None and rest[-1] < 5:
-                        break
-                again = Load(arm, 150)
-                try:
-                    time.sleep(4)  # as the first window
-                    for name, body in (("ramp2_still", still), ("ramp2_wheel_fling", wheel_fling)):
-                        scenario(name, body)
-                        rows[name]["turns_still_running"] = again.driver.poll() is None
-                finally:
-                    out["load_ramp2"] = again.end()
-            except Exception as failure:  # noqa: BLE001  the second ramp is told beside the first, never instead of it
-                out["ramp2_error"] = f"{type(failure).__name__}: {failure}"[:300]
         else:
             out["stress_not_measured"] = "no mock chat in this arm (no mock agent was built): nothing streams"
         arm.ensure_targets("scroll_frames collapsed")
@@ -984,6 +965,34 @@ def run(arm) -> dict:
                 arm.act("palette.toggleWorkspacePin", target=f"workspace:{ref}", focus=False)
         else:
             rows["pinned_flick"] = {"frames": None, "error": "no workspace could be pinned by target"}
+        # The same one-round flick with nothing pinned, straight after (2026-12-08): the pinned flick dropped 26-43%
+        # with the load off where the idle flick dropped 4%, and this says whether the pins or the minutes of load
+        # before it are why.
+        time.sleep(1)  # as before the pinned flick: the rows are back in their groups
+        scenario("after_load_flick", lambda times, delivered, a: flick(times, delivered, a, rounds=1))
+        if arm.report["agents"].get("chats"):
+            # A second ramp (2026-12-08), last in the lane so that nothing before it moved (the collapsed and the
+            # pinned flick stay straight after the first window): is the first fling mild because it is first? The
+            # load is started again and the order reversed: the still where the first window has the fling (4 s in),
+            # then the fling. First the app at rest again: 15 s stills with no load until one drops under 5% of its
+            # refreshes (at most four), each told. Not the first ramp: the app has been through the first window.
+            try:
+                rest = out["between_ramps"] = []
+                for _ in range(4):
+                    scenario("between_ramps_still", still)
+                    rest.append(rows["between_ramps_still"].get("dropped_pct"))
+                    if number(rest[-1]) is not None and rest[-1] < 5:
+                        break
+                again = Load(arm, 150)
+                try:
+                    time.sleep(4)  # as the first window
+                    for name, body in (("ramp2_still", still), ("ramp2_wheel_fling", wheel_fling)):
+                        scenario(name, body)
+                        rows[name]["turns_still_running"] = again.driver.poll() is None
+                finally:
+                    out["load_ramp2"] = again.end()
+            except Exception as failure:  # noqa: BLE001  the second ramp is told beside the first, never instead of it
+                out["ramp2_error"] = f"{type(failure).__name__}: {failure}"[:300]
     finally:
         if spec:
             host_load_stop(arm, out["host_load"])

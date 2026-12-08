@@ -584,8 +584,8 @@ Binary Images:
         # What is compared between builds, in the order every run so far had it; the appended ones after it.
         test.assertEqual(names[:9], ["idle_wheel_fling", "idle_flick", "idle_slow", "stress_wheel_fling", "stress_wheel_fling_pointer",
                                      "stress_flick", "stress_slow", "stress_burst", "stress_still"])
-        test.assertEqual(names[9:], ["stress_wheel_fling_late", "stress_still_late", lane.FILMED, "between_ramps_still", "ramp2_still",
-                                     "ramp2_wheel_fling", "collapsed_flick", "pinned_flick"])
+        test.assertEqual(names[9:], ["stress_wheel_fling_late", "stress_still_late", lane.FILMED, "collapsed_flick", "pinned_flick",
+                                     "after_load_flick", "between_ramps_still", "ramp2_still", "ramp2_wheel_fling"])
         test.assertEqual(len(arm.loads), 2)  # the first window and the second ramp
         test.assertEqual(out["between_ramps"], [14.29] * 4)  # never under 5% dropped: four stills, each told, then the ramp
         for name in names:
