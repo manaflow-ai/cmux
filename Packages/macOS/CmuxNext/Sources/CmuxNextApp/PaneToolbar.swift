@@ -116,7 +116,7 @@ final class PaneToolbar: PaneControlsRefreshing {
 
     private static func state(_ pane: PaneController) -> State {
         let displayedModel = pane.view.nativeToolOwner.model, isFocused = pane.isFocusedInWorkspace
-        let globalNative = !DesignSettings.shared.chromeStyle.drawsShell && ChromeTunables.nativeRowTools.value, modelNative = displayedModel?.tabRow.nativeToolsEnabled == true
+        let globalNative = !CornerFlush.isShellActive && ChromeTunables.nativeRowTools.value, modelNative = displayedModel?.tabRow.nativeToolsEnabled == true
         let nativeEnabled = globalNative && modelNative && pane.view.barPosition == .top && !pane.view.isBandActive && !pane.view.hidesStrip && pane.view.shownStripHeight > 0 && pane.view.verticalTabs == nil
         let pinned = pane.services.settings.map { PaneToolbarButtonsSetting.current($0).pinned } ?? []
         let resolver = TabTitleResolver(services: pane.services), paneKinds = Set(pane.pane.tabs.compactMap { kind($0, isNewTabPage: resolver.isNewTabPage($0)) })
