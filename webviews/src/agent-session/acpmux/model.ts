@@ -938,8 +938,9 @@ export type AcpmuxRow = {
   /// again, so a Retry failing as fast as the first (a gateway outage) is not read as a dead click
   /// (cmux#34369).
   failedAgain?: true;
-  /// A failed turn a later turn finished after (conversation/turns.ts `markRecovered`): the chat went on
-  /// (Continue, fork, new message), so its error card no longer draws (cmux#48434).
+  /// A failed turn the chat went on past (conversation/turns.ts `markRecovered`): a later turn finished,
+  /// or the agent answered in one (Continue, acpmux's continuation, fork, new message), so its error
+  /// card or capacity wait no longer draws (cmux#48434; Lawrence, 2026-12-07).
   recovered?: true;
   /// The latest stopped turn with no successor: the empty composer can offer Resume. Eligibility
   /// metadata only; no footer control or height.
@@ -1179,9 +1180,6 @@ export type ExternalAccess = {
 
 export type AcpmuxPermission = {
   externalAccess?: ExternalAccess;
-  /// A risky step on a Cloud machine (acpmux fork_risky.rs, `cloud.autoCloud`): "Fork first" forks the
-  /// machine under `clientKey` before the step; the copy stays as the checkpoint.
-  forkOffer?: { machine: string; reason: string; clientKey: string };
   permissionId: string;
   groupId?: string;
   turnId?: string;
@@ -1240,6 +1238,8 @@ export type AcpmuxCatalogModel = {
   release?: string;
   /** The Cloud plan's included model (cloudV2Inference.ts): this note beside its name, and its row leads the list. */
   included?: string;
+  /** That note in full, its tooltip ("Included with your plan · zero data retention"). */
+  includedTitle?: string;
 };
 
 /// A change to a waiting prompt (`_acpmux/queue_edit`): text, place (0 runs next), send now (steered into
