@@ -13,7 +13,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -1034,6 +1036,99 @@ class ReadbackTests(unittest.TestCase):
         with mock.patch.object(r2.subprocess, "run", fake_run), self.assertRaises(subprocess.CalledProcessError):
             r2.upload_one(self.path)
 
+
+
+class DownloadBatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+        self.dmg = self.root / "cmux-nightly-next-macos-arm64-200.dmg"
+        self.signature = self.root / f"{self.dmg.name}.signature.json"
+        self.good = self.root / f"{self.dmg.stem}-190.delta"
+        self.bad = self.root / f"{self.dmg.stem}-180.delta"
+        self.missing = self.root / f"{self.dmg.stem}-170.delta"
+        self.carried = "cmux-nightly-next-macos-arm64-199-189.delta"
+        self.feeds = [self.root / name for name in ("arm.xml", "legacy.xml")]
+        self.files = [self.dmg, self.signature, self.good, self.bad]
+        for path in self.files:
+            path.write_bytes(b"good")
+        for index, path in enumerate(self.feeds):
+            bad_base = GH if index == 0 else BASE + "/"
+            deltas = [(GH + self.good.name), bad_base + self.bad.name, GH + self.missing.name,
+                      BASE + "/" + self.carried]
+            block = '<sparkle:deltas>' + ''.join(
+                f'<enclosure url="{url}" length="4"/>' for url in deltas
+            ) + '</sparkle:deltas>'
+            path.write_text(feed((200, GH + self.dmg.name, 4)).replace('</item>', block + '</item>'))
+        patcher = mock.patch.dict(os.environ, ENV)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def batch(self) -> int:
+        args = ["download-batch", "--dmg", str(self.dmg), "--signature", str(self.signature),
+                "--delta", str(self.good), "--delta", str(self.bad)]
+        for path in self.feeds:
+            args.extend(["--feed", str(path)])
+        with mock.patch.object(sys, "path", [str(SCRIPT.parent), *sys.path]):
+            return r2.main(args)
+
+    def test_uploads_overlap_after_required_write_and_keep_only_verified_current_deltas(self) -> None:
+        dmg_written = threading.Event()
+        signature_verified = threading.Event()
+        delta_started = threading.Event()
+
+        def write(args, *, check):
+            name = Path(args[args.index("--file") + 1]).name
+            if name == self.dmg.name:
+                dmg_written.set()
+            elif name == self.good.name:
+                self.assertTrue(dmg_written.is_set())
+                self.assertTrue(signature_verified.is_set())
+                delta_started.set()
+
+        def readback(key):
+            name = key.rsplit("/", 1)[-1]
+            if name == self.dmg.name:
+                self.assertTrue(delta_started.wait(5), "delta uploads should overlap DMG readback")
+            return 4, hashlib.sha256(b"evil" if name == self.bad.name else b"good").hexdigest()
+
+        def served(url, attempts=5):
+            if url.endswith(self.signature.name):
+                signature_verified.set()
+            return 4
+
+        with mock.patch.object(r2, "guard_key"), mock.patch.object(r2.subprocess, "run", side_effect=write), \
+                mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                mock.patch.object(r2, "public_length", side_effect=served) as public_length:
+            self.assertEqual(self.batch(), 0)
+        self.assertNotIn(BASE + "/" + self.bad.name, [call.args[0] for call in public_length.call_args_list])
+        for path in self.feeds:
+            urls = [el.attrib["url"] for el in ET.parse(path).iter("enclosure")]
+            self.assertEqual(urls, [BASE + "/" + name for name in (self.dmg.name, self.good.name, self.carried)])
+
+    def test_required_write_and_readback_failures_leave_feeds_unchanged(self) -> None:
+        original = [path.read_bytes() for path in self.feeds]
+        for asset in (self.dmg, self.signature):
+            for stage in ("write", "readback"):
+                with self.subTest(asset=asset.name, stage=stage):
+                    def write(args, *, check):
+                        path = Path(args[args.index("--file") + 1])
+                        if stage == "write" and path == asset:
+                            raise subprocess.CalledProcessError(9, args)
+
+                    def readback(key):
+                        wrong = stage == "readback" and key.endswith("/" + asset.name)
+                        return 4, hashlib.sha256(b"evil" if wrong else b"good").hexdigest()
+
+                    with mock.patch.object(r2, "guard_key"), \
+                            mock.patch.object(r2.subprocess, "run", side_effect=write) as writes, \
+                            mock.patch.object(r2, "stored_digest", side_effect=readback), \
+                            mock.patch.object(r2, "public_length", return_value=4):
+                        self.assertEqual(self.batch(), 1)
+                    if stage == "write" or asset == self.signature:
+                        self.assertEqual(writes.call_count, 2)
+                    self.assertEqual([path.read_bytes() for path in self.feeds], original)
 
 
 class GitHubBlockedSourceOrderTests(unittest.TestCase):
