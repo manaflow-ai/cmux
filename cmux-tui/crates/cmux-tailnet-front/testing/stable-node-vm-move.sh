@@ -500,6 +500,10 @@ else
   ts client status 2>&1 | redact | sed 's/^/    status: /' || true
   front_log | redact | grep -viE '^\s*$' | tail -40 | sed 's/^/    front: /' || true
   redact <"$WORK/ts-client/log" 2>/dev/null | grep -iE 'netstack|socks|dial|acl|filter|refus|reject|derp|magicsock' | tail -25 | sed 's/^/    client: /' || true
+  # Run 48079801481: headscale lists cmux offline and DERP does not know it ~35 s after Running;
+  # headscale's side of the node's map session says why.
+  hs nodes list -o json 2>/dev/null | jq -c '.[]? | select(.given_name == "cmux") | {online, last_seen, expiry}' | sed 's/^/    hs node: /' || true
+  redact <"$WORK/hs/log" 2>/dev/null | grep -iE 'cmux[^-]|node=4|node_id=4|id=4|poll|stream|map|closed|cancel|expire|logout|err' | grep -v cmux-client | tail -30 | sed 's/^/    headscale: /' || true
   result FAIL reach "cmux:22 did not reach backend A"
 fi
 
