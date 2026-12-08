@@ -31,7 +31,9 @@
 #                                   and it runs with HOME=NAME/home (an empty home with its own login keychain,
 #                                   PATH the system's, ACPMUX_HARNESS_SEARCH=home), so no agent CLI, ~/.claude or
 #                                   ~/.codex of the account is found or touched: an Install or a Sign In in the copy
-#                                   lands in NAME/home. Its app data, TCC rows and helper go with remove.
+#                                   lands in NAME/home. Its app data, TCC rows and helper go with remove. Opened from
+#                                   Finder or the Dock it keeps that HOME too (its LSEnvironment; measured with
+#                                   `env -i open`); only `launch` makes its keychain anew after a restart.
 #   side-instance.sh launch NAME [--parked|--shown|--front] [--env KEY=VALUE] [-- ARGS...]
 #                                   open it and record its pid. Where its windows go (CMUX_SIDE_PLACEMENT
 #                                   parked|shown|front sets the default; parked when unset):

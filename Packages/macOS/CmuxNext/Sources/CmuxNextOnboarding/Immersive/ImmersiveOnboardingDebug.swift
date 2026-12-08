@@ -51,6 +51,11 @@ public struct ImmersiveOnboardingDebug {
         public let isMuted: Bool?
         public let showDevBar: Bool?
         public let detectedAgentCount: Int?
+        /// The Agents stage's rows as `id:installed`, `id:install` (an Install cmux offers) or `id:installing`, and
+        /// whether its first read landed: a fresh copy's (`side-instance.sh make --fresh`) readback that Claude Code
+        /// and Codex show as Install, which `agents` (installed only) cannot tell from a read that never landed.
+        public var agentRows: [String] = []
+        public var agentsLoaded = false
     }
 
     public static func run(
@@ -87,8 +92,15 @@ public struct ImmersiveOnboardingDebug {
             beatIndex: ctrl.state.tourBeat.rawValue,
             isMuted: ctrl.state.isMuted,
             showDevBar: ctrl.state.showDevBar,
-            detectedAgentCount: ctrl.state.detectedAgentCount
+            detectedAgentCount: ctrl.state.detectedAgentCount,
+            agentRows: agentRows(ctrl.state.model.agents),
+            agentsLoaded: ctrl.state.model.agents.loaded
         )
+    }
+
+    static func agentRows(_ model: AgentsStepModel) -> [String] {
+        model.agents.map { "\($0.id):installed" }
+            + model.installable.map { "\($0.id):\(model.installs[$0.id] == .installing ? "installing" : "install")" }
     }
 
     public static func runJSON(
@@ -122,6 +134,8 @@ public struct ImmersiveOnboardingDebug {
             "muted": .bool(status.isMuted ?? false),
             "dev_bar": .bool(status.showDevBar ?? false),
             "agents": .number(Double(status.detectedAgentCount ?? 0)),
+            "agents_loaded": .bool(status.agentsLoaded),
+            "agent_rows": .array(status.agentRows.map { .string($0) }),
         ])
     }
 }
