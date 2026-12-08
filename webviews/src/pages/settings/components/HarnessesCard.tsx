@@ -35,10 +35,14 @@ import type { HarnessRow, HarnessesState, ProviderAccount } from "../ops";
 import { locale, t } from "../strings";
 import { ProviderAccounts } from "./ProviderAccounts";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
+import type { AccountFamily } from "../../shared/signIn/accountSignIn";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 
-/** The account families the in-place card signs a harness row in to. */
+/** The account families the in-place card signs a harness row in to: Codex and Claude sign their
+ * listed login in; the rest sign their CLI's own login in (Antigravity's, else a new Google account
+ * once that one is signed in), with no terminal. */
 const CARD_FAMILIES = new Set(["codex", "claude"]);
+const OWN_LOGIN_FAMILIES = new Set<AccountFamily>(["antigravity", "gemini", "grok", "cursor"]);
 
 const SOURCES = new Set(["managed", "user-file", "cmux-json", "registry", "path", "config"]);
 
@@ -117,10 +121,13 @@ function Row({ row, family }: { row: HarnessRow; family: string | null }) {
   // A finished sign-in reads the row's health again, so "Signed out" goes with it.
   const signIn = useSettingsSignIn(() => void store.runHarnesses({ action: "refresh", recheck: true }));
   const cardFamily = signIn.inPlace && family && CARD_FAMILIES.has(family) ? (family as "codex" | "claude") : null;
+  const ownFamily =
+    signIn.inPlace && OWN_LOGIN_FAMILIES.has(row.id as AccountFamily) ? (row.id as AccountFamily) : null;
   const signInRow = () => {
     const inTerminal = () => void store.runHarnesses({ action: "signIn", id: row.id });
     // The CLI's own login is the row's: the card signs that account in, where the CLI keeps it.
     if (cardFamily && primary) signIn.begin(cardFamily, primary.id, inTerminal);
+    else if (ownFamily) signIn.begin(ownFamily, null, inTerminal);
     else inTerminal();
   };
   return (

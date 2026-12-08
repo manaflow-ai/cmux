@@ -70,11 +70,17 @@ export function ProviderMark({ family, size = 16 }: { family: AccountFamily; siz
   );
 }
 
-const TITLE_KEY: Record<AccountFamily, string> = {
+/** Each brand's own title (OpenAI's "Sign in with ChatGPT"); any other family's is "Sign In to <brand>". */
+const TITLE_KEY: Partial<Record<AccountFamily, string>> = {
   github: "signIn.title.github",
   codex: "signIn.title.codex",
   claude: "signIn.title.claude",
 };
+
+function signInTitle(strings: Strings, family: AccountFamily): string {
+  const key = TITLE_KEY[family];
+  return key ? strings.t(key) : strings.format("signIn.title.brand", FAMILY_BRAND[family]);
+}
 
 /** The state's one line under (or beside) the code. */
 function statusLine(strings: Strings, family: AccountFamily, view: SignInView): string {
@@ -350,7 +356,7 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
   const [runningArm] = useState(() => experimentArm(chatgptSignedInLook));
   const chatgptArm = props.chatgptArm ?? runningArm;
   // Once signed in the card names the account's provider: "Sign In to ..." would read as undone.
-  const title = view.state === "signedIn" ? FAMILY_BRAND[family] : strings.t(TITLE_KEY[family]);
+  const title = view.state === "signedIn" ? FAMILY_BRAND[family] : signInTitle(strings, family);
   const line = statusLine(strings, family, view);
   const shown = view.state === "waiting" && view.way.kind === "code" ? view.way.code : null;
   const pasting = view.state === "waiting" && view.way.kind === "paste";

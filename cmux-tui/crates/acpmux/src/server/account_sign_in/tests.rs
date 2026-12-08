@@ -314,3 +314,65 @@ fn a_github_row_is_ready_by_its_login_and_says_nothing_else() {
     let text = got.to_string().to_ascii_lowercase();
     assert!(!text.contains("token") && !text.contains("code"));
 }
+
+/// Antigravity signs in in place (Leo, 2026-12-08: "there's no thing that pops up and it takes me
+/// to a terminal"): its own login and a second Google account each in a folder of their own.
+#[test]
+fn antigravity_accounts_sign_in_in_place_and_a_second_one_gets_its_own_folder() {
+    let accounts = vec![
+        json!({"id": "antigravity-login", "family": "antigravity", "name": "Antigravity login",
+               "home": null, "builtin": true, "signedIn": true}),
+        json!({"id": "antigravity-2", "family": "antigravity", "name": "Antigravity 2",
+               "home": "/h/.cmux/accounts/antigravity-2", "builtin": false}),
+    ];
+    assert!(matches!(
+        resolve("antigravity-login", &accounts).unwrap(),
+        Target::Listed { builtin: true, home: None, .. }
+    ));
+    assert_eq!(
+        resolve("antigravity-2", &accounts).unwrap(),
+        Target::Listed {
+            id: "antigravity-2".into(),
+            family: "antigravity".into(),
+            home: Some(PathBuf::from("/h/.cmux/accounts/antigravity-2")),
+            builtin: false
+        }
+    );
+    assert_eq!(agent_of("antigravity"), Some(Agent::Antigravity));
+    assert_eq!(
+        new_account("antigravity", &accounts, None, |_| false),
+        ("antigravity-3".into(), "Antigravity 3".into())
+    );
+    let file =
+        add_file("antigravity", "Antigravity 3", Path::new("/h/.cmux/accounts/antigravity-3"))
+            .unwrap();
+    assert_eq!(file.families, vec!["antigravity".to_owned()]);
+    assert!(file.shadow_of.is_none(), "only Codex shares a shadow");
+}
+
+#[test]
+fn connect_signs_antigravitys_own_login_in_first_then_adds_another() {
+    let signed_out = vec![json!({"id": "antigravity-login", "family": "antigravity",
+                                  "builtin": true, "signedIn": false})];
+    assert!(!own_signed_in(&signed_out, "antigravity"));
+    assert!(!own_signed_in(&[], "antigravity"), "no agy folder yet: its own login first");
+    let signed_in = vec![json!({"id": "antigravity-login", "family": "antigravity",
+                                 "builtin": true, "signedIn": true})];
+    assert!(own_signed_in(&signed_in, "antigravity"));
+    // A signed-in added account is not the own login.
+    let added = vec![json!({"id": "antigravity-2", "family": "antigravity",
+                             "builtin": false, "signedIn": true})];
+    assert!(!own_signed_in(&added, "antigravity"));
+}
+
+#[test]
+fn single_login_clis_sign_in_in_place_and_are_never_added() {
+    for family in ["gemini", "grok", "cursor"] {
+        let agent = agent_of(family).unwrap();
+        assert!(SINGLE_LOGIN.contains(&agent), "{family}");
+        assert!(agent.signs_in_by_link(), "{family}");
+    }
+    // OpenCode and Pi sign in with a key, not here.
+    assert_eq!(agent_of("opencode"), None);
+    assert_eq!(agent_of("pi"), None);
+}
