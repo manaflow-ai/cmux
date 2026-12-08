@@ -181,4 +181,24 @@ import Testing
         glass.close()
         glass.host.panel.close()
     }
+
+    /// Opening Profile while More is open switches to Profile's glass menu instead of leaving both closed.
+    @Test(.enabled("a glass menu needs a screen to show") { !NSScreen.screens.isEmpty })
+    func openingProfileWhileMoreIsOpenSwitchesGlassMenu() throws {
+        let fixture = Fixture()
+        defer { fixture.window.close() }
+        fixture.buttons.pinned = [.profile]
+        fixture.window.orderFront(nil)
+        let profileMenu = NSMenu()
+        profileMenu.addItem(withTitle: "Work", action: nil, keyEquivalent: "")
+        fixture.buttons.openGlass(fixture.menu, from: .overflow)
+        let first = try #require(fixture.buttons.shownGlassMenu)
+        #expect(first.menu === fixture.menu)
+        fixture.buttons.openGlass(profileMenu, from: .profile)
+        #expect(!first.isShown)
+        let second = try #require(fixture.buttons.shownGlassMenu)
+        #expect(second.menu === profileMenu)
+        second.close()
+        second.host.panel.close()
+    }
 }

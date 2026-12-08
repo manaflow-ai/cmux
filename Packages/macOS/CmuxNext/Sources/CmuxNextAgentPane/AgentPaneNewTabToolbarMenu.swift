@@ -59,9 +59,7 @@ final class AgentPaneNewTabToolbarPresenter {
         if toggleIfOpen(button) { return true }
         switch button {
         case .profile:
-            let menu = context.profileMenu()
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: anchor, gap: 4), in: anchor)
-            return true
+            return showGlass(context.profileMenu(), for: button, anchor: anchor)
         case .more:
             return showGlass(Self.moreMenu(context: context), for: button, anchor: anchor)
         case .extensions:

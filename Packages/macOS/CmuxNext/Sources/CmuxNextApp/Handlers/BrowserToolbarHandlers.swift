@@ -32,7 +32,10 @@ enum BrowserToolbarHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         registry.bind("browser.profile.choose", run: { invocation in
             let (entry, chrome) = try context.shownPage(invocation)
-            chrome.toolbarButtons.present(profileMenu(forTab: entry.key, services: context.services), from: .profile)
+            chrome.toolbarButtons.presentGlass(
+                profileMenu(forTab: entry.key, services: context.services, scope: chrome.themeScope.fullStrength),
+                from: .profile
+            )
         })
         registry.bind("browser.media.show", run: { invocation in
             let (_, chrome) = try context.shownPage(invocation)
@@ -110,23 +113,71 @@ enum BrowserToolbarHandlers {
     }
 
     /// The profile button's menu (`ActionRegistry.makeBrowserProfileMenu`), for the tab by the key the App keeps it under: an
-    /// adopted page's own id finds no tab, and Clear Browsing Data or Delete would act on Default. The look `style` (the debug
-    /// object menu's), else `card` while Settings > Experiments > Browser Profile Card is on; off (the default), cmux#51248's.
-    static func profileMenu(forTab key: String, services: AppServices, style: BrowserProfileMenuStyle? = nil, profileSwitchAction: ActionID = "browserProfile.moveTab") -> NSMenu {
-        let style = style ?? (DesignSettings.shared.experiment("browserProfileCard") ? .card : nil)
+    /// adopted page's own id finds no tab. Draws on cmux's glass (`GlassMenu`): current profile header, top recent/most-used
+    /// profiles (capped at 5, internal/test profiles tucked in Other Profiles), Add Profile…, New Incognito Window, Manage Profiles….
+    static func profileMenu(
+        forTab key: String,
+        services: AppServices,
+        style: BrowserProfileMenuStyle? = nil,
+        profileSwitchAction: ActionID = "browserProfile.moveTab",
+        scope: ThemeScope = .app
+    ) -> NSMenu {
+        _ = style
         let profiles = services.browserProfiles
-        let current = services.cache.tabModel(key).map(profiles.profileID(ofTab:)) ?? BrowserProfileRecord.defaultID
+        let ordered = profiles.ordered
         let incognito = services.cache.browserTabs.isIncognitoTab(key)
+        let current = incognito ? "" : (services.cache.tabModel(key).map(profiles.profileID(ofTab:)) ?? BrowserProfileRecord.defaultID)
         let workspace = services.workspaceID(ofTab: key)
-        // The header: the tab's profile as the button draws it and why the tab has it (incognito: when its data goes).
-        let header = profiles.toolbarBadge(forTab: key).menuHeader(BrowserProfileCascade.source(
-            tabProfile: current, workspace: profiles.workspaceDefault(workspace), room: profiles.roomDefault(workspace), known: profiles.isKnown))
+        let header = profiles.toolbarBadge(forTab: key).menuHeader(
+            BrowserProfileCascade.source(
+                tabProfile: incognito ? BrowserProfileRecord.defaultID : current,
+                workspace: profiles.workspaceDefault(workspace),
+                room: profiles.roomDefault(workspace),
+                known: profiles.isKnown
+            ),
+            scope: scope
+        )
+        var images = BrowserProfileBadge.menuImages(ordered, scope: scope)
+        for record in ordered {
+            if let asset = IconAssetImages.shared.menuImage(record.icon, owner: services.machines.local, side: MenuMetrics.iconSize) {
+                images[record.id] = asset
+            }
+        }
+        let switchAction: ActionID = incognito ? "browserProfile.newWindow" : profileSwitchAction
         return services.registry.makeBrowserProfileMenu(
-            tabKey: key, current: current,
-            profiles: profiles.ordered.map { record in (record.id, style != nil ? record.name : record.icon.map { "\($0)  \(record.name)" } ?? record.name) },
-            profileActions: !incognito, header: header, workspace: incognito ? nil : workspace, style: style ?? .list,
-            account: style == nil ? nil : services.menuBarAccount.map { ($0.lines.last ?? "", services.menuBarAvatar) },
-            images: style == nil ? [:] : BrowserProfileBadge.menuImages(profiles.ordered), profileSwitchAction: profileSwitchAction)
+            tabKey: key,
+            current: current,
+            profiles: ordered.map { ($0.id, $0.name) },
+            profileActions: !incognito,
+            header: header,
+            workspace: incognito ? nil : workspace,
+            images: images,
+            profileSwitchAction: switchAction,
+            usageScores: profileUsageScores(for: ordered, services: services)
+        )
+    }
+
+    /// Combines persisted frecency picks (`browserProfile:<id>`) with currently open browser tab counts and workspace/space
+    /// defaults so the user's most-used and most-recent profiles lead the 5 quick-switch slots.
+    private static func profileUsageScores(for ordered: [BrowserProfileRecord], services: AppServices) -> [String: Double] {
+        let now = services.palette.model.now()
+        let frecency = services.palette.model.frecency
+        var scores: [String: Double] = [:]
+        for record in ordered {
+            let score = frecency.score(for: "browserProfile:\(record.id)", at: now)
+            if score > 0.01 { scores[record.id, default: 0] += score }
+        }
+        for workspace in services.daemon.store.workspaces {
+            for screen in workspace.screens {
+                for pane in screen.panes {
+                    for tab in pane.tabs where tab.kind == .browser {
+                        let id = services.browserProfiles.profileID(ofTab: tab)
+                        scores[id, default: 0] += 0.5
+                    }
+                }
+            }
+        }
+        return scores
     }
 
     /// The More menu (cx-6qwm, `ActionRegistry.makeBrowserMoreMenu`) on glass, as ChatGPT Atlas's: the hidden toolbar

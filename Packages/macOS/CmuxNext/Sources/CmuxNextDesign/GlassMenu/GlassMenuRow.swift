@@ -61,7 +61,7 @@ struct GlassMenuRow {
         let hidden, separator, hasView: Bool
 
         @MainActor init(_ item: NSMenuItem) {
-            hidden = item.isHidden
+            hidden = item.isHidden || item.isAlternate
             separator = item.isSeparatorItem
             hasView = item.view != nil
         }
