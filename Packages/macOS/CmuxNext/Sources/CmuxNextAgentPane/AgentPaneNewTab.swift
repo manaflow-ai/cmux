@@ -107,8 +107,6 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     public var startAs: AgentChatStartPick?
     /// true: parked New Tab spare (`NewTabSparePool`); `#nt-boot` stays hidden until adopted.
     public var parked: Bool?
-    /// true: opened in a split pane (`NewTabPage.split`), which shows quick surface pills under the composer.
-    public var isSplit: Bool?
 
     public init(kind: AgentPaneTabKind, hotkeys: [AgentPaneTabKind: String] = [:], cwd: String? = nil,
                 location: String? = nil, omnibar: AgentPaneOmnibar = AgentPaneOmnibar(), projects: [String] = [],

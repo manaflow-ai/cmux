@@ -66,6 +66,8 @@ export const policyKeySchemas = {
   "github.repoAllowList": Schema.Union([Schema.Literal("none"), Schema.Array(RepoPattern).check(Schema.isMaxLength(500))]),
   /** Installation tokens from POST /v1/integrations/github/token may carry `workflows: write` (edit .github/workflows). */
   "github.allowWorkflows": Schema.Boolean,
+  /** Personal Mac GitHub login proxying is allowed for this team (default true; set false to centrally disable). */
+  "github.allowPersonalLoginProxy": Schema.Boolean,
   "integrations.allowedProviders": Schema.Union([Schema.Literal("all"), Schema.Array(IntegrationProvider)]),
   "mcp.server": Schema.Literals(["user_choice", "disabled"]),
   "mcp.remoteTransport": Schema.Boolean,
@@ -142,6 +144,7 @@ export const policyProductDefaults: { readonly [K in PolicyKey]?: (typeof policy
   "github.requireOrgAdmin": false,
   "github.repoAllowList": [],
   "github.allowWorkflows": false,
+  "github.allowPersonalLoginProxy": true,
   "integrations.allowedProviders": "all",
   "mcp.server": "user_choice",
   "mcp.remoteTransport": false,
@@ -176,6 +179,7 @@ export const policyProductDefaults: { readonly [K in PolicyKey]?: (typeof policy
 export const deviceScopedPolicyKeys: ReadonlySet<PolicyKey> = new Set<PolicyKey>([
   "agents.harnesses",
   "agents.models",
+  "github.allowPersonalLoginProxy",
   "projection.folders",
   "projection.readOnly",
   "projection.syncBack",
