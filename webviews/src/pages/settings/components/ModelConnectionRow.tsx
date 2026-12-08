@@ -18,6 +18,7 @@ import { locale, t } from "../strings";
 import { ModelAccess, useModelAccess } from "./ModelConnectionFields";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { isCloudSubscription, markOf, tokenTimeRemaining, type Run, type SetupSelection } from "./modelConnections";
+import type { ModelPlace } from "./modelPlaces";
 
 export type RowAction = {
   kind: "rename" | "disconnect" | "replaceClaudeToken";
@@ -26,6 +27,7 @@ export type RowAction = {
 
 export function ModelConnectionRow({
   connection,
+  place,
   index,
   count,
   tools,
@@ -44,6 +46,8 @@ export function ModelConnectionRow({
   onCloudChange,
 }: {
   connection: ModelConnection;
+  /** Where it serves chats (modelPlaces.ts), said on the row. */
+  place?: ModelPlace;
   index: number;
   count: number;
   tools: boolean;
@@ -190,6 +194,7 @@ export function ModelConnectionRow({
         mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
         nameId={nameId}
+        place={place}
         detail={legacyClaude ? undefined : kind}
         account={builtin ? (connection.email ?? undefined) : undefined}
         status={status}
@@ -407,10 +412,17 @@ export function ModelConnectionRow({
   );
 }
 
+const PLACE_LABEL = {
+  local: "settingsWindow.models.place.local",
+  cloud: "settingsWindow.models.place.cloud",
+  both: "settingsWindow.models.place.both",
+} as const satisfies Record<ModelPlace, string>;
+
 export function ModelRow({
   mark,
   label,
   nameId,
+  place,
   detail,
   account,
   status,
@@ -422,6 +434,7 @@ export function ModelRow({
   mark: CatalogProvider["mark"];
   label: string;
   nameId?: string;
+  place?: ModelPlace;
   detail?: string;
   account?: string;
   status?: string;
@@ -443,8 +456,15 @@ export function ModelRow({
     <div className="row-main">
       <ModelProviderMark mark={mark} />
       <div className="row-label">
-        <div className="row-title models-connection-name" id={nameId}>
-          {label}
+        <div className="models-connection-title">
+          <div className="row-title models-connection-name" id={nameId}>
+            {label}
+          </div>
+          {place && (
+            <span className="accounts-badge models-place" data-model-place={place}>
+              {t(PLACE_LABEL[place])}
+            </span>
+          )}
         </div>
         {(detail || account) && (
           <div className="row-help models-row-meta">

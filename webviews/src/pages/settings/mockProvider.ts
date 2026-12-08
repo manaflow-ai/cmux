@@ -1053,6 +1053,7 @@ export class MockSettingsProvider {
       },
       "cmux.settings.models.run": async (params) => {
         const run = params as ModelsRun;
+        if (run.action === "checkClaudeLogin" || run.action === "checkGoogleLogin") this.modelChecks.push(run);
         if (run.action === "checkClaudeLogin") {
           if (run.machineName) await this.holdNamedClaudeStatus;
           return {};
@@ -1551,6 +1552,8 @@ export class MockSettingsProvider {
   claudeSignOutRefused = false;
   /** Models gestures the page sent (pasted keys included, so tests can check what was sent). */
   readonly modelRuns: ModelsRun[] = [];
+  /** The sign-in checks the page asked for (not in `modelRuns`: they change nothing). */
+  readonly modelChecks: ModelsRun[] = [];
   private readonly modelsChanged = new Set<EventSourceContext>();
 
   /** Replaces Settings > Models and tells the page, like the app's acpmux change push. */

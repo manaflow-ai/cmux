@@ -1366,6 +1366,18 @@ mark {
   color: var(--muted-text);
 }
 
+/* Settings > Models: a connection's name, then where it serves chats (Local, Cloud, Both). */
+.models-connection-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.models-place {
+  flex: 0 0 auto;
+}
+
 .accounts-facts {
   display: flex;
   flex-wrap: wrap;
