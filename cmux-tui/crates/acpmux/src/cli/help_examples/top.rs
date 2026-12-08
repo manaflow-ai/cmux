@@ -253,6 +253,11 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
                 "acpmux new -m codex/gpt-6-astra -e high -n review-27310 -d \"Review PR 27310\"",
             ),
             (
+                "Start Codex remotely and show it in a local sidebar group",
+                "acpmux new -n remote-review --machine worker -m codex --prompt-file ~/notes/brief.md \
+                 --group \"Reviews\" -d --json",
+            ),
+            (
                 "Start an agent in its own worktree on a brief that reports to coord",
                 "acpmux new -n fix-27310 --worktree ~/Projects/cmux@origin/main \
                  --prompt-file ~/notes/brief.md --report-to coord -d",
