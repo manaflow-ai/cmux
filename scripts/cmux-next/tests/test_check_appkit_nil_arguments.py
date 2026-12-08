@@ -8,6 +8,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _spec = importlib.util.spec_from_file_location(
     "appkit_nil_arguments", Path(__file__).resolve().parents[1] / "check-appkit-nil-arguments.py"
@@ -64,6 +65,11 @@ final class W: NSWindow {
 
     def test_the_tree_is_clean(self) -> None:
         self.assertEqual(checker.check_root(checker.traps.ROOT, []), [])
+
+    def test_files_without_a_checked_method_skip_the_parser(self) -> None:
+        with mock.patch.object(checker.traps, "strip_comments_and_strings") as strip:
+            self.assertEqual(checker.hits_in_source("override func unrelated() {}\n", REL), [])
+        strip.assert_not_called()
 
 
 if __name__ == "__main__":

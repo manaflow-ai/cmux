@@ -132,6 +132,9 @@ extension EnvironmentValues {
     /// The chat is built but not shown: a terminal tab's chat face parked at zero opacity
     /// behind its terminal (`TerminalChatPair`).
     @Entry public var chatFaceHidden = false
+    /// The chat's page is built but not the one the person looks at: a tab page beside the active
+    /// one, or the active one while the tab grid, a swipe or a menu is over it.
+    @Entry public var chatPageAway = false
 }
 
 final class ChatComposerTextView: ComposerReturnTextView {

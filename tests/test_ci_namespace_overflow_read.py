@@ -23,15 +23,29 @@ BLACKSMITH THEN KEEP THEM THERE". Every other Linux job takes our own pool first
 overflow switch (RFD 0105's owned-first ladder; RFD 0106: GitHub dispatches, we schedule), so a runs-on that names a
 Namespace label outright (nscloud-..., namespace-profile-...) fails here, as does a Namespace macOS label anywhere
 (Namespace is for Linux only).
+
+Leo's order is conditional, and a gate holding an App key or a pool token is not "fine" on a third-party runner. The CI
+owner decided (2026-12-07) that every secret-free small gate stays on the switch, and that a secret holder (CI's
+`changes`, cmux-next `path_route`, private-names `check`, the superseded-run cancel) runs on our own `cmux-linux`
+only. Owned pr-control p90 wait was 33 s, so the cost is low. tests/test_ci_overflow_holds_no_secret.py enforces
+this for both switches.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+# A re-run's Namespace label behind owned_linux_spill.rung() (`github.run_attempt == 1 && 'OWNED' || 'nscloud-...'`)
+# keeps our own pool first: attempt 1 always asks for the owned label, and only a re-run of a job stalled there (the
+# backlog rescue) reaches Namespace. Leo, 2026-12-08: "ok and why aren't they just falling back to
+# namespace/blacksmith?" and, on the secret ones, "yes, pls do so for blacksmith/namespace". This guard reads the
+# runs-on as attempt 1 sees it (unrung); tests/test_ci_owned_linux_spill.py judges the re-run label.
+from owned_linux_spill import unrung  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # A Namespace runner label written into a runs-on: it would put the vendor ahead of our own pool.
@@ -41,13 +55,9 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_L
 
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
-    "ci-pr-superseded-cancel.yml": ("cancel",),
-    "ci.yml": ("changes",),
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks"),
-    "cmux-next.yml": ("path_route",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
-    "private-names.yml": ("check",),
     "rust-workspaces.yml": ("plan",),
 }
 
@@ -98,12 +108,17 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                     if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
                         break
                     block.append(nxt.split(" #", 1)[0])
-                hit = NS_LITERAL.search(" ".join(block))
+                hit = NS_LITERAL.search(unrung(" ".join(block)))
                 with self.subTest(workflow=path.name, line=number):
                     self.assertIsNone(hit, f"{path.name}:{number} names the Namespace label "
                                       f"{hit.group(0) if hit else ''} in runs-on: our own pool comes first; reach "
                                       "Namespace only through the overflow switch (vars.CI_GATE_LINUX, gate "
                                       "and routing jobs in NS_JOBS)")
+
+    def test_a_re_run_rung_keeps_the_owned_label_first(self) -> None:
+        rung = "runs-on: ${{ github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
+        self.assertIsNone(NS_LITERAL.search(unrung(rung)))
+        self.assertIsNotNone(NS_LITERAL.search(unrung("runs-on: ${{ 'nscloud-ubuntu-24.04-amd64-2x4' || 'x' }}")))
 
     def test_the_rule_sees_what_it_claims(self) -> None:
         self.assertIsNotNone(NS_LITERAL.search("runs-on: nscloud-ubuntu-24.04-amd64-4x8"))

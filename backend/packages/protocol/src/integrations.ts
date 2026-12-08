@@ -81,7 +81,9 @@ export const TeamIntegrationPolicy = Schema.Struct({
     /** When set, ops and events are further limited to these repositories. */
     repo_allowlist: Schema.NullOr(Schema.Array(RepoPattern).check(Schema.isMaxLength(500))),
     /** POST /v1/integrations/github/token may mint `workflows: write` (absent = false). */
-    allow_workflows: Schema.optionalKey(Schema.Boolean)
+    allow_workflows: Schema.optionalKey(Schema.Boolean),
+    /** Whether personal Mac GitHub login proxying is allowed for this team (absent = true). */
+    allow_personal_login_proxy: Schema.optionalKey(Schema.Boolean)
   }),
   /** team_policy: TeamDO's TeamPolicy (the single writer, spec/enterprise.md 4) pushed here for enforcement. */
   source: Schema.Literals(["default", "admin", "sso", "mdm", "team_policy"]),
@@ -108,7 +110,8 @@ const PolicyFields = Schema.Struct({
       scope: Schema.optionalKey(Schema.Literals(["linking_user_repos", "installation"])),
       require_org_admin: Schema.optionalKey(Schema.Boolean),
       repo_allowlist: Schema.optionalKey(Schema.NullOr(Schema.Array(RepoPattern).check(Schema.isMaxLength(500)))),
-      allow_workflows: Schema.optionalKey(Schema.Boolean)
+      allow_workflows: Schema.optionalKey(Schema.Boolean),
+      allow_personal_login_proxy: Schema.optionalKey(Schema.Boolean)
     })
   )
 })

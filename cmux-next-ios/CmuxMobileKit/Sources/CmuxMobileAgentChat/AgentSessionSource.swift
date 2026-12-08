@@ -372,6 +372,13 @@ public protocol AgentSessionSource: AnyObject {
     func replayRecording() async throws -> AgentReplayRecording
     /// A chat that only shows (a replay): no marks, no retries.
     var isReadOnly: Bool { get }
+    /// The person reads the chat now (on screen, app active, at its newest row): the source tells
+    /// its Mac they saw it through its newest record, so the Mac draws no "new since" line for it.
+    /// Called again as records arrive while they read. Sources with no Mac do nothing.
+    func markSeen()
+    /// The person stopped reading the chat: a read the source still owes its Mac (the link was
+    /// down) is not sent later.
+    func stoppedReading()
 }
 
 extension AgentSessionSource {
@@ -379,6 +386,8 @@ extension AgentSessionSource {
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
+    public func markSeen() {}
+    public func stoppedReading() {}
     public var loadsHistory: Bool { false }
     public var isStarting: Bool { false }
     public var awaitsFirstPrompt: Bool { false }

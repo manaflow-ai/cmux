@@ -1221,27 +1221,58 @@ fn refused_lane(error: &std::io::Error) -> bool {
 
 /// [`connect`], and whether this call ran the starter (nothing listened).
 fn connect_noting(mux: &Mux, socket: &AcpmuxSocket) -> Result<(Arc<AcpmuxLink>, bool), Refusal> {
-    let open = || AcpmuxLink::open(socket, |_| {});
+    connect_starting(mux, socket).map_err(|failed| match failed {
+        Unopened::RefusedLane => Refusal::NotTrusted,
+        Unopened::Down(_) => Refusal::AcpmuxUnavailable,
+    })
+}
+
+/// [`connect`] keeping why it failed: the starter's own error when the starter ran and failed,
+/// `None` when there is no starter or acpmux still did not answer. The daemon's own link.
+pub(in crate::server) fn connect_with_cause(
+    mux: &Mux,
+    socket: &std::path::Path,
+) -> Result<Arc<AcpmuxLink>, Option<String>> {
+    let own = AcpmuxSocket::local(socket.to_path_buf());
+    connect_starting(mux, &own).map(|(link, _)| link).map_err(|failed| match failed {
+        Unopened::RefusedLane => None,
+        Unopened::Down(cause) => cause,
+    })
+}
+
+/// Why [`connect_starting`] has no link.
+enum Unopened {
+    /// acpmux refused a phone's lane ([`refused_lane`]): never retried as the daemon's own.
+    RefusedLane,
+    /// acpmux did not answer: the starter's own error when it ran and failed.
+    Down(Option<String>),
+}
+
+fn connect_starting(
+    mux: &Mux,
+    socket: &AcpmuxSocket,
+) -> Result<(Arc<AcpmuxLink>, bool), Unopened> {
+    let open = || match AcpmuxLink::open(socket, |_| {}) {
+        Ok(link) => Ok(link),
+        Err(error) if refused_lane(&error) => Err(Unopened::RefusedLane),
+        Err(_) => Err(Unopened::Down(None)),
+    };
     match open() {
         Ok(link) => return Ok((link, false)),
-        Err(error) if refused_lane(&error) => return Err(Refusal::NotTrusted),
-        Err(_) => {}
+        Err(Unopened::RefusedLane) => return Err(Unopened::RefusedLane),
+        Err(Unopened::Down(_)) => {}
     }
     let starts = &mux.control_clients().agent_sessions.starts;
-    let starter = starts.starter().ok_or(Refusal::AcpmuxUnavailable)?;
+    let starter = starts.starter().ok_or(Unopened::Down(None))?;
     let _one_start = starts.start_lock.lock().unwrap_or_else(|e| e.into_inner());
     // Another start may have brought acpmux up while this one waited.
     match open() {
         Ok(link) => return Ok((link, false)),
-        Err(error) if refused_lane(&error) => return Err(Refusal::NotTrusted),
-        Err(_) => {}
+        Err(Unopened::RefusedLane) => return Err(Unopened::RefusedLane),
+        Err(Unopened::Down(_)) => {}
     }
-    starter().map_err(|_| Refusal::AcpmuxUnavailable)?;
-    match open() {
-        Ok(link) => Ok((link, true)),
-        Err(error) if refused_lane(&error) => Err(Refusal::NotTrusted),
-        Err(_) => Err(Refusal::AcpmuxUnavailable),
-    }
+    starter().map_err(|cause| Unopened::Down(Some(cause)))?;
+    open().map(|link| (link, true))
 }
 
 /// Runs `restart` (an acpmux handoff, `agent_update.rs`: the running acpmux
