@@ -105,6 +105,12 @@ impl Link {
         id
     }
 
+    /// Sends a notification (no id, no answer), as the phone's Stop is.
+    async fn notify(&mut self, method: &str, params: Value) {
+        let line = json!({"jsonrpc": "2.0", "method": method, "params": params});
+        self.write.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+    }
+
     /// The answer to request `id`.
     async fn reply(&mut self, id: i64) -> Value {
         loop {
@@ -174,6 +180,16 @@ impl Local {
         assert!(self.call("session/prompt", p).await.get("error").is_none());
         s
     }
+}
+
+/// Waits until chat `s` runs a turn, as the Mac reads it.
+async fn turn_runs(mac: &mut Local, s: &str, tag: &str) {
+    let running = tokio::time::timeout(WAIT, async {
+        while mac.call("_acpmux/info", json!({"sessionId": s})).await["result"]["turn"].is_null() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    running.await.unwrap_or_else(|_| panic!("{tag}: the phone's turn never started"));
 }
 
 fn reason(v: &Value) -> &str {
@@ -382,14 +398,7 @@ async fn turning_full_access_off_or_removing_the_phone_ends_its_lanes_running_tu
         assert_eq!(answer["result"]["origin"], "local", "{tag}: {answer}");
         let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "long-step"}]});
         let turn = lane.send("session/prompt", p).await;
-        let running = tokio::time::timeout(WAIT, async {
-            while mac.call("_acpmux/info", json!({"sessionId": s})).await["result"]["turn"]
-                .is_null()
-            {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        });
-        running.await.unwrap_or_else(|_| panic!("{tag}: the phone's turn never started"));
+        turn_runs(&mut mac, &s, tag).await;
         let r = if removed {
             mac.call("_acpmux/pair_revoke", json!({"id": id})).await
         } else {
@@ -405,8 +414,11 @@ async fn turning_full_access_off_or_removing_the_phone_ends_its_lanes_running_tu
 }
 
 /// The Mac app issues the phone a new credential at each launch and reconnect, which keeps its
-/// Full-access setting: an open lane is served the same, so it stays open and its next request
-/// runs, with Full access on or off. Turning the switch off, or removing the phone, still ends it.
+/// Full-access setting: an open lane is served the same, so it stays open, its next prompt runs
+/// and its Stop stops that turn (`pairing::device_refusal` reads the lane by its record), with
+/// Full access on or off. Off, the lane still names the id it was served under, and a chat it
+/// started under that id stays its own (`Pairing::current_phone`). Turning the switch off, or
+/// removing the phone, still ends it.
 #[tokio::test]
 async fn a_new_credential_for_the_phone_leaves_its_open_lane_open() {
     for (tag, full_access) in [("reissue-on", true), ("reissue-off", false)] {
@@ -414,24 +426,34 @@ async fn a_new_credential_for_the_phone_leaves_its_open_lane_open() {
         let hub = hub(&d);
         let path = socket(&hub, &d);
         let mut mac = Local::new(&hub);
-        let s = mac.mac_chat(&d).await;
         let before = paired(&hub, full_access);
         let (mut lane, answer) = Link::phone(&path, PHONE).await;
         assert_eq!(answer["result"]["fullAccess"], full_access, "{tag}: {answer}");
+        // On, the Mac's own chat; off, one the phone started on the lane before the new credential.
+        let s = if full_access {
+            mac.mac_chat(&d).await
+        } else {
+            let r = lane.call("session/new", app_tab_new(&d, "fakeclaude")).await;
+            r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{tag}: {r}")).to_owned()
+        };
         let (now, _) = hub.pairing.issue_phone(RECORD).unwrap();
         assert_ne!(now.id, before, "{tag}: a new credential");
         assert_eq!(hub.pairing.full_access(&now.id), full_access, "{tag}: the setting stays");
         assert!(!lane.ends_within(Duration::from_millis(300)).await, "{tag}: the lane ended");
+        let p = json!({"sessionId": s, "prompt": [{"type": "text", "text": "long-step"}]});
+        let turn = lane.send("session/prompt", p).await;
+        turn_runs(&mut mac, &s, tag).await;
+        lane.notify("session/cancel", json!({"sessionId": s})).await;
+        let r = tokio::time::timeout(Duration::from_secs(10), lane.reply(turn))
+            .await
+            .unwrap_or_else(|_| panic!("{tag}: the lane's Stop did not stop its turn"));
+        assert_eq!(r["result"]["stopReason"], "cancelled", "{tag}: {r}");
         if full_access {
-            let r = lane.prompt(&s, "after the new credential").await;
-            assert_eq!(r["result"]["stopReason"], "end_turn", "{tag}: {r}");
             hub.pairing.set_full_access(&now.id, false).unwrap();
         } else {
             let trust = json!({"cwd": d.join("work"), "level": "trusted"});
             let r = lane.call("acp.trust.set", trust).await;
             assert_eq!(reason(&r), "trust.remote", "{tag}: still the Web's rules: {r}");
-            let r = lane.call("session/new", app_tab_new(&d, "ftarget")).await;
-            assert!(r["result"]["sessionId"].is_string(), "{tag}: {r}");
             hub.pairing.revoke(&now.id).unwrap();
         }
         assert!(
