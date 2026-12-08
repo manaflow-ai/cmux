@@ -2519,12 +2519,15 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertIn(pmb.DEFER_STEP, names)
         step = steps[names.index(pmb.DEFER_STEP)]
         self.assertIn(pmb.DEFER_MARK, step["run"])
+        self.assertTrue(step["continue-on-error"])
+        self.assertIn("always()", step["if"])
         judge = next(st for st in steps if st.get("id") == "judge")
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
+        self.assertIn('status" -eq 75', judge["run"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:
         posts = []
-        deferred = {"id": 77, "name": "judge", "conclusion": "failure",
+        deferred = {"id": 77, "name": "judge", "conclusion": "success",
                     "steps": [{"name": "Judge the run", "conclusion": "failure"},
                               {"name": pmb.DEFER_STEP, "conclusion": "failure"}]}
         jobs = {9: [deferred]}
@@ -2546,6 +2549,11 @@ class JudgeDeferTest(unittest.TestCase):
             self.assertEqual(pmb.cmd_tick(args), 0)
         self.assertIn("repos/o/r/actions/jobs/77/rerun", posts)
         self.assertFalse([p for p in posts if pmb.WORKFLOW in p])
+
+    def test_a_green_deferred_judge_is_not_counted_as_judged(self) -> None:
+        deferred = {"name": "judge", "conclusion": "success",
+                    "steps": [{"name": pmb.DEFER_STEP, "conclusion": "failure"}]}
+        self.assertIsNotNone(pmb.deferred_judge([deferred]))
 
     def test_a_judge_that_failed_for_another_reason_is_not_rerun(self) -> None:
         jobs = [{"id": 5, "name": "judge", "conclusion": "failure",
