@@ -1,0 +1,368 @@
+{
+  "version": 1,
+  "build": "4798990801801",
+  "notes": "notes/4798990801801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76968,
+      "title": "Borrow workspace entries when building a tree delta",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76966,
+      "title": "Share Zig SDK typed stream opening",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76966/hv-a6a4552f07d0-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76725,
+      "title": "acpmux who-else test: a row names the session that answers for it (red)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 57526,
+      "title": "cmux-window-rules: close handlers' decisions in Rust (handlers_close_* ops, step A)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/57526/hv-db1d5eb0e3d4-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76632,
+      "title": "acpmux: a Claude chat past 256 MiB of transcript continues on a fresh one",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76771,
+      "title": "ci: route the screen-share gate by Netem capability",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76826,
+      "title": "cloud-ts: wake a paused machine sooner: parked resume tick 40 ms, link wait beside the boot write, resume parts timed",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76835,
+      "title": "iOS: bring back GestureConflictUITests, which the gesture workflows still run",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76827,
+      "title": "OmnibarDensityTests: pure metrics keep their size under Interface Size, compared with themselves",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76891,
+      "title": "Restore the current nightly workflow assertions",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76957,
+      "title": "ci: match nightly signing tests to the trusted routes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71042,
+      "title": "Provider marks keep their brand colours: Antigravity's mark isn't whited out",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76969,
+      "title": "fix(chrome): restore edge-to-edge Flat style, revert Flat omnibar border, and remove Flat (No Border)",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76939,
+      "title": "Report the chat-open reload tail on cancellation",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76929,
+      "title": "fix(next): apply group rename optimistically in commit turn to eliminate 1-frame flash",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76913,
+      "title": "fix: restore NEXT compile after Cloud v1 removal",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76913/hv-c663d60c8cbb-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 75690,
+      "title": "ci-v2 R2: five iOS/DEV jobs take controller grants, picker jobs deleted",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76728,
+      "title": "Seed inactive workspaces in the streaming open benchmark",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76673,
+      "title": "CI-72 Bound the Nightly Release prebuild download",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76947,
+      "title": "fix(chrome): refine Flat sidebar gap, reuse omnibar border on Flat styles, and hide + while dragging tabs",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76842,
+      "title": "palette-eval: Chat Minimap ranks with the prompt rail's settings, not in a fixed top 2",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76743,
+      "title": "fix(cmux-next): Cmd+W on htop or vim keeps its tab in place (no flash)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76893,
+      "title": "Skip signing a Nightly source already published to its appcasts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74541,
+      "title": "fix(next): a finished agent chat rings while a background command it started still runs",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74541/hv-b341e952087e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76928,
+      "title": "fix(backend-ci): update check-acpmux-guest-commands after Cloud v1 removal (#76577)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76886,
+      "title": "Use the terminal creation receipt in app health",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76360,
+      "title": "cmux-next: 2.0.0 RC/stable pipeline, v2.0 onboarding + classic import, install-key fix, and local upgrade menu bar switcher",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76720,
+      "title": "test(next): account for initial load in CloudBrowserEgressServiceTests",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76870,
+      "title": "ci: retain iPhone scanner base runs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 42456,
+      "title": "cmux-next agent pane: the tail disk's trim comments say what it does",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/42456/hv-d673c027a388-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76633,
+      "title": "git-cache: a failing upstream sends the next requests to github.com at once",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76901,
+      "title": "ci: use an actual test in the changed-test routing fixture",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76590,
+      "title": "Fix subagent selection in the right pane",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76590/hv-a44120062130-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76616,
+      "title": "feat(cmux-next): PlanetScale + Cloudflare feature flags, CLI/MCP control plane, and Swift onboarding client",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76616/hv-c085b67870c7-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76905,
+      "title": "ci(nightly): log language-pack timing during signing",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75423,
+      "title": "acpmux: retry \"409 resume id in use\" instead of ending the subagent",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76919,
+      "title": "fix(chrome): keep 4 pt sidebar right padding aligned with tab strip in Flat styles",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76643,
+      "title": "acpmux resolve: build only the rows a lookup could name (156-320 ms -> 2-24 ms at 3,000 chats)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76643/hv-56b97008575f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76722,
+      "title": "Check the workspace benchmark’s chat daemon across relaunch",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76850,
+      "title": "cmux-next checks: mark two reviewed motion-token exceptions on the line the guard reads (base red)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76850/hv-f903d1164534-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76866,
+      "title": "cmux-next actions.md: counts without the two removed Terminal Theme actions",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76831,
+      "title": "cmux-next settings: drop the dead per-terminal theme level",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76854,
+      "title": "ci: a missed step input names the exact lines to add (tui-core, acpmux, tui, daemon-crates)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76892,
+      "title": "ci(nightly): hedge the NEXT Release compile only on failure or stall",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76900,
+      "title": "Window Style: replace legacy styles with Flat, Flat (No Border), Shell, and Connected Tab Sheet",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76651,
+      "title": "Settings > Models: pass active team for included models and load paneStrings",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76651/hv-95bc08849c57-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76907,
+      "title": "feat(webviews): add cmd-return stop-and-send and arrow-up queue pull",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76907/hv-a14e14ea3ebd-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76884,
+      "title": "Scope the Nightly train history fallback",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76076,
+      "title": "cmux-next swift-test: a 180-minute job so every suite starts before its deadline",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76744,
+      "title": "fix(next): the Chief is a Back/Forward history step",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76744/hv-e5e2cd691b33-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76790,
+      "title": "ci: route machine vault e2e through secret runner",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76679,
+      "title": "Reuse verified nightly R2 bytes during public retries",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76887,
+      "title": "fix(settings): open config files in right split and fix theme scheme sync",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76577,
+      "title": "chore(cloud): rip out cmux NEXT Cloud v1 completely (-160k net lines)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76585,
+      "title": "Grant hosted Codex workspace access to the local broker cache",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76865,
+      "title": "nightly-next signer pick: a signer under 40 GB free disk goes last",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76694,
+      "title": "CI: allow retrying the nightly golden verdict without Xcode",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
