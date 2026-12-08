@@ -534,8 +534,8 @@ def sender() -> str | None:
 
 
 # A notice names its pusher as HOST/NAME, the address `lane-gh send` and inbox_reply take. On 2026-11-26 three notices
-# reached a coordinator labelled with a bare host ("gcp-agent-lane-5", "a fleet host", "gcp-codex-lane-12") and
-# inbox_reply failed with "no live or closed session named 'gcp-agent-lane-5' on any machine": the holder could not
+# reached a coordinator labelled with a bare host ("a lane", "a fleet host", "a lane") and
+# inbox_reply failed with "no live or closed session named 'a lane' on any machine": the holder could not
 # answer the pusher. The notice now carries the address it was sent from, and a session acpmux cannot name sends none.
 NO_SENDER_NAME = "the pushing session has no HOST/NAME acpmux can resolve; tell the holder yourself"
 

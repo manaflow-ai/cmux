@@ -103,7 +103,7 @@ static NSScreen *screenFor(CGDirectDisplayID display) {
 /// Runs the main run loop until AppKit has handled a screen change (NSApplicationDidChangeScreenParametersNotification)
 /// and, when WANT is set, until DISPLAY is in [NSScreen screens] and AppKit's main screen. AppKit refreshes its
 /// screen list only on the main run loop: an NSThread sleep before the read left the new display out of
-/// [NSScreen screens], so "visible=0x0" (2026-10-25: cmux9s, cmuxs-Mac-mini, a fleet host). Bounded by SECONDS.
+/// [NSScreen screens], so "visible=0x0" (2026-10-25: a fleet host, a fleet host, a fleet host). Bounded by SECONDS.
 static void waitForScreens(CGDirectDisplayID display, BOOL wantMain, NSTimeInterval seconds) {
   __block BOOL changed = NO;
   id token = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
