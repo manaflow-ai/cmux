@@ -357,6 +357,7 @@ export type PaneBodyDeps = NewTabShown &
     premountsChatView: boolean;
     chatViewMount: React.RefObject<{ shown: boolean; key: number }>;
     soloUnder: boolean;
+    shellCardUnder?: boolean;
     parkStyle: React.CSSProperties | undefined;
     parked: boolean;
     chatName: string;
@@ -672,6 +673,7 @@ export function drawPaneBody({
   premountsChatView,
   chatViewMount,
   soloUnder,
+  shellCardUnder = false,
   parkStyle,
   parked,
   chatName,
@@ -1393,6 +1395,7 @@ export function drawPaneBody({
               <div
                 className={`acpmux-stage${inspectorOpen ? " acpmux-inspecting" : ""}`}
                 data-solo-tab={soloUnder ? "" : undefined}
+                data-shell-card={shellCardUnder ? "" : undefined}
                 // The stack under it ends in the quiet row (the dock's `data-foot`): in flow the stage
                 // keeps the floating stack's floor for it (bottomStack.css), so the composer keeps its height.
                 data-foot={dockFoot ? "" : undefined}
@@ -1404,31 +1407,39 @@ export function drawPaneBody({
                 <header
                   className="acpmux-header"
                   data-tab-row={inTabRow ? "" : undefined}
+                  data-shell-card={shellCardUnder ? "" : undefined}
                   data-tooltip-covered={inTabRow ? "" : undefined}
                 >
-                  <ChatHeaderStatus status={header.status} detail={header.detail}>
-                    {!inTabRow && !showNewTab && snapshot.sessionId && (
-                      <span className="acpmux-header-status-content">
-                        <ThreadTitle
-                          key={snapshot.sessionId}
-                          title={heading.title}
-                          onRename={heading.renamable ? renameFromTitle : undefined}
-                          trail={heading.renamable ? titleTrail : undefined}
-                          icon={heading.renamable ? snapshot.summary?.icon : undefined}
-                          formerNames={heading.renamable ? snapshot.summary?.formerNames : undefined}
-                        />
-                        {/* No rolling summary beside a chat's name: the sidebar's hover card and Expanded rows show it
-                              (Leo, 2026-11-22, on the line here: "im not sure if this is useful ... it's overlapping").
-                              A subagent's own pane says whose it is there instead (Leo, 2026-11-22: "it is prob ok to
-                              somehow denote the \"subagent of\"... at the top i feel like"). */}
-                        {heading.of && (
-                          <span className="acpmux-subagent-of" data-subagent-of="">
-                            {heading.of}
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </ChatHeaderStatus>
+                  {(!shellCardUnder || heading.of) && (
+                    <ChatHeaderStatus
+                      status={shellCardUnder ? "" : header.status}
+                      detail={shellCardUnder ? undefined : header.detail}
+                    >
+                      {!inTabRow && !showNewTab && snapshot.sessionId && (
+                        <span className="acpmux-header-status-content">
+                          {!shellCardUnder && (
+                            <ThreadTitle
+                              key={snapshot.sessionId}
+                              title={heading.title}
+                              onRename={heading.renamable ? renameFromTitle : undefined}
+                              trail={heading.renamable ? titleTrail : undefined}
+                              icon={heading.renamable ? snapshot.summary?.icon : undefined}
+                              formerNames={heading.renamable ? snapshot.summary?.formerNames : undefined}
+                            />
+                          )}
+                          {/* No rolling summary beside a chat's name: the sidebar's hover card and Expanded rows show it
+                                (Leo, 2026-11-22, on the line here: "im not sure if this is useful ... it's overlapping").
+                                A subagent's own pane says whose it is there instead (Leo, 2026-11-22: "it is prob ok to
+                                somehow denote the \"subagent of\"... at the top i feel like"). */}
+                          {heading.of && (
+                            <span className="acpmux-subagent-of" data-subagent-of="">
+                              {heading.of}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </ChatHeaderStatus>
+                  )}
                   <div
                     className="acpmux-handoff-header-tools"
                     ref={tabRowTools}
@@ -1454,8 +1465,10 @@ export function drawPaneBody({
                         onOpenChange={setShareOpen}
                       />
                     )}
-                    {/* No title in the tab row: the pane's tab already names the chat (Leo, 2026-11-01). */}
-                    {inTabRow && <ChatHeaderInlineStatus status={header.status} detail={header.detail} />}
+                    {/* No title in the tab row or Shell/Tab Sheet card: the pane's tab right above already names the chat. */}
+                    {(inTabRow || shellCardUnder) && (
+                      <ChatHeaderInlineStatus status={header.status} detail={header.detail} />
+                    )}
                     <ChatHeaderTools
                       chat={snapshot.sessionId}
                       nativeRowTools={{
@@ -1824,6 +1837,7 @@ export function drawPaneBody({
             versions={artifactVersionList}
             pinned={!!artifact.pinned}
             sourceTitle={artifact.sourceTitle}
+            sourceSessionId={artifact.sessionId}
             onPinChange={
               artifact.sessionId
                 ? (pinned) =>

@@ -73,10 +73,10 @@ struct CloudBuildSpaceTests {
         let seen = Seen()
         daemon.daemonCall = { input, _ in
             seen.input = (try JSONSerialization.jsonObject(with: input) as? [String: Any]) ?? [:]
-            return Data(#"{"ok":true,"body":[]}"#.utf8)
+            return Data(#"{"ok":true,"body":{}}"#.utf8)
         }
-        _ = try await daemon.listDomains()
-        #expect(seen.input["call"] as? String == "vm.domains")
+        try await daemon.setupDesktop("vm_1")
+        #expect(seen.input["call"] as? String == "machine.setup_desktop")
         #expect(seen.input["credential"] as? String == "session")
     }
 
@@ -89,7 +89,7 @@ struct CloudBuildSpaceTests {
             Issue.record("a misconfigured build started a daemon call")
             return Data()
         }
-        await #expect(throws: CMUXBuildSpaceError.self) { try await daemon.listDomains() }
+        await #expect(throws: CMUXBuildSpaceError.self) { try await daemon.setupDesktop("vm_1") }
     }
 
     @Test("CloudOwnerAPIClient of a misconfigured dev build refuses every request")
