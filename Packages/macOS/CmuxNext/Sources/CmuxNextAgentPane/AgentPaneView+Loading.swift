@@ -298,7 +298,7 @@ extension AgentPaneView {
         guard !model.hasPainted, !(model.newTab != nil && model.hasBootPainted) else { return }
         beginOpenTiming(kind: openKind)
         pageContent.alphaValue = 0
-        loadingView.frame = topBar.contentFrame(in: bounds)
+        loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped)
         addSubview(loadingView, positioned: .above, relativeTo: nil)
         themeLoadingState(themeTokens)
         loadingView.showMarkLater()

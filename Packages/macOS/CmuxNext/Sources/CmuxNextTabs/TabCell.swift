@@ -576,8 +576,8 @@ final class TabCell {
         backgroundLayer.frame = pillFrame
         layoutNeedsYouGlow(pill: pillFrame, onPath: onPath)
         layoutSeparator(slot: slot, pill: bounds)
-        // At most half the pill's height: a capsule (`appearance.tabShape` rounded) on a pill shorter than the tab.
-        backgroundLayer.cornerRadius = min(m.cornerRadius, pillFrame.height / 2)
+        // At most half the pill's height; inset Connected Tab Sheet pills subtract 1 pt to stay concentric.
+        backgroundLayer.cornerRadius = min(floatsInConnectedSheet ? max(4, m.cornerRadius - 1) : m.cornerRadius, pillFrame.height / 2)
         // A folder tab takes the circular curve of its shade cut-out and fillets (``folderPath()``, ``feetPath``), so a
         // squircle `tabs.cornerCurve` leaves no halo of shade at its top corners.
         backgroundLayer.cornerCurve = runsIntoCard ? .circular : Metrics.tabCornerCurve
