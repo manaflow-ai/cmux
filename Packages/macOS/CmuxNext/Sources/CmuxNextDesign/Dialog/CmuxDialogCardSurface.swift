@@ -22,13 +22,14 @@ public final class CmuxDialogCardSurface: NSView {
     /// `overApps` is a prompt floating over every app (``CmuxFloatingDialogPanel``): the ``SurfaceRole/prompt``
     /// glass, the theme's tint at a veil dense enough for any app's pixels under it.
     public init(content: NSView, activeLook: ActiveLookScope?, usesTransientMaterial: Bool = false, overApps: Bool = false,
-         cornerRadius: CGFloat = CmuxDialogMetrics.card.outerRadius) {
+         cornerRadius: CGFloat? = nil) {
+        let resolvedRadius = cornerRadius ?? CmuxDialogMetrics.card.outerRadius
         glass = overApps
             ? Glass.makeSurface(.prompt, content: content, activeLook: activeLook)
             : usesTransientMaterial
             ? Glass.makeOverlayPanel(content: content, tone: .neutralGlass(.transient), activeLook: activeLook)
             : Glass.makeSurface(.sheet, content: content, activeLook: activeLook)
-        glass.cornerRadius = cornerRadius
+        glass.cornerRadius = resolvedRadius
         glass.samplesBehindWindow = true
         super.init(frame: .zero)
         wantsLayer = true
@@ -55,7 +56,7 @@ public final class CmuxDialogCardSurface: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         placeShadow()
     }

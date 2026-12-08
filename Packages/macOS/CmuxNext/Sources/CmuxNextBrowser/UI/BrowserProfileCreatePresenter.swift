@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextBrowserCore
 public import CmuxNextDesign
 
 public extension BrowserProfileCreateCard {
