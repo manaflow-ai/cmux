@@ -595,3 +595,152 @@ async fn a_prompt_after_a_daemon_restart_starts_its_hibernated_chats_harness() {
         assert_eq!(r.status(id), "idle", "a chat with no turn woke");
     }
 }
+
+/// Focusing or showing a `cloud-v2` workspace/chat (`_acpmux/view {visible: true}`) wakes its
+/// Cloud machine via `cloud_wake` right away, before any prompt or typing and without needing a
+/// pane gesture ticket (cmux#76271). Blurring (`attending: false`) or hiding does not wake;
+/// repeated shows within 30 s are throttled; a hibernated bridge wakes first and still sends
+/// `cloud_wake` (even after a daemon restart); non-`cloud-v2` chats do not get `cloud_wake`.
+#[cfg(unix)]
+#[tokio::test]
+async fn focusing_a_cloud_v2_chat_sends_cloud_wake_before_the_next_prompt() {
+    let dir = std::env::temp_dir().join(format!("acpmux-cloud-v2-wake-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let calls_file = dir.join("calls.jsonl");
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let make_profile = |family: &str| HarnessProfile {
+        kind: Default::default(),
+        argv: vec!["python3".into(), fake.into()],
+        env: [
+            ("CODEX_HOME".to_owned(), dir.to_string_lossy().into_owned()),
+            ("FAKE_PICKER".to_owned(), "1".to_owned()),
+            ("FAKE_CALLS".to_owned(), calls_file.to_string_lossy().into_owned()),
+        ]
+        .into_iter()
+        .collect(),
+        description: None,
+        fallback: None,
+        family: Some(family.into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    let mut cfg = Config {
+        harnesses: BTreeMap::from([
+            (
+                acpmux::config::CLOUD_V2_PROFILE.to_owned(),
+                make_profile(acpmux::config::CLOUD_V2_PROFILE),
+            ),
+            ("fake".to_owned(), make_profile("codex")),
+        ]),
+        default_harness: Some(acpmux::config::CLOUD_V2_PROFILE.into()),
+        ..Default::default()
+    };
+    cfg.store.mode = StoreMode::Local;
+    cfg.permission_policy = PermissionPolicy::ApproveAll;
+    let (hub, clock) = start_hub(&cfg, &dir);
+    let c = connect(&hub).await;
+    let mut r = Rig { hub, c, clock, dir: dir.clone(), cfg };
+
+    let wakes = || -> Vec<Value> {
+        let text = std::fs::read_to_string(&calls_file).unwrap_or_default();
+        text.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .filter(|v| {
+                v["method"] == method::SESSION_SET_CONFIG_OPTION
+                    && v["params"]["configId"] == "cloud_wake"
+            })
+            .collect()
+    };
+
+    // Start one cloud-v2 chat and one plain local chat, both attached hidden at first.
+    let cloud_id =
+        r.c.request(
+            method::SESSION_NEW,
+            json!({"cwd": r.dir, "harness": acpmux::config::CLOUD_V2_PROFILE, "title": "cloud"}),
+        )
+        .await
+        .unwrap()["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let local_id = r
+        .c
+        .request(method::SESSION_NEW, json!({"cwd": r.dir, "harness": "fake", "title": "local"}))
+        .await
+        .unwrap()["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    r.c.request(method::MUX_ATTACH, json!({"sessionId": cloud_id, "limit": 0, "visible": false}))
+        .await
+        .unwrap();
+    r.c.request(method::MUX_ATTACH, json!({"sessionId": local_id, "limit": 0, "visible": false}))
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(wakes().len(), 0, "a hidden attach must not wake the Cloud machine");
+
+    // Showing the local chat sends no cloud_wake.
+    r.c.request(method::MUX_VIEW, json!({"sessionId": local_id, "visible": true})).await.unwrap();
+    settle().await;
+    assert_eq!(wakes().len(), 0, "non-cloud-v2 chat must not receive cloud_wake");
+
+    // Blurring / stepping away (`attending: false`) sends no cloud_wake on attach or view.
+    let mut away = connect(&r.hub).await;
+    away.request(
+        method::MUX_ATTACH,
+        json!({"sessionId": cloud_id, "limit": 0, "visible": true, "attending": false}),
+    )
+    .await
+    .unwrap();
+    r.c.request(
+        method::MUX_VIEW,
+        json!({"sessionId": cloud_id, "visible": true, "attending": false}),
+    )
+    .await
+    .unwrap();
+    settle().await;
+    assert_eq!(wakes().len(), 0, "blur/away must not wake the Cloud machine");
+
+    // Focusing the cloud-v2 workspace/chat sends cloud_wake immediately, before any prompt.
+    r.c.request(
+        method::MUX_VIEW,
+        json!({"sessionId": cloud_id, "visible": true, "attending": true}),
+    )
+    .await
+    .unwrap();
+    r.until("focusing a cloud-v2 chat did not send cloud_wake", || wakes().len() == 1).await;
+    assert_eq!(wakes()[0]["params"]["value"], "click");
+
+    // Repeated focus within 30 s is throttled.
+    r.c.request(method::MUX_VIEW, json!({"sessionId": cloud_id, "visible": false})).await.unwrap();
+    r.c.request(method::MUX_VIEW, json!({"sessionId": cloud_id, "visible": true})).await.unwrap();
+    settle().await;
+    assert_eq!(wakes().len(), 1, "repeated focus within 30 s was not throttled");
+
+    // After 30 s, focusing again sends another cloud_wake.
+    r.clock.advance(Duration::from_secs(30));
+    r.c.request(method::MUX_VIEW, json!({"sessionId": cloud_id, "visible": true})).await.unwrap();
+    r.until("focusing after the 30 s cooldown did not send cloud_wake", || wakes().len() == 2)
+        .await;
+
+    // Hibernate the bridge, restart the daemon, then focus the cloud-v2 workspace:
+    // the bridge wakes and sends cloud_wake even across a daemon restart.
+    r.clock.advance(IDLE + Duration::from_secs(1));
+    r.until("cloud-v2 chat never hibernated", || r.status(&cloud_id) == "idle").await;
+    r.restart(&[cloud_id.clone()]).await;
+    r.c.request(method::MUX_ATTACH, json!({"sessionId": cloud_id, "limit": 0, "visible": false}))
+        .await
+        .unwrap();
+    settle().await;
+    assert_eq!(wakes().len(), 2, "hidden attach after restart must not wake");
+    r.c.request(method::MUX_VIEW, json!({"sessionId": cloud_id, "visible": true})).await.unwrap();
+    r.until("focusing a hibernated cloud-v2 chat after restart did not send cloud_wake", || {
+        wakes().len() == 3
+    })
+    .await;
+    assert_eq!(r.status(&cloud_id), "ready");
+    r.hub.shutdown_all().await;
+}

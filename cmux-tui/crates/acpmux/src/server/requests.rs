@@ -97,20 +97,6 @@ fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcErro
     crate::hub::EventFilter::parse(Some(&Value::Array(kinds.clone())))
 }
 
-/// Whether an `_acpmux/attach` opens the chat on someone's screen, so a hibernated agent wakes
-/// for it (`hub/idle.rs` `wake_for`, cause `click`): it says `visible: true`, or it says nothing
-/// and is no acpmux CLI (the app's pages say; cmux-tui's and the phone's opens say nothing and
-/// were always opens). An acpmux CLI that says nothing is a read (`session tail`, `wait
-/// --match`, a send's reply stream), not an open: on cmux NIGHTLY (2026-11-15) the tools that
-/// tail lanes every few minutes woke 11 idle Chief sub-sessions and about 20 other chats each
-/// pass, a Claude process each for two minutes. `acpmux attach` says `visible: true`.
-fn attach_shows(conn: &Conn, params: &Value) -> bool {
-    match params.get("visible") {
-        Some(Value::Bool(visible)) => *visible,
-        _ => conn.declared().is_none(),
-    }
-}
-
 /// A create's admission ask (`hub/admission.rs`): `_meta.acpmux.forceAdmit`
 /// (`acpmux new --force-admit`), and whether the person asks here (proven, or
 /// this host's app pane; a peer's `via: app` is its client's word, not proof).
@@ -3392,8 +3378,8 @@ async fn dispatch_method(
                 && conn.origin != Origin::Peer;
             let subscribe = |event_stream, filter| {
                 // Opening a hibernated chat on screen wakes its agent, unless an earlier daemon
-                // hibernated it (`hub/idle.rs` `wake_for`); a CLI's read does not (`attach_shows`).
-                if attach_shows(conn, &params) {
+                // hibernated it (`hub/idle.rs` `wake_for`); a CLI's read does not (`view::attach_shows`).
+                if view::attach_shows(conn, &params) {
                     hub.wake_for(&s, super::trust_gate::for_web(conn.origin, &params), "click");
                     if person_asks(conn) {
                         hub.release_session_hold_for_person(&s);
@@ -3548,11 +3534,7 @@ async fn dispatch_method(
         }
         method::MUX_VIEW => {
             let done = view::view(hub, conn, &params)?;
-            // Showing a hibernated chat wakes its agent, unless an earlier daemon hibernated it
-            // (`hub/idle.rs` `wake_for`).
-            // The person's own view only: an authored one is a collaborator's presence.
-            if params.get("visible").and_then(Value::as_bool) == Some(true)
-                && crate::author::author(&params).ok().flatten().is_none()
+            if view::view_shows_person(&params)
                 && let Ok(session) = hub.resolve(session_key(&params)?)
             {
                 hub.wake_for(&session, super::trust_gate::for_web(conn.origin, &params), "click");

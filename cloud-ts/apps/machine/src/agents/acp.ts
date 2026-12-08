@@ -1,4 +1,5 @@
 import { mkdirSync, rmdirSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { HarnessInfo, SessionOptions, SlashCommand } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -400,14 +401,14 @@ export class AcpHost implements AgentHost {
       if (w && (sessionless(w) || opts.env || (opts.cwd && resolve(opts.cwd) !== resolve(w.cwd)))) {
         // Its own folder or its own env, or a warm process with no session yet: a session of its own on it.
         const cwd = opts.cwd ?? (sessionless(w) ? join(this.chatsDir, opts.sessionId) : w.cwd);
-        mkdirSync(cwd, { recursive: true });
+        await mkdir(cwd, { recursive: true });
         live = await this.newSession(w.acp, cwd, opts.env);
         // The warm session's own folder goes only when the chat did not take it.
         this.discard(w.acp, w.acpSessionId, resolve(cwd) === resolve(w.cwd || cwd) ? undefined : w.cwd);
       } else if (w) live = w;
       else {
         const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
-        mkdirSync(cwd, { recursive: true });
+        await mkdir(cwd, { recursive: true });
         try {
           const acp = await this.spawnInitialized(cwd, opts.env);
           try {

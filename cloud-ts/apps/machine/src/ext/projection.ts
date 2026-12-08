@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync, writeFileSync, writeSync, rmSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { totalmem, userInfo } from "node:os";
 import { join } from "node:path";
 import type {
@@ -1277,20 +1278,20 @@ export type ProjectFolderOpts = {
   platform?: string;
   execRoot?: ExecRoot;
   filesystems?: () => Promise<string>;
-  mkdir?: (path: string) => void;
+  mkdir?: (path: string) => void | Promise<unknown>;
 };
 
 export async function projectFolder(b: MachineFolderProjectRequest, api: MachineApi, fetcher: Fetcher = controlFetcher(b.id), o: ProjectFolderOpts = {}): Promise<MachineFolderRestoreResponse> {
   const t0 = performance.now();
   if ((o.platform ?? process.platform) !== "linux") throw new Error("a folder this big is shown from the person's computer as it is read, which needs a Linux machine");
   const runRoot = o.execRoot ?? root;
-  const mk = o.mkdir ?? ((d: string) => mkdirSync(d, { recursive: true }));
+  const mk = o.mkdir ?? ((d: string) => mkdir(d, { recursive: true }));
   const id = safe(b.id);
   const base = join(api.home, ".cloud-ts", "projection", id);
   const [lower, upper, work, cache] = ["lower", "upper", "work", "cache"].map((d) => join(base, d)) as [string, string, string, string];
   // The chat's folder under ~/chats says the folder is this chat's (`showAgain`); the folder itself is shown at its path
   // from home, as on the person's computer, when the machine has that path free (home-path.ts).
-  mk(join(api.chatsDir, "folders", safe(b.sessionId)));
+  await mk(join(api.chatsDir, "folders", safe(b.sessionId)));
   const dest = chatFolderPath({ home: api.home, chatsDir: api.chatsDir, sessionId: b.sessionId, name: b.projection.name, from: b.projection.home });
   const transport = projectionTransport(await (o.filesystems ?? kernelFilesystems)());
   // Said before anything is mounted or asked of the person's computer: the copy takes a folder up to its caps, and nothing here takes this one.
@@ -1309,7 +1310,7 @@ export async function projectFolder(b: MachineFolderProjectRequest, api: Machine
     await runRoot(["umount", "-l", lower]);
     rmSync(cache, { recursive: true, force: true });
   }
-  for (const d of [lower, upper, work, cache, dest]) mk(d);
+  for (const d of [lower, upper, work, cache, dest]) await mk(d);
   const tree = new ProjectedTree(b.projection, fetcher, cache);
   const sock = join(base, "9p.sock");
   const ids = { uid: me.uid, gid: me.gid };
@@ -1495,6 +1496,24 @@ export async function unprojectAll() {
     m.server.stop();
     mounted.delete(id);
   }
+}
+
+/** Loopback TCP ports of this process's NFSv4 projection servers (excluded from user dev-server ports). */
+export function projectionPorts(): number[] {
+  const ports: number[] = [];
+  for (const m of mounted.values()) {
+    const port = (m.server as { port?: number }).port;
+    if (typeof port === "number" && port > 0) ports.push(port);
+  }
+  return ports;
+}
+
+/** Whether `path` lies at or under any currently mounted projected folder (served by this process's own thread). */
+export function isProjectedPath(path: string): boolean {
+  for (const m of mounted.values()) {
+    if (path === m.dest || path.startsWith(`${m.dest}/`)) return true;
+  }
+  return false;
 }
 
 /** What the projections did so far (for the machine's log and tests). */

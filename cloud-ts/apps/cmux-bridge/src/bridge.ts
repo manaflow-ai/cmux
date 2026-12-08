@@ -32,7 +32,7 @@ import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
 import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
-import { type ExtSession, Extras } from "./extras.ts";
+import { CLOUD, type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
@@ -992,6 +992,7 @@ export class Bridge {
     } catch (e) {
       throw e instanceof RpcError ? e : new RpcError(-32602, cloudMessage(e, this.o.baseUrl));
     }
+    if (id === CLOUD.wake) return {};
     return { ...(await this.sessionState(s)), _meta: this.meta(s) };
   }
 

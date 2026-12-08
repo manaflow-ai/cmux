@@ -2,9 +2,15 @@
 // watch as stream channels, so a large file never sits in memory or in one message. Every path
 // is resolved against the file root (the machine's home unless CLOUD_TS_FS_ROOT says
 // otherwise, e.g. "/" on a real VM) with symlinks followed, and anything outside is refused.
+//
+// Nothing here touches a path synchronously. A chat's projected folder is an NFS mount whose file server is this
+// process (ext/projection-nfs4.ts): a synchronous call into it (realpathSync, statSync) holds this process's one
+// thread while the kernel waits for that same thread to answer, so the call, the link, every prompt and every
+// ping waited until the mount gave up (cmux#76271: a Files request for a chat's file left its machine "Awake" and
+// unreachable). The promise forms run on a worker thread and leave the file server free to answer.
 
-import { realpathSync, watch, type FSWatcher } from "node:fs";
-import { lstat, mkdir, open, readdir, readlink, rename, rm, rmdir, stat } from "node:fs/promises";
+import { watch, type FSWatcher } from "node:fs";
+import { lstat, mkdir, open, readdir, readlink, realpath, rename, rm, rmdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
 import {
@@ -23,6 +29,7 @@ import {
   type FsWrite,
 } from "@cloud-ts/protocol/ext/index";
 import { MachineStreams } from "../streams.ts";
+import { isProjectedPath } from "./projection.ts";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 const streams = new MachineStreams(FS_NS);
@@ -34,7 +41,7 @@ function inside(p: string, root: string) {
 }
 
 function rootOf(api: MachineApi) {
-  return realpathSync(process.env.CLOUD_TS_FS_ROOT || api.home);
+  return realpath(process.env.CLOUD_TS_FS_ROOT || api.home);
 }
 
 /** Absolute form of a request path: `~`, `~/x` and relative paths are under the home. */
@@ -50,14 +57,14 @@ function absolute(api: MachineApi, p: string): string {
  * The part that does not exist yet (a file about to be written) is checked through its
  * deepest existing ancestor.
  */
-export function safePath(api: MachineApi, p: string): string {
-  const root = rootOf(api);
+export async function safePath(api: MachineApi, p: string): Promise<string> {
+  const root = await rootOf(api);
   let cur = absolute(api, p);
   const tail: string[] = [];
   let real: string;
   for (;;) {
     try {
-      real = realpathSync(cur);
+      real = await realpath(cur);
       break;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
@@ -74,18 +81,18 @@ export function safePath(api: MachineApi, p: string): string {
 }
 
 /** Like safePath, but names the entry itself (a symlink is not followed): for delete, rename, lstat. */
-function safeEntry(api: MachineApi, p: string, change = true): string {
+async function safeEntry(api: MachineApi, p: string, change = true): Promise<string> {
   const abs = absolute(api, p);
-  const root = rootOf(api);
+  const root = await rootOf(api);
   let real: string | null = null;
   try {
-    real = realpathSync(abs);
+    real = await realpath(abs);
   } catch {}
   if (real === root) {
     if (change) throw new Error("the file root itself cannot be changed");
     return root;
   }
-  return join(safePath(api, dirname(abs)), basename(abs));
+  return join(await safePath(api, dirname(abs)), basename(abs));
 }
 
 async function entry(path: string, name = basename(path)): Promise<FsEntry> {
@@ -97,7 +104,7 @@ async function entry(path: string, name = basename(path)): Promise<FsEntry> {
 }
 
 async function list(api: MachineApi, b: FsList): Promise<FsListed> {
-  const path = safePath(api, b.path);
+  const path = await safePath(api, b.path);
   const names = await readdir(path);
   const truncated = names.length > LIST_MAX;
   const entries = (await Promise.all(names.slice(0, LIST_MAX).map((n) => entry(join(path, n), n).catch(() => null)))).filter(
@@ -109,7 +116,7 @@ async function list(api: MachineApi, b: FsList): Promise<FsListed> {
 
 async function read(api: MachineApi, msg: Ext) {
   const b = msg.body as FsRead;
-  const path = safePath(api, b.path);
+  const path = await safePath(api, b.path);
   const st = await stat(path);
   if (!st.isFile()) throw new Error(`not a file: ${b.path}`);
   const offset = Math.max(0, Math.min(Math.floor(b.offset ?? 0), st.size));
@@ -141,7 +148,7 @@ async function read(api: MachineApi, msg: Ext) {
 
 async function write(api: MachineApi, msg: Ext) {
   const b = msg.body as FsWrite;
-  const path = safePath(api, b.path);
+  const path = await safePath(api, b.path);
   if (b.mkdirs) await mkdir(dirname(path), { recursive: true });
   // Not in place: readers see the old file or the whole new one, and an aborted upload leaves nothing.
   const tmp = b.append ? path : join(dirname(path), `.${basename(path)}.cloud-ts-${crypto.randomUUID().slice(0, 8)}.part`);
@@ -187,7 +194,7 @@ async function write(api: MachineApi, msg: Ext) {
 
 async function watchPath(api: MachineApi, msg: Ext) {
   const b = msg.body as FsWatch;
-  const path = safePath(api, b.path);
+  const path = await safePath(api, b.path);
   const isDir = (await stat(path)).isDirectory();
   const pending = new Map<string, string>();
   let timer: Timer | null = null;
@@ -228,7 +235,12 @@ async function watchPath(api: MachineApi, msg: Ext) {
     overflow = false;
     end.write(enc.encode(`${JSON.stringify(out)}\n`));
   };
-  w = watch(path, { recursive: !!b.recursive && isDir }, (ev, name) => {
+  // fs.watch has no promise form: it is set up right after the stat above, while the kernel still holds what that
+  // stat looked up, so it asks the mount's server nothing on this thread. On Linux, `recursive: true` walks
+  // subdirectories synchronously to attach inotify watches, which would self-deadlock on a projected folder served
+  // by this thread (cmux#76271), so keep projected watches non-recursive there.
+  const recursive = !!b.recursive && isDir && !(process.platform === "linux" && isProjectedPath(path));
+  w = watch(path, { recursive }, (ev, name) => {
     const p = isDir && name ? join(path, name.toString()) : path;
     if (basename(p).includes(".cloud-ts-") && p.endsWith(".part")) return; // our own upload temp files
     pending.set(p, pending.get(p) === "rename" ? "rename" : ev);
@@ -246,15 +258,15 @@ export const fsExt: MachineExt = {
       case "list":
         return api.reply(msg, await list(api, msg.body as FsList));
       case "stat":
-        return api.reply(msg, await entry(safeEntry(api, (msg.body as { path: string }).path, false)));
+        return api.reply(msg, await entry(await safeEntry(api, (msg.body as { path: string }).path, false)));
       case "mkdir": {
-        const path = safePath(api, (msg.body as { path: string }).path);
+        const path = await safePath(api, (msg.body as { path: string }).path);
         await mkdir(path, { recursive: true });
         return api.reply(msg, await entry(path));
       }
       case "delete": {
         const b = msg.body as FsDelete;
-        const path = safeEntry(api, b.path);
+        const path = await safeEntry(api, b.path);
         const st = await lstat(path);
         if (st.isDirectory() && !b.recursive) await rmdir(path);
         else await rm(path, { recursive: st.isDirectory() });
@@ -262,8 +274,8 @@ export const fsExt: MachineExt = {
       }
       case "rename": {
         const b = msg.body as FsRename;
-        const from = safeEntry(api, b.from);
-        const to = safeEntry(api, b.to);
+        const from = await safeEntry(api, b.from);
+        const to = await safeEntry(api, b.to);
         if (!b.overwrite && (await lstat(to).catch(() => null))) throw new Error(`already exists: ${b.to}`);
         await rename(from, to);
         return api.reply(msg, await entry(to));

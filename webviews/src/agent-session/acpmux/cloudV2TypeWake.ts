@@ -1,6 +1,7 @@
 /// Cloud v2: the person writes the next prompt of a chat whose machine may sleep (paused when idle, by us or by
 /// its provider). The first key asks the bridge to wake it (`cloud_wake`, cloud-ts/apps/cmux-bridge/src/extras.ts),
-/// so the machine is up by the time the prompt is sent. A sent prompt wakes it too; this only starts sooner.
+/// so the machine is up by the time the prompt is sent. Focusing or showing the chat wakes it earlier through acpmux
+/// (`_acpmux/attach` / `_acpmux/view` -> `hub/idle.rs` `wake_cloud_v2`); a sent prompt wakes it too.
 ///
 /// A hint: nothing waits for it, nothing is shown for it (the chat's machine line already says what the machine
 /// does), and a failure is silent: the backend may not know the ask yet, and the prompt wakes the machine anyway.
@@ -28,11 +29,17 @@ export class CloudV2TypeWake {
     const at = this.now();
     const last = this.asked.get(sessionId);
     if (last !== undefined && at - last < CLOUD_V2_TYPE_WAKE_EVERY_MS) return;
-    this.asked.set(sessionId, at);
+    let pending: Promise<unknown> | undefined;
     try {
-      void this.port.ask(sessionId)?.then(undefined, () => {});
+      pending = this.port.ask(sessionId);
     } catch {
-      // Never the composer's to hear of.
+      // Never the composer's to hear of; still back off for the window.
+      this.asked.set(sessionId, at);
+      return;
     }
+    // No client connected yet: do not poison the cooldown before an ask was sent.
+    if (!pending) return;
+    this.asked.set(sessionId, at);
+    void pending.then(undefined, () => {});
   }
 }

@@ -748,6 +748,10 @@ impl Hub {
         session.start_for.store(super::host_level::FOR_A_PERSON, Ordering::SeqCst);
         // The person asked for it: what a daemon start held in its protected folder goes on.
         self.release_protected_hold(session);
+        if session.read_meta(|m| m.harness == crate::config::CLOUD_V2_PROFILE) {
+            self.wake_cloud_v2(session, web, cause);
+            return;
+        }
         let stops = session.stops.load(Ordering::SeqCst);
         if session.hibernated_at.load(Ordering::SeqCst) == 0
             || session.status() == SessionStatus::Closed
@@ -956,3 +960,5 @@ mod idle_tests;
 // Compact an idle Claude chat before its prompt cache expires.
 #[path = "cache_compact.rs"]
 pub(super) mod cache_compact;
+#[path = "cloud_v2_wake.rs"]
+mod cloud_v2_wake;

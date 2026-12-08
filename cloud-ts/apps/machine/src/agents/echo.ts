@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentHost, AgentSession, Emit, PromptOpts, StartOpts } from "./types.ts";
 
@@ -17,7 +17,7 @@ export class EchoHost implements AgentHost {
 
   async start(opts: StartOpts, emit: Emit): Promise<{ session: AgentSession; warmHit: boolean }> {
     const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
-    mkdirSync(cwd, { recursive: true });
+    await mkdir(cwd, { recursive: true });
     const firstMs = Number(process.env.ECHO_FIRST_TOKEN_MS ?? 0);
     const tokMs = Number(process.env.ECHO_TOKEN_MS ?? 0);
     let cancelled = false;

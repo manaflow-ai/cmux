@@ -5,7 +5,7 @@
 // window ahead of what it has acked. A terminal belongs to the machine, not to a viewer, so
 // it survives client disconnects, link drops and pause/resume.
 
-import { existsSync, statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import type { Ext } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -89,7 +89,17 @@ type Term = {
 
 const terms = new Map<string, Term>();
 const byChan = new Map<number, Term>();
+const attaching = new Map<number, { cancelled: boolean }>();
 let heal: Timer | null = null;
+
+/** Shell PIDs of live terminals that currently have an attached viewer (for idle workload checks). */
+export function viewedTermPids(): number[] {
+  const pids: number[] = [];
+  for (const t of terms.values()) {
+    if (!t.exited && t.viewers.size > 0 && t.proc.pid > 0) pids.push(t.proc.pid);
+  }
+  return pids;
+}
 
 function info(t: Term): TermInfo {
   return {
@@ -107,21 +117,40 @@ function info(t: Term): TermInfo {
   };
 }
 
-function resolveCwd(home: string, cwd?: string): string {
+/**
+ * The folder a terminal opens in. Asked with the promise form: a chat's projected folder is served by this process
+ * (projection-nfs4.ts), and a synchronous stat of it waited on this process's own thread until the mount gave up,
+ * with the machine's link and every prompt waiting behind it (cmux#76271).
+ */
+async function resolveCwd(home: string, cwd?: string): Promise<string> {
   if (!cwd || cwd === "~") return home;
   const p = cwd.startsWith("~/") ? join(home, cwd.slice(2)) : isAbsolute(cwd) ? cwd : join(home, cwd);
   const abs = resolve(p);
-  if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new Error(`cwd is not a folder: ${cwd}`);
+  if (!(await stat(abs).catch(() => null))?.isDirectory()) throw new Error(`cwd is not a folder: ${cwd}`);
   return abs;
 }
 
 const clampSize = (n: number | undefined, d: number) => Math.max(1, Math.min(1000, Math.floor(n ?? d)));
 
-function open(o: TermOpen, api: MachineApi): Term {
+/** Terminals whose folder is being looked up: a second open of the same one while it is, is that one. */
+const opening = new Map<string, Promise<Term>>();
+
+function open(o: TermOpen, api: MachineApi): Promise<Term> {
   const id = o.termId ?? newId("t");
   const have = terms.get(id);
+  if (have) return Promise.resolve(have);
+  let p = opening.get(id);
+  if (!p) {
+    p = make(id, o, api).finally(() => opening.delete(id));
+    opening.set(id, p);
+  }
+  return p;
+}
+
+async function make(id: string, o: TermOpen, api: MachineApi): Promise<Term> {
+  const cwd = !o.cwd || o.cwd === "~" ? api.home : await resolveCwd(api.home, o.cwd);
+  const have = terms.get(id);
   if (have) return have;
-  const cwd = resolveCwd(api.home, o.cwd);
   const cmd = o.cmd?.length ? o.cmd : [process.env.SHELL ?? "/bin/sh", "-l"];
   const cols = clampSize(o.cols, 80);
   const rows = clampSize(o.rows, 24);
@@ -270,25 +299,37 @@ function resize(t: Term, cols: number, rows: number) {
   t.proc.terminal?.resize(cols, rows);
 }
 
-function attach(b: TermAttach, api: MachineApi): TermAttached {
-  let t = terms.get(b.termId);
-  if (!t && b.create) t = open({ ...(typeof b.create === "object" ? b.create : {}), termId: b.termId, cols: b.cols, rows: b.rows }, api);
-  if (!t) throw new Error(`no terminal ${b.termId}`);
-  const sized = b.cols !== undefined && b.rows !== undefined && (b.cols !== t.cols || b.rows !== t.rows);
-  if (b.cols !== undefined && b.rows !== undefined) resize(t, b.cols, b.rows);
-  const resume = b.since !== undefined && b.since >= t.ring.start && b.since <= t.ring.head;
-  const start = resume ? b.since! : replayStart(t);
-  const old = byChan.get(b.chan);
-  if (old && old !== t) old.viewers.delete(b.chan);
-  t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), resendMs: RESEND_MS, closed: false });
-  byChan.set(b.chan, t);
-  // A full-screen program repaints on a size change; nudge it when this viewer starts from a replay.
-  if (!resume && t.alt && !sized && !t.exited && t.rows > 1) {
-    const { cols, rows } = t;
-    t.proc.terminal?.resize(cols, rows - 1);
-    setTimeout(() => !t!.exited && t!.cols === cols && t!.rows === rows && t!.proc.terminal?.resize(cols, rows), 30);
+async function attach(b: TermAttach, api: MachineApi): Promise<TermAttached> {
+  const prev = attaching.get(b.chan);
+  if (prev) prev.cancelled = true;
+  const pending = { cancelled: false };
+  attaching.set(b.chan, pending);
+  try {
+    let t = terms.get(b.termId);
+    if (!t) {
+      if (b.create) t = await open({ ...(typeof b.create === "object" ? b.create : {}), termId: b.termId, cols: b.cols, rows: b.rows }, api);
+      else t = await opening.get(b.termId)?.catch(() => undefined);
+    }
+    if (!t) throw new Error(`no terminal ${b.termId}`);
+    if (pending.cancelled) return { info: info(t), start: t.ring.head, reset: false };
+    const sized = b.cols !== undefined && b.rows !== undefined && (b.cols !== t.cols || b.rows !== t.rows);
+    if (b.cols !== undefined && b.rows !== undefined) resize(t, b.cols, b.rows);
+    const resume = b.since !== undefined && b.since >= t.ring.start && b.since <= t.ring.head;
+    const start = resume ? b.since! : replayStart(t);
+    const old = byChan.get(b.chan);
+    if (old && old !== t) old.viewers.delete(b.chan);
+    t.viewers.set(b.chan, { chan: b.chan, sent: start, acked: start, ackAt: Date.now(), resendMs: RESEND_MS, closed: false });
+    byChan.set(b.chan, t);
+    // A full-screen program repaints on a size change; nudge it when this viewer starts from a replay.
+    if (!resume && t.alt && !sized && !t.exited && t.rows > 1) {
+      const { cols, rows } = t;
+      t.proc.terminal?.resize(cols, rows - 1);
+      setTimeout(() => !t!.exited && t!.cols === cols && t!.rows === rows && t!.proc.terminal?.resize(cols, rows), 30);
+    }
+    return { info: info(t), start, reset: !resume };
+  } finally {
+    if (attaching.get(b.chan) === pending) attaching.delete(b.chan);
   }
-  return { info: info(t), start, reset: !resume };
 }
 
 export const termExt: MachineExt = {
@@ -296,35 +337,39 @@ export const termExt: MachineExt = {
   init(api) {
     heal = setInterval(() => healTick(api), 500);
   },
-  handle(msg: Ext, api) {
+  async handle(msg: Ext, api) {
     switch (msg.type) {
       case "open":
-        return api.reply(msg, { info: info(open((msg.body ?? {}) as TermOpen, api)) });
+        return api.reply(msg, { info: info(await open((msg.body ?? {}) as TermOpen, api)) });
       case "list":
         return api.reply(msg, { terms: [...terms.values()].map(info) });
       case "attach": {
         const b = msg.body as TermAttach;
-        const r = attach(b, api);
+        const r = await attach(b, api);
         api.reply(msg, r);
         // After the answer, so the viewer knows where the bytes start before they arrive.
-        return pump(byChan.get(b.chan)!, api);
+        const attached = byChan.get(b.chan);
+        return attached ? pump(attached, api) : undefined;
       }
       case "close": {
         // The viewer's channel closed (detach). The terminal keeps running.
         const { chan } = msg.body as { chan: number };
+        const pending = attaching.get(chan);
+        if (pending) pending.cancelled = true;
         byChan.get(chan)?.viewers.delete(chan);
         byChan.delete(chan);
         return;
       }
       case "resize": {
         const b = msg.body as TermResize;
-        const t = terms.get(b.termId);
+        const t = terms.get(b.termId) ?? (await opening.get(b.termId)?.catch(() => undefined));
         if (!t) throw new Error(`no terminal ${b.termId}`);
         resize(t, b.cols, b.rows);
         return msg.id ? api.reply(msg, { info: info(t) }) : undefined;
       }
       case "kill": {
-        const t = terms.get((msg.body as TermKill).termId);
+        const termId = (msg.body as TermKill).termId;
+        const t = terms.get(termId) ?? (await opening.get(termId)?.catch(() => undefined));
         if (t && !t.exited) t.proc.kill("SIGHUP");
         else if (t) remove(t);
         return msg.id ? api.reply(msg, { ok: true }) : undefined;

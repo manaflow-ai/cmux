@@ -82,6 +82,9 @@ pub(super) struct Rhythm {
     carried_ms: u64,
     /// Its last gaps, in ms, oldest first.
     gaps: VecDeque<u64>,
+    /// When `cloud_wake` was last sent to this `cloud-v2` chat's bridge (`now.saturating_add(1)`),
+    /// or 0: at most one wake ask per cooldown window (`cloud_v2_wake.rs`).
+    cloud_wake_at: u64,
 }
 
 impl Rhythm {
@@ -94,6 +97,7 @@ impl Rhythm {
             ended_at: if ended_ago_ms.is_some() { now.max(1) } else { 0 },
             carried_ms: ended_ago_ms.unwrap_or(0),
             gaps: gaps.iter().skip(keep).copied().collect(),
+            cloud_wake_at: 0,
         }
     }
 
@@ -123,6 +127,18 @@ impl Rhythm {
         let mut g: Vec<u64> = self.gaps.iter().copied().collect();
         g.sort_unstable();
         g.get(g.len().checked_sub(1)? / 2).copied().map(Duration::from_millis)
+    }
+
+    pub(super) fn cloud_wake_in_cooldown(&self, now: u64, every_ns: u64) -> bool {
+        self.cloud_wake_at != 0 && now.saturating_sub(self.cloud_wake_at - 1) < every_ns
+    }
+
+    pub(super) fn try_claim_cloud_wake(&mut self, now: u64, every_ns: u64) -> bool {
+        if self.cloud_wake_in_cooldown(now, every_ns) {
+            return false;
+        }
+        self.cloud_wake_at = now.saturating_add(1);
+        true
     }
 }
 

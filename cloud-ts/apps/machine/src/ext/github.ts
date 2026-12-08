@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { newId } from "@cloud-ts/protocol";
@@ -12,14 +13,14 @@ import {
   type GithubErrorCode,
   type GithubForget,
   type GithubMachineStatus,
-  type GithubProxyRequest,
-  type GithubProxyResponse,
-  type GithubProxySession,
   type GithubTokenError,
   type GithubTokenRequest,
   type GithubTokenResult,
   cleanGitIdentity,
   parseRepoPath,
+  type GithubProxyRequest,
+  type GithubProxyResponse,
+  type GithubProxySession,
 } from "@cloud-ts/protocol/ext/github";
 import type { MachineApi, MachineExt } from "./types.ts";
 
@@ -430,13 +431,9 @@ export function refusalLine(kind: "credential" | "gh", repo: string | null, e: E
 type Pending = { resolve: (c: GithubTokenResult) => void; reject: (e: Error) => void; timer: Timer };
 type PendingProxy = { resolve: (r: GithubProxyResponse) => void; reject: (e: Error) => void; timer: Timer };
 
-const real = (p: string) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return p;
-  }
-};
+// The promise form: a git run inside a chat's projected folder names a path this process serves itself
+// (projection-nfs4.ts), and a synchronous lookup there held the thread its file server needs (cmux#76271).
+const real = (p: string) => realpath(p).catch(() => p);
 
 const STRIP_EDGE_RES_HEADERS = new Set(["authorization", "cookie", "set-cookie", "www-authenticate", "transfer-encoding", "connection", "keep-alive"]);
 
@@ -728,7 +725,7 @@ class GithubExt implements MachineExt {
   private async local(f: URLSearchParams): Promise<string> {
     const op = f.get("op");
     const input = f.get("input") ?? "";
-    const sessionId = this.sessionFor(f.get("session") ?? "", f.get("cwd") ?? "");
+    const sessionId = await this.sessionFor(f.get("session") ?? "", f.get("cwd") ?? "");
     if (op === "token") {
       const repo = parseRepoPath(input);
       // Mac reverse proxy mode for this session: route gh through the zero-token loopback proxy.
@@ -783,13 +780,13 @@ class GithubExt implements MachineExt {
   }
 
   /** The session a git or gh run belongs to: named by its env, else the session whose folder holds its cwd. */
-  private sessionFor(named: string, cwd: string): string | undefined {
+  private async sessionFor(named: string, cwd: string): Promise<string | undefined> {
     if (named) return named;
     if (!cwd || !this.api) return undefined;
-    const here = real(cwd);
+    const here = await real(cwd);
     let best: { id: string; len: number } | undefined;
     for (const [id, s] of this.api.sessions) {
-      const root = real(s.cwd);
+      const root = await real(s.cwd);
       if ((here === root || here.startsWith(`${root}/`)) && (!best || root.length > best.len)) best = { id, len: root.length };
     }
     return best?.id;

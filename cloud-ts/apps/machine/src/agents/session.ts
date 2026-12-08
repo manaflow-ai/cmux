@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import type { ChatEvent, PromptPart, QueuedPrompt, SessionOptions, SessionResume, SlashCommand } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import type { AcpHost, AcpProcess, Live } from "./acp.ts";
@@ -229,7 +229,7 @@ export class AcpSession implements AgentSession {
   async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; cwd?: string; replay?: { skipUserTurns: number } } = {}): Promise<void> {
     const cwd = o.cwd ?? this.cwd;
     const wanted = o.acpSessionId ?? this.acpSessionId;
-    mkdirSync(cwd, { recursive: true });
+    await mkdir(cwd, { recursive: true });
     const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env));
     const mcpServers = this.host.mcpServers(cwd) as unknown as Json[];
     this.acp = acp;

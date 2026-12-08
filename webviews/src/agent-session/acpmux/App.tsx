@@ -10911,6 +10911,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [newChatPrewarm, newTabFieldEdited, cloudV2Prewarm],
   );
   /// The Cloud v2 chat on screen, once it has its thread (before that a start, not a wake, is what it waits for).
+  /// Focusing or showing the chat wakes its machine from acpmux on `_acpmux/attach` / `_acpmux/view` (`hub/idle.rs`),
+  /// without needing a pane gesture ticket; the composer also asks on the first key below (`cloudV2TypeWake.typed`).
   const cloudV2TypingChat = useRef<string | undefined>(undefined);
   cloudV2TypingChat.current =
     isCloudV2Chat(snapshot.summary) && snapshot.summary?.cloudV2?.machineId ? snapshot.sessionId : undefined;
