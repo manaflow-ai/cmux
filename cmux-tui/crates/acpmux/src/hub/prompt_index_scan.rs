@@ -15,7 +15,7 @@
 use std::fmt;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use memchr::memmem::Finder;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
@@ -44,6 +44,7 @@ const PREVIEW_ACCUM_BUDGET: usize = PROMPT_INDEX_TEXT_CHARS + 64;
 pub(crate) enum TranscriptFamily {
     Claude,
     Codex,
+    Pi,
 }
 
 /// A single user prompt extracted from a native transcript JSONL file.
@@ -221,6 +222,15 @@ pub(crate) fn scan_codex_range_with_workers(
         })
     };
 
+    merge_codex_chunks(chunks, start, initial_has_events, initial_seen_annotated)
+}
+
+fn merge_codex_chunks(
+    chunks: Vec<CodexChunkResult>,
+    start: u64,
+    initial_has_events: bool,
+    initial_seen_annotated: bool,
+) -> CodexScanResult {
     let chunk_has_events = chunks.iter().any(|c| !c.events.is_empty());
     let first_annotated_offset = if initial_seen_annotated {
         Some(0)
@@ -230,9 +240,6 @@ pub(crate) fn scan_codex_range_with_workers(
     let has_events = initial_has_events || chunk_has_events;
     let seen_annotated = first_annotated_offset.is_some();
 
-    // If an incremental tail scan started from an item-only prefix (`!initial_has_events &&
-    // !initial_seen_annotated`) and newly observed `event_msg` or annotated `response_item` lines,
-    // `adopt_replay::Fold` drops pre-annotation items in favor of turns — signal full rescan once.
     if start > 0
         && !initial_has_events
         && !initial_seen_annotated
@@ -752,6 +759,9 @@ struct CodexLineProbe {
     kind: Option<String>,
     timestamp: Option<String>,
     payload: Option<CodexPayloadProbe>,
+    // Legacy pre-0.32 unwrapped rollout fields.
+    role: Option<String>,
+    content: Option<CodexExtractedContent>,
 }
 
 #[derive(Default)]
@@ -766,17 +776,10 @@ fn is_typed_codex_user(kinds: &[String]) -> bool {
         && kinds.iter().all(|k| k.starts_with("user."))
 }
 
-fn scan_codex_chunk(path: &Path, start: u64, end: u64) -> CodexChunkResult {
-    let Ok(mut file) = File::open(path) else {
-        return CodexChunkResult::default();
-    };
-    if file.seek(SeekFrom::Start(start)).is_err() {
-        return CodexChunkResult::default();
-    }
-
-    let mut reader = BufReader::with_capacity(STREAM_BUF_BYTES, file.take(end - start));
+fn scan_codex_reader<R: Read>(input: R, start_offset: u64) -> CodexChunkResult {
+    let mut reader = BufReader::with_capacity(STREAM_BUF_BYTES, input);
     let mut line = Vec::with_capacity(4096);
-    let mut offset = start;
+    let mut offset = start_offset;
     let mut out = CodexChunkResult::default();
 
     let find_user_message = Finder::new(b"\"user_message\"");
@@ -801,76 +804,319 @@ fn scan_codex_chunk(path: &Path, start: u64, end: u64) -> CodexChunkResult {
         if slice.is_empty() {
             continue;
         }
-        let maybe_event = find_user_message.find(slice).is_some();
-        let maybe_item = find_response_item.find(slice).is_some()
-            && (find_user.find(slice).is_some() || find_item_kinds.find(slice).is_some());
-        if !maybe_event && !maybe_item {
-            continue;
-        }
-
-        let Ok(probe) = serde_json::from_slice::<CodexLineProbe>(slice) else {
-            continue;
-        };
-        let Some(payload) = probe.payload else {
-            continue;
-        };
-        match probe.kind.as_deref() {
-            Some("event_msg") if payload.kind.as_deref() == Some("user_message") => {
-                let text = payload
-                    .message
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.chars().take(PROMPT_INDEX_TEXT_CHARS).collect::<String>())
-                    .or_else(|| payload.images.0.then(|| "[image]".to_owned()));
-                if let Some(text) = text {
-                    out.events.push(NativePromptEntry {
-                        offset: line_start,
-                        end: offset,
-                        at: parse_rfc3339_ms_u64(probe.timestamp.as_deref()),
-                        text,
-                        after_compaction: false,
-                    });
-                }
-            }
-            Some("response_item") => {
-                let kinds = payload
-                    .internal_chat_message_metadata_passthrough
-                    .as_ref()
-                    .and_then(|p| p.content_item_kinds.as_deref());
-                if kinds.is_some() && out.first_annotated_offset.is_none() {
-                    out.first_annotated_offset = Some(line_start);
-                }
-                if payload.kind.as_deref() != Some("message")
-                    || payload.role.as_deref() != Some("user")
-                {
-                    continue;
-                }
-                let Some(content) = payload.content else {
-                    continue;
-                };
-                let text = match content.text.finish_trimmed() {
-                    Some(text) => text,
-                    None if content.has_image => "[image]".to_owned(),
-                    None => continue,
-                };
-                let accepted = match kinds {
-                    Some(kinds) => is_typed_codex_user(kinds),
-                    None => !CODEX_CONTEXT.iter().any(|prefix| text.starts_with(prefix)),
-                };
-                if accepted {
-                    out.items.push(NativePromptEntry {
-                        offset: line_start,
-                        end: offset,
-                        at: parse_rfc3339_ms_u64(probe.timestamp.as_deref()),
-                        text,
-                        after_compaction: false,
-                    });
-                }
-            }
-            _ => {}
-        }
+        process_codex_line(
+            slice,
+            line_start,
+            offset,
+            &find_user_message,
+            &find_response_item,
+            &find_user,
+            &find_item_kinds,
+            &mut out,
+        );
     }
 
     out
+}
+
+fn scan_codex_chunk(path: &Path, start: u64, end: u64) -> CodexChunkResult {
+    let Ok(mut file) = File::open(path) else {
+        return CodexChunkResult::default();
+    };
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return CodexChunkResult::default();
+    }
+    scan_codex_reader(file.take(end - start), start)
+}
+
+/// Streams a zstd-compressed Codex rollout (`.jsonl.zst`, used for rollouts older than 7 days)
+/// through the exact same fixed-memory zero-DOM parser as uncompressed rollouts.
+pub(crate) fn scan_codex_zst(path: &Path) -> CodexScanResult {
+    let Ok(file) = File::open(path) else {
+        return CodexScanResult::default();
+    };
+    let Ok(decoder) =
+        zstd::stream::read::Decoder::new(BufReader::with_capacity(STREAM_BUF_BYTES, file))
+    else {
+        return CodexScanResult::default();
+    };
+    let chunk = scan_codex_reader(decoder, 0);
+    merge_codex_chunks(vec![chunk], 0, false, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn process_codex_line(
+    slice: &[u8],
+    line_start: u64,
+    line_end: u64,
+    find_user_message: &Finder<'_>,
+    find_response_item: &Finder<'_>,
+    find_user: &Finder<'_>,
+    find_item_kinds: &Finder<'_>,
+    out: &mut CodexChunkResult,
+) {
+    let maybe_event = find_user_message.find(slice).is_some();
+    let maybe_item = find_response_item.find(slice).is_some()
+        && (find_user.find(slice).is_some() || find_item_kinds.find(slice).is_some());
+    // Also support unwrapped legacy Codex rollouts (`{"role":"user","content":...}` without `payload`).
+    let maybe_legacy = !maybe_event && !maybe_item && find_user.find(slice).is_some();
+    if !maybe_event && !maybe_item && !maybe_legacy {
+        return;
+    }
+
+    let Ok(probe) = serde_json::from_slice::<CodexLineProbe>(slice) else {
+        return;
+    };
+    let Some(payload) = probe.payload else {
+        // Legacy pre-0.32 unwrapped rollout line.
+        if probe.role.as_deref() == Some("user")
+            && let Some(content) = probe.content
+        {
+            let text = match content.text.finish_trimmed() {
+                Some(text) => text,
+                None if content.has_image => "[image]".to_owned(),
+                None => return,
+            };
+            if !CODEX_CONTEXT.iter().any(|prefix| text.starts_with(prefix)) {
+                out.items.push(NativePromptEntry {
+                    offset: line_start,
+                    end: line_end,
+                    at: parse_rfc3339_ms_u64(probe.timestamp.as_deref()),
+                    text,
+                    after_compaction: false,
+                });
+            }
+        }
+        return;
+    };
+    match probe.kind.as_deref() {
+        Some("event_msg") if payload.kind.as_deref() == Some("user_message") => {
+            let text = payload
+                .message
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(PROMPT_INDEX_TEXT_CHARS).collect::<String>())
+                .or_else(|| payload.images.0.then(|| "[image]".to_owned()));
+            if let Some(text) = text {
+                out.events.push(NativePromptEntry {
+                    offset: line_start,
+                    end: line_end,
+                    at: parse_rfc3339_ms_u64(probe.timestamp.as_deref()),
+                    text,
+                    after_compaction: false,
+                });
+            }
+        }
+        Some("response_item") => {
+            let kinds = payload
+                .internal_chat_message_metadata_passthrough
+                .as_ref()
+                .and_then(|p| p.content_item_kinds.as_deref());
+            if kinds.is_some() && out.first_annotated_offset.is_none() {
+                out.first_annotated_offset = Some(line_start);
+            }
+            if payload.kind.as_deref() != Some("message") || payload.role.as_deref() != Some("user")
+            {
+                return;
+            }
+            let Some(content) = payload.content else {
+                return;
+            };
+            let text = match content.text.finish_trimmed() {
+                Some(text) => text,
+                None if content.has_image => "[image]".to_owned(),
+                None => return,
+            };
+            let accepted = match kinds {
+                Some(kinds) => is_typed_codex_user(kinds),
+                None => !CODEX_CONTEXT.iter().any(|prefix| text.starts_with(prefix)),
+            };
+            if accepted {
+                out.items.push(NativePromptEntry {
+                    offset: line_start,
+                    end: line_end,
+                    at: parse_rfc3339_ms_u64(probe.timestamp.as_deref()),
+                    text,
+                    after_compaction: false,
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Deserialize)]
+struct CodexMetaPayloadProbe {
+    forked_from_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CodexMetaHeaderProbe {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    payload: Option<CodexMetaPayloadProbe>,
+}
+
+/// Reads only line 1 of a Codex rollout (`.jsonl` or `.jsonl.zst`) to discover `forked_from_id`
+/// for multi-file chain resolution without reading the full file.
+pub(crate) fn read_codex_forked_from_id(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut line = Vec::with_capacity(4096);
+    if path.extension().is_some_and(|e| e == "zst") {
+        let dec = zstd::stream::read::Decoder::new(BufReader::with_capacity(8192, file)).ok()?;
+        let mut reader = BufReader::with_capacity(8192, dec);
+        let _ = reader.read_until(b'\n', &mut line);
+    } else {
+        let mut reader = BufReader::with_capacity(8192, file);
+        let _ = reader.read_until(b'\n', &mut line);
+    }
+    let slice = trim_crlf(&line);
+    let probe: CodexMetaHeaderProbe = serde_json::from_slice(slice).ok()?;
+    if probe.kind.as_deref() != Some("session_meta") {
+        return None;
+    }
+    probe.payload?.forked_from_id.filter(|id| !id.is_empty() && crate::adopt::is_bare_id(id))
+}
+
+// ---------------------------------------------------------------------------
+// Pi zero-DOM streaming parser (supports `parentSession` multi-file chains)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct PiHeaderProbe {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    #[serde(rename = "parentSession")]
+    parent_session: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PiMessageProbe {
+    role: Option<String>,
+    content: Option<ClaudeExtractedContent>,
+}
+
+#[derive(Deserialize)]
+struct PiLineProbe {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    timestamp: Option<String>,
+    message: Option<PiMessageProbe>,
+}
+
+/// Reads line 1 of a Pi `.jsonl` session file to discover its `parentSession` path if branched.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn read_pi_parent_session(path: &Path) -> Option<PathBuf> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::with_capacity(8192, file);
+    let mut line = Vec::with_capacity(1024);
+    let _ = reader.read_until(b'\n', &mut line);
+    let probe: PiHeaderProbe = serde_json::from_slice(trim_crlf(&line)).ok()?;
+    if probe.kind.as_deref() != Some("session") {
+        return None;
+    }
+    probe.parent_session.filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+/// Scans `[start .. end)` of a Pi JSONL session file in parallel with O(1) streaming memory.
+pub(crate) fn scan_pi_range(path: &Path, start: u64, end: u64) -> Vec<NativePromptEntry> {
+    if end <= start {
+        return Vec::new();
+    }
+    scan_pi_range_with_workers(path, start, end, worker_count(end - start))
+}
+
+pub(crate) fn scan_pi_range_with_workers(
+    path: &Path,
+    start: u64,
+    end: u64,
+    workers: usize,
+) -> Vec<NativePromptEntry> {
+    if end <= start {
+        return Vec::new();
+    }
+    let ranges = partition_newline_ranges(path, start, end, workers.max(1));
+    if ranges.len() <= 1 {
+        let Some(&(s, e)) = ranges.first() else {
+            return Vec::new();
+        };
+        return scan_pi_chunk(path, s, e);
+    }
+    let chunks: Vec<Vec<NativePromptEntry>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = ranges
+            .into_iter()
+            .map(|(s, e)| scope.spawn(move || scan_pi_chunk(path, s, e)))
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    let total: usize = chunks.iter().map(Vec::len).sum();
+    let mut merged = Vec::with_capacity(total);
+    for chunk in chunks {
+        merged.extend(chunk);
+    }
+    merged
+}
+
+fn scan_pi_chunk(path: &Path, start: u64, end: u64) -> Vec<NativePromptEntry> {
+    let Ok(mut file) = File::open(path) else {
+        return Vec::new();
+    };
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return Vec::new();
+    }
+    let mut reader = BufReader::with_capacity(STREAM_BUF_BYTES, file.take(end - start));
+    let mut line = Vec::with_capacity(4096);
+    let mut offset = start;
+    let mut entries = Vec::new();
+    let find_message = Finder::new(b"\"message\"");
+    let find_user = Finder::new(b"\"user\"");
+
+    loop {
+        if line.capacity() > MAX_RETAINED_LINE_BYTES {
+            line = Vec::with_capacity(4096);
+        } else {
+            line.clear();
+        }
+        let n = match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let line_start = offset;
+        offset += n as u64;
+        let slice = trim_crlf(&line);
+        if slice.is_empty() || find_message.find(slice).is_none() || find_user.find(slice).is_none()
+        {
+            continue;
+        }
+        let Ok(probe) = serde_json::from_slice::<PiLineProbe>(slice) else {
+            continue;
+        };
+        if probe.kind.as_deref() != Some("message") {
+            continue;
+        }
+        let Some(msg) = probe.message else {
+            continue;
+        };
+        if msg.role.as_deref() != Some("user") {
+            continue;
+        }
+        let Some(content) = msg.content else {
+            continue;
+        };
+        let text = match content.text.finish_trimmed() {
+            Some(text) => text,
+            None if content.has_image => "[image]".to_owned(),
+            None if content.has_document => "[attachment]".to_owned(),
+            None => continue,
+        };
+        entries.push(NativePromptEntry {
+            offset: line_start,
+            end: offset,
+            at: parse_rfc3339_ms_u64(probe.timestamp.as_deref()),
+            text,
+            after_compaction: false,
+        });
+    }
+    entries
 }

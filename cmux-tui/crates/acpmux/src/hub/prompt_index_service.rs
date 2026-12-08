@@ -39,15 +39,21 @@ mod prompt_index_scan;
 use super::{Hub, Session};
 use crate::adopt_replay::PAGE_MAX_BYTES;
 use crate::rpc::RpcError;
-use prompt_index_scan::{NativePromptEntry, TranscriptFamily, scan_claude_range, scan_codex_range};
+use prompt_index_scan::{
+    NativePromptEntry, TranscriptFamily, read_codex_forked_from_id, scan_claude_range,
+    scan_codex_range, scan_codex_zst, scan_pi_range,
+};
 #[cfg(test)]
-use prompt_index_scan::{scan_claude_range_with_workers, scan_codex_range_with_workers};
+use prompt_index_scan::{
+    read_pi_parent_session, scan_claude_range_with_workers, scan_codex_range_with_workers,
+    scan_pi_range_with_workers,
+};
 
 /// The `initialize` feature advertised by daemons that serve `_acpmux/prompt_index`.
 pub const FEATURE: &str = "promptIndexEndpoint";
 
-/// Cache schema version; bumped to 2 for zero-DOM parser + image-only + pasted-JSON + Codex support.
-const CACHE_SCHEMA: u32 = 2;
+/// Cache schema version; bumped to 3 for multi-file Codex chains + `.jsonl.zst` + Pi support.
+const CACHE_SCHEMA: u32 = 3;
 const CACHE_FILENAME: &str = "native-prompt-index.v1.json";
 
 /// Cap concurrent full-index builds daemon-wide.
@@ -418,36 +424,194 @@ fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64> {
     found
 }
 
-/// Resolves a Codex session's rollout file path (watched file or `<codex_home>/sessions/...`).
-async fn codex_transcript(hub: &Arc<Hub>, meta: &crate::store::SessionMeta) -> Option<PathBuf> {
-    if let Some(watching) = meta.watching.as_ref().filter(|w| w.family == "codex") {
-        return Some(watching.file.clone());
+/// Finds a Codex rollout across `sessions/` and `archived_sessions/`, matching both `.jsonl` and
+/// `.jsonl.zst` compressed rollouts (older than 7 days).
+fn find_codex_rollout_any(root: &Path, id: &str) -> Option<PathBuf> {
+    if !crate::adopt::is_bare_id(id) {
+        return None;
     }
-    let is_codex = meta.agent_session_family.as_deref() == Some("codex")
+    let suffix_plain = format!("-{id}.jsonl");
+    let suffix_zst = format!("-{id}.jsonl.zst");
+    let mut dirs = vec![(root.join("sessions"), 0u8), (root.join("archived_sessions"), 3u8)];
+    while let Some((dir, depth)) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() && depth < 3 {
+                dirs.push((path, depth + 1));
+            } else if kind.is_file()
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                    n.starts_with("rollout-")
+                        && (n.ends_with(&suffix_plain) || n.ends_with(&suffix_zst))
+                })
+            {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+/// Resolves a Codex session's full rollout chain (depth 0 newest -> depth N oldest), following
+/// `previous_agent_session_ids` and on-disk `session_meta.payload.forked_from_id` links across
+/// both `sessions/` and `archived_sessions/` (`.jsonl` and `.jsonl.zst`).
+async fn resolve_codex_chain(
+    hub: &Arc<Hub>,
+    meta: &crate::store::SessionMeta,
+) -> Vec<NativeSourceSpec> {
+    let watched = meta.watching.as_ref().filter(|w| w.family == "codex").map(|w| w.file.clone());
+    let is_codex = watched.is_some()
+        || meta.agent_session_family.as_deref() == Some("codex")
         || meta.family.as_deref() == Some("codex")
         || meta.harness.eq_ignore_ascii_case("codex")
         || meta.harness.to_ascii_lowercase().starts_with("codex-");
     if !is_codex {
-        return None;
+        return Vec::new();
     }
-    let id = meta.agent_session_id.clone().filter(|id| super::subagent_transcript::plain_id(id))?;
+    let seed_id =
+        meta.agent_session_id.clone().filter(|id| super::subagent_transcript::plain_id(id));
     let launch_codex_home = hub
         .launch_env(meta)
         .await
         .and_then(|(_, env)| crate::harness_config::config_dir("CODEX_HOME", ".codex", &[&env]));
     let fallback_codex_home =
         hub.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).codex.clone();
+    let prev_ids = meta.previous_agent_session_ids.clone();
+
     tokio::task::spawn_blocking(move || {
-        if let Some(home) = launch_codex_home.as_deref()
-            && let Some(found) = crate::adopt::find_codex(home, &id)
+        let find_id = |id: &str| -> Option<PathBuf> {
+            if let Some(home) = launch_codex_home.as_deref()
+                && let Some(found) = find_codex_rollout_any(home, id)
+            {
+                return Some(found);
+            }
+            find_codex_rollout_any(&fallback_codex_home, id)
+        };
+
+        let mut specs = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut seen_inos: HashSet<(u64, u64)> = HashSet::new();
+        let mut pending_ids: Vec<String> = Vec::new();
+
+        // Depth 0: current Codex rollout file.
+        let root_path = watched.or_else(|| seed_id.as_deref().and_then(find_id));
+        if let Some(path) = root_path
+            && let Ok(fs_meta) = std::fs::metadata(&path)
+            && fs_meta.len() > 0
         {
-            return Some(found);
+            let (dev, ino) = file_identity(&fs_meta);
+            seen_inos.insert((dev, ino));
+            if let Some(id) = seed_id.as_deref() {
+                seen_ids.insert(id.to_owned());
+            }
+            if let Some(parent) = read_codex_forked_from_id(&path)
+                && seen_ids.insert(parent.clone())
+            {
+                pending_ids.push(parent);
+            }
+            let cache_key = seed_id
+                .clone()
+                .map(|id| format!("codex:{id}"))
+                .unwrap_or_else(|| format!("codex-watched:{dev}:{ino}"));
+            specs.push(NativeSourceSpec {
+                family: TranscriptFamily::Codex,
+                cache_key,
+                depth: 0,
+                path,
+                dev,
+                ino,
+                target_len: fs_meta.len(),
+            });
         }
-        crate::adopt::find_codex(&fallback_codex_home, &id)
+
+        // Queue any explicit `previous_agent_session_ids` newest-first.
+        for id in prev_ids.into_iter().rev() {
+            if super::subagent_transcript::plain_id(&id) && seen_ids.insert(id.clone()) {
+                pending_ids.push(id);
+            }
+        }
+
+        // Walk earlier chained Codex rollouts (depth 1..=MAX_DEPTH).
+        let mut idx = 0usize;
+        while idx < pending_ids.len() && specs.len() <= chain::MAX_DEPTH as usize {
+            let id = pending_ids[idx].clone();
+            idx += 1;
+            let Some(path) = find_id(&id) else {
+                continue;
+            };
+            let Ok(fs_meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            let len = fs_meta.len();
+            if len == 0 {
+                continue;
+            }
+            let (dev, ino) = file_identity(&fs_meta);
+            if !seen_inos.insert((dev, ino)) {
+                continue;
+            }
+            if let Some(parent) = read_codex_forked_from_id(&path)
+                && seen_ids.insert(parent.clone())
+            {
+                pending_ids.push(parent);
+            }
+            let depth = specs.len() as u32;
+            specs.push(NativeSourceSpec {
+                family: TranscriptFamily::Codex,
+                cache_key: format!("codex:{id}"),
+                depth,
+                path,
+                dev,
+                ino,
+                target_len: len,
+            });
+        }
+
+        // Oldest rollout first (highest depth down to depth 0).
+        specs.sort_by(|a, b| b.depth.cmp(&a.depth));
+        specs
     })
     .await
-    .ok()
-    .flatten()
+    .unwrap_or_default()
+}
+
+/// Resolves multiple Claude transcript IDs in O(1) per ID in the chat's cwd project folder first,
+/// falling back to a single shared scan of `projects/` for any remaining IDs.
+fn find_claude_batch(home: &Path, cwd: &Path, ids: &[String]) -> HashMap<String, PathBuf> {
+    let mut found = HashMap::with_capacity(ids.len());
+    let mut missing: HashMap<String, String> = HashMap::new();
+    let scoped_dir = home.join("projects").join(crate::adopt::project_dir_name(cwd));
+    for id in ids {
+        if !super::subagent_transcript::plain_id(id) {
+            continue;
+        }
+        let file_name = format!("{id}.jsonl");
+        let direct = scoped_dir.join(&file_name);
+        if direct.is_file() {
+            found.insert(id.clone(), direct);
+        } else {
+            missing.insert(file_name, id.clone());
+        }
+    }
+    if missing.is_empty() {
+        return found;
+    }
+    if let Ok(projects) = std::fs::read_dir(home.join("projects")) {
+        for project in projects.flatten() {
+            if missing.is_empty() {
+                break;
+            }
+            let dir = project.path();
+            let hit_keys: Vec<String> =
+                missing.keys().filter(|name| dir.join(name.as_str()).is_file()).cloned().collect();
+            for name in hit_keys {
+                if let Some(id) = missing.remove(&name) {
+                    found.insert(id, dir.join(name));
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Resolves the ordered list of native transcript segments to index, oldest first (`depth = N..0`).
@@ -489,19 +653,20 @@ async fn resolve_native_sources(
             }
         }
 
-        // Depth 1..N: earlier chained Claude transcripts.
+        // Depth 1..N: earlier chained Claude transcripts (O(1) cwd-scoped stat + single fallback pass).
         let older_ids = chain::older_ids(meta, seed_id.as_deref());
+        let cwd = meta.cwd.clone();
         if let Some(home) = home
             && !older_ids.is_empty()
         {
             let chained = tokio::task::spawn_blocking(move || {
-                let mut out = Vec::new();
-                for (idx, id) in older_ids.into_iter().enumerate() {
+                let capped: Vec<String> =
+                    older_ids.into_iter().take(chain::MAX_DEPTH as usize).collect();
+                let resolved = find_claude_batch(&home, &cwd, &capped);
+                let mut out = Vec::with_capacity(resolved.len());
+                for (idx, id) in capped.into_iter().enumerate() {
                     let depth = (idx + 1) as u32;
-                    if depth > chain::MAX_DEPTH || !super::subagent_transcript::plain_id(&id) {
-                        break;
-                    }
-                    let Some(path) = crate::adopt::find_claude(&home, &id) else {
+                    let Some(path) = resolved.get(&id).cloned() else {
                         continue;
                     };
                     let Ok(fs_meta) = std::fs::metadata(&path) else {
@@ -535,31 +700,9 @@ async fn resolve_native_sources(
     }
 
     // Codex sessions do not write a `native_history` cursor and `adopt_replay::read` caps at
-    // 200 turns / 64 MiB. Stream-index the full Codex rollout file so older turns are never lost.
-    if let Some(path) = codex_transcript(hub, meta).await
-        && let Ok(fs_meta) = std::fs::metadata(&path)
-    {
-        let len = fs_meta.len();
-        if len > 0 {
-            let (dev, ino) = file_identity(&fs_meta);
-            let cache_key = meta
-                .agent_session_id
-                .clone()
-                .map(|id| format!("codex:{id}"))
-                .unwrap_or_else(|| format!("codex-watched:{dev}:{ino}"));
-            return vec![NativeSourceSpec {
-                family: TranscriptFamily::Codex,
-                cache_key,
-                depth: 0,
-                path,
-                dev,
-                ino,
-                target_len: len,
-            }];
-        }
-    }
-
-    Vec::new()
+    // 200 turns / 64 MiB. Resolve the full multi-file Codex chain (including `archived_sessions`
+    // and `.jsonl.zst`) so every file is scanned in parallel.
+    resolve_codex_chain(hub, meta).await
 }
 
 /// Finds how many leading Codex native rollout entries are strictly older than the oldest prompt
@@ -682,8 +825,8 @@ fn build_prompt_index(
             cache_dirty = true;
         }
 
-        let slice_len = match (outcome.family, first_event) {
-            (TranscriptFamily::Codex, Some((ev_at, ev_text))) => {
+        let slice_len = match (outcome.family, outcome.depth, first_event) {
+            (TranscriptFamily::Codex, 0, Some((ev_at, ev_text))) => {
                 codex_native_cutoff(&outcome.entries, ev_at, ev_text)
             }
             _ => outcome.entries.len(),
@@ -825,25 +968,41 @@ fn index_native_source(
                 (entries, bytes, tail.trailing_compaction, false, false)
             }
             TranscriptFamily::Codex => {
-                let (mut entries, scan_from, init_ev, init_ann) = match incremental {
-                    Some(hit) => (
-                        hit.entries.clone(),
-                        hit.scanned_len,
-                        hit.codex_has_events,
-                        hit.codex_seen_annotated,
-                    ),
-                    None => (Vec::new(), 0, false, false),
-                };
-                let bytes = spec.target_len.saturating_sub(scan_from);
-                let tail =
-                    scan_codex_range(&spec.path, scan_from, spec.target_len, init_ev, init_ann);
-                if tail.needs_full_rescan {
-                    let full = scan_codex_range(&spec.path, 0, spec.target_len, false, false);
+                let is_zst = spec.path.extension().is_some_and(|e| e == "zst");
+                if is_zst {
+                    let full = scan_codex_zst(&spec.path);
                     (full.entries, spec.target_len, false, full.has_events, full.seen_annotated)
                 } else {
-                    entries.extend(tail.entries);
-                    (entries, bytes, false, tail.has_events, tail.seen_annotated)
+                    let (mut entries, scan_from, init_ev, init_ann) = match incremental {
+                        Some(hit) => (
+                            hit.entries.clone(),
+                            hit.scanned_len,
+                            hit.codex_has_events,
+                            hit.codex_seen_annotated,
+                        ),
+                        None => (Vec::new(), 0, false, false),
+                    };
+                    let bytes = spec.target_len.saturating_sub(scan_from);
+                    let tail =
+                        scan_codex_range(&spec.path, scan_from, spec.target_len, init_ev, init_ann);
+                    if tail.needs_full_rescan {
+                        let full = scan_codex_range(&spec.path, 0, spec.target_len, false, false);
+                        (full.entries, spec.target_len, false, full.has_events, full.seen_annotated)
+                    } else {
+                        entries.extend(tail.entries);
+                        (entries, bytes, false, tail.has_events, tail.seen_annotated)
+                    }
                 }
+            }
+            TranscriptFamily::Pi => {
+                let (mut entries, scan_from) = match incremental {
+                    Some(hit) => (hit.entries.clone(), hit.scanned_len),
+                    None => (Vec::new(), 0),
+                };
+                let bytes = spec.target_len.saturating_sub(scan_from);
+                let tail = scan_pi_range(&spec.path, scan_from, spec.target_len);
+                entries.extend(tail);
+                (entries, bytes, false, false, false)
             }
         };
 

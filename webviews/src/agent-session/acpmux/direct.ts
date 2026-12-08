@@ -17866,7 +17866,7 @@ export class AcpmuxDirectClient {
   /// scroll rail to be starting off to its max height if there truly are that many prompts in the chat").
   private promptCountAwaited(): number | undefined {
     const sessionId = this.selectedSessionId;
-    if (!sessionId || !this.promptHistoryBefore(sessionId)) return undefined;
+    if (!sessionId || this.promptIndexEndpointSupported || !this.promptHistoryBefore(sessionId)) return undefined;
     const index = this.promptIndex;
     if (
       index?.heads &&

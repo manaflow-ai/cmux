@@ -286,6 +286,90 @@ fn codex_native_cutoff_deduplicates_without_dropping_turns_past_200_cap() {
 }
 
 #[test]
+fn codex_zst_rollout_streams_with_zero_dom_and_reads_forked_from_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout-2026-11-26-01a219a6-child.jsonl.zst");
+    let mut raw = Vec::new();
+    writeln!(
+        raw,
+        "{}",
+        json!({
+            "type": "session_meta",
+            "timestamp": "2026-11-26T12:00:00.000Z",
+            "payload": {
+                "id": "01a219a6-child",
+                "forked_from_id": "01a219a5-parent"
+            }
+        })
+    )
+    .unwrap();
+    writeln!(raw, "{}", codex_event_user_line("archived zst prompt 1", "2026-11-26T12:00:01.000Z"))
+        .unwrap();
+    writeln!(raw, "{}", codex_event_user_line("archived zst prompt 2", "2026-11-26T12:00:02.000Z"))
+        .unwrap();
+
+    let compressed = zstd::encode_all(raw.as_slice(), 3).unwrap();
+    std::fs::write(&path, compressed).unwrap();
+
+    assert_eq!(read_codex_forked_from_id(&path).as_deref(), Some("01a219a5-parent"));
+    let scanned = scan_codex_zst(&path);
+    assert_eq!(scanned.entries.len(), 2);
+    assert_eq!(scanned.entries[0].text, "archived zst prompt 1");
+    assert_eq!(scanned.entries[1].text, "archived zst prompt 2");
+}
+
+#[test]
+fn pi_parallel_scan_matches_sequential_and_reads_parent_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pi-child.jsonl");
+    let mut f = File::create(&path).unwrap();
+    writeln!(
+        f,
+        "{}",
+        json!({
+            "type": "session",
+            "version": 3,
+            "id": "pi-child-1",
+            "parentSession": "/tmp/pi-parent.jsonl",
+            "timestamp": "2026-12-07T01:00:00.000Z"
+        })
+    )
+    .unwrap();
+    for i in 0..40 {
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-07T01:00:01.000Z",
+                "message": { "role": "user", "content": [{ "type": "text", "text": format!("pi prompt {i}") }] }
+            })
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            json!({
+                "type": "message",
+                "timestamp": "2026-12-07T01:00:02.000Z",
+                "message": { "role": "assistant", "content": [{ "type": "text", "text": format!("pi reply {i}") }] }
+            })
+        )
+        .unwrap();
+    }
+    f.flush().unwrap();
+    let len = f.metadata().unwrap().len();
+
+    assert_eq!(read_pi_parent_session(&path), Some(PathBuf::from("/tmp/pi-parent.jsonl")));
+    let seq = scan_pi_range_with_workers(&path, 0, len, 1);
+    assert_eq!(seq.len(), 40);
+    assert_eq!(seq[0].text, "pi prompt 0");
+    assert_eq!(seq[39].text, "pi prompt 39");
+    let par = scan_pi_range_with_workers(&path, 0, len, 4);
+    assert_eq!(par, seq);
+}
+
+#[test]
 fn disk_cache_warm_hit_incremental_append_and_truncation_invalidation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.jsonl");
