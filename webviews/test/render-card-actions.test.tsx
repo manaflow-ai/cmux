@@ -1,0 +1,242 @@
+import { afterAll, expect, test } from "bun:test";
+import { JSDOM, VirtualConsole } from "jsdom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { RenderActionPayload } from "../src/agent-session/acpmux/conversation/renderFrame";
+import { teardownDom } from "./support/domTeardown";
+
+const dom = new JSDOM("<!doctype html><div id=root></div>", {
+  url: "cmux-page://cmux.agent/index.html",
+  pretendToBeVisual: true,
+  virtualConsole: new VirtualConsole(),
+});
+const scope = globalThis as Record<string, unknown>;
+const replacements: Record<string, unknown> = {
+  window: dom.window,
+  document: dom.window.document,
+  location: dom.window.location,
+  navigator: dom.window.navigator,
+  HTMLElement: dom.window.HTMLElement,
+  Element: dom.window.Element,
+  Node: dom.window.Node,
+  customElements: dom.window.customElements,
+  MutationObserver: dom.window.MutationObserver,
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+  IntersectionObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+  addEventListener: dom.window.addEventListener.bind(dom.window),
+  removeEventListener: dom.window.removeEventListener.bind(dom.window),
+  requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+  cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+for (const key of Object.getOwnPropertyNames(dom.window))
+  if (/^(HTML|SVG|CSS|Shadow|Document|Mutation|KeyboardEvent)/.test(key) && !(key in scope))
+    replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
+const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
+Object.assign(scope, replacements);
+const host = dom.window.document.getElementById("root")!;
+let root: Root | undefined;
+
+afterAll(async () => {
+  act(() => root?.unmount());
+  await teardownDom(saved, { scope });
+});
+
+test("RenderCard works on cmux-page://cmux.agent, enables actions only for local chats, rejects non-opaque origins, and freezes resize during confirmation", async () => {
+  const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { canRender, renderFrameURL } = await import("../src/agent-session/acpmux/conversation/renderCardModel");
+
+  expect(canRender()).toBe(true);
+  expect(renderFrameURL()).toBe("cmux-page://cmux.agent/__artifact");
+
+  let resolvePending: (() => void) | undefined;
+  const received: RenderActionPayload[] = [];
+  const onAction = (payload: RenderActionPayload) =>
+    new Promise<void>((resolve) => {
+      received.push(payload);
+      resolvePending = resolve;
+    });
+
+  root = createRoot(host);
+  act(() => {
+    root!.render(
+      <RenderActionContext.Provider value={{ sessionId: "s-local", onAction }}>
+        <RenderCard call={{ title: "Dev Build", html: "<button data-cmux-open='http://127.0.0.1:17320/pr-1'>Open</button>" }} />
+      </RenderActionContext.Provider>,
+    );
+  });
+
+  const runBtn = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"))!;
+  act(() => runBtn.click());
+
+  const iframe = host.querySelector("iframe")!;
+  expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+  expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(iframe.getAttribute("allow")).toBe("");
+
+  const posted: unknown[] = [];
+  const target = iframe.contentWindow!;
+  target.postMessage = ((msg: unknown) => posted.push(msg)) as typeof target.postMessage;
+
+  // One-shot cmux-render-ready delivers html with actionsEnabled: true
+  act(() => {
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", { data: { type: "cmux-render-ready" }, source: target, origin: "null" }),
+    );
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", { data: { type: "cmux-render-ready" }, source: target, origin: "null" }),
+    );
+  });
+  expect(posted.length).toBe(1);
+  const initMsg = posted[0] as { actionsEnabled?: boolean; actionToken?: string };
+  expect(initMsg.actionsEnabled).toBe(true);
+  expect(typeof initMsg.actionToken).toBe("string");
+  expect(initMsg.actionToken!.length).toBeGreaterThanOrEqual(16);
+
+  // Non-opaque origin is rejected (even with valid token)
+  act(() => {
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "open-url", url: "http://127.0.0.1:17320/evil" },
+        source: target,
+        origin: "https://evil.example",
+      }),
+    );
+  });
+  expect(received).toEqual([]);
+
+  // Opaque origin WITHOUT per-mount capability token (or wrong token) is rejected (defeats raw postMessage spoofing)
+  act(() => {
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-action", action: "run-command", command: "echo forged-no-token" },
+        source: target,
+        origin: "null",
+      }),
+    );
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-action", token: "wrong-token", action: "run-command", command: "echo forged-bad-token" },
+        source: target,
+        origin: "null",
+      }),
+    );
+  });
+  expect(received).toEqual([]);
+
+  // Opaque origin WITH valid capability token forwards once, blocks concurrent second action, and freezes resize while pending
+  act(() => {
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "cmux open http://127.0.0.1:17320/pr-1" },
+        source: target,
+        origin: "null",
+      }),
+    );
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-action", token: initMsg.actionToken, action: "run-command", command: "echo concurrent-blocked" },
+        source: target,
+        origin: "null",
+      }),
+    );
+    dom.window.dispatchEvent(
+      new dom.window.MessageEvent("message", {
+        data: { type: "cmux-render-size", height: 900 },
+        source: target,
+        origin: "null",
+      }),
+    );
+  });
+  expect(received).toEqual([{ action: "run-command", command: "cmux open http://127.0.0.1:17320/pr-1" }]);
+  expect(iframe.style.height).toBe("120px");
+
+  // Nothing was posted back to the iframe (void fire-and-forget)
+  await act(async () => {
+    resolvePending?.();
+    await Promise.resolve();
+  });
+  expect(posted.length).toBe(1);
+
+  // Load #1 (bootstrap) and Load #2 (document.close()) keep the iframe mounted; Load #3 unmounts it
+  act(() => void iframe.dispatchEvent(new dom.window.Event("load")));
+  expect(host.querySelector("iframe")).not.toBeNull();
+  act(() => void iframe.dispatchEvent(new dom.window.Event("load")));
+  expect(host.querySelector("iframe")).not.toBeNull();
+  act(() => void iframe.dispatchEvent(new dom.window.Event("load")));
+  expect(host.querySelector("iframe")).toBeNull();
+});
+
+test("Pinned artifact from another session or missing sourceSessionId fails closed (actionsEnabled: false)", async () => {
+  const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
+  const { RenderActionContext, ranRenders, rememberRanRender, renderRunKey } = await import(
+    "../src/agent-session/acpmux/conversation/renderFrame"
+  );
+
+  for (const sourceSessionId of ["s-remote-other", undefined]) {
+    const called: unknown[] = [];
+    const html = `<script>1</script><button data-cmux-run='id'>Go ${sourceSessionId ?? "missing"}</button>`;
+    act(() => {
+      root!.render(
+        <RenderActionContext.Provider
+          value={{
+            sessionId: "s-local",
+            onAction: async (payload) => {
+              called.push(payload);
+            },
+          }}
+        >
+          <ArtifactPanel
+            artifact={{ kind: "html", lang: "html", code: html }}
+            pinned
+            sourceSessionId={sourceSessionId}
+            onClose={() => {}}
+          />
+        </RenderActionContext.Provider>,
+      );
+    });
+
+    const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Run")!;
+    act(() => runBtn.click());
+
+    const iframe = host.querySelector("iframe")!;
+    const target = iframe.contentWindow!;
+    const posted: unknown[] = [];
+    target.postMessage = ((msg: unknown) => posted.push(msg)) as typeof target.postMessage;
+
+    act(() => {
+      dom.window.dispatchEvent(
+        new dom.window.MessageEvent("message", { data: { type: "cmux-render-ready" }, source: target, origin: "null" }),
+      );
+      dom.window.dispatchEvent(
+        new dom.window.MessageEvent("message", {
+          data: { type: "cmux-render-action", action: "run-command", command: "id" },
+          source: target,
+          origin: "null",
+        }),
+      );
+    });
+
+    expect((posted[0] as { actionsEnabled?: boolean }).actionsEnabled).toBe(false);
+    expect(called).toEqual([]);
+  }
+
+  // renderRunKey hashes html (does not store raw blobs) and rememberRanRender stays bounded at 256
+  const huge = "x".repeat(50_000);
+  const key = renderRunKey("s-local", huge);
+  expect(key.length).toBeLessThan(128);
+  for (let i = 0; i < 300; i++) {
+    rememberRanRender(renderRunKey("s-local", `doc-${i}`));
+  }
+  expect(ranRenders.size).toBeLessThanOrEqual(256);
+});

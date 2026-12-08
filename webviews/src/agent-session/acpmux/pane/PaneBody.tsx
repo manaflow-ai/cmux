@@ -1824,6 +1824,7 @@ export function drawPaneBody({
             versions={artifactVersionList}
             pinned={!!artifact.pinned}
             sourceTitle={artifact.sourceTitle}
+            sourceSessionId={artifact.sessionId}
             onPinChange={
               artifact.sessionId
                 ? (pinned) =>

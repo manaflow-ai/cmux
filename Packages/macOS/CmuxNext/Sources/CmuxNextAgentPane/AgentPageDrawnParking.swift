@@ -239,7 +239,7 @@ extension AgentPaneView: DrawnParkable {
     func wentAwayDrawn() {
         chromiumMoveWait?.deadline.cancel(); chromiumMoveWait = nil; chromiumMove = nil; movedPageWaiters = []
         if holdsPageAway, !drawsUnseenForHold, !documentCover.heldPageAway { pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false }
-        dictation.handle(.stop); popupHostStorage?.dismiss(); page?.setDrawnAway(true); transportPacer?.visibilityChanged(); toastAvoidanceMoved()
+        dictation.handle(.stop); popupHostStorage?.dismiss(); model.modalHost.dismissActiveConfirmation(); page?.setDrawnAway(true); transportPacer?.visibilityChanged(); toastAvoidanceMoved()
         if let page { PageWebView.syncChromiumVisibility(in: page) }
         page?.chromiumWindowMoved()
     }
