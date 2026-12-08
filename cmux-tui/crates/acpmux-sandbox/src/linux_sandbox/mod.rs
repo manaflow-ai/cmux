@@ -52,7 +52,7 @@ pub fn scrub_loader_env(command: &mut tokio::process::Command) {
     let keys: Vec<_> = std::env::vars_os()
         .map(|(k, _)| k)
         .chain(command.as_std().get_envs().map(|(k, _)| k.to_owned()))
-        .filter(|k| crate::linux_sandbox::keeper::loader_env_key(&k.to_string_lossy()))
+        .filter(|k| loader_env_key(&k.to_string_lossy()))
         .collect();
     for key in keys {
         command.env_remove(key);
