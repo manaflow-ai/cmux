@@ -44,6 +44,8 @@ struct TerminalFrameOwnership {
     /// Tests: what ``TerminalSurfaceView/aheadIsDrawn`` answers (false: a renderer that never draws the frame of the
     /// size drawn ahead); nil: what Ghostty says.
     var aheadDrawnForTests: Bool?
+    /// `debug.motion`'s trace: sizes that showed before their PTY had the grid (``TerminalGridAheadTrace``).
+    var gridTrace = TerminalGridAheadTrace()
     #endif
 }
 

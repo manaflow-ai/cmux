@@ -5,7 +5,7 @@ A split at 60 Hz whose old terminal keeps a picture of its old size for 3 frames
 picture for 2 frames: the act's row must say 3 and 2. A split whose terminals are right in the change's frame must say
 0. A key after which no pane rect changes must fail the take, never give a zero.
 
-A terminal row of 15, 16, 17 or 20 values: `covered` is the 16th value of a row of 16 or 17, `commit waits` the 17th
+A terminal row of 15, 16, 17, 19 or 20 values: `covered` is the 16th value of a row of 16, 17 or 19, `commit waits` the 17th
 of a row of 17 (a row of 16 is of an app that has no such wait: NOT IN THIS APP), and the pause values are those of a
 row of 20 only. A sample's `busy` is the main time of its frame. `--compare` reads report folders that the test makes
 with `measure` in a temporary folder: a value that a label does not have must print as NOT MEASURED.
@@ -328,6 +328,28 @@ class Numbers(unittest.TestCase):
         totals = TOOL.totals_of(report["acts"])
         self.assertEqual(totals["wait_taken"], {"split": {"wait_taken_acts": 1, "acts": 1, "wait_ticks": 3}, "close": {"wait_taken_acts": 0, "acts": 1, "wait_ticks": 0}})
         self.assertEqual((TOOL.waits_words(totals["wait_taken"]), TOOL.waits_words(NO)), ("split 1/1, close 0/1", "NOT IN THIS APP"))
+        # Rows of 17 values have no `ahead of grid`: NOT MEASURED in each act, in the totals and in the line.
+        self.assertEqual((split["ahead_of_grid_presents"], split["ahead_of_grid_longest_ms"], totals["ahead_of_grid"], report["stats"]["ahead_columns"]),
+                         (NM, NM, NM, False))
+        self.assertEqual(TOOL.ahead_words(totals["ahead_of_grid"], 16.7), NM)
+
+    def test_a_size_that_showed_before_its_pty_had_the_grid(self):
+        # Rows of 19 values: `covered` and `commit waits` as in a row of 17, then each terminal's presents of a size
+        # whose own grid still waited and the longest such time, both cumulative. The split's window raises the first
+        # terminal's count from 1 to 3 (and its longest time to 9.5 ms); the close's raises nothing.
+        frames, acts = fixed_app()
+        frames = more(frames, lambda index, at: ([3, 9.5] if index >= 21 else [1, 2.0]) if at == 0 else [0, 0.0])
+        report = TOOL.analyze(frames, {"acts": acts, "scale": 1})
+        self.assertEqual(report["failures"], [])
+        split, close = report["acts"]
+        self.assertEqual((split["ahead_of_grid_presents"], split["ahead_of_grid_longest_ms"], close["ahead_of_grid_presents"], close["ahead_of_grid_longest_ms"]),
+                         (2, 9.5, 0, 9.5))
+        # A row of 19 values keeps `covered` and `commit waits` where a row of 17 has them.
+        self.assertEqual((split["wait_taken"], split["wait_ticks"], split["covered_frames"], report["stats"]["ahead_columns"]), (True, 3, 0, True))
+        totals = TOOL.totals_of(report["acts"])
+        self.assertEqual(totals["ahead_of_grid"], {"presents": 2, "longest_ms": 9.5})
+        self.assertEqual(TOOL.ahead_words(totals["ahead_of_grid"], 16.7), "2 presents, longest 9.5 ms")
+        self.assertEqual(TOOL.ahead_words({"presents": 2, "longest_ms": 25.0}, 16.7), "2 presents, longest 25.0 ms FLAG: over one refresh of 16.7 ms")
         # A terminal whose pane was there before the key with no row of its own has no count to start from.
         for sample in frames["samples"][:21]:
             sample["terminal"] = []

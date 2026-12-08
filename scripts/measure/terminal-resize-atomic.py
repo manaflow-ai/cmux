@@ -78,11 +78,19 @@ The sources, and their limits:
           terminal judged in each act; `two traces` = the splits' trace judges the first terminal only
           (`terminals_judged` in each row) and a second trace, started after the splits, has the closes; then
           `new_pane_empty` is NOT MEASURED (the movie's `new_pane_first_ink` is still there).
-  rows    a terminal row has 15, 16, 17 or 20 values. 15: an older app. The row ends at `host frame`. 16: an app
+  rows    a terminal row has 15, 16, 17, 19 or 20 values. 15: an older app. The row ends at `host frame`. 16: an app
           with the newer trace and without the fix. The 16th value is `covered`. 17: the fixed app. The 16th value
-          is `covered` and the 17th is `commit waits`. 20: one older measurement build with an output pause. It has
-          5 pause values after `host frame`, and no `covered` and no `commit waits`. A row of another length is
-          read as a row of 15.
+          is `covered` and the 17th is `commit waits`. 19: an app whose resizes wait for no program. A row of 17
+          and 2 more values, `ahead of grid presents` and `ahead of grid longest ms` (below). 20: one older
+          measurement build with an output pause. It has 5 pause values after `host frame`, and no `covered` and no
+          `commit waits`. A row of another length is read as a row of 15.
+  ahead   the 18th and 19th values of a row of 19, each terminal's own and cumulative: the frames of a new size that
+          showed while that size's own grid still waited for its display refresh (the app sends a terminal one grid
+          per refresh), so the size showed before its PTY had the grid, and the longest time from such a frame to the
+          next grid that went. Each act has `ahead_of_grid_presents` and `ahead_of_grid_longest_ms` (the longest so
+          far, at the act's settled frame); `totals.ahead_of_grid` has the sum and the longest, and the run's line
+          says FLAG when the longest is over the trace's frame time (one refresh). It fails no take. Rows of 15, 16,
+          17 or 20 values: NOT MEASURED.
   covered the 16th value of a row of 16 or 17, 0 or 1. It is 1 while the terminal's own layer is hidden: an unzoom
           shows the pane's LAST picture, at its old size, in the terminal's place for the whole motion. Then the
           size in the row is not what the screen shows. Each act has `covered_frames` and `wrong_picture_frames`
@@ -392,8 +400,10 @@ def frame_state(sample, scale, tolerance_px, insets=(0.0, 0.0, 0.0, 0.0)):
         # 5 values of an app with TerminalOutputPause (20: output paused, then 4 counters). `covered` and `waits` are
         # None when the row does not have them.
         values = len(row) if row else 0
-        state["covered"] = bool(row[15]) if values in (16, 17) else None
-        state["waits"] = int(row[16]) if values == 17 else None
+        state["covered"] = bool(row[15]) if values in (16, 17, 19) else None
+        state["waits"] = int(row[16]) if values in (17, 19) else None
+        # The 18th and 19th values of a row of 19: the presents of a size before its PTY had the grid, the longest ms.
+        state["ahead"] = (int(row[17]), float(row[18])) if values == 19 else None
         state["paused"] = values == 20 and bool(row[15])
         state["pause_counters"] = [int(v) for v in row[16:20]] if values == 20 else None
     signature = tuple(sorted((pane, *state["shown"], *state["host"]) for pane, state in panes.items() if state["shows"]))
@@ -469,6 +479,23 @@ def waits_of(rows):
             one["acts"] += 1
             one["wait_ticks"] += row.get("wait_ticks") or 0
     return found or (NOT_IN_THIS_APP if rows and all(row.get("wait_taken") == NOT_IN_THIS_APP for row in rows) else NOT_MEASURED)
+
+
+def ahead_of(rows):
+    """`totals.ahead_of_grid` over the rows that have the count: {"presents", "longest_ms"}, or NOT MEASURED."""
+    have = [row for row in rows if isinstance(row.get("ahead_of_grid_presents"), int)]
+    if not have:
+        return NOT_MEASURED
+    return {"presents": sum(row["ahead_of_grid_presents"] for row in have),
+            "longest_ms": round(max(float(row["ahead_of_grid_longest_ms"]) for row in have), 2)}
+
+
+def ahead_words(found, frame_ms):
+    """`totals.ahead_of_grid` in a line: the presents, the longest time, and FLAG when it is over one refresh."""
+    if not isinstance(found, dict):
+        return str(found)
+    over = isinstance(frame_ms, (int, float)) and found["longest_ms"] > frame_ms
+    return f"{found['presents']} presents, longest {found['longest_ms']} ms" + (f" FLAG: over one refresh of {frame_ms} ms" if over else "")
 
 
 def waits_words(found):
@@ -556,6 +583,10 @@ def analyze(trace, take, ink=None):
     waits = [{pane: p["waits"] for pane, p in panes.items() if p["waits"] is not None} for panes, _, _ in states]
     wait_columns = any(waits)
     no_wait = NOT_IN_THIS_APP if covered_columns else NOT_MEASURED
+    # `ahead of grid` (the 18th and 19th values of a row of 19): each terminal's presents of a size whose own grid
+    # still waited, and the longest time to the next grid that went. Both cumulative.
+    ahead = [{pane: p["ahead"] for pane, p in panes.items() if p["ahead"] is not None} for panes, _, _ in states]
+    ahead_columns = any(ahead)
     # The host's samples of the take (the script's clock), or None for a take that has no record of the host.
     host = take.get("host")
     beside = [sample for sample in host.get("samples") or [] if isinstance(sample, dict) and isinstance(sample.get("t_s"), (int, float))] \
@@ -649,6 +680,16 @@ def analyze(trace, take, ink=None):
             row["wait_taken"], row["wait_ticks"] = ticks > 0, ticks
         else:
             row["wait_taken"] = row["wait_ticks"] = no_wait
+        if ahead_columns:
+            # As the wait: each judged terminal of the settled frame against its count before the key.
+            presents = 0
+            for pane, (count, _) in ahead[settled].items():
+                earlier = next((ahead[i][pane][0] for i in range(start - 1, -1, -1) if pane in ahead[i]), None)
+                presents += max(0, count - (earlier or 0))
+            row["ahead_of_grid_presents"] = presents
+            row["ahead_of_grid_longest_ms"] = max((longest for _, longest in ahead[settled].values()), default=0.0)
+        else:
+            row["ahead_of_grid_presents"] = row["ahead_of_grid_longest_ms"] = NOT_MEASURED
         motion = act.get("motion_ms")
         row["motion_ms"] = motion
         row["key_to_final_ms"] = round(max(row["key_to_settled_ms"], row["key_to_change_ms"] + motion), 1) if motion is not None else row["key_to_settled_ms"]
@@ -743,7 +784,9 @@ def analyze(trace, take, ink=None):
              # True: the terminal rows have `covered` (16 or 17 values). A covered frame before the first key is not at rest.
              "covered_columns": covered_columns, "rest_covered_frames": sum(covered[:first_key]) if covered_columns else NOT_MEASURED,
              # True: the terminal rows have `commit waits` (17 values). True: the samples have `busy`.
-             "wait_columns": wait_columns, "busy_columns": busy_columns}
+             "wait_columns": wait_columns, "busy_columns": busy_columns,
+             # True: the terminal rows have `ahead of grid` (19 values).
+             "ahead_columns": ahead_columns}
     # The main time of each frame that is in no act's window (before the first key, after each settled frame).
     at_rest = [round(value, 2) for at, value in enumerate(busy) if value is not None and at not in in_acts]
     stats["main_ms_per_frame_rest"] = frame_spread(at_rest) if busy_columns else NOT_MEASURED
@@ -783,6 +826,8 @@ def totals_of(rows, rest=()):
            "wrong_picture_frames": sum(row.get("wrong_picture_frames", row["size_mismatch_frames"]) for row in good),
            # The acts that took a wait (`commit waits` went up), of the acts of each type: `wait_taken_acts` of `acts`.
            "wait_taken": waits_of(good),
+           # The frames of a new size that showed before their PTY had the grid, and the longest such time.
+           "ahead_of_grid": ahead_of(good),
            # The main time of each frame, of the acts' windows (key to settled frame) and at rest, each run together.
            "main_ms_per_frame": frame_spread(value for row in good for value in row.get("main_ms_per_frame_values") or []),
            "main_ms_per_frame_rest": frame_spread(rest or [])}
@@ -1673,7 +1718,8 @@ def summary(report, run):
     said = (f"acts {totals.get('acts_measured')}/{totals.get('acts')}, frames {totals.get('frames')}, size_mismatch_frames {totals.get('size_mismatch_frames')} "
             f"(request {totals.get('request_frames')}, layer {totals.get('layer_mismatch_frames')}, px {totals.get('px_mismatch_frames')}), "
             f"covered_frames {totals.get('covered_frames')}, wrong_picture_frames {totals.get('wrong_picture_frames')}, "
-            f"wait taken {waits_words(totals.get('wait_taken'))}, empty_pane_frames {totals.get('empty_pane_frames')}, "
+            f"wait taken {waits_words(totals.get('wait_taken'))}, ahead of grid {ahead_words(totals.get('ahead_of_grid'), traces[0].get('median_frame_ms'))}, "
+            f"empty_pane_frames {totals.get('empty_pane_frames')}, "
             f"lag p50 {totals.get('lag_frames_p50')} max {totals.get('max_lag_frames')} frames / {totals.get('max_lag_ms')} ms, "
             f"key_to_final p50 {totals.get('key_to_final_ms_p50')} ms max {totals.get('key_to_final_ms_max')} ms, dropped {totals.get('dropped_frames')}, "
             f"blank_frames {totals.get('blank_frames')}, frame {traces[0].get('median_frame_ms')} ms, "
@@ -1717,7 +1763,8 @@ def summary(report, run):
 
 def table(report):
     columns = ("label", "by", "panes", "terminals_judged", "key_to_change_ms", "lag_frames", "lag_ms", "size_mismatch_frames", "request_frames",
-               "layer_mismatch_frames", "px_mismatch_frames", "covered_frames", "wrong_picture_frames", "wait_taken", "wait_ticks", "mismatched_terminals",
+               "layer_mismatch_frames", "px_mismatch_frames", "covered_frames", "wrong_picture_frames", "wait_taken", "wait_ticks", "ahead_of_grid_presents",
+               "ahead_of_grid_longest_ms", "mismatched_terminals",
                "empty_pane_frames", "motion_ms", "key_to_settled_ms", "key_to_final_ms", "dropped_frames", "blank_frames", "new_pane_empty_frames", "new_pane_empty_ms",
                "new_pane_first_ink_ms", "paused_terminals", "paused_frames_max", "pause_ms_max", "pauses_not_ended_with_the_motion",
                "main_stall_max_ms", "main_stall_frames", "main_ms_per_frame", "build_beside")
