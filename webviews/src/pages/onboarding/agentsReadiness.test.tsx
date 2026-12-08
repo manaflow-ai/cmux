@@ -83,12 +83,27 @@ async function mount(
 test("one list of harnesses: each agent once, no GitHub row", () => {
   for (const fixture of Object.keys(READINESS) as ReadinessFixture[]) {
     const html = render(fixture);
-    expect(count(html, 'class="onb-agent-list"')).toBe(1);
+    expect(count(html, 'class="onb-agent-list"')).toBeGreaterThanOrEqual(1);
     for (const agent of ["claude", "codex", "gemini", "opencode"])
       expect(count(html, `class="onb-agent" data-agent="${agent}"`)).toBe(1);
     expect(html).not.toContain('data-agent="github"');
     expect(html).not.toContain('data-ready-family="github"');
   }
+});
+
+// Leo: "should the thing show other ones like gemini ? to install/connect".
+test("supported but not installed shows Install under More agents; installed never does", () => {
+  const html = render("fresh");
+  const store = new OnboardingStore(null, stateFor("fresh", "install"));
+  const page = renderToStaticMarkup(<OnboardingPage store={store} strings={strings} />);
+  const more = page.slice(page.indexOf('data-group="more"'));
+  expect(page).toContain(strings.t("onboarding.agents.more"));
+  expect(more).toContain('data-agent="codex"');
+  expect(row(page, "codex")).toContain('data-ready-action="install"');
+  // Installed rows sit above the group and never offer Install.
+  expect(page.indexOf('data-agent="claude"')).toBeLessThan(page.indexOf('data-group="more"'));
+  expect(row(page, "claude")).not.toContain('data-ready-action="install"');
+  expect(html).not.toContain('data-group="more"');
 });
 
 // Leo: "i saw "install" for claude and codex and it was a bit weird since they were already installed".

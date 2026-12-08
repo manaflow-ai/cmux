@@ -262,34 +262,48 @@ export function AgentsStep({
   const rows = agents?.rows ?? [];
   const readyFor = (family: string | null) =>
     family == null ? undefined : readiness?.rows.find((ready) => ready.family === family);
+  // Installed agents on top; below them, under "More agents", the ones cmux can install that are not on this Mac
+  // (Leo: "should the thing show other ones like gemini ? to install/connect"). An install moves its row up.
+  const missing = (row: AgentRow) => row.install != null && row.install.state !== "installed";
+  const found = rows.filter((row) => !missing(row));
+  const more = rows.filter(missing);
+  const renderRow = (row: AgentRow) => {
+    // A row acpmux could not check keeps its own Sign In, not the provider's state.
+    const ready = readiness && !row.problem ? readyFor(agentFamily(row.id)) : undefined;
+    return ready && readiness ? (
+      <ReadinessListRow
+        key={row.id}
+        ready={ready}
+        look={look}
+        readiness={readiness}
+        name={row.name}
+        agentId={row.id}
+        mark={
+          row.icon == null ? (
+            <AgentMark agent={row.id} size={24} />
+          ) : (
+            <HostIcon image={row.icon} className="onb-agent-icon" />
+          )
+        }
+      />
+    ) : (
+      <AgentListRow key={row.id} row={row} look={look} />
+    );
+  };
   return (
     <div className="onb-agents">
       <div className="onb-scroll">
-        <ul className="onb-agent-list" data-look={look} hidden={rows.length === 0}>
-          {rows.map((row) => {
-            // A row acpmux could not check shows its problem and its own Sign In, not the provider's state.
-            const ready = readiness && !row.problem ? readyFor(agentFamily(row.id)) : undefined;
-            return ready && readiness ? (
-              <ReadinessListRow
-                key={row.id}
-                ready={ready}
-                look={look}
-                readiness={readiness}
-                name={row.name}
-                agentId={row.id}
-                mark={
-                  row.icon == null ? (
-                    <AgentMark agent={row.id} size={24} />
-                  ) : (
-                    <HostIcon image={row.icon} className="onb-agent-icon" />
-                  )
-                }
-              />
-            ) : (
-              <AgentListRow key={row.id} row={row} look={look} />
-            );
-          })}
+        <ul className="onb-agent-list" data-look={look} hidden={found.length === 0}>
+          {found.map(renderRow)}
         </ul>
+        {more.length > 0 && (
+          <>
+            <p className="onb-agents-more">{strings.t("onboarding.agents.more")}</p>
+            <ul className="onb-agent-list" data-look={look} data-group="more">
+              {more.map(renderRow)}
+            </ul>
+          </>
+        )}
       </div>
       <output className="onb-status" aria-live="polite">
         {status ?? ""}

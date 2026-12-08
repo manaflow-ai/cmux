@@ -82,11 +82,11 @@ import Testing
         ]}
         """)
         let rows = await harnesses.agentSignIns(recheck: false)
-        #expect(rows.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
+        #expect(rows.filter { $0.installed }.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
         #expect(rows.prefix(2).map(\.name) == ["Claude Code", "Codex"])
-        #expect(rows.last?.name == "My Agent")
+        #expect(rows.filter { $0.installed }.last?.name == "My Agent")
         #expect(rows.map(\.auth) == [.unknown, .signedIn, .unknown, .unknown, .expired])
-        #expect(rows.allSatisfy { $0.installed }, "listed is installed: the model picker's list")
+        #expect(rows.filter { $0.installed }.count == 5, "listed is installed: the model picker's list")
         #expect(rows[0].brand != nil)
     }
 
@@ -138,7 +138,7 @@ import Testing
     @Test func aDaemonWithoutHealthListsEveryHarnessAsUnknown() async {
         let (harnesses, _) = await make(health: nil)
         let rows = await harnesses.agentSignIns(recheck: false)
-        #expect(rows.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
+        #expect(rows.filter { $0.installed }.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
         #expect(rows.allSatisfy { $0.auth == .unknown })
         #expect(rows.first { $0.id == "broken" }?.problem == "launcher failed", "a harness that cannot start is listed with why")
     }
@@ -197,12 +197,16 @@ import Testing
         {"harnesses":[{"id":"codex","path":null,"version":null,"auth":"signedIn"}]}
         """)
         let rows = await harnesses.agentSignIns(recheck: false)
-        #expect(rows.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
-        #expect(rows.allSatisfy { $0.installed })
+        #expect(rows.filter { $0.installed }.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
+        #expect(rows.filter { $0.installed }.count == 5)
+        // Supported but not found: Install (under "More agents"); installed never offers it.
+        #expect(rows.filter { !$0.installed }.map(\.id) == ["antigravity", "opencode", "pi"])
+        #expect(rows.filter { !$0.installed }.allSatisfy { $0.installPage != nil && !$0.offersSignIn })
+        #expect(rows.filter { $0.installed }.allSatisfy { !OnboardingAgent.installPages.keys.contains($0.id) || $0.offersSignIn || $0.auth == .signedIn })
 
         let (none, _) = await make(health: #"{"harnesses":[]}"#)
         let found = await none.agentSignIns(recheck: false)
-        #expect(found.allSatisfy { $0.installed }, "an empty health answer hides nothing the list has")
+        #expect(found.filter { $0.installed }.count == 5, "an empty health answer hides nothing the list has")
         #expect(found.first { $0.id == "claude" }?.offersSignIn == true)
     }
 
@@ -218,8 +222,8 @@ import Testing
             openTerminal: { _ in true },
             accountsCall: { _, _, _ in throw AcpmuxRPCError(code: -32601, message: "method not found") })
         let rows = await harnesses.agentSignIns(recheck: false)
-        #expect(rows.map(\.id) == ["claude", "codex"])
-        #expect(rows.map(\.installed) == [true, false])
+        #expect(rows.map(\.id) == ["claude", "codex", "antigravity", "opencode", "pi"])
+        #expect(rows.map(\.installed) == [true, false, false, false, false])
     }
 
     /// With no answer from the agents service (no acpmux, or a daemon that did not list), nothing
@@ -297,7 +301,7 @@ import Testing
         health.answer = nil
         #expect(await harnesses.agentSignIns(recheck: false).prefix(2).map(\.auth) == [.expired, .signedIn])
         let rechecked = await harnesses.agentSignIns(recheck: true)
-        #expect(rechecked.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
+        #expect(rechecked.filter { $0.installed }.map(\.id) == ["claude", "codex", "gemini", "broken", "mine"])
         #expect(rechecked.allSatisfy { $0.auth == .unknown })
         #expect(harnesses.health.isEmpty)
     }

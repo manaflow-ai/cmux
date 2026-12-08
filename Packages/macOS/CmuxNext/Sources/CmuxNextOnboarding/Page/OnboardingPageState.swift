@@ -432,7 +432,7 @@ extension OnboardingPageState {
             AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false, problem: nil,
                      icon: images.agent(agent, source: model.source), install: install(model.installs[agent.id], page: agent.installPage))
         }
-        return Agents(rows: OnboardingAgent.claudeAndCodexFirst(installed + installable) { $0.id }, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
+        return Agents(rows: OnboardingAgent.claudeAndCodexFirst(installed) { $0.id } + OnboardingAgent.claudeAndCodexFirst(installable) { $0.id }, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
     }
 
     nonisolated static func install(_ install: AgentsStepModel.Install?, page: URL?) -> Install {

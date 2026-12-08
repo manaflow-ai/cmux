@@ -36,14 +36,13 @@ extension SettingsHarnesses: AgentSignInSource {
         }
         // acpmux lists Claude Code or Codex only once it finds them: one its answer has no row for is not
         // here, and the step offers to install it. With no answer, nothing is known to be missing.
-        let absent = !listAnswered ? [] : OnboardingAgent.installPages.keys.sorted().filter { id in !rows.contains { $0.id == id } }.map { id in
+        let installs = OnboardingAgent.claudeAndCodexFirst(OnboardingAgent.installPages.keys.sorted()) { $0 }
+        let absent = !listAnswered ? [] : installs.filter { id in !rows.contains { $0.id.lowercased() == id } }.map { id in
             OnboardingAgent(id: id, name: AgentBrandCatalog.agents.first { $0.id == id }?.name ?? id,
                             brand: AgentBrandCatalog.brand(for: id)?.rawValue, auth: .unknown, installed: false)
         }
-        // Claude Code and Codex (the agents cmux installs) first, installed or not, then the rest by id.
-        let front = OnboardingAgent.installPages.keys.sorted()
-        let all = listed + absent
-        return front.flatMap { id in all.filter { $0.id == id } } + all.filter { !front.contains($0.id) }
+        // Claude Code and Codex first, then the rest as listed.
+        return OnboardingAgent.claudeAndCodexFirst(listed + absent) { $0.id }
     }
 
     /// What is wrong with `row`, as the list or its health check says (nil for nothing): the one text Settings and
