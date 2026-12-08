@@ -13,9 +13,9 @@ matrix value. A label picked by a condition (`vars.CI_CLOUD_OVERFLOW_SAVED && 'a
 passed in as a dispatch input is still a label written down: on 2026-10-30 Fast checks named
 `blacksmith-32vcpu-ubuntu-2404` that way and only a re-dispatch could move it.
 
-PINNED lists the jobs that still fail the rule on main, each with why it moves in its own PR (most
-are signing jobs, which must name an ephemeral label literally). It only shrinks: a job not in it
-fails, and an entry whose job no longer fails (or no longer exists) fails too, so it is removed.
+PINNED lists jobs with a documented reason to use a literal label. Signing jobs that require an
+ephemeral label keep an explicit pin. Stale entries fail the test and must be removed as jobs move
+to a pool.
 """
 
 from __future__ import annotations
@@ -178,8 +178,10 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'publish'}),
     'sdk-bootstrap-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
-    'sdk-release-cut.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
-     {'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar', 'publish-python-wheel', 'publish-python-sdist'}),
+    'sdk-release-cut.yml': ('tag revalidation and creation use the one-job secret JIT label for the protected SDK release environment; '
+                            'GitHub OIDC provenance jobs move to fromJSON(vars.RUNNER_POOLS).provenance',
+     {'revalidate-tags', 'cut-tags', 'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar',
+      'publish-python-wheel', 'publish-python-sdist'}),
     'tui-publish-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'tui-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
@@ -283,7 +285,6 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'risk-tier.yml': {'evidence'},
     'screen-stream-eval-dispatch.yml': {'dispatch'},
     'sdk-bootstrap-crates.yml': {'publish-sdk', 'publish-sidebar'},
-    'sdk-release-cut.yml': {'cut-tags'},
     'stale-agent-prs.yml': {'stale-agent-prs'},
     'test-e2e.yml': {'runner'},
     'test-ios.yml': {'ios-simulator-cache-seed', 'runner'},
@@ -406,6 +407,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.admit.outputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertIn("cmux-linux", runs_on)
+
+    def test_sdk_tag_revalidation_uses_the_tag_cut_runner(self) -> None:
+        path = WORKFLOWS / "sdk-release-cut.yml"
+        sdk_jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(sdk_jobs["revalidate-tags"]["runs-on"], sdk_jobs["cut-tags"]["runs-on"])
 
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}
