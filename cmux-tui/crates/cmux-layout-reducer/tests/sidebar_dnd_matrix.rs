@@ -5,7 +5,9 @@
 //! A cell is run the way a drag runs: the document's rows without the dragged ones, the acceptance
 //! table of the drag (`drag_begin`), the slots of those rows, the drop geometry's answer for the
 //! pointer, and the move it names applied by the reducer. The cell is green when the rows rest
-//! where the table says and the offered gap named that place.
+//! where the table says and the offered gap named that place. One place is asked with the card's
+//! edges first, as the app asks it: the strip under a group's last member, where a card resting in
+//! the gap is inside the group and a card past it is outside.
 //!
 //! The wanted results come from one model of the rules (`data/sidebar_dnd_matrix_model.py`, which
 //! does not read this crate), so a cell is a second opinion on the reducer and not a copy of it.
@@ -327,13 +329,14 @@ fn table(doc: &Doc, rows: &[Row], dragged: &[ItemId]) -> BTreeMap<String, Accept
     accept::drag_begin(doc, rows, dragged)
 }
 
-/// What the geometry the app asks on every move answers (`sidebar_drag_geometry`, the op itself).
-fn moving_target(
+/// The request the app sends the geometry it asks on every move (`sidebar_drag_geometry`, the op
+/// itself), with one question.
+fn moving_request(
     slots: &[Slot],
     table: &BTreeMap<String, Acceptance>,
-    y: f64,
-) -> (Option<Target>, Option<String>) {
-    let request = moving::Request {
+    query: moving::Query,
+) -> moving::Request {
+    moving::Request {
         slots: slots
             .iter()
             .map(|slot| moving::Slot {
@@ -372,10 +375,18 @@ fn moving_target(
             leading: 0.0,
             width: WIDTH,
         }),
-        queries: vec![moving::Query::Hit { x: POINTER_X, y }],
-    };
-    let reply = moving::respond(&request);
-    match reply.answers.into_iter().next() {
+        queries: vec![query],
+    }
+}
+
+/// What that geometry answers for the pointer at `y`.
+fn moving_target(
+    slots: &[Slot],
+    table: &BTreeMap<String, Acceptance>,
+    y: f64,
+) -> (Option<Target>, Option<String>) {
+    let request = moving_request(slots, table, moving::Query::Hit { x: POINTER_X, y });
+    match moving::respond(&request).answers.into_iter().next() {
         Some(moving::Answer::Hit { hit: Some(hit), .. }) => {
             let hit = *hit;
             let target = hit.target.map(|t| Target {
@@ -391,8 +402,36 @@ fn moving_target(
     }
 }
 
-/// What the geometry kept for the whole drag answers (`sidebar_drop_geometry`).
-fn kept_target(slots: &[Slot], table: &BTreeMap<String, Acceptance>, y: f64) -> Option<Target> {
+/// The y that geometry hit-tests a resting card at (`edge_y`).
+fn moving_edge_y(
+    slots: &[Slot],
+    table: &BTreeMap<String, Acceptance>,
+    card: &Resting,
+) -> Option<f64> {
+    let query = moving::Query::EdgeY {
+        top: card.top,
+        bottom: card.bottom,
+        x: POINTER_X,
+        moving_up: false,
+        gap_y: Some(card.gap_y),
+        gap_height: card.gap_height,
+        current: Some(moving::Target {
+            section: card.section.clone(),
+            parent: card.parent.clone(),
+            before: None,
+            after: card.after.clone(),
+            index: None,
+        }),
+        reversing: false,
+    };
+    match moving::respond(&moving_request(slots, table, query)).answers.into_iter().next() {
+        Some(moving::Answer::EdgeY { edge_y }) => edge_y,
+        _ => None,
+    }
+}
+
+/// The geometry kept for the whole drag (`sidebar_drop_geometry`).
+fn kept_geometry(slots: &[Slot], table: &BTreeMap<String, Acceptance>) -> kept::Geometry {
     let kept_slots = slots
         .iter()
         .map(|slot| kept::Slot {
@@ -423,13 +462,81 @@ fn kept_target(slots: &[Slot], table: &BTreeMap<String, Acceptance>, y: f64) -> 
         .collect();
     let outline =
         kept::Outline { indent: kept::Indent::new(INDENT_STEP), leading: 0.0, width: WIDTH };
-    let geometry = kept::Geometry::new(kept_slots, acceptance).with_outline(Some(outline));
-    geometry.hit(POINTER_X, y).and_then(|hit| hit.target).map(|t| Target {
+    kept::Geometry::new(kept_slots, acceptance).with_outline(Some(outline))
+}
+
+/// What that geometry answers for the pointer at `y`.
+fn kept_target(slots: &[Slot], table: &BTreeMap<String, Acceptance>, y: f64) -> Option<Target> {
+    kept_geometry(slots, table).hit(POINTER_X, y).and_then(|hit| hit.target).map(|t| Target {
         section: t.section,
         parent: t.parent,
         before: t.before,
         after: t.after,
         index: t.index.map(i64::from),
+    })
+}
+
+/// The y that geometry hit-tests a resting card at (`edge_y`).
+fn kept_edge_y(
+    slots: &[Slot],
+    table: &BTreeMap<String, Acceptance>,
+    card: &Resting,
+) -> Option<f64> {
+    kept_geometry(slots, table).edge_y(&kept::Edge {
+        top: card.top,
+        bottom: card.bottom,
+        x: POINTER_X,
+        moving_up: false,
+        gap_y: Some(card.gap_y),
+        gap_height: card.gap_height,
+        current: Some(kept::Target {
+            section: card.section.clone(),
+            parent: card.parent.clone(),
+            before: None,
+            after: card.after.clone(),
+            index: None,
+        }),
+        reversing: false,
+    })
+}
+
+/// A card resting in the gap it opened under a group's last member: the drop it shows is "after
+/// that member, in the group".
+struct Resting {
+    top: f64,
+    bottom: f64,
+    gap_y: f64,
+    gap_height: f64,
+    section: String,
+    parent: Option<String>,
+    after: Option<String>,
+}
+
+/// The resting card of a cell aimed at the strip under a group's last member, when the table says
+/// the dragged rows rest last in that group. That strip is two places by where the card is
+/// (inside the group while the card rests in the gap, outside once it has passed it), so the app
+/// never asks it with the pointer alone: it asks with the card's edges first. The card is one row
+/// tall and sits in the gap right under the member. A drag the group's end does not take opens no
+/// gap there to rest in, and is asked with the pointer like every other cell.
+fn resting(slots: &[Slot], fixture: &Fixture, cell: &Cell, pitch: f64) -> Option<Resting> {
+    if cell.part != "under" || cell.code != "ok" {
+        return None;
+    }
+    let key = fixture.item(cell.row.as_ref()?);
+    let slot = slots.iter().find(|slot| slot.key == key)?;
+    let group = slot.parent.as_deref().filter(|_| slot.kind == Kind::Row)?;
+    if cell.rests.as_ref().is_none_or(|rests| rests.container != group) {
+        return None;
+    }
+    let top = slot.y + pitch;
+    Some(Resting {
+        top,
+        bottom: top + ROW_HEIGHT,
+        gap_y: top,
+        gap_height: pitch,
+        section: slot.section.clone(),
+        parent: slot.parent.clone(),
+        after: slot.item.clone(),
     })
 }
 
@@ -566,6 +673,23 @@ fn run_row_cell(fixture: &Fixture, cell: &Cell, pitch: f64) -> Result<Snapshot, 
         return Ok(snapshot(&doc, fixture));
     };
     let table = table(&doc, &rows, &dragged);
+    let y = match resting(&slots, fixture, cell, pitch) {
+        Some(card) => {
+            let moved = moving_edge_y(&slots, &table, &card);
+            let held = kept_edge_y(&slots, &table, &card);
+            if moved != held {
+                return Err((
+                    "two-geometries",
+                    format!(
+                        "a card resting in the gap is hit-tested at {moved:?} by the geometry \
+                         asked per move and at {held:?} by the one kept per drag"
+                    ),
+                ));
+            }
+            moved.unwrap_or(y)
+        }
+        None => y,
+    };
     let (target, _) = moving_target(&slots, &table, y);
     let other = kept_target(&slots, &table, y);
     if other != target {

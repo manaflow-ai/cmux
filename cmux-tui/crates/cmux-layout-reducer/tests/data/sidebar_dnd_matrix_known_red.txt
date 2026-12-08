@@ -160,16 +160,6 @@ Wg@band.ws.before	place	END
 Wp@band.ws.before	place	END
 M2@band.ws.before	place	END
 Mq@band.ws.before	place	END
-W@group.last.under	place	END
-Wg@group.last.under	place	END
-Wp@group.last.under	place	END
-M2@group.last.under	place	END
-Mq@group.last.under	place	END
-W@list.end.open.under	place	END
-Wg@list.end.open.under	place	END
-Wp@list.end.open.under	place	END
-M2@list.end.open.under	place	END
-Mq@list.end.open.under	place	END
 #
 # PINMARK: A pinned row rests in the right place and its pin mark is gone.
 Wp*@group.pinrun.end	pin	PINMARK
