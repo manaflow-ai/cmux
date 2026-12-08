@@ -644,6 +644,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if id != activeID {
             context.isInteractive = false
             context.isActivePage = false
+            // Beside the page on screen, and the row is not moving: nothing of it is drawn.
+            context.isOffScreen = !chrome.swiping
         }
         return context
     }

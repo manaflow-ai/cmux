@@ -823,9 +823,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         lookup.showAll = { [weak self] id in self?.showAll(id) }
         // More of the streaming answer is shown: the same reload a store change makes (none while held).
         pace?.onReveal = { [weak self] in
-            guard let self, !self.surface.holdsTranscript else { return }
+            guard let self, !self.surface.holdsTranscript, !self.surface.pageOffScreen else { return }
             self.reload()
         }
+        if pace != nil { surface.onPageShown = { [weak self] in self?.showAfterOffScreen() } }
         collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
@@ -1248,6 +1249,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = store.diffs.version
             _ = surface.holdsTranscript
             _ = surface.heldRefresh
+            _ = surface.pageOffScreen
             _ = surface.disclosures.revision
             _ = surface.find?.currentBlock
             _ = store.hasEarlierHistory
@@ -1267,9 +1269,53 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     surface.noteHeldChange()
                     return
                 }
+                // Off screen (a tab beside the one on screen): no reload per token either; what
+                // arrived goes in together, a little later, and at once when the page is shown.
+                if surface.pageOffScreen {
+                    self.catchUpOffScreen()
+                    return
+                }
+                self.offScreenCatchUp?.cancel()
+                self.offScreenCatchUp = nil
                 self.appliedHeldRefresh = surface.heldRefresh
                 self.reload()
             }
+        }
+    }
+
+    /// How often a list whose page is off screen takes in what arrived (`AgentChatSurface.pageOffScreen`).
+    /// Not never: the store's window is kept by this list's reloads (`spillIfResting`), and a page
+    /// that slides in is then at most this old before its own reload lands.
+    static let offScreenInterval: Duration = .seconds(2)
+    private var offScreenCatchUp: Task<Void, Never>?
+
+    /// The page is shown again (a swipe starts toward it, a strip tap, its tab made the active
+    /// one): what arrived since the last catch-up goes in now, with no animation, so the page
+    /// slides in as it is and nothing in it moves after.
+    private func showAfterOffScreen() {
+        guard offScreenCatchUp != nil else { return }
+        offScreenCatchUp?.cancel()
+        offScreenCatchUp = nil
+        appliedHeldRefresh = surface.heldRefresh
+        ChatPerfSignal.count("chat.offScreenShown")
+        UIView.performWithoutAnimation {
+            reload()
+            collectionView.layoutIfNeeded()
+        }
+    }
+
+    /// A change arrived while the page is off screen: one reload, `offScreenInterval` later, with
+    /// every change that came in between.
+    private func catchUpOffScreen() {
+        guard offScreenCatchUp == nil else { return }
+        ChatPerfSignal.count("chat.offScreenHeld")
+        offScreenCatchUp = Task { @MainActor [weak self] in
+            // A refresh cadence for a page nobody sees, not synchronization.
+            try? await Task.sleep(for: Self.offScreenInterval)
+            guard !Task.isCancelled, let self else { return }
+            self.offScreenCatchUp = nil
+            self.appliedHeldRefresh = self.surface.heldRefresh
+            self.reload()
         }
     }
 
@@ -1329,7 +1375,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var turns = source.turns()
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
-            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || store.lastChangeWasReplay || store.isLoadingHistory
+            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || surface.pageOffScreen || store.lastChangeWasReplay || store.isLoadingHistory
                                  || ChatStreamPace.reducesMotion)
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
