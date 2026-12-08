@@ -250,6 +250,12 @@ extension AgentPaneModel {
             guard newTab == nil, let header else {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.action preview")
             }
+            if let url {
+                guard !chatIsElsewhere, URL(string: url)?.isAgentPanePreview == true else {
+                    return AgentPaneReply.failure(code: "open_failed", message: Self.openPreviewFailedMessage)
+                }
+                guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+            }
             header.preview(url, toggle)
             return AgentPaneReply.success()
         case .setQuickActions(let list):
