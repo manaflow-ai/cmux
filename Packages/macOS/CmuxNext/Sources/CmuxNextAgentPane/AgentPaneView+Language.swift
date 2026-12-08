@@ -1,6 +1,7 @@
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
+import Foundation
 
 extension AgentPaneView {
     /// Hands the page `app.language` (nil: System): the page host's ``PageWebView`` takes it
