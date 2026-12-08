@@ -190,3 +190,28 @@ test("a direct Cloud peer send requires proof it belongs to the selected environ
     setCloudMachinesForTest([]);
   }
 });
+
+test("a local queued send passes its text and attachments to leave() so a failed start restores the draft", async () => {
+  const leftWith: Array<{ text: string; attachments: unknown[] } | undefined> = [];
+  const attachment = {
+    id: "att-1",
+    kind: "image" as const,
+    name: "Screenshot.png",
+    mimeType: "image/png",
+    size: 42,
+    data: "AAAA",
+  };
+  const actions = newTabScreenActions({
+    callNative: async (method) => (method === "chat.new" ? "s1" : undefined),
+    cwd: "/tmp/widget",
+    chatCwd: "/tmp/widget",
+    leave: (sent) => {
+      leftWith.push(sent);
+    },
+    selectSession: () => {},
+    showAllChats: () => {},
+    runShell: () => {},
+  });
+  await actions.onAsk("antigravity", "keep this prompt", "/tmp/widget", "gemini-4-neon", false, [attachment]);
+  expect(leftWith).toEqual([{ text: "keep this prompt", attachments: [attachment] }]);
+});
