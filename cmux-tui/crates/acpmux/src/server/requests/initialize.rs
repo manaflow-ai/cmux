@@ -94,6 +94,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_PAUSED_FILES,
     method::MUX_PERF,
     method::MUX_PERMISSION_RESPOND,
+    method::MUX_PERSON_START_GRANT,
     method::MUX_PIN,
     method::MUX_PLACE_CHAT,
     method::MUX_PREWARM,

@@ -825,6 +825,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         ),
         (method::MUX_SESSION_HOLD, Run(json!({"sessionId": "$S", "held": false}))),
         (method::MUX_FLEET_HOLD, Run(json!({}))),
+        (
+            method::MUX_PERSON_START_GRANT,
+            Any(
+                json!({"clientMsgId": "stack-msg-0001"}),
+                "only a connection the fleet hold lets through gets a pass (person_required)",
+            ),
+        ),
         (method::MUX_INBOX_DIGEST, Run(json!({"sessionId": "$S", "dryRun": true}))),
         (method::MUX_PERMISSION_GROUPS, Run(json!({"sessionId": "$S"}))),
         (

@@ -311,6 +311,7 @@ impl Brain {
                     remote,
                     requires_approval: !owner_msg && !lifts_floor,
                     relay,
+                    client_msg_id: message.client_msg_id.clone(),
                 },
             );
             return;

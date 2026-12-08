@@ -302,6 +302,7 @@ pub fn child_spec(flags: &Flags, name: &str, cwd: &str) -> SessionSpec {
         fast: false,
         peer: None,
         stop_condition: None,
+        person_start_for: Vec::new(),
     }
 }
 

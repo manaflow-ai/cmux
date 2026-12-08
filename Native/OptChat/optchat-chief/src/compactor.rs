@@ -1236,6 +1236,7 @@ impl AcpmuxCompactor {
             fast: self.spec.fast,
             peer: None,
             stop_condition: None,
+            person_start_for: Vec::new(),
         };
         let id = self
             .port
