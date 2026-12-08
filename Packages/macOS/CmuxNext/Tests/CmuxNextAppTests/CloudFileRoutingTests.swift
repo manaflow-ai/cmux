@@ -27,6 +27,32 @@ struct CloudFileRoutingTests {
         }
     }
 
+    static func fixture(localPane: Bool = false) throws -> Fixture {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appending(path: "cloud-routing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        services.windows.ordersWindowsIn = false
+        let machine = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"), root: root)
+        services.machines.add(machine)
+        let pane = PaneSnapshot(id: 1, tabs: [TabSnapshot(surface: 1, title: "Cloud terminal")])
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [pane])
+        let daemon = localPane ? services.daemon : machine.daemon
+        daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "cloud-files", name: "Cloud", screens: [screen])]))
+        services.windows.registry.provisional["cloud-file-window"] = ["cloud-files"]
+        let controller = services.windows.makeController(for: WindowRegistry.Window(id: "cloud-file-window"))
+        services.windows.select("cloud-files", in: controller.state)
+        controller.showWorkspace(requested: controller.state.workspaceID)
+        let shown = try #require(controller.focusedPane)
+        try #require(shown.daemon.isLocal == localPane)
+        let context = AppActionContext(services: services)
+        AgentHandlers.bind(into: services.registry, context: context)
+        ViewerHandlers.bind(into: services.registry, context: context)
+        FilePageHandlers.bind(into: services.registry, context: context)
+        TabHandlers.bind(into: services.registry, context: context)
+        services.linkOpener.placement = { .samePane }
+        return Fixture(services: services, controller: controller, pane: shown, root: root)
+    }
 
     @Test func terminalPathOnAnOfflineMachineStillOpensItsRemoteErrorPage() async throws {
         let fixture = try Self.fixture()
@@ -204,5 +230,27 @@ struct CloudFileRoutingTests {
         #expect(FilePageHandlers.file(ofTab: source, services) == nil)
     }
 
+    @Test(.enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"), arguments: FilePageKind.allCases)
+    func remoteFilesInALocalPaneNeverPersistAsLocalPaths(_ kind: FilePageKind) async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            let pane = try #require(services.windows.active?.focusedPane)
+            try #require(pane.daemon.isLocal && services.pages.keepsRoutes(pane.daemon))
+            let root = FileManager.default.temporaryDirectory.appending(path: "cloud-file-route-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let machine = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"), root: root)
+            let service = FilePageHandlers.service(kind, services)
+            let file = root.appending(path: "same-path.md")
+            try Data("local copy".utf8).write(to: file)
+            let local = service.open(file, in: pane, focus: false)
+            #expect(!services.pages.tabIDs(in: pane.paneKey).contains(local), "local control must use a store tab")
+            // A remote link can finish after its source closed and land in the active local pane.
+            let remote = service.open(file, in: pane, focus: false, on: machine.daemon)
+            #expect(remote != local)
+            #expect(services.pages.tabIDs(in: pane.paneKey).contains(remote),
+                    "remote content became a store route that relaunch would restore from this Mac")
+            #expect(service.localFile(remote) == nil)
+        }
+    }
 
 }

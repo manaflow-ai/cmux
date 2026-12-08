@@ -220,4 +220,38 @@ struct RowSharedSourcesWakeTests {
         let autoNamesAfter = settings.loaded(\.sidebarSections.autoNamesWorkspaces)
         #expect(autoNamesAfter == false)
     }
+
+    /// A Cloud chat start's every step (Send, start, open in place, end) wakes the title and strip item of its own tab.
+    @Test(arguments: [200, 2_000])
+    func aCloudStartWakesOnlyItsOwnTab(rows: Int) {
+        let titles = AgentCloudStartTitles()
+        let tabs = (0..<rows).map { TabModel(TabSnapshot(surface: SurfaceID(rawValue: UInt64($0 + 1)))) }
+        // A start that ran before: its entries stay while other tabs read theirs.
+        titles.begin(tabs[0], task: "an earlier start", untitled: "Untitled")
+        let started = rows / 2
+        var woken: [String: Set<Int>] = [:]
+        func step(_ name: String, _ change: () -> Void) {
+            let readers = Woken()
+            Self.arm(rows, readers) { index in
+                _ = titles.title(of: tabs[index])
+                _ = titles.marksCloud(tabs[index], workspace: "ws-\(index)")
+                _ = titles.inPlaceTitle(of: tabs[index])
+            }
+            change()
+            woken[name] = readers.all
+        }
+        step("send") { titles.sending(tabs[started]) }
+        step("start") { titles.begin(tabs[started], task: "summarize the logs", untitled: "Untitled") }
+        step("open") { titles.opened(tabs[started]) }
+        step("end") { titles.end(tabs[started]) }
+        step("workspace") { titles.beginWorkspace("ws-\(started)") }
+        print("cloud start titles, \(rows) tabs: woken per step \(woken.mapValues(\.count))")
+        for (name, readers) in woken {
+            // `end` of a tab that shows its chat in place keeps its title: it may wake nobody.
+            #expect(name == "end" ? readers.isSubset(of: [started]) : readers == [started],
+                    "with \(rows) tabs, the Cloud start's \(name) woke \(readers.count) tabs, not its own")
+        }
+        #expect(titles.title(of: tabs[started]) == nil, "in place, the tab reads as the chat")
+        #expect(titles.inPlaceTitle(of: tabs[started]) != nil)
+    }
 }

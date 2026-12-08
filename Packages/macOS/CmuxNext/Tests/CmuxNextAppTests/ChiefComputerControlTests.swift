@@ -13,6 +13,11 @@ import Testing
 struct ChiefComputerControlTests {
     // MARK: `cloud computer-control` through the registry
 
+    static func services() -> AppServices {
+        let services = CloudListMachinesTests.services()
+        services.cloud.computerControl.now = { 1_700_000_000_000 }
+        return services
+    }
 
     static func machine() -> String { "vm-control-\(UUID().uuidString.prefix(8).lowercased())" }
 
