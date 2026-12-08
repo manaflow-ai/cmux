@@ -62,6 +62,7 @@ extension SidebarListViewComponents {
         // The metrics and the model structure of that full layout, for the page kept from it.
         spacePages.showsFullLayout(metrics: plain == nil ? nil : metrics, structure: model.structureRevision)
         if let settled { landSettled(settled) } else { followLanding(); followPinFlight() }
+        if let drag { rebaseRowDrag(drag) } // the rows changed under a still pointer: its drop is read again, here
         inlineRename.follow()
         groupEditor.follow(groups)
         if let shown = groupEditor.shownGroup { (rowViews[.group(shown)] as? GroupHeaderRowView)?.isEditing = true }
