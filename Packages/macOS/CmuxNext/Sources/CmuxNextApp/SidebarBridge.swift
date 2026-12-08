@@ -19,7 +19,7 @@ import Observation
 /// client-local: it only changes which workspace this window shows.
 final class SidebarBridge {
     let model = SidebarCollapsedSections(defaults: .standard).restoring(SidebarModel()); let machineSections = SidebarMachineSections()
-    let container: SidebarContainerView
+    let container: SidebarContainerView; var spaceComposer: SpaceComposerController? // the Create a Space page (+SpaceComposer)
     unowned let services: AppServices
     /// Weak: a daemon command's `Task` can outlive the window.
     weak var state: WindowState?
