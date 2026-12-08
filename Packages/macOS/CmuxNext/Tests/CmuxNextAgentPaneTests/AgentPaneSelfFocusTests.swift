@@ -29,8 +29,10 @@ struct AgentPaneSelfFocusTests {
     }
 
     private func refuses(_ view: AgentPaneView, inInputEvent: Bool = false, focusModelApplies: Bool = false,
+                         focusAllowsContent: Bool = true,
                          focusedPane: String? = "pane-a", shownIn pane: String? = "pane-a") -> Bool {
         AgentPaneView.refusesSelfFocus(view.webView, inInputEvent: inInputEvent, focusModelApplies: focusModelApplies,
+                                       focusAllowsContent: { focusAllowsContent },
                                        focusedPane: { focusedPane }, pane: { _ in pane })
     }
 
@@ -61,5 +63,17 @@ struct AgentPaneSelfFocusTests {
         view.isHidden = true
         #expect(!refuses(view, inInputEvent: true), "a click or key into the page was refused")
         #expect(!refuses(view, focusModelApplies: true), "the focus model's own move was refused")
+    }
+
+    @Test func selfFocusIsRefusedWhileLocationBarOrNonContentHoldsFocus() throws {
+        let host = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let (view, directory) = try page(in: host)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(refuses(view, focusAllowsContent: false),
+                "async WebKit self-focus stole the keyboard while a native text field/omnibar held focus")
+        #expect(!refuses(view, inInputEvent: true, focusAllowsContent: false),
+                "an explicit click into the page was refused")
+        #expect(!refuses(view, focusModelApplies: true, focusAllowsContent: false),
+                "the focus model's own move was refused")
     }
 }

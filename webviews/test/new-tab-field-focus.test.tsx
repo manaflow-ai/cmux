@@ -234,3 +234,98 @@ test("the classic New Tab page keeps the caret where it is across updates and a 
   );
   expect(result).toEqual({ focused: 0, selection: [3, 3], ready: ["token-1"] });
 });
+
+test("NewTabScreen does not steal focus or report inputReady when suppressed before lazy mount, and reclaims on window focus", async () => {
+  const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
+  const { initNewTabBoot } = await import("../src/agent-session/acpmux/newtab/boot");
+  const { prerenderNewTabHtml } = await import("../scripts/agent-pane/prerenderNewTab.mjs");
+  const { createRoot } = await import("react-dom/client");
+  const win = window as unknown as Window & Record<string, unknown>;
+  const ready: string[] = [];
+  const root: Root = createRoot(host);
+  const bootContainer = window.document.createElement("div");
+  bootContainer.innerHTML = prerenderNewTabHtml();
+  const bootSection = bootContainer.firstElementChild as HTMLElement;
+  window.document.body.insertBefore(bootSection, host);
+  win.__cmuxNewTabContext = { template: "minimal", inputToken: "tok-race" };
+  win.__cmuxNewTabSuppressAutoFocus = false;
+  try {
+    const boot = initNewTabBoot(window.document, win)!;
+    expect(window.document.activeElement).toBe(boot.input);
+
+    // Immediate Cmd+L suppresses boot focus before lazy React NewTabScreen mounts.
+    boot.suppressFocus();
+    expect(window.document.activeElement).not.toBe(boot.input);
+
+    await act(async () =>
+      root.render(
+        <NewTabScreen
+          snapshot={noChat()}
+          lastAgent="claude"
+          inputToken="tok-race"
+          onInputReady={(token) => ready.push(token)}
+          onAsk={noop}
+          onOpen={noop}
+          onSearch={noop}
+          onShell={noop}
+          onJump={noop}
+          onOpenSession={noop}
+          onShowAll={noop}
+        />,
+      ),
+    );
+    const field = await fieldIn(".nt-field");
+    await settle();
+
+    // Hydrated MarkdownField must NOT steal focus or fire inputReady while omnibar holds focus.
+    expect(window.document.activeElement).not.toBe(field.element);
+    expect(ready).toEqual([]);
+
+    // Pressing Escape in omnibar returns window focus to the page: composer reclaims focus.
+    await act(async () => {
+      win.dispatchEvent(new window.Event("focus"));
+    });
+    expect(window.document.activeElement).toBe(field.element);
+  } finally {
+    await act(async () => root.unmount());
+    bootSection.remove();
+    delete win.__cmuxNewTabContext;
+    delete win.__cmuxNewTabSuppressAutoFocus;
+  }
+});
+
+test("classic NewTabPage skips auto-focus and inputReady when suppressed before editor ready", async () => {
+  const { NewTabPage } = await import("../src/agent-session/acpmux/NewTabPage");
+  const { createRoot } = await import("react-dom/client");
+  const win = window as unknown as Window & Record<string, unknown>;
+  const ready: string[] = [];
+  const root: Root = createRoot(host);
+  win.__cmuxNewTabSuppressAutoFocus = true;
+  try {
+    await act(async () =>
+      root.render(
+        <NewTabPage
+          snapshot={noChat()}
+          inputToken="tok-classic-suppressed"
+          onInputReady={(token) => ready.push(token)}
+          onSubmit={noop}
+          onOpenSession={noop}
+          onShowAll={noop}
+        />,
+      ),
+    );
+    const field = await fieldIn(".acpmux-newtab-field");
+    await settle();
+    expect(window.document.activeElement).not.toBe(field.element);
+    expect(ready).toEqual([]);
+
+    // Escape from the native omnibar returns window focus: classic composer reclaims focus.
+    await act(async () => {
+      win.dispatchEvent(new window.Event("focus"));
+    });
+    expect(window.document.activeElement).toBe(field.element);
+  } finally {
+    await act(async () => root.unmount());
+    delete win.__cmuxNewTabSuppressAutoFocus;
+  }
+});

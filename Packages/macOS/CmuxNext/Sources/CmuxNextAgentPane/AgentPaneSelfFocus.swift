@@ -14,6 +14,7 @@ extension AgentPaneView {
     /// focus is on once the focus model's queued changes land, since the ask's report is reduced
     /// after them (a link's tab whose focus was still queued lost to the page it was clicked in).
     public static func refusesSelfFocus(_ responder: NSResponder?, inInputEvent: Bool, focusModelApplies: Bool,
+                                        focusAllowsContent: () -> Bool = { true },
                                         focusedPane: () -> String?, pane: (NSView) -> String?) -> Bool {
         guard !inInputEvent, !focusModelApplies, let webView = responder as? WKWebView, showsPage(webView) else {
             return false
@@ -22,6 +23,9 @@ extension AgentPaneView {
         // focused pane's shown tab counts as that pane's content, so the focus model saw no change and
         // typing went into the hidden page (its composer mounting as a New Tab ask turned into the chat).
         if webView.isHiddenOrHasHiddenAncestor { return true }
+        // Never allow async WebKit self-focus (`element.focus()`) to steal first responder while a
+        // native text field (e.g. `NewTabOmnibarRow`), chrome target, or overlay holds focus.
+        if !focusAllowsContent() { return true }
         guard let focusedPane = focusedPane(), let shown = pane(webView) else { return false }
         return shown != focusedPane
     }

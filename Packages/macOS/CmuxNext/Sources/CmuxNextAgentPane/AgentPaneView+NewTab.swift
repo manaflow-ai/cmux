@@ -17,6 +17,7 @@ extension AgentPaneView {
         if !replay {
             model.handshakeCwd = nil
             model.startFolders.answer = nil
+            model.suppressesNewTabAutoFocus = false
         }
         model.adoptNewTab(page)
         model.newTabPrepared = false
@@ -36,6 +37,7 @@ extension AgentPaneView {
               model.newTab?.drawsSameScreen(as: page) != true else { return false }
         model.adoptNewTab(page)
         model.newTabPrepared = true
+        model.suppressesNewTabAutoFocus = false
         redraw.forgetRememberedFrame()
         show(page)
         return true
@@ -50,6 +52,7 @@ extension AgentPaneView {
     /// A chat without a session that is a new tab page after all
     /// (``AgentPaneModel/becomeNewTab(_:)``): the page shows it at once.
     public func becomeNewTab(_ page: AgentPaneNewTab) {
+        model.suppressesNewTabAutoFocus = false
         model.becomeNewTab(page)
         show(page, sending: model.newTabForPage)
         // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
@@ -96,10 +99,21 @@ extension AgentPaneView {
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-places', {detail: \(detail)}))")
     }
 
+    /// Suppresses pending `nt-boot.js` and lazy React composer auto-focus while native chrome
+    /// (`NewTabOmnibarRow` on Cmd-L or click) owns the keyboard over this New Tab page.
+    public func suppressNewTabAutoFocus() {
+        guard model.sessionId == nil, model.newTab != nil else { return }
+        model.suppressesNewTabAutoFocus = true
+        evaluateScript(AgentPaneNewTabAutoFocus.suppressScript)
+    }
+
     private func show(_ page: AgentPaneNewTab, sending sent: AgentPaneNewTab? = nil) {
         // The page's own part, joined in the page with the shared text that its document has (``AgentPaneNewTabShared``).
         guard model.newTab == page, let json = model.newTabScriptValue(sent ?? page) else { return }
-        evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-adopt', {detail: \(json)}))")
+        let prefix = model.suppressesNewTabAutoFocus
+            ? AgentPaneNewTabAutoFocus.initialFlagScript(suppressed: true)
+            : AgentPaneNewTabAutoFocus.allowScript
+        evaluateScript("\(prefix)window.dispatchEvent(new CustomEvent('acpmux-newtab-adopt', {detail: \(json)}))")
         applyTheme()
     }
 }

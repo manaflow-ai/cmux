@@ -48,7 +48,8 @@ enum AgentPanePageHost {
             model.newTabSharedGeneration = nil
             newTab.start = model.startFolders.local(of: model)
             guard let json = model.newTabScriptValue(newTab, always: true) else { return nil }
-            return "try{if(!sessionStorage.getItem('__cmuxBecameChat')){window.__cmuxNewTabContext=\(json);}}catch(e){window.__cmuxNewTabContext=\(json);}"
+            let flag = AgentPaneNewTabAutoFocus.initialFlagScript(suppressed: model.suppressesNewTabAutoFocus)
+            return "\(flag)try{if(!sessionStorage.getItem('__cmuxBecameChat')){window.__cmuxNewTabContext=\(json);}}catch(e){window.__cmuxNewTabContext=\(json);}"
         }
         // App health names a stuck chat by its tab's title and workspace.
         page?.healthTabKey = { [weak provider] in provider?.tabKey() }

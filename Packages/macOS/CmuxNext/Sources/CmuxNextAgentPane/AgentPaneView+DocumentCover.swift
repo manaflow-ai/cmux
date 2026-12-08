@@ -26,6 +26,9 @@ extension AgentPaneView {
         case .committed:
             documentCover.documentCommitted()
             coverNewDocument(.newDocument, afterCommit: true)
+            if model.suppressesNewTabAutoFocus, model.sessionId == nil, model.newTab != nil {
+                evaluateScript(AgentPaneNewTabAutoFocus.suppressScript)
+            }
         }
     }
 
