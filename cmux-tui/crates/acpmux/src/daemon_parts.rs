@@ -2,19 +2,7 @@
 //! them): the host binary's `daemon run` prefix, the first-run
 //! dashboard address, and the not-dumpable switch (`daemon/person_key.rs`).
 
-static DAEMON_PREFIX: std::sync::OnceLock<Vec<std::ffi::OsString>> = std::sync::OnceLock::new();
-
-/// Arguments placed before `daemon run` when a client starts the daemon, for
-/// a host binary that runs acpmux under a subcommand (`cmux acp daemon run`).
-/// Set once, before the first `connect`.
-pub fn set_daemon_prefix(prefix: Vec<std::ffi::OsString>) {
-    let _ = DAEMON_PREFIX.set(prefix);
-}
-
-/// The prefix set by [`set_daemon_prefix`]; agent hosts start with it too.
-pub fn daemon_prefix() -> Vec<std::ffi::OsString> {
-    DAEMON_PREFIX.get().cloned().unwrap_or_default()
-}
+pub use acpmux_sandbox::daemon_parts::{daemon_prefix, set_daemon_prefix};
 
 /// Whether `home` is the shared daemon's home: `.acpmux` in the person's `HOME`, and that `HOME`
 /// is not a folder inside the temporary folder `temp`. A test that sets `HOME` to a temporary

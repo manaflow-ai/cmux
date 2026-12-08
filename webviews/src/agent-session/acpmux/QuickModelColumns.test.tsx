@@ -360,6 +360,24 @@ const watchLinks = () => {
   return opened;
 };
 
+// Chromium's scroll methods return a Promise (Chrome 158, CEF 159). The rail's reveal effect returned it,
+// React called it as the effect's cleanup on the next tab or on unmount, and the pane's boundary reloaded
+// the page: a New Tab Send that unmounts the picker reloaded the New Tab page.
+test("a scrollIntoView that returns a Promise never breaks a tab change or the menu's unmount", async () => {
+  fakeLayout = (window) => {
+    window.Element.prototype.scrollIntoView = function () {
+      return Promise.resolve();
+    } as unknown as Element["scrollIntoView"];
+  };
+  await openMenu();
+  await click(tab("Codex"));
+  // The first tab's effect ran before a tab was highlighted; this second change runs the Codex tab's cleanup.
+  await click(tab("Claude"));
+  expect(tab("Claude").hasAttribute("data-hl")).toBe(true);
+  await act(async () => root!.unmount());
+  root = undefined;
+});
+
 // An empty Starred tab has no model, so no account: its corner draws a plain person ring, not a
 // button (Lucas 2026-11-28: an empty corner read as missing).
 test("the Starred tab is always first; an empty one draws a plain person ring in the corner", async () => {

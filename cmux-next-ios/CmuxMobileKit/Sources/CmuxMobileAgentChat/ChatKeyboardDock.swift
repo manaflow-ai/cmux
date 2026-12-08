@@ -279,6 +279,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
             if let jump { jumpHost?.rootView = jump }
             stopChase()
+            topIntent = false
             heldRoomRelease?.cancel()
             heldRoomRelease = nil
             slack = .zero
@@ -935,6 +936,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // because the window had started when the empty chat was placed, 0.45 s before).
         if contentHeight < 1, height >= 1 { landAtOnceForAWhile() }
         contentHeight = height
+        followTopIntent()
         // While a disclosure is held, the offset may glide into range on the disclosure's
         // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
         if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
@@ -1312,6 +1314,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The person's own scroll ends a disclosure's hold and the follow's chase.
         endFoldHold(force: true)
         stopChase()
+        topIntent = false
         followDraggedKeyboard(true)
     }
 
@@ -1428,9 +1431,49 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             list.prepareTop()
             view.layoutIfNeeded()
             scroll(to: CGPoint(x: 0, y: -pinnedTop), animated: animated)
+            // Turns before the first one shown are still to come: the jump goes on to them.
+            topIntent = list.readOlderForTop()
+            topIntentOldest = list.oldestTurnShown
             return
         }
+        topIntent = false
         jumpToBottom(animated: animated)
+    }
+
+    /// Jump to top was asked while turns before the first one shown were still to come (on the
+    /// Mac, or on this phone's disk short of the chat's first turn). The jump landed on the first
+    /// row loaded and stopped there: the older page then went in above it, held, so the reader
+    /// asked for the top and was left a page (or many) short of it, to tap again for each. While
+    /// this is set, a page that lands above puts the reader on its first row in the same layout
+    /// pass and the page before it is asked for, until the chat's first turn is shown. The
+    /// reader's own drag, a jump to the newest row or another chat ends it.
+    private var topIntent = false
+    /// The oldest turn shown when the reader was last put at the top: an older page has landed
+    /// when it is another (a streamed line below changes the content's height too, and must not
+    /// cut the jump's own glide short).
+    private var topIntentOldest: String?
+
+    /// An older page went in above a reader who asked for the top (`topIntent`).
+    private func followTopIntent() {
+        guard topIntent else { return }
+        guard !scrollView.isTracking, !scrollView.isDragging else {
+            topIntent = false
+            return
+        }
+        let top = -pinnedTop
+        let oldest = list.oldestTurnShown
+        if oldest != topIntentOldest, scrollView.contentOffset.y > top + 0.5 {
+            // No animation: the rows that were at the top a moment ago are a page below now.
+            scrollView.layer.removeAllAnimations()
+            UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
+            lastOffsetY = scrollView.contentOffset.y
+            updateJump()
+            #if DEBUG
+            noteMotion("top", detail: String(format: "older page above: back to %.2f", top))
+            #endif
+        }
+        topIntentOldest = oldest
+        topIntent = list.readOlderForTop()
     }
 
     /// The list now holds the chat's first page (`ChatTranscriptList.showOldest`): the reader is
