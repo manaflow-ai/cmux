@@ -136,3 +136,73 @@ test("a pick of a harness acpmux cannot run says why and switches nothing", asyn
   expect(refused).toEqual(["gemini exited before it answered"]);
   expect(row!.getAttribute("aria-selected")).toBe("false");
 });
+
+// Leo Int 2026-12-08: agy installed and signed in, but its cached model probe said "Authentication required", so the
+// Antigravity tab listed Gemini CLI's rows (Gemini 2.5 Pro, …) and a pick never started agy. The tab is agy's: it
+// lists agy's models, and a pick starts agy (a stale probe is no refusal); Gemini CLI stays its own route.
+test("the Antigravity tab lists agy's models and starts agy while agy's model probe failed", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+  const refused: string[] = [];
+  const switched: string[] = [];
+  root = createRoot(host);
+  await act(async () => {
+    root!.render(
+      <ModelPicker
+        catalog={[
+          {
+            id: "codex",
+            name: "Codex",
+            pickable: true,
+            models: [model("gpt-6-2-sol", "GPT-6.2 Sol"), model("gpt-6-2-astra", "GPT-6.2 Astra")],
+          },
+          {
+            id: "gemini",
+            name: "Gemini CLI",
+            pickable: true,
+            models: [model("gemini-4-neon", "Gemini 4 Neon"), model("gemini-2.5-pro", "Gemini 2.5 Pro")],
+          },
+          {
+            id: "antigravity",
+            name: "Antigravity",
+            pickable: true,
+            unavailable: "Authentication required (code -32000)",
+            probeFailed: true,
+            models: [
+              model("gemini-4-neon", "Gemini 4 Neon"),
+              model("gemini-pro-orchestrator", "Orchestrator (Carbon)"),
+            ],
+          },
+        ]}
+        harness="codex"
+        model="gpt-6-2-sol"
+        label="GPT-6.2 Sol"
+        efforts={[]}
+        recents={[]}
+        quick={{}}
+        onLand={() => undefined}
+        onEffort={() => undefined}
+        onHarness={(harness) => switched.push(harness)}
+        onCombo={(pick) => switched.push(pick.harness)}
+        onPickRefused={(reason) => refused.push(reason)}
+      />,
+    );
+  });
+  const chip = host.querySelector<HTMLElement>("[data-menu]")!;
+  await act(async () => chip.click());
+  const doc = dom.window.document;
+  const tab = [...doc.querySelectorAll<HTMLElement>(".acpmux-cols-tab[role=tab]")].find(
+    (node) => node.getAttribute("aria-label") === "Antigravity",
+  );
+  expect(tab).toBeDefined();
+  await act(async () => tab!.click());
+  const rows = () => [...doc.querySelectorAll<HTMLElement>("[role=listbox] [role=option]")];
+  const names = rows().map((node) => node.querySelector(".acpmux-cols-name")?.textContent);
+  expect(names).toContain("Orchestrator (Carbon)");
+  expect(names).not.toContain("Gemini 2.5 Pro");
+  const neon = rows().find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "Gemini 4 Neon");
+  expect(neon).toBeDefined();
+  await act(async () => neon!.click());
+  expect(refused).toEqual([]);
+  expect(switched).toEqual(["antigravity"]);
+});

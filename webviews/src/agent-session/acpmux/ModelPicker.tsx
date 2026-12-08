@@ -1730,7 +1730,10 @@ export function ModelPicker(given: ModelPickerProps) {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return refuse(owner, model, unavailableText);
     const here = owner.ids.includes(harness ?? "");
-    if (staleHere(owner) && !here) return refuse(owner, model, owner.unavailable || unavailableText);
+    // A failed model probe is a stale answer, not a refusal (Leo Int 2026-12-08: agy's probe said "Authentication
+    // required" while agy ran signed in): the pick starts the harness, and a start that fails says why itself.
+    if (staleHere(owner) && !here && !owner.probeFailed)
+      return refuse(owner, model, owner.unavailable || unavailableText);
     if (needsSetup(owner))
       return (
         setUpPick(owner, model.id, model.effort, model.fast) ||

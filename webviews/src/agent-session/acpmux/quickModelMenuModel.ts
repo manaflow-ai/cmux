@@ -369,7 +369,16 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
   // current chat is already running on Gemini CLI.
   const hasWorkingAntigravity =
     tab.key === GEMINI_TAB && tab.routes.some((route) => route.id !== "gemini" && listsModels(route));
-  const preferredRoutes = hasWorkingAntigravity ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
+  // Antigravity installed here leads the tab even while it lists nothing it can run yet (a failed or stale model
+  // probe, a sign-in): the tab is Antigravity's (Leo 2026-12-08: "agy is what gemini has. antigravity"), so its
+  // rows are agy's and a pick starts agy, never Gemini CLI's list under Antigravity's name. Gemini CLI stays its
+  // own route, and leads only while the chat runs on it.
+  const antigravityHere =
+    tab.key === GEMINI_TAB
+      ? tab.routes.find((route) => route.id !== "gemini" && !route.launch && !route.notInstalled)
+      : undefined;
+  const preferredRoutes =
+    hasWorkingAntigravity || antigravityHere ? tab.routes.filter((route) => route.id !== "gemini") : tab.routes;
   // Coming back to a family opens on the route last picked in it (after a turn on OpenCode, the
   // Claude Code route the person ran before, not the tab's first), while that route still lists models.
   const recent = lastHarnessOf(preferredRoutes.filter(listsModels).map((route) => route.id));
@@ -377,6 +386,7 @@ export function leadRoute(tab: QuickTab, running: string | undefined): QuickFami
     tab.routes.find((route) => route.id === running && !route.unavailable && !route.notInstalled) ??
     (recent !== undefined ? preferredRoutes.find((route) => route.id === recent) : undefined) ??
     preferredRoutes.find(listsModels) ??
+    antigravityHere ??
     tab.routes.find(listsModels) ??
     named ??
     runningRoute ??
