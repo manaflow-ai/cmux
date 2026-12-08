@@ -45,11 +45,14 @@ jobs:
     # holding a secret never follows it (tests/test_ci_fork_runner_routing.py).
     # Overflow (Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW"): on
     # 2026-12-08 both JIT labels starved (43 jobs queued, oldest 24 min) and no tick started from 04:02Z while a
-    # golden commit waited, so vars.NIGHTLY_TICK_OVERFLOW (blacksmith or namespace) moves the tick's jobs and the
-    # feed watch to that vendor's 2 vCPU Linux, and a re-run takes Blacksmith instead of the starved secret JIT VM.
-    # The owned JIT VM stays the first attempt's default. Every label is written out: no variable names a machine
+    # golden commit waited. So the tick's jobs, the feed watch and main's promote follow the fleet's Linux overflow
+    # switch (vars.CI_OVERFLOW_LINUX, on while owned Linux serves past its bound) to Blacksmith 2 vCPU;
+    # vars.NIGHTLY_TICK_OVERFLOW=blacksmith forces it and =owned keeps them owned. A re-run takes Blacksmith instead
+    # of the starved secret JIT VM. Otherwise the owned JIT VM stays the first choice. Namespace is not offered
+    # here: these jobs hold the App key, and only Blacksmith and our JIT VMs are on the ephemeral-label list for
+    # key-holding jobs (tests/test_ci_fork_runner_routing.py runner_label_errors). Every label is written out: no variable names a machine
     # this line does not.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.NIGHTLY_TICK_OVERFLOW == 'namespace' && 'nscloud-ubuntu-24.04-amd64-2x8' || vars.NIGHTLY_TICK_OVERFLOW == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2404' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.NIGHTLY_TICK_OVERFLOW == 'owned' && 'cmux-gcp-nightly-jit-x64' || github.run_attempt == 1 && vars.NIGHTLY_TICK_OVERFLOW != 'blacksmith' && vars.CI_OVERFLOW_LINUX == '' && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
     timeout-minutes: 5
     permissions:
       actions: write # read runs and dispatch continuation/starvation builds

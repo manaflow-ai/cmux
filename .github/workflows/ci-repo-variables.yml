@@ -130,6 +130,7 @@ jobs:
             MACOS_RUNNER_PR=${{ vars.MACOS_RUNNER_PR }}
             MACOS_RUNNER_TESTS=${{ vars.MACOS_RUNNER_TESTS }}
             NIGHTLY_NEXT_TRAIN_RUNNER=${{ vars.NIGHTLY_NEXT_TRAIN_RUNNER }}
+            NIGHTLY_TICK_OVERFLOW=${{ vars.NIGHTLY_TICK_OVERFLOW }}
             WINDOWS_RUNNER=${{ vars.WINDOWS_RUNNER }}
         run: bash scripts/ci/python-with-yaml.sh scripts/ci/check_repo_variables.py
 
@@ -238,6 +239,7 @@ jobs:
             MACOS_RUNNER_PR=${{ vars.MACOS_RUNNER_PR }}
             MACOS_RUNNER_TESTS=${{ vars.MACOS_RUNNER_TESTS }}
             NIGHTLY_NEXT_TRAIN_RUNNER=${{ vars.NIGHTLY_NEXT_TRAIN_RUNNER }}
+            NIGHTLY_TICK_OVERFLOW=${{ vars.NIGHTLY_TICK_OVERFLOW }}
             RUNNER_POOLS=${{ vars.RUNNER_POOLS }}
             WINDOWS_RUNNER=${{ vars.WINDOWS_RUNNER }}
         run: |

@@ -245,11 +245,11 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         outside the nightly and secret JIT VMs they name."""
         jobs = yaml.safe_load((WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8"))["jobs"]
         # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW": the owned
-        # JIT VM first, Blacksmith or Namespace by vars.NIGHTLY_TICK_OVERFLOW or on a re-run, every label literal.
+        # JIT VM first; Blacksmith while vars.CI_OVERFLOW_LINUX is on, when forced, or on a re-run; every label literal.
         expected = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                    "vars.NIGHTLY_TICK_OVERFLOW == 'namespace' && 'nscloud-ubuntu-24.04-amd64-2x8' || "
-                    "vars.NIGHTLY_TICK_OVERFLOW == 'blacksmith' && 'blacksmith-2vcpu-ubuntu-2404' || "
-                    "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || "
+                    "vars.NIGHTLY_TICK_OVERFLOW == 'owned' && 'cmux-gcp-nightly-jit-x64' || "
+                    "github.run_attempt == 1 && vars.NIGHTLY_TICK_OVERFLOW != 'blacksmith' && "
+                    "vars.CI_OVERFLOW_LINUX == '' && 'cmux-gcp-nightly-jit-x64' || "
                     "'blacksmith-2vcpu-ubuntu-2404' }}")
         for job in ("request", "unstick"):
             with self.subTest(job=job):
