@@ -13,11 +13,12 @@ struct ServeChild {
     replied: bool,
 }
 
-/// Children kept at most, one request at a time each: a slow read holds one, not them all. A child
-/// is started when a request finds every kept one busy or none started.
-const SERVE_SLOTS: usize = 4;
-static SERVE_SLOT: [tokio::sync::Mutex<Option<ServeChild>>; SERVE_SLOTS] =
-    [const { tokio::sync::Mutex::const_new(None) }; SERVE_SLOTS];
+/// Children kept between requests. The pool is sized by demand, with no number chosen: a request
+/// takes an idle child or starts one, so it grows to the reads in flight at once; a child comes
+/// back only while fewer idle ones wait than reads are in flight (and always one), so it shrinks
+/// to a single child as the reads thin out.
+static IDLE: std::sync::Mutex<Vec<ServeChild>> = std::sync::Mutex::new(Vec::new());
+static IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Set when this `lane-gh` has no `serve`: every read after goes the process-per-call way.
 static SERVE_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static SERVE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -69,39 +70,53 @@ async fn serve_round(c: &mut ServeChild, repo: &str, args: &Value) -> Result<Val
     }
 }
 
-/// `lane-gh get` of `repo` and `args` over a kept `serve` child. `None`: no such mode here (an old
-/// `lane-gh`, or a child that died before answering twice), so the caller spawns per call. A child
-/// that died after answering is started again once for this request.
+/// `lane-gh get` of `repo` and `args` over a `serve` child. `None`: no such mode here (an old
+/// `lane-gh`, or a child that died before answering), so the caller spawns per call. A child that
+/// died after answering is replaced once for this request.
 pub(super) async fn serve_call(
     program: &std::path::Path,
     repo: &str,
     args: &Value,
 ) -> Option<Result<Value, String>> {
-    if SERVE_OFF.load(std::sync::atomic::Ordering::Relaxed) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if SERVE_OFF.load(Relaxed) {
         return None;
     }
-    let mut guard = match SERVE_SLOT.iter().find_map(|s| s.try_lock().ok()) {
-        Some(g) => g,
-        None => SERVE_SLOT[0].lock().await,
-    };
+    IN_FLIGHT.fetch_add(1, Relaxed);
+    let result = serve_with_retry(program, repo, args).await;
+    IN_FLIGHT.fetch_sub(1, Relaxed);
+    result
+}
+
+async fn serve_with_retry(
+    program: &std::path::Path,
+    repo: &str,
+    args: &Value,
+) -> Option<Result<Value, String>> {
+    use std::sync::atomic::Ordering::Relaxed;
     for _ in 0..2 {
-        if guard.is_none() {
-            match start_serve(program) {
-                Ok(c) => *guard = Some(c),
+        let kept = IDLE.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let mut child = match kept {
+            Some(c) => c,
+            None => match start_serve(program) {
+                Ok(c) => c,
                 Err(_) => {
-                    SERVE_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+                    SERVE_OFF.store(true, Relaxed);
                     return None;
                 }
+            },
+        };
+        match serve_round(&mut child, repo, args).await {
+            Ok(answer) => {
+                let mut idle = IDLE.lock().unwrap_or_else(|e| e.into_inner());
+                if idle.len() < IN_FLIGHT.load(Relaxed).max(1) {
+                    idle.push(child);
+                }
+                return Some(Ok(answer));
             }
-        }
-        let Some(child) = guard.as_mut() else { return None };
-        match serve_round(child, repo, args).await {
-            Ok(answer) => return Some(Ok(answer)),
             Err(why) => {
-                let never_answered = !child.replied;
-                *guard = None;
-                if never_answered {
-                    SERVE_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+                if !child.replied {
+                    SERVE_OFF.store(true, Relaxed);
                     return None;
                 }
                 if why.contains("did not answer") {
