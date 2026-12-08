@@ -4,7 +4,7 @@ public import Foundation
 /// permission alert, or a cmux window or panel of its own. Immersive onboarding's borderless
 /// stack floats above every app, the Dock and the menu bar; each hand-off steps it aside first
 /// (`OnboardingHandoffRouter`), or the thing it hands to opens behind it.
-public enum OnboardingHandoffReason: String, Sendable, Equatable, CaseIterable, Encodable {
+public nonisolated enum OnboardingHandoffReason: String, Sendable, Equatable, CaseIterable, Encodable {
     /// Allow on Accessibility: System Settings and macOS's "would like to control this computer" alert.
     case accessibility
     /// Allow on Screenshots: System Settings and macOS's "would like to record this screen" alert.
@@ -32,7 +32,7 @@ public enum OnboardingHandoffReason: String, Sendable, Equatable, CaseIterable, 
 }
 
 /// Where the hand-off's window is, seen from the display onboarding fills.
-public enum OnboardingHandoffPlacement: String, Sendable, Equatable, Encodable {
+public nonisolated enum OnboardingHandoffPlacement: String, Sendable, Equatable, Encodable {
     /// Not found yet (still opening), or a cmux panel of its own.
     case pending
     /// Already on onboarding's display.
@@ -48,7 +48,7 @@ public enum OnboardingHandoffPlacement: String, Sendable, Equatable, Encodable {
 }
 
 /// What the stage shows while the person is away.
-public struct OnboardingHandoffWait: Equatable, Sendable, Encodable {
+public nonisolated struct OnboardingHandoffWait: Equatable, Sendable, Encodable {
     public var reason: OnboardingHandoffReason
     public var placement: OnboardingHandoffPlacement
 }

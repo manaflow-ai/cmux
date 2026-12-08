@@ -485,7 +485,9 @@ export function buildPickerCatalog({
   const harnesses = layered.harnesses.flatMap((harness) => {
     const members = acpmux.filter((entry) => !entry.endpoint && harness.families.includes(familyOf(entry)));
     for (const member of members) covered.add(member.id);
-    if (hiddenProfiles.has(harness.id) && !members.some(entryPickable)) return [];
+    // The remote feed's `cmux` entry is the model router's list, never a CLI a person installs on this Mac:
+    // drop it unless acpmux actually serves an installed, pickable `cmux` harness (avoids "Cmux not installed").
+    if ((harness.id === "cmux" || hiddenProfiles.has(harness.id)) && !members.some(entryPickable)) return [];
     return [catalogHarness(harness, members, join)];
   });
   // A profile whose family a hidden catalog harness covers stays hidden with it.

@@ -3301,6 +3301,21 @@ html.cmux-immersive cmux-live-note {
   z-index: 14;
 }
 
+.imm-qr-box {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+}
+
+.imm-qr-img {
+  width: 176px;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  image-rendering: pixelated;
+  display: block;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .imm-bb-stage[data-expanding="true"] .imm-bb-icon-vessel,
   .imm-bb-stage[data-expanding="true"] .imm-bb-logo,

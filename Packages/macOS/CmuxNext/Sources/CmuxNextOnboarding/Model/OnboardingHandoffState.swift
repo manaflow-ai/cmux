@@ -10,7 +10,7 @@ public import Observation
 /// - `completed`: the awaited thing finished (the open panel closed, the authorization answered).
 /// - `nothingTookOver`: past the bound cmux is still active with the stage key; nothing opened.
 /// - `end`: the stage left, onboarding closed, or the card's I'm Done.
-public struct OnboardingHandoffState: Equatable, Sendable {
+public nonisolated struct OnboardingHandoffState: Equatable, Sendable {
     public enum Effect: Equatable, Sendable { case none, yield, restore }
 
     public private(set) var reason: OnboardingHandoffReason?

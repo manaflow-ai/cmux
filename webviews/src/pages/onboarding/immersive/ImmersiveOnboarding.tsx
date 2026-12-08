@@ -235,9 +235,39 @@ function HandoffWaitNote({ state, send }: { state: ImmersivePayload; send: SendF
       </button>
     </div>
   );
+  activeStages?: Array<{ stageIndex: number; label: string }>;
+  mobileQRDataURI?: string | null;
+  mobileQRURL?: string;
+  isSignedInToCmux?: boolean;
 }
 
-const STAGE_NAMES = ["Splash", "Live Tour", "Agents", "Permissions", "Import", "Make Yours", "Card"];
+const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
+  { stageIndex: 0, label: "Splash" },
+  { stageIndex: 1, label: "Live Tour" },
+  { stageIndex: 2, label: "Agents" },
+  { stageIndex: 3, label: "Permissions" },
+  { stageIndex: 4, label: "Import" },
+  { stageIndex: 5, label: "Make Yours" },
+  { stageIndex: 6, label: "Card" },
+];
+
+function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageIndex: number; label: string }> {
+  if (state.activeStages && state.activeStages.length > 0) return state.activeStages;
+  if (!state.featureFlags) return DEFAULT_ACTIVE_STAGES;
+  const stages: Array<{ stageIndex: number; label: string }> = [
+    { stageIndex: 0, label: "Splash" },
+    { stageIndex: 1, label: "Live Tour" },
+    { stageIndex: 2, label: "Agents" },
+    { stageIndex: 3, label: "Permissions" },
+  ];
+  if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
+  stages.push({ stageIndex: 4, label: "Import" });
+  stages.push({ stageIndex: 5, label: "Make Yours" });
+  if (state.featureFlags.pricingWall) stages.push({ stageIndex: 8, label: "Plans" });
+  if (state.featureFlags.cloud) stages.push({ stageIndex: 9, label: "Cloud" });
+  stages.push({ stageIndex: 6, label: "Card" });
+  return stages;
+}
 
 const PRACTICE_SHORTCUTS = [
   { id: "splitRight", keys: "⌘ D", label: "Split Right" },
@@ -385,8 +415,11 @@ export function ImmersiveOnboardingRoot({
       )}
       {state.stageIndex === 2 && <AgentsStage state={state} send={send} client={client} strings={strings} />}
       {state.stageIndex === 3 && <PermissionsStage state={state} send={send} />}
+      {state.stageIndex === 7 && <MobileQRStage state={state} send={send} />}
       {state.stageIndex === 4 && <ImportStage state={state} send={send} />}
       {state.stageIndex === 5 && <PersonalizeStage state={state} send={send} />}
+      {state.stageIndex === 8 && <PricingWallStage state={state} send={send} />}
+      {state.stageIndex === 9 && <CloudStage state={state} send={send} />}
       {state.stageIndex === 6 && <WelcomeCardStage state={state} send={send} onLaunchingChange={setFinaleLaunching} />}
     </div>
   );
@@ -494,71 +527,41 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
       </button>
     );
   }
+  const activeStages = resolveActiveStages(state);
   return (
     <div className="imm-dev-bar">
       <span className="imm-dev-label">DEV · HMR</span>
-      <button
-        type="button"
-        className="imm-dev-chip"
-        data-active={state.stageIndex === 0}
-        onClick={() => send("goTo", { stageIndex: 0 })}
-      >
-        1 Splash
-      </button>
-      {[1, 2, 3, 4].map((b, i) => (
-        <button
-          key={b}
-          type="button"
-          className="imm-dev-chip"
-          data-active={state.stageIndex === 1 && state.beat === b}
-          onClick={() => send("setBeat", { beat: b })}
-        >
-          {`2${String.fromCharCode(97 + i)}`}
-        </button>
-      ))}
-      <button
-        type="button"
-        className="imm-dev-chip"
-        data-active={state.stageIndex === 2}
-        onClick={() => send("goTo", { stageIndex: 2 })}
-      >
-        3 Agents
-      </button>
-      <button
-        type="button"
-        className="imm-dev-chip"
-        data-active={state.stageIndex === 3}
-        onClick={() => send("goTo", { stageIndex: 3 })}
-      >
-        4 Perms
-      </button>
-      <button
-        type="button"
-        className="imm-dev-chip"
-        data-active={state.stageIndex === 4}
-        onClick={() => send("goTo", { stageIndex: 4 })}
-      >
-        5 Import
-      </button>
-      <button
-        type="button"
-        className="imm-dev-chip"
-        data-active={state.stageIndex === 5}
-        onClick={() => send("goTo", { stageIndex: 5 })}
-      >
-        6 Yours
-      </button>
-      <button
-        type="button"
-        className="imm-dev-chip"
-        data-active={state.stageIndex === 6}
-        onClick={() => send("goTo", { stageIndex: 6 })}
-      >
-        7 Card
-      </button>
+      {activeStages.map((step, idx) =>
+        step.stageIndex === 1 ? (
+          [1, 2, 3, 4].map((b, i) => (
+            <button
+              key={`beat-${b}`}
+              type="button"
+              className="imm-dev-chip"
+              data-active={state.stageIndex === 1 && state.beat === b}
+              onClick={() => send("setBeat", { beat: b })}
+            >
+              {`${idx + 1}${String.fromCharCode(97 + i)}`}
+            </button>
+          ))
+        ) : (
+          <button
+            key={step.stageIndex}
+            type="button"
+            className="imm-dev-chip"
+            data-active={state.stageIndex === step.stageIndex}
+            onClick={() => send("goTo", { stageIndex: step.stageIndex })}
+          >
+            {`${idx + 1} ${step.label}`}
+          </button>
+        ),
+      )}
 
       <span className="imm-dev-sep" />
 
+      <button type="button" className="imm-dev-action" onClick={() => send("refreshFeatureFlags")}>
+        Flags
+      </button>
       <button type="button" className="imm-dev-action" onClick={() => send("replay")}>
         Replay
       </button>
@@ -617,18 +620,19 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 
 function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   const classicImporting = state.classicImport?.phase === "importing";
+  const stages = resolveActiveStages(state);
   return (
     <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
-      {STAGE_NAMES.map((label, idx) => (
+      {stages.map((step, idx) => (
         <button
-          key={label}
+          key={step.stageIndex}
           type="button"
           className="imm-dot-btn"
-          data-active={state.stageIndex === idx}
-          aria-label={`Step ${idx + 1}: ${label}`}
-          aria-current={state.stageIndex === idx ? "step" : undefined}
+          data-active={state.stageIndex === step.stageIndex}
+          aria-label={`Step ${idx + 1}: ${step.label}`}
+          aria-current={state.stageIndex === step.stageIndex ? "step" : undefined}
           disabled={classicImporting}
-          onClick={() => send("goTo", { stageIndex: idx })}
+          onClick={() => send("goTo", { stageIndex: step.stageIndex })}
         >
           <span className="imm-dot" />
         </button>
@@ -926,7 +930,7 @@ function AgentsStage({
           type="button"
           className="imm-primary-full"
           onMouseEnter={() => send("playCue", { cue: "hover" })}
-          onClick={() => send("goTo", { stageIndex: 3 })}
+          onClick={() => send("nextStage")}
         >
           <span>Next</span>
           <span className="imm-enter-cap" aria-hidden="true">
@@ -1065,7 +1069,7 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               type="button"
               className="imm-primary-full"
               onMouseEnter={() => send("playCue", { cue: "hover" })}
-              onClick={() => send("goTo", { stageIndex: 4 })}
+              onClick={() => send("nextStage")}
             >
               <span>Continue</span>
               <span className="imm-enter-cap" aria-hidden="true">
@@ -1082,11 +1086,54 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               >
                 Open Settings
               </button>
-              <button type="button" className="imm-quiet-link" onClick={() => send("goTo", { stageIndex: 4 })}>
+              <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
                 Not Now
               </button>
             </>
           )}
+        </div>
+      </div>
+
+      <StepDots state={state} send={send} />
+    </div>
+  );
+}
+
+function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const qrUrl = state.mobileQRURL || "https://cmux.com/ios";
+  return (
+    <div className="imm-card-stage">
+      <div className="imm-glass-card">
+        <div className="imm-card-header">
+          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
+          <h1 className="imm-card-title">cmux on iPhone</h1>
+          <p className="imm-card-sub">
+            Scan with your iPhone camera to join the cmux TestFlight beta and follow agents away from your desk.
+          </p>
+        </div>
+
+        <div className="imm-row imm-qr-box">
+          {state.mobileQRDataURI && (
+            <img className="imm-qr-img" src={state.mobileQRDataURI} alt={`QR code for ${qrUrl}`} />
+          )}
+          <span className="imm-row-detail">{qrUrl.replace(/^https?:\/\//, "")}</span>
+        </div>
+
+        <div className="imm-perms-actions">
+          <button
+            type="button"
+            className="imm-primary-full"
+            onMouseEnter={() => send("playCue", { cue: "hover" })}
+            onClick={() => send("nextStage")}
+          >
+            <span>Continue</span>
+            <span className="imm-enter-cap" aria-hidden="true">
+              ↵
+            </span>
+          </button>
+          <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
+            Not Now
+          </button>
         </div>
       </div>
 
@@ -1750,7 +1797,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                   type="button"
                   className="imm-quiet-link"
                   disabled={classicImporting}
-                  onClick={() => send("goTo", { stageIndex: 5 })}
+                  onClick={() => send("nextStage")}
                 >
                   {classic?.phase === "done" ? "Continue" : "Skip for now"}
                 </button>
@@ -1763,7 +1810,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
                 className="imm-primary-full"
                 disabled={isDetecting || classicImporting}
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
-                onClick={() => send("goTo", { stageIndex: 5 })}
+                onClick={() => send("nextStage")}
               >
                 <span>
                   {classicImporting ? "Importing cmux Classic…" : isDetecting ? "Checking Browsers…" : "Continue"}
@@ -2264,7 +2311,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
               type="button"
               className="imm-primary-full"
               onMouseEnter={() => send("playCue", { cue: "hover" })}
-              onClick={() => send("goTo", { stageIndex: 6 })}
+              onClick={() => send("nextStage")}
             >
               <span>Continue</span>
               <span className="imm-enter-cap" aria-hidden="true">
@@ -2286,7 +2333,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           tabIndex={panelHidden ? 0 : -1}
           aria-hidden={!panelHidden}
           onMouseEnter={() => send("playCue", { cue: "hover" })}
-          onClick={() => send("goTo", { stageIndex: 6 })}
+          onClick={() => send("nextStage")}
         >
           <span>Continue</span>
           <span className="imm-enter-cap" aria-hidden="true">
@@ -2295,6 +2342,135 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
         </button>
         <StepDots state={state} send={send} />
       </div>
+    </div>
+  );
+}
+
+const ONBOARDING_PLANS = [
+  { id: "next_plus", name: "cmux NEXT Plus", price: "$20 / mo", detail: "4 vCPU, 16 GB Cloud machines" },
+  { id: "next_pro", name: "cmux NEXT Pro", price: "$50 / mo", detail: "8 vCPU, 32 GB Cloud machines" },
+  { id: "next_max", name: "cmux NEXT Max", price: "$200 / mo", detail: "32 vCPU, 64 GB Cloud machines" },
+] as const;
+
+function PricingWallStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  return (
+    <div className="imm-card-stage">
+      <div className="imm-glass-card">
+        <div className="imm-card-header">
+          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
+          <h1 className="imm-card-title">Choose Your Plan</h1>
+          <p className="imm-card-sub">
+            Use local agents free on your Mac, or upgrade for Cloud machines and included models.
+          </p>
+        </div>
+
+        <div className="imm-row-list">
+          {ONBOARDING_PLANS.map((plan) => (
+            <div key={plan.id} className="imm-row">
+              <div className="imm-row-left">
+                <div>
+                  <div className="imm-row-title">
+                    {plan.name} · {plan.price}
+                  </div>
+                  <div className="imm-row-detail">{plan.detail}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="imm-subtle-capsule"
+                aria-label={`Subscribe to ${plan.name}`}
+                onClick={() => send("openBilling", { plan: plan.id })}
+              >
+                Subscribe
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="imm-perms-actions">
+          <button
+            type="button"
+            className="imm-primary-full"
+            onMouseEnter={() => send("playCue", { cue: "hover" })}
+            onClick={() => send("nextStage")}
+          >
+            <span>Continue with Free</span>
+            <span className="imm-enter-cap" aria-hidden="true">
+              ↵
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <StepDots state={state} send={send} />
+    </div>
+  );
+}
+
+function CloudStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  return (
+    <div className="imm-card-stage">
+      <div className="imm-glass-card">
+        <div className="imm-card-header">
+          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
+          <h1 className="imm-card-title">cmux Cloud</h1>
+          <p className="imm-card-sub">
+            Run agents on remote Linux machines, sync sessions across devices, and keep work going while your Mac sleeps.
+          </p>
+        </div>
+
+        <div className="imm-row-list">
+          <div className="imm-row">
+            <div className="imm-row-left">
+              <div>
+                <div className="imm-row-title">Cloud account</div>
+                <div className="imm-row-detail" data-ok={Boolean(state.isSignedInToCmux)}>
+                  {state.isSignedInToCmux ? "Signed in" : "Sign in to start Cloud machines"}
+                </div>
+              </div>
+            </div>
+            {state.isSignedInToCmux ? (
+              <span className="imm-status-ok">✓ Ready</span>
+            ) : (
+              <button type="button" className="imm-subtle-capsule" onClick={() => send("cmuxSignIn")}>
+                Sign In
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="imm-perms-actions">
+          {state.isSignedInToCmux ? (
+            <button
+              type="button"
+              className="imm-primary-full"
+              onMouseEnter={() => send("playCue", { cue: "hover" })}
+              onClick={() => send("nextStage")}
+            >
+              <span>Continue</span>
+              <span className="imm-enter-cap" aria-hidden="true">
+                ↵
+              </span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="imm-primary-full"
+                onMouseEnter={() => send("playCue", { cue: "hover" })}
+                onClick={() => send("cmuxSignIn")}
+              >
+                Sign In to cmux Cloud
+              </button>
+              <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
+                Not Now
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      <StepDots state={state} send={send} />
     </div>
   );
 }
