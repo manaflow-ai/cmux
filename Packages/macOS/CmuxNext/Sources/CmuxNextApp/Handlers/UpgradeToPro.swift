@@ -4,7 +4,7 @@ import CmuxNextAppCore
 import CmuxNextCloudUI
 import Foundation
 
-/// Upgrade to cmux Pro (`palette.pro.upgrade`): the one paid-plan path (``PaidPlanUpgrade``), a
+/// The paid-plan upgrade action (`palette.pro.upgrade`) uses ``PaidPlanUpgrade`` to open a
 /// Checkout page on cmux.com that returns to this app, else the pricing page (the app takes no
 /// payment itself).
 @MainActor
@@ -16,7 +16,7 @@ struct UpgradeToPro {
             // The agent pane's Add Credits… names the model router's paywall; the source is for logs only.
             let source = invocation["source"]?.stringValue.flatMap(PaidPlanUpgrade.Source.init(rawValue:)) ?? .palette
             // task-owner: one upgrade start; ends when the page opened
-            Task { await context.services.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(invocation["plan"]?.stringValue), source: source) } // the pricing card's Subscribe names Pro or Max
+            Task { await context.services.paidPlanUpgrade().start(plan: PaidPlanUpgrade.plan(invocation["plan"]?.stringValue), source: source) }
         })
         // Manage Billing: the page `cmux billing portal` opens, where its `--open auto` opens it. The billing card's
         // Buy credits (`credits`, `pack`) asks the Cloud control plane for that pack's payment page first and opens the

@@ -11,11 +11,13 @@ extension URL {
         return components?.url
     }
 
-    /// cmux.com's checkout page for `plan` under this base (`api/billing/checkout?plan=`): it signs the person in, then
-    /// opens the plan's payment page. What a cmux NEXT plan's Subscribe opens (``PaidPlanUpgrade``).
-    package nonisolated func billingCheckout(plan: String) -> URL? {
+    /// The browser sign-in handoff for a NEXT checkout that starts without a native account session.
+    package nonisolated func billingCheckout(plan: String, scheme: String) -> URL? {
         var components = URLComponents(url: appending(path: "api/billing/checkout"), resolvingAgainstBaseURL: false)
-        components?.queryItems = [URLQueryItem(name: "plan", value: plan)]
+        components?.queryItems = [
+            URLQueryItem(name: "plan", value: plan),
+            URLQueryItem(name: "cmux_scheme", value: scheme),
+        ]
         return components?.url
     }
 }

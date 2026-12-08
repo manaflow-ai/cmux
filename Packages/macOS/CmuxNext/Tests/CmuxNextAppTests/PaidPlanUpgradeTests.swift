@@ -28,8 +28,10 @@ import Testing
         return PaidPlanOnboarding(defaults: defaults, now: { at })
     }
 
-    func upgrade(_ calls: Calls, checkout: (@MainActor (String, String) async throws -> URL)?) -> PaidPlanUpgrade {
-        PaidPlanUpgrade(checkout: checkout, open: { calls.opened.append($0) }, scheme: "cmux-next", onboarding: onboarding(), pricing: StaticURL.pricing.url)
+    func upgrade(_ calls: Calls, scheme: String = "cmux-next", web: URL? = nil,
+                 checkout: (@MainActor (String, String) async throws -> URL)?) -> PaidPlanUpgrade {
+        PaidPlanUpgrade(checkout: checkout, open: { calls.opened.append($0) }, scheme: scheme,
+                        onboarding: onboarding(), pricing: StaticURL.pricing.url, web: web)
     }
 
     @Test func aSignedInPaywallOpensCheckoutThatReturnsToThisApp() async {
@@ -61,20 +63,45 @@ import Testing
         #expect(calls.asked.isEmpty)
     }
 
-    /// A cmux NEXT plan opens cmux.com's checkout page for it (`api/billing/checkout?plan=`), signed in or out, never the
-    /// native checkout; a classic plan keeps the native one.
-    @Test func aNextPlanOpensItsWebCheckoutPage() async {
+    @Test(arguments: ["next_plus", "next_pro", "next_max"])
+    func aSignedInNextPlanUsesTheNativeCheckout(_ selected: String) async {
         let web = URL(string: "https://cmux.com")!
-        for plan in ["next_plus", "next_pro", "next_max"] {
-            let calls = Calls()
-            var next = upgrade(calls) { plan, scheme in calls.asked.append((plan, scheme)); return StaticURL.pricing.url }
-            next.web = web
-            let page = URL(string: "https://cmux.com/api/billing/checkout?plan=\(plan)")!
-            #expect(await next.start(plan: plan, source: .cloudRefusal) == .checkout(page))
-            #expect(calls.opened == [page] && calls.asked.isEmpty)
+        let page = URL(string: "https://checkout.stripe.com/c/pay/cs_test_next")!
+        let calls = Calls()
+        let next = upgrade(calls, scheme: "cmux-dev-billing", web: web) { plan, scheme in
+            calls.asked.append((plan, scheme))
+            return page
         }
-        #expect(PaidPlanUpgrade.plan("next_pro") == "next_pro" && PaidPlanUpgrade.plan("next_max") == "next_max")
-        #expect(PaidPlanUpgrade.plan("max") == "max" && PaidPlanUpgrade.plan("team") == "pro" && PaidPlanUpgrade.plan(nil) == "pro")
+        #expect(await next.start(plan: selected, source: .settings) == .checkout(page))
+        #expect(calls.asked.map(\.plan) == [selected])
+        #expect(calls.asked.map(\.scheme) == ["cmux-dev-billing"])
+        #expect(calls.opened == [page])
+        #expect(PaidPlanUpgrade.plan(selected) == selected)
+    }
+
+    @Test func aSignedOutNextPlanCarriesTheReturnSchemeToWebSignIn() async {
+        let web = URL(string: "https://cmux.com")!
+        let calls = Calls()
+        let next = upgrade(calls, web: web, checkout: nil)
+        let page = URL(string: "https://cmux.com/api/billing/checkout?plan=next_pro&cmux_scheme=cmux-next")!
+        #expect(await next.start(source: .cloudRefusal) == .checkout(page))
+        #expect(calls.opened == [page] && calls.asked.isEmpty)
+    }
+
+    @Test func aSignedInNextCheckoutFailureDoesNotRetryWithTheBrowserAccount() async {
+        struct Down: Error {}
+        let web = URL(string: "https://cmux.com")!
+        let calls = Calls()
+        let next = upgrade(calls, web: web) { plan, scheme in
+            calls.asked.append((plan, scheme))
+            throw Down()
+        }
+        #expect(await next.start(source: .cloudCreate) == .pricing(StaticURL.pricing.url))
+        #expect(calls.asked.map(\.plan) == ["next_pro"])
+        #expect(calls.opened == [StaticURL.pricing.url])
+    }
+
+    @Test func nextPlanLabelsMatchTheBillingProducts() {
         #expect(BillingStrings.planName("next_pro") == "cmux NEXT Pro" && BillingStrings.planName("next_max") == "cmux NEXT Max")
         #expect(PaidPlanUpgrade.plan("next_plus") == "next_plus" && BillingStrings.planName("next_plus") == "cmux NEXT Plus")
     }
@@ -141,11 +168,10 @@ import Testing
         #expect(o.observe(planID: "pro", account: "u2") == PaidPlanOnboarding.Welcome(plan: "pro"))
     }
 
-    /// The pricing card's Subscribe names its plan through the one upgrade action (`palette.pro.upgrade {plan}`): Max
-    /// asks Max's checkout, anything else Pro's.
-    @Test func theUpgradeActionTakesThePlanItNames() {
-        #expect(PaidPlanUpgrade.plan("max") == "max")
+    @Test func theUpgradeActionPreservesExplicitClassicPlansAndDefaultsToNext() {
+        #expect(PaidPlanUpgrade.plan("go") == "go")
         #expect(PaidPlanUpgrade.plan("pro") == "pro")
-        #expect(PaidPlanUpgrade.plan(nil) == "pro" && PaidPlanUpgrade.plan("team") == "pro")
+        #expect(PaidPlanUpgrade.plan("max") == "max")
+        #expect(PaidPlanUpgrade.plan(nil) == "next_pro" && PaidPlanUpgrade.plan("team") == "next_pro")
     }
 }
