@@ -12,7 +12,9 @@ for pub in /etc/ssh/ssh_host_*_key.pub; do
   [[ -r "$pub" ]] || continue
   line="$(ssh-keygen -lf "$pub" 2>/dev/null)" || continue
   # BITS SHA256:FP COMMENT (TYPE): drop the comment, which may name a user or host.
-  read -r bits fp _ <<<"$line"
+  bits="${line%% *}"
+  rest="${line#* }"
+  fp="${rest%% *}"
   echo "host-key: $bits $fp ${line##* }"
   found=$((found + 1))
 done
