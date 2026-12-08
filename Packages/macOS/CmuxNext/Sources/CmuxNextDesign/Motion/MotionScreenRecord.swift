@@ -19,11 +19,17 @@ import ScreenCaptureKit
 ///   `codec` (`hevc`, the default, or `prores`: ProRes 4444), `mbps` (the HEVC bit rate, default 300),
 ///   `seconds` (default 30, at most 120: the recording ends by itself then), `rows` and `columns` (device-pixel
 ///   rows and columns of the frame kept exact for every frame; default a quarter, half and three quarters of the
-///   window), `filter` (`display`, the default, or `window`)}. Replies at once; the capture starts on the next
+///   window), `filter` (`display`, the default, `app` or `window`; the reply names the one in use), `follow`}.
+///   Replies at once; the capture starts on the next
 ///   turns: `read` says `capturing` once it runs, or `error`. The frame starts at the window's top-left corner and
 ///   runs to its screen's right and bottom edges, in device pixels, 1:1 (a window resize is never scaled).
 ///   `display`: the window's screen showing only this app's windows (`SCContentFilter(display:including:)` with
-///   the app's on-screen windows, cropped by `sourceRect`): every composited change of those windows makes a frame.
+///   the app's windows listed at the start, cropped by `sourceRect`): every composited change of those windows makes
+///   a frame. A window made after the start (a second window, a hover card, a menu) is not in the film; with
+///   `follow` the list is read again while frames come, and such a window is in the film some frames after it shows.
+///   `app`: the window's screen showing this app (`SCContentFilter(display:including:exceptingWindows:)`): the
+///   window server puts each window of the app in the film from that window's own first frame, also one made after
+///   the start (``ScreenRecording/Filter``, ``ScreenRecording/Follow``). A path that opens a window is filmed so.
 ///   `window`: `SCContentFilter(desktopIndependentWindow:)`, transparent past the window. On the minis (macOS 26/27,
 ///   2026-11-02, probe rounds on cmux24 and cmux22) a window filter on cmux's main window gave frames only when a
 ///   page child window changed, none for terminal output, a split or a workspace switch.
@@ -35,7 +41,8 @@ import ScreenCaptureKit
 ///   when nothing changed on screen; `in movie` false when the encoder was not ready) and `PATH.scan` (a JSON
 ///   header line, then for each complete frame its host time as a little-endian Float64 and each kept row, then
 ///   each kept column, as BGRA).
-/// - `read`: the counts of the running recording, else of the last one.
+/// - `read`: the counts of the running recording, else of the last one (`filter_updates`: how often the running
+///   filter was replaced; `screen_recording_granted`: whether the app holds the grant the capture does not need).
 final class MotionScreenRecord {
     private var recording: ScreenRecording?
     private var last: ScreenRecording?
@@ -77,8 +84,9 @@ final class MotionScreenRecord {
         let width = Int((source.width * scale).rounded()) / 2 * 2
         let height = Int((source.height * scale).rounded()) / 2 * 2
         let display = (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-        // The display filter needs the window's screen; without one the window filter is used (and reported).
-        let useDisplay = (params["filter"] as? String ?? "display") == "display" && display != nil
+        // The display and app filters need the window's screen; without one the window filter is used (and reported).
+        let filter = ScreenRecording.Filter(asked: params["filter"] as? String, hasDisplay: display != nil)
+        let follows = filter == .app || (filter == .display && params["follow"] as? Bool == true)
         guard width >= 2, height >= 2 else { return ["error": "the window has no size to record"] }
         let windowWidth = Int((window.frame.width * scale).rounded()), windowHeight = Int((window.frame.height * scale).rounded())
         func lines(_ key: String, _ extent: Int, _ limit: Int) -> [Int] {
@@ -90,7 +98,8 @@ final class MotionScreenRecord {
             bitsPerSecond: Int(min(2_000, max(1, (params["mbps"] as? NSNumber)?.doubleValue ?? 300)) * 1_000_000),
             rows: lines("rows", windowHeight, height), columns: lines("columns", windowWidth, width),
             seconds: min(120, max(0.5, (params["seconds"] as? NSNumber)?.doubleValue ?? 30)), scale: Double(scale),
-            display: useDisplay ? display.map { CGDirectDisplayID($0) } : nil, sourceRect: source)
+            display: filter == .window ? nil : display.map { CGDirectDisplayID($0) }, sourceRect: source,
+            filter: filter, follows: follows)
         // The main thread only reads the window's facts above. The folder, ScreenCaptureKit's content list, the
         // stream and the writer are made off it (`ScreenRecording.start`): starting a recording must not stall the
         // app it films (the first version spent 48-72 ms of one main-thread turn here, STATUS 4500).
@@ -111,7 +120,7 @@ final class MotionScreenRecord {
         }
         return ["starting": true, "path": path, "width": width, "height": height, "scale": Double(scale),
                 "window": window.windowNumber, "rows": options.rows, "columns": options.columns,
-                "filter": useDisplay ? "display" : "window", "display": display.map { Int($0) } ?? -1,
+                "filter": filter.rawValue, "follows_new_windows": follows, "display": display.map { Int($0) } ?? -1,
                 "source_rect": [source.minX, source.minY, source.width, source.height]]
     }
 }
@@ -137,6 +146,9 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         let display: CGDirectDisplayID?
         /// The part of the screen recorded, in points from its top-left (the window's top-left onward).
         let sourceRect: CGRect
+        let filter: Filter
+        /// The filter is kept right while the app's windows change (``Follow``).
+        let follows: Bool
     }
 
     nonisolated struct Failure: Error, CustomStringConvertible {
@@ -171,6 +183,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         var writeError: String?
         /// Why ScreenCaptureKit's stop failed (it did not answer within ``callLimit``), if it did.
         var stopError: String?
+        /// Whether the app held the Screen Recording grant when the capture started (it needs none).
+        var granted = false
     }
 
     /// Seconds any one ScreenCaptureKit call may take (a disconnected replayd never answers; the animation pixel
@@ -193,6 +207,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     private let limit = DemandTimer(owner: "debug.motion.record.limit")
     // concurrency-allow: held only to put or take the stream; no ScreenCaptureKit call runs under it.
     private let streamSlot = Mutex<Handed<SCStream>?>(nil)
+    private let follow: Follow?
 
     private static let secondsPerTick: Double = {
         var info = mach_timebase_info_data_t()
@@ -202,6 +217,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
 
     init(_ options: Options) {
         self.options = options
+        follow = options.follows ? Follow(options.filter, display: options.display) : nil
         super.init()
         let header: [String: Any] = ["width": options.width, "height": options.height, "rows": options.rows,
                                      "columns": options.columns, "format": "BGRA", "time": "float64-le host seconds"]
@@ -213,33 +229,19 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         guard #available(macOS 14.4, *) else { throw Failure(description: "own-window capture needs macOS 14.4") }
         try FileManager.checked.createDirectory(at: options.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.checked.removeItem(at: options.url)
-        let content: Handed<SCShareableContent> = try await deadline("list this process's windows") { done in
-            SCShareableContent.getCurrentProcessShareableContent { content, error in
-                done(content.map { .success(Handed($0)) } ?? .failure(error ?? Failure(description: "no shareable content")))
-            }
-        }
+        // Read before the list: a window that comes between the two is a change the first look sees.
+        let watched = follow == nil ? [] : options.filter.watched()
+        let content = try await Self.shareableContent()
         guard let target = content.value.windows.first(where: { $0.windowID == windowNumber }) else {
             throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
         }
-        let filter: SCContentFilter
-        if let displayID = options.display {
-            guard let display = content.value.displays.first(where: { $0.displayID == displayID }) else {
-                throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.value.displays.count) listed)")
-            }
-            // Every window of this app, on screen now or ordered out: a floating panel (the palette) is ordered out
-            // until its shortcut, and the filter is fixed at start, so an on-screen-only list never showed the
-            // palette (capture 636297df, 2026-11-29: Cmd-P opened and closed it, the movie was idle throughout).
-            // The display filter shows each listed window whenever it is on that display.
-            // Never a window only the person may see (CaptureExcludedWindows: the join consent ask).
-            let excluded = CaptureExcludedWindows().windowIDs
-            let own = content.value.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
-            filter = SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
-        } else {
-            filter = SCContentFilter(desktopIndependentWindow: target)
-        }
-        let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
+        let made = try options.filter.make(content.value, display: options.display, target: target)
+        follow?.started(watched: watched, named: made.windows)
+        let granted = CGPreflightScreenCaptureAccess()
+        state.withLock { $0.granted = granted }
+        let stream = SCStream(filter: made.filter, configuration: configuration(), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
-        let _: Bool = try await deadline("start the capture") { done in
+        let _: Bool = try await Self.deadline("start the capture") { done in
             stream.startCapture { error in done(error.map { .failure($0) } ?? .success(true)) }
         }
         // Store first, then look at `ending`: a finish() that ran in between found no stream, so this side takes it
@@ -247,7 +249,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         streamSlot.withLock { $0 = Handed(stream) }
         if state.withLock({ $0.ending }) {
             if let mine = streamSlot.withLock({ slot -> Handed<SCStream>? in defer { slot = nil }; return slot }) {
-                _ = try? await deadline("stop the capture") { done in mine.value.stopCapture { error in done(error.map { .failure($0) } ?? .success(true)) } }
+                _ = try? await Self.deadline("stop the capture") { done in mine.value.stopCapture { error in done(error.map { .failure($0) } ?? .success(true)) } }
             }
             return
         }
@@ -284,12 +286,13 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     nonisolated func finish() {
         guard !state.withLock({ state -> Bool in defer { state.ending = true }; return state.ending }) else { return }
         limit.cancel()
+        follow?.end()
         queue.async { [self] in close() }
         let handed = streamSlot.withLock { slot -> Handed<SCStream>? in defer { slot = nil }; return slot }
         guard let stream = handed?.value else { return }
         Task.detached(priority: .userInitiated) { [self] in
             do {
-                let _: Bool = try await deadline("stop the capture") { done in
+                let _: Bool = try await Self.deadline("stop the capture") { done in
                     stream.stopCapture { error in done(error.map { .failure($0) } ?? .success(true)) }
                 }
             } catch {
@@ -330,12 +333,15 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
                 "path": options.url.path, "frames": state.frames.count, "complete": state.complete, "idle": state.idle,
                 "encoder_not_ready": state.notReady, "first_t": state.frames.first?.time ?? 0,
                 "last_t": state.frames.last?.time ?? 0, "stopped_by": state.stoppedBy ?? "", "callbacks": state.callbacks,
-                "filter": options.display == nil ? "window" : "display", "scan_dropped": state.scanDropped,
+                "filter": options.filter.rawValue, "follows_new_windows": options.follows,
+                "filter_updates": follow?.counts.updates ?? 0, "filter_error": follow?.counts.error ?? "",
+                "screen_recording_granted": state.granted, "scan_dropped": state.scanDropped,
                 "write_error": state.writeError ?? "", "stop_error": state.stopError ?? ""]
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         state.withLock { $0.callbacks += 1 }
+        follow?.frame(stream)
         guard type == .screen,
               let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let info = attachments.first, let raw = info[.status] as? Int, let status = SCFrameStatus(rawValue: raw) else { return }
@@ -422,43 +428,6 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         case .started: "started"
         case .stopped: "stopped"
         @unknown default: "unknown"
-        }
-    }
-
-    /// Runs `call` with a completion `done` and returns its result, or throws after ``callLimit``. The
-    /// continuation resumes once: on the result or the deadline, whichever comes first; a late callback is dropped.
-    private nonisolated func deadline<T: Sendable>(_ what: String, limit: Duration = callLimit,
-                                       _ call: (@escaping @Sendable (Result<T, any Error>) -> Void) -> Void) async throws -> T {
-        let once = Once<T>()
-        let timer = DemandTimer(owner: "debug.motion.record.deadline")
-        defer { timer.cancel() }
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, any Error>) in
-            once.set(continuation)
-            call { once.resume($0) }
-            timer.schedule(after: limit) {
-                once.resume(.failure(Failure(description: "ScreenCaptureKit did not \(what) within \(limit)")))
-            }
-        }
-    }
-
-    /// A ScreenCaptureKit result handed from its callback queue to the main actor once.
-    // crash-allow: ScreenCaptureKit makes the value and never touches it again; only the main actor reads it, after the hand-over.
-    nonisolated struct Handed<T>: @unchecked Sendable {
-        let value: T
-        init(_ value: T) { self.value = value }
-    }
-
-    /// Resumes a continuation once; later results are dropped.
-    private nonisolated final class Once<T: Sendable>: Sendable {
-        // concurrency-allow: held only to take or set the continuation; resuming it happens after the unlock.
-        private let slot = Mutex<CheckedContinuation<T, any Error>?>(nil)
-        func set(_ continuation: CheckedContinuation<T, any Error>) { slot.withLock { $0 = continuation } }
-        func resume(_ result: Result<T, any Error>) {
-            let pending = slot.withLock { slot -> CheckedContinuation<T, any Error>? in
-                defer { slot = nil }
-                return slot
-            }
-            pending?.resume(with: result)
         }
     }
 }
