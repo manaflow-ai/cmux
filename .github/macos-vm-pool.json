@@ -1,0 +1,18 @@
+{
+  "$comment": "The macOS VM matrix's pool (nightly.yml macos-matrix-vm, routed by scripts/ci/nightly_runner_preflight.py vm_routes), by runner label only: which Mac carries each label, and how many VM runners it has, is the fleet's (cmuxterm-hq build-fleet/mini-fleet.json, `dedicated` runners named macos-vm-N). `ring` is the order a major falls through when its affinity label has no online runner; the census adds any other cmux-macos-vm-N label it sees, in number order. A host's VM slots are its online runners carrying its label. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md",
+  "ring": [
+    "cmux-macos-vm-1",
+    "cmux-macos-vm-2",
+    "cmux-macos-vm-3",
+    "cmux-macos-vm-4",
+    "cmux-macos-vm-5",
+    "cmux-lawrence-2"
+  ],
+  "affinity": {
+    "27": "cmux-macos-vm-1",
+    "26": "cmux-macos-vm-1",
+    "15": "cmux-macos-vm-2",
+    "14": "cmux-macos-vm-3",
+    "14.0": "cmux-macos-vm-4"
+  }
+}

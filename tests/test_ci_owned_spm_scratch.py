@@ -14,6 +14,8 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
@@ -30,7 +32,7 @@ WORKFLOW = ROOT / ".github/workflows/ci-macos.yml"
 import sys as _step_sys  # noqa: E402
 from pathlib import Path as _StepPath  # noqa: E402
 _step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
-from cmux_next_step_text import inline_steps  # noqa: E402
+from cmux_next_step_text import inline_steps, step_run  # noqa: E402
 NEXT_WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 RUNNER = "mini-glaeda-2"
 
@@ -1250,16 +1252,23 @@ class SeedRoot(unittest.TestCase):
     def test_generated_files_builds_and_checks_in_the_seed_root(self):
         """note-410: generated files takes the seed root like the fast tier, restores the seed there, and
         every step that reads the build or writes the checkout runs in that root, not the slot's workspace."""
-        text = inline_steps(NEXT_WORKFLOW.read_text())
-        start = text.index("\n  generated-files:\n")
-        job = text[start:text.index("\n  generated-verdict:\n", start)]
+        steps = yaml.safe_load(NEXT_WORKFLOW.read_text())["jobs"]["generated-files"]["steps"]
 
         def block(name):
-            found = job[job.index(f"- name: {name}\n"):]
-            return found[:found.index("\n      - name:", 10)]
+            # The step as the workflow resolves it, one `key: value` line per field (env: and with: by their keys):
+            # #72844 made several of this job's blocks YAML aliases of the fast tier's (`run:
+            # *owned-spm-scratch-prefetch`, `with: *restore-the-cmuxnext-build-the-base-seed-with`) to keep the
+            # workflow under its size budget, and a moved step's run is its script (step_run).
+            step = next(step for step in steps if step.get("name") == name)
+            lines = []
+            for key, value in step.items():
+                value = step_run(step) if key == "run" else value
+                pairs = value.items() if isinstance(value, dict) else [(key, value)]
+                lines += [f"{inner}: {each}" for inner, each in pairs]
+            return "\n".join(lines)
 
         lease = block("Keep Swift package builds on this owned Mac")
-        self.assertIn("owned_spm_scratch.py lease", lease)
+        self.assertIn('owned_spm_scratch.py lease "$GITHUB_WORKSPACE"', lease)
         self.assertIn("CMUX_FAST_TIER_OWNED_SEED: ${{ (vars.CI_FAST_TIER_OWNED_SEED || '1') != '0' && '1' || '' }}", lease)
         self.assertIn("steps.spm-root.outputs.seed == '1'", block("Compute the fast-tier seed keys"))
         self.assertIn("format('{0}/Packages/macOS/CmuxNext/.build', steps.spm-root.outputs.root || github.workspace)",

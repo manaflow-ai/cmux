@@ -7,8 +7,8 @@ import CmuxNextSettings
 /// page's `cmux.<page>.command` and `cmux.<page>.size` calls go back to the owner.
 @MainActor
 public final class BrowserChromeWebHost: BrowserChromeWebContent {
-    /// The Page Info windows' pages draw over their window's surface and the Import Cookies card
-    /// over its native glass; a Chromium page is an opaque child window that takes the keys.
+    /// The Page Info windows' pages draw over their window's surface; a Chromium page is an opaque
+    /// child window that takes the keys.
     static let engineOptions = PageEngineOptions(requiresWebKit: .transparentOverlay)
 
     let page: PageWebView
@@ -26,7 +26,6 @@ public final class BrowserChromeWebHost: BrowserChromeWebContent {
         case .siteSettings: descriptor = .siteSettings
         case .siteData: descriptor = .siteData
         case .certificate: descriptor = .certificate
-        case .cookieImport: descriptor = .cookieImport
         }
         let provider = BrowserChromeWebProvider(namespace: descriptor.id + ".")
         guard let page = PageWebView(descriptor: descriptor, routes: [PageRoute(prefix: provider.namespace, provider: provider)],

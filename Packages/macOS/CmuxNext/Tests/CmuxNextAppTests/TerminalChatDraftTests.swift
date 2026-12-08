@@ -123,10 +123,12 @@ struct TerminalChatDraftTests {
         await TerminalChatPlacing(chat: chat, terminal: terminal).swap(toTerminal: true)
         #expect(terminal.pastes.isEmpty && chat.text == "the chat's")
         // To the chat: the composer holds one, so the terminal keeps its own, read without the page.
+        // (The swap to the terminal read its screen once, to see its input already held a draft.)
+        let readsBefore = terminal.screenReads
         let placing = TerminalChatPlacing(chat: chat, terminal: terminal)
         #expect(placing.settled(toTerminal: false))
         await placing.swap(toTerminal: false)
-        #expect(log.events.isEmpty && terminal.screenReads == 0)
+        #expect(log.events.isEmpty && terminal.screenReads == readsBefore)
     }
 
     @Test func typingTheRulesCannotFollowCarriesNothing() async {

@@ -109,7 +109,7 @@ printf '#!/bin/sh\necho %s\n' "$BUN_PIN" > "$WORK/bin/bun"
 # A host whose node is too old downloads the pinned node for its own OS and CPU, as nodejs.org
 # names them: a Linux step (a fleet step routed to Linux) got the darwin build, which cannot run there.
 for host in "Linux x86_64 linux-x64" "Linux aarch64 linux-arm64" "Darwin arm64 darwin-arm64" "Darwin x86_64 darwin-x64"; do
-  read -r kernel machine want <<<"$host"
+  read -r kernel machine want < <(printf '%s\n' "$host")
   printf '#!/bin/sh\ncase "$1" in -s) echo %s ;; -m) echo %s ;; *) echo %s ;; esac\n' "$kernel" "$machine" "$kernel" > "$WORK/bin/uname"
   # node 20: its version check (`node -e`) fails.
   printf '#!/bin/sh\n[ "$1" = -e ] && exit 1\necho v20.0.0\n' > "$WORK/bin/node"
@@ -128,8 +128,8 @@ printf '#!/bin/sh\necho v24.11.1\n' > "$WORK/bin/node"
 for phase_fn in run_suite run_package_tests; do
   body=$(awk "/^$phase_fn\\(\\) \\{/,/^\\}/" scripts/ci/package-test-lane.sh)
   [ -n "$body" ] || { fail "package-test-lane.sh has no $phase_fn"; continue; }
-  ensure_line=$(grep -n "ensure_web_bundles" <<<"$body" | head -1 | cut -d: -f1)
-  build_line=$(grep -nE "swift build|prebuild_packages" <<<"$body" | head -1 | cut -d: -f1)
+  ensure_line=$(grep -n "ensure_web_bundles" < <(printf '%s\n' "$body") | head -1 | cut -d: -f1)
+  build_line=$(grep -nE "swift build|prebuild_packages" < <(printf '%s\n' "$body") | head -1 | cut -d: -f1)
   if [ -z "$ensure_line" ] || [ -z "$build_line" ] || [ "$ensure_line" -gt "$build_line" ]; then
     fail "$phase_fn must call ensure_web_bundles before swift build"
   fi

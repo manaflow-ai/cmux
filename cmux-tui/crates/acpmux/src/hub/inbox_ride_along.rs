@@ -9,7 +9,7 @@
 //! FIRE, a page, a message that waited for this machine and one whose sender set `--within` keep
 //! their deadline. Expiry still counts from the FYI deadline ([`Item::expiry_due`]), so a chat
 //! that never wakes again keeps no program notices past its grace. Leo, 2026-11-28: "us not
-//! getting fucking swamped by our own fucking wake-ups, our own tool calls".
+//! getting swamped by our own wake-ups, our own tool calls".
 //!
 //! A tool's info notice sent on this machine (`acpmux send --notice --severity info --class fyi`,
 //! the co-owner note `tools/lane` sends when it is not on a lane VM) is a program's message too
@@ -61,7 +61,7 @@ pub(super) fn program_notice(sender: &Value) -> bool {
 /// program's line with no class, so `notice_waited` took each resend from a peer's outbox for a
 /// possible question and woke the chat at once. One lane VM, 24 h to 2026-11-29 09Z: 120 of the
 /// 224 program FYIs it took had waited (co-owner notes, a coordinator's program lines), each a
-/// wake with nothing to do. Leo, 2026-11-28: "us not getting fucking swamped by our own fucking
+/// wake with nothing to do. Leo, 2026-11-28: "us not getting swamped by our own
 /// wake-ups, our own tool calls". A program's question or block still wakes by its class.
 pub(super) fn program_fyi_waits_quiet(class: PromptClass, sender: &Value) -> bool {
     class == PromptClass::Fyi && program_notice(sender)

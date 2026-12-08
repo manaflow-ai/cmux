@@ -7,7 +7,7 @@
 //
 // A scenario that fails today and has an owner working on it is listed in KNOWN_RED with that owner: its test
 // asserts it is still red (so a fix flips it, and the list must be updated), and the summary counts it.
-// Leo, 2026-11-22: "there are probably more bullshit scenarios. we need to map them all out and note what
+// Leo, 2026-11-22: "there are probably more nonsense scenarios. we need to map them all out and note what
 // expected behaviours are for all. idek."
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";

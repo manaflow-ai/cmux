@@ -113,6 +113,15 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
 
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         guard !frames.isEmpty else { return [] }
+        // While the offset animates (the content riding the composer in the keyboard's animation),
+        // UIKit asks for the rows where the offset lands, yet draws the transcript where it is:
+        // the rows there stay too, so what the offset leaves behind is never drawn empty. After a
+        // flick lets go of the keyboard, that is the band below the composer the keyboard just
+        // left (the keyboard is gone at once; the composer and the content take ~0.1 s).
+        var rect = rect
+        if let collectionView, let drawn = collectionView.layer.presentation()?.bounds, drawn != collectionView.bounds {
+            rect = rect.union(drawn)
+        }
         // Binary search the first frame intersecting rect.
         var low = 0, high = frames.count - 1
         while low < high {

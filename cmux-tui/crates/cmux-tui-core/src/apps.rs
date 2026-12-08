@@ -148,6 +148,10 @@ mod store_sections;
 #[cfg(unix)]
 mod store_trust;
 #[cfg(unix)]
+mod streams;
+#[cfg(unix)]
+pub(crate) use streams::AppStreamSink;
+#[cfg(unix)]
 mod subscriptions;
 #[cfg(unix)]
 mod supervisor;

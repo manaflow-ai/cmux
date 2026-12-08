@@ -10,6 +10,13 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/cmux-next/auto-journal-nightly-artifact.py"
 spec = importlib.util.spec_from_file_location("journal_artifact", SCRIPT)
@@ -44,6 +51,15 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(artifact.newest_build(xml), BUILD)
         with self.assertRaisesRegex(ValueError, "no numbered NIGHTLY"):
             artifact.newest_build(b"<rss><channel></channel></rss>")
+
+    def test_no_build_skips_newer_builds_without_signed_notes(self):
+        older = self.feed().split(b"<channel>")[1].split(b"</channel>")[0].replace(BUILD.encode(), b"4592220755100")
+        xml = self.feed().replace(b"</channel>", older + b"</channel>")
+        signed = {"4592220755100": "a" * 40}
+        self.assertEqual(artifact.newest_proven_build(xml, signed.get), ("4592220755100", [BUILD]))
+        self.assertEqual(artifact.newest_proven_build(xml, lambda b: "a" * 40), (BUILD, []))
+        with self.assertRaisesRegex(ValueError, f"no build in the feed has signed release notes .*{BUILD}"):
+            artifact.newest_proven_build(xml, lambda b: None)
 
     def test_published_subdirectory_and_enclosure_version(self):
         url = f"https://files-next.cmux.com/nightly-next/next/cmux-nightly-next-macos-arm64-{BUILD}.dmg"

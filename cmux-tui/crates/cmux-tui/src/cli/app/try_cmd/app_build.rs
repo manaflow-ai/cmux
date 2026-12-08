@@ -51,6 +51,7 @@ pub(super) const SWAP_VERB: &str = "__swap";
 /// The keys an app's identity is made of (dev-build-try IDENTITY_KEYS): the try takes exactly the app's own.
 const IDENTITY_KEYS: &[&str] = &[
     "CFBundleIdentifier",
+    "CrProductDirName",
     "CFBundleName",
     "CFBundleDisplayName",
     "CFBundleVersion",
@@ -208,6 +209,11 @@ pub(super) fn reidentified(
             out.insert(key.clone(), value.clone());
         }
     }
+    if let Some(bundle_id) =
+        out.get("CFBundleIdentifier").and_then(plist::Value::as_string).map(str::to_owned)
+    {
+        out.insert("CrProductDirName".to_owned(), format!("{bundle_id}/Chromium").into());
+    }
     out.insert(MARKER.to_owned(), plist::Value::Dictionary(marker));
     out
 }
@@ -257,27 +263,15 @@ pub(super) struct Staged {
     pub replaces_try: bool,
 }
 
-pub(super) fn stage(
+/// The published app of `payload`, downloaded (or taken from the store), unpacked into this try's own folder
+/// under the store's `stage/`, and its CMUXCommit checked against the commit: `(that folder, the app)`. The app
+/// keeps the build's own identity and seal; [`stage`] gives it this app's, beside.rs a side instance's.
+pub(super) fn unpack(
     store: &Store,
     payload: &AppPayload,
     base: &str,
-    target: &Path,
     phases: &mut live::Phases,
-) -> Result<Staged, String> {
-    let installed = info_plist(target)?;
-    let original = original_path(store, target);
-    let replaces_try = installed.contains_key(MARKER);
-    let source = if replaces_try {
-        info_plist(&original).map_err(|_| {
-            format!(
-                "{} is an in-place try but its original is not kept at {}; reinstall the app, then try again",
-                target.display(),
-                original.display()
-            )
-        })?
-    } else {
-        installed
-    };
+) -> Result<(PathBuf, PathBuf), String> {
     let t = Instant::now();
     let zip = fetch_zip(store, payload, base)?;
     phases.add("download", t);
@@ -302,6 +296,34 @@ pub(super) fn stage(
             payload.commit
         ));
     }
+    phases.add("unpack", t);
+    Ok((root, app))
+}
+
+pub(super) fn stage(
+    store: &Store,
+    payload: &AppPayload,
+    base: &str,
+    target: &Path,
+    phases: &mut live::Phases,
+) -> Result<Staged, String> {
+    let installed = info_plist(target)?;
+    let original = original_path(store, target);
+    let replaces_try = installed.contains_key(MARKER);
+    let source = if replaces_try {
+        info_plist(&original).map_err(|_| {
+            format!(
+                "{} is an in-place try but its original is not kept at {}; reinstall the app, then try again",
+                target.display(),
+                original.display()
+            )
+        })?
+    } else {
+        installed
+    };
+    let (root, app) = unpack(store, payload, base, phases)?;
+    let t = Instant::now();
+    let build = info_plist(&app)?;
     let mut marker = plist::Dictionary::new();
     marker.insert("commit".into(), payload.commit.clone().into());
     for (from, to) in [("CMUXCommit", "original_commit"), ("CFBundleVersion", "original_version")] {
@@ -408,8 +430,7 @@ pub(super) fn identify(socket: &Path, app: &Path) -> Option<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    // SAFETY: kill with signal 0 sends nothing; it only asks whether the pid exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    cmux_process::pid::running(pid)
 }
 
 /// Waits for `pid` to end, at most `bound`.
@@ -583,4 +604,24 @@ pub(super) fn is_try(app: &Path) -> bool {
 /// Reads `value`'s `original` path as the receipt names it.
 pub(super) fn receipt_original(value: &Value) -> Option<PathBuf> {
     value.get_nonempty_str("original").map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod cr_product_dir_tests {
+    use super::{identity_key, reidentified};
+
+    #[test]
+    fn reidentified_syncs_cr_product_dir_name_to_source_bundle_id() {
+        assert!(identity_key("CrProductDirName"));
+        let mut build = plist::Dictionary::new();
+        build.insert("CFBundleIdentifier".into(), "com.cmuxterm.app.debug.pr".into());
+        build.insert("CrProductDirName".into(), "com.cmuxterm.app.debug.pr/Chromium".into());
+        let mut source = plist::Dictionary::new();
+        source.insert("CFBundleIdentifier".into(), "com.cmuxterm.app.nightly".into());
+        let out = reidentified(&build, &source, plist::Dictionary::new());
+        assert_eq!(
+            out.get("CrProductDirName").and_then(plist::Value::as_string),
+            Some("com.cmuxterm.app.nightly/Chromium")
+        );
+    }
 }

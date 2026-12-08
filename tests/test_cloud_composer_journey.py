@@ -1,5 +1,5 @@
 """scripts/cmux-next/cloud-composer-journey.py: the cell filter, the actionable-refusal rule, the fixtures and
-the report table. The app half runs only in cloud-composer-journey.yml."""
+the report table. The app half runs only by hand: no workflow runs it, since its cells chat with a real model."""
 
 import importlib.util
 import tempfile

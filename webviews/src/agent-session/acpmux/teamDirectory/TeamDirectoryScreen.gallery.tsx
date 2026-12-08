@@ -245,7 +245,7 @@ export default componentEntry<Props>({
       },
     },
     older: {
-      note: "This Mac's acpmux predates the team directory.",
+      note: "cmux on this Mac is too old for the team directory.",
       props: { ...base, load: async () => Promise.reject({ code: -32601, message: "Method not found" }) },
     },
   },

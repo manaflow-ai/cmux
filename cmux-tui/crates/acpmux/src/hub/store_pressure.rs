@@ -28,12 +28,16 @@ use super::*;
 
 /// How often the worker measures the store when nothing woke it.
 pub(super) const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// The least time between two measurements a wake (a chat closed) asks for.
+pub(super) const WAKE_GAP: std::time::Duration = std::time::Duration::from_secs(60);
 /// A pass ends once the store is under this fraction of its cap (numerator over 10).
 const RELIEF: u64 = 9;
 /// A pass ends once the disk has this many percent more free than the floor.
 const MARGIN_PERCENT: u64 = 5;
 /// The cold archive pass measures the disk again after this many chats.
 const MEASURE_EVERY_CHATS: u64 = 16;
+/// The longest a store stuck over its limits waits between passes ([`PressureClock`]).
+pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +85,74 @@ impl Pressure {
     }
 }
 
+/// When the retention worker measures the store next. A wake measures at once, but never sooner
+/// than [`WAKE_GAP`] after the last measurement; after a pass that left the store still over
+/// (nothing more acpmux may take), only [`CHECK_EVERY`] brings the next one.
+///
+/// Lawrence's laptop, 2026-12-02: its 4 TB disk had 478 GB free, under the 15% floor because of
+/// files acpmux does not hold (its store was 22.8 GB). Every chat that closed (one every few
+/// seconds with short-lived agent sessions) woke the worker, and each wake ran a whole pass:
+/// three walks of all 4,096 chat folders that freed nothing. 1,269 passes in 3 days, one every
+/// 2-3 s at the end, and the daemon at 120-240% CPU.
+///
+/// Austin's Mac, 2026-12-04 (cmux#74402): the disk sat under the floor (13-15% free of 2 TB) from
+/// other programs' files while acpmux's own store was 29 GB of a 499 GB cap. Every 5 minutes a pass
+/// walked the store, compacted every closed chat again and archived none: 2,400 passes, freeing
+/// nothing, each 1-240 s of disk walking on a Mac already at 100% CPU. A pass that leaves the store
+/// stuck (still over, nothing freed) doubles the wait for the next one, up to [`STUCK_CHECK_MAX`];
+/// a pass that frees something, or a measurement with no pressure, starts over at [`CHECK_EVERY`].
+#[derive(Debug, Default)]
+pub(super) struct PressureClock {
+    last: Option<std::time::Instant>,
+    still_over: bool,
+    /// Passes in a row that left the store over and freed nothing.
+    stuck: u32,
+}
+
+impl PressureClock {
+    fn gap(&self) -> std::time::Duration {
+        if !self.still_over {
+            return WAKE_GAP;
+        }
+        let doublings = self.stuck.saturating_sub(1).min(16);
+        CHECK_EVERY.saturating_mul(1 << doublings).min(STUCK_CHECK_MAX)
+    }
+
+    /// Whether a measurement may run at `now`.
+    pub(super) fn due(&self, now: std::time::Instant) -> bool {
+        self.last.is_none_or(|at| now.saturating_duration_since(at) >= self.gap())
+    }
+
+    /// A measurement ran at `now`; `still_over` when its pass left the store over, or the pass
+    /// failed (a panic): either way, another pass before [`CHECK_EVERY`] would only walk again.
+    /// `freed` when the pass took something (a chat archived, the store smaller): a pass still
+    /// over that freed nothing is stuck, and each stuck one in a row doubles the next wait.
+    pub(super) fn measured(&mut self, now: std::time::Instant, still_over: bool, freed: bool) {
+        self.last = Some(now);
+        self.still_over = still_over;
+        self.stuck = if still_over && !freed { self.stuck.saturating_add(1) } else { 0 };
+    }
+
+    /// How long the worker waits for a wake: until the next measurement is due when a wake
+    /// came too soon (`deferred`), else [`CHECK_EVERY`].
+    pub(super) fn wait(&self, now: std::time::Instant, deferred: bool) -> std::time::Duration {
+        match self.last {
+            Some(at) if deferred => self.gap().saturating_sub(now.saturating_duration_since(at)),
+            _ => CHECK_EVERY,
+        }
+    }
+}
+
+/// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
+/// smaller after than before.
+pub(super) fn pass_freed(report: &Value) -> bool {
+    let archived = report["coldArchived"].as_u64().unwrap_or(0) > 0;
+    let before = report["before"]["storeBytes"].as_u64();
+    let after = report["after"]["storeBytes"].as_u64();
+    let shrank = matches!((before, after), (Some(b), Some(a)) if a < b);
+    archived || shrank
+}
+
 /// Every regular file's size under `dir`, symlinks not followed. A folder that does not read is
 /// left out (a chat being moved), never the reason for no answer.
 fn dir_bytes(dir: &std::path::Path) -> u64 {
@@ -118,12 +190,24 @@ impl Hub {
     /// with no folder (memory) or a disk that does not answer.
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
         let root = self.store_root()?;
+        let mut pressure = self.store_space(store, None)?;
+        pressure.store_bytes = pressure.cap.map(|_| dir_bytes(&root));
+        Some(pressure)
+    }
+
+    /// The disk's room now (one `statvfs`) with `store_bytes` as given: no walk.
+    fn store_space(
+        &self,
+        store: &crate::config::StoreConfig,
+        store_bytes: Option<u64>,
+    ) -> Option<Pressure> {
+        let root = self.store_root()?;
         let space = crate::recovery::space(&root)?;
         let cap = store.store_cap(space.total);
         Some(Pressure {
             free: space.free,
             total: space.total,
-            store_bytes: cap.map(|_| dir_bytes(&root)),
+            store_bytes: cap.and(store_bytes),
             cap,
             floor_percent: store.free_floor_percent(),
         })
@@ -194,7 +278,9 @@ impl Hub {
                 since_measure += 1;
                 if since_measure >= MEASURE_EVERY_CHATS {
                     since_measure = 0;
-                    if let Some(measured) = self.store_pressure(store) {
+                    // The disk again (one `statvfs`), the store's bytes as freed: a walk of the
+                    // whole store each 16 chats was most of a pass's time on Leo's Mac.
+                    if let Some(measured) = self.store_space(store, now.store_bytes) {
                         now = measured;
                     }
                 }

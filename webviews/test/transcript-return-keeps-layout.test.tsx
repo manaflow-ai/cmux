@@ -45,6 +45,8 @@ const replacements: Record<string, unknown> = {
   getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+  // The transcript reads which list draws it from here (list/listFlag.ts).
+  localStorage: dom.window.localStorage,
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 for (const key of Object.getOwnPropertyNames(dom.window))
@@ -243,7 +245,14 @@ test("a chat shown again as it was asks no sync render in its own commit", async
   }
 });
 
-test("a switch to another chat commits once, then its reset once, deferred", async () => {
+// Each list by name: the switch's one commit before the frame is the same in both. The count of the
+// commits after the frame is the shipped list's own.
+// `streams` on the anchored list's case: until that list is the default, it draws only a live chat's transcript.
+const SWITCH_COMMITS = "a switch to another chat commits once, then its reset once, deferred (%s list)";
+test.each(["shipped", "anchored"] as const)(SWITCH_COMMITS, async (list) => {
+  dom.window.localStorage.setItem("cmux.acpmux.anchoredList", list === "anchored" ? "1" : "0");
+  // A chat's own ids per list: the page keeps a shown chat's layout and rail, and a first show is not a return.
+  const [first, second] = list === "anchored" ? ["chat-e-anchored", "chat-f-anchored"] : ["chat-e", "chat-f"];
   // Before: the switch's reset effect set the selection, active row, range and held rows for the new
   // chat as sync state, a second whole-transcript commit inside the switch's long task. Those values
   // are drawn by the switch render already; as a transition they land after the first paint
@@ -260,6 +269,7 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
   const tree = (sessionId: string, rows: AcpmuxRow[]) => (
     <Profiler id="transcript" onRender={() => (commits += 1)}>
       <VirtualTranscript
+        streams={list === "anchored"}
         rows={rows}
         registry={defaultRegistry}
         sessionId={sessionId}
@@ -270,12 +280,12 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
   );
   try {
     await act(async () => {
-      root.render(tree("chat-e", chat("e", 40)));
+      root.render(tree(first, chat("e", 40)));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     commits = 0;
     // The switch as the app does it: one sync task, then the frame.
-    flushSync(() => root.render(tree("chat-f", chat("f", 40))));
+    flushSync(() => root.render(tree(second, chat("f", 40))));
     // Sync work its effects ask runs in microtasks of the same task, still before the frame.
     for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
     expect(commits).toBe(1);
@@ -285,13 +295,16 @@ test("a switch to another chat commits once, then its reset once, deferred", asy
     // After the frame come two deferred commits: the reset, in one (as blocking state it took two
     // whole-transcript renders), and the thread rail's ticks, which draw in the frame after the chat's
     // first paint (#59677: ThreadMinimap.tsx `ticksDrawn`, threadMinimap/ticksFrame.ts), a commit of
-    // the rail alone.
-    expect(commits).toBe(3);
+    // the rail alone. The count is the shipped list's: the anchored list's first commit mounts the rows
+    // in view, and its mounted window then grows a step in each frame (listEngine.ts `after`), so how
+    // many commits a 0 ms wait sees depends on where the frame falls.
+    if (list === "shipped") expect(commits).toBe(3);
     // The new chat shows its own rows once the transition lands.
     expect(host.textContent).toContain("f message");
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
   }
 });
 

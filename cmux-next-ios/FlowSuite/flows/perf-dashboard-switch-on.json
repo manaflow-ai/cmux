@@ -1,0 +1,17 @@
+{
+  "id": "perf-dashboard-switch-on",
+  "title": "The Perf Dashboard switch on in a running app (Settings > Developer > Switches, `perf.dashboard` with `perf.dashboard.host`): the app stays up and its samples (memory, CPU, frames, the numbers and markers other code reports) reach the collector over HTTP once a second; off and on again and again, the host changed, and a collector that is gone and back, it keeps going; a tick that runs after the sampler stopped sends nothing; off, nothing more is sent",
+  "source": [
+    "regression:perf-dashboard-switch-on"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/PerfDashboardSamplerTests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/PerfDashboardSampler.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitch+PerfDashboard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/FrameIntervalLog.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/PerfDashboardSamplerTests.swift"
+  ]
+}

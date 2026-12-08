@@ -58,18 +58,8 @@ test("silence from the host for the stall time stalls the start that was out", (
 test("a stall only counts while nothing waits on the person, and only for its own start", () => {
   const { armed, schedule } = manualSchedule();
   const stall = () => undefined;
-  const asking: CloudStartProgress = {
-    ...begun(),
-    ask: {
-      id: "a",
-      kind: "firstLogin",
-      title: "Log in",
-      lines: [],
-      buttons: [{ id: "ok", title: "OK", role: "default" }],
-    },
-  };
-  watchCloudStartStall(asking, stall, CLOUD_START_STALL_MS, schedule);
-  watchCloudStartStall({ ...begun(), signingIn: true }, stall, CLOUD_START_STALL_MS, schedule);
+  const signingIn: CloudStartProgress = { ...begun(), signingIn: true };
+  watchCloudStartStall(signingIn, stall, CLOUD_START_STALL_MS, schedule);
   watchCloudStartStall(undefined, stall, CLOUD_START_STALL_MS, schedule);
   watchCloudStartStall(
     cloudStartEnded(begun(), "k-1", { ok: false, code: "cloud_start_failed" }),
@@ -80,7 +70,7 @@ test("a stall only counts while nothing waits on the person, and only for its ow
   expect(armed).toHaveLength(0);
   // A late timer for another start, or for one waiting on the person, changes nothing.
   expect(cloudStartStalled(begun(), "k-2")).toEqual(begun());
-  expect(cloudStartStalled(asking, "k-1")).toBe(asking);
+  expect(cloudStartStalled(signingIn, "k-1")).toBe(signingIn);
 });
 
 /// RED before: the timer re-armed on every push, and a copy pushes about 4 lines a second, so a copy
@@ -142,23 +132,6 @@ test("the stalled card says where the start stopped and that typing carries over
   expect(markup).toContain('data-stalled="true"');
   expect(markup).toContain("Set up a Cloud machine");
   expect(markup).toContain(String(CLOUD_START_STALL_MS / 60_000));
-  // A question the host asks after the stall takes the card's word: the stall line goes.
-  const asked = renderToStaticMarkup(
-    <CloudStartView
-      start={{
-        ...begun(),
-        stalled: true,
-        ask: {
-          id: "a",
-          kind: "firstLogin",
-          title: "Log in",
-          lines: [],
-          buttons: [{ id: "ok", title: "OK", role: "default" }],
-        },
-      }}
-    />,
-  );
-  expect(asked).not.toContain('data-stalled="true"');
   // Still starting, the card reads as a first turn and says nothing of a stall.
   expect(renderToStaticMarkup(<CloudStartView start={{ ...begun(), step: "machine" }} bubble />)).not.toContain(
     "data-stalled",

@@ -31,10 +31,10 @@ const render = (store: CloudStore, pool: PoolStanding, planId = "next_max") =>
     <PoolPanel store={store} state={store.getSnapshot()} pool={pool} planId={planId} strings={strings} />,
   );
 
-const POOL = 375 * 240;
+const POOL = 37.5 * 240;
 const standing = (patch: Partial<PoolStanding> = {}): PoolStanding => ({
   included_minutes: POOL,
-  used_minutes: 41 * 240,
+  used_minutes: 4.1 * 240,
   percent: 10,
   warning: null,
   overage_minutes: 0,
@@ -53,8 +53,8 @@ describe("pool (RFD 0081 spend limit)", () => {
     expect(spendLimitEnabled({ dataset: { cloudSpendLimit: "on" } }, "?spendLimit=0")).toBe(true);
   });
 
-  test("hours are counted on the 4 vCPU machine: Plus is 375 hours, $0.08 an hour past it", () => {
-    expect(hoursOf(POOL, {})).toBe(375);
+  test("hours are counted on the 4 vCPU machine: Plus is 37.5 hours, $0.08 an hour past it", () => {
+    expect(hoursOf(POOL, {})).toBe(37.5);
     expect(hourRateUsd({})).toBeCloseTo(0.08, 10);
     expect(hoursFor(10, {})).toBe(125);
   });

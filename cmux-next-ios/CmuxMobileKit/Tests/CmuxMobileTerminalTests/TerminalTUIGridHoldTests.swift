@@ -2,7 +2,7 @@ import Testing
 @testable import CmuxMobileTerminal
 
 /// M-BLACK: the old grid stays on the composer until the Mac's new one is in
-/// (a chrome change; the soft keyboard never changes the rows).
+/// (the soft keyboard over a full-screen app, a chrome change).
 @Suite struct TerminalTUIGridHoldTests {
     @Test func theOldGridIsKeptUntilTheReplay() {
         var hold = TerminalTUIGridHold()

@@ -102,7 +102,7 @@ final class CEFLayerHosting {
     /// there without 32, so a check for 32 would pass an engine that lacks it (the fork's CMUX-API.md).
     static let resizeFenceForkAPI: Int32 = 34
     /// Off: no resize waits on a page (``ResizeNeverWaitsTests``); `CMUX_CEF_RESIZE_FENCE=1` is a measured arm.
-    nonisolated static let resizeFenceAllowed = ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_FENCE"] == "1"
+    nonisolated static let resizeFenceAllowed = resizeFenceOn(in: ProcessInfo.processInfo.environment)
     /// The GPU's deadline for a page's frame at its new size, in ms (`CMUX_CEF_RESIZE_FENCE_MS`); 0 takes one refresh of
     /// the fastest display, at least 8 ms. The window's commit waits in the render server at most this and one refresh
     /// more, and the next step's drawing waits on the main thread for it (`CABackingStoreSynchronize`): why it is off.
@@ -128,7 +128,11 @@ final class CEFLayerHosting {
     /// The hosted page shows no pixels there either, as the page window does not (cmux-ad m37: with layer hosting the
     /// New Tab page showed Chromium's opaque page color instead of the window backdrop).
     var pageHole: CEFPageHole = .none {
-        didSet { if pageHole != oldValue { page?.hole = pageHole } }
+        didSet {
+            guard pageHole != oldValue else { return }
+            page?.hole = pageHole
+            (view as? CEFHostView)?.inTree.container?.hole = pageHole
+        }
     }
     /// Requests the fork refused, or hosted contexts no `CALayerHost` could
     /// show (`CEFTrackerStats.hostingRefused` sums every view).
@@ -140,7 +144,9 @@ final class CEFLayerHosting {
     private var fork: Fork?
     private var pending = Pending.none
     private let isEnabled: () -> Bool
-    private let schedule: Scheduler
+    /// Runs a block at the end of this run-loop turn (``atEndOfTurn(_:)``); a test sets its own on a host view's hosting
+    /// (`CEFHostView.layerHosting`) before the page window is created, and runs the blocks when it chooses.
+    var schedule: Scheduler
     /// This turn's window fences (``CEFRuntime/resizeFences``) and whether resizes join them (``resizeFenceAllowed``).
     private let resizeFences: CEFResizeFences, joinsFences: Bool
     private let makePage: (CGRect) -> CEFHostedPageView

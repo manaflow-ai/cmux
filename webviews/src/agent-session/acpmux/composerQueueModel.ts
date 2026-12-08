@@ -2,6 +2,7 @@ import type { AcpmuxSnapshot } from "./model";
 import type { Translate } from "./i18n";
 import { withoutSkillDollars, type SkillCatalog } from "./slashCommands";
 import { answerPreview } from "./conversation/nextStepAsk";
+import { withoutAnnotationsBlock } from "./annotations/annotationModel";
 
 export type QueuedEntry = AcpmuxSnapshot["queue"][number];
 
@@ -11,9 +12,11 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
   const retry = entry.retry;
   if (!retry) {
     // An answer to an ask reads as the answer, then the question it answers (nextStepAsk.ts).
-    const answered = answerPreview(entry.prompt);
+    // A response annotations block (annotationModel.ts) is the agent's note, not the person's words.
+    const prompt = withoutAnnotationsBlock(entry.prompt);
+    const answered = answerPreview(prompt);
     if (answered) return `${withoutSkillDollars(answered.answer, skills)}\n${answered.question}`;
-    return withoutSkillDollars(entry.prompt, skills);
+    return withoutSkillDollars(prompt, skills);
   }
   return [`${t("composer.queuedSubagentRetry")} ${retry.name ?? retry.agentId ?? ""}`.trim(), retry.error]
     .filter(Boolean)

@@ -221,6 +221,12 @@ extension WindowController {
         guard let (workspace, daemon) = services.machines.workspace(id: id) else { return nil }
         if let kept = parked[id], kept.workspace === workspace, kept.daemon === daemon { return kept }
         parked[id]?.teardown()
+        if let warmed = prewarm.take(id, fits: { prewarmFits($0, workspace, daemon) }) { // a hover built it: it goes beside the shown one
+            park(warmed)
+            warmed.contentView.setParked(false) // mounted at alpha 0 and paused: it draws and works beside the shown one now
+            warmed.followAttention()
+            return warmed
+        }
         let controller = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parked: true, parentThemeScope: themeScope)
         park(controller)
         return controller

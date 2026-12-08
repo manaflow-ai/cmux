@@ -34,8 +34,28 @@ User feedback:
     open screen follows the real workspace. That workspace opens on its first
     tab of the requested kind.
   - On a refusal, the row is removed. `ShellModel` pops the screen if it is
-    open, shows the toast "Couldn't create a workspace on <Mac>", plays the
-    error haptic, and logs the reason.
+    open, shows the toast "Couldn't create a workspace on <Mac>" with its reason
+    on a second line (`WorkspaceCreationNotice`), plays the error haptic, and
+    logs the reason. Retry is on the toast when a second try can work and
+    can't make a second workspace (a keyed create that lost its link, no link
+    yet, a busy Mac); `WorkspaceCreator.retry` sends the same request, with the
+    same creation key, under the same placeholder.
+  - A new agent workspace is keyed (2026-12-04, `LiveKeyedCreation.swift`):
+    every request carries a `creationKey` (a lowercase UUID). `create-workspace`
+    sends it as the workspace `key` and as `mutation_id` (origin
+    `ios-new-workspace`), its first `new-conversation-tab` as `<key>-tab`, so the
+    daemon's ledger answers a second send with what the first made
+    (`replayed: true`). The create waits up to 60 s for a link that is coming
+    up or back, sends again on the channel that comes back when an answer was
+    lost, and asks a busy Mac again after a pause. A create that still lost its
+    answers leaves at most an empty workspace, which the phone closes once the
+    link is back unless Retry claims it. A Mac whose lane refuses the keys gets
+    the old unkeyed create. hostd logs every request it refuses, every daemon
+    refusal of a creation and every creation left unanswered
+    (`cmux-mobile-host/src/creation_log.rs`). The daemon logs every creation it
+    refuses (`cmux-tui-core` `connection_frame/creation_refusals.rs`) and answers
+    a create the registry lock refused with `error_code: "registry_busy"`, which
+    the phone asks again on.
   - A tree refresh while a creation is in flight keeps the pending row
     (`replaceWorkspaces`).
   - The row shows "Creating…" and a spinner until the creation settles.

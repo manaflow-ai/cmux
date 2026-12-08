@@ -66,12 +66,20 @@ public nonisolated struct AgentPaneGestureIntent: Equatable, Sendable {
         "_acpmux/plan/build": ["sessionId"],
     ]
 
-    /// How long a ticket waits for its frame: a pick held while a harness starts, or a prompt held
+    /// How long a permission mode or config pick (`session/set_mode`, `session/set_config_option`)
+    /// keeps its gesture. A New Tab's pick is held until its Send opens the chat, often minutes of
+    /// typing later: at ``AgentPaneUserGestures/ticketLifetime`` it ran out first, and the new chat
+    /// started on the agent's default with "Click the choice again to apply it." (cmux#73985).
+    /// As long as a held prompt.
+    public static let heldPickLifetime: TimeInterval = AgentPaneUserGestures.heldPromptLifetime
+
+    /// How long a ticket waits for its frame: a pick held until its new chat opens, or a prompt held
     /// while the user answers the folder trust question.
     public var lifetime: TimeInterval {
         switch method {
         case "session/prompt", "chat.fix_from_link": return AgentPaneUserGestures.heldPromptLifetime
         case "cloud.startChat": return AgentPaneUserGestures.cloudStartTicketLifetime
+        case "session/set_mode", "session/set_config_option": return Self.heldPickLifetime
         default: return AgentPaneUserGestures.ticketLifetime
         }
     }

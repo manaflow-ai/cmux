@@ -106,12 +106,18 @@ fn the_vm_api_keeps_its_options_and_its_verbs_without_a_signed_in_app() {
     assert!(pause.api_verb && !status.api_verb);
     let out = json!({"account": {"signed_in": false}, "machines": []});
     let gone = json!({"code": "app.unreachable", "message": "no app"});
-    assert_eq!(app_list(&pause, Ok(out.clone())), Err(None));
-    assert_eq!(app_list(&pause, Err(gone.clone())), Err(None));
-    let Err(Some(refused)) = app_list(&status, Ok(out)) else { panic!("refused") };
+    // With a VM API key, a verb the VM API has goes there when the app cannot list.
+    assert_eq!(app_list(&pause, Ok(out.clone()), true), Err(None));
+    assert_eq!(app_list(&pause, Err(gone.clone()), true), Err(None));
+    let Err(Some(refused)) = app_list(&status, Ok(out.clone()), true) else { panic!("refused") };
     assert_eq!(refused.get("code"), Some(&json!("cloud.signed_out")));
-    assert_eq!(app_list(&status, Err(gone.clone())), Err(Some(gone)));
-    assert_eq!(app_list(&pause, Ok(listed())), Ok(listed()));
+    assert_eq!(app_list(&status, Err(gone.clone()), true), Err(Some(gone.clone())));
+    assert_eq!(app_list(&pause, Ok(listed()), true), Ok(listed()));
+    // With none, it says the app's own error (2026-12-06: "no API key" hid "Couldn't reach cmux Cloud").
+    assert_eq!(app_list(&pause, Err(gone.clone()), false), Err(Some(gone)));
+    let Err(Some(signed_out)) = app_list(&pause, Ok(out), false) else { panic!("signed out") };
+    assert_eq!(signed_out.get("code"), Some(&json!("cloud.signed_out")));
+    assert_eq!(app_list(&pause, Ok(listed()), false), Ok(listed()));
 }
 
 /// #37470's review at 4942a86a (F1): an app that has not loaded its VMs, or is still making

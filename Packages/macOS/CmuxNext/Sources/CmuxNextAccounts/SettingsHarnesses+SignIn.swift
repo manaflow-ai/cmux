@@ -47,6 +47,13 @@ extension SettingsHarnesses: AgentSignInSource {
         return signInRows
     }
 
+    /// acpmux reads its profiles and looks on PATH again (`_acpmux/reload_config`), as its own install does: the
+    /// daemon lists a CLI installed outside cmux only after this. A failed reload leaves the list as it was.
+    public func reloadAgents() async {
+        guard let environment = environment() else { return }
+        _ = try? await environment.harness(.reload)
+    }
+
     /// Sign In: the Settings page's own `signIn` gesture, which types
     /// `acpmux harness login -- <id>` into a new terminal tab. False when it refused.
     public func signInAgent(_ id: String) async -> Bool {

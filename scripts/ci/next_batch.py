@@ -2180,12 +2180,13 @@ class Controller:
     def risk_evidence(self, pr: PullRequest) -> str:
         """Why the head's `risk evidence` doesn't let it land ("" unless its newest finished run is red).
 
-        The newest run that was not skipped decides, as in scripts/gh-merge-green. A newer event (a description
-        edit, a sign-off label, ready for review) cancels the grade in flight on the same head (risk-tier.yml's
-        cancel-in-progress), so an older cancelled run is superseded, never red: reading every run held such a
-        head forever. The same-named `person-pass` job is skipped on every agent pull request; skipped runs only
-        decide when nothing else ran. A queued or running one is not waited for: since cmux#69412 its findings
-        are warnings and the job passes (Leo, 2026-11-30: "dude stop having the risk evidence gate")."""
+        The newest run that was not skipped decides, as in the per-PR lander's own risk evidence gate
+        (`scripts/gh-merge-*`). A newer event (a description edit, a sign-off label, ready for review) cancels the
+        grade in flight on the same head (risk-tier.yml's cancel-in-progress), so an older cancelled run is
+        superseded, never red: reading every run held such a head forever. The same-named `person-pass` job is
+        skipped on every agent pull request; skipped runs only decide when nothing else ran. A queued or running
+        one is not waited for: since cmux#69412 its findings are warnings and the job passes (Leo, 2026-11-30:
+        "dude stop having the risk evidence gate")."""
         try:
             runs = self.gh.api(f"repos/{self.args.repo}/commits/{pr.sha}/check-runs?check_name=risk%20evidence&per_page=100") or {}
         except RuntimeError as error:

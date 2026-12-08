@@ -49,6 +49,11 @@ pub(super) struct ConnectionSurfaceState {
     pub(super) active_clear_surfaces: HashSet<SurfaceId>,
     /// Terminal creates handed to the terminal work pool and not yet answered (`terminal_create`).
     pub(super) active_creations: usize,
+    /// Off-dispatcher pane/screen creations (`split`, `new-pane`, `new-pane-right`, `new-screen`)
+    /// handed to the terminal work pool and not yet committed. Inline structural/layout mutations
+    /// on the same connection wait for this count to drain to zero so they cannot overtake an
+    /// in-flight split.
+    pub(super) active_layout_creations: usize,
     /// `wait-for` requests handed to a wait worker and not yet answered (`connection_wait`).
     pub(super) active_waits: usize,
     pub(super) dispatcher_started: bool,
@@ -221,9 +226,16 @@ impl ConnectionSurfaceScheduler {
 
     pub(super) fn next_runnable_index(state: &ConnectionSurfaceState) -> Option<usize> {
         if state.active_clear_surfaces.is_empty() {
-            return (!state.requests.is_empty()).then_some(0);
+            let front = state.requests.front()?;
+            if state.active_layout_creations > 0 && front.request.cmd.requires_split_barrier() {
+                return None;
+            }
+            return Some(0);
         }
         for (index, pending) in state.requests.iter().enumerate() {
+            if state.active_layout_creations > 0 && pending.request.cmd.requires_split_barrier() {
+                return None;
+            }
             let surface = pending.request.cmd.ordering_surface()?;
             if state.active_clear_surfaces.contains(&surface) {
                 continue;

@@ -794,29 +794,37 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
     let root =
         std::env::temp_dir().join(format!("acpmux-prompt-index-copies-{}", uuid::Uuid::now_v7()));
     let store = LocalStore::new(root.clone(), 16 << 10).unwrap();
-    store.save(&meta("c")).unwrap();
-    for rec in codex_chat(40, 6, 400, false) {
-        store.append("c", &rec).unwrap();
+    // Two chats with the same log: a page's replies read the blanked segments raw and note that
+    // they hold no prompt (`store/segment_kinds.rs`), which only a segment blanked under its copy
+    // makes untrue. So the whole page and the `before` page each read a chat of their own.
+    for id in ["c", "d"] {
+        store.save(&meta(id)).unwrap();
+        for rec in codex_chat(40, 6, 400, false) {
+            store.append(id, &rec).unwrap();
+        }
     }
     store.flush().unwrap();
     let hub = hub(Box::new(store));
     let all = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(all.len(), 40);
-    // A daemon's log load makes the copies (`hub/log_load.rs`); this scan stands for it.
-    hub.store.scan_kinds("c", &["user_message"], &mut |_| true).unwrap();
-    let events = root.join("c").join("events");
-    let segments: Vec<_> = std::fs::read_dir(&events).unwrap().map(|e| e.unwrap().path()).collect();
-    assert!(segments.len() > 3, "{} segments", segments.len());
-    for path in &segments {
-        let len = std::fs::metadata(path).unwrap().len() as usize;
-        let mut blank = " ".repeat(len - 1);
-        blank.push('\n');
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .unwrap()
-            .write_all(blank.as_bytes())
-            .unwrap();
+    for id in ["c", "d"] {
+        // A daemon's log load makes the copies (`hub/log_load.rs`); this scan stands for it.
+        hub.store.scan_kinds(id, &["user_message"], &mut |_| true).unwrap();
+        let events = root.join(id).join("events");
+        let segments: Vec<_> =
+            std::fs::read_dir(&events).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(segments.len() > 3, "{} segments", segments.len());
+        for path in &segments {
+            let len = std::fs::metadata(path).unwrap().len() as usize;
+            let mut blank = " ".repeat(len - 1);
+            blank.push('\n');
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .write_all(blank.as_bytes())
+                .unwrap();
+        }
     }
     let read = hub.prompt_index("c", None, 5000, None).unwrap().events;
     assert_eq!(
@@ -825,7 +833,7 @@ fn the_prompt_index_reads_the_logs_copies_of_its_prompts() {
     );
     assert_eq!(read[0].msg["text"], "prompt 0");
     // `before` still bounds it.
-    let older = hub.prompt_index("c", Some(all[10].seq), 5000, None).unwrap().events;
+    let older = hub.prompt_index("d", Some(all[10].seq), 5000, None).unwrap().events;
     assert_eq!(older.len(), 10);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -1487,4 +1495,61 @@ fn late_subagent_read_perf() {
         );
         std::fs::remove_dir_all(&root).ok();
     }
+}
+
+/// Real-log open time of a subagent's newest page (and the old forward-from-0 read), on a copy of
+/// a session dir: ACPMUX_PERF_SESSIONS (dir holding the session), ACPMUX_PERF_SESSION, ACPMUX_PERF_SUBAGENT.
+#[test]
+#[ignore = "a measurement on a real log"]
+fn subagent_open_real_log_perf() {
+    let (Ok(dir), Ok(id), Ok(sub)) = (
+        std::env::var("ACPMUX_PERF_SESSIONS"),
+        std::env::var("ACPMUX_PERF_SESSION"),
+        std::env::var("ACPMUX_PERF_SUBAGENT"),
+    ) else {
+        return;
+    };
+    let runs_n: usize =
+        std::env::var("ACPMUX_PERF_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+    let hub = hub(Box::new(LocalStore::new(std::path::PathBuf::from(dir), 8 << 20).unwrap()));
+    let filter = transcript(true).of_subagent(Some(&sub));
+    let pct = |runs: &mut Vec<f64>, p: f64| {
+        runs.sort_by(f64::total_cmp);
+        runs[((runs.len() as f64 * p).ceil() as usize).clamp(1, runs.len()) - 1]
+    };
+    let (mut newest, mut forward) = (Vec::new(), Vec::new());
+    let mut counts = (0, 0);
+    for run in 0..runs_n {
+        let t = std::time::Instant::now();
+        let page = hub
+            .events_page(&id, 0, Some(u64::MAX), OPEN_LIMIT, Some(256 * 1024), true, &filter)
+            .unwrap();
+        newest.push(t.elapsed().as_secs_f64() * 1000.0);
+        counts.0 = page.events.len();
+        // The pre-#62227 pane: forward pages from seq 0 until none is left, drawn at the end.
+        let t = std::time::Instant::now();
+        let (mut after, mut n) = (0u64, 0usize);
+        loop {
+            let page = hub
+                .events_page(&id, after, None, OPEN_LIMIT, Some(256 * 1024), false, &filter)
+                .unwrap();
+            n += page.events.len();
+            match page.events.last() {
+                Some(last) if page.has_more => after = last.seq,
+                _ => break,
+            }
+        }
+        forward.push(t.elapsed().as_secs_f64() * 1000.0);
+        counts.1 = n;
+        println!("RUN {run}: newest {:.1} ms forward {:.1} ms", newest[run], forward[run]);
+    }
+    println!(
+        "REAL {id} sub {sub}: newest page p50 {:.1} ms p95 {:.1} ms ({} events); forward-from-0 whole read p50 {:.1} ms p95 {:.1} ms ({} events)",
+        pct(&mut newest, 0.5),
+        pct(&mut newest, 0.95),
+        counts.0,
+        pct(&mut forward, 0.5),
+        pct(&mut forward, 0.95),
+        counts.1
+    );
 }

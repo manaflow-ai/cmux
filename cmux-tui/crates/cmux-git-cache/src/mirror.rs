@@ -49,12 +49,10 @@ pub fn git() -> Command {
     isolated(Command::new("git"))
 }
 
-/// `git` under `nice -n 19 ionice -c 2 -n 7`: background work yields CPU and disk to clones and
-/// the chats on the machine (`exec` chains, so a timeout's kill still reaches git).
+/// `git` under `nice -n 19` (plus `ionice -c 2 -n 7` on Linux when present): background work yields
+/// CPU and disk to clones and chats (`exec` chains, so a timeout's kill still reaches git).
 fn low_priority_git() -> Command {
-    let mut cmd = Command::new("nice");
-    cmd.args(["-n", "19", "ionice", "-c", "2", "-n", "7", "git"]);
-    isolated(cmd)
+    isolated(crate::low_priority::command())
 }
 
 fn isolated(mut cmd: Command) -> Command {
@@ -452,6 +450,12 @@ const FILL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FILL_RETRY: Duration = Duration::from_secs(10 * 60);
 /// How long a filled mirror's incremental fetch may hold a clone before it goes upstream.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// How long a clone's own sync fetch (from a peer, or a filled mirror's upstream increment) may run before
+/// the clone goes upstream instead. The caller sees no byte while it runs, and fleet git ends a transfer
+/// after 60 s under 1 B/s (`http.lowSpeedTime`), so this stays well under that. On a heavily loaded
+/// Mac, clones through the cache took 80-150 s and died `curl 28` with the 5 min bound, while the same
+/// clone direct took 10 s.
+const CLONE_SYNC_LIMIT: Duration = Duration::from_secs(20);
 /// How long a clone waits for another clone's pack to be kept before going upstream itself.
 pub const KEEP_WAIT: Duration = Duration::from_secs(10 * 60);
 /// Where a kept pack's wants are named, so the next fill negotiates from them (deleted once a
@@ -591,6 +595,16 @@ impl Mirrors {
         dir.join(PARTIAL_ONLY).is_file()
     }
 
+    /// Drops the partial-only mark (`PARTIAL_ONLY`): the disk holds a full mirror after all.
+    pub fn unmark_partial_only(dir: &Path) {
+        if std::fs::remove_file(dir.join(PARTIAL_ONLY)).is_ok() {
+            eprintln!(
+                "git-cache: {} has room for a full mirror: partial-only mark dropped",
+                dir.display()
+            );
+        }
+    }
+
     /// Marks the repository partial-only here (`PARTIAL_ONLY`); a filled mirror is left as it is.
     pub fn mark_partial_only(dir: &Path) {
         if Self::filled(dir) || Self::partial_only(dir) {
@@ -677,13 +691,14 @@ impl Mirrors {
         peer_urls: &[String],
         authorization: Option<&[u8]>,
         wants: &[String],
+        sync_upstream: bool,
     ) -> bool {
         if Self::has_all(dir, wants).await {
             return true;
         }
         let lock = self.lock(dir);
-        // A background fill holds the lock for long; a clone does not wait on it.
-        let Ok(_held) = tokio::time::timeout(SYNC_TIMEOUT, lock.lock()).await else {
+        // A background fill holds the lock for long; a clone does not wait on it (it goes upstream).
+        let Ok(_held) = lock.try_lock() else {
             return false;
         };
         if Self::has_all(dir, wants).await {
@@ -693,15 +708,27 @@ impl Mirrors {
             return false;
         }
         for peer in peer_urls {
-            if Self::fetch(git(), dir, peer, authorization, "fetch peer", SYNC_TIMEOUT).await
+            if Self::fetch(git(), dir, peer, authorization, "fetch peer", CLONE_SYNC_LIMIT).await
                 && Self::has_all(dir, wants).await
             {
                 return true;
             }
         }
-        Self::filled(dir)
-            && Self::fetch(git(), dir, upstream_url, authorization, "fetch upstream", SYNC_TIMEOUT)
-                .await
+        // Only a whole clone waits for the mirror to fetch upstream first: its pack is large, so
+        // serving it here saves the download. A fetch with haves, a depth or a filter asks for a
+        // small pack: the mirror's own fetch of every ref is the slower of the two, so github.com
+        // answers it at once and the mirror fills behind it (`fill_later`).
+        sync_upstream
+            && Self::filled(dir)
+            && Self::fetch(
+                git(),
+                dir,
+                upstream_url,
+                authorization,
+                "fetch upstream",
+                CLONE_SYNC_LIMIT,
+            )
+            .await
             && Self::has_all(dir, wants).await
     }
 
@@ -1486,6 +1513,13 @@ mod tests {
             .args(args)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            // A fetch starts a detached `git maintenance run --auto`, which can repack or mark
+            // packs behind the test's back and race its pack counts. Tests count packs, so off.
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", "maintenance.auto")
+            .env("GIT_CONFIG_VALUE_0", "false")
+            .env("GIT_CONFIG_KEY_1", "gc.auto")
+            .env("GIT_CONFIG_VALUE_1", "0")
             .output()
             .unwrap();
         assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));

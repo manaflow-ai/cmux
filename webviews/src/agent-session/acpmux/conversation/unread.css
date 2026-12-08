@@ -158,19 +158,34 @@
    space above the rule (to the row above, its actions) equals the space under it (to the next row).
    It once hung from the gap's top edge with "New" under it, which read as a line of its own with
    its label below it (manaflow-ai/cmux#51747; user, 2026-11-22: "we need to make sure space top
-   and space down is the same"). With a recap the row starts at the recap: the mark lies on the
-   recap's top edge, "New" in the gap under it. */
+   and space down is the same"). */
+/* B over a recap (the row starts at the recap card, RecapNote.tsx). Leo, 2026-12-03: "the recap thing
+   and what's new line conflict": the mark lay on the card's top edge with "New" hung inside the
+   card's top end, printed over its × and its first point, and its straight rule ran past the card's
+   rounded corners. The card is the news the line marks, so the two read as one: the card's own
+   ring is lit in the accent while the line shows (the rule draws nothing over it), and "New" sits
+   just above the card's top end, in the gap over it, clear of the × and the text. It dissipates as
+   the line does: the ring fades back to the card's hairline, "New" fades out, nothing moves.
+   Compared in agent-pane.unread-marker recap-at-end and agent-pane.since-divider line-recap. */
 .cv-since[data-look="worked"][data-recap] .cv-since__menu {
   top: 0;
-  translate: 0 -1px;
+  translate: none;
   height: auto;
 }
 .cv-since[data-look="worked"][data-recap] .cv-since__line {
-  align-items: flex-start;
+  position: relative;
   height: auto;
 }
+.cv-since[data-look="worked"][data-recap] .cv-since__rule {
+  visibility: hidden;
+}
 .cv-since[data-look="worked"][data-recap] .cv-since__tag {
-  margin-top: var(--ds-space-1);
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: var(--ds-space-1);
+}
+.cv-since[data-look="worked"][data-recap][data-shown] .cv-recap[data-look="card"] {
+  box-shadow: inset 0 0 0 var(--cmux-hairline-ring) var(--unread-accent);
 }
 /* B over the next turn's "Worked for" line (turnFoldStyle puts the line right above it, Leo
    2026-11-10): the mark draws no rule of its own. The Worked for line's own divider
@@ -269,6 +284,10 @@
       opacity var(--agent-motion-calm) var(--agent-ease-out),
       scale var(--agent-motion-calm) var(--agent-ease-out);
   }
+  /* B's lit recap ring fades to the accent and back to the card's hairline on the same step. */
+  .cv-since[data-look="worked"][data-recap] .cv-recap[data-look="card"] {
+    transition: box-shadow var(--agent-motion-calm) var(--agent-ease-out);
+  }
   /* B's lit Worked for divider fades to the accent and back to the plain rule on the same step. */
   .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after {
     transition: background-color var(--agent-motion-calm) var(--agent-ease-out);
@@ -281,7 +300,7 @@
 }
 /* The app's motion gate: with motion off or reduced the line comes and goes in one step. */
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
-  :is(.cv-since__line, .cv-since__rule, .cv-since__tag, .cv-since__tag-words, .cv-since__tag-new) {
+  :is(.cv-since__line, .cv-since__rule, .cv-since__tag, .cv-since__tag-words, .cv-since__tag-new, .cv-recap) {
   transition: none;
 }
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])

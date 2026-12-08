@@ -42,10 +42,10 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// ``isInLayoutMotion`` at the last report: its end is reported even when no rect changed.
     var reportedLayoutMotion = false
     let driver = DisplayLinkDriver()
-    private var observationTask: Task<Void, Never>?
-    private var eventMonitor: Any?
+    private var observationTask: OwnedTask?
+    private let eventMonitorBox = LayoutEventMonitorBox()
     /// Key-window observers of the current window (`observeKeyWindow()`).
-    var keyWindowObservers: [any NSObjectProtocol] = []
+    var keyWindowObservers: [MainActorObservation] = []
     private var lastSnapshot: Snapshot?
     /// The last reveal request applied; a newer one waits until its pane is in a screen's layout.
     private var appliedReveal: ColumnCenterRequest?
@@ -239,15 +239,10 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         fatalError("init(coder:) is not supported")
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Off-main release still tears down event monitor and display link on the main actor.
     nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            observationTask?.cancel()
-            if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
-            for token in keyWindowObservers { NotificationCenter.default.removeObserver(token) }
-            driver.detach()
-        }
+        let box = eventMonitorBox, driver = driver
+        MainDelivery().run { box.clear(); driver.detach() }
     }
 
     override public var isFlipped: Bool { true }
@@ -330,7 +325,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
                 guard let self else { return }
                 if snapshot != self.lastSnapshot { self.sync(snapshot) }
             }
-        }
+        }.owned()
     }
 
     /// Mirrors the model now instead of on the observation's next turn.
@@ -398,7 +393,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         let animated = chromeAnimated && context.animatesPaneLayout
         var needsFrames = false
 
-        if previous?.screens != snapshot.screens { context.livePanes = Set(snapshot.screens.flatMap(\.panes)) }
+        if previous?.screens != snapshot.screens { ZoomedPaneEviction.syncLivePanes(snapshot.screens, in: context) }
         // Only a screen whose inputs changed reconciles (I7): a divider drag
         // frame rewrites one screen, and the others (shown or hidden) keep
         // their frames, chrome and scroll.
@@ -616,7 +611,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         }
         // Reduce Motion (or the no-animation switch) turned on mid-flight: the final layout now, no more frames but a drag's.
         if context.reduceMotion {
-            // A snap awaiting a commit surface needs the next tick (bound `commitBound`, at most `longestCommitWait`).
+            // A snap awaiting a commit surface needs the next tick (at most `commitBound` ticks).
             let snapWaits = landMotion(waitsForContent: true)
             return dragging || snapWaits
         }
@@ -752,10 +747,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     private func setLive(_ live: Bool) {
         guard live != isLive else { return }
         isLive = live
-        if let eventMonitor {
-            NSEvent.removeMonitor(eventMonitor)
-            self.eventMonitor = nil
-        }
+        eventMonitorBox.clear()
         driver.detach()
         if !live {
             for view in screenViews.values {
@@ -783,9 +775,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
             driver.attach(to: self)
             if !deferredScreens.isEmpty { mountDeferredScreensWhenIdle() }
             if screenViews.values.contains(where: { $0.hasMotion || $0.activeDrag?.waiting == true }) { driver.start() }
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .mouseMoved]) { [weak self] event in
+            eventMonitorBox.replace(with: NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .mouseMoved]) { [weak self] event in
                 self?.handleMonitored(event) ?? event
-            }
+            })
         }
         updateVisibility()
         // The layout changes it saw while parked: one overlay sync now.

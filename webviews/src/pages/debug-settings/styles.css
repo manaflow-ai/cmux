@@ -161,6 +161,13 @@
   letter-spacing: var(--text-caption--letter-spacing);
 }
 
+/* A key the app reads only at launch: the Swift row's "Needs a relaunch" note. */
+.ds-row-relaunch {
+  font-size: var(--text-caption);
+  color: var(--page-text);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
 /* Actions on their own row, so a narrow pane never truncates them. */
 .ds-actions {
   display: flex;

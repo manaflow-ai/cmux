@@ -164,7 +164,7 @@ import Testing
         #expect(!view.statusLabelWaits)
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up". "Disconnected" over the
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet". "Disconnected" over the
     /// last frame (a daemon restart, a hidden pane's drop, quiet re-attaches that ran out) waits the same 10 s
     /// as "Reconnecting…": it showed after 1.5 s on every pane a daemon restart dropped.
     @Test func aDisconnectThatHealsWithinTenSecondsShowsNothing() async throws {

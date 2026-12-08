@@ -48,10 +48,10 @@ if [[ -z "$table" ]]; then
   exit 0
 fi
 
-join_top() { head -"$1" <<<"$table" | awk '{ printf "%s%s=%s", (NR > 1 ? "," : ""), $1, $2 }'; }
+join_top() { head -"$1" < <(printf '%s\n' "$table") | awk '{ printf "%s%s=%s", (NR > 1 ? "," : ""), $1, $2 }'; }
 
 hot="$(awk -v list=" ${INDEXERS[*]} " -v limit="$threshold" '
-  index(list, " " $1 " ") && $2 + 0 > limit + 0 { printf "%s%s=%s", (n++ ? "," : ""), $1, $2 }' <<<"$table")"
+  index(list, " " $1 " ") && $2 + 0 > limit + 0 { printf "%s%s=%s", (n++ ? "," : ""), $1, $2 }' < <(printf '%s\n' "$table"))"
 
 if [[ -n "$hot" || "$noisy" == 1 ]]; then
   echo "LR-HOT-HOST ${hot:-none} (threshold ${threshold}%) host_noisy=$noisy load_1m=${load:-none}"

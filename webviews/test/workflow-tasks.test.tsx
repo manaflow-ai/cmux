@@ -2,8 +2,8 @@
 // Session Info's Background tasks lists the chat's Claude workflows (Labs): a running one with
 // its counts, tokens, model, description, each phase as one closed row with its
 // count and a dot per agent, which opens to its running agents, the phases no agent started yet as
-// plain rows with no label (Leo, 2026-10-29: "I fucking hate it when you guys narrate so much
-// bullshit"), and its finished agents apart (Leo, 2026-11-05: "Definitely just build it."); a
+// plain rows with no label (Leo, 2026-10-29: "I hate it when you guys narrate so much
+// nonsense"), and its finished agents apart (Leo, 2026-11-05: "Definitely just build it."); a
 // finished one as "Finished · 7 agents", its phases N/N, its agents under "7 finished". The data is
 // a workflow's events fed through the real fold.
 import { afterEach, expect, test } from "bun:test";

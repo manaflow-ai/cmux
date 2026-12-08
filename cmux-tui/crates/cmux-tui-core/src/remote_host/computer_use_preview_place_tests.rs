@@ -66,6 +66,37 @@ fn a_card_hidden_before_its_first_frame_sends_its_first_line_hidden() {
 }
 
 #[test]
+fn a_close_hides_one_run_and_the_sessions_next_run_shows_again() {
+    let mut places = PreviewPlaces::default();
+    places.relay(card("s1", "data:image/jpeg;base64,AA", false));
+    places.update("s1", &json!({"hidden": true})).unwrap();
+    // Still the same run: hidden, then done stays hidden.
+    assert!(places.relay(card("s1", "data:image/jpeg;base64,BB", false)).is_none());
+    let done = places.relay(card("s1", "data:image/jpeg;base64,BB", true)).unwrap();
+    assert_eq!(done["card"]["hidden"], json!(true));
+    // The next turn's run: shown.
+    let next = places.relay(card("s1", "data:image/jpeg;base64,CC", false)).unwrap();
+    assert_eq!(next["card"]["hidden"], json!(false));
+    // Done, then gone (its window closed), then the next run: shown.
+    places.update("s1", &json!({"hidden": true})).unwrap();
+    places.relay(card("s1", "data:image/jpeg;base64,DD", true));
+    places.relay(json!({"event": "preview", "session": "s1", "card": null})).unwrap();
+    let after_gone = places.relay(card("s1", "data:image/jpeg;base64,EE", false)).unwrap();
+    assert_eq!(after_gone["card"]["hidden"], json!(false));
+}
+
+#[test]
+fn a_running_card_whose_window_closed_and_came_back_stays_hidden() {
+    let mut places = PreviewPlaces::default();
+    places.relay(card("s1", "data:image/jpeg;base64,AA", false));
+    places.update("s1", &json!({"hidden": true})).unwrap();
+    // The window closed mid-run (or the preview was turned off and on): same run.
+    places.relay(json!({"event": "preview", "session": "s1", "card": null})).unwrap();
+    let back = places.relay(card("s1", "data:image/jpeg;base64,BB", false)).unwrap();
+    assert_eq!(back["card"]["hidden"], json!(true));
+}
+
+#[test]
 fn a_gone_line_always_goes_out() {
     let mut places = PreviewPlaces::default();
     places.update("s1", &json!({"hidden": true})).unwrap();

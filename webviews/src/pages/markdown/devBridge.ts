@@ -9,7 +9,7 @@
 import "../shared/desktop";
 import { PAGE_COMMAND } from "../shared/pageStreams";
 import { RECEIVE_NAME } from "../shared/pageClient";
-import { MARKDOWN_CHANGES, MARKDOWN_LOOK } from "./host";
+import { MARKDOWN_ANNOTATE_OP, MARKDOWN_ANNOTATIONS_STREAM, MARKDOWN_CHANGES, MARKDOWN_LOOK } from "./host";
 import { devOp, showDevPicker } from "../../viewer-empty/dev";
 import { MARKDOWN_CHOOSE_FILE_OP, MARKDOWN_OPEN_OP, MARKDOWN_RECENTS_OP } from "../../viewer-empty/ops";
 // Bun's types also declare import.meta.hot (with argument-less listeners); these listeners are Vite's.
@@ -60,6 +60,7 @@ async function postMessage(message: Envelope): Promise<unknown> {
       value: await showDevPicker("file", { start: typeof start === "string" ? start : null }),
     };
   }
+  if (message.op === MARKDOWN_ANNOTATE_OP) return { t: "ok", id: message.id, value: playChat(message.params) };
   if (message.op === MARKDOWN_RECENTS_OP) {
     try {
       return { t: "ok", id: message.id, value: await devOp("/__cmux-viewer/op", MARKDOWN_RECENTS_OP, {}) };
@@ -79,6 +80,22 @@ async function postMessage(message: Envelope): Promise<unknown> {
     window.open(body.url, "_blank", "noopener");
   }
   return { t: "ok", id: message.id, value: body };
+}
+
+// The chat that opened the file: it keeps the page's annotations as its draft does and sends them
+// back on the annotations stream after each change. A send drops one, as the chat takes it.
+let chatDraft: { id: string }[] = [];
+function playChat(params: unknown): Record<string, never> {
+  const change = (params as { change?: { op?: string; id?: string; annotation?: { id: string } } } | null)?.change;
+  const id = change?.op === "remove" ? change.id : change?.annotation?.id;
+  if (!change || !id) return {};
+  const put = change.op === "put" ? change.annotation : undefined;
+  if (!put) chatDraft = chatDraft.filter((item) => item.id !== id);
+  else if (chatDraft.some((item) => item.id === id)) chatDraft = chatDraft.map((item) => (item.id === id ? put : item));
+  else chatDraft = [...chatDraft, put];
+  const list = { annotations: chatDraft };
+  queueMicrotask(() => emit(MARKDOWN_ANNOTATIONS_STREAM, list));
+  return {};
 }
 
 (window as unknown as { webkit: unknown }).webkit = { messageHandlers: { cmuxPage: { postMessage } } };

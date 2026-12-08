@@ -1,6 +1,4 @@
-#if canImport(CoreGraphics)
 import CoreGraphics
-#endif
 import Foundation
 
 /// A workspace's panes as its Mac lays them out (cmux-tui `list-workspaces`: screens, each
@@ -141,7 +139,7 @@ public struct WorkspaceLayout: Hashable, Sendable, Codable {
     }
 
     /// One split's ratio now and the ratio Equalize Splits gives it.
-    public struct EqualizedSplit: Hashable, Sendable, Codable {
+    public struct EqualizedSplit: Hashable, Sendable {
         public var split: Int
         public var ratio: Double
         public var equalized: Double
@@ -158,7 +156,7 @@ public struct WorkspaceLayout: Hashable, Sendable, Codable {
 
     /// One divider of a screen, as Resize Pane moves it (`set-split-ratio {split, ratio}`): the
     /// panes before it (left or above) and after it, and the first side's share.
-    public struct ResizableSplit: Hashable, Sendable, Identifiable, Codable {
+    public struct ResizableSplit: Hashable, Sendable, Identifiable {
         public var split: Int
         public var axis: Axis
         public var ratio: Double

@@ -80,8 +80,8 @@ rm -rf build/
 # (cx-urd.9.1): resolve-exact waits for the tree's publication and prints the
 # publishing commit whose attested manifest carries it. Never another commit's daemon.
 CMUX_TUI_RESOLVED="$(./scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"
-CMUX_TUI_COMMIT="$(sed -n 's/^commit=//p' <<<"$CMUX_TUI_RESOLVED")"
-CMUX_TUI_KEY="$(sed -n 's/^key=//p' <<<"$CMUX_TUI_RESOLVED")"
+CMUX_TUI_COMMIT="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$CMUX_TUI_RESOLVED"))"
+CMUX_TUI_KEY="$(sed -n 's/^key=//p' < <(printf '%s\n' "$CMUX_TUI_RESOLVED"))"
 [[ "$CMUX_TUI_COMMIT" =~ ^[0-9a-f]{40}$ && "$CMUX_TUI_KEY" =~ ^[0-9a-f]{40}$ ]] || {
   echo "error: pin-cmux-tui.sh resolve-exact printed no commit/key" >&2; exit 1; }
 # THIRD_PARTY_LICENSES.md for this commit's cmux-tui (tree mode, lock closures:

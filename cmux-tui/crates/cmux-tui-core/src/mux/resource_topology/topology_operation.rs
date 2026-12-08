@@ -553,6 +553,7 @@ impl Mux {
                     LayoutMutationContext {
                         coalesce: None,
                         expected_revision,
+                        expected_layout_revision: None,
                         mutation,
                         fingerprint: &fingerprint,
                     },
@@ -565,6 +566,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },
@@ -576,6 +580,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },
@@ -624,6 +631,12 @@ impl Mux {
         commit: &ResourcePatchCommit,
     ) {
         if matches!(operation, ResourceOperation::PaneCreate | ResourceOperation::PaneSplit) {
+            return;
+        }
+        // A tab move's commit sends its own deltas (`emit_resource_tab_deltas`: `tab-changed`
+        // naming the tab's new pane and index), and falls back to `tree-changed` itself when no
+        // delta says what changed (a pane came or went with the move).
+        if matches!(operation, ResourceOperation::TabMove) {
             return;
         }
         // A terminal or browser tab create sends its exact deltas itself (workspace-added, screen-added

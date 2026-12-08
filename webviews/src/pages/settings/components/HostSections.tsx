@@ -7,6 +7,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { useKeptItems } from "../keptItems";
 import { useRowState, useSettingsState, useStore } from "../context";
+import { LABS_AUTO_CLOUD } from "../labsGates";
 import { Switch } from "../editors/ToggleEditor";
 import type {
   BrowserProfile,
@@ -460,8 +461,10 @@ const AUTOCLOUD_CAPS: ReadonlyArray<readonly [string, string]> = [
  * turns it on, so this row reads it: the policy, whether it takes work now, and what it can run.
  */
 function MachineAutoCloud({ row }: { row: HostListRow }) {
+  // AutoCloud is behind its feature flag (Labs `labs.autoCloud`, default off): off, no enrollment row.
+  const lab = useRowState(LABS_AUTO_CLOUD).value === true;
   const ac = row.autocloud;
-  if (!ac) return null;
+  if (!ac || !lab) return null;
   const policy = ac.policy;
   const teams = policy?.teams ?? [];
   const parts = [teams.length === 0 ? t("settingsWindow.autoCloudOwnerOnly") : teams.join(", ")];

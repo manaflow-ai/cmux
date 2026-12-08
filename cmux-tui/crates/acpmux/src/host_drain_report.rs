@@ -214,14 +214,16 @@ pub fn report_lines(r: &Value) -> Vec<String> {
         out.push(format!("  waits: {e}"));
     }
     if num(r, "/uncommitted/chats") + num(r, "/unpushed/chats") > 0 {
+        // Each as the report holds it, `null` when it is missing.
+        let at = |pointer: &str| r.pointer(pointer).unwrap_or(&Value::Null);
         out.push(format!(
             "  {} chat(s) had uncommitted changes ({} files) and {} had commits no remote held \
              ({}): a move carries the changes and pushes the branch or bundles the repository; \
              what one left behind by name is in its receipt",
-            r["uncommitted"]["chats"],
-            r["uncommitted"]["files"],
-            r["unpushed"]["chats"],
-            r["unpushed"]["commits"]
+            at("/uncommitted/chats"),
+            at("/uncommitted/files"),
+            at("/unpushed/chats"),
+            at("/unpushed/commits")
         ));
     }
     for (label, key) in [("started again", "restarted"), ("lost, as named before", "lost")] {

@@ -1,0 +1,261 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "mobile.link.line.reconnecting": {
+      "comment": "A link timeout said on its own (the chat's top notice, a toast): the phone is reconnecting to the person's Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reconnecting to your Mac…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung zu deinem Mac wird wiederhergestellt…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Reconnexion à votre Mac…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ إعادة الاتصال بجهاز Mac…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Reconectando con tu Mac…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在重新連線至你的 Mac…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在重新连接到你的 Mac…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에 다시 연결하는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に再接続しています…"}}
+      }
+    },
+    "mobile.link.line.reconnecting.mac": {
+      "comment": "The same, naming the Mac (%@: the Mac's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Reconnecting to %@…"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung zu %@ wird wiederhergestellt…"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Reconnexion à %@…"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جارٍ إعادة الاتصال بـ %@…"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Reconectando con %@…"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "正在重新連線至 %@…"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "正在重新连接到 %@…"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에 다시 연결하는 중…"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ に再接続しています…"}}
+      }
+    },
+    "mobile.link.line.notAdmitted": {
+      "comment": "Said on its own: the person's Mac did not let this iPhone connect.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Mac refused this iPhone"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac hat dieses iPhone abgelehnt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac a refusé cet iPhone"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رفض جهاز Mac الخاص بك هذا الـ iPhone"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu Mac rechazó este iPhone"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒絕了這部 iPhone"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 拒绝了这台 iPhone"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac이 이 iPhone을 거부했습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac がこの iPhone を拒否しました"}}
+      }
+    },
+    "mobile.link.line.notAdmitted.mac": {
+      "comment": "The same, naming the Mac (%@: the Mac's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ refused this iPhone"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ hat dieses iPhone abgelehnt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ a refusé cet iPhone"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رفض %@ هذا الـ iPhone"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@ rechazó este iPhone"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 拒絕了這部 iPhone"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 拒绝了这台 iPhone"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 이 iPhone을 거부했습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ がこの iPhone を拒否しました"}}
+      }
+    },
+    "mobile.link.line.offline": {
+      "comment": "Said on its own: the person's Mac is offline.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Mac is offline"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac ist offline"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac est hors ligne"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جهاز Mac الخاص بك غير متصل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu Mac está sin conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 已離線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 已离线"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac이 오프라인 상태입니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac はオフラインです"}}
+      }
+    },
+    "mobile.link.line.offline.mac": {
+      "comment": "The same, naming the Mac (%@: the Mac's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ is offline"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ ist offline"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ est hors ligne"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%@ غير متصل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@ está sin conexión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 已離線"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 已离线"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@은(는) 오프라인 상태입니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ はオフラインです"}}
+      }
+    },
+    "mobile.link.line.unauthorized": {
+      "comment": "Said on its own: the cmux service refused the phone's request (its sign-in).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The cmux service refused the request"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Der cmux-Dienst hat die Anfrage abgelehnt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le service cmux a refusé la requête"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "رفضت خدمة cmux الطلب"}},
+        "es": {"stringUnit": {"state": "translated", "value": "El servicio de cmux rechazó la solicitud"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 服務拒絕了這個要求"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 服务拒绝了该请求"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux 서비스가 요청을 거부했습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux サービスがリクエストを拒否しました"}}
+      }
+    },
+    "mobile.link.line.tailscaleOffPhone": {
+      "comment": "Said on its own: the Tailscale app is not connected on this iPhone (Tailscale Only is a setting's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Tailscale is off on this iPhone"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf diesem iPhone aus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tailscale est désactivé sur cet iPhone"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Tailscale متوقف على هذا الـ iPhone"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tailscale está desactivado en este iPhone"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "這部 iPhone 上的 Tailscale 已關閉"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "这台 iPhone 上的 Tailscale 已关闭"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale이 꺼져 있습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "この iPhone で Tailscale がオフになっています"}}
+      }
+    },
+    "mobile.link.line.tailscaleOffMac": {
+      "comment": "Said on its own: Tailscale is not running on the person's Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Tailscale is off on your Mac"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf deinem Mac aus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tailscale est désactivé sur votre Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Tailscale متوقف على جهاز Mac الخاص بك"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tailscale está desactivado en tu Mac"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 上的 Tailscale 已關閉"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 上的 Tailscale 已关闭"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에서 Tailscale이 꺼져 있습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac で Tailscale がオフになっています"}}
+      }
+    },
+    "mobile.link.line.tailscaleOffMac.mac": {
+      "comment": "The same, naming the Mac (%@: the Mac's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Tailscale is off on %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tailscale ist auf %@ aus"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tailscale est désactivé sur %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Tailscale متوقف على %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tailscale está desactivado en %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 上的 Tailscale 已關閉"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 上的 Tailscale 已关闭"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 Tailscale이 꺼져 있습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ で Tailscale がオフになっています"}}
+      }
+    },
+    "mobile.link.line.tailscaleUnreachable": {
+      "comment": "Said on its own: the Mac's tailnet addresses did not answer.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Mac isn't reachable on your tailnet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac ist in deinem Tailnet nicht erreichbar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac est injoignable sur votre tailnet"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر الوصول إلى جهاز Mac الخاص بك على شبكة tailnet"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se puede acceder a tu Mac en tu tailnet"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在你的 tailnet 上連到你的 Mac"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在你的 tailnet 上访问你的 Mac"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "tailnet에서 Mac에 연결할 수 없습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "tailnet 上の Mac に接続できません"}}
+      }
+    },
+    "mobile.link.line.tailscaleUnreachable.mac": {
+      "comment": "The same, naming the Mac (%@: the Mac's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ isn't reachable on your tailnet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ ist in deinem Tailnet nicht erreichbar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ est injoignable sur votre tailnet"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر الوصول إلى %@ على شبكة tailnet"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se puede acceder a %@ en tu tailnet"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法在你的 tailnet 上連到 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法在你的 tailnet 上访问 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "tailnet에서 %@에 연결할 수 없습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "tailnet 上の %@ に接続できません"}}
+      }
+    },
+    "mobile.link.line.tailscaleNoAnswer": {
+      "comment": "Said on its own: the Mac's cmux is too old for a Tailscale Only connection (Tailscale Only is a setting's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Your Mac can't take Tailscale Only yet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Dein Mac unterstützt Tailscale Only noch nicht"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Votre Mac ne prend pas encore en charge Tailscale Only"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "جهاز Mac الخاص بك لا يدعم Tailscale Only بعد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tu Mac aún no admite Tailscale Only"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "你的 Mac 尚不支援 Tailscale Only"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "你的 Mac 尚不支持 Tailscale Only"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에서 아직 Tailscale Only를 지원하지 않습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac はまだ Tailscale Only に対応していません"}}
+      }
+    },
+    "mobile.link.line.tailscaleNoAnswer.mac": {
+      "comment": "The same, naming the Mac (%@: the Mac's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "%@ can't take Tailscale Only yet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "%@ unterstützt Tailscale Only noch nicht"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "%@ ne prend pas encore en charge Tailscale Only"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "%@ لا يدعم Tailscale Only بعد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "%@ aún no admite Tailscale Only"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "%@ 尚不支援 Tailscale Only"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "%@ 尚不支持 Tailscale Only"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에서 아직 Tailscale Only를 지원하지 않습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ はまだ Tailscale Only に対応していません"}}
+      }
+    },
+    "mobile.link.line.tailscaleUnsupported": {
+      "comment": "Said on its own: the cmux service does not relay Tailscale Only connections yet (a setting's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Tailscale Only isn't available yet"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Tailscale Only ist noch nicht verfügbar"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Tailscale Only n’est pas encore disponible"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "Tailscale Only غير متاح بعد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tailscale Only aún no está disponible"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "Tailscale Only 尚無法使用"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "Tailscale Only 尚不可用"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Tailscale Only를 아직 사용할 수 없습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Tailscale Only はまだ利用できません"}}
+      }
+    },
+    "mobile.link.line.failed": {
+      "comment": "Said on its own: a connection to the person's Mac failed with no words of its own.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't connect to your Mac"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung zu deinem Mac fehlgeschlagen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de se connecter à votre Mac"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر الاتصال بجهاز Mac الخاص بك"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo conectar con tu Mac"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法連線至你的 Mac"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法连接到你的 Mac"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "Mac에 연결하지 못했습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続できませんでした"}}
+      }
+    },
+    "mobile.link.line.failed.mac": {
+      "comment": "The same, naming the Mac (%@: the Mac's name).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Couldn't connect to %@"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindung zu %@ fehlgeschlagen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Impossible de se connecter à %@"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تعذّر الاتصال بـ %@"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No se pudo conectar con %@"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "無法連線至 %@"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "无法连接到 %@"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "%@에 연결하지 못했습니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "%@ に接続できませんでした"}}
+      }
+    }
+  },
+  "version": "1.0"
+}

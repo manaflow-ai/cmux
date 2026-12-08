@@ -35,6 +35,11 @@ public import Foundation
     /// Only a shared page host has the return event stream needed by native controls.
     var supportsNativeTools = false
     public var nativeToolsEnabled: Bool { supportsNativeTools && ChromeTunables.nativeRowTools.value }
+    /// In Shell Islands (Shell / Connected Tab Sheet), keep the chat inside the rounded card below the tab strip
+    /// unless native row tools are explicitly enabled. Flat keeps its existing tab-row placement unchanged.
+    private var keepsHeaderInCard: Bool {
+        CornerFlush.isShellActive && !nativeToolsEnabled
+    }
 
     /// The page loaded again and has not reported since: its tools keep their place in the row until it does
     /// (``sharedWidth(zoom:)``). A report, 0 included, ends it.
@@ -122,27 +127,41 @@ public import Foundation
     /// somehow, like, shifting its layout"). A 0 the page reports is its tools leaving the row (a replay, a quick
     /// surface), and the tabs take the row back; a row offered anew gets the width again with no 0 (header/tabRow.ts).
     public func sharedWidth(zoom: CGFloat) -> CGFloat? {
+        if keepsHeaderInCard { return nil }
         if toolsWidth > 0 { return toolsWidth * max(0.25, zoom) }
         return awaitingReport ? sharedNeed(zoom: zoom) : nil
     }
 
     /// ``neededWidth`` in points at `zoom`; nil before the page reported (its first offer learns it).
     public func sharedNeed(zoom: CGFloat) -> CGFloat? {
+        if keepsHeaderInCard { return nil }
         guard neededWidth > 0 else { return nil }
         return neededWidth * max(0.25, zoom)
     }
 
     /// Offers `view`'s page the top `height` points of the pane, less `trailingInset` at the trailing
     /// end (0: no row), converted to CSS pixels; pushed only when it changed.
+    /// In Shell Islands (`keepsHeaderInCard`), the chat stays inside the rounded card below the tab strip
+    /// (height 0, nativeRowTools false) so React renders the header row above the transcript.
     public static func offer(points height: CGFloat, trailingInset: CGFloat, to view: AgentPaneView) {
-        let zoom = max(0.25, view.webView.pageZoom)
-        let on = height > 0
-        let nativeRowTools = view.model.tabRow.nativeToolsEnabled
+        let zoom = max(0.25, view.page.map { CGFloat($0.pageZoom) } ?? view.webView.pageZoom)
         let row = view.model.tabRow
-        let next = (height: on ? height / zoom : 0, trailingInset: on ? max(0, trailingInset) / zoom : 0, soloTab: on && !row.tabsShown,
+        let nativeRowTools = row.nativeToolsEnabled
+        // A New Tab page's omnibar row sits between the pane's tabs and the page (``AgentPaneTopBar``): the page is
+        // never in the tab row then. The pane offers a row to every view whose tools' need fits, and an offered page
+        // cleared its background in the row's band, which showed the window's dark ground as a strip under the
+        // omnibar, in no color of the theme (Lucas 2026-12-07).
+        let on = height > 0 && !row.keepsHeaderInCard && !view.topBar.shows
+        let next = (height: on ? height / zoom : 0, trailingInset: on ? max(0, trailingInset) / zoom : 0,
+                    soloTab: on && !row.tabsShown,
                     accessoryRoom: on ? accessoryRoomCSS(row.accessoryRoom / zoom) : nil)
         let shares = on && row.sharedWidth(zoom: zoom) != nil
         view.setTabRowCover(shares ? height : 0) // the pane lays the view under the strip only then
+        // Keep WebKit's under-page backing clear while sharing the tab row so the shell/tab-bar backdrop
+        // shows behind the tabs and right-side icons (AgentPaneGround backs the card below the row).
+        view.webKitViewIfLoaded?.underPageBackgroundColor = shares
+            ? .clear
+            : view.performWithTheme { AgentPaneTheme.underPageColor(view.themeTokens, surface: view.surfaceKind).nsColor }
         // The engine, not the shared host (which runs WebKit too, where the page is under the toolbar).
         row.holeFill = holeFill(chromium: view.chromiumPage != nil, shares: shares, tabsShown: row.tabsShown,
                                 page: view.performWithTheme { AgentPaneTheme.pageBackground(view.themeTokens, surface: view.surfaceKind) })
@@ -190,6 +209,16 @@ public import Foundation
         let color = page()
         return color.alpha > 0 ? color.cgColor : nil
     }
+
+    /// Trims the shared tab-row cover off the top of `frame` so the loading veil stays inside the card below the tabs.
+    static func belowTabRowFrame(_ frame: NSRect, in bounds: NSRect, cover: CGFloat, isFlipped: Bool) -> NSRect {
+        guard cover > 0 else { return frame }
+        if isFlipped {
+            let top = max(frame.minY, bounds.minY + cover)
+            return NSRect(x: frame.minX, y: top, width: frame.width, height: max(0, frame.maxY - top))
+        }
+        return NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: max(0, min(frame.maxY, bounds.maxY - cover) - frame.minY))
+    }
 }
 
 /// The parts of a shared tab row `width` points wide and `height` tall (top-left origin) that the
@@ -224,8 +253,12 @@ extension AgentPageEvent {
 
 /// A chat's header tools share its pane's tab row (the conformance is the App's, PaneContentView+Parking).
 extension PaneTabRowSharing where Self: AgentPaneView {
-    public var tabRowToolsWidth: CGFloat? { model.tabRow.sharedWidth(zoom: webView.pageZoom) }
-    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: webView.pageZoom) }
+    /// None while the New Tab page's omnibar row shows (``AgentPaneTopBar``): the row sits at the view's top, so a view
+    /// laid over the strip put it on the tabs. A new or reloaded page starts with the kept width (``sharedWidth(zoom:)``)
+    /// until it reports, so a New Tab page that loaded, or one shown in a fast run of switches, did that (Lucas
+    /// 2026-12-02: "the omnibar will go ontop of the tabs when navigating very fast or slow/loading").
+    public var tabRowToolsWidth: CGFloat? { topBar.shows ? nil : model.tabRow.sharedWidth(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
+    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
     public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }
     public func setTabRowTabs(shown: Bool) { model.tabRow.tabsShown = shown }
@@ -253,6 +286,7 @@ extension PaneTabRowSharing where Self: AgentPaneView {
     /// Itself for a frame of the pane's whole size (±2 pt of pixel rounding): the chat's own view at quit, sharing the
     /// row. A frame of another size was taken below the strip or in another layout, and leaves the row to the strip.
     public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
+        guard !(CornerFlush.isShellActive && !ChromeTunables.nativeRowTools.value) else { return nil }
         guard let imageSize, abs(imageSize.width - paneSize.width) <= 2, abs(imageSize.height - paneSize.height) <= 2 else { return nil }
         return self
     }

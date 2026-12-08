@@ -500,6 +500,21 @@ import Testing
 
 @MainActor
 @Suite struct ConnectivityIncidentReporterTests {
+    /// Each shipping bundle names its configuration, cmux β's (the public TestFlight beta) included, so
+    /// its reports reach the team's channel instead of the test channel a `Debug` build's go to.
+    @Test(arguments: [
+        ("com.cmux.app", "AppStore"),
+        ("com.cmux.app.beta", "Beta"),
+        ("dev.cmux.app.internal", "TestFlight"),
+        ("dev.cmux.mobile.prod", "Production"),
+        ("dev.cmux.mobile", "Debug"),
+        ("dev.cmux.mobile.my-tag", "Debug"),
+        ("", "Debug"),
+    ])
+    func theConfigurationFollowsTheBundleID(bundleID: String, config: String) {
+        #expect(ConnectivityIncidentApp.config(bundleIdentifier: bundleID) == config)
+    }
+
     final class Sent: @unchecked Sendable {
         private let lock = NSLock()
         private var items: [(ConnectivityIncidentDetector.Incident, [String])] = []

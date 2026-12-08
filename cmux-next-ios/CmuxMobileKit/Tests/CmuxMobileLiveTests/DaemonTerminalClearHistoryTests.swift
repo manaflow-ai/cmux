@@ -37,11 +37,4 @@ import Testing
         await #expect(throws: LinkError.self) { try await session.clearHistory() }
         #expect(!daemon.recorded.contains { $0["cmd"] as? String == "clear-history" })
     }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
-    }
 }
