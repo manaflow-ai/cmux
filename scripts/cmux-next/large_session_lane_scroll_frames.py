@@ -22,11 +22,15 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
   idle_flick, idle_slow          no agent turn running: 180 pt per event (10,800 pt/s) and 10 pt per event (600 pt/s)
   stress_flick, stress_slow      the same two gestures while the mock chats take turns (`stress-mock run`), lane chats
                                  tick (`debug.scale_fixture`), and a terminal tab opens and closes in the bench workspace
-  stress_fling (the headline),   quick aggressive scrolling as a person's hand does it on a long list: flings back to
-  idle_fling                     back, each a gesture that speeds up to 400 pt per event (24,000 pt/s) and coasts down
+  stress_fling, idle_fling       quick aggressive scrolling as a person's hand does it on a long list: flings back to
+                                 back, each a gesture that speeds up to 400 pt per event (24,000 pt/s) and coasts down
                                  (each event 0.92 of the one before: the shape of momentum; the verb sends it inside
                                  the gesture, AppKit's separate momentum-phase events are not sent), four down then
                                  four up, every third one cut short and reversed at full speed, two rounds
+  stress_wheel_fling (HEADLINE), the same plan as wheel events (no phase, no precise deltas): AppKit scrolls these on
+  idle_wheel_fling               the main thread, one event at a time. The phased scenarios are kept beside it, each
+                                 with `points_sent` against `rows_realized`: a gesture whose events AppKit dropped
+                                 is an error, not a row of frames
   stress_burst                   the suite's sidebar burst steps (flings, jumps, short scrolls; `debug.sidebar_wheel`,
                                  many events per call, sent back to back) under the same load, with frames
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
@@ -146,7 +150,7 @@ def top_rows(arm) -> list:
     return [str(r.get("key"))[:60] for r in sorted(rows, key=lambda r: r["window_frame"].get("y", 0))[:3]]
 
 
-def measured(arm, name: str, body) -> dict:
+def measured(arm, name: str, body, points: float | None = None) -> dict:
     """`body(times, delivered)` under the frame probe, the sidebar's counters and the stall journal."""
     arm.call("debug.sidebar_perf", {"reset": True})
     window = arm.hang_window()
@@ -180,6 +184,13 @@ def measured(arm, name: str, body) -> dict:
         row[key] = counts.get(key)
     if counts.get("main_ns") is not None:
         row["sidebar_main_ms"] = round(counts["main_ns"] / 1e6, 1)
+    if points:
+        made = counts.get("row_configures") or 0
+        row["points_sent"], row["rows_realized"] = round(points), made
+        row["points_per_row_realized"] = round(points / made, 1) if made else None
+        if not error and made < points / TRAVEL_POINTS_PER_ROW:
+            error = (f"the list realized {made:g} rows for {points:g} points of scroll sent (under one row per "
+                     f"{TRAVEL_POINTS_PER_ROW:g} points): the events did not scroll it, nothing was measured")
     if error:
         row["error"] = error
     elif not counts.get("scroll_realizes") and not counts.get("row_configures") and name != "stress_burst":
@@ -219,18 +230,36 @@ def fling_plan() -> list:
     return plan
 
 
-def fling(times, delivered, arm):
+def fling(times, delivered, arm, phased=True):
+    """The plan's events, one per call. `phased`: a trackpad gesture (precise deltas, began/changed/ended). Not
+    phased: wheel events (no phase, no precise deltas), which AppKit scrolls on the main thread event by event
+    (`discreteScrollWithEvent`, where the person's own sample of 2026-12-07 spent its scroll time)."""
     for deltas in fling_plan():
         for index, dy in enumerate(deltas):
             phase = "began" if index == 0 else "ended" if index == len(deltas) - 1 else "changed"
+            params = {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": dy}
+            if phased:
+                params["phase"] = phase
             began = time.perf_counter()
-            reply = arm.call("debug.mouse", {"action": "scroll", "x": POINT[0], "y": POINT[1], "dy": dy, "phase": phase}, timeout=60)
+            reply = arm.call("debug.mouse", params, timeout=60)
             took = time.perf_counter() - began
             times.append(round(took * 1000, 2))
             delivered.add(str(reply.get("delivered_to") or reply.get("error") or "window"))
             rest = 1 / EVENT_HZ - took
             if rest > 0:
                 time.sleep(rest)  # the event rate of the gesture, not a wait for the app
+
+
+def wheel_fling(times, delivered, arm):
+    fling(times, delivered, arm, phased=False)
+
+
+FLING_POINTS = sum(abs(dy) for deltas in fling_plan() for dy in deltas)
+# Points the gestures of a scenario ask the list to travel; a list that realized under one row per TRAVEL_POINTS_PER_ROW
+# of them did not scroll as asked (events dropped on the way: a gesture AppKit tracks itself takes the first event of
+# a hand-delivered gesture and drops the rest), and the scenario is an error, never a measurement.
+POINTS_SENT = {"fling": FLING_POINTS, "wheel_fling": FLING_POINTS, "flick": 2 * FLICK[0] * FLICK[1] * FLICK_ROUNDS, "slow": 2 * SLOW[0] * SLOW[1]}
+TRAVEL_POINTS_PER_ROW = 300.0
 
 
 def slow(times, delivered, arm):
@@ -315,17 +344,20 @@ def run(arm) -> dict:
         out["error"] = f"thirty scroll events at {POINT} did not move the sidebar's list: nothing was measured"
         return out
 
-    def scenario(name, body):
+    def scenario(name, body, points=None):
         to_top(arm)
-        rows[name] = measured(arm, name, lambda times, delivered: body(times, delivered, arm))
+        rows[name] = measured(arm, name, lambda times, delivered: body(times, delivered, arm),
+                              points if points is not None else POINTS_SENT.get(getattr(body, "__name__", "")))
 
+    scenario("idle_wheel_fling", wheel_fling)
     scenario("idle_fling", fling)
     scenario("idle_flick", flick)
     scenario("idle_slow", slow)
     if arm.report["agents"].get("chats"):
-        load = Load(arm, 200)
+        load = Load(arm, 240)
         try:
             time.sleep(4)  # the first turns have started
+            scenario("stress_wheel_fling", wheel_fling)
             scenario("stress_fling", fling)
             scenario("stress_flick", flick)
             scenario("stress_slow", slow)
@@ -361,7 +393,7 @@ def run(arm) -> dict:
         json.dump(out, handle)
     # The report keeps the frames' strip of the headline scenarios only (two numbers per frame, a few thousand frames).
     for name, row in rows.items():
-        if name not in ("stress_fling", "idle_fling"):
+        if name not in ("stress_wheel_fling", "idle_wheel_fling", "stress_fling"):
             row.pop("per_frame", None)
     out["summary"] = summary(rows)
     return out
@@ -369,7 +401,7 @@ def run(arm) -> dict:
 
 def summary(rows: dict) -> dict:
     """The gated numbers of each scenario, flat (pure)."""
-    return {name: {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
+    return {name: {} if row.get("error") else {key: row.get(key) for key in ("frames", "expected_frames", *GATED) if number(row.get(key)) is not None}
             for name, row in rows.items() if isinstance(row, dict)}
 
 

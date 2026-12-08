@@ -171,7 +171,7 @@ class Summarize(unittest.TestCase):
 
 
 
-def scroll_report(dropped, worst=40.0, rows=0.0, scenarios=("idle_fling", "stress_fling")):
+def scroll_report(dropped, worst=40.0, rows=0.0, scenarios=("idle_wheel_fling", "stress_wheel_fling")):
     body = report()
     body["arms"]["large"]["competitors"] = {"scroll_frames": {"summary": {
         name: {"frames": 900, "dropped_pct": dropped, "worst_ms": worst, "rows_walked_per_frame": rows} for name in scenarios}}}
@@ -184,24 +184,24 @@ def scroll_runs(base, head, **more):
 
 
 class ScrollFrames(unittest.TestCase):
-    RULES = {"large.scroll_frames.stress_fling.dropped_pct": {"pct": 30.0, "abs": 2.0},
-             "large.scroll_frames.idle_fling.dropped_pct": {"pct": 30.0, "abs": 2.0},
-             "large.scroll_frames.stress_fling.rows_walked_per_frame": {"pct": 10.0, "abs": 1.0}}
+    RULES = {"large.scroll_frames.stress_wheel_fling.dropped_pct": {"pct": 30.0, "abs": 2.0},
+             "large.scroll_frames.idle_wheel_fling.dropped_pct": {"pct": 30.0, "abs": 2.0},
+             "large.scroll_frames.stress_wheel_fling.rows_walked_per_frame": {"pct": 10.0, "abs": 1.0}}
 
     def test_the_lane_s_numbers_are_metrics(self):
         flat = summary.flatten(scroll_report(12.5))
-        self.assertEqual(flat["large.scroll_frames.stress_fling.dropped_pct"], 12.5)
-        self.assertEqual(flat["large.scroll_frames.idle_fling.worst_ms"], 40.0)
+        self.assertEqual(flat["large.scroll_frames.stress_wheel_fling.dropped_pct"], 12.5)
+        self.assertEqual(flat["large.scroll_frames.idle_wheel_fling.worst_ms"], 40.0)
 
     def test_thresholds_are_one_and_a_half_times_the_widest_control_range(self):
-        rules = summary.scroll_noise([{"large.scroll_frames.stress_fling.dropped_pct": [10.0, 12.0, 11.0]},
-                                      {"large.scroll_frames.stress_fling.dropped_pct": [20.0, 26.0, 24.0],
-                                       "large.scroll_frames.stress_fling.worst_ms": [50.0, 50.0]}])
-        rule = rules["large.scroll_frames.stress_fling.dropped_pct"]
+        rules = summary.scroll_noise([{"large.scroll_frames.stress_wheel_fling.dropped_pct": [10.0, 12.0, 11.0]},
+                                      {"large.scroll_frames.stress_wheel_fling.dropped_pct": [20.0, 26.0, 24.0],
+                                       "large.scroll_frames.stress_wheel_fling.worst_ms": [50.0, 50.0]}])
+        rule = rules["large.scroll_frames.stress_wheel_fling.dropped_pct"]
         self.assertEqual(rule["control_range_abs"], 6.0)
         self.assertEqual(rule["abs"], 9.0)
         self.assertEqual(rule["pct"], 37.5)  # 6 of a median of 24 is 25%, times 1.5
-        self.assertNotIn("large.scroll_frames.stress_fling.worst_ms", rules)  # two runs say nothing about noise
+        self.assertNotIn("large.scroll_frames.stress_wheel_fling.worst_ms", rules)  # two runs say nothing about noise
 
     def test_a_head_inside_the_control_noise_is_not_worse(self):
         gate = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [12.5]))["metrics"], self.RULES)
@@ -214,19 +214,19 @@ class ScrollFrames(unittest.TestCase):
         made["launch"] = {"launch_ok": True, "crash_reports": []}
         check = summary.verify(made, None, None, "1", scroll=self.RULES)
         self.assertEqual([w["metric"] for w in check["scroll_frames"]["worse"]],
-                         ["large.scroll_frames.idle_fling.dropped_pct", "large.scroll_frames.stress_fling.dropped_pct"])
+                         ["large.scroll_frames.idle_wheel_fling.dropped_pct", "large.scroll_frames.stress_wheel_fling.dropped_pct"])
         self.assertEqual(check["verdict"], "fail")
         self.assertTrue(any("scroll-frame" in reason for reason in check["reasons"]))
 
     def test_whole_list_work_per_frame_is_worse_whatever_the_frames_say(self):
         gate = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [10.0], rows=1500.0))["metrics"], self.RULES)
-        self.assertEqual([w["metric"] for w in gate["worse"]], ["large.scroll_frames.stress_fling.rows_walked_per_frame"])
+        self.assertEqual([w["metric"] for w in gate["worse"]], ["large.scroll_frames.stress_wheel_fling.rows_walked_per_frame"])
 
     def test_a_scenario_base_measured_and_head_did_not_never_passes(self):
-        made = summary.summarize(scroll_runs([10.0], [10.0], scenarios=("idle_fling",)))
+        made = summary.summarize(scroll_runs([10.0], [10.0], scenarios=("idle_wheel_fling",)))
         made["launch"] = {"launch_ok": True, "crash_reports": []}
         check = summary.verify(made, None, None, "1", scroll=self.RULES)
-        self.assertEqual(check["scroll_frames"]["not_measured"], ["large.scroll_frames.stress_fling.dropped_pct"])
+        self.assertEqual(check["scroll_frames"]["not_measured"], ["large.scroll_frames.stress_wheel_fling.dropped_pct"])
         self.assertEqual(check["verdict"], "fail")
 
     def test_a_check_without_the_lane_judges_no_scroll_frames(self):
@@ -254,11 +254,22 @@ class ScrollLane(unittest.TestCase):
         self.assertEqual(row["main_over_refresh"], 3)
         self.assertAlmostEqual(row["dropped_pct"], 44.44, places=2)
 
+    def test_the_fling_plan_is_fixed_and_reverses_at_full_speed(self):
+        plan = self.lane.fling_plan()
+        self.assertEqual((len(plan), sum(len(g) for g in plan)), (24, 1184))
+        self.assertEqual(plan, self.lane.fling_plan())
+        self.assertEqual((plan[2][-1], plan[3][-1]), (-400.0, 400.0))  # cut at full speed, then the other way
+        self.assertLess(abs(plan[0][-1]), 4.5)  # a whole fling coasts to rest
+
+    def test_a_scenario_with_an_error_gives_no_gated_number(self):
+        self.assertEqual(self.lane.summary({"stress_wheel_fling": {"frames": 900, "dropped_pct": 3.0, "error": "did not scroll"}}),
+                         {"stress_wheel_fling": {}})
+
     def test_a_window_with_no_frame_is_unmeasured_not_zero(self):
         row = self.lane.frame_metrics({"error": "unknown method"})
         self.assertIsNone(row["frames"])
         self.assertNotIn("dropped_pct", row)
-        self.assertEqual(self.lane.summary({"idle_fling": row}), {"idle_fling": {}})
+        self.assertEqual(self.lane.summary({"idle_wheel_fling": row}), {"idle_wheel_fling": {}})
 
 
 if __name__ == "__main__":
