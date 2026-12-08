@@ -190,7 +190,8 @@ DYNAMIC_INDEX = re.compile(r"\b(?:secrets|needs|outputs)\s*\[")
 REF_CONDITION = re.compile(r"\bgithub\.ref(?:_name)?\b")
 AFTER_STEP = re.compile(r"^\s*steps\.([\w-]+)\.outcome\s*==\s*'failure'\s*$")
 RUNS_AFTER_FAILURE = keychain_guard.runs_after_failure
-AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*!=\s*'skipped'")
+# `== 'success'` too: a step that succeeded ran (nightly-next-one's adopt-source gate).
+AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*(?:!=\s*'skipped'|==\s*'success')")
 # A Sparkle EdDSA private key (SPARKLE_PRIVATE_KEY, NIGHTLY_SPARKLE_PRIVATE_KEY, SPARKLE_NEXT_PRIVATE_KEY, ...),
 # as a secret name tests/workflow_jobs.py reads in any form.
 SPARKLE_KEY = re.compile(r"\w*SPARKLE\w*PRIVATE_KEY")
@@ -1476,7 +1477,8 @@ class ClassificationTests(unittest.TestCase):
     def test_an_exempt_twin_that_can_reach_an_owned_mac_is_named(self) -> None:
         documents = workflows()
         twin = copy.deepcopy(documents["cmux-next-dev-daily.yml"]["jobs"]["sign-blacksmith"])
-        [twin["runs-on"]] = workflow_jobs.runs_on_cells(documents["cmux-next-dev-daily.yml"]["jobs"]["sign"])
+        # an owned route (sign itself reads only the Blacksmith picks now that release.yml's twin is gone)
+        twin["runs-on"] = "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}"
         found, _, _ = classification_failures(self._with(documents, "cmux-next-dev-daily.yml", "sign-blacksmith", twin))
         self.assertTrue(any(why.startswith("cmux-next-dev-daily.yml sign-blacksmith: in EXCLUSIVE_EXEMPT")
                             and "can reach an owned Mac" in why for why in found), found)
