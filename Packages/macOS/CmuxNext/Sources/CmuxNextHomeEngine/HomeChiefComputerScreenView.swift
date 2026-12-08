@@ -182,6 +182,6 @@ extension HomeChiefComputerScreenView: NSMenuItemValidation {
     /// Paste is on while the person drives and the clipboard has text.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard item.action == #selector(paste(_:)) else { return true }
-        return input != nil && NSPasteboard.general.string(forType: .string) != nil
+        return input != nil && NSPasteboard.general.availableType(from: [.string]) != nil
     }
 }
