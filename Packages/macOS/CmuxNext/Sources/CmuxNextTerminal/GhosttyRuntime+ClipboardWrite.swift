@@ -1,0 +1,4 @@
+import GhosttyNextKit
+
+extension GhosttyRuntime {
+}
