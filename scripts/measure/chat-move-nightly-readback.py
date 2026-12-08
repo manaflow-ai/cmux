@@ -5,11 +5,10 @@ Leo, 2026-11-25 (ask-af0e3bf355): "cli stuff/agents being able to toggle to and 
 autocloud and such".
 
 chat-move-nightly-readback.sh makes the copy, signs it in and launches it; this starts one chat on the copy
-(`cmux chat --on here --cwd FOLDER`), then moves it L->C, C->A, A->L, L->A, A->C, C->L with `cmux chat move
-SESSION --on PLACE --json`. A move is timed from the command to the point where the same move answers
-`already` with `from` the place asked: the chat's row (`_acpmux/chat_move` reads it before it decides) says
-that place, so the read back is the product's own. A move answering `moving` is polled that way until it
-lands. Then the chat's own agent is asked to run `cmux chat move --on cloud --json` from its shell (the
+(`cmux chat --on here --cwd FOLDER`), then moves it L->C and C->L with `cmux move SESSION --to cloud|here --json`
+(Cloud v1's `cmux chat move` and its AutoCloud place went in #76577). A move is timed from the command to the
+point where a dry run of Move to Cloud reads the place asked: a planned `cloud_move` is a chat here, the refusal
+`move.already_cloud` a chat on a Cloud machine. Then the chat's own agent is asked to run `cmux move SESSION --to cloud --json` from its shell (the
 agent half: AutoCloud is on in the copy's settings), read back the same way.
 
 Prints CMV PASS/FAIL lines and `CHAT_MOVE_READBACK {json}`; exit 0 all passed, 1 a product failure, 3 rig.
@@ -26,8 +25,9 @@ import sys
 import time
 from pathlib import Path
 
-DIRECTIONS = [("local", "cloud"), ("cloud", "auto"), ("auto", "local"),
-              ("local", "auto"), ("auto", "cloud"), ("cloud", "local")]
+# `cmux chat move` and its AutoCloud place ("auto") went with Cloud v1 (#76577); a chat moves with `cmux move SID
+# --to cloud|here`, the app's Move to Cloud and Bring Back Local (cli/agent_move_cloud.rs).
+DIRECTIONS = [("local", "cloud"), ("cloud", "local")]
 ARROW = {"local": "L", "cloud": "C", "auto": "A"}
 LAND_DEADLINE_S = 600
 
@@ -271,11 +271,27 @@ def diagnose(cli: str, env: dict, out: Path) -> None:
     print("CMV diagnose: " + " | ".join(l for l in lines if l.startswith("# cmux") or "=" in l)[:1500])
 
 
+MOVE_TO = {"cloud": "cloud", "local": "here"}
+
+
+def place_of(cli: str, env: dict, sid: str) -> tuple[str, str]:
+    """Where the app shows the chat, read by a dry run of Move to Cloud: a planned `cloud_move` is a chat here, the
+    refusal `move.already_cloud` a chat on a Cloud machine. Anything else is ("", why)."""
+    code, answer, text = call(cli, env, ["move", sid, "--to", "cloud", "--dry-run", "--json"])
+    moves = payload(answer).get("moves") or []
+    if code == 0 and moves and moves[0].get("path") == "cloud_move":
+        return "local", ""
+    if (error_of(answer, text).get("code") or "") == "move.already_cloud" or "move.already_cloud" in text:
+        return "cloud", ""
+    return "", f"exit {code}: {text[-300:]}"
+
+
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
-    """Ask the move again: `already` with from == place is the row reading that place."""
-    code, answer, text = call(cli, env, ["chat", "move", sid, "--on", place, "--json"])
-    body = payload(answer)
-    return (body.get("status") or f"exit {code}: {text[-300:]}"), body
+    """`already` with from == place is the chat reading that place (the old `chat move` read's shape)."""
+    at, why = place_of(cli, env, sid)
+    if not at:
+        return why, {}
+    return ("already" if at == place else "elsewhere"), {"from": at}
 
 
 SIGNIN_WAIT_S = 60
@@ -324,10 +340,9 @@ def move(cli: str, env: dict, sid: str, frm: str, to: str, out: Path, n: int, ag
     if agent:
         code, answer, text = agent_move(cli, env, sid, to, out)
     else:
-        code, answer, text = call(cli, env, ["chat", "move", sid, "--on", to, "--json",
-                                             "--reason", "chat-move-nightly-readback"])
+        code, answer, text = call(cli, env, ["move", sid, "--to", MOVE_TO[to], "--json"])
     answered_ms = round((time.monotonic() - t0) * 1000)
-    body = payload(answer)
+    body = moved_body(payload(answer), code, frm, to)
     (out / f"move-{n}-{frm}-{to}.json").write_text(text + "\n")
     step = {"from": frm, "to": to, "by": "agent" if agent else "person", "answered_ms": answered_ms,
             "status": body.get("status"), "answer_from": body.get("from"), "answer_to": body.get("to"),
@@ -402,10 +417,17 @@ def pause_resume(cli: str, env: dict, sid: str, out: Path) -> tuple[bool, list]:
     return True, steps
 
 
+def moved_body(body: dict, code: int, frm: str, to: str) -> dict:
+    """`cmux move --json` answers {"moves": [...]}; in the old read's shape that is a move under way."""
+    if code == 0 and body.get("moves"):
+        return {"status": "moved", "from": frm, "to": to, "moves": body["moves"]}
+    return body
+
+
 def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, dict, str]:
     """The chat's own agent runs the move from its shell; its reply carries the JSON it printed."""
     prompt = (f"Run this exact shell command once and reply with only its output, nothing else: "
-              f"cmux chat move --on {to} --json")
+              f"cmux move {sid} --to {MOVE_TO[to]} --json")
     code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json", prompt],
                               timeout=330)
     (out / "agent-send.json").write_text(text + "\n")
@@ -413,6 +435,8 @@ def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, 
         return code, {}, f"the agent waits on a permission (or bad arguments): {text}"
     reply = json.dumps(answer) if answer else text
     for blob in _json_objects(reply):
+        if blob.get("moves"):
+            return 0, moved_body(blob, 0, "local" if to == "cloud" else "cloud", to), json.dumps(blob)
         if blob.get("status") in ("moved", "moving", "already", "needs_person"):
             return 0, blob, json.dumps(blob)
     return 2, {}, f"the agent's reply carried no move answer: {reply[-800:]}"
