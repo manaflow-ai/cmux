@@ -799,15 +799,13 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let v = crate::chat_place::move_now(&id, place).await;
             if json_out {
                 print_json(&v);
-            } else {
-                let to = v["to"].as_str().unwrap_or("?");
-                match v["status"].as_str() {
-                    Some("moved") => println!("moved {id} to {to}"),
-                    _ => println!("not moved: {}", v["error"].as_str().unwrap_or_default()),
-                }
             }
+            let to = v["to"].as_str().unwrap_or("?");
             if v["status"] != "moved" {
-                std::process::exit(1);
+                anyhow::bail!("not moved to {to}: {}", v["error"].as_str().unwrap_or_default());
+            }
+            if !json_out {
+                println!("moved {id} to {to}");
             }
             Ok(())
         }
