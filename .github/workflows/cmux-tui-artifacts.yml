@@ -311,9 +311,22 @@ jobs:
       actions: write
       contents: read
     steps:
+      # As request-image-roll: a rate-limited github.token must not leave the head unbuilt until the next push, so a
+      # refused dispatch tries the cmux-bot App's token (its own hourly limit) once.
+      - name: Mint the dispatch's spare token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
       - name: Start the next build at the current head
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -323,7 +336,12 @@ jobs:
             echo "feat-cmux-next is still at ${SHA:0:12}: no newer push to build"
             exit 0
           fi
-          gh workflow run cmux-tui-artifacts.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f queue=true
+          dispatch() { gh workflow run cmux-tui-artifacts.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f queue=true; }
+          if ! dispatch; then
+            [ -n "${GH_TOKEN_SPARE:-}" ] || exit 1
+            echo "::warning title=next feat-cmux-next build::github.token refused the dispatch; trying the cmux-bot token"
+            GH_TOKEN="$GH_TOKEN_SPARE" dispatch
+          fi
           echo "::notice title=next feat-cmux-next build::this build of ${SHA:0:12} ended; the next build runs at the head, ${head:0:12}"
 
   # A superseded lane-branch push stops here, before it takes a preflight-sized runner.
