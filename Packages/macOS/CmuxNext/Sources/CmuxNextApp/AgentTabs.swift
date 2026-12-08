@@ -659,7 +659,7 @@ final class AgentTabStore {
             guard let self else { return }
             let key = resolve(provisional, machine: scoped.machine)
             let scopedKey = AgentTabKey(machine: scoped.machine, key: key)
-            newTabPages[scopedKey] = nil
+            newTabPages[scopedKey] = nil; newTabOmnibars.release(scopedKey)
             views[scopedKey]?.applyTheme() // now the agent chat surface (R55)
             // The first session is the outside chat's resume; a later switch shows another chat,
             // so the tab no longer answers for the outside chat it adopted (cmux://agent links).

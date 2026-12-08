@@ -19,14 +19,15 @@ public import CmuxNextDesignTokens
     /// Focus Location Bar (Cmd-L) on the page while the bar shows: the bar's field takes the keyboard.
     private var focusField: (@MainActor () -> Void)?
     /// Called when the bar hides (e.g. a New Tab becomes a chat) so an open omnibar edit or suggestion card closes.
-    private var onHideBar: (@MainActor () -> Void)?
+    /// Passes `resignKeyboard == false` when focus is immediately moving to the chat in the same call.
+    private var onHideBar: (@MainActor (_ resignKeyboard: Bool) -> Void)?
 
     init(pane: AgentPaneView) { self.pane = pane }
 
     /// Puts `bar` (nil: none) over the page while the page is a New Tab page; `height` is read at
     /// each layout, so a density change resizes the row. `focus`: Cmd-L on the page focuses the bar's field.
     public func set(_ bar: NSView?, height: @escaping @MainActor () -> CGFloat, focus: (@MainActor () -> Void)? = nil,
-                    onHide: (@MainActor () -> Void)? = nil) {
+                    onHide: (@MainActor (_ resignKeyboard: Bool) -> Void)? = nil) {
         focusField = focus
         onHideBar = onHide
         guard let pane else { return }
@@ -127,7 +128,7 @@ public import CmuxNextDesignTokens
             let hadFocus = view.flatMap { bar in
                 (pane.window?.firstResponder as? NSView)?.isDescendant(of: bar)
             } == true
-            if view?.isHidden == false || hadFocus { onHideBar?() }
+            if view?.isHidden == false || hadFocus { onHideBar?(!hadFocus) }
             if hadFocus { pane.focusChat() }
         }
         place()

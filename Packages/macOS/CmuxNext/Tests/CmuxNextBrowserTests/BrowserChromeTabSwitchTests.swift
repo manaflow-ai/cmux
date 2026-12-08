@@ -218,6 +218,18 @@ import Testing
         #expect(bar.showsFocusModeBadge)
     }
 
+    @Test func firstTimeBrowserTabSwitchAvoidsDuplicateChromeUpdates() async {
+        let pane = Pane()
+        defer { pane.tearDown() }
+        await pane.show(pane.a)
+        var chromeUpdates = 0
+        pane.chrome.addressBar.benchProbe = { mark in
+            if mark == "chrome.update" { chromeUpdates += 1 }
+        }
+        await pane.show(pane.b)
+        #expect(chromeUpdates <= 1, "first-time browser tab switch should run updateChrome() at most once, got \(chromeUpdates)")
+    }
+
     @Test func reentrantTabSwitchDuringOpenNeverLeaksTargetURLIntoLeavingTab() async throws {
         let pane = Pane()
         defer { pane.tearDown() }

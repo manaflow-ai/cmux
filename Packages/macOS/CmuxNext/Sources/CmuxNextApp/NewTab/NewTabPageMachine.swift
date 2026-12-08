@@ -33,7 +33,7 @@ extension AgentPaneView {
     }
 
     static func showOmnibarRow(_ content: TabContent?, key: String?, after rowBefore: BrowserChromeView?, machine: String?, services: AppServices) -> OmnibarRowMorph? {
-        if case .agent(let page) = content, let key, page.model.newTab != nil { page.attachOmnibarRow(key: key, machine: machine, services: services) }
+        if case .agent(let page) = content, let key, page.model.newTab != nil, (page.topBar.view as? NewTabOmnibarRow).map({ $0.key != key || $0.machine != machine }) ?? true { page.attachOmnibarRow(key: key, machine: machine, services: services) }
         guard let from = rowBefore, let to = omnibarRow(of: content?.view), MotionMove.spring(.move, in: Motion.overlays, window: from.window ?? to.window) != nil else { return nil }
         return OmnibarRowMorph(from: from, to: to)
     }
@@ -54,7 +54,7 @@ extension AgentPaneView {
         let made = NewTabOmnibarRow(key: key, cardClip: self, suggestions: { services.cache.suggestionEngine(forPage: $0) }, history: services.cache.history(for: .default), actions: actions)
         made.machine = machine; made.entry.state.configureToolbar = { [weak services] buttons in buttons.pins = { [weak services] in services?.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback } }
         made.entry.state.profileBadge = key.isEmpty ? nil : services.cache.profileBadge?(key); if !key.isEmpty { services.agentTabs.newTabOmnibars.restoreIfSaved(made, for: services.agentTabs.tabKey(key, machine: machine)) }
-        row = made; topBar.set(made, height: { [weak made] in made?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak made] in made?.focusLocation() }, onHide: { [weak made] in _ = made?.saveAndEndEditingForTabSwitch() })
+        row = made; topBar.set(made, height: { [weak made] in made?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak made] in made?.focusLocation() }, onHide: { [weak made] resign in _ = made?.saveAndEndEditingForTabSwitch(resignKeyboard: resign) })
     }
 
     func clearOmnibarRowTab() {
@@ -70,10 +70,9 @@ extension NewTabPage {
         let row = NewTabOmnibarRow.paneField(key: pane.currentTabKey ?? "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { [weak pane] in pane?.services.cache.suggestionEngine(forPage: $0) ?? OmniboxSuggestionEngine() }, history: pane.services.cache.history(for: .default), open: { [weak pane] url, disposition in if let pane { openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.selectedTab?.surface) } }, focusPage: { [weak pane] in pane?.focusContent() }); pane.view.ownOmnibars.bindNewRow(row, to: pane.currentTabKey); return row
     }
     static func hideOwnOmnibarRow(_ row: PaneTabRowFieldRow.OwnRow, in pane: PaneController) { if let own = row as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, isTabLive: { isOwnTabLive($0, in: pane) }, deferKeyboardResign: true) } }
-    static func syncOwnOmnibar(from leaving: String?, to next: String?, in pane: PaneController) { let own = pane.view.rowField.ownRow as? NewTabOmnibarRow; guard own != nil || pane.view.ownOmnibars.hasSavedStates else { pane.view.ownOmnibars.noteTab(next); return }; let standsIn = leaving.flatMap { l in next.map { pane.daemon.store.creations.replacement(ofStandIn: l, in: pane.pane)?.id == $0 } } ?? false; pane.view.ownOmnibars.switchTab(from: leaving, to: next, standsInForNext: standsIn, liveTabKeys: liveOwnKeys(of: pane), row: own) }
-    static func suspendOmnibars(in pane: PaneController) { if let own = pane.view.rowField.ownRow as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, isTabLive: { isOwnTabLive($0, in: pane) }) }; dismissOmnibarEditing(in: pane.view.content) }
+    static func syncOwnOmnibar(from leaving: String?, to next: String?, in pane: PaneController) { let own = pane.view.rowField.ownRow as? NewTabOmnibarRow; guard own != nil || pane.view.ownOmnibars.hasSavedStates else { pane.view.ownOmnibars.noteTab(next); return }; let standsIn = leaving.flatMap { l in next.map { pane.daemon.store.creations.replacement(ofStandIn: l, in: pane.pane)?.id == $0 } } ?? false; pane.view.ownOmnibars.switchTab(from: leaving, to: next, standsInForNext: standsIn, isTabLive: { isOwnTabLive($0, in: pane) }, row: own) }
+    static func suspendOmnibars(in pane: PaneController) { if let own = pane.view.rowField.shownOwnRow as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, isTabLive: { isOwnTabLive($0, in: pane) }) }; dismissOmnibarEditing(in: pane.view.content) }
     private static func isOwnTabLive(_ key: String, in pane: PaneController) -> Bool { pane.pane.tabs.contains { $0.id == key } || pane.stripModel.tabs.contains { $0.id.rawValue == key } }
-    private static func liveOwnKeys(of pane: PaneController) -> Set<String> { Set(pane.stripModel.tabs.map(\.id.rawValue)).union(pane.pane.tabs.map(\.id)) }
     static func activeOmnibar(in pane: PaneController?) -> AddressBarView? {
         guard let pane else { return nil }
         if case .browser(let entry) = pane.currentContent { return entry.chrome?.addressBar }

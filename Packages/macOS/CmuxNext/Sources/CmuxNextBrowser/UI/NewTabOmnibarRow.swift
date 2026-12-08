@@ -123,8 +123,15 @@ public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
 
     /// Wipes all tab-specific omnibar state so a recycled or reused row never leaks another tab's text or popup.
     public func resetOmnibarState() {
-        _ = chrome.addressBar.endEditingForTabSwitch()
-        chrome.addressBar.restore(OmnibarState())
+        let bar = chrome.addressBar
+        chrome.extensionToolbar.hidePopups()
+        chrome.pageInfoIfMade?.close()
+        let barClean = !bar.isEditing && bar.field.currentEditor() == nil && bar.controller.isCleanEmptyIdle
+            && !bar.pendingSearch && bar.security == .none && bar.reportedURL == nil
+        if !barClean {
+            _ = bar.endEditingForTabSwitch()
+            bar.restore(OmnibarState())
+        }
         chrome.wakingAddress = nil
         if chrome.isOmnibarHidden {
             chrome.isOmnibarHidden = false

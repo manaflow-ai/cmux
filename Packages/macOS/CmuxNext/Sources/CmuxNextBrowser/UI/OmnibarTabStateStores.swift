@@ -37,6 +37,16 @@ public final class PaneOwnOmnibarStates {
     /// so clean tab switches allocate nothing.
     public func switchTab(from leavingKey: String?, to nextKey: String?, standsInForNext: Bool,
                           liveTabKeys: @autoclosure () -> Set<String>, row: NewTabOmnibarRow?) {
+        var cachedLive: Set<String>?
+        switchTab(from: leavingKey, to: nextKey, standsInForNext: standsInForNext, isTabLive: { key in
+            if cachedLive == nil { cachedLive = liveTabKeys() }
+            return cachedLive!.contains(key)
+        }, row: row)
+    }
+
+    /// Zero-allocation variant of `switchTab`: checks liveness per key only when saving or pruning.
+    public func switchTab(from leavingKey: String?, to nextKey: String?, standsInForNext: Bool,
+                          isTabLive: (String) -> Bool, row: NewTabOmnibarRow?) {
         let previousKey = boundTabKey ?? leavingKey
         if standsInForNext, let nextKey {
             if let previousKey, previousKey != nextKey, let carried = states.removeValue(forKey: previousKey) {
@@ -44,20 +54,13 @@ public final class PaneOwnOmnibarStates {
             }
             boundTabKey = nextKey
             row?.key = nextKey
-            if !states.isEmpty { prune(keeping: liveTabKeys(), alsoKeeping: nextKey) }
+            prune(keeping: isTabLive, alsoKeeping: nextKey)
             return
-        }
-        var cachedLive: Set<String>?
-        func live() -> Set<String> {
-            if let cachedLive { return cachedLive }
-            let computed = liveTabKeys()
-            cachedLive = computed
-            return computed
         }
         if let row {
             let resting = row.saveAndEndEditingForTabSwitch()
             if let previousKey, !previousKey.isEmpty, Self.hasUserState(resting) {
-                if live().contains(previousKey) { states[previousKey] = resting } else { states.removeValue(forKey: previousKey) }
+                if isTabLive(previousKey) { states[previousKey] = resting } else { states.removeValue(forKey: previousKey) }
             } else if let previousKey {
                 states.removeValue(forKey: previousKey)
             }
@@ -69,7 +72,7 @@ public final class PaneOwnOmnibarStates {
             row.key = nextKey ?? ""
         }
         boundTabKey = nextKey
-        if !states.isEmpty { prune(keeping: live(), alsoKeeping: nextKey) }
+        prune(keeping: isTabLive, alsoKeeping: nextKey)
     }
 
     /// Ends editing and persists the current tab's resting state before `ownRow` hides.
@@ -81,16 +84,20 @@ public final class PaneOwnOmnibarStates {
 
     /// Zero-allocation variant of `hide` that checks liveness of only the owning tab key.
     public func hide(row: NewTabOmnibarRow, currentTabKey: String?, isTabLive: (String) -> Bool, deferKeyboardResign: Bool = false) {
-        let hadEditor = row.chrome.addressBar.editsAsFirstResponder
+        let bar = row.chrome.addressBar
+        let hadEditor = bar.field.currentEditor() != nil || row.holdsKeyboard
+        let ownerKey = boundTabKey ?? currentTabKey
+        if !hadEditor && !bar.isEditing && bar.controller.isCleanEmptyIdle && !bar.pendingSearch
+            && ownerKey == currentTabKey && ownerKey.flatMap({ states[$0] }) == nil {
+            return
+        }
         let resting = row.saveAndEndEditingForTabSwitch(resignKeyboard: !deferKeyboardResign)
         if deferKeyboardResign, hadEditor {
             AfterFrameCommit().run { [weak row] in
-                guard let row, row.isHidden, let window = row.window,
-                      let responder = window.firstResponder as? NSView, responder.isDescendant(of: row) else { return }
-                FocusRoute(.system, "hidden compact omnibar resigns keyboard").moveKeyboard(in: window, to: nil)
+                guard let row, row.isHidden, row.holdsKeyboard else { return }
+                row.handKeyboardToWindow()
             }
         }
-        let ownerKey = boundTabKey ?? currentTabKey
         if let ownerKey, !ownerKey.isEmpty, isTabLive(ownerKey) {
             if Self.hasUserState(resting) { states[ownerKey] = resting } else { states.removeValue(forKey: ownerKey) }
         } else {
@@ -102,8 +109,14 @@ public final class PaneOwnOmnibarStates {
     }
 
     public func prune(keeping liveTabKeys: Set<String>, alsoKeeping extraKey: String? = nil) {
+        prune(keeping: { liveTabKeys.contains($0) }, alsoKeeping: extraKey)
+    }
+
+    public func prune(keeping isTabLive: (String) -> Bool, alsoKeeping extraKey: String? = nil) {
         guard !states.isEmpty else { return }
-        states = states.filter { $0.key == extraKey || liveTabKeys.contains($0.key) }
+        var dead: [String] = []
+        for key in states.keys where key != extraKey && !isTabLive(key) { dead.append(key) }
+        for key in dead { states.removeValue(forKey: key) }
     }
 
     public func reset() {

@@ -166,9 +166,15 @@ import Foundation
         return resting
     }
 
+    /// True when the controller is completely idle, empty, and has no in-flight work or popup residue.
+    var isCleanEmptyIdle: Bool {
+        !isRunning && queryTask == nil && isAlreadyResting(state)
+            && state.pageURL == nil && state.retainedText == nil && state.keyword == nil
+    }
+
     /// Fast O(1) check avoiding state copy & equality scans on already-idle tab switches.
     private func isAlreadyResting(_ source: OmnibarState) -> Bool {
-        source.phase == .idle && !source.isPopupOpen && source.mouse == nil && source.doubleClickWord == nil
+        source.phase == .idle && source.popup == .init() && source.mouse == nil && source.doubleClickWord == nil
             && !source.elided && source.undo.isEmpty && source.redo.isEmpty && source.lastEditKind == nil
             && source.edit == .init()
     }
@@ -259,7 +265,7 @@ import Foundation
         // Enter's navigation then activates a prerender of it.
         preload(after: input, effects: transition.effects, popupWasOpen: popupWasOpen)
         for effect in transition.effects { run(effect) }
-        onStep?()
+        if restoreAfterRun == nil { onStep?() }
         return transition.handled
     }
 
