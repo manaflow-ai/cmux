@@ -70,6 +70,14 @@ REMAINING: dict[str, int] = {
     "nightly.yml": 3,
     # handoff: SIGNER_HANDOFF_RUNNER names the signer that receives the NIGHTLY signing keys (RFD 0265).
     "signer-key-handoff.yml": 1,
+    # Already on feat-cmux-next when cmux#77433 ran this test (red on the base); recorded so a new line still fails.
+    "cmux-next-media.yml": 2,
+    "cmux-next-web-bundle-publish.yml": 2,
+    "helm-chart.yml": 1,
+    "nightly-next-health.yml": 2,
+    "nightly-next-rollback-drill.yml": 2,
+    "nightly-speed.yml": 1,
+    "whats-new-gallery.yml": 1,
 }
 
 
