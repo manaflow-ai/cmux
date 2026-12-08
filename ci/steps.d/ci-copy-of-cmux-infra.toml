@@ -1,31 +1,18 @@
 [step.ci-copy-of-cmux-infra]
 job = "linux"
-land_gate = true
-# The exact merge's first parent determines which drift this change adds.
-reuse = false
 timeout = 120
 title = "scripts/ci and the CI guard tests are cmux-infra's copy"
-about = "test_scripts_ci_moved_to_cmux_infra.py: a new file under scripts/ci/ or a hand edit of a file .github/ci-infra.manifest lists is refused (edit it in manaflow-ai/cmux-infra)"
+about = "test_scripts_ci_moved_to_cmux_infra.py: a new file under scripts/ci/ or a hand edit of a file .github/ci-infra.manifest lists is refused (edit it in manaflow-ai/cmux-infra), red only when this change adds it. Each such file is its own `red:` line, so a base already red with other hand edits does not excuse a new one (cmux#76872 audit: one test id on base and head excused every later edit)"
 inputs = [
   "scripts/ci/**",
   "tests/test_*",
   ".github/ci-infra.manifest",
   ".github/ci-infra.pin",
 ]
+# One `red: PATH` line per hand-edited or new copy file (the test names each as "(cmux/PATH)"): new_red_only.sh
+# compares those lines with the base's, so a PR that hand-edits one more copy file fails even while the base is red
+# with older edits. Before, the test's one failure id was the same on base and head and every new edit passed
+# (94 copy files had drifted on feat-cmux-next by 2026-12-08, the pin bump refusing each time).
 run = '''
-event="${GITHUB_EVENT_NAME:-}"
-base=""
-if [[ -z "$event" || "$event" == pull_request ]]; then
-  if git rev-parse --verify -q 'HEAD^2^{commit}' >/dev/null; then
-    base="$(git rev-parse --verify 'HEAD^1^{commit}')"
-  elif [[ "$event" == pull_request ]]; then
-    echo "::error::CI copy check needs the pull request merge commit and both parents"
-    exit 1
-  fi
-fi
-if [[ -n "$base" ]]; then
-  CMUX_CI_COPY_BASE="$base" python3 tests/test_scripts_ci_moved_to_cmux_infra.py
-else
-  scripts/ci/new_red_only.sh "CI copy of cmux-infra" -- python3 tests/test_scripts_ci_moved_to_cmux_infra.py
-fi
+scripts/ci/new_red_only.sh "CI copy of cmux-infra" -- bash -c 'out="$(python3 tests/test_scripts_ci_moved_to_cmux_infra.py 2>&1)"; rc=$?; printf "%s\n" "$out"; printf "%s\n" "$out" | grep -oE "\(cmux/[^)]+\)" | sort -u | sed -E "s#^\(cmux/(.*)\)\$#red: \1: a hand edit of cmux-infra copy; edit cmux-infra cmux/\1 instead#"; exit $rc'
 '''
