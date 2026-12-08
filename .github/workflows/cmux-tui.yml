@@ -105,8 +105,7 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -221,8 +220,7 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -300,8 +298,7 @@ jobs:
 
       - name: Install valgrind
         run: |
-          sudo apt-get update
-          sudo apt-get install -y valgrind
+          bash scripts/ci/apt-ensure.sh valgrind
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -534,8 +531,7 @@ jobs:
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
@@ -965,8 +961,7 @@ jobs:
 
       - name: Install Linux build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       - name: Install zig
         run: ./scripts/install-zig-ci.sh
