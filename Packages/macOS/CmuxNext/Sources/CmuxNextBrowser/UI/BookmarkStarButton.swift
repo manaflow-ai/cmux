@@ -132,6 +132,11 @@ final class BookmarkStarButton: NSView, PointerHoverReporting {
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
     override func updateLayer() {
         // A redraw during a hover fade leaves the fade running.
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }

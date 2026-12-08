@@ -353,6 +353,18 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     if (this.ordered && !unchanged) this.keepOrdered(id, row, known);
     if (row.kind === "compaction") this.compactionIds.add(id);
     else if (previous?.kind === "compaction") this.compactionIds.delete(id);
+    if (
+      previous !== row &&
+      !(
+        previous?.kind === "user" &&
+        row.kind === "user" &&
+        previous.promptId === row.promptId &&
+        (previous.steer !== undefined) === (row.steer !== undefined)
+      )
+    ) {
+      this.notePromptId(previous, -1);
+      this.notePromptId(row, 1);
+    }
     super.set(id, row);
     if (!unchanged) this.artifactUpdates.note(row, this.current ?? this.order.get(id) ?? row.at);
     if (turn !== undefined) this.markBackgroundRows(turn, row);
@@ -569,6 +581,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
   override delete(id: string): boolean {
     // Every text delta drops the typing row, usually already gone.
     if (!this.has(id)) return false;
+    const previous = this.get(id);
     this.pullRequestActivityVersion = Symbol();
     this.pullRequestCommandVersion = Symbol();
     this.transcriptSummaryVersion = {};
@@ -579,6 +592,7 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.dropOrdered(id);
     this.snapshot = undefined;
     this.compactionIds.delete(id);
+    this.notePromptId(previous, -1);
     this.order.delete(id);
     this.local.delete(id);
     this.lastWrite.delete(id);
@@ -602,6 +616,14 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.backgroundClaims.clear();
     this.backgroundEnds.clear();
     this.compactionIds.clear();
+    if (this.userPromptIds.size > 0) {
+      this.userPromptIds.clear();
+      this.userPromptIdsVersion += 1;
+    }
+    if (this.steerPromptIds.size > 0) {
+      this.steerPromptIds.clear();
+      this.steerPromptIdsVersion += 1;
+    }
     this.forgetChanges();
     super.clear();
   }
@@ -636,6 +658,57 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
 
   /// Compaction row ids: a turn's start and end settle running ones (`settleCompactions`) without walking every row.
   private readonly compactionIds = new Set<string>();
+  /// Held user rows' promptIds (and the subset that are steers), refcounted in O(1) so `shownEarlierPrompts`
+  /// and `shownLaterPrompts` deduplicate carried steers across page cuts without walking rows or indexing columns.
+  private readonly userPromptIds = new Map<string, number>();
+  private readonly steerPromptIds = new Map<string, number>();
+  private userPromptIdsVersion = 0;
+  private steerPromptIdsVersion = 0;
+
+  private notePromptId(row: AcpmuxRow | undefined, delta: 1 | -1): void {
+    if (row?.kind !== "user" || !row.promptId) return;
+    const pid = row.promptId;
+    const prev = this.userPromptIds.get(pid) ?? 0;
+    const next = prev + delta;
+    if (next <= 0) {
+      if (prev > 0) {
+        this.userPromptIds.delete(pid);
+        this.userPromptIdsVersion += 1;
+      }
+    } else {
+      this.userPromptIds.set(pid, next);
+      if (prev === 0) this.userPromptIdsVersion += 1;
+    }
+    if (row.steer !== undefined) {
+      const sPrev = this.steerPromptIds.get(pid) ?? 0;
+      const sNext = sPrev + delta;
+      if (sNext <= 0) {
+        if (sPrev > 0) {
+          this.steerPromptIds.delete(pid);
+          this.steerPromptIdsVersion += 1;
+        }
+      } else {
+        this.steerPromptIds.set(pid, sNext);
+        if (sPrev === 0) this.steerPromptIdsVersion += 1;
+      }
+    }
+  }
+
+  get heldPromptIdsVersion(): number {
+    return this.userPromptIdsVersion;
+  }
+
+  get heldSteerPromptIdsVersion(): number {
+    return this.steerPromptIdsVersion;
+  }
+
+  heldUserPromptIds(): ReadonlyMap<string, number> {
+    return this.userPromptIds;
+  }
+
+  heldSteerPromptIds(): ReadonlyMap<string, number> {
+    return this.steerPromptIds;
+  }
 
   /// The compaction rows, unordered: O(compactions), not O(rows).
   compactionRows(): AcpmuxRow[] {

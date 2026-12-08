@@ -43,4 +43,12 @@ public enum ResourceTarget: Sendable, Hashable {
     /// Every tab of every workspace on every machine, and the shared
     /// processes (the Task Manager).
     case everything
+    /// These tabs' own processes only: no agent, no terminal daemon, no shared process (memory-pressure
+    /// hibernation ranks browser pages by them; an agent's memory is not freed by discarding its page).
+    case pages([String])
+
+    /// Whether a chat's agent is measured with its tab (`_acpmux/session_resources`, one request per chat).
+    public var measuresAgents: Bool {
+        if case .pages = self { false } else { true }
+    }
 }

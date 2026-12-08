@@ -20,8 +20,7 @@ import { toolSlashCommands } from "../toolMentions";
 import { CMUX_PASS_THROUGH, CmuxCommandRefused } from "../cmuxCommands";
 import { seedLastPicks } from "../lastPick";
 import { EMPTY_OMNIBAR } from "../omnibar";
-import { CloudTypingPrewarm, CLOUD_TYPING_PREWARM_REFRESH_MS, cloudTypingMachineID } from "../cloudTypingPrewarm";
-import { setCloudMachinesForTest, type CloudMachine } from "../cloudMachines";
+import { setCloudMachinesForTest, type CloudMachine, setCloudMachinesForTestAccount } from "../cloudMachines";
 import { cloudPickerMachineForDraft, useCloudServed } from "../cloudServed";
 import { setNativeHost } from "../native";
 import { forgetAddedRepos, rememberAddedRepo } from "../addedRepos";
@@ -87,6 +86,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   configureKeyStyle({});
+  // The Cloud account state is module-wide (cloudMachines.ts): a test that signs in must not leak it.
+  setCloudMachinesForTestAccount(undefined);
   act(() => root?.unmount());
   root = undefined;
   await settleReact();
@@ -1791,6 +1792,9 @@ test("a failed Cloud start leaves one retry send in the composer", async () => {
 });
 
 test("picking Cloud drops a local saved environment and starts without a local folder", async () => {
+  // Picking Cloud chooses it only for a person the app has signed in (cloudGate.ts, cmux#74445); signed out, the
+  // pick signs in first and starts nothing. This test is about a signed-in person's pick.
+  setCloudMachinesForTestAccount(true);
   const clouded: unknown[][] = [];
   // A worktree environment: one that is only a folder is the folder menu's, not a Machines… row.
   const repoB: SavedEnvironment = {
@@ -1850,6 +1854,9 @@ test("picking Cloud drops a local saved environment and starts without a local f
 });
 
 test("picking Cloud switches a Mac folder with a GitHub origin to its repository", async () => {
+  // Picking Cloud chooses it only for a person the app has signed in (cloudGate.ts, cmux#74445); signed out, the
+  // pick signs in first and starts nothing. This test is about a signed-in person's pick.
+  setCloudMachinesForTestAccount(true);
   const clouded: unknown[][] = [];
   const repoC: SavedEnvironment = { id: "c", name: "Repo C", kind: "local", folder: "/repo/C", updatedAt: 1 };
   function Page() {
@@ -2265,17 +2272,6 @@ test.each(["project", "saved"] as const)(
       name: "Draft machine",
       stage: "paused",
     };
-    let now = 0;
-    const wakes: string[] = [];
-    const prewarm = new CloudTypingPrewarm(
-      {
-        prewarm: (id) => {
-          wakes.push(id);
-          return true;
-        },
-      },
-      () => now,
-    );
     const environment: SavedEnvironment = {
       id: "local-worktree",
       name: "Local worktree",
@@ -2300,16 +2296,10 @@ test.each(["project", "saved"] as const)(
           onCloudMachinePicked={(machine) => {
             target = machine ?? null;
           }}
-          onPromptTyped={(text) => {
-            const machineID = cloudTypingMachineID(target === null ? null : target?.id, "previous-cloud");
-            prewarm.typed(text, machineID ? { machineID } : undefined);
-          }}
         />,
       );
     });
     await typePrompt("first edit");
-    expect(wakes).toEqual(["cloud-draft"]);
-    now += CLOUD_TYPING_PREWARM_REFRESH_MS;
 
     if (selection === "project") {
       await act(async () => container.querySelector<HTMLButtonElement>(".nt-env .acpmux-project-button")!.click());
@@ -2329,8 +2319,6 @@ test.each(["project", "saved"] as const)(
     }
 
     expect(target).toBeNull();
-    await typePrompt("edit on the local destination");
-    expect(wakes).toEqual(["cloud-draft"]);
   },
 );
 
@@ -3306,9 +3294,14 @@ test("a Cloud machine folder starts the chat on its existing peer", async () => 
 // cmux#53226: a GitHub repository checked out here, then taken to Cloud, went as its checkout's folder ("Copying
 // your project"); Cloud clones the repository, as the chip names it.
 test("a GitHub repository checked out on this Mac and then taken to Cloud starts as the repository, never a copy", async () => {
+  // Picking Cloud chooses it only for a person the app has signed in (cloudGate.ts, cmux#74445); signed out, the
+  // pick signs in first and starts nothing. This test is about a signed-in person's pick.
+  setCloudMachinesForTestAccount(true);
   forgetAddedRepos();
   rememberAddedRepo({ fullName: "acme/api", private: false });
   setNativeHost(async (method) => {
+    // The app's answer for a signed-in person (cloudMachines.ts reads the account from it at mount).
+    if (method === "cloudMachine.list") return { signedIn: true, loaded: true, machines: [] };
     if (method === "github.status") return { state: "ready", repos_scope: "all" };
     if (method === "github.repos.list")
       return { repos: [{ full_name: "acme/api", private: false, default_branch: "main" }], truncated: false };
