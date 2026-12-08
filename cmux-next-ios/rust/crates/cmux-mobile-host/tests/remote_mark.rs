@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
+use cmux_mobile_host::config::{AcpmuxTarget, ChiefSocket, ServiceConfig};
 use cmux_mobile_host::pairing::LinkAuth;
 use cmux_mobile_host::services::{Peer, REMOTE_MARK_ID, serve};
 use cmux_mobile_link::{Channel, ChannelEvent, Link, LinkConfig, Role};
@@ -37,12 +37,15 @@ const AFTER_MARK_EVENT: &str = "t45-after-mark";
 
 /// A daemon that answers every request, holds the mark's answer for [`MARK_HELD`], and answers
 /// the mark with `ok: mark_ok`, saying the phone back (`data.phone_lane`) when it `serves_lane`
-/// (one older than the lane does not). Its reader records each line as it arrives, apart from
-/// the task that answers, so a line hostd sends before the mark's answer is seen before it.
+/// (one older than the lane does not). One whose acpmux has no record of the phone (`pending`)
+/// refuses an agent start on a lane marked the phone's as that acpmux does (`device.pending`).
+/// Its reader records each line as it arrives, apart from the task that answers, so a line hostd
+/// sends before the mark's answer is seen before it.
 fn fake_daemon(
     listener: tokio::net::UnixListener,
     mark_ok: bool,
     serves_lane: bool,
+    pending: bool,
 ) -> (Seen, tokio::task::JoinHandle<()>) {
     let seen: Seen = Arc::default();
     let recorded = Arc::clone(&seen);
@@ -68,11 +71,13 @@ fn fake_daemon(
                         }
                     });
                     clients.spawn(async move {
+                        let mut marked = false;
                         while let Some(request) = requests_rx.recv().await {
                             let mut answer = json!({"id": request["id"], "ok": true, "data": request});
                             let mut out = String::new();
                             if request["id"] == REMOTE_MARK_ID {
                                 tokio::time::sleep(MARK_HELD).await;
+                                marked = request["device_id"].is_string();
                                 answer["ok"] = json!(mark_ok);
                                 answer["data"] = match serves_lane {
                                     true => json!({"phone_lane": request["device_id"]}),
@@ -82,6 +87,11 @@ fn fake_daemon(
                                 out = format!("{answer}\n{}\n", json!({"event": AFTER_MARK_EVENT}));
                             }
                             match request["cmd"].as_str() {
+                                Some("agent-session-start") if pending && marked => {
+                                    answer = json!({"id": request["id"], "ok": false,
+                                        "error_code": "agent_session.unavailable",
+                                        "data": {"reason": "device.pending", "retryable": true}});
+                                }
                                 Some("list-workspaces") => answer["data"] = json!({"registry_id": "t45", "workspaces": []}),
                                 Some("list-personal") => answer["data"] = json!({"groups": [], "workspaces": []}),
                                 _ if request["operation"] == "sidebar_layout.get" => answer["result"] = json!({"sections": []}),
@@ -113,20 +123,29 @@ struct Host {
     _sockets: tempfile::TempDir,
 }
 
-async fn host(mark_ok: bool) -> Host {
-    host_with(mark_ok, true).await
+/// Where the Mac app's Chief runs its agents: on the app's own acpmux, which holds the phone
+/// records, or on one of its own, which holds none (a lane named as the phone is pending there).
+#[derive(Clone, Copy, PartialEq)]
+enum ChiefAcpmux {
+    App,
+    Own,
 }
 
-/// [`host`], its daemons serving a phone's lane or older than it (`serves_lane`).
-async fn host_with(mark_ok: bool, serves_lane: bool) -> Host {
+async fn host(mark_ok: bool) -> Host {
+    host_with(mark_ok, true, ChiefAcpmux::App).await
+}
+
+/// [`host`], its daemons serving a phone's lane or older than it (`serves_lane`), its Chief on
+/// the app's acpmux or its own.
+async fn host_with(mark_ok: bool, serves_lane: bool, acpmux: ChiefAcpmux) -> Host {
     let sockets = tempfile::tempdir().unwrap();
     let listener = tokio::net::UnixListener::bind(sockets.path().join("main.sock")).unwrap();
-    let (seen, daemon) = fake_daemon(listener, mark_ok, serves_lane);
+    let (seen, daemon) = fake_daemon(listener, mark_ok, serves_lane, false);
     // The Chief's owner is a daemon of its own, on its own socket (`daemon` refuses that path).
     let chief_socket = sockets.path().join("chief").join("owner.sock");
     std::fs::create_dir_all(chief_socket.parent().unwrap()).unwrap();
     let chief_listener = tokio::net::UnixListener::bind(&chief_socket).unwrap();
-    let (chief_seen, chief) = fake_daemon(chief_listener, mark_ok, serves_lane);
+    let (chief_seen, chief) = fake_daemon(chief_listener, mark_ok, serves_lane, acpmux == ChiefAcpmux::Own);
     let config = Arc::new(ServiceConfig {
         tui_socket_dir: sockets.path().to_owned(),
         default_session: "main".into(),
@@ -136,7 +155,7 @@ async fn host_with(mark_ok: bool, serves_lane: bool) -> Host {
         pairing: None,
         agent_tab_host: None,
         uploads_dir: sockets.path().join("uploads"),
-        chief_socket: Some(chief_socket),
+        chief_socket: Some(ChiefSocket { path: chief_socket, phone_lane: acpmux == ChiefAcpmux::App }),
         browser: cmux_mobile_host::browser::BrowserConfig::new(None, 1),
         surface: cmux_mobile_host::surface::SurfaceConfig::new(None, 1),
     });
@@ -332,7 +351,7 @@ async fn answers(channel: &mut Channel, ids: &[&str]) -> std::collections::HashM
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
     for (serves_lane, service) in [(false, "daemon"), (false, "chief"), (true, "daemon"), (true, "chief")] {
-        let host = host_with(true, serves_lane).await;
+        let host = host_with(true, serves_lane, ChiefAcpmux::App).await;
         let mut channel = host.phone.open(service, json!({})).await.unwrap();
         let lines = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"surface\":3}\n{\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
         channel.send(Bytes::from_static(lines)).await.unwrap();
@@ -353,4 +372,25 @@ async fn a_daemon_older_than_the_lane_gets_none_of_its_agent_verbs() {
         channel.close("eof", "").await;
         host.stop().await;
     }
+}
+
+/// T45: a Chief on an acpmux of its own (every build but NIGHTLY, an isolated Chief, or
+/// `CMUX_CHIEF_OWN_ACPMUX=1`) has none of the phone records the Mac app keeps in the app's acpmux:
+/// a lane named as the phone would be `device.pending` there for good, and the phone's chats would
+/// never start. hostd names the phone on the Chief lane only when the app says its Chief runs on
+/// the app's acpmux; here the lane is not marked, and the owner serves the phone's start as it did
+/// before the lane.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chief_on_its_own_acpmux_serves_the_phone_on_an_unmarked_lane() {
+    let host = host_with(true, true, ChiefAcpmux::Own).await;
+    let mut channel = host.phone.open("chief", json!({})).await.unwrap();
+    let lines = b"{\"id\":\"a1\",\"cmd\":\"agent-session-start\",\"surface\":3}\n{\"id\":\"p1\",\"cmd\":\"conversation-list\"}\n";
+    channel.send(Bytes::from_static(lines)).await.unwrap();
+    let answered = answers(&mut channel, &["a1", "p1"]).await;
+    assert_eq!(answered["a1"]["ok"], json!(true), "the phone's start: {}", answered["a1"]);
+    let connection = host.chief_connection_with("a1").expect("the start reached the Chief's owner");
+    let lines = connection.lock().unwrap().lines.clone();
+    assert_eq!(lines[0].0["id"], json!("a1"), "the lane was marked the phone's: {lines:?}");
+    channel.close("eof", "").await;
+    host.stop().await;
 }

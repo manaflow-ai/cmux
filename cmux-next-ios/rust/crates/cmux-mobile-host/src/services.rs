@@ -566,8 +566,8 @@ enum LinePolicy {
     Daemon(DaemonPolicy),
     /// A machine peer's daemon lane.
     Machine(crate::machine_policy::MachinePolicy),
-    /// The Chief lane, and the paired phone it serves (`None` for a machine peer), which hostd
-    /// marks as that phone's lane before its first line ([`Lane::Chief`]).
+    /// The Chief lane, and the phone hostd marks it as before its first line ([`Lane::Chief`]):
+    /// `None` for a machine peer, or a Chief on its own acpmux (`ChiefSocket::phone_lane`).
     Chief(ChiefPolicy, Option<String>),
 }
 
@@ -645,7 +645,7 @@ async fn daemon(
         _ => config.tui_socket_dir.join(format!("{session}.sock")),
     };
     if let Some(chief) = &config.chief_socket
-        && path.to_string_lossy().eq_ignore_ascii_case(&chief.to_string_lossy())
+        && path.to_string_lossy().eq_ignore_ascii_case(&chief.path.to_string_lossy())
     {
         return Err(Refusal::new("bad_request", "invalid session name"));
     }
@@ -682,7 +682,7 @@ async fn chief(
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
-    let Some(path) = config.chief_socket.clone() else {
+    let Some(owner) = config.chief_socket.as_ref() else {
         return Err(Refusal::new("unavailable", "Chief is not set up on this Mac"));
     };
     // Paired: this phone's question answers need its signature (chief_answers.rs).
@@ -696,10 +696,10 @@ async fn chief(
         None => ChiefPolicy::new(),
     };
     let policy = if machine { policy.for_machine() } else { policy };
-    // A phone's Chief lane names the phone to the Chief's owner, whose agent verbs then reach
-    // acpmux as that phone (T45), as on its daemon lane. A machine peer is no phone.
-    let phone = (!machine).then(|| peer.device_id.clone());
-    splice(&path, "chief", LinePolicy::Chief(policy, phone), None, sender, receiver, None).await
+    // A phone's Chief lane names the phone to the Chief's owner (T45) only where that owner runs
+    // on the app's acpmux, which holds the phone records (`ChiefSocket::phone_lane`).
+    let phone = (!machine && owner.phone_lane).then(|| peer.device_id.clone());
+    splice(&owner.path, "chief", LinePolicy::Chief(policy, phone), None, sender, receiver, None).await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal

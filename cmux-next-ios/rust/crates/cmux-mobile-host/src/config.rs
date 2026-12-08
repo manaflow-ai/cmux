@@ -44,11 +44,11 @@ pub struct ServiceConfig {
     /// service writes a file that has no workspace folder, one folder per
     /// link session.
     pub uploads_dir: PathBuf,
-    /// The Chief's conversation owner socket (the `chief` service):
+    /// The Chief's conversation owner (the `chief` service): its socket,
     /// `CMUX_MOBILE_CHIEF_SOCKET`, else `<tui_socket_dir>/<CMUX_MOBILE_CHIEF_SESSION>.sock`,
     /// else the session of `~/.cmux/chief/<CMUX_NEXT_CHIEF_ACCOUNT or default>`
     /// (`ChiefHome` in the Mac app). None turns the service off.
-    pub chief_socket: Option<PathBuf>,
+    pub chief_socket: Option<ChiefSocket>,
     /// The `browser` service: who starts browser hosts, and the running ones.
     pub browser: crate::browser::BrowserConfig,
     /// The `surface` service: who starts simulator surface sources, and the running hosts.
@@ -62,6 +62,18 @@ impl ServiceConfig {
             .clone()
             .unwrap_or_else(|| self.tui_socket_dir.join(format!("{}.sock", self.default_session)))
     }
+}
+
+/// Where the Chief's conversation owner listens ([`ServiceConfig::chief_socket`]).
+#[derive(Debug, Clone)]
+pub struct ChiefSocket {
+    pub path: PathBuf,
+    /// `CMUX_MOBILE_CHIEF_PHONE_LANE=1`: the app says its Chief runs on the app's own acpmux,
+    /// which holds the phone records, so hostd marks a phone's Chief lane the phone's (T45) and
+    /// acpmux serves its agent verbs by that phone's Full access. Unset, the Chief runs on an
+    /// acpmux of its own, which holds no phone records and would hold the phone as pending: the
+    /// lane is not marked, and the owner serves it on its own links, as before the lane.
+    pub phone_lane: bool,
 }
 
 /// `ChiefHome.sessionName`: `cmux-chief-` and the FNV-1a 32 hash of the
@@ -483,11 +495,14 @@ impl HostConfig {
             exclude_cgnat: env("CMUX_MOBILE_EXCLUDE_CGNAT").is_some_and(|v| v == "1"),
             session_exposure: supplied.map(|value| value.session_exposure),
             services: ServiceConfig {
-                chief_socket: Some(chief_socket(
-                    &env("CMUX_MOBILE_TUI_SOCKET_DIR")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(default_tui_socket_dir),
-                )),
+                chief_socket: Some(ChiefSocket {
+                    path: chief_socket(
+                        &env("CMUX_MOBILE_TUI_SOCKET_DIR")
+                            .map(PathBuf::from)
+                            .unwrap_or_else(default_tui_socket_dir),
+                    ),
+                    phone_lane: env("CMUX_MOBILE_CHIEF_PHONE_LANE").is_some_and(|v| v == "1"),
+                }),
                 tui_socket_dir: env("CMUX_MOBILE_TUI_SOCKET_DIR")
                     .map(PathBuf::from)
                     .unwrap_or_else(default_tui_socket_dir),

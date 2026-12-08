@@ -509,7 +509,7 @@ fn mailbox_for(
         applier: Arc::new(crate::mailbox_apply::LiveApplier {
             acpmux: services.acpmux.clone(),
             daemon_socket,
-            chief_socket: services.chief_socket.clone(),
+            chief_socket: services.chief_socket.as_ref().map(|chief| chief.path.clone()),
             session_exposure,
         }),
     }))

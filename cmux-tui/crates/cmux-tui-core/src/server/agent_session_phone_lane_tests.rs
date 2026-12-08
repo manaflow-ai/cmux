@@ -620,6 +620,28 @@ fn a_removed_phones_mobile_chat_send_says_it_was_removed() {
     assert!(named(&mac.sent(), "session/prompt").is_empty());
 }
 
+/// A Chief on an acpmux of its own, not the app's, finds no record of the phone there
+/// (`device.pending`): the mobile host leaves that Chief lane unmarked, and the phone's start and
+/// mobile chat send run on the owner's own links, at once, never held as pending.
+#[test]
+fn an_unmarked_chief_lane_never_waits_on_an_acpmux_without_the_phones_record() {
+    let mut mac = mac("lane-chief-own", Served::Pending);
+    let surface = mac.tab();
+    let started = mac.answered_promptly(json!({"cmd": "agent-session-start", "app_host": APP,
+        "surface": surface, "cwd": folder("chief-own")}));
+    assert_eq!(started["ok"], json!(true), "{started}");
+    let sent = mac.answered_promptly(json!({"cmd": "mobile-chat-send", "session_id": SESSION,
+        "text": "from the phone", "prompt_id": "chief-own-1"}));
+    assert_eq!(sent["ok"], json!(true), "{sent}");
+    let frames = mac.sent();
+    assert!(lanes(&frames).is_empty(), "{frames:?}");
+    for method in ["session/new", "session/prompt"] {
+        let calls = named(&frames, method);
+        assert_eq!(calls.len(), 1, "{method}: {frames:?}");
+        assert!(calls[0].get("_lane").is_none(), "{method}: {calls:?}");
+    }
+}
+
 /// A Drive invite lets its guest prompt with no owner approval, on the daemon's own link (the Mac
 /// app's rules): a phone's lane gives one while acpmux serves it with Full access, and an off or
 /// removed phone's is refused (`share.not_trusted`) before any share is read. A Talk invite, whose
