@@ -904,6 +904,7 @@ pub fn table() -> Vec<(&'static str, Ask)> {
                 "only a Claude Code chat has a native history (invalid params)",
             ),
         ),
+        (method::MUX_PROMPT_INDEX, Run(json!({"sessionId": "$S"}))),
         (method::MUX_SHUTDOWN, Skip("stops the hub")),
         (
             method::MUX_HANDOFF_PREPARE,

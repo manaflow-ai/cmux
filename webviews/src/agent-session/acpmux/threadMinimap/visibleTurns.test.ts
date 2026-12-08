@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { PromptHeads } from "../promptHeads";
 import { keptBand, type MinimapTurn, railFade, railScrollTop, type RowTops, rowTopsOf, visibleTurns } from "./model";
+import { bindBackbone, turnRows } from "./railRows";
 
 // A chat of 4 turns. A turn is a prompt (a box 40 high) and, a gap of 32 under it, a reply 1,000
 // high; the next prompt starts a gap of 28 under that, 1,100 under the prompt before it. A row
@@ -20,38 +22,39 @@ const band = (scrollTop: number, tops: RowTops = rowTopsOf(geometry()), cover = 
 const lit = ({ lit: from, end }: { lit: number; end: number }) =>
   Array.from({ length: Math.max(0, end - from + 1) }, (_, step) => from + step);
 
-test("a prompt at its landing is the one lit tick", () => {
-  // Prompt 1 draws 35 under the view's top.
+test("a prompt at its landing brackets the turn below when its reply extends past the viewport", () => {
+  // Prompt 1 draws 35 under the view's top; its 1,000 px reply extends past the 600 px viewport,
+  // so prompt 1 (above) and prompt 2 (below) both stay lit as bracketing white anchor lines.
   const at = band(TURN + 16 - 35);
-  expect(at).toEqual({ first: 1, last: 1, lit: 1, end: 1 });
-  expect(lit(at)).toEqual([1]);
+  expect(at).toEqual({ first: 1, last: 1, lit: 1, end: 2 });
+  expect(lit(at)).toEqual([1, 2]);
 });
 
-test("a prompt stays lit until the last px of its box leaves the view's top", () => {
+test("scrolling past a prompt box into its tool calls/reply keeps 2 bracketing white lines lit", () => {
   const boxEnd = TURN + 16 + BOX;
-  expect(lit(band(boxEnd - 1))).toEqual([1]);
-  // The gap under the box is not the message.
-  expect(lit(band(boxEnd))).toEqual([]);
+  expect(lit(band(boxEnd - 1))).toEqual([1, 2]);
+  // Past the prompt box inside the reply/tool calls: still brackets [1, 2].
+  expect(lit(band(boxEnd))).toEqual([1, 2]);
 });
 
-test("a reader deep in a reply, with no prompt in the view, lights no tick and keeps the band's place", () => {
+test("a reader deep in a reply/tool calls keeps the enclosing pair lit and keeps the band's place", () => {
   const at = band(TURN + 400);
   expect(at.first).toBe(1);
   expect(at.last).toBe(1);
-  expect(lit(at)).toEqual([]);
+  expect(lit(at)).toEqual([1, 2]);
 });
 
-test("the next prompt lights alone once it enters under a reply", () => {
+test("when the next prompt enters under a reply, both the enclosing turn above and next prompt stay lit", () => {
   // Prompt 2 draws 516 under the view's top; prompt 1 left the view long before.
   const at = band(2 * TURN + 16 - 516);
   expect(at.first).toBe(1);
-  expect(lit(at)).toEqual([2]);
+  expect(lit(at)).toEqual([1, 2]);
 });
 
-test("what a floating tab row covers of the view's top shows no prompt", () => {
+test("what a floating tab row covers still brackets the enclosing turns", () => {
   const boxEnd = TURN + 16 + BOX;
-  expect(lit(band(boxEnd - 20))).toEqual([1]);
-  expect(lit(band(boxEnd - 20, rowTopsOf(geometry()), 30))).toEqual([]);
+  expect(lit(band(boxEnd - 20))).toEqual([1, 2]);
+  expect(lit(band(boxEnd - 20, rowTopsOf(geometry()), 30))).toEqual([1, 2]);
 });
 
 test("two short prompts above the landing line are both lit", () => {
@@ -67,36 +70,37 @@ test("two short prompts above the landing line are both lit", () => {
   expect(at(36)).toEqual({ first: 1, last: 1, lit: 1, end: 1 });
 });
 
-test("with every prompt under the view no tick is lit", () => {
+test("with every prompt under the view, brackets the top pair (or unloaded boundary above)", () => {
   // The first prompt is 5,000 down: rows that are no prompt fill the view.
   const at = visibleTurns(turns, rowTopsOf(geometry(5000)), 5000 + TOTAL, 0, VIEW);
   expect(at.first).toBe(0);
-  expect(lit(at)).toEqual([]);
+  expect(lit(at)).toEqual([0, 1]);
+  // When scrolled above firstLoaded > 0, brackets [firstLoaded - 1, firstLoaded].
+  const aboveLoaded = visibleTurns(turns, rowTopsOf(geometry(5000)), 5000 + TOTAL, 0, VIEW, 2);
+  expect(lit(aboveLoaded)).toEqual([1, 2]);
 });
 
-test("a reader of tops alone counts a prompt up to the next row's top", () => {
+test("a reader of tops alone brackets the enclosing pair across the reply", () => {
   const { topAt, count } = geometry();
   const boxEnd = TURN + 16 + BOX;
-  expect(lit(band(boxEnd + 31, rowTopsOf({ topAt, count })))).toEqual([1]);
-  expect(lit(band(boxEnd + 32, rowTopsOf({ topAt, count })))).toEqual([]);
+  expect(lit(band(boxEnd + 31, rowTopsOf({ topAt, count })))).toEqual([1, 2]);
+  expect(lit(band(boxEnd + 32, rowTopsOf({ topAt, count })))).toEqual([1, 2]);
 });
 
 // The scroller is 744 high: a bottom stack 88 high, and a rest gap of 56 above it. The band's view
 // (VIEW) ends above the gap, the lit ticks' view at the stack's top.
 const SEEN = VIEW + 56;
 
-test("a prompt in the gap above the bottom stack is lit before the band holds it", () => {
+test("a prompt in the gap above the bottom stack stays lit alongside the enclosing turn above", () => {
   // Prompt 2's box starts 1 px above the stack's top: under the band's foot, in the view.
   const top = 2 * TURN + 16;
   const at = band(top - SEEN + 1, undefined, 0, SEEN);
   expect(at.first).toBe(1);
   expect(at.last).toBe(1);
-  expect(lit(at)).toEqual([2]);
-  // At the stack's top it is under the stack.
-  expect(lit(band(top - SEEN, undefined, 0, SEEN))).toEqual([]);
-  // With no foot given the band's own foot stands in.
-  expect(lit(band(top - SEEN + 1))).toEqual([]);
-  expect(lit(band(top - VIEW + 1))).toEqual([2]);
+  expect(lit(at)).toEqual([1, 2]);
+  // Even under the stack, the enclosing pair [1, 2] stays lit.
+  expect(lit(band(top - SEEN, undefined, 0, SEEN))).toEqual([1, 2]);
+  expect(lit(band(top - VIEW + 1))).toEqual([1, 2]);
 });
 
 test("the reader's prompt and the next one above the stack are both lit", () => {
@@ -111,14 +115,14 @@ test("the reader's prompt and the next one above the stack are both lit", () => 
   expect(at).toEqual({ first: 0, last: 0, lit: 0, end: 1 });
 });
 
-test("a prompt the band holds is not lit under a stack that grew over it", () => {
+test("a prompt under a grown stack still brackets the enclosing turns", () => {
   // The stack grew 200 px: its top is above the band's foot.
   const top = 2 * TURN + 16;
   const grown = VIEW - 144;
   const at = band(top - VIEW + 10, undefined, 0, grown);
   expect(at.last).toBe(2);
-  expect(lit(at)).toEqual([]);
-  expect(lit(band(top - grown + 1, undefined, 0, grown))).toEqual([2]);
+  expect(lit(at)).toEqual([1, 2]);
+  expect(lit(band(top - grown + 1, undefined, 0, grown))).toEqual([1, 2]);
 });
 
 test("with no turn loaded no tick is lit", () => {
@@ -131,8 +135,8 @@ test("the rail's own list keeps a lit tick past the band in its view, clear of i
   const top = 2 * TURN + 16;
   const at = band(top - SEEN + 1, undefined, 0, SEEN);
   expect(keptBand(at)).toEqual({ first: 1, last: 2 });
-  // No tick lit: the band's own place.
-  expect(keptBand(band(TURN + 400))).toEqual({ first: 1, last: 1 });
+  // Deep in turn 1's reply: keeps the bracketing pair [1, 2] clear of the fade.
+  expect(keptBand(band(TURN + 400))).toEqual({ first: 1, last: 2 });
   // A lit prompt before the reader's turn (two short prompts above the landing line).
   expect(keptBand({ first: 5, last: 5, lit: 4, end: 5 })).toEqual({ first: 4, last: 5 });
   // A rail of 200 ticks, 10 px each, in a list 400 px high, with tick 60 the last row clear of the
@@ -142,4 +146,30 @@ test("the rail's own list keeps a lit tick past the band in its view, clear of i
   const held = (last: number) => railScrollTop({ first: 60, last }, 200, 400, rest, 10);
   expect(held(60)).toBe(rest);
   expect(held(61)).toBeGreaterThan(rest);
+});
+
+test("straddled tail turn with no mounted prompt row highlights the owning bottom backbone tick", () => {
+  // Reproduces a long Claude adopted session where native history holds prompts [0..2] (negative
+  // seqs) and the loaded bottom page (seq 760..905) contains only harness steers and the final
+  // assistant answer (boundIndices = []). The rail must light the last tick (2), not tick 0.
+  const backbone = PromptHeads.of([
+    { seq: -300, at: 1000, text: "First native prompt" },
+    { seq: -200, at: 2000, text: "Second native prompt" },
+    { seq: -100, at: 3000, text: "Last native prompt opening adopted-0" },
+  ]);
+  const overlay = bindBackbone(backbone, [], [], "s1", { hasRows: true, firstRowSeq: 760, laterCount: 0 });
+  const rows = turnRows([], 0, "s1", PromptHeads.EMPTY, PromptHeads.EMPTY, overlay.turns);
+  const at = visibleTurns(rows, rowTopsOf(geometry()), TOTAL, 3000, VIEW);
+  expect(at).toEqual({ first: 2, last: 2, lit: 2, end: 2 });
+
+  // When scrolled into an earlier straddled turn whose firstRowSeq is between backbone[0] and [1],
+  // lights tick 0 (the prompt that owns that turn).
+  const midOverlay = bindBackbone(backbone, [], [], "s1", { hasRows: true, firstRowSeq: -150, laterCount: 1 });
+  const midRows = turnRows([], 0, "s1", PromptHeads.EMPTY, PromptHeads.EMPTY, midOverlay.turns);
+  expect(visibleTurns(midRows, rowTopsOf(geometry()), TOTAL, 500, VIEW)).toEqual({ first: 1, last: 1, lit: 1, end: 1 });
+
+  // Without any loaded rows yet, no tick is lit (matches legacy empty-load behavior).
+  const emptyOverlay = bindBackbone(backbone, [], [], "s1");
+  const emptyRows = turnRows([], 0, "s1", PromptHeads.EMPTY, PromptHeads.EMPTY, emptyOverlay.turns);
+  expect(lit(visibleTurns(emptyRows, rowTopsOf(geometry()), TOTAL, 0, VIEW))).toEqual([]);
 });

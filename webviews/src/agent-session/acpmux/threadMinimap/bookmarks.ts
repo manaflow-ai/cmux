@@ -37,7 +37,7 @@ function seqs(value: unknown): number[] | undefined {
   const list =
     value && typeof value === "object" && "bookmarks" in value ? (value as { bookmarks: unknown }).bookmarks : value;
   if (!Array.isArray(list)) return undefined;
-  return list.filter((seq): seq is number => Number.isSafeInteger(seq) && seq > 0);
+  return list.filter((seq): seq is number => Number.isSafeInteger(seq) && seq !== 0);
 }
 
 /// The marks acpmux holds for `sessionId`, with this pane's unanswered toggles over them.
@@ -152,9 +152,9 @@ export function promptSeq(rowId: string): number | undefined {
 /// so its rail tick and row carry a bookmark like every other prompt (Leo, 2026-11-03: "it's also
 /// sometimes a bit weird how there's no bookmarks available").
 export function markSeq(rowId: string): number | undefined {
-  const match = /^(?:user-(\d+)(?::inbox:.+)?|summary-(\d+))$/.exec(rowId);
+  const match = /^(?:user-(-?\d+)(?::inbox:.+)?|summary-(\d+))$/.exec(rowId);
   const seq = match ? Number(match[1] ?? match[2]) : NaN;
-  return Number.isSafeInteger(seq) && seq > 0 ? seq : undefined;
+  return Number.isSafeInteger(seq) && seq !== 0 ? seq : undefined;
 }
 
 /// The session's marks and their toggle; the caller re-renders when they change.

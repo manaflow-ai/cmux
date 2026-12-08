@@ -589,6 +589,8 @@
     "param:_acpmux/native_history#before",
     "param:_acpmux/native_history#mark",
     "param:_acpmux/native_history#sessionId",
+    "param:_acpmux/prompt_index#cold",
+    "param:_acpmux/prompt_index#sessionId",
     "param:_acpmux/offer_respond#childSessionId",
     "param:_acpmux/offer_respond#offerId",
     "param:_acpmux/offer_respond#outcome",
@@ -1014,6 +1016,9 @@
     "feature:nativeHistory": [
       "method:_acpmux/native_history"
     ],
+    "feature:promptIndexEndpoint": [
+      "method:_acpmux/prompt_index"
+    ],
     "feature:peerStateEvents": [
       "notify:_acpmux/peer_state_changed"
     ],
@@ -1170,6 +1175,9 @@
     ],
     "native-history-v1": [
       "method:_acpmux/native_history"
+    ],
+    "prompt-index-v1": [
+      "method:_acpmux/prompt_index"
     ],
     "op-once-v1": [
       "method:_acpmux/archive",

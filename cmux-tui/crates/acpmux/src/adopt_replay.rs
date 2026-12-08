@@ -20,8 +20,8 @@ mod page;
 #[path = "transcript_page.rs"]
 mod transcript_page;
 pub use page::{
-    ClaudePage, PAGE_TURNS, claude_page, claude_page_with_turns, newest_claude_page,
-    newest_prompt_start,
+    ClaudePage, PAGE_MAX_BYTES, PAGE_TURNS, claude_page, claude_page_with_turns,
+    newest_claude_page, newest_prompt_start,
 };
 pub(crate) use page::{claude_page_with_turns_open, newest_prompt_start_open};
 pub(crate) use transcript_page::transcript_page_from;
@@ -419,22 +419,23 @@ fn claude_steps(record: &Value, at: Option<u64>) -> Vec<Step> {
             steps.extend(text_of(content).map(Step::Answer));
             steps
         }
-        Some("user") => claude_prompt(content).into_iter().collect(),
+        Some("user") => claude_prompt(content).map(Step::Prompt).into_iter().collect(),
         _ => Vec::new(),
     }
 }
 
 /// A Claude Code prompt: a user message's text, unless it echoes a command or a hook or marks
 /// an interruption.
-fn claude_prompt(content: &Value) -> Option<Step> {
+fn claude_prompt(content: &Value) -> Option<String> {
     let text = text_of(content)?;
     let echo = ECHOES.iter().any(|prefix| text.trim_start().starts_with(prefix));
-    (!echo).then_some(Step::Prompt(text))
+    (!echo).then_some(text)
 }
 
 /// What a Claude Code user line starts with when it echoes a command or a hook or marks an
 /// interruption.
-const ECHOES: [&str; 4] = ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
+pub(crate) const ECHOES: [&str; 4] =
+    ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
 
 /// What Claude Code queues by itself, not typed by the person: a finished background task or
 /// subagent, another session's message.
@@ -611,7 +612,7 @@ fn has_item_kinds(record: &Value) -> bool {
 }
 
 /// How Codex's injected `user` context begins, for rollouts without item kinds.
-const CODEX_CONTEXT: [&str; 4] = [
+pub(crate) const CODEX_CONTEXT: [&str; 4] = [
     "<environment_context>",
     "<user_instructions>",
     "# AGENTS.md instructions",

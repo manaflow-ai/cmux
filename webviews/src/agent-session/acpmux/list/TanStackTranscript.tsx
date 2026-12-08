@@ -416,6 +416,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     topInset = 0,
     corner,
     earlier,
+    backbone,
+    promptIndexPending,
     later,
     promptCount,
     loadThrough,
@@ -2752,6 +2754,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       height={height}
       rowsChange={arrivals.rowsChange}
       earlier={earlier}
+      backbone={backbone}
+      promptIndexPending={promptIndexPending}
       canLoadNewer={canLoadNewer}
       canLoadOlder={canLoadOlder}
       footRoom={footRoom}

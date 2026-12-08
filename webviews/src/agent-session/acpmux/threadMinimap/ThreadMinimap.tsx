@@ -53,7 +53,7 @@ import { useExperimentSwitch } from "../../../experiments/switches";
 import { tickRanges } from "./tickWindow";
 import { drawTicksAfterPaint } from "./ticksFrame";
 import { showsChatSnapshot } from "../chatSnapshot/live";
-import { RailRows, tickRows, turnRows } from "./railRows";
+import { RailRows, tickRows, turnRows, bindBackbone } from "./railRows";
 import { PromptHeads } from "../promptHeads";
 import { useThreadMinimapArm, setRailShow, useRailControl, useRailShow } from "../chatDisplay";
 import { RAIL_SHOWS } from "./railShow";
@@ -145,6 +145,9 @@ type Waiting = {
   key?: string;
   how: Jump;
   sessionId?: string;
+  /// In single-source backbone mode, tracks the clicked tick's exact backbone index so jump landing
+  /// never depends on `"row-N"` vs `"user-<seq>"` string matching.
+  backboneIndex?: number;
   row?: number;
   loading?: boolean;
   asked?: number;
@@ -247,9 +250,9 @@ function latestTopsOf(source: MinimapSource): RowTops {
   return tops;
 }
 
-/// The prompt's seq from its row id (`user-<seq>`, promptHeads.ts `id`), or undefined.
+/// The prompt's seq from its row id (`user-<seq>`, including negative native seqs), or undefined.
 function turnSeqOf(id: string | undefined): number | undefined {
-  const match = id === undefined ? null : /^user-(\d+)$/.exec(id);
+  const match = id === undefined ? null : /^user-(-?\d+)$/.exec(id);
   return match ? Number(match[1]) : undefined;
 }
 
@@ -284,6 +287,8 @@ export function ThreadMinimap({
 function ThreadMinimapView({
   source,
   earlier = PromptHeads.EMPTY,
+  backbone,
+  promptIndexPending = false,
   later = PromptHeads.EMPTY,
   promptCount: summaryCount,
   loadThrough,
@@ -306,6 +311,13 @@ function ThreadMinimapView({
   version: number;
   /// The chat's prompts older than `rows` (VirtualTranscript `earlier`): ticks from the first frame.
   earlier?: PromptHeads;
+  /// Authoritative complete prompt backbone (`_acpmux/prompt_index` + live tail). When present,
+  /// the rail derives its fixed tick list exclusively from this backbone and overlays loaded rows
+  /// onto matching indices, making 2-state tick count changes structurally impossible.
+  backbone?: PromptHeads;
+  /// True while the full prompt index is still loading: keeps the rail unmounted until the
+  /// complete user-message index arrives so a static chat's rail never shifts or grows mid-scroll.
+  promptIndexPending?: boolean;
   /// The chat's prompts newer than `rows` (the snapshot's `laterPrompts`): ticks after the loaded
   /// ones, each a jump to its page by seq (`loadThrough`).
   later?: PromptHeads;
@@ -420,17 +432,18 @@ function ThreadMinimapView({
       ticks: sameEntries(lastEntries.current?.ticks, kept.ticks),
       filtered,
     });
-    const persons = { earlier: PromptHeads.persons(indexed), later: PromptHeads.persons(newer) };
-    // Every prompt the person typed: it left out others' (`gaps`) when its lists are not the read's.
+    // Default `prompts` mode renders every user/turn prompt in the trajectory (including incoming
+    // messages) so the rail never drops turns or disagrees with `promptCount`; explicit `"mine"` or
+    // `"received"` filters stay available from the right-click menu.
     const prompts = () => {
       const kept = railEntries(read.turns, read.ticks, 0, "prompts");
-      const gaps = kept.ticks !== read.ticks || persons.earlier !== indexed || persons.later !== newer;
-      return { ...own(kept, false), ...persons, gaps };
+      return { ...own(kept, false), earlier: indexed, later: newer, gaps: false };
     };
     if (show === "prompts") return prompts();
+    const persons = { earlier: PromptHeads.persons(indexed), later: PromptHeads.persons(newer) };
     const kept = railEntries(read.turns, read.ticks, 0, show);
-    const keptIndexed = keepsIndexed(show) ? persons.earlier : PromptHeads.EMPTY;
-    const keptNewer = keepsIndexed(show) ? persons.later : PromptHeads.EMPTY;
+    const keptIndexed = keepsIndexed(show) ? (show === "mine" ? persons.earlier : indexed) : PromptHeads.EMPTY;
+    const keptNewer = keepsIndexed(show) ? (show === "mine" ? persons.later : newer) : PromptHeads.EMPTY;
     if (kept.ticks.length || keptIndexed.length || keptNewer.length)
       return { ...own(kept, true), earlier: keptIndexed, later: keptNewer, gaps: true };
     return prompts();
@@ -438,17 +451,51 @@ function ThreadMinimapView({
   useLayoutEffect(() => {
     lastEntries.current = named;
   }, [named]);
+  // Single source of truth: when `_acpmux/prompt_index` provided an authoritative `backbone` and
+  // we're in compact prompt mode (`prompts` or `mine`), derive the fixed rail directly from
+  // `backbone` and overlay loaded turns onto matching indices instead of splicing arrays.
+  const activeBackbone = useMemo(() => {
+    if (!backbone || backbone.length === 0) return undefined;
+    if (show === "prompts") return backbone;
+    if (show === "mine") {
+      const persons = PromptHeads.persons(backbone);
+      return persons.length > 0 ? persons : backbone;
+    }
+    return undefined;
+  }, [backbone, show]);
+  const straddled = useMemo(() => {
+    if (rows.length === 0) return undefined;
+    let firstRowSeq: number | undefined;
+    for (const row of rows) {
+      if (typeof row.seq === "number" && Number.isFinite(row.seq)) {
+        firstRowSeq = row.seq;
+        break;
+      }
+    }
+    return { hasRows: true, firstRowSeq, laterCount: later.length };
+  }, [rows, later.length]);
+  const backboneOverlay = useMemo(
+    () =>
+      activeBackbone ? bindBackbone(activeBackbone, named.turns, named.ticks, sessionId ?? "", straddled) : undefined,
+    [activeBackbone, named.turns, named.ticks, sessionId, straddled],
+  );
   // Prompts known only by count have no sender yet: a filtered rail draws none.
-  const pendingCount = named.filtered ? 0 : (read.pendingCount ?? 0);
-  const loadedStart = pendingCount + named.earlier.length;
+  const pendingCount = backboneOverlay ? 0 : named.filtered ? 0 : (read.pendingCount ?? 0);
   const turns = useMemo(
-    () => turnRows(named.turns, pendingCount, sessionId, named.earlier, named.later),
-    [named.turns, pendingCount, sessionId, named.earlier, named.later],
+    () =>
+      backboneOverlay
+        ? turnRows(named.turns, 0, sessionId, PromptHeads.EMPTY, PromptHeads.EMPTY, backboneOverlay.turns)
+        : turnRows(named.turns, pendingCount, sessionId, named.earlier, named.later),
+    [backboneOverlay, named.turns, pendingCount, sessionId, named.earlier, named.later],
   );
   const ticks = useMemo(
-    () => tickRows(named.ticks, pendingCount, sessionId, named.earlier, named.later),
-    [named.ticks, pendingCount, sessionId, named.earlier, named.later],
+    () =>
+      backboneOverlay
+        ? tickRows(named.ticks, 0, sessionId, PromptHeads.EMPTY, PromptHeads.EMPTY, backboneOverlay.ticks)
+        : tickRows(named.ticks, pendingCount, sessionId, named.earlier, named.later),
+    [backboneOverlay, named.ticks, pendingCount, sessionId, named.earlier, named.later],
   );
+  const loadedStart = turns.heldStart;
   /// The row under the pointer, or the one a scrub is on.
   const [hovered, setHovered] = useState<number | undefined>(undefined);
   /// When the pane is too narrow for the rail beside the text, the edge strip can reveal it over the
@@ -554,17 +601,31 @@ function ThreadMinimapView({
   const cardOpen = preview.shown !== null;
   const intend = preview.hover;
   useEffect(() => {
-    // A page that hides mid-grace clears the timer and hides the rail and card at once, so a later
-    // strip hover cannot bring back a stale card.
-    const onVisibility = () => {
-      if (!document.hidden || railHideTimer.current === undefined) return;
-      clearTimeout(railHideTimer.current);
-      railHideTimer.current = undefined;
+    // A page that hides or loses window focus clears hover/focus state so no tick stays stuck
+    // widened or highlighted when the user returns to the window.
+    const clearTransient = () => {
+      if (!scrub.current?.moved) {
+        pointerX.current = undefined;
+        pointerY.current = undefined;
+        setHovered(undefined);
+        setFocused(undefined);
+      }
+      if (railHideTimer.current !== undefined) {
+        clearTimeout(railHideTimer.current);
+        railHideTimer.current = undefined;
+      }
       setRailRevealed(false);
       intend(null);
     };
+    const onVisibility = () => {
+      if (document.hidden) clearTransient();
+    };
     document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", clearTransient);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", clearTransient);
+    };
   }, [intend]);
   useEffect(
     () => () => {
@@ -574,6 +635,44 @@ function ThreadMinimapView({
   );
   const dismiss = preview.dismiss;
   const [scrubbing, setScrubbing] = useState(false);
+  /// Optimistic local rail position while scrubbing or waiting for a rail-initiated jump to settle
+  /// on the right-hand transcript scroller. Keeping the rail's lit position pinned to this target
+  /// prevents a second lagging white `current` indicator from chasing behind the pointer while the
+  /// transcript catches up.
+  const [railTarget, setRailTarget] = useState<{ sessionId?: string; row: number } | undefined>(undefined);
+  const railTargetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const scrubJumpFrame = useRef<number | undefined>(undefined);
+  const scrubJumpIndex = useRef<number | undefined>(undefined);
+  const clearRailTarget = useCallback(() => {
+    if (railTargetTimer.current !== undefined) {
+      clearTimeout(railTargetTimer.current);
+      railTargetTimer.current = undefined;
+    }
+    setRailTarget(undefined);
+  }, []);
+  const pinRailTarget = useCallback(
+    (row: number, armTimer: boolean) => {
+      if (railTargetTimer.current !== undefined) {
+        clearTimeout(railTargetTimer.current);
+        railTargetTimer.current = undefined;
+      }
+      setRailTarget({ sessionId, row });
+      if (armTimer) {
+        railTargetTimer.current = setTimeout(() => {
+          railTargetTimer.current = undefined;
+          setRailTarget(undefined);
+        }, 1_500);
+      }
+    },
+    [sessionId],
+  );
+  useEffect(
+    () => () => {
+      if (railTargetTimer.current !== undefined) clearTimeout(railTargetTimer.current);
+      if (scrubJumpFrame.current !== undefined) cancelAnimationFrame(scrubJumpFrame.current);
+    },
+    [],
+  );
   const [, setBandMoves] = useState(0);
   // Read at mount too, so the ticks' entrance (threadMinimap.css) does not run under the app's gate.
   const [reduce, setReduce] = useState(reducedMotion);
@@ -599,12 +698,20 @@ function ThreadMinimapView({
   const cardId = useId();
   /// A press is under way: the focus it brings is not keyboard focus.
   const pressing = useRef(false);
-  const scrub = useRef<{ pointer: number; y: number; moved: boolean; at?: number } | undefined>(undefined);
+  const scrub = useRef<
+    { pointer: number; y: number; startRow: number; startScrollTop: number; moved: boolean; at?: number } | undefined
+  >(undefined);
   /// The card a wheel of the transcript put away stays away until the pointer moves (readerWheel.ts).
   const [readerQuiet] = useState(() => new ReaderQuiet());
-  /// Last clientY of the pointer over the list while on the rail: when the list scrolls under a
-  /// still pointer, the row now under it is the hovered one.
+  /// Last clientX/clientY of the pointer over the list while on the rail: when the list scrolls under
+  /// a still pointer, `listOrigin` maps `pointerY` to the exact row now under it synchronously inside
+  /// `flushSync` (never hitting virtualized gap spacers or lagging a frame behind `listTop`).
+  const pointerX = useRef<number | undefined>(undefined);
   const pointerY = useRef<number | undefined>(undefined);
+  /// True when `followPointer` updated `hovered` because the rail list scrolled under a still
+  /// pointer, so `wave` snaps onto the new row without leaving a detached shrinking wave scrolling
+  /// away with the list.
+  const listScrolledHover = useRef(false);
   const swallowClick = useRef(false);
   /// The prompt the press now down jumped to, by its key (the list's pointerdown). Its click, which comes at the release, does not jump again. A key, not a row: older turns that land between the two renumber the rows.
   const pressed = useRef<string | undefined>(undefined);
@@ -722,7 +829,8 @@ function ThreadMinimapView({
   );
   // No room for a single row (transcript is at least 96 px tall): no rail. At narrow widths the
   // pane-edge strip stays live even while the rail is occluded by text.
-  const shown = arm === "compact" && known >= MIN_PROMPTS && turns.length > 0 && height >= rowPitch;
+  const shown =
+    arm === "compact" && !promptIndexPending && known >= MIN_PROMPTS && turns.length > 0 && height >= rowPitch;
   const overflow = turns.length * rowPitch > height;
 
   /// What the handlers read: turns and layout as of the last commit.
@@ -837,14 +945,19 @@ function ThreadMinimapView({
     // Captured, so it runs before the transcript's scroll handler and that render finds the band
     // drawn. A wheel glide or jump (scrollMotion.ts) writes the offset in a frame callback whose scroll
     // event comes a frame late, so it announces its write in that frame too.
+    const manualScroll = () => clearRailTarget();
     node.addEventListener("scroll", scrolled, { capture: true, passive: true });
+    node.addEventListener("wheel", manualScroll, { capture: true, passive: true });
+    node.addEventListener("touchstart", manualScroll, { capture: true, passive: true });
     node.addEventListener(MOTION_SCROLL_EVENT, moved);
     return () => {
       if (frame !== undefined) cancelAnimationFrame(frame);
       node.removeEventListener("scroll", scrolled, { capture: true });
+      node.removeEventListener("wheel", manualScroll, { capture: true });
+      node.removeEventListener("touchstart", manualScroll, { capture: true });
       node.removeEventListener(MOTION_SCROLL_EVENT, moved);
     };
-  }, [scroller]);
+  }, [scroller, clearRailTarget]);
 
   // Wheel over a self-scrolling list is the rail's (railWheel.ts). This capture listener stops it
   // before the transcript's bubbling wheel listeners (glide, fold release, older pages, step reader);
@@ -1139,10 +1252,16 @@ function ThreadMinimapView({
         return undefined;
       }
       if (turn.index < 0) {
-        const seq = Number(turn.id.slice(turn.id.indexOf("-") + 1));
+        const seq = live.current.turns.seqAt(index) ?? Number(turn.id.slice(turn.id.indexOf("-") + 1));
         const load = loadThroughNow.current;
         if (!Number.isFinite(seq) || !load) return undefined;
-        const pending: Waiting = { id: turn.id, key: turn.key, how, sessionId: live.current.sessionId };
+        const pending: Waiting = {
+          id: turn.id,
+          key: turn.key,
+          how,
+          sessionId: live.current.sessionId,
+          ...(live.current.turns.backbone ? { backboneIndex: index } : {}),
+        };
         waiting.current = pending;
         // A read that stops short of the prompt (no history left, a failed page) drops the jump so it can't fire later.
         const drop = () => {
@@ -1158,6 +1277,11 @@ function ThreadMinimapView({
           // clear `waiting.current` so a later render cannot fire a stale jump.
           if (waiting.current === pending) {
             const { turns: now } = live.current;
+            if (pending.backboneIndex !== undefined) {
+              const bound = now.at(pending.backboneIndex);
+              if (!bound) drop();
+              return;
+            }
             const foundHeld =
               now.findHeld(
                 (item) =>
@@ -1253,18 +1377,24 @@ function ThreadMinimapView({
       advance(pending, true);
       return;
     }
-    // A message held after its page loaded may have folded into a run's tick (model.ts `foldIncoming`) or
-    // kept its steer row id under the same promptId key (`turn.key`).
-    const index = turns.findHeld(
-      (turn) =>
-        (turn.id === pending.id ||
-          (pending.key !== undefined && turn.key === pending.key) ||
-          turn.members?.includes(pending.id) === true) &&
-        turn.index >= 0,
-    );
+    const findPendingIndex = (all: RailRows<MinimapTurn>): number => {
+      if (pending.backboneIndex !== undefined) {
+        const bound = all.at(pending.backboneIndex);
+        if (bound && bound.index >= 0) return pending.backboneIndex;
+      }
+      return all.findHeld(
+        (turn) =>
+          (turn.id === pending.id ||
+            (pending.key !== undefined && turn.key === pending.key) ||
+            turn.members?.includes(pending.id) === true) &&
+          turn.index >= 0,
+      );
+    };
+    const index = findPendingIndex(turns);
     if (index < 0) {
       if (pending.held) {
         const stillUnloaded =
+          (pending.backboneIndex !== undefined && turns.at(pending.backboneIndex) !== undefined) ||
           (pending.key !== undefined && turns.keyIndex(pending.key) !== undefined) ||
           turns.keyIndex(`${pending.sessionId ?? ""}#${pending.id}`) !== undefined;
         if (!stillUnloaded) waiting.current = undefined;
@@ -1281,13 +1411,7 @@ function ThreadMinimapView({
     // Run on the next frame: the commit holding the prompt prepended rows, and the transcript's place-restore undid a jump made now, so the click stayed put. A newer jump, another chat or an unmount drops it; the row is re-found by its prompt.
     requestAnimationFrame(() => {
       if (waiting.current || !rail.current?.isConnected || live.current.sessionId !== pending.sessionId) return;
-      const at = live.current.turns.findHeld(
-        (turn) =>
-          (turn.id === pending.id ||
-            (pending.key !== undefined && turn.key === pending.key) ||
-            turn.members?.includes(pending.id) === true) &&
-          turn.index >= 0,
-      );
+      const at = findPendingIndex(live.current.turns);
       if (at >= 0) jump(at, pending.how);
     });
   }, [turns, jump, advance, sessionId]);
@@ -1469,14 +1593,33 @@ function ThreadMinimapView({
   /// no pointerenter comes, so the magnified row would stay the old one while another sits under the
   /// pointer (#24058 review rounds 5 and 6). The hovered row becomes the one under it now. A scrub
   /// sets its own row from its pointer.
+  const tickIndexFromTarget = (target: EventTarget | null, clientY?: number): number | undefined => {
+    if (!(target instanceof Element)) return undefined;
+    const node = list.current;
+    if (!node || !node.contains(target)) return undefined;
+    const row = target.closest<HTMLElement>("[data-tick]");
+    if (row && node.contains(row)) {
+      const index = Number(row.dataset.tick);
+      return Number.isInteger(index) && index >= 0 && index < live.current.turns.length ? index : undefined;
+    }
+    // During a fast fling the compositor can bring a virtualized gap spacer under the pointer for
+    // a frame before onScroll commits; resolve its row from `listOrigin` so hover never blinks out.
+    if (clientY !== undefined && target.closest(".acpmux-minimap__gap") !== null && live.current.turns.length > 0) {
+      const under = Math.floor((clientY - listOrigin(node)) / rowPitch);
+      return Math.max(0, Math.min(live.current.turns.length - 1, under));
+    }
+    return undefined;
+  };
   const followPointer = useCallback(
     (node: HTMLElement) => {
       const over = live.current.hovered;
       const y = pointerY.current;
-      if (over === undefined || y === undefined || scrub.current?.moved) return;
+      const count = live.current.turns.length;
+      if (over === undefined || y === undefined || count === 0 || scrub.current?.moved) return;
       const under = Math.floor((y - listOrigin(node)) / rowPitch);
-      const index = Math.max(0, Math.min(live.current.turns.length - 1, under));
+      const index = Math.max(0, Math.min(count - 1, under));
       if (index === over) return;
+      listScrolledHover.current = true;
       setHovered(index);
       setCardRow(index);
     },
@@ -1523,9 +1666,13 @@ function ThreadMinimapView({
         if (keyHeld) return;
         readerQuiet.hold(at);
         setHovered(undefined);
+        setCardRow(undefined);
         dismiss();
       },
-      (target) => target instanceof Node && strip.current?.contains(target) === true,
+      (target) =>
+        target instanceof Node &&
+        strip.current?.contains(target) === true &&
+        strip.current.hasAttribute(RAIL_SCROLLS_ATTRIBUTE),
     );
   }, [scroller, readerQuiet, dismiss]);
   useLayoutEffect(() => {
@@ -1596,7 +1743,11 @@ function ThreadMinimapView({
       followPointer(node);
     };
     // Place in the next frame's callback, before paint, never in the commit. A chat switch or rail click mounts new rows in the commit, so an offset write there was the first forced style/layout of the whole new chat, repeated by the transcript's anchor pass (bench/settled-page.bench.ts chat_switch: 45 ms of a 190 ms switch; rail clicks paid it on every commit while pages arrive, bench/chat-fast-scroll.bench.ts rail_click_paint). By the frame the page is laid out once and the write only moves the list; a commit moving the band again replaces the pending place. With no frames (DOM test env) the commit places it. Under a relaunch's chat copy (chatSnapshot/live.ts) it also places in the commit: the swap waits for the live rail to match the copy's, and waiting a frame held every relaunch (bench/first-load-after-restart.bench.ts).
-    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot()) {
+    // When transitioning from hidden -> shown (e.g. `promptIndexPending` settling into `fadeIn`),
+    // place synchronously before paint so frame 0 is already scrolled to the active band instead of
+    // flashing at `scrollTop = 0`.
+    const justShown = !wasShown.current && shown;
+    if (typeof requestAnimationFrame !== "function" || showsChatSnapshot() || justShown) {
       place();
       return;
     }
@@ -1645,13 +1796,17 @@ function ThreadMinimapView({
       enter(index) {
         // Ticks a wheel of the transcript moved under a still pointer: the card stays away.
         if (scrub.current?.moved || readerQuiet.quiet) return;
+        listScrolledHover.current = false;
         setReduce(reducedMotion());
         setHovered(index);
         setCardRow(index);
         intend("rail");
       },
-      focus(index) {
-        if (pressing.current) return;
+      focus(index, target) {
+        // Only keyboard navigation (:focus-visible) earns focused-tick magnification. Mouse clicks
+        // and window-reactivation focus restoration must never leave a single tick stuck wide.
+        const modalityTracked = target.ownerDocument.documentElement.hasAttribute(FOCUS_MODALITY_ATTRIBUTE);
+        if (pressing.current || (modalityTracked && !keyboardFocused(target))) return;
         setReduce(reducedMotion());
         setFocused(index);
         setCardRow(index);
@@ -1725,15 +1880,28 @@ function ThreadMinimapView({
   const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
     showsChatSnapshot() ? { sessionId } : undefined,
   );
-  const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
+  /// When the rail goes (short chat, no room), its keyboard tick, hover and card go too. Only on the change, so a rail that mounts hidden cools nothing.
+  const wasShown = useRef(shown);
+  /// The chat last drawn without the rail (waiting for 100% prompt collection, short chat, or off arm):
+  /// once all user messages are collected and `shown` becomes true, the rail fades in cleanly via
+  /// `data-arrive` (`threadMinimap.css`), never popping in partial before collection finishes.
+  const drawnWithout = useRef<{ sessionId?: string } | undefined>(undefined);
+  const arrival = useRef<{ sessionId?: string; fade: boolean } | undefined>(undefined);
+  if (!shown) arrival.current = undefined;
+  else if (!arrival.current || arrival.current.sessionId !== sessionId)
+    arrival.current = { sessionId, fade: drawnWithout.current?.sessionId === sessionId };
+  const fadeIn = arrival.current?.fade === true;
+  // When arriving from `promptIndexPending`, paint real ticks synchronously in the arriving commit so
+  // the opacity fade-in animates complete ticks from frame 0 instead of fading an empty spacer.
+  const ticksDrawn = fadeIn || (ticksFor !== undefined && ticksFor.sessionId === sessionId);
   useEffect(() => {
-    if (ticksDrawn) return;
+    if (ticksDrawn || !shown) return;
     if (showsChatSnapshot()) {
       setTicksFor({ sessionId });
       return;
     }
     return drawTicksAfterPaint(() => setTicksFor({ sessionId }));
-  }, [ticksDrawn, sessionId]);
+  }, [ticksDrawn, shown, sessionId]);
   const drawnKey = ticksDrawn ? `drawn ${drawn.join(" ")}` : "none";
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents, not the array.
   const ranges = useMemo(() => (ticksDrawn ? drawn : NO_RANGES), [drawnKey]);
@@ -1749,38 +1917,54 @@ function ThreadMinimapView({
       index === undefined || !ticks.at(index) ? undefined : { index, key: ticks.at(index)!.key };
     keyed.current = { focused: at(held.focused), hovered: at(held.hovered), card: at(held.card) };
   });
-  /// When the rail goes (short chat, no room), its keyboard tick, hover and card go too. Only on the change, so a rail that mounts hidden cools nothing.
-  const wasShown = useRef(shown);
-  /// The chat last drawn without the rail for want of a prompt or the arm (off): only a rail appearing in it fades in (threadMinimap.css). A chat opened, switched to or redrawn after restart paints its rail final, like its rows (Leo, 2026-11-25: "and then the scroll rail re-rednered").
-  const drawnWithout = useRef<{ sessionId?: string } | undefined>(undefined);
-  const arrival = useRef<{ sessionId?: string; fade: boolean } | undefined>(undefined);
-  if (!shown) arrival.current = undefined;
-  else if (!arrival.current || arrival.current.sessionId !== sessionId)
-    arrival.current = { sessionId, fade: drawnWithout.current?.sessionId === sessionId };
-  const fadeIn = arrival.current?.fade === true;
   useLayoutEffect(() => {
-    // Read from prompts and the arm, not view height: a restart's first frame can draw before the view is measured, and must not fade.
-    drawnWithout.current = !shown && (arm !== "compact" || known < MIN_PROMPTS) ? { sessionId } : undefined;
+    // Read from prompts, collection gate, and arm — not view height: a restart's first frame can
+    // draw before the view is measured, whereas waiting on `promptIndexPending` always fades in.
+    drawnWithout.current =
+      !shown && (arm !== "compact" || promptIndexPending || known < MIN_PROMPTS) ? { sessionId } : undefined;
   });
+  // Hand control back to the transcript's scroll band once the scroller lands on our rail target
+  // (or the session switches), keeping the rail locked with zero lagging second white indicator.
+  useLayoutEffect(() => {
+    if (!railTarget) return;
+    if (railTarget.sessionId !== sessionId) {
+      clearRailTarget();
+      return;
+    }
+    if (!scrubbing && !pressHeld && railTarget.row >= onScreen.lit && railTarget.row <= onScreen.end) {
+      clearRailTarget();
+    }
+  }, [railTarget, sessionId, scrubbing, pressHeld, onScreen.lit, onScreen.end, clearRailTarget]);
+
+  // Single source of truth: `wave` is purely a visual projection of React's `hovered` state.
+  // Driving it from one layout effect instead of imperative event handlers makes it impossible for
+  // the widened tick to drift from `hovered` or stay stuck after leave/blur/hide/scrub. During
+  // active scrubbing, leave the trailing wave off so ticks snap instantly under the pointer.
+  useLayoutEffect(() => {
+    const fromListScroll = listScrolledHover.current;
+    listScrolledHover.current = false;
+    if (!wave) return;
+    if (reduce || !shown || scrubbing) {
+      wave.leave();
+      return;
+    }
+    if (held.hovered !== undefined) {
+      if (fromListScroll) wave.followRow(held.hovered);
+      else wave.aimRow(held.hovered);
+    } else wave.release();
+  }, [wave, held.hovered, reduce, shown, scrubbing]);
   useLayoutEffect(() => {
     const went = wasShown.current && !shown;
     wasShown.current = shown;
     if (!went) return;
-    wave?.leave();
     setFocused(undefined);
     setHovered(undefined);
     setCardRow(undefined);
     setReveal(undefined);
     dismiss();
-  }, [shown, dismiss, wave]);
+  }, [shown, dismiss]);
 
   if (!shown) return null;
-  const indexAt = (clientY: number) => {
-    const node = list.current;
-    if (!node) return 0;
-    const index = Math.floor((clientY - listOrigin(node)) / rowPitch);
-    return Math.max(0, Math.min(turns.length - 1, index));
-  };
   /// Ends press `state` on `node` (watchPress: pointerup, or a release the page never heard).
   const endScrub = (state: NonNullable<typeof scrub.current>, node: HTMLElement, how: PressEnd) => {
     stopPress.current = undefined;
@@ -1788,6 +1972,18 @@ function ThreadMinimapView({
     pressing.current = false;
     scrub.current = undefined;
     setPressHeld(false);
+    if (scrubJumpFrame.current !== undefined) {
+      cancelAnimationFrame(scrubJumpFrame.current);
+      scrubJumpFrame.current = undefined;
+    }
+    const pendingIndex = scrubJumpIndex.current;
+    scrubJumpIndex.current = undefined;
+    if (pendingIndex !== undefined) {
+      pinRailTarget(pendingIndex, true);
+      jump(pendingIndex, "scrub");
+    } else if (state.at !== undefined) {
+      pinRailTarget(state.at, true);
+    }
     if (!state.moved) return;
     // A drag's click never jumps. The next press clears it, not a timer: a slow frame can run a timer between pointerup and click.
     if (how === "up" || how === "cancel") swallowClick.current = true;
@@ -1803,10 +1999,6 @@ function ThreadMinimapView({
     rowPitch,
   );
   const fadeReach = railFadeReach(turns.length, height, listTop, rowPitch);
-  const inTickContent = (event: React.PointerEvent<HTMLElement>, node: HTMLElement) => {
-    const y = event.clientY - listOrigin(node);
-    return y >= 0 && y < turns.length * rowPitch;
-  };
   // If the pane can't fit the compact rail beside the transcript, keep the edge strip live and reveal the rail over the text only while strip, rail, card or focus holds it open.
   const magnified = hovered;
   const cardMarked = cardTurn ? marks.has(cardTurn) : false;
@@ -1893,9 +2085,9 @@ function ThreadMinimapView({
           data-arrive={fadeIn || undefined}
           onPointerLeave={(event) => {
             if (scrub.current?.moved) return;
+            pointerX.current = undefined;
             pointerY.current = undefined;
             readerQuiet.clear();
-            wave?.release();
             setHovered(undefined);
             // Into the card keeps it; elsewhere it goes this frame.
             if (!within(card.current, event.relatedTarget)) {
@@ -1906,7 +2098,10 @@ function ThreadMinimapView({
               }
             }
           }}
-          onPointerEnter={revealAndWarm}
+          onPointerEnter={() => {
+            dropListOrigin(list.current);
+            revealAndWarm();
+          }}
           onBlur={(event) => {
             const next = event.relatedTarget as Node | null;
             if (event.currentTarget.contains(next) || card.current?.contains(next)) return;
@@ -1965,47 +2160,52 @@ function ThreadMinimapView({
               if (!within(event.currentTarget, event.relatedTarget)) setDomFocus(undefined);
             }}
             onScroll={(event) => {
-              const offset = event.currentTarget.scrollTop;
+              const node = event.currentTarget;
+              const offset = node.scrollTop;
               // The rail's own write (chat switch placing the list, rows added above), already drawn at this offset with no pointer to follow: nothing to commit. A flushSync here rendered every pending pane update before paint (7-10 ms in each chat switch's first frame; settled-page bench, chat_switch).
               if (offset === listOffset.current && offset === listTop && pointerY.current === undefined) return;
+              dropListOrigin(node);
               listOffset.current = offset;
-              // Committed in the scroll event, before paint: React renders a scroll's update in a task after the frame, so the frame showed the new offset with old rows (blank at the edge on a fast wheel, Leo 2026-10-31: "it can flicker and disapper at the edges"). The row under a still pointer (the card's row) moves in the same commit.
-              const node = event.currentTarget;
+              // Committed in the scroll event, before paint: React renders a scroll's update in a task after the frame, so the frame showed the new offset with old rows (blank at the edge on a fast wheel, Leo 2026-10-31: "it can flicker and disapper at the edges"). The row under a still pointer (and the preview card's row and center) MUST move in the exact same flushSync commit so the card never renders at a stale row's offset or leaves ticks unhighlighted during a fast fling.
               flushSync(() => {
                 setListTop(listOffset.current);
                 followPointer(node);
               });
-              // Ticks moved under a still pointer: the wave follows to the row now under it.
-              if (pointerY.current !== undefined) wave?.follow(pointerY.current);
             }}
             onPointerOver={(event) => {
+              pointerX.current = event.clientX;
               pointerY.current = event.clientY;
-              if (!reduce && inTickContent(event, event.currentTarget)) wave?.aim(event.clientY);
+              const hit = tickIndexFromTarget(event.target, event.clientY);
+              if (hit !== undefined && !scrub.current?.moved && !readerQuiet.quiet) actions.enter(hit);
             }}
             onPointerDown={(event) => {
               pressed.current = undefined;
+              setFocused(undefined);
               if (event.button !== 0 || event.pointerType === "touch") return;
-              if (!inTickContent(event, event.currentTarget)) return;
+              const hit = tickIndexFromTarget(event.target, event.clientY);
+              if (hit === undefined) return;
               pressing.current = true;
               swallowClick.current = false;
               const state: NonNullable<typeof scrub.current> = {
                 pointer: event.pointerId,
                 y: event.clientY,
+                startRow: hit,
+                startScrollTop: event.currentTarget.scrollTop,
                 moved: false,
               };
               scrub.current = state;
               // The jump comes with the press, not with its release: the row under the pointer, as its click names it. A drag from here scrubs on from that row. The bookmark dot's spot keeps its click (it toggles the mark), and a touch its tap.
-              const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tick]") : null;
-              const index = row ? Number(row.dataset.tick) : undefined;
-              const turn = index === undefined ? undefined : turns.at(index);
+              const index = hit;
+              const turn = turns.at(index);
               const dot = event.target instanceof Element && event.target.closest("[data-dot-hit]") !== null;
               // A press with Control held opens the rail's menu on macOS and sends no click: it never jumped.
-              if (index !== undefined && turn && !event.ctrlKey && !(dot && marks.can(turn))) {
+              if (turn && !event.ctrlKey && !(dot && marks.can(turn))) {
                 pressed.current = ticks.at(index)?.key;
                 state.at = index;
                 setPressHeld(true);
                 railBrowsing.current = undefined;
                 setCardRow(index);
+                pinRailTarget(index, true);
                 jump(index, "click");
               }
               // The press ends wherever released: on the rail, off it (before capture), or where the page never hears it (another window, lost focus), so a later hover can't scrub.
@@ -2017,25 +2217,24 @@ function ThreadMinimapView({
               });
             }}
             onPointerMove={(event) => {
+              pointerX.current = event.clientX;
               pointerY.current = event.clientY;
-              // After a wheel of the transcript put the card away, only a real move brings it back.
-              if (readerQuiet.quiet && !scrub.current) {
-                if (!readerQuiet.moved(event.clientX, event.clientY)) return;
-                if (inTickContent(event, event.currentTarget)) actions.enter(indexAt(event.clientY));
-              }
               const state = scrub.current;
-              if (!inTickContent(event, event.currentTarget)) {
-                if (!state?.moved) {
-                  wave?.release();
+              const hit = state?.moved ? undefined : tickIndexFromTarget(event.target, event.clientY);
+              // After a wheel of the transcript put the card away, only a real move brings it back.
+              if (readerQuiet.quiet && !state) {
+                if (!readerQuiet.moved(event.clientX, event.clientY)) return;
+                if (hit !== undefined) actions.enter(hit);
+              }
+              if (!state?.moved) {
+                if (!state && hit === undefined) {
                   setHovered(undefined);
                   setCardRow(undefined);
                   if (!within(card.current, event.relatedTarget)) intend(null);
+                  return;
                 }
-                return;
+                if (!state && hit !== undefined && hit !== hovered) actions.enter(hit);
               }
-              // The wave follows the pointer's y on every move, scrubs too; Reduce Motion keeps the stepped fisheye, switching at once.
-              if (reduce) wave?.leave();
-              else wave?.aim(event.clientY);
               if (!state) return;
               if (!state.moved) {
                 if (Math.abs(event.clientY - state.y) < SCRUB_SLOP) return;
@@ -2046,12 +2245,27 @@ function ThreadMinimapView({
                   event.currentTarget.setPointerCapture?.(state.pointer);
                 } catch {}
               }
-              const index = indexAt(event.clientY);
+              const deltaPx = event.clientY - state.y + (event.currentTarget.scrollTop - state.startScrollTop);
+              const index = Math.max(0, Math.min(turns.length - 1, state.startRow + Math.round(deltaPx / rowPitch)));
               if (index === state.at) return;
               state.at = index;
               setHovered(index);
               setCardRow(index);
-              jump(index, "scrub");
+              pinRailTarget(index, false);
+              // Decouple right-hand transcript scrolling from pointermove frequency: keep the rail
+              // locked to every pointer event immediately and coalesce transcript jumps to one per frame.
+              scrubJumpIndex.current = index;
+              if (typeof requestAnimationFrame !== "function") {
+                scrubJumpIndex.current = undefined;
+                jump(index, "scrub");
+              } else if (scrubJumpFrame.current === undefined) {
+                scrubJumpFrame.current = requestAnimationFrame(() => {
+                  scrubJumpFrame.current = undefined;
+                  const latest = scrubJumpIndex.current;
+                  scrubJumpIndex.current = undefined;
+                  if (latest !== undefined) jump(latest, "scrub");
+                });
+              }
             }}
           >
             <TickList
@@ -2061,8 +2275,20 @@ function ThreadMinimapView({
               hovered={magnified}
               focused={focused}
               active={active}
-              first={onScreen.lit}
-              last={onScreen.end}
+              first={
+                scrubbing
+                  ? (hovered ?? onScreen.lit)
+                  : railTarget && railTarget.sessionId === sessionId
+                    ? railTarget.row
+                    : onScreen.lit
+              }
+              last={
+                scrubbing
+                  ? (hovered ?? onScreen.end)
+                  : railTarget && railTarget.sessionId === sessionId
+                    ? railTarget.row
+                    : onScreen.end
+              }
               listFirst={listFirst}
               described={showCard ? cardRow : undefined}
               cardId={cardId}
@@ -2103,7 +2329,10 @@ function ThreadMinimapView({
               }
             }
           }}
-          onPointerEnter={revealAndWarm}
+          onPointerEnter={() => {
+            dropListOrigin(list.current);
+            revealAndWarm();
+          }}
           onFocus={() => {
             revealRail();
             setCardFocus(true);
@@ -2284,7 +2513,7 @@ function Spacer({ rows, pitch }: { rows: number; pitch: number }) {
 
 type TickActions = {
   enter(index: number): void;
-  focus(index: number): void;
+  focus(index: number, target: HTMLElement): void;
   blur(index: number): void;
   escape(): void;
   /// Moves focus to a row that is not drawn.
@@ -2351,7 +2580,7 @@ const Tick = memo(function Tick({
       aria-current={current ? "true" : undefined}
       aria-describedby={describedBy}
       onPointerEnter={() => actions.enter(index)}
-      onFocus={() => actions.focus(index)}
+      onFocus={(event) => actions.focus(index, event.currentTarget)}
       onBlur={() => actions.blur(index)}
       onClick={(event) => actions.click(index, event.target, event.detail)}
       keyboard={(event) => {

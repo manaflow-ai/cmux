@@ -125,6 +125,7 @@ pub const PEER_FEATURES: &[PeerFeature] = &[
         gates: &[m::MUX_SUBAGENT_TRANSCRIPT],
     },
     PeerFeature { id: crate::hub::NATIVE_HISTORY_FEATURE, gates: &[m::MUX_NATIVE_HISTORY] },
+    PeerFeature { id: crate::hub::PROMPT_INDEX_ENDPOINT_FEATURE, gates: &[m::MUX_PROMPT_INDEX] },
     PeerFeature { id: crate::attach::FEATURE, gates: &[] },
     PeerFeature { id: crate::prompt_uploads::FEATURE, gates: &[] },
     PeerFeature { id: crate::hub::file_uploads::RESUME_FEATURE, gates: &[m::MUX_FILE_PUT_STATUS] },

@@ -10,7 +10,12 @@ import { useTranscriptReadOnly } from "../conversation/readOnly";
 /// A prompt as a mark names it: its row id. A rail tick that folds a run of other chats' messages
 /// (model.ts `foldIncoming`) also names every message's row: it shows as marked when any of them is,
 /// a toggle on it takes off every mark among them, or else marks its own (the run's first) message.
-export type MarkedPrompt = { id: string; members?: readonly string[] };
+export type MarkedPrompt = { id: string; markSeq?: number; members?: readonly string[] };
+
+const promptMarkSeq = (prompt: MarkedPrompt): number | undefined =>
+  prompt.markSeq !== undefined && Number.isSafeInteger(prompt.markSeq) && prompt.markSeq !== 0
+    ? prompt.markSeq
+    : markSeq(prompt.id);
 
 /// The transcript's session, for prompt rows that mark themselves (VirtualTranscript provides it).
 export const PromptMarksSession = createContext<string | undefined>(undefined);
@@ -22,7 +27,7 @@ const markedSession = (sessionId: string | undefined) =>
 
 export function usePromptMarks(sessionId: string | undefined): {
   has: (prompt: MarkedPrompt) => boolean;
-  /// Whether a prompt can carry a mark: acpmux has logged it.
+  /// Whether a prompt can carry a mark: acpmux has logged it or indexed it from native history.
   can: (prompt: MarkedPrompt) => boolean;
   toggle: (prompt: MarkedPrompt) => void;
 } {
@@ -30,9 +35,16 @@ export function usePromptMarks(sessionId: string | undefined): {
   const readOnly = useTranscriptReadOnly();
   const session = markedSession(sessionId);
   const { marks, toggle } = useBookmarks(session, readOnly);
-  const can = (prompt: MarkedPrompt) => !readOnly && session !== undefined && markSeq(prompt.id) !== undefined;
-  const marked = (prompt: MarkedPrompt) =>
-    (prompt.members ?? [prompt.id]).map(markSeq).filter((seq): seq is number => seq !== undefined && marks.has(seq));
+  const can = (prompt: MarkedPrompt) => !readOnly && session !== undefined && promptMarkSeq(prompt) !== undefined;
+  const marked = (prompt: MarkedPrompt) => {
+    const seqs = prompt.members
+      ? prompt.members.map(markSeq).filter((seq): seq is number => seq !== undefined)
+      : (() => {
+          const seq = promptMarkSeq(prompt);
+          return seq !== undefined ? [seq] : [];
+        })();
+    return seqs.filter((seq) => marks.has(seq));
+  };
   return {
     has: (prompt) => marked(prompt).length > 0,
     can,
@@ -41,7 +53,7 @@ export function usePromptMarks(sessionId: string | undefined): {
       const on = marked(prompt);
       if (on.length) for (const seq of on) toggle(seq);
       else {
-        const seq = markSeq(prompt.id);
+        const seq = promptMarkSeq(prompt);
         if (seq !== undefined) toggle(seq);
       }
     },

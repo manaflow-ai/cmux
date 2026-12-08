@@ -57,7 +57,7 @@ pub(super) const MAX_BEFORE: u64 = 1 << (52 - KEY_BITS);
 /// rotating, or replacing it makes the cursor stale without hashing a whole (possibly huge) file.
 const MARK_BYTES: u64 = 4096;
 
-fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
+pub(super) fn file_identity(meta: &std::fs::Metadata) -> (u64, u64) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -256,6 +256,14 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         Some(_) => return Err(stale()),
     };
     let meta = session.meta();
+    // O(1) direct seek from `_acpmux/prompt_index` (`j1:<family>:<depth>:<offset>`): resolves the
+    // transcript strictly through the session's own authorized native chain.
+    if let Some(seek) =
+        mark.as_deref().and_then(super::prompt_index_service::sources::parse_seek_mark)
+    {
+        let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
+        return super::prompt_index_service::sources::handle_seek(hub, &session, &meta, seek).await;
+    }
     let home = super::subagent_transcript::claude_home(hub, &meta).await;
     let (file, depth, seed, mark) =
         which_transcript(hub, &session, &meta, home.clone(), mark).await?;
@@ -401,7 +409,7 @@ async fn which_transcript(
 }
 
 /// The chat's Claude Code transcript: the one it watches, else its Claude session's in its store.
-async fn transcript(hub: &Arc<Hub>, session: &Session) -> Option<PathBuf> {
+pub(super) async fn transcript(hub: &Arc<Hub>, session: &Session) -> Option<PathBuf> {
     let meta = session.meta();
     if let Some(watching) = meta.watching.as_ref().filter(|w| w.family == "claude") {
         return Some(watching.file.clone());
