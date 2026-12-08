@@ -43,13 +43,17 @@ import QuartzCore
     /// is on screen (DESIGN "Drag feel" 6). A second call retargets the
     /// landing (the model's slot moved, a refusal sends it back) with no
     /// jump; only the last call's `completion` runs. The caller removes the card.
-    static func land(_ lift: DragLiftView, at destination: NSRect?, completion: @escaping @MainActor () -> Void) {
+    /// `alongside` adds the card content's own animations in the landing's transaction, so the landing ends when they do
+    /// too (a Pin flight's card that does not move still turns into its new row).
+    static func land(_ lift: DragLiftView, at destination: NSRect?, alongside: (@MainActor () -> Void)? = nil,
+                     completion: @escaping @MainActor () -> Void) {
         lift.landings &+= 1
         let landing = lift.landings
         // A window with no screen never advances an animation: the card lands at once.
         guard Motion.canAnimate(in: lift) else {
             Motion.withoutAnimation { lift.frame = destination ?? lift.frame }
             lift.setLifted(false, animated: false)
+            alongside?()
             return completion()
         }
         CATransaction.begin()
@@ -61,6 +65,7 @@ import QuartzCore
         }
         lift.setLifted(false, animated: true)
         lift.morph(to: destination ?? lift.frame)
+        alongside?()
         CATransaction.commit()
     }
 }

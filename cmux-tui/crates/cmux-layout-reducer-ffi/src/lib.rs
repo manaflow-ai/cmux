@@ -9,7 +9,12 @@
 //! other rules, `cmux-tasks-core`'s Tasks preview, the bookmark preview, the Cloud start's
 //! checks, `cmux-focus-core`'s per-key rules, `imessage`, `mobile_host`), and every other op,
 //! which belongs to an op module: a file in `src/` with `handles` and `respond`, whose own
-//! `//!` says which ops it answers and which crate's rules they are.
+//! `//!` says which ops it answers and which crate's rules they are (such as
+//! `cmux-window-rules`' first-run rules (`onboarding_first_run_*`: the
+//! project scan's order, the Set Up card's route and form, the classic
+//! migration's next step) and its first-run step rules and external open
+//! router (`onboarding_steps_*`: the Computer Use and Agents steps, where a
+//! URL or file macOS hands cmux goes)).
 //!
 //! Adding a module is adding its file: build.rs writes every module's `mod` line and the op
 //! modules' dispatch, so no list in this file grows (see build.rs).
@@ -21,6 +26,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 // Every module's `mod` line and the op modules' dispatch (`respond_op_module`), from the files
 // in src/: see build.rs.
 include!(concat!(env!("OUT_DIR"), "/dispatch.rs"));
+
+/// How many sidebar drag geometries stay live (`sidebar_geometry`, an op module build.rs declares).
+pub use sidebar_geometry::KEEP as SIDEBAR_GEOMETRY_KEEP;
+
 use sidebar_mirror::Mirror;
 
 pub const ABI_VERSION: u32 = 1;
@@ -155,6 +164,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_layout::respond(&request)).map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_layout_reduce_all" => {
+                let request: sidebar_layout::BatchRequest =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_layout::respond_all(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_layout_plan" => {
                 let request: cmux_layout_reducer::sidebar_layout_plan::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
@@ -203,6 +218,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_launch_order::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_feeds" => {
+                use cmux_layout_reducer::sidebar_feeds;
+                let request: sidebar_feeds::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_feeds::respond(&request)).map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_list_rules" => {
                 use cmux_layout_reducer::sidebar_list_rules;
                 let request: sidebar_list_rules::Request =
@@ -210,11 +231,24 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_list_rules::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_model" => {
+                use cmux_layout_reducer::sidebar_model;
+                let request: sidebar_model::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_model::respond(request)).map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_row_layout" => {
                 use cmux_layout_reducer::sidebar_row_layout;
                 let request: sidebar_row_layout::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_row_layout::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_row_rules" => {
+                use cmux_layout_reducer::sidebar_row_rules;
+                let request: sidebar_row_rules::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_row_rules::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
             b"sidebar_drag_geometry" => {
@@ -224,11 +258,67 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&sidebar_drag_geometry::respond(&request))
                     .map_err(|_| ERR_INVALID)?
             }
+            b"sidebar_region_layout" => {
+                use cmux_layout_reducer::sidebar_region_layout;
+                let request: sidebar_region_layout::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_region_layout::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_region_drop" => {
+                use cmux_layout_reducer::sidebar_region_layout;
+                let request: sidebar_region_layout::DropRequest =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_region_layout::respond_drop(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_region_sections" => {
+                use cmux_layout_reducer::sidebar_region_sections;
+                let request: sidebar_region_sections::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_region_sections::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_band_heights" => {
+                use cmux_layout_reducer::sidebar_region_layout;
+                let request: sidebar_region_layout::BandHeights =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_region_layout::band_heights(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
             b"sidebar_nav" => {
                 use cmux_layout_reducer::sidebar_nav;
                 let request: sidebar_nav::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_nav::respond(&request)).map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_layout_engine" => {
+                use cmux_layout_reducer::sidebar_layout_engine;
+                let request: sidebar_layout_engine::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_layout_engine::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_layout_fold" => {
+                use cmux_layout_reducer::sidebar_layout_fold;
+                let request: sidebar_layout_fold::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_layout_fold::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_drag_look" => {
+                use cmux_layout_reducer::sidebar_drag_look;
+                let request: sidebar_drag_look::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_drag_look::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_rail_layout" => {
+                use cmux_layout_reducer::sidebar_rail_layout;
+                let request: sidebar_rail_layout::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_rail_layout::respond(&request))
+                    .map_err(|_| ERR_INVALID)?
             }
             b"sidebar_section_customization" => {
                 let request: cmux_layout_reducer::sidebar_section_customization::Request =
@@ -257,6 +347,13 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let request: sidebar_doc_target::Request =
                     serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
                 serde_json::to_vec(&sidebar_doc_target::respond(request))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"sidebar_layout_ops" => {
+                use cmux_layout_reducer::sidebar_layout_ops;
+                let request: sidebar_layout_ops::Request =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&sidebar_layout_ops::respond(request))
                     .map_err(|_| ERR_INVALID)?
             }
             b"sidebar_pending_records" => {
@@ -316,12 +413,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&cmux_bookmarks_core::preview::respond(request))
                     .map_err(|_| ERR_INVALID)?
             }
-            b"cloud_agent_check" => {
-                use cmux_cloud_start_core::agent_check;
-                let request: agent_check::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&agent_check::check(&request)).map_err(|_| ERR_INVALID)?
-            }
             b"cloud_capability_header" => {
                 use cmux_cloud_start_core::capability;
                 let request: capability::HeaderRequest =
@@ -346,13 +437,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
             b"cloud_capability_drop" => {
                 cmux_cloud_start_core::capability::forget();
                 b"{}".to_vec()
-            }
-            b"cloud_one_pane" => {
-                use cmux_cloud_start_core::one_pane;
-                let request: one_pane::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&serde_json::json!({ "shown": one_pane::shown(&request) }))
-                    .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_refusal" => {
                 #[derive(serde::Deserialize)]
@@ -379,37 +463,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&serde_json::json!({ "refusal": refusal }))
                     .map_err(|_| ERR_INVALID)?
             }
-            b"cloud_ask_answer" => {
-                use cmux_cloud_start_core::ask;
-                #[derive(serde::Deserialize)]
-                #[serde(rename_all = "camelCase")]
-                struct Request {
-                    #[serde(default)]
-                    origin: Option<String>,
-                    #[serde(default)]
-                    agent_session: Option<String>,
-                    delegated: bool,
-                    selection: String,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                let caller =
-                    ask::caller(request.origin.as_deref(), request.agent_session.as_deref());
-                let choice = ask::choice(&request.selection);
-                let verdict = choice.map(|choice| ask::answer(caller, request.delegated, choice));
-                serde_json::to_vec(&serde_json::json!({
-                    "caller": caller, "choice": choice, "verdict": verdict,
-                }))
-                .map_err(|_| ERR_INVALID)?
-            }
-            b"cloud_ask_first" => {
-                #[derive(serde::Deserialize)]
-                struct Request {
-                    delegated: bool,
-                }
-                let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                let asks = cmux_cloud_start_core::ask::agent_asks_first(request.delegated);
-                serde_json::to_vec(&serde_json::json!({ "asks": asks })).map_err(|_| ERR_INVALID)?
-            }
             b"cloud_start_account_text" => {
                 #[derive(serde::Deserialize)]
                 struct Request {
@@ -434,6 +487,12 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                     request.list_current,
                 );
                 serde_json::to_vec(&serde_json::json!({ "check": check }))
+                    .map_err(|_| ERR_INVALID)?
+            }
+            b"cloud_start_pane_recovery" => {
+                let failure: cmux_cloud_start_core::recover::PaneFailure =
+                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
+                serde_json::to_vec(&cmux_cloud_start_core::recover::pane_step(&failure))
                     .map_err(|_| ERR_INVALID)?
             }
             b"cloud_start_list_wait" => {
@@ -487,9 +546,15 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 struct Request {
                     #[serde(default)]
                     acpmux_home: Option<String>,
+                    /// The home whose setup goes (tests; `HOME` when absent).
+                    #[serde(default)]
+                    home: Option<String>,
                     /// A number, as Swift's `JSONValue` sends one (tests; the clock when absent).
                     #[serde(default)]
                     now_ms: Option<f64>,
+                    /// Explicit Claude auth choice (`"team"` or `"own"`), matching a home chat.
+                    #[serde(default)]
+                    claude_auth: Option<String>,
                 }
                 use cmux_cloud_start_core::spare_shapes;
                 let request: Request = serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
@@ -508,8 +573,23 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 let shapes = request.acpmux_home.as_deref().map_or_else(Vec::new, |home| {
                     spare_shapes::read(std::path::Path::new(home), now_ms, switch.as_deref())
                 });
+                // The person's own setup (instructions, skills, git identity) off this Mac's home,
+                // written on the spare before its agents start (hq RFD 0210; same switch).
+                let home = request.home.or_else(|| std::env::var("HOME").ok());
+                let setup = home.as_deref().map_or_else(Vec::new, |home| {
+                    cmux_cloud_start_core::spare_setup::read(
+                        std::path::Path::new(home),
+                        switch.as_deref(),
+                    )
+                });
+                let setup_files: Vec<&str> = setup.iter().map(|f| f.path.as_str()).collect();
+                let command = spare_shapes::warm_home_command_for(
+                    &shapes,
+                    &setup,
+                    request.claude_auth.as_deref(),
+                );
                 serde_json::to_vec(&serde_json::json!({
-                    "command": spare_shapes::warm_home_command(&shapes), "shapes": shapes,
+                    "command": command, "shapes": shapes, "setupFiles": setup_files,
                 }))
                 .map_err(|_| ERR_INVALID)?
             }

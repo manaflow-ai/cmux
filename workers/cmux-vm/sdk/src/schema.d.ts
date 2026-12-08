@@ -61,6 +61,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vms/{vmId}/idle-timeout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set an existing VM's idle timeout
+         * @description Set an existing VM's idle timeout. Requires the vm:write scope. Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+         */
+        post: operations["vms.setVmIdleTimeout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/vms/{vmId}/resize": {
         parameters: {
             query?: never;
@@ -461,6 +481,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/vms/{vmId}/files/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the text of files under a folder in a VM
+         * @description Search the text of files under a folder in a VM. Requires the vm:files scope. One request instead of a listing and a read per file. On a paused VM it never wakes the guest: it answers from the replica seeded at pause (POST files/replica) while the VM is unchanged since, and otherwise reads the saved disk and keeps what it read as the replica. On a running VM it reads the disk. Folders named .git, node_modules, target, .cache, .venv, __pycache__, .next, dist and build are skipped; binary files are not matched. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+         */
+        get: operations["files.searchFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vms/{vmId}/files/replica": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Seed a paused VM's read replica
+         * @description Seed a paused VM's read replica. Requires the vm:files scope. Reads the text under the path from the paused VM's saved disk once and keeps it off the VM, so later searches under it answer in one read with no wake. Call it right after a pause. Replaces the previous replica. A VM that is not paused is 409. The replica answers only while the VM is unchanged; a resume makes it stale. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+         */
+        post: operations["files.seedFileReplica"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/snapshot-creations": {
         parameters: {
             query?: never;
@@ -764,7 +824,7 @@ export interface paths {
         put?: never;
         /**
          * Issue an agent key
-         * @description Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes.
+         * @description Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.
          */
         post: operations["agents.createAgentKey"];
         delete?: never;
@@ -785,7 +845,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke an agent key and delete its VMs
-         * @description Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
+         * @description Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
          */
         delete: operations["agents.revokeAgentKey"];
         options?: never;
@@ -1490,11 +1550,20 @@ export interface components {
             creationKey?: components["schemas"]["VmCreationKey"];
             /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
             pendingSnapshotId?: string;
+            /** @description Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried. */
+            retryAfterMs?: components["schemas"]["NonNegativeInt"];
+            /** @description With retryAfterMs: how many creates are ahead of this one in that queue. */
+            queueAhead?: components["schemas"]["NonNegativeInt"];
             /** @enum {string} */
             _tag: "ServiceUnavailable";
         };
         /** @description Server-issued recovery handle; use as Idempotency-Key. Not an authentication credential. */
         VmCreationKey: string;
+        /**
+         * int
+         * @description an integer
+         */
+        NonNegativeInt: number;
         NotFound: {
             message: string;
             creationKey?: components["schemas"]["VmCreationKey"];
@@ -1525,6 +1594,26 @@ export interface components {
             state: "paused" | "stopped";
             /** @enum {boolean} */
             retired: true;
+        };
+        SetIdleTimeoutRequest: {
+            /**
+             * between(-1, 604800)
+             * @description Seconds without network activity before the VM pauses itself (memory kept; start or resume continues it). Only network traffic to or from the VM counts as activity: CPU work and disk I/O alone do not keep it awake. A long job without traffic needs -1 or a larger value. -1 never pauses for idleness. Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).
+             */
+            idleTimeoutSeconds: components["schemas"]["Int"];
+        };
+        VmIdleTimeout: {
+            /** @description a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
+            id: string;
+            idleTimeoutSeconds: components["schemas"]["Int"];
+        };
+        BadRequest: {
+            message: string;
+            creationKey?: components["schemas"]["VmCreationKey"];
+            /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
+            pendingSnapshotId?: string;
+            /** @enum {string} */
+            _tag: "BadRequest";
         };
         /** @description Grow an existing VM to at least the requested resources. Omitted axes stay unchanged; already larger axes are kept. Disk growth requires a running VM. */
         ResizeVmRequest: {
@@ -1566,6 +1655,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1581,14 +1672,6 @@ export interface components {
             vcpus: number;
             memoryMib: number;
             diskMib: number;
-        };
-        BadRequest: {
-            message: string;
-            creationKey?: components["schemas"]["VmCreationKey"];
-            /** @description a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$ */
-            pendingSnapshotId?: string;
-            /** @enum {string} */
-            _tag: "BadRequest";
         };
         Conflict: {
             message: string;
@@ -1659,6 +1742,11 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
             labels?: components["schemas"]["Labels"];
             /** @description Create the VM on this mesh's private network, so it is on the network from its first boot. Needs the mesh:write scope and a mesh of the caller's team (404 otherwise). The VM is reachable only after PUT /v1/meshes/{meshId}/vms/{vmId}, which applies the mesh's access rules; that call is still required, and is faster for a VM created this way. Omit to create the VM on no network. */
             meshId?: string;
@@ -1754,6 +1842,8 @@ export interface components {
             maxRunSeconds: number | null;
             /** @description Deletes the VM once it has gone this long without running; each start resets the clock. Null: never. */
             autoDeleteSeconds: number | null;
+            /** @description Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never. */
+            ttlSeconds: number | null;
             createdAt: string;
             updatedAt: string;
             /**
@@ -1819,6 +1909,11 @@ export interface components {
              * @description Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.
              */
             autoDeleteSeconds?: components["schemas"]["Int"];
+            /**
+             * between(-1, 31536000)
+             * @description Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.
+             */
+            ttlSeconds?: components["schemas"]["Int"];
             labels?: {
                 [key: string]: string;
             };
@@ -1963,6 +2058,55 @@ export interface components {
             name: string;
             /** @enum {string} */
             kind: "file" | "directory" | "symlink" | "other";
+        };
+        FileSearch: {
+            /**
+             * @description replica: answered from the copy of the text seeded while this VM has been paused, in one read. disk: read from the saved disk file by file (no replica, or the VM changed since it was seeded).
+             * @enum {string}
+             */
+            source: "replica" | "disk";
+            /** @description False when a bound (5000 files, 2000 folders, 16 MiB) left files under the path unread, or the limit cut the matches. */
+            complete: boolean;
+            /**
+             * nonNegative
+             * @description Files under the path that were searched.
+             */
+            scanned: components["schemas"]["Int"];
+            matches: components["schemas"]["SearchMatch"][];
+        };
+        SearchMatch: {
+            path: string;
+            /**
+             * positive
+             * @description a positive number
+             */
+            line: components["schemas"]["Int"];
+            /** @description The matching line, at most 400 characters. */
+            text: string;
+        };
+        FileReplica: {
+            root: components["schemas"]["GuestPath"];
+            complete: boolean;
+            /**
+             * nonNegative
+             * @description a non-negative number
+             */
+            files: components["schemas"]["Int"];
+            /**
+             * nonNegative
+             * @description a non-negative number
+             */
+            bytes: components["schemas"]["Int"];
+            /**
+             * nonNegative
+             * @description Files over 256 KiB: only their first 256 KiB are searched.
+             */
+            truncated: components["schemas"]["Int"];
+            /**
+             * nonNegative
+             * @description a non-negative number
+             */
+            seedMs: components["schemas"]["Int"];
         };
         SnapshotCreationList: {
             items: components["schemas"]["SnapshotCreationStatus"][];
@@ -2820,6 +2964,89 @@ export interface operations {
             };
         };
     };
+    "vms.setVmIdleTimeout": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+            };
+            path: {
+                vmId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetIdleTimeoutRequest"];
+            };
+        };
+        responses: {
+            /** @description VmIdleTimeout */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VmIdleTimeout"];
+                };
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"] | components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
     "vms.resizeVm": {
         parameters: {
             query?: never;
@@ -3078,6 +3305,9 @@ export interface operations {
                 "x-cmux-team-id"?: string;
                 /** @description a string at most 255 character(s) long */
                 "idempotency-key"?: string;
+                "x-cmux-create-priority"?: "background";
+                /** @description a string at most 20 character(s) long */
+                "x-cmux-create-deadline"?: string;
             };
             path?: never;
             cookie?: never;
@@ -3674,6 +3904,7 @@ export interface operations {
             header?: {
                 /** @description a string at most 128 character(s) long */
                 "x-cmux-team-id"?: string;
+                "x-cmux-create-priority"?: "background";
             };
             path: {
                 vmId: string;
@@ -3762,6 +3993,7 @@ export interface operations {
             header?: {
                 /** @description a string at most 128 character(s) long */
                 "x-cmux-team-id"?: string;
+                "x-cmux-create-priority"?: "background";
             };
             path: {
                 vmId: string;
@@ -3850,6 +4082,7 @@ export interface operations {
             header?: {
                 /** @description a string at most 128 character(s) long */
                 "x-cmux-team-id"?: string;
+                "x-cmux-create-priority"?: "background";
             };
             path: {
                 vmId: string;
@@ -3938,6 +4171,7 @@ export interface operations {
             header?: {
                 /** @description a string at most 128 character(s) long */
                 "x-cmux-team-id"?: string;
+                "x-cmux-create-priority"?: "background";
             };
             path: {
                 vmId: string;
@@ -4836,6 +5070,190 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"] | components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conflict"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "files.searchFiles": {
+        parameters: {
+            query: {
+                path: components["schemas"]["GuestPath"];
+                /** @description A literal, case-sensitive substring, matched line by line. */
+                query: string;
+                /** @description a string to be decoded into a number */
+                limit?: string;
+            };
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+            };
+            path: {
+                vmId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description FileSearch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileSearch"];
+                };
+            };
+            /** @description The request did not match the expected schema */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HttpApiDecodeError"] | components["schemas"]["BadRequest"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Unauthorized"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Forbidden"];
+                };
+            };
+            /** @description NotFound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotFound"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conflict"];
+                };
+            };
+            /** @description QuotaExceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaExceeded"];
+                };
+            };
+            /** @description ServiceUnavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceUnavailable"];
+                };
+            };
+        };
+    };
+    "files.seedFileReplica": {
+        parameters: {
+            query: {
+                path: components["schemas"]["GuestPath"];
+            };
+            header?: {
+                /** @description a string at most 128 character(s) long */
+                "x-cmux-team-id"?: string;
+            };
+            path: {
+                vmId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description FileReplica */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileReplica"];
                 };
             };
             /** @description The request did not match the expected schema */

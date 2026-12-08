@@ -88,7 +88,10 @@ impl AppError {
         Self::new(
             Code::NoSession,
             "no_session",
-            format!("no session matches {key:?}; run `{program} ls` or `{program} ensure {key}`"),
+            format!(
+                "no session matches {key:?}; run `{program} ls` or `{program} ensure {key}`; {}",
+                crate::hub::no_session::register_hint(program, "its machine", bare_name(key))
+            ),
         )
     }
     /// [`Self::no_session`] for a daemon refusal of `key`, with the names the daemon said
@@ -109,13 +112,20 @@ impl AppError {
             let chat = data
                 .and_then(|d| d.get("unregisteredChat")?.get("text")?.as_str())
                 .filter(|t| !t.is_empty());
-            let tail = if let Some(chat) = chat {
+            let mut tail = if let Some(chat) = chat {
                 chat.to_owned()
             } else if candidates.is_empty() {
                 format!("run `{} ls` for its sessions", crate::cli::entry::program())
             } else {
                 format!("did you mean: {}", candidates.join(", "))
             };
+            // A daemon that says a chat may register the name (`registerHint`): the same line,
+            // with this CLI's own spelling.
+            if chat.is_none() && field("registerHint").is_some() {
+                let program = crate::cli::entry::program();
+                let hint = crate::hub::no_session::register_hint(program, host, name);
+                tail.push_str(&format!("; {hint}"));
+            }
             return Self::new(
                 Code::NoSession,
                 "no_session",
@@ -139,9 +149,14 @@ impl AppError {
             Code::NoSession,
             "no_session",
             format!(
-                "no session matches {key:?}; close matches: {}; use one of those names, or run `{} ls`",
+                "no session matches {key:?}; close matches: {}; use one of those names, or run `{} ls`; {}",
                 crate::session_name::candidate_list(&candidates),
-                crate::cli::entry::program()
+                crate::cli::entry::program(),
+                crate::hub::no_session::register_hint(
+                    crate::cli::entry::program(),
+                    "its machine",
+                    bare_name(key)
+                )
             ),
         )
         .with_data(serde_json::json!({"candidates": candidates}))
@@ -189,9 +204,21 @@ impl AppError {
         self.data.as_ref()?.get("recovery")?.as_str()
     }
 
-    /// The text-mode report: `acpmux: <code>: <message>`, then what to do on its own line.
+    /// The text-mode report, then what to do on its own line, as the command the caller typed.
     pub fn text(&self) -> String {
-        let mut text = format!("acpmux: {}: {}", self.code.name(), self.message);
+        self.text_as(crate::cli::entry::program())
+    }
+
+    /// `<program>: <code>: <message>`, named as the caller typed it: `cmux: …` under the cmux front door
+    /// (`cmux harness …` in an app terminal), never the engine's name. The cmux front door leaves out `runtime`,
+    /// the code that says nothing (any failure without a kind); codes a script retries on (`busy`, `usage`,
+    /// `not_idle`, …) stay.
+    pub fn text_as(&self, program: &str) -> String {
+        let mut text = if program != "acpmux" && self.code == Code::Runtime {
+            format!("{program}: {}", self.message)
+        } else {
+            format!("{program}: {}: {}", self.code.name(), self.message)
+        };
         if let Some(recovery) = self.recovery() {
             text.push_str(&format!("\n  {recovery}"));
         }
@@ -338,8 +365,14 @@ fn classify_message(e: &anyhow::Error, msg: String) -> AppError {
     AppError::new(Code::Runtime, detail, msg)
 }
 
-/// Print and exit. Text mode prints `acpmux: <code>: <message>` and what to do; JSON mode
+/// Print and exit. Text mode prints `AppError::text` and what to do; JSON mode
 /// prints the envelope, both on stderr, nothing on stdout.
+/// Ends a command that already printed its own output with a non-zero `code` (1 to 255): a
+/// wait that timed out, a wrapped `gh` that failed. The one bare exit the CLI's commands share.
+pub fn exit_code(code: i32) -> ! {
+    std::process::exit(code.clamp(1, 255))
+}
+
 pub fn exit_with(e: &anyhow::Error, json_out: bool) -> ! {
     let app = classify(e);
     if json_out {
@@ -363,10 +396,17 @@ pub fn exit_with(e: &anyhow::Error, json_out: bool) -> ! {
     std::process::exit(app.exit_status());
 }
 
-#[cfg(test)]
+/// `key`'s name without its machine: `desktop-zoe` of `build-mac/desktop-zoe`.
+fn bare_name(key: &str) -> &str {
+    Some(key.rsplit_once('/').map_or(key, |(_, name)| name).trim())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("NAME")
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "errors_typed_kind_tests.rs"]
 mod typed_kind_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "errors_typed_error_tests.rs"]
 mod typed_error_tests;

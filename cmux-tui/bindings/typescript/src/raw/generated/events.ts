@@ -144,6 +144,11 @@ export type ClientDetachedEvent = { event: "client-detached" } & {
   "client": bigint;
 };
 
+/** Protocol v12; emission: emitted; streams: control. */
+export type ClientDisconnectedByEvent = { event: "client-disconnected-by" } & {
+  "by"?: T.SizeDetachActor;
+};
+
 /** Protocol v9; emission: serialized-never-emitted; streams: subscribe. */
 export type ClientListInvalidatedEvent = { event: "client-list-invalidated" } & {
 };
@@ -402,6 +407,8 @@ export type KeybindingsChangedEvent = { event: "keybindings-changed" } & {
 export type LayoutChangedEvent = { event: "layout-changed" } & {
   "active_pane"?: T.Id;
   "layout"?: T.Layout;
+  /** Monotonic layout revision of the screen after this layout change. */
+  "layout_revision"?: bigint;
   "screen": T.Id;
   "transaction"?: string;
   "workspace"?: T.Id;
@@ -547,6 +554,8 @@ export type ScreenChangedEvent = { event: "screen-changed" } & {
   "entity": T.Screen;
   "index"?: (bigint) | null;
   "screen": T.Id;
+  /** The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one. */
+  "transaction"?: (string) | null;
   "workspace": T.Id;
 };
 
@@ -841,6 +850,7 @@ export type KnownCmuxEvent =
   | ClientAttachedEvent
   | ClientChangedEvent
   | ClientDetachedEvent
+  | ClientDisconnectedByEvent
   | CloudConversationChangedEvent
   | CloudConversationLiveEvent
   | CloudConversationPresenceEvent

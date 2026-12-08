@@ -19,12 +19,13 @@
 # pixel are missing; eval.py OWED). Then the last line names each such target and field, and
 # results.json is still written.
 set -uo pipefail
-targets="rd,webrtc" samples=200 repeats=3 rig="" lan="" viewer_of="" peer_token="" input_frame_now=0 ltr=0 prebuilt="" tools_only=0 scene_marker=0
+targets="rd,webrtc" samples=200 repeats=3 rig="" peer_serve="" ps_port=4181 peer_hold=3600 peer_token_file="" lan="" viewer_of="" peer_token="" input_frame_now=0 ltr=0 prebuilt="" tools_only=0 scene_marker=0
 presented_observer=0 presented_pid="" presented_window="" presented_marker_origin="" presented_cell_size="" presented_input_point="" presented_display=main presented_timeout_ms=1000 presented_seed=1
 ocr_host_crop="" ocr_viewer_crop="" ocr_calibration=""
 video_path="" video_sha=""
 netem_rtt_ms="" netem_loss_pct=0 netem_seed=1
-stage_table=""
+stage_table="" stage_table_no_signin="" seed_grants=0
+granted_step="" granted_args=""
 for arg in "$@"; do
   case "$arg" in
     targets=*) targets="${arg#targets=}" ;;
@@ -38,9 +39,17 @@ for arg in "$@"; do
     # stage-table=LEGS (two Macs): the stage ledger, screen-share-vs.py run --legs LEGS, in place of the targets
     # (README.md, "Stage table on two Macs"): lan= on the shared Mac, viewer-of= on the viewing Mac.
     stage-table=*) stage_table="${arg#stage-table=}" ;;
+    stage-table-no-signin=*) stage_table_no_signin="${arg#stage-table-no-signin=}" ;;
     # rig=ROOT (screen-share-vs-pair.sh): only the screen-share-vs.py rig at --root ROOT, in this Mac's grants
     # (inside the launcher app below), until the rig's quit or the step ends. No eval runs.
     rig=*) rig="${arg#rig=}" ;;
+    # peer-serve=BIND (screen-share-vs-pair.sh, the viewing Mac): only screen-share-vs.py peer-serve on BIND
+    # (with peer-port=, peer-hold=, peer-token-file=), inside the launcher app below, so the bench it starts
+    # sends UDP to the LAN under that app's Local Network grant: a step's own processes get EHOSTUNREACH.
+    peer-serve=*) peer_serve="${arg#peer-serve=}" ;;
+    peer-port=*) ps_port="${arg#peer-port=}" ;;
+    peer-hold=*) peer_hold="${arg#peer-hold=}" ;;
+    peer-token-file=*) peer_token_file="${arg#peer-token-file=}" ;;
     # input-frame-now=1: the rd host lifts its frame-rate cap after each input (--input-frame-now 1),
     # for a before/after against the default.
     input-frame-now=*) input_frame_now="${arg#input-frame-now=}" ;;
@@ -52,6 +61,16 @@ for arg in "$@"; do
     netem-seed=*) netem_seed="${arg#netem-seed=}" ;;
     # prebuilt=DIR: copy the built tools from DIR instead of building any (README.md, "Prebuilt tools").
     prebuilt=*) prebuilt="${arg#prebuilt=}" ;;
+    # seed-grants=1 (a dedicated fleet Mac, inside a fleet console step only): when CmuxScreenEvalLauncher.app
+    # lacks Screen Recording or Accessibility, write the two rows a person's console grant makes
+    # (launcher/seed-grants.sh), so a new fleet Mac needs no console step. Printed, never silent.
+    seed-grants=*) seed_grants="${arg#seed-grants=}" ;;
+    # granted-step=NAME granted-args=FILE: in place of the targets, run scripts/measure/NAME.sh --granted FILE under
+    # the same grant check and launcher, for a measure step whose own tool captures the screen and posts keys
+    # (claude-code-key-latency.sh, beachball-long-chat.sh: a step's processes hold neither grant on a fleet Mac). NAME is one of the list
+    # below, never a path.
+    granted-step=*) granted_step="${arg#granted-step=}" ;;
+    granted-args=*) granted_args="${arg#granted-args=}" ;;
     # tools-only=1: build the rd tools for prebuilt= into artifacts/screen-stream-eval/tools.tar.gz, and stop.
     tools-only=*) tools_only="${arg#tools-only=}" ;;
     # Apple always requires a fresh source marker. Other displayed viewers may
@@ -77,6 +96,12 @@ for arg in "$@"; do
   esac
 done
 [[ "$samples" =~ ^[0-9]+$ ]] || { echo "screen-stream-eval.sh: samples= is a number" >&2; exit 2; }
+case "$granted_step" in
+  "") [[ -z "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= goes with granted-step=" >&2; exit 2; } ;;
+  claude-code-key-latency|beachball-long-chat)
+    [[ "$granted_args" == /* && -f "$granted_args" ]] || { echo "screen-stream-eval.sh: granted-args= is the absolute path of a file" >&2; exit 2; } ;;
+  *) echo "screen-stream-eval.sh: granted-step= is claude-code-key-latency or beachball-long-chat" >&2; exit 2 ;;
+esac
 [[ "$input_frame_now" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: input-frame-now= is 0 or 1" >&2; exit 2; }
 [[ "$ltr" =~ ^[01]$ ]] || { echo "screen-stream-eval.sh: ltr= is 0 or 1" >&2; exit 2; }
 [[ -z "$netem_rtt_ms" || "$netem_rtt_ms" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "screen-stream-eval.sh: netem-rtt-ms= is non-negative milliseconds" >&2; exit 2; }
@@ -150,7 +175,7 @@ ipv4='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 for value in "$lan" "$viewer_of"; do
   [[ -z "$value" || "$value" =~ $ipv4 ]] || { echo "screen-stream-eval.sh: lan= and viewer-of= are IPv4 addresses" >&2; exit 2; }
   # Each octet at most 255, so a typo fails here, not as a peer server that never binds.
-  IFS=. read -r -a octets <<<"$value"
+  IFS=. read -r -a octets < <(printf '%s\n' "$value")
   for octet in ${octets[@]+"${octets[@]}"}; do
     (( 10#$octet <= 255 )) || { echo "screen-stream-eval.sh: $value is not an IPv4 address" >&2; exit 2; }
   done
@@ -164,10 +189,28 @@ if [[ -n "$stage_table" ]]; then
   [[ "$stage_table" =~ ^[a-z0-9=-]+(,[a-z0-9=-]+)*$ ]] || { echo "screen-stream-eval.sh: stage-table= is LINK or LINK=PROFILE, comma-separated" >&2; exit 2; }
 fi
 [[ -z "$rig" || "$rig" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "screen-stream-eval.sh: rig= is an absolute path" >&2; exit 2; }
+if [[ -n "$peer_serve" ]]; then
+  [[ "$peer_serve" =~ ^[0-9.]+$ && "$ps_port" =~ ^[0-9]+$ && "$peer_hold" =~ ^[0-9]+$ ]] ||
+    { echo "screen-stream-eval.sh: peer-serve= is an IPv4 address, peer-port= and peer-hold= numbers" >&2; exit 2; }
+  [[ "$peer_token_file" == /* && -f "$peer_token_file" ]] ||
+    { echo "screen-stream-eval.sh: peer-serve= needs peer-token-file= (an absolute path to the run token)" >&2; exit 2; }
+fi
 peer_port=4180
 # From the script's place, not the cwd: inside the launcher app (below) the cwd is /.
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+# The Xcode this source pins for this host, as import-set-xcode.sh does, unless the worker exported one.
+# Without it the build follows xcode-select, which on Macs with only versioned apps
+# names a missing /Applications/Xcode.app: run 46098219666 failed in cargo's
+# build scripts with "xcrun: error: missing DEVELOPER_DIR path". Exported here, the launcher app gets it too.
+if [[ -z "${DEVELOPER_DIR:-}" && "$(uname -s)" == Darwin && -f scripts/select-ci-xcode.sh ]]; then
+  xcode_env="$(mktemp)"
+  CMUX_CI_SKIP_XCODE_SELECT=1 GITHUB_ENV="$xcode_env" /bin/bash scripts/select-ci-xcode.sh >/dev/null 2>&1 || true
+  DEVELOPER_DIR="$(sed -n 's/^DEVELOPER_DIR=//p' "$xcode_env" | tail -1)"
+  rm -f "$xcode_env"
+  if [[ -n "$DEVELOPER_DIR" ]]; then export DEVELOPER_DIR; else unset DEVELOPER_DIR; fi
+fi
+echo "SCREEN-STREAM-EVAL-XCODE developer_dir=${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || echo none)}"
 # The rd host takes options it does not know without a word, so input-frame-now=1 at a commit whose host
 # lacks --input-frame-now (before #36690) would measure the default and call it the bypass: refuse it.
 if [[ "$input_frame_now" == 1 ]] && ! grep -q 'flag("input-frame-now")' cmux-tui/crates/cmux-rd-host/src/host.rs 2>/dev/null; then
@@ -179,6 +222,58 @@ if [[ "$ltr" == 1 ]] && ! grep -q 'flag("ltr")' cmux-tui/crates/cmux-rd-host/src
   exit 2
 fi
 here="$root/scripts/measure/screen-stream-eval"
+# A stage-table host half with no hub sign-in would run the whole table and leave cmux Present and Total null
+# (pair ss-stage-45a777e72f39-83147.3, 2026-11-29, held cmux19 about 47 min for it): refuse before any build.
+# stage-table-no-signin=ok keeps the old Apple-only-past-decode run.
+if [[ -n "$stage_table" && -n "$lan" && "$stage_table_no_signin" != ok ]]; then
+  source "$here/stage-signin-check.sh"
+  host_has_signin || { echo "screen-stream-eval.sh: stage-table host has no hub sign-in, so cmux Present and Total would be null: $no_signin (stage-table-no-signin=ok runs without)" >&2; exit 2; }
+fi
+if [[ -n "$peer_serve" ]]; then
+  # The viewing Mac of a pair job: peer-serve starts the bench, whose UDP to the shared Mac's LAN address
+  # macOS Local Network privacy refuses a launchd step's processes at once (`sends refused: No route to
+  # host (os error 65)`, 2026-11-27). Inside the launcher app the bench has that app's Local Network grant,
+  # given once at the console (it needs no Screen Recording or Accessibility here, so none is checked).
+  vs="$root/cmux-tui/crates/cmux-rd-host/scripts/screen-share-vs.py"
+  serve=(/usr/bin/python3 -I "$vs" peer-serve --bind "$peer_serve" --port "$ps_port" --hold-s "$peer_hold"
+    --token-file "$peer_token_file")
+  [[ -n "${CMUX_SCREEN_EVAL_IN_LAUNCHER:-}" ]] && exec "${serve[@]}"
+  launch="$peer_token_file.launcher"
+  rm -rf "$launch"
+  mkdir -p "$launch"
+  if ! app=$(bash "$here/launcher/install.sh" 2>"$launch/install.log"); then
+    # Serving outside the app still carries every TCP call; the host half's localnet check then names the refusal.
+    echo "SCREEN-STREAM-EVAL-PEER app=none: the launcher app did not install ($(tail -1 "$launch/install.log")); serving in the step"
+    rm -rf "$launch"
+    exec "${serve[@]}"
+  fi
+  echo "SCREEN-STREAM-EVAL-PEER app=$app"
+  env_args=()
+  for var in PATH HOME TMPDIR USER LANG $(compgen -e | grep -E '^CMUX_' || true); do
+    [[ -n "${!var:-}" ]] && env_args+=(--env "$var=${!var}")
+  done
+  : >"$launch/out.log"
+  tail -n +1 -f "$launch/out.log" &
+  tail_pid=$!
+  # The app ends peer-serve when this process is gone (the step killed it, or the step ended).
+  open -W -n -g -a "$app" --stdout "$launch/out.log" --stderr "$launch/out.log" ${env_args[@]+"${env_args[@]}"} \
+    --env "CMUX_SCREEN_EVAL_PARENT=$$" --args "$root/scripts/measure/screen-stream-eval.sh" "$launch/status" \
+    "peer-serve=$peer_serve" "peer-port=$ps_port" "peer-hold=$peer_hold" "peer-token-file=$peer_token_file" \
+    >"$launch/open.log" 2>&1
+  open_rc=$?
+  sleep 0.5
+  kill "$tail_pid" 2>/dev/null
+  wait "$tail_pid" 2>/dev/null
+  status=$(cat "$launch/status" 2>/dev/null || true)
+  if [[ -z "$status" ]]; then
+    # LaunchServices did not start the app (no console session for this user): serve in the step instead.
+    echo "SCREEN-STREAM-EVAL-PEER the launcher app did not run (open exit $open_rc: $(tail -1 "$launch/open.log")); serving in the step"
+    rm -rf "$launch"
+    exec "${serve[@]}"
+  fi
+  rm -rf "$launch"
+  exit "$status"
+fi
 if [[ -n "$rig" ]]; then
   # The rig is what posts the input and starts the host, so it, not the step, needs Screen Recording and
   # Accessibility: inside the launcher app (the step's own processes hold neither) it runs the rig itself.
@@ -193,7 +288,7 @@ if [[ -n "$rig" ]]; then
     >"$launch/open.log" 2>&1 || true
   grants=$(cat "$launch/grants.json" 2>/dev/null)
   echo "SCREEN-STREAM-EVAL-RIG app=$app grants=${grants:-none}"
-  grep -q '"accessibility":true' <<<"$grants" && grep -q '"screen_recording":true' <<<"$grants" || {
+  grep -q '"accessibility":true' < <(printf '%s\n' "$grants") && grep -q '"screen_recording":true' < <(printf '%s\n' "$grants") || {
     echo "screen-stream-eval.sh: rig=: $app lacks Screen Recording or Accessibility on this Mac; grant both to it once at the console ($grants)" >&2
     exit 3
   }
@@ -289,11 +384,30 @@ echo "SCREEN-STREAM-EVAL-MACHINE $run"
 
 pids=()
 cleanup() {
+  local rc=$?
   for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null || true; done
   # A run cut short leaves the current target's host (and iphone-sim's simulator) running: its
   # host-stop ends them. host-stop is a no-op for a host that already stopped.
   if [[ -n "${script:-}" && -f "${script:-}" && -n "${EVAL_STATE:-}" ]]; then
     bash "$script" host-stop >/dev/null 2>&1 || true
+  fi
+  # A stage-table viewer that ends before its ledger (no grants, a failed build, a signal) still ends the host
+  # half, which otherwise holds its Mac until the 45 min silence stop (2026-11-27: viewer exit 3 at the grant
+  # check, host served 45 min). The ledger's own /done comes first; a second one finds the server gone.
+  if [[ -n "${stage_table:-}" && -n "${viewer_of:-}" ]]; then
+    printf '%s' "$peer_token" | python3 -I -c 'import sys, urllib.request
+t = sys.stdin.read().strip()
+urllib.request.urlopen(urllib.request.Request(sys.argv[1] + "/done", data=b"{}", method="POST",
+                                              headers={"X-Eval-Token": t}), timeout=5).close()' \
+      "http://$viewer_of:4181" >/dev/null 2>&1 || true
+  elif [[ -n "${viewer_of:-}" ]]; then
+    # The same for a targets viewer: /bye lets the host's wait for agent.json (30 min) and each call (15 min) end
+    # now. After the agent's own done the host is past both, so this one changes nothing.
+    printf '%s' "$peer_token" | python3 -I -c 'import json, sys, urllib.request
+t = sys.stdin.read().strip()
+urllib.request.urlopen(urllib.request.Request(sys.argv[1] + "/bye/0", data=json.dumps({"exit": int(sys.argv[2])}).encode(),
+                                              method="POST", headers={"X-Eval-Token": t}), timeout=5).close()' \
+      "http://$viewer_of:$peer_port" "$rc" >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -344,7 +458,7 @@ EOF
 serve_viewer() {
   printf '%s\n' "$peer_token" >"$work/peer-token"
   chmod 600 "$work/peer-token"
-  IFS=',' read -r -a names <<<"$targets"
+  IFS=',' read -r -a names < <(printf '%s\n' "$targets")
   for name in "${names[@]}"; do
     echo "SCREEN-STREAM-EVAL-STAGE viewer $name build"
     mkdir -p "$out/$name"
@@ -357,7 +471,7 @@ serve_viewer() {
   exit "$status"
 }
 viewer_grants=0
-IFS=',' read -r -a names <<<"$targets"
+IFS=',' read -r -a names < <(printf '%s\n' "$targets")
 for name in "${names[@]}"; do
   bash "$here/targets/$name.sh" caps 2>/dev/null | grep -qx viewer-grants && viewer_grants=1
 done
@@ -377,7 +491,30 @@ else
   swiftc -O -o "$EVAL_BIN/cmux-rd-marker" "$root/cmux-tui/crates/cmux-rd-host/scripts/mac-marker/main.swift" ||
     { finish "could not build the marker"; exit 4; }
 fi
-granted() { grep -q '"accessibility":true' <<<"$1" && grep -q '"screen_recording":true' <<<"$1"; }
+granted() { grep -q '"accessibility":true' < <(printf '%s\n' "$1") && grep -q '"screen_recording":true' < <(printf '%s\n' "$1"); }
+# launcher_grants_mode: how this run reads CmuxScreenEvalLauncher.app's grants. --status reads them without asking
+# (CGPreflightScreenCaptureAccess, and AXIsProcessTrusted with no prompt option); --request asks macOS for both,
+# which also lists the app under Privacy & Security. A run nobody watches (a fleet step or CI job, by
+# unattended_capture.py's rule; CMUX_CAPTURE_ATTENDED=1 says a person watches) only reads: on 2026-12-01..02 its
+# --request left "CmuxScreenEvalLauncher would like to control this Mac" (on a Mac where seed-grants=1 could not
+# write the grant, so every later run asked again) and "... would like to record this computer's screen" on screens
+# nobody answers, where they stayed for days. Only the gate's own "a person watches" answer (exit 3) asks: a gate that
+# cannot be read (no file, an import error, no python3) reads without asking.
+launcher_grants_mode() {
+  local said=0
+  python3 -I -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("unattended_capture", sys.argv[1])
+gate = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate)
+sys.exit(0 if gate.unattended() else 3)' "$root/scripts/measure/unattended_capture.py" 2>/dev/null || said=$?
+  if [[ "$said" == 3 ]]; then
+    echo --request
+    return
+  fi
+  [[ "$said" == 0 ]] ||
+    echo "screen-stream-eval: unattended_capture.py did not say whether a person watches (exit $said); reading the launcher's grants without asking" >&2
+  echo --status
+}
 # follow_log LOG DONE: print LOG from its start as it grows, and end at its end once the file DONE exists, so the
 # caller waits for the follower itself to have printed every last line.
 follow_log() {
@@ -420,9 +557,19 @@ if ! granted "$grants" && [[ -z "${CMUX_SCREEN_EVAL_IN_LAUNCHER:-}" ]]; then
   else
     app=$(bash "$here/launcher/install.sh" 2>"$launch/install.log") || install_status=$?
   fi
+  if [[ "$install_status" == 0 && "$seed_grants" == 1 ]]; then
+    # The fleet console step test person_guard.py uses (fleet_console_step); person_guard has already refused
+    # a person's Mac above, so this writes grants only on a dedicated fleet worker.
+    if [[ "${CMUX_CI_CONSOLE_SESSION:-}" == 1 && -n "${CMUX_CI_STEP_KEY:-}" ]]; then
+      seeded=$(bash "$here/launcher/seed-grants.sh" "$app" 2>&1)
+      echo "SCREEN-STREAM-EVAL-LAUNCHER-SEED $seeded"
+    else
+      echo "SCREEN-STREAM-EVAL-LAUNCHER-SEED skipped: seed-grants=1 runs only inside a fleet console step (CMUX_CI_CONSOLE_SESSION=1 with CMUX_CI_STEP_KEY)"
+    fi
+  fi
   if [[ "$install_status" == 0 ]]; then
-    # --request also lists the app under Privacy & Security, where the grant is made.
-    open -W -n -g -a "$app" --stdout "$launch/grants.json" --stderr "$launch/grants.err" --args --request \
+    launcher_mode=$(launcher_grants_mode)
+    open -W -n -g -a "$app" --stdout "$launch/grants.json" --stderr "$launch/grants.err" --args "$launcher_mode" \
       >"$launch/open.log" 2>&1 || echo "open exited $?" >>"$launch/open.log"
     grants=$(cat "$launch/grants.json" 2>/dev/null)
     echo "SCREEN-STREAM-EVAL-LAUNCHER app=$app grants=${grants:-none} open=$(tr '\n' ' ' <"$launch/open.log" | cut -c1-300) err=$(tr '\n' ' ' <"$launch/grants.err" 2>/dev/null | cut -c1-300)"
@@ -453,7 +600,11 @@ if ! granted "$grants" && [[ -z "${CMUX_SCREEN_EVAL_IN_LAUNCHER:-}" ]]; then
       fi
       exit "$status"
     fi
-    finish "this worker's step processes lack Screen Recording or Accessibility, and so does $app; grant both to it once at the console (System Settings > Privacy & Security, where it is listed) ($grants)"
+    if [[ "$launcher_mode" == --status ]]; then
+      finish "UNVERIFIED: this worker's step processes lack Screen Recording or Accessibility, and so does $app; not asked, since nobody answers a prompt on this screen (launcher --status only): at the console, run open -n -a \"$app\" --args --request once (it lists the app and asks), then grant both in System Settings > Privacy & Security ($grants)"
+    else
+      finish "this worker's step processes lack Screen Recording or Accessibility, and so does $app; grant both to it once at the console (System Settings > Privacy & Security, where it is listed) ($grants)"
+    fi
   else
     finish "the step's processes lack Screen Recording or Accessibility, and the launcher app did not install ($(tail -1 "$launch/install.log" 2>/dev/null))"
   fi
@@ -462,6 +613,13 @@ fi
 if ! granted "$grants"; then
   finish "the step's processes lack Screen Recording or Accessibility on this worker ($grants)"
   exit 3
+fi
+# granted-step=: that step's own run in place of the targets, inside this process's grants.
+if [[ -n "$granted_step" ]]; then
+  status=0
+  bash "$root/scripts/measure/$granted_step.sh" --granted "$granted_args" || status=$?
+  finish "granted-step=$granted_step: its own report holds the numbers (exit $status)"
+  exit "$status"
 fi
 # stage-table=: the stage ledger in place of the targets, both halves inside this process's grants.
 if [[ -n "$stage_table" ]]; then
@@ -503,6 +661,10 @@ except OSError as e:
     print(f"no answer: {e!r}")' "$lan" "$peer_port")"
   for _ in $(seq 1 360); do
     [[ -s "$work/peer/agent.json" ]] && break
+    if [[ -s "$work/peer/bye.json" ]]; then
+      finish "two Macs: the viewer Mac's step ended before it connected ($(cat "$work/peer/bye.json"); its own log says why)"
+      exit 4
+    fi
     # A server that could not bind (an address this Mac lacks, a port in use) ends at once: say so.
     if ! kill -0 "$server" 2>/dev/null; then
       finish "two Macs: the peer server on $lan:$peer_port stopped ($(tail -1 "$work/peer.log" 2>/dev/null))"
@@ -518,7 +680,33 @@ except OSError as e:
   export EVAL_BIND="$lan"
 fi
 # view VERB ARG... RAW: a target's view verb, on this Mac or (two Macs) on the viewer Mac.
+# Its stderr (on two Macs, the viewer Mac's, which peer.py relays) is kept in EVAL_STATE/view.err as
+# well, so view_why can put the reason in the err line: under the launcher app only stdout and
+# results.json leave the worker, and a bare "window 1 failed" hid why (ssqc-1141, 2026-11-28).
 view() {
+  local errf="$EVAL_STATE/view.err" vrc=0
+  : >"$errf"
+  view_run "$@" 2>"$errf" || vrc=$?
+  cat "$errf" >&2
+  return "$vrc"
+}
+# view_why: ": REASON" from the last view's stderr (its last lines, at most 600 characters, with no
+# pairing link, QR code or vnc:// password), or nothing. Error lines come first: osascript's
+# "-:START:END: execution error: ... (-NNNN)" and the target's "apple-high: ...; next: ..." lines
+# are what name the cause, and a bare tail hid them behind lines of AppleScript source, as
+# "window 1 failed: end repeat end tell return missing value end quality_item_of OSA" did
+# (ssqc-0001, 2026-11-30). With no error-shaped line, the last 6 lines as before.
+view_why() {
+  local errf="$EVAL_STATE/view.err" why clean errs
+  [[ -s "$errf" ]] || return 0
+  clean=$(LC_ALL=en_US.UTF-8 grep -v -E 'cmux-vnc://|[█▀▄]' "$errf" | sed -E 's#(vnc://[^:/@[:space:]]*:)[^@[:space:]]*@#\1***@#g')
+  errs=$(printf '%s\n' "$clean" | grep -E -i '(execution|syntax|script) error|error:|\(-[0-9]{3,5}\)|; next:|refused|not allowed|not authori[sz]ed|denied' | tail -n 3 || true)
+  [[ -n "$errs" ]] || errs=$(printf '%s\n' "$clean" | tail -n 6)
+  why=$(printf '%s\n' "$errs" | sed -E 's/^[[:space:]]+//' | tr '\n' ' ' | sed -E 's/ +$//' | cut -c1-600)
+  [[ -n "$why" ]] && printf ': %s' "$why"
+  return 0
+}
+view_run() {
   if [[ -n "$lan" ]]; then
     EVAL_PEER_STREAM_TOKEN="$EVAL_STATE/token" \
       CMUX_VNC_STREAM_LINK="$(grep -m1 -o 'cmux-vnc://pair[^ ]*' "$EVAL_STATE/host.log" 2>/dev/null)" \
@@ -548,7 +736,7 @@ with_offsets() {
 
 ran=0
 done_any=0
-IFS=',' read -r -a names <<<"$targets"
+IFS=',' read -r -a names < <(printf '%s\n' "$targets")
 for name in "${names[@]}"; do
   # results.json as it stands before each later target, so a run the step's timeout or a signal cuts
   # short in a slow target (iphone-sim builds an app) still hands back the targets before it; the
@@ -593,7 +781,7 @@ PY
   # What the target owes every run (its `caps` owes-* lines; eval.py OWED), written before the build
   # so a target whose build, host or scene fails still owes them and the run ends red, naming them.
   caps=$(bash "$script" caps 2>/dev/null || true)
-  sed -n 's/^owes-//p' <<<"$caps" >"$dir/owes"
+  sed -n 's/^owes-//p' < <(printf '%s\n' "$caps") >"$dir/owes"
 
   echo "SCREEN-STREAM-EVAL-STAGE $name build"
   if ! bash "$script" build >"$dir/build.log" 2>&1; then
@@ -609,10 +797,10 @@ PY
   # answers `caps` with nothing or an error and runs both stages. latency-only (iphone-sim: its
   # viewer has no passive window yet) is the other way round: latency, and no window or OCR repeats.
   window_only=0 latency_only=0
-  if grep -qx window-only <<<"$caps"; then
+  if grep -qx window-only < <(printf '%s\n' "$caps"); then
     window_only=1
     : >"$dir/window-only"
-  elif grep -qx latency-only <<<"$caps"; then
+  elif grep -qx latency-only < <(printf '%s\n' "$caps"); then
     latency_only=1
     : >"$dir/latency-only"
   fi
@@ -633,7 +821,7 @@ PY
     for input in pointer key; do
       raw="$EVAL_STATE/latency-$input.raw"
       rm -f "$raw" "$raw.first" "$raw.clock" "$raw.span"
-      view latency-view "$input" "$samples" "$raw" || err "latency $input failed"
+      view latency-view "$input" "$samples" "$raw" || err "latency $input failed$(view_why)"
       with_offsets "$raw" bash "$script" latency-report "$input" "$raw" "$dir/latency-$input.json" || err "latency $input: no report"
     done
   else
@@ -684,7 +872,7 @@ PY
     if why=$(host_start); then
       raw="$EVAL_STATE/window-$rep.raw"
       rm -f "$raw" "$raw.clock" "$raw.span"
-      view window-view "$window_s" "$dir/viewer-frame-$rep" "$go" "$raw" || err "window $rep failed"
+      view window-view "$window_s" "$dir/viewer-frame-$rep" "$go" "$raw" || err "window $rep failed$(view_why)"
       with_offsets "$raw" bash "$script" window-report "$raw" "$dir/window-$rep.json" || err "window $rep: no report"
     else
       err "host did not start for window $rep: $why"
@@ -730,15 +918,10 @@ print(f"{y} {x} {min(h, host[1] - y)} {min(w, host[0] - x)}")
 PY
       ); then
       # Same pixels on both sides, so no calibration: crop both to the text and compare them whole.
-      read -r cy cx ch cw <<<"$crop"
-      for side in host viewer; do
-        src="$dir/host-$rep.png"
-        [[ "$side" == viewer ]] && src="$dir/viewer-frame-$rep"
-        sips --cropOffset "$cy" "$cx" --cropToHeightWidth "$ch" "$cw" "$src" --out "$EVAL_STATE/ocr-$side-$rep.png" >/dev/null 2>&1 ||
-          err "ocr $rep: could not crop the $side image"
-      done
-      "$EVAL_BIN/screen-eval-ocr" "$EVAL_STATE/ocr-host-$rep.png" "$EVAL_STATE/ocr-viewer-$rep.png" "$dir/truth.txt" \
-        >"$dir/ocr-$rep.json" || err "ocr $rep failed"
+      # screen-eval-ocr cuts the decoded pixels itself (not sips: ocr.swift, --cut-host).
+      read -r cy cx ch cw < <(printf '%s\n' "$crop")
+      "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$dir/truth.txt" \
+        --cut-host "$cx,$cy,$cw,$ch" --cut-viewer "$cx,$cy,$cw,$ch" >"$dir/ocr-$rep.json" || err "ocr $rep failed"
       # The crop receipt: same pixels on both sides, sizes checked above.
       python3 -I "$here/same_pixels.py" "$dir/ocr-$rep.json" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$cx,$cy,$cw,$ch" ||
         err "ocr $rep: same-pixel receipt failed"
@@ -752,7 +935,7 @@ PY
       if crops=$(python3 -I "$here/ocr_calibration.py" "$dir/source-scene-$rep.json" "$raw.readiness.json" \
         "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$host_marker" "$viewer_marker" "$dir/ocr-calibration-$rep.json" \
         2>"$EVAL_STATE/ocr-calibration-$rep.err"); then
-        read -r host_crop viewer_crop <<<"$crops"
+        read -r host_crop viewer_crop < <(printf '%s\n' "$crops")
         "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$dir/truth.txt" \
           --host-crop "$host_crop" --viewer-crop "$viewer_crop" --calibration "$dir/ocr-calibration-$rep.json" \
           --source-geometry "$dir/source-scene-$rep.json" --readiness "$raw.readiness.json" >"$dir/ocr-$rep.json" ||
@@ -771,15 +954,11 @@ PY
       if crops=$(python3 -I "$here/rd_marker_calibration.py" calibrate "$dir/source-scene-$rep.json" "$EVAL_SCENE_NONCE" \
         "$dir/host-$rep.png" "$dir/viewer-frame-$rep" "$dir/ocr-calibration-$rep.json" "$EVAL_STATE/ocr-viewer-$rep.ppm" \
         2>"$EVAL_STATE/ocr-calibration-$rep.err"); then
-        read -r host_crop viewer_crop <<<"$crops"
-        IFS=, read -r cx cy cw ch <<<"$host_crop"
-        if sips --cropOffset "$cy" "$cx" --cropToHeightWidth "$ch" "$cw" "$dir/host-$rep.png" \
-          --out "$EVAL_STATE/ocr-host-$rep.png" >/dev/null 2>&1; then
-          "$EVAL_BIN/screen-eval-ocr" "$EVAL_STATE/ocr-host-$rep.png" "$EVAL_STATE/ocr-viewer-$rep.ppm" "$dir/truth.txt" \
-            >"$dir/ocr-$rep.json" || err "ocr $rep failed"
-        else
-          err "ocr $rep: could not crop the host image"
-        fi
+        # The viewer crop is the PPM calibrate wrote; the host screenshot is cut by screen-eval-ocr on
+        # its decoded pixels (not sips: ocr.swift, --cut-host), and the receipt checks the size it read.
+        read -r host_crop viewer_crop < <(printf '%s\n' "$crops")
+        "$EVAL_BIN/screen-eval-ocr" "$dir/host-$rep.png" "$EVAL_STATE/ocr-viewer-$rep.ppm" "$dir/truth.txt" \
+          --cut-host "$host_crop" >"$dir/ocr-$rep.json" || err "ocr $rep failed"
       fi
       # The receipt says not ready, and why, for every refusal above.
       python3 -I "$here/rd_marker_calibration.py" receipt "$dir/ocr-$rep.json" "$dir/ocr-calibration-$rep.json" ||

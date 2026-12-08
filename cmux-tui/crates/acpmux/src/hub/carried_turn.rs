@@ -1,7 +1,7 @@
 //! Part of `Hub`; see `hub/mod.rs`. A turn ends when its agent ends it (Leo, 2026-10-29: "why
-//! the fuck are you still depicted as thinking for 11 hours? This feels like we're not reading
-//! the data correctly. Because you're, like, you clearly just ended some fucking turns, and it
-//! still fucking shows this.").
+//! are you still depicted as thinking for 11 hours? This feels like we're not reading
+//! the data correctly. Because you're, like, you clearly just ended some turns, and it
+//! still shows this.").
 //!
 //! Claude Code runs a steer it had not read when its turn ended as a turn of its own. Its
 //! adapter now answers the turn's prompt at that end, marked `_meta.claude.carried: {seq,
@@ -457,7 +457,7 @@ impl Hub {
             {
                 tokio::time::sleep(std::time::Duration::from_millis(ms.min(60_000))).await;
             }
-            let result = match session.meta().agent_session_id {
+            let result = match session.read_meta(|m| m.agent_session_id.clone()) {
                 Some(sid) => {
                     let params =
                         json!({"sessionId": sid, "prompt": [], "_meta": {"carried": true}});
@@ -587,6 +587,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "carried_turn_tests.rs"]
 mod tests;

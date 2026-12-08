@@ -11,7 +11,7 @@ extension View {
 
     /// Glass capsule for banners, toasts and secondary CTAs.
     public func cmuxMobileGlassCapsule(interactive: Bool = false) -> some View {
-        cmuxMobileFloatingGlass(in: .capsule, interactive: interactive)
+        glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule)
     }
 
     /// The composer card: glass, radius 24, with a 1 pt `separator` stroke under
@@ -20,13 +20,13 @@ extension View {
         modifier(ComposerGlass())
     }
 
-    /// An inset input field background: the inset content level, radius 14, at least
+    /// An inset input field background: `surfaceRaised`, radius 14, at least
     /// 52 tall, growing with its text (Dynamic Type) so it never clips.
     public func cmuxMobileInputField() -> some View {
         padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(minHeight: theme.metrics.inputHeight)
-            .cmuxMobileContentSurface(.inset, in: .rect(cornerRadius: theme.metrics.inputRadius, style: .continuous))
+            .background(theme.colors.surfaceRaised, in: .rect(cornerRadius: theme.metrics.inputRadius, style: .continuous))
     }
 }
 
@@ -36,7 +36,7 @@ private struct ComposerGlass: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: theme.metrics.composerRadius, style: .continuous)
         content
-            .cmuxMobileFloatingGlass(in: shape)
+            .glassEffect(.regular, in: shape)
             .overlay {
                 if contrast == .increased {
                     shape.strokeBorder(theme.colors.separator, lineWidth: 1)
@@ -45,18 +45,21 @@ private struct ComposerGlass: ViewModifier {
     }
 }
 
-/// Code entry boxes driven by one hidden `TextField` (SPEC 5.4, 5.6). Six
-/// letters and digits for email codes; `groups: [4, 4]` with a dash for Mac
-/// pairing. The keyboard follows ``CodeEntryCharacters/keyboard``, and typed,
-/// pasted or autofilled text goes through
-/// ``CodeEntryCharacters/normalized(_:length:)``.
+/// Code entry boxes driven by one invisible text field laid over them
+/// (``CodeField``; SPEC 5.4, 5.6). Six letters and digits for email codes;
+/// `groups: [4, 4]` with a dash for Mac pairing. The keyboard follows
+/// ``CodeEntryCharacters/keyboard``; typed or autofilled text goes through
+/// ``CodeEntryCharacters/normalized(_:length:)``, and a paste (a hold on the
+/// boxes, Command-V, VoiceOver's Edit rotor) through
+/// ``CodeEntryCharacters/pasted(_:into:length:)``. Put a ``CodePasteButton``
+/// under them for the visible Paste.
 public struct CodeBoxes: View {
     @Binding var text: String
     let groups: [Int]
     let characters: CodeEntryCharacters
     let contentType: UITextContentType?
     var boxSize: CGSize
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
     /// The boxes grow with the digits' text style.
     @ScaledMetric(relativeTo: .title2) private var scale: CGFloat = 1
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -88,52 +91,39 @@ public struct CodeBoxes: View {
     }
 
     public var body: some View {
-        ZStack {
-            TextField("", text: Binding(get: { text }, set: { newValue in
-                text = characters.normalized(newValue, length: length)
-            }))
-            .textContentType(contentType)
-            .keyboardType(characters.keyboard)
-            .textInputAutocapitalization(.characters)
-            .autocorrectionDisabled()
-            .focused($isFocused)
-            .frame(width: 1, height: 1)
-            .opacity(0.02)
-            .accessibilityLabel(Text("Code"))
-            // The normalized code (what the boxes show), not the raw field text.
-            .accessibilityValue(Text(verbatim: text))
-
-            Group {
-                if dynamicTypeSize.isAccessibilitySize, groups.count == 1, length.isMultiple(of: 2) {
-                    // Accessibility sizes: two rows (three and three for a code).
-                    VStack(spacing: theme.metrics.codeBoxGap) {
-                        ForEach(0..<2, id: \.self) { row in
-                            HStack(spacing: theme.metrics.codeBoxGap) {
-                                ForEach((row * length / 2)..<((row + 1) * length / 2), id: \.self) { index in
-                                    box(at: index)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    HStack(spacing: theme.metrics.codeBoxGap) {
-                        ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, count in
-                            if groupIndex > 0 {
-                                Text(verbatim: "-").font(theme.type.body).foregroundStyle(theme.colors.label3)
-                            }
-                            let start = groups.prefix(groupIndex).reduce(0, +)
-                            ForEach(start..<(start + count), id: \.self) { index in
+        Group {
+            if dynamicTypeSize.isAccessibilitySize, groups.count == 1, length.isMultiple(of: 2) {
+                // Accessibility sizes: two rows (three and three for a code).
+                VStack(spacing: theme.metrics.codeBoxGap) {
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: theme.metrics.codeBoxGap) {
+                            ForEach((row * length / 2)..<((row + 1) * length / 2), id: \.self) { index in
                                 box(at: index)
                             }
                         }
                     }
                 }
+            } else {
+                HStack(spacing: theme.metrics.codeBoxGap) {
+                    ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, count in
+                        if groupIndex > 0 {
+                            Text(verbatim: "-").font(theme.type.body).foregroundStyle(theme.colors.label3)
+                        }
+                        let start = groups.prefix(groupIndex).reduce(0, +)
+                        ForEach(start..<(start + count), id: \.self) { index in
+                            box(at: index)
+                        }
+                    }
+                }
             }
-            .contentShape(.rect)
-            .onTapGesture { isFocused = true }
-            .accessibilityHidden(true)
         }
-        .onAppear { isFocused = true }
+        .accessibilityHidden(true)
+        // The field over the boxes takes their touches: a tap focuses it, a hold
+        // shows Paste. VoiceOver reads it as the "Code" text field, its value
+        // the code the boxes show.
+        .overlay {
+            CodeField(text: $text, isFocused: $isFocused, characters: characters, length: length, contentType: contentType)
+        }
     }
 
     private func box(at index: Int) -> some View {
@@ -144,7 +134,7 @@ public struct CodeBoxes: View {
             .font(theme.type.codeDigit)
             .foregroundStyle(theme.colors.label)
             .frame(width: scaledBox.width, height: scaledBox.height)
-            .cmuxMobileContentSurface(.inset, in: .rect(cornerRadius: theme.metrics.codeBoxRadius, style: .continuous))
+            .background(theme.colors.surfaceRaised, in: .rect(cornerRadius: theme.metrics.codeBoxRadius, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: theme.metrics.codeBoxRadius, style: .continuous)
                     .strokeBorder(theme.colors.label, lineWidth: isCurrent ? 2 : 0)

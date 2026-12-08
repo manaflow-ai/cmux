@@ -1,6 +1,6 @@
 // Prompts sent while the pane has no link to acpmux (a reconnect, a daemon restart, the first
-// moments of a launch). Leo, 2026-11-22: "FUCKING RECONNECTING JUST LET ME SEND WHY WOULD IT
-// FUCKING BLOCK SENDS IN THE FIRST PLACE STUPID STUPID FUCKING DESIGN". Before, Send did nothing
+// moments of a launch). Leo, 2026-11-22: "Reconnecting just let me send why would it
+// block sends in the first place stupid stupid design". Before, Send did nothing
 // while the link was down: the composer kept the text and said nothing.
 //
 // Now Send always takes the prompt: it leaves the composer at once and shows in the transcript as
@@ -14,7 +14,7 @@
 // the same prompt id again and forgets it at acpmux's acknowledgement).
 import type { ComposerAttachment } from "./attachments";
 import { onDraftActionsChanged } from "./composerDraft";
-import { attachedImages, sentPromptShape } from "./direct";
+import { sentRowContent } from "./direct";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import type { UnsentPromptRecord, UnsentPromptStore } from "./unsentPrompts";
 
@@ -164,19 +164,13 @@ export function offlineRecord(send: OfflineSend): UnsentPromptRecord {
 /// A queued prompt as its transcript row: the user's message, pending, under the id the client's
 /// own send draws it under (`local-<promptId>`).
 export function offlineRow(send: OfflineSend): AcpmuxRow {
-  const { inline, text, pasted } = sentPromptShape(send.text, send.attachments, { dropped: () => false });
   return {
     id: `local-${send.id}`,
     version: 0,
     at: send.at,
     kind: "user",
-    text,
+    ...sentRowContent(send.text, send.attachments),
     promptId: send.id,
-    ...(pasted.length ? { pasted } : {}),
-    ...(inline ? { inlineParts: inline.parts } : {}),
-    ...(send.attachments.length
-      ? { images: attachedImages(send.attachments), retryAttachments: send.attachments }
-      : {}),
     pending: true,
   };
 }

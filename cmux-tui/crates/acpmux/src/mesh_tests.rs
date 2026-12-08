@@ -64,3 +64,18 @@ fn backoff_doubles_to_its_cap_and_starts_over_after_a_success() {
     b.next_wait();
     assert!(b.next_wait() <= Duration::MAX);
 }
+
+#[test]
+fn a_heartbeat_lists_as_many_sessions_as_the_hub_names() {
+    // An older hub names no bound and took 256: listing more would refuse the whole heartbeat.
+    let old: HeartbeatReply =
+        serde_json::from_value(json!({"daemonId": "d", "ttlSeconds": 30})).expect("old reply");
+    assert_eq!(old.max_sessions, None);
+    assert_eq!(heartbeat_session_limit(old.max_sessions), MAX_HEARTBEAT_SESSIONS);
+    let new: HeartbeatReply =
+        serde_json::from_value(json!({"daemonId": "d", "ttlSeconds": 30, "maxSessions": 1024}))
+            .expect("new reply");
+    assert_eq!(heartbeat_session_limit(new.max_sessions), 1024);
+    assert_eq!(heartbeat_session_limit(Some(0)), 1);
+    assert_eq!(heartbeat_session_limit(Some(u64::MAX)), MAX_HEARTBEAT_SESSIONS_CEILING);
+}

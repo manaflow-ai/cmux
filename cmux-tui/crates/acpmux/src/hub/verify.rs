@@ -1,5 +1,5 @@
 //! Part of `Hub`; see `hub/mod.rs`. Harness-level verification of every edit (Leo, 2026-11-24:
-//! "let's RFD AND FUCKING GOOOOO", harness magic): when a session's edit tool calls complete,
+//! "let's rfd and gooooo", harness magic): when a session's edit tool calls complete,
 //! the daemon, with no model tokens, waits for [`DEBOUNCE`] after the last edit (and for the
 //! turn's tools to be done), runs a fast, bounded, niced check chosen by the touched files'
 //! language in the session's folder, and tells the agent only about errors that are NEW.
@@ -577,7 +577,7 @@ impl Hub {
         if !enabled() {
             return;
         }
-        let cwd = session.meta().cwd.clone();
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let mut files: Vec<PathBuf> =
             paths.iter().filter_map(|p| canonical_path(p, Some(&cwd))).map(PathBuf::from).collect();
         let e = entry(&session.id);
@@ -786,6 +786,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "verify_tests.rs"]
 mod tests;

@@ -5,6 +5,7 @@
 //! that drops stops the shares it served: the hub does not replay a revocation pushed while no
 //! socket listened. A daemon that stops leaves them running for the next daemon to adopt.
 
+use super::hub_read::{self, BACKGROUND, WAITED_ON};
 use super::records::{self, Record};
 use super::route::{self, Consent, Route};
 use super::state::Shared;
@@ -74,8 +75,8 @@ pub(crate) fn run(shared: &Arc<Shared>, stop: &CancellationToken) {
             link.detail = None;
             link.code = None;
             link.retry_at_ms = None;
+            link.screen_share_sent = None;
         });
-        send_screen_share(shared, None);
         match hold_while_signed_in(shared, stop) {
             Hold::Stopping => return,
             Hold::Fatal(why) => {
@@ -97,9 +98,10 @@ pub(crate) fn run(shared: &Arc<Shared>, stop: &CancellationToken) {
 /// or the daemon stops.
 fn hold_while_signed_in(shared: &Arc<Shared>, stop: &CancellationToken) -> Hold {
     let mut wait = LINK_FIRST;
+    let mut sent_status = None;
     loop {
         let started = Instant::now();
-        let held = hold_socket(shared, stop);
+        let held = hold_socket(shared, stop, &mut sent_status);
         shared.update_link(|link| link.state = "offline");
         if stop.is_cancelled() {
             // A handoff: the shares keep running for the next daemon.
@@ -197,25 +199,41 @@ fn register(shared: &Arc<Shared>) -> Res<()> {
     Ok(())
 }
 
-/// `PUT /v1/devices/:id/screen-share` with the machine's screen-share status, when there is one
-/// and it differs from `sent`. The status sent.
-fn send_screen_share(shared: &Shared, sent: Option<&Value>) -> Option<Value> {
-    let status = helper::status(&shared.home)?;
-    if sent == Some(&status) {
-        return Some(status);
+/// Publish a fresh status on change. Keep only the last successful report so a failed PUT is
+/// retried, even after the socket reconnects.
+pub(super) fn send_screen_share(shared: &Shared, sent: &mut Option<Value>) {
+    let Some(status) = shared.screen_share() else { return };
+    if sent.as_ref().is_some_and(|previous| same_screen_share(previous, &status)) {
+        return;
     }
     let hub = shared.hub();
     let path = format!("/v1/devices/{}/screen-share", hub.device.id);
     let result = hub.call("PUT", &path, Some(&status));
-    if let Err(e) = &result {
-        tracing::info!("{LOG}: screen-share status not sent: {e}");
-    }
     shared.update_link(|link| link.screen_share_sent = Some(result.is_ok()));
-    result.ok().map(|_| status)
+    match result {
+        Ok(_) => *sent = Some(status),
+        Err(e) => tracing::info!("{LOG}: screen-share status not sent: {e}"),
+    }
+}
+
+fn same_screen_share(previous: &Value, status: &Value) -> bool {
+    let Some((previous, status)) = previous.as_object().zip(status.as_object()) else {
+        return false;
+    };
+    // The daemon's readback keeps the new check time. Avoid broadcasting devices.changed
+    // to every viewer when a fresh probe found the same grants and console session.
+    previous
+        .iter()
+        .filter(|(key, _)| *key != "checkedAtMs")
+        .eq(status.iter().filter(|(key, _)| *key != "checkedAtMs"))
 }
 
 /// Holds one User DO socket until it closes; handles its pushes.
-fn hold_socket(shared: &Arc<Shared>, stop: &CancellationToken) -> Res<()> {
+fn hold_socket(
+    shared: &Arc<Shared>,
+    stop: &CancellationToken,
+    sent_status: &mut Option<Value>,
+) -> Res<()> {
     let hub = shared.hub();
     let mut ws = hub.user_socket()?;
     shared.update_link(|link| {
@@ -226,10 +244,10 @@ fn hold_socket(shared: &Arc<Shared>, stop: &CancellationToken) -> Res<()> {
     // An app that asked for the identity before the daemon signed in (or before a new device)
     // runs another one; this tells it to take the daemon's.
     shared.announce_online();
-    refresh_devices(shared);
+    refresh_devices_later(shared);
     // Within the hub's offline grace: the shares a daemon left running that ended meanwhile.
     check_adopted(shared);
-    let mut sent_status = helper::status(&shared.home);
+    send_screen_share(shared, sent_status);
     let mut last_ping = Instant::now();
     // The last ping and whether anything arrived after it: a socket that dropped without a FIN
     // (a NAT or Wi-Fi change) still takes writes, so only a missing pong says it is gone.
@@ -252,7 +270,7 @@ fn hold_socket(shared: &Arc<Shared>, stop: &CancellationToken) -> Res<()> {
             last_ping = Instant::now();
             ping_at = Some(last_ping);
             heard_after_ping = false;
-            sent_status = send_screen_share(shared, sent_status.as_ref()).or(sent_status);
+            send_screen_share(shared, sent_status);
         }
         let message = ws.recv(Duration::from_secs(1))?;
         if message.is_some() {
@@ -283,11 +301,44 @@ pub(crate) fn pong_overdue(since_ping: Option<Duration>, heard_after_ping: bool)
     !heard_after_ping && since_ping.is_some_and(|since| since > PONG_WAIT)
 }
 
-/// `GET /v1/devices`: the platform of each device, to route tickets.
-fn refresh_devices(shared: &Shared) {
-    match shared.hub().call("GET", "/v1/devices", None) {
-        Ok(devices) => shared.set_devices(&devices),
+/// `GET /v1/devices`: the platform of each device, to route tickets, read again after a
+/// timeout or a cut-off answer (`hub_read`) with `waits` between the tries. A list that could not
+/// be read leaves the one before it; a read that ends after a newer one does not replace it.
+fn refresh_devices(shared: &Shared, waits: &[std::time::Duration]) {
+    let n = shared.with_device_reads(hub_read::DeviceReads::start);
+    let hub = shared.hub();
+    match hub_read::retry("device list", waits, || hub.call("GET", "/v1/devices", None)) {
+        Ok(devices) => {
+            if shared.with_device_reads(|reads| reads.apply(n)) {
+                shared.set_devices(&devices);
+            }
+        }
         Err(e) => tracing::info!("{LOG}: device list not read: {e}"),
+    }
+}
+
+/// [`refresh_devices`] off the socket thread, so a slow read (the client's bound is 30 s) never
+/// holds the pings and the host tickets behind it. Asks while a read runs make one more read
+/// after it: a burst of `devices.changed` (each Mac of the account that reconnects sends one)
+/// is two reads, not one each.
+fn refresh_devices_later(shared: &Arc<Shared>) {
+    if !shared.with_device_reads(hub_read::DeviceReads::ask) {
+        return;
+    }
+    let reader = shared.clone();
+    let spawned = std::thread::Builder::new().name("share-host-devices".into()).spawn(move || {
+        loop {
+            refresh_devices(&reader, BACKGROUND);
+            if !reader.with_device_reads(hub_read::DeviceReads::finished) {
+                return;
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        // No thread: read here, as before, and leave the reads' state free for the next ask.
+        tracing::info!("{LOG}: device reader not started ({e}); reading here");
+        refresh_devices(shared, WAITED_ON);
+        while shared.with_device_reads(hub_read::DeviceReads::finished) {}
     }
 }
 
@@ -323,7 +374,7 @@ pub(crate) fn handle_push(shared: &Arc<Shared>, text: &str, consent: impl FnOnce
             shared.relay(text);
         }
         "devices.changed" => {
-            refresh_devices(shared);
+            refresh_devices_later(shared);
             shared.relay(text);
         }
         // Not relayed to the app: the approval is this daemon's to admit.
@@ -432,7 +483,8 @@ fn decide(shared: &Shared, push: &Value, consent: impl FnOnce() -> Consent) -> D
     };
     let mut platform = shared.platform_of(&ticket.peer_id);
     if platform.is_none() {
-        refresh_devices(shared);
+        // A ticket waits on this one: read now, with one more try after a timeout.
+        refresh_devices(shared, WAITED_ON);
         platform = shared.platform_of(&ticket.peer_id);
     }
     // The person's own device, as the hub authenticated it, needs no consent on this Mac (the
@@ -530,7 +582,9 @@ fn check_adopted(shared: &Arc<Shared>) {
     let _ = std::thread::Builder::new().name("share-host-adopt".into()).spawn(move || {
         for record in live {
             let path = format!("/v1/sessions/{}/ice", record.session_id);
-            match hub.call("POST", &path, Some(&json!({}))) {
+            match hub_read::retry("adoption check", BACKGROUND, || {
+                hub.call("POST", &path, Some(&json!({})))
+            }) {
                 Ok(_) => tracing::info!("{LOG}: session {} adopted", record.session_id),
                 Err(e) if not_active(&*e) => {
                     tracing::info!("{LOG}: session {} ended meanwhile; stopped", record.session_id);
@@ -551,7 +605,7 @@ pub(crate) fn not_active(e: &(dyn std::error::Error + Send + Sync + 'static)) ->
 fn end_later(hub: Arc<Hub>, id: &str, reason: &'static str) {
     let id = id.to_owned();
     let _ = std::thread::Builder::new().name("share-host-end".into()).spawn(move || {
-        if let Err(e) = hub.end(&id, reason) {
+        if let Err(e) = hub_read::retry("end", BACKGROUND, || hub.end(&id, reason)) {
             tracing::info!("{LOG}: end not sent: {e}");
         }
     });

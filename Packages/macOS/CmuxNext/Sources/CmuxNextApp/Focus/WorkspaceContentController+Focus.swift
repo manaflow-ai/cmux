@@ -67,12 +67,40 @@ extension WorkspaceContentController {
         }
         let screens = layoutModel.screens.map { screen -> [FocusTopology.Column] in
             switch screen.layout {
-            case .splits(let root): [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue))]
+            case .splits(let root):
+                [FocusTopology.Column(id: screen.id.rawValue, panes: root.panes.map(\.rawValue),
+                                      siblings: Self.closeSiblings(of: [root]))]
             case .columns:
-                screen.layout.visualColumns.map { FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue)) }
+                screen.layout.visualColumns.map {
+                    FocusTopology.Column(id: $0.id.rawValue, panes: $0.root.panes.map(\.rawValue),
+                                         siblings: Self.closeSiblings(of: $0.trees))
+                }
             }
         }
         return FocusTopology(workspace: workspace.id, panes: panes, screens: screens)
+    }
+
+    /// Maps each pane leaf in `trees` to the first leaf of its direct split sibling subtree,
+    /// matching `cmux-tui-core` `sibling_of` and `cmux-layout-reducer` `pane_close::parent`.
+    private static func closeSiblings(of trees: [SplitNode]) -> [String: String] {
+        var result: [String: String] = [:]
+        for tree in trees { collectCloseSiblings(of: tree, into: &result) }
+        return result
+    }
+
+    private static func collectCloseSiblings(of node: SplitNode, into result: inout [String: String]) {
+        guard case let .split(_, _, _, a, b) = node else { return }
+        if case let .leaf(pane) = a { result[pane.rawValue] = firstPane(of: b) }
+        else { collectCloseSiblings(of: a, into: &result) }
+        if case let .leaf(pane) = b { result[pane.rawValue] = firstPane(of: a) }
+        else { collectCloseSiblings(of: b, into: &result) }
+    }
+
+    private static func firstPane(of node: SplitNode) -> String {
+        switch node {
+        case let .leaf(pane): pane.rawValue
+        case let .split(_, _, _, a, _): firstPane(of: a)
+        }
     }
 
     /// The shown workspace's focus history, newest first (focus.md 4a).
@@ -106,6 +134,7 @@ extension WorkspaceContentController {
     /// shows that now, not at its store observation a turn later, and the focus reducer gives the stand-in's successor
     /// (the pane it was split from) the focus at once: the next key never acts on the closed stand-in (P0 STATUS 1584).
     func showCancelledCreation() {
+        LayoutSizingBatch.cancelPendingSplitSizing(in: layoutModel)
         if panes.values.contains(where: { daemon.store.pane($0.pane.handle) == nil }) { applyCurrent() }
     }
 

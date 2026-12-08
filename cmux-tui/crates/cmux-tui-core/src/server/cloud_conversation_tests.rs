@@ -9,6 +9,7 @@ use super::super::tests::captured_writer;
 use super::super::*;
 use crate::cloud_conversations::testing::{FakeBackend, wait_until};
 use crate::cloud_conversations::{CloudConversations, CloudError, ServiceOptions};
+use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 
 const CONV: &str = "conv_0123456789ABCDEFGHJKMNPQRS";
 const ME: &str = "user_00000000000000000001";
@@ -38,7 +39,7 @@ fn cloud_mux_with(
     assert!(
         mux.install_cloud_conversations(CloudConversations::with_options(backend.clone(), options))
     );
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, client, backend)
 }
 
@@ -92,7 +93,7 @@ fn capability_is_advertised_only_with_a_cloud_transport() {
     assert!(capabilities.iter().any(|value| value == "local-conversations-v1"));
 
     let bare = Mux::new_for_test("no-cloud", crate::SurfaceOptions::default());
-    let local = bare.control_clients.register(ClientTransport::Unix, writer());
+    let local = bare.control_clients().register(ClientTransport::Unix, writer());
     let identity = run(&bare, local, json!({"cmd":"identify"})).unwrap();
     assert!(
         !identity["capabilities"]
@@ -133,7 +134,7 @@ fn session_lease_round_trips_without_echoing_the_token() {
 #[test]
 fn every_command_requires_a_trusted_local_connection() {
     let (mux, _, backend) = cloud_mux();
-    let remote = mux.control_clients.register(ClientTransport::WebSocket, writer());
+    let remote = mux.control_clients().register(ClientTransport::WebSocket, writer());
     for request in [
         json!({"cmd":"cloud-session-status"}),
         json!({"cmd":"cloud-session-set","api_base_url":"https://api.cmux.test","access_token":"t","expires_at":1}),
@@ -287,7 +288,7 @@ fn a_connection_bound_to_an_agent_cannot_use_the_humans_cloud_session() {
     let minted =
         run(&mux, client, json!({"cmd":"conversation-agent-token","participant":"agent_mux"}))
             .unwrap();
-    let agent = mux.control_clients.register(ClientTransport::Unix, writer());
+    let agent = mux.control_clients().register(ClientTransport::Unix, writer());
     run(
         &mux,
         agent,
@@ -357,7 +358,7 @@ fn a_later_subscriber_gets_the_current_state_and_a_state_event_after_its_reply()
             .any(|event| event["event"] == "cloud-subscription-state" && event["state"] == "live")
     });
 
-    let second = mux.control_clients.register(ClientTransport::Unix, writer());
+    let second = mux.control_clients().register(ClientTransport::Unix, writer());
     let _ = cloud_events(&events);
     let subscribed = reply(
         &mux,
@@ -613,7 +614,7 @@ fn typing_goes_out_as_the_owners_typing_frame_on_the_shared_socket() {
             .collect()
     };
     let frame = |on: bool| json!({"t":"typing","on":on,"conversation":CONV});
-    let writer_client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let writer_client = mux.control_clients().register(ClientTransport::Unix, writer());
     for (n, on) in [true, false, true].into_iter().enumerate() {
         let sent = run(
             &mux,
@@ -741,7 +742,7 @@ fn presence_goes_out_as_the_owners_presence_set_frame_on_the_shared_socket() {
     wire.push_text(welcome());
     run(&mux, client, json!({"cmd":"cloud-conversation-subscribe","conversation":CONV})).unwrap();
     // Another subscriber keeps the socket when `client` unsubscribes.
-    let other = mux.control_clients.register(ClientTransport::Unix, writer());
+    let other = mux.control_clients().register(ClientTransport::Unix, writer());
     run(&mux, other, json!({"cmd":"cloud-conversation-subscribe","conversation":CONV})).unwrap();
     let mut seen = Vec::new();
     wait_until("the socket to go live", || {
@@ -766,8 +767,8 @@ fn presence_goes_out_as_the_owners_presence_set_frame_on_the_shared_socket() {
         .unwrap();
         assert_eq!(sent["conversation"], CONV, "{sent}");
     };
-    let first = mux.control_clients.register(ClientTransport::Unix, writer());
-    let second = mux.control_clients.register(ClientTransport::Unix, writer());
+    let first = mux.control_clients().register(ClientTransport::Unix, writer());
+    let second = mux.control_clients().register(ClientTransport::Unix, writer());
     view(first, true);
     wait_until("the viewing frame", || !frames(&wire).is_empty());
     // A second viewer, and the first one leaving, change nothing upstream.
@@ -849,7 +850,7 @@ fn the_owners_presence_reaches_the_socket_subscribers_that_asked_for_it() {
 
     // A subscribe (a page that lost events subscribes again) replays the
     // current set after its reply, without waiting for a change.
-    let again = mux.control_clients.register(ClientTransport::Unix, writer());
+    let again = mux.control_clients().register(ClientTransport::Unix, writer());
     let subscribed = reply(
         &mux,
         again,
@@ -1205,7 +1206,7 @@ fn a_refused_inbox_page_leaves_the_cloud_rows_unavailable() {
 #[test]
 fn a_closed_frontend_connection_takes_its_feed_presence_with_it() {
     let (mux, client, _backend) = cloud_mux();
-    let other = mux.control_clients.register(ClientTransport::Unix, writer());
+    let other = mux.control_clients().register(ClientTransport::Unix, writer());
     mux.feed_client().set_presence(client, true);
     mux.feed_client().set_presence(other, true);
     assert!(disconnect_client(&mux, client, false));

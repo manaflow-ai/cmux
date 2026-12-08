@@ -5,6 +5,75 @@
 use super::*;
 
 wire_op! {
+    /// Set the team's own monthly hard cap (team admins): `cap_usd` as a total (for automations, the lower of it and the deployment ceiling), or `overage_usd` past the plan's pool (null = overage off).
+    UsageCapSetOp {
+        name: "usage.cap.set",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:UsageMeterDO",
+        risk: "money",
+        principals: [Session],
+        params: UsageCapSetParams,
+        result: UsageCapSetResult,
+        error: UsageCapSetError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UsageCapSetParams {
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub cap_usd: Option<Option<WireNumber>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub overage_usd: Option<Option<WireNumber>>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UsageCapSetResult {
+    pub owner: Option<TeamId>,
+    pub team_cap_usd: Option<WireNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub overage_usd: Option<Option<WireNumber>>,
+}
+
+wire_errors! {
+    /// The error codes usage.cap.set declares.
+    UsageCapSetError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        TeamRolesRequired = "team.roles_required",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// This month's automation usage of the caller's team, its cost estimate and the hard cap that stops runs.
+    UsageSummaryOp {
+        name: "usage.summary",
+        class: Read,
+        idempotency: Forbidden,
+        owner: "cloud:UsageMeterDO",
+        risk: "read",
+        principals: [Session, Install],
+        params: UsageSummaryParams,
+        result: UsageSummary,
+        error: UsageSummaryError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UsageSummaryParams {}
+
+wire_errors! {
+    /// The error codes usage.summary declares.
+    UsageSummaryError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+    }
+}
+
+wire_op! {
     /// Create or refresh the caller's user record from the Stack session.
     UserEnsureOp {
         name: "user.ensure",

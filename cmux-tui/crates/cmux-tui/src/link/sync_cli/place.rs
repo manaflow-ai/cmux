@@ -18,6 +18,14 @@ use sha2::{Digest as _, Sha256};
 /// An open folder.
 pub(super) struct Dir(OwnedFd);
 
+/// A regular file's or symlink's size, mtime (ns), and (device, inode) from [`Dir::entry_meta`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Meta {
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub id: (u64, u64),
+}
+
 /// What [`Dir::entry`] found at a name.
 pub(super) enum Entry {
     Missing,
@@ -129,13 +137,12 @@ impl Dir {
         }
     }
 
-    /// The names in this folder (never `.` or `..`), read through this
-    /// handle: whatever is swapped in at its path since it was opened is
-    /// never listed.
-    pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
+    /// Streams every name in this folder (never `.` or `..`) through this handle.
+    pub(super) fn for_each_name(
+        &self,
+        mut visit: impl FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         let dot = c_name(".")?;
-        // A descriptor of its own for the stream (`fdopendir` takes it), so
-        // its offset is not this handle's.
         // SAFETY: a valid descriptor and C string; the result is checked.
         let fd = check(unsafe {
             libc::openat(
@@ -153,29 +160,39 @@ impl Dir {
             return Err(error);
         }
         let stream = Stream(stream);
-        let mut names = Vec::new();
         loop {
             clear_errno();
             // SAFETY: the stream is open and only this loop reads it.
             let entry = unsafe { libc::readdir(stream.0) };
             if entry.is_null() {
                 let error = io::Error::last_os_error();
-                if error.raw_os_error().unwrap_or(0) == 0 {
-                    return Ok(names);
-                }
-                return Err(error);
+                return if error.raw_os_error().unwrap_or(0) == 0 { Ok(()) } else { Err(error) };
             }
-            // SAFETY: `d_name` is the entry's NUL-terminated name, valid
-            // until the next `readdir`, and copied before it.
+            // SAFETY: `d_name` is NUL-terminated and valid until the next `readdir`.
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
             if name != b"." && name != b".." {
-                names.push(OsString::from_vec(name.to_vec()));
+                visit(name)?;
             }
         }
     }
 
+    /// The names in this folder (never `.` or `..`), read through this handle.
+    pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
+        let mut names = Vec::new();
+        self.for_each_name(|name| {
+            names.push(OsString::from_vec(name.to_vec()));
+            Ok(())
+        })?;
+        Ok(names)
+    }
+
     /// What is at `name`, without following a symlink.
     pub(super) fn entry(&self, name: &str) -> io::Result<Entry> {
+        self.entry_meta(name).map(|(entry, _)| entry)
+    }
+
+    /// [`Dir::entry`] and, for a regular file or symlink, its stat fields from the same `fstatat`.
+    pub(super) fn entry_meta(&self, name: &str) -> io::Result<(Entry, Option<Meta>)> {
         let c = c_name(name)?;
         // SAFETY: zeroed stat is a valid out value.
         let mut stat: libc::stat = unsafe { std::mem::zeroed() };
@@ -184,16 +201,21 @@ impl Dir {
             libc::fstatat(self.0.as_raw_fd(), c.as_ptr(), &mut stat, libc::AT_SYMLINK_NOFOLLOW)
         };
         match check(result) {
-            Ok(_) => Ok(match stat.st_mode & libc::S_IFMT {
-                libc::S_IFREG => {
-                    // mode_t is u16 on macOS and u32 on Linux.
-                    Entry::File { mode: widen(stat.st_mode & 0o7777) }
-                }
-                libc::S_IFDIR => Entry::Dir,
-                libc::S_IFLNK => Entry::Link,
-                _ => Entry::Other,
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Entry::Missing),
+            Ok(_) => {
+                let mtime_ns =
+                    stat.st_mtime.saturating_mul(1_000_000_000).saturating_add(stat.st_mtime_nsec);
+                let id = (widen_u64(stat.st_dev), widen_u64(stat.st_ino));
+                Ok(match stat.st_mode & libc::S_IFMT {
+                    libc::S_IFREG => {
+                        let meta = Meta { size: widen_u64(stat.st_size), mtime_ns, id };
+                        (Entry::File { mode: widen(stat.st_mode & 0o7777) }, Some(meta))
+                    }
+                    libc::S_IFDIR => (Entry::Dir, None),
+                    libc::S_IFLNK => (Entry::Link, Some(Meta { size: 0, mtime_ns, id })),
+                    _ => (Entry::Other, None),
+                })
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((Entry::Missing, None)),
             Err(error) => Err(error),
         }
     }

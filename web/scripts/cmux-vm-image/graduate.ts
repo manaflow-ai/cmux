@@ -129,22 +129,26 @@ export function graduatedCheckCommand(g: Graduated): string {
  * has does not stop the bake: the batch retries one name at a time and a name that still fails is reported. A name
  * with a check (GRADUATED_APT_CHECKS) must then run, or the command exits 1 and the bake stops.
  */
-export function graduatedInstallCommand(g: Graduated, aptUpdate: string): string {
+export function graduatedInstallCommand(g: Graduated, aptUpdate: string, pinned: ReadonlySet<string> = new Set()): string {
   const parts: string[] = [];
-  if (g.apt.length > 0) {
+  // Names the lock pins (apt.ubuntu.graduated) were installed by content before this step (bake.ts installGraduated);
+  // only a name graduated since the last lock regeneration still reads the live index here.
+  const live = g.apt.filter((n) => !pinned.has(n));
+  if (live.length > 0) {
     const one = "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends";
     parts.push(
-      `${aptUpdate}; ${one} ${g.apt.join(" ")} >/tmp/graduated-apt.log 2>&1 || for n in ${g.apt.join(" ")}; do ${one} "$n" >>/tmp/graduated-apt.log 2>&1 || echo "graduated: apt $n did not install"; done`,
+      `${aptUpdate}; ${one} ${live.join(" ")} >/tmp/graduated-apt.log 2>&1 || for n in ${live.join(" ")}; do ${one} "$n" >>/tmp/graduated-apt.log 2>&1 || echo "graduated: apt $n did not install"; done`,
     );
-    for (const n of g.apt) if (GRADUATED_APT_AFTER[n]) parts.push(`${GRADUATED_APT_AFTER[n]} || echo "graduated: wiring ${n} failed"`);
   }
+  for (const n of g.apt) if (GRADUATED_APT_AFTER[n]) parts.push(`${GRADUATED_APT_AFTER[n]} || echo "graduated: wiring ${n} failed"`);
   if (g.npm.length > 0) {
     const one = "npm i -g --no-audit --no-fund --no-update-notifier";
     parts.push(`${one} ${g.npm.join(" ")} >/tmp/graduated-npm.log 2>&1 || for n in ${g.npm.join(" ")}; do ${one} "$n" >>/tmp/graduated-npm.log 2>&1 || echo "graduated: npm $n did not install"; done`);
   }
   const check = graduatedCheckCommand(g);
-  if (check) parts.push(`{ ${check}; } || { tail -20 /tmp/graduated-apt.log; exit 1; }`);
-  parts.push(`echo "graduated: ${g.apt.length} apt, ${g.npm.length} npm"`);
+  if (check) parts.push(`{ ${check}; } || { tail -20 /tmp/graduated-apt.log 2>/dev/null; exit 1; }`);
+  const split = live.length < g.apt.length ? ` (${g.apt.length - live.length} pinned, ${live.length} live)` : "";
+  parts.push(`echo "graduated: ${g.apt.length} apt${split}, ${g.npm.length} npm"`);
   return parts.join("; ");
 }
 
@@ -200,6 +204,18 @@ async function installToken(cmuxApi: string, session: string): Promise<string> {
     if (r.status !== 200) throw new Error(`${route} HTTP ${r.status} ${JSON.stringify(parsed).slice(0, 200)}`);
     return parsed;
   };
+  // The platform's summary asks cmux-api's TeamDO for the account's role in a sharing team (UsageSharing.ts
+  // sharingTeamMember). A Stack team TeamDO never mirrored answers "not a member" there (graduate run 47498348611:
+  // 403 install_counts.not_team_member after cmux-platform#3467 listed the team). user.teams.list syncs each Stack
+  // team TeamDO does not confirm, as the app's team picker does at sign-in, and answers each team's role: logged
+  // (short ids), never fatal.
+  try {
+    const listed = (await post("/v1/read", { op: "user.teams.list", params: {} }, session)).value as { teams?: Array<{ id: string; role: string; kind: string }>; incomplete?: boolean } | undefined;
+    const teams = listed?.teams ?? [];
+    console.log(`account teams (${teams.length}${listed?.incomplete ? ", incomplete" : ""}): ${teams.map((t) => `${t.id.slice(0, 9)}… ${t.kind} ${t.role}`).join("; ") || "none"}`);
+  } catch (e) {
+    console.log(`user.teams.list: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+  }
   const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
   const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const tag = `graduate-${Date.now().toString(36)}`;

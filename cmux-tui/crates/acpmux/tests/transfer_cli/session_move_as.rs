@@ -1,5 +1,5 @@
-//! `session move --as HARNESS`: a chat on a harness name the target lacks (`claude-sr2`, Claude
-//! Code through a router profile) lands on the target's own harness for the same agent.
+//! A chat on a harness name the target lacks (`claude-router`, Claude Code through a router
+//! profile) lands on the target's own harness for the same agent, by itself or `--as HARNESS`.
 use super::session_move::prompt;
 use super::*;
 
@@ -39,14 +39,9 @@ async fn move_as(
 #[tokio::test]
 async fn session_move_as_lands_a_chat_on_the_targets_harness_for_the_same_agent() {
     let target = Daemon::start("as-target").await;
-    let source = Daemon::with_peer("as-source", Some(&target)).await;
     // The source also has the test agent under a routed profile's name the target lacks.
-    let config_path = source.home.join("config.json");
-    let mut config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
-    config["harnesses"]["fake-routed"] = config["harnesses"]["fake"].clone();
-    std::fs::write(&config_path, config.to_string()).unwrap();
+    let source = Daemon::with_peer_also("as-source", Some(&target), &["fake-routed"]).await;
     let mut src = Rpc::connect(&source.socket).await;
-    src.call("_acpmux/reload_config", json!({})).await;
 
     let cwd = source.home.join("project");
     std::fs::create_dir(&cwd).unwrap();
@@ -62,15 +57,6 @@ async fn session_move_as_lands_a_chat_on_the_targets_harness_for_the_same_agent(
     assert!(!original_replies.is_empty(), "the source conversation has an agent reply");
     let destination = target.home.join("arrived");
 
-    // (a) No --as: refused, and the refusal names the target's harness for the same agent.
-    let (moved, text) = move_as(&source, &id, &destination, None).await;
-    assert!(!moved, "a harness the target lacks must be refused: {text}");
-    assert!(text.contains(r#"agent \"fake-routed\" is not configured here"#), "{text}");
-    assert!(text.contains("move with --as fake"), "{text}");
-    let info = src.call("_acpmux/info", json!({"sessionId": id})).await;
-    assert_ne!(info["status"], "closed", "the refused chat stays here: {info}");
-    assert_eq!(info["moving"], false, "{info}");
-
     // (c) --as a harness the target does not have: refused too, the chat still here.
     let (moved, text) = move_as(&source, &id, &destination, Some("nope")).await;
     assert!(!moved, "--as an unconfigured harness must be refused: {text}");
@@ -79,9 +65,10 @@ async fn session_move_as_lands_a_chat_on_the_targets_harness_for_the_same_agent(
     assert_ne!(info["status"], "closed", "{info}");
     assert_eq!(info["moving"], false, "{info}");
 
-    // (b) --as fake: moved, on the target's `fake`, history intact, and it answers there.
-    let (moved, text) = move_as(&source, &id, &destination, Some("fake")).await;
-    assert!(moved, "{text}");
+    // (b) No --as: moved, on the target's `fake`, the profile for the same agent (Leo
+    // 2026-12-03, a `claude-router` chat refused by Cloud), history intact, and it answers there.
+    let (moved, text) = move_as(&source, &id, &destination, None).await;
+    assert!(moved, "a custom profile of an agent the target runs must move: {text}");
     let mut dst = Rpc::connect(&target.socket).await;
     let info = dst.call("_acpmux/info", json!({"sessionId": id})).await;
     assert_eq!(info["harness"], "fake", "{info}");

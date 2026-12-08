@@ -323,6 +323,24 @@ impl Hub {
         };
         if step_now {
             params["_meta"]["steerNow"] = json!(true);
+            // The person's own words stop the step: no line after them may say no one asked
+            // for the stop (`claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`, only for an
+            // agent's or acpmux's message sent now).
+            if super::inbox::persons_prompt(opts.agent.as_deref(), opts.provenance.as_ref())
+                && !crate::prompt_provenance::is_trigger(opts.provenance.as_ref())
+                && let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut)
+            {
+                meta.insert(crate::claude_stdio::PERSON_STEER_NOW.into(), json!(true));
+            }
+        }
+        // A blocker's notice names the rule that may move or stop the step for it, since Claude
+        // Code words that as the person's (`urgent_steer.rs`).
+        if !step_now
+            && super::inbox::is_notice(opts.provenance.as_ref())
+            && super::urgent_steer::carries_blocker(opts.provenance.as_ref())
+            && let Some(prompt) = params.get_mut("prompt").and_then(Value::as_array_mut)
+        {
+            prompt.push(json!({"type": "text", "text": super::urgent_steer::URGENT_STEER_NOTE}));
         }
         // Another session's plain message goes in with the other agents' messages waiting for
         // this step, as one message (claude_stdio `steer_batch.rs`). One read now goes alone at
@@ -603,7 +621,7 @@ impl Hub {
         child: &Arc<ChildAgent>,
         prompt_id: &str,
     ) -> bool {
-        let Some(sid) = session.meta().agent_session_id else { return false };
+        let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) else { return false };
         let params = json!({"sessionId": sid, "promptId": prompt_id});
         let answer = child.request(method::MUX_STEER_WITHDRAW, params).await;
         matches!(&answer, Ok(v) if v["withdrawn"] == true)
@@ -618,20 +636,10 @@ fn steer_entered_turn(answer: &Result<Value, RpcError>) -> bool {
         || e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "steer_end_tests.rs"]
+mod tests;
 
-    #[test]
-    fn only_a_steer_the_turn_took_counts_as_in_it() {
-        let err = |m: &str| Err(RpcError::internal(m.to_owned()));
-        assert!(steer_entered_turn(&Ok(json!({}))));
-        assert!(steer_entered_turn(&err("agent process closed")));
-        assert!(!steer_entered_turn(&err(crate::claude_stdio::STEER_NO_TURN)));
-        assert!(!steer_entered_turn(&err(crate::claude_stdio::STEER_WITHDRAWN)));
-    }
-}
-
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "steer_end_race_tests.rs"]
 mod race_tests;

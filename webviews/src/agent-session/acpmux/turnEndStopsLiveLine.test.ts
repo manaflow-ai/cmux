@@ -168,6 +168,39 @@ test("a process exit: the agent exiting mid-turn takes the live line away", asyn
   }
 });
 
+test("a refusal before the agent starts: a pre-start turn_error ends the pending turn", async () => {
+  // acpmux `fail_unstarted_turn` (hub/turns/finish.rs): the prompt never reached an agent (a -32000
+  // start refusal), so no turn_started comes; its turn_error and failed turn_result (turnSeq 0,
+  // agentStarted false) end the pending turn, and the chat reads disconnected.
+  const { daemon, view, id, settled, close } = await pane();
+  try {
+    daemon.touch(id, { status: "ready", starting: true });
+    daemon.emit(id, { mux: "user_message", msg: { text: "Fix the retry", promptId: "p-refused" } });
+    await settled();
+    expect(view.shown.isWorking).toBe(true);
+    const error = "the agent could not start: its sandbox refused the folder";
+    daemon.emit(id, { mux: "turn_error", msg: { error, code: -32000, turnId: "t-refused", turnSeq: 0 } });
+    daemon.emit(id, {
+      mux: "turn_result",
+      msg: {
+        status: "failed",
+        error,
+        errorText: error,
+        code: -32000,
+        turnSeq: 0,
+        turnId: "t-refused",
+        promptId: "p-refused",
+        agentStarted: false,
+      },
+    });
+    daemon.touch(id, { status: "disconnected", starting: false, turn: null });
+    await settled();
+    ended(view.shown);
+  } finally {
+    close();
+  }
+});
+
 test("a lost end: a summary saying no turn runs takes the live line away when the end never came", async () => {
   // What a reconnect brings when the turn ended while the socket was down (hostTurnState.ts).
   const { daemon, view, id, settled, running, close } = await pane();

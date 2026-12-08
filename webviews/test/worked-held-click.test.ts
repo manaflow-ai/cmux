@@ -55,6 +55,8 @@ function pane() {
     ids(
       turnRowsShownFrom({
         chatPresentation: "transcript" as TurnRowsShownDeps["chatPresentation"],
+        chatThoughts: false,
+        chatHooks: false,
         childRows: undefined,
         sourceRows,
         panelAsks: new Set(),

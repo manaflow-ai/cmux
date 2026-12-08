@@ -44,8 +44,16 @@
 mod args;
 #[cfg(all(feature = "bench", any(target_os = "linux", target_os = "macos")))]
 mod bench;
+#[cfg(all(feature = "bench", any(target_os = "linux", target_os = "macos")))]
+mod bench_rx;
 #[cfg(target_os = "linux")]
 mod browser;
+// `__browser-capture`: web pages' screen capture in cmux, under the Screen Sharing helper's grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+pub mod browser_capture;
+// Location for web pages in cmux, in the same worker, under the helper's Location Services grant.
+#[cfg(all(target_os = "macos", feature = "browser-capture"))]
+mod browser_location;
 #[cfg(target_os = "linux")]
 mod capture;
 mod capture_backend;
@@ -53,6 +61,8 @@ mod capture_backend;
 mod carrier;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod clipboard;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod clipboard_files;
 mod clock;
 #[cfg(all(target_os = "macos", feature = "computer-use"))]
 pub mod computer_use_worker;
@@ -116,6 +126,8 @@ mod serve_wish;
 mod shm;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod stream;
+#[cfg(target_os = "macos")]
+mod surface_source;
 #[cfg(feature = "bench")]
 mod synthetic;
 #[cfg(target_os = "linux")]
@@ -149,6 +161,8 @@ mod wire;
 mod workload;
 #[cfg(target_os = "linux")]
 mod x11;
+#[cfg(target_os = "linux")]
+mod x11_clipboard;
 #[cfg(target_os = "linux")]
 mod x11_view;
 #[cfg(target_os = "linux")]
@@ -189,6 +203,23 @@ pub fn is_launch_services_open(args: &[String], executable: &std::path::Path) ->
 /// No other thread may exist yet (call it first in `main`): `set_var` and `remove_var` race
 /// any concurrent read of the environment, a C library's `getenv` included.
 pub unsafe fn prepare_process_env(args: &[String]) -> Result<(), String> {
+    #[cfg(all(feature = "link", target_os = "linux"))]
+    if args.first().is_some_and(|cmd| cmd == "linux-host") {
+        // A host on the Cloud image's agent display takes that display's cookie, the way a
+        // session's XAUTHORITY reaches a desktop host (linux_host::agent_display_xauthority).
+        let env = |k: &str| std::env::var(k).ok();
+        if let Some(cookie) = env("HOME").and_then(|home| {
+            linux_host::agent_display_xauthority(
+                env("DISPLAY").as_deref(),
+                env("XAUTHORITY").as_deref(),
+                std::path::Path::new(&home),
+            )
+        }) {
+            // SAFETY: the caller's: no other thread exists.
+            unsafe { std::env::set_var("XAUTHORITY", cookie) };
+        }
+        return Ok(());
+    }
     #[cfg(target_os = "linux")]
     {
         let Some(cmd) = args.first().filter(|cmd| matches!(cmd.as_str(), "host" | "serve")) else {
@@ -222,7 +253,7 @@ pub unsafe fn prepare_process_env(args: &[String]) -> Result<(), String> {
     allow(dead_code)
 )]
 const BENCH_USAGE: &str = "usage: cmux-rd bench --addr HOST:4103 (default 127.0.0.1:4103) --token-fd N [--link 1 (the secure link instead of a socket; link builds)] [--mode view|control] [--carrier udp|stream] [--input key|click|scroll|none] [--samples 300] [--duration-s 30 (none)] [--deadline-ms 200 (reassembly deadline)] [--max-datagram BYTES] [--marker-log 1 (none: each marker change with its decode time)] [--rtt-nack-retry 1] [--user USER] [--type TEXT (send TEXT as one text event)] [--upstream mic|camera|screen] [--upstream-frames 100] [--at X,Y] [--marker-origin X,Y] [--marker-scale N/D (the picture is N/D of the marker's screen: a --max-width share)] [--caps video.scaled (read a smaller picture scaled up to the stream)] [--decoder videotoolbox|openh264 (macOS)] [--vt-prewarm 0|1] [--eval-local 1] [--eval-netem-relay 1 (loopback evals)] [--snapshot FILE.ppm] [--record FILE.h264] [--present :N (Linux: draws each decoded frame in a window on that X display)]";
-const USAGE: &str = "usage: cmux-rd host|bench|observe|observe-cpu|testapp|serve|connect|view|permissions|request-permission|linux-host|windows-host|encode-selftest|openh264-install [--key value ...]";
+const USAGE: &str = "usage: cmux-rd host|bench|observe|observe-cpu|testapp|serve|connect|view|permissions|request-permission|linux-host|windows-host|encode-selftest|openh264-install|surface-source [--key value ...]";
 
 /// Commands the usage line names that a build may leave out (by feature or platform).
 const KNOWN_COMMANDS: &[&str] = &[
@@ -241,6 +272,7 @@ const KNOWN_COMMANDS: &[&str] = &[
     "windows-selftest",
     "encode-selftest",
     "openh264-install",
+    "surface-source",
 ];
 
 /// A command this build has no handler for: say whether it is a real command left out
@@ -289,6 +321,12 @@ pub fn run_cli(args: &[String]) -> i32 {
     // helper's Screen Recording and Accessibility grants; stdio is the app's, passed through.
     if cmd == webrtc_child::MODE {
         return webrtc_child::run(&args[1..]);
+    }
+    // Web pages' screen capture for the cmux app that started this helper: its stdin and stdout are
+    // the app's control socket, so nothing else may print there.
+    #[cfg(all(target_os = "macos", feature = "browser-capture"))]
+    if cmd == browser_capture::MODE {
+        return browser_capture::run(&args[1..]);
     }
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");
@@ -379,6 +417,8 @@ pub fn run_cli(args: &[String]) -> i32 {
         "permissions" => permissions::run(),
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         "encode-selftest" => selftest::run(&opts),
+        #[cfg(target_os = "macos")]
+        "surface-source" => surface_source::run(&opts),
         #[cfg(feature = "openh264")]
         "openh264-install" => encoder::install_openh264(&opts),
         other => Err(unknown_command(other).into()),
@@ -393,57 +433,5 @@ pub fn run_cli(args: &[String]) -> i32 {
 }
 
 #[cfg(test)]
-mod cli_tests {
-    use super::*;
-
-    #[test]
-    fn help_prints_usage_and_succeeds() {
-        for flag in ["-h", "--help", "help"] {
-            assert_eq!(run_cli(&[flag.to_string()]), 0, "{flag}");
-        }
-    }
-
-    #[test]
-    fn a_typo_is_an_unknown_command_with_usage() {
-        let msg = unknown_command("bnech");
-        assert!(msg.starts_with("unknown command bnech"), "{msg}");
-        assert!(msg.contains(USAGE), "{msg}");
-    }
-
-    #[test]
-    fn a_left_out_command_says_it_is_not_in_this_build() {
-        let msg = unknown_command("bench");
-        assert!(msg.starts_with("not in this build"), "{msg}");
-        if !cfg!(feature = "bench") {
-            assert!(msg.contains("--features bench"), "{msg}");
-        }
-        assert!(unknown_command("windows-host").starts_with("not in this build"));
-    }
-
-    #[test]
-    fn bench_usage_names_every_option() {
-        let src = include_str!("bench.rs");
-        let mut seen = 0;
-        for call in ["opts.get(\"", "opts.num_or(\"", "opts.str_or(\""] {
-            for (i, _) in src.match_indices(call) {
-                let rest = &src[i + call.len()..];
-                let key = &rest[..rest.find('"').unwrap()];
-                seen += 1;
-                assert!(
-                    BENCH_USAGE.contains(&format!("[--{key} ")) || BENCH_USAGE.contains(&format!(" --{key} ")),
-                    "bench.rs reads --{key}, but `cmux-rd bench --help` (BENCH_USAGE) does not name it"
-                );
-            }
-        }
-        assert!(seen > 20, "found only {seen} option reads in bench.rs");
-        assert!(BENCH_USAGE.contains("[--marker-scale N/D"));
-    }
-
-    #[test]
-    fn every_usage_command_is_known() {
-        let list = USAGE.trim_start_matches("usage: cmux-rd ").split(' ').next().unwrap();
-        for cmd in list.split('|') {
-            assert!(KNOWN_COMMANDS.contains(&cmd), "{cmd}");
-        }
-    }
-}
+#[path = "cli_tests.rs"]
+mod cli_tests;

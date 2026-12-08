@@ -11,10 +11,11 @@ import { makeUpstreamHttp } from "./live-http.ts";
 import { makeHttpsProxies } from "./live-https-proxies.ts";
 import { makePublicEgress } from "./live-public-egress.ts";
 import { makeRetireVm } from "./live-retire.ts";
+import { makeSetIdleTimeout } from "./live-idle-timeout.ts";
 import { makeClientSessions } from "./live-client-sessions.ts";
 import { makeStatFile } from "./live-file-stat.ts";
 import { vmInstanceIdentity } from "./live-identity.ts";
-import { makeDurableCreate, makeRecoverCreation, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
+import { admitSend, DEFAULT_START_POLL_MS, GROW_START_POLLS, makeDurableCreate, makeRecoverCreation, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
 import { UpstreamId } from "../lib/ids.ts";
 import type { Environment } from "../policy.ts";
 import type { CreateAdmissionClient } from "../limits/create-admission.ts";
@@ -26,11 +27,13 @@ import {
   UpstreamVm,
   type FileRead,
   type SizeRequest,
+  type StartSlot,
   type UpstreamClientService,
 } from "./client.ts";
 import { execResultStream } from "./exec-stream.ts";
 import { awaitBackground, BACKGROUND_AFTER_HEADER, BACKGROUND_AFTER_SECS, DEFAULT_BACKGROUND_POLL_MS } from "./live-background.ts";
-import { timedUpstream, timedUpstreamBody } from "./timing.ts";
+import { timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
+import { afterResponse } from "../db/sql.ts";
 
 const DirListing = Schema.Struct({
   entries: Schema.Array(Schema.Struct({ name: Schema.String, kind: Schema.String })),
@@ -73,19 +76,18 @@ export interface UpstreamConfig {
   readonly timeoutMs?: number;
   /** How often a background request's stored result is polled (live-background.ts); tests set 1. */
   readonly backgroundPollMs?: number;
+  /** How long background polls may fail before the request is unanswered (tests set it lower). */
+  readonly backgroundOutageMs?: number;
   /** How often a disk grow re-reads a VM that is still starting (GROW_START_POLLS times); tests set 1. */
   readonly startPollMs?: number;
   /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
   readonly createAdmission?: CreateAdmissionClient;
+  /**
+   * RFD 0250: the provider network (a /20 made ahead, CMUX_VM_CUSTOMER_NETWORK) a customer's create joins. A mesh create
+   * keeps its mesh's network and an internal tenant's create joins none. Unset (the default): no create joins it.
+   */
+  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
 }
-
-/**
- * A disk grow needs a running VM. One asked of a VM the provider still reports "starting" (a
- * Cloud chat grows its disk right after the machine first answers, while the provider's state can
- * lag: production 2026-11-26 01:08-01:29Z, 18 such 409s) waits for it, at most this many reads.
- */
-const GROW_START_POLLS = 30;
-const DEFAULT_START_POLL_MS = 2_000;
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 /** Booting, snapshotting and shutting down can take longer than a read. */
@@ -191,6 +193,10 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
   const getVmById = (operation: string, id: UpstreamId) =>
     send(operation, vmPath(id), { method: "GET" }).pipe(Effect.flatMap(json(operation, UpstreamVm)));
 
+  const admitStart = (priority: { readonly tenant?: string; readonly background: boolean }) => {
+    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, undefined, priority.background, priority.tenant, undefined, "start");
+    return Effect.map(config.createAdmission === undefined ? admit : timedStep("admit", admit), (release): StartSlot => () => release());
+  };
   const vmAction = (operation: string, id: UpstreamId, action: string) =>
     send(operation, vmPath(id, `/${action}`), { method: "POST", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
       Effect.flatMap(json(operation, UpstreamVm)),
@@ -243,6 +249,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     ...makeHttpsProxies(makeUpstreamHttp(config)),
     ...makePublicEgress(makeUpstreamHttp(config)),
     ...makeRetireVm(makeUpstreamHttp(config)),
+    ...makeSetIdleTimeout(makeUpstreamHttp(config)),
     ...makeClientSessions(makeUpstreamHttp(config), base.origin),
     ...makeStatFile(makeUpstreamHttp(config)),
     getVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => getVmById("getVm", id)),
@@ -254,7 +261,16 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     deleteCancellingCreation: makeDeleteCancellation(config),
     createVm: makeDurableCreate(config, baseImageFor),
 
-    startVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("startVm", id, "start")),
+    admitStart,
+
+    startVm: (_vm, { owns }, priority) => Effect.gen(function* () {
+      const id = yield* idOf(owns);
+      const release = yield* (priority?.slot ?? admitStart({ ...(priority?.tenant === undefined ? {} : { tenant: priority.tenant }), background: priority?.background === true }));
+      // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
+      // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
+      // slot held a few ms longer only delays the next waiter by as much; its lease still bounds a lost release.
+      return yield* vmAction("startVm", id, "start").pipe(Effect.ensuring(afterResponse(release())));
+    }),
 
     pauseVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("pauseVm", id, "pause")),
 
@@ -308,7 +324,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
         }).pipe(
           Effect.flatMap((response) =>
             response.status === 202
-              ? awaitBackground(send, "execVm", response, base.origin, deadlineAt, config.backgroundPollMs ?? DEFAULT_BACKGROUND_POLL_MS)
+              ? awaitBackground(send, "execVm", response, base.origin, deadlineAt, config.backgroundPollMs ?? DEFAULT_BACKGROUND_POLL_MS, config.backgroundOutageMs)
               : Effect.succeed(response),
           ),
           Effect.flatMap((response) =>

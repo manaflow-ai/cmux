@@ -81,7 +81,9 @@ export const TeamIntegrationPolicy = Schema.Struct({
     /** When set, ops and events are further limited to these repositories. */
     repo_allowlist: Schema.NullOr(Schema.Array(RepoPattern).check(Schema.isMaxLength(500))),
     /** POST /v1/integrations/github/token may mint `workflows: write` (absent = false). */
-    allow_workflows: Schema.optionalKey(Schema.Boolean)
+    allow_workflows: Schema.optionalKey(Schema.Boolean),
+    /** Whether personal Mac GitHub login proxying is allowed for this team (absent = true). */
+    allow_personal_login_proxy: Schema.optionalKey(Schema.Boolean)
   }),
   /** team_policy: TeamDO's TeamPolicy (the single writer, spec/enterprise.md 4) pushed here for enforcement. */
   source: Schema.Literals(["default", "admin", "sso", "mdm", "team_policy"]),
@@ -108,7 +110,8 @@ const PolicyFields = Schema.Struct({
       scope: Schema.optionalKey(Schema.Literals(["linking_user_repos", "installation"])),
       require_org_admin: Schema.optionalKey(Schema.Boolean),
       repo_allowlist: Schema.optionalKey(Schema.NullOr(Schema.Array(RepoPattern).check(Schema.isMaxLength(500)))),
-      allow_workflows: Schema.optionalKey(Schema.Boolean)
+      allow_workflows: Schema.optionalKey(Schema.Boolean),
+      allow_personal_login_proxy: Schema.optionalKey(Schema.Boolean)
     })
   )
 })
@@ -428,6 +431,20 @@ export const ConnectionActivateParams = Schema.Struct({
   resources: Schema.optionalKey(ConnectionResources)
 })
 
+/**
+ * An installation of the cmux GitHub App the person reaches on GitHub (their user-to-server token's
+ * GET /user/installations) that no connection of theirs here links yet (cmux#66109): the ConnectionDO links it for
+ * them, active and private, with what the Connect callback would record. `connection` is the id the ConnectionDO
+ * sealed the credential under; `created_by` the person whose GitHub authorization proved access.
+ */
+export const ConnectionGithubDiscoveredParams = Schema.Struct({
+  connection: ConnectionId,
+  created_by: UserId,
+  account: Schema.Struct({ key: Schema.String, name: DisplayName, url: Schema.optionalKey(Schema.String) }),
+  scopes_granted: Schema.Array(Schema.String),
+  resources: Schema.optionalKey(ConnectionResources)
+})
+
 export const PolicyApplyManagedParams = Schema.Struct({
   source: Schema.Literals(["sso", "mdm", "team_policy"]),
   policy: PolicyFields,
@@ -514,6 +531,7 @@ export const connectionInternalOps: ReadonlyArray<CloudOpDef> = [
   internal("integration.github.token_minted", GitHubTokenMintedParams, "Internal: a GitHub installation token was minted for a caller (POST /v1/integrations/github/token); its audit record goes to TeamDO."),
   internal("connection.activate", ConnectionActivateParams, "Internal: the provider approved; the credential is stored."),
   internal("connection.status", ConnectionStatusParams, "Internal: a refresh, call or provider event changed the connection's health."),
+  internal("connection.github.discovered", ConnectionGithubDiscoveredParams, "Internal: an installation of the cmux GitHub App the person reaches on GitHub, linked for them (cmux#66109)."),
   internal("connection.github.sync", ConnectionGithubSyncParams, "Internal: a GitHub App webhook changed the installation's permissions or repositories; the status stays."),
   internal(
     "connection.expire",

@@ -21,7 +21,7 @@ until #29984, an interactive quit asked nothing and kept the sessions. Lawrence 
 Sessions Running (default) / End Sessions, Keep Layout / End Everything / Cancel in one cmux dialog (the four buttons
 stack when they do not fit on one line); "Don't ask again" writes the choice. Scripts, signals and power off never ask.
 
-Update 2026-11-05: the quit alert is gone. Leo, on its screenshot: "This is, one, unnecessary. Two, ugly as f***. Like
+Update 2026-11-05: the quit alert is gone. Leo, on its screenshot: "This is, one, unnecessary. Two, really ugly. Like
 you still haven't fixed the styling ... don't show these kinds of things." No quit asks how to quit: Cmd-Q, the menu
 and the Dock keep the sessions running (or apply `app.quitBehavior`, whose "ask" value is gone and reads as "keep"; a
 remembered "end-everything" ends the sessions and keeps the workspaces). Quit and End Sessions, Keep Layout and Quit

@@ -24,8 +24,10 @@ export type KeptHeight = {
   open?: string;
 };
 
+import { turnRenderCache } from "./turnRenderCache";
+
 /// A row as the store reads it: its id, version and text say whether it is the same row.
-export type KeptRow = { id: string; version: number; text?: string };
+export type KeptRow = { id: string; kind?: string; version: number; text?: string; streaming?: boolean };
 
 /// A row's estimated height as the transcript holds it (model.ts `RowHeights` values).
 /// `open`: the row's state signature it was estimated in (rowOpenState.ts), kept with it.
@@ -36,7 +38,8 @@ export type RowHeight = { width: number; height: number; edge?: string; scale?: 
 /// drawn heights (each names its chat, version and width). `look`, `view` and `registry` are what it was
 /// measured with: another one measures again.
 export type KeptLayout<D, R extends KeptRow = KeptRow> = {
-  drawn: D;
+  /// None for a layout measured ahead (`offerAhead`): no row of it was drawn yet.
+  drawn: D | undefined;
   rows: readonly R[];
   heights: WeakMap<R, RowHeight>;
   look: unknown;
@@ -59,6 +62,9 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
   private kept = new Map<string, KeptLayout<D, R>>();
   /// Chats shown again whose first estimates take their rows' heights from what they left.
   private seeding = new Map<string, Seeding>();
+  /// Chats likely shown next, never shown in this page, whose rows wait to be measured ahead (`offerAhead`).
+  private ahead = new Map<string, readonly R[]>();
+  private aheadListeners = new Set<() => void>();
 
   constructor(
     private readonly limit = KEPT_LAYOUTS,
@@ -96,15 +102,23 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
   }
 
   /// Gives each of `rows` with no estimate in `into` yet the height `sessionId`'s kept layout holds for it
-  /// (same id, version, text length and scale), so the estimate keeps it instead of measuring it. Stops
-  /// after SEED_PASSES passes and SEED_MS. Returns `into`.
-  seed<M extends WeakMap<R, RowHeight>>(sessionId: string | undefined, rows: readonly R[], into: M, scale: number): M {
+  /// (same id, version, text length and scale), or its disk-cached height by content hash (`turnRenderCache`)
+  /// when `disk` is provided, so cold opens and scrolled-in older turns avoid re-measuring. Stops session
+  /// seeding after SEED_PASSES passes and SEED_MS. Returns `into`.
+  seed<M extends WeakMap<R, RowHeight>>(
+    sessionId: string | undefined,
+    rows: readonly R[],
+    into: M,
+    scale: number,
+    disk?: { width: number; lookKey: string },
+  ): M {
     const seeding = sessionId === undefined ? undefined : this.seeding.get(sessionId);
-    if (sessionId === undefined || !seeding) return into;
+    if (sessionId === undefined && !disk) return into;
+    if (!seeding && !disk) return into;
     for (const row of rows) {
       if (into.has(row)) continue;
-      const kept = keptHeightFor(seeding.heights, row, scale);
-      if (kept)
+      const kept = seeding ? keptHeightFor(seeding.heights, row, scale) : undefined;
+      if (kept) {
         into.set(row, {
           width: kept.width,
           height: kept.height,
@@ -112,11 +126,59 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
           ...(kept.scale !== undefined ? { scale: kept.scale } : {}),
           ...(kept.open !== undefined ? { open: kept.open } : {}),
         });
+        continue;
+      }
+      if (disk && disk.width > 0) {
+        const cached = turnRenderCache.getRowHeight(row, disk.width, scale, disk.lookKey);
+        if (cached) into.set(row, cached);
+      }
     }
-    seeding.passes += 1;
-    seeding.since ??= this.now();
-    if (seeding.passes >= SEED_PASSES && this.now() - seeding.since >= SEED_MS) this.seeding.delete(sessionId);
+    if (seeding && sessionId !== undefined) {
+      seeding.passes += 1;
+      seeding.since ??= this.now();
+      if (seeding.passes >= SEED_PASSES && this.now() - seeding.since >= SEED_MS) this.seeding.delete(sessionId);
+    }
     return into;
+  }
+
+  /// Whether a layout is kept for `sessionId`.
+  has(sessionId: string): boolean {
+    return this.kept.has(sessionId);
+  }
+
+  /// A chat likely shown next was folded and shaped ahead while the page was idle (App.tsx
+  /// `shapeAheadFrom`): its rows wait for a transcript to measure them in an idle slot
+  /// (`takeAhead`, `recordAhead`), so its first show seeds its estimates as a switch back does,
+  /// measuring none of them (settled-page bench, chat_switch). A chat with a kept layout keeps it.
+  offerAhead(sessionId: string, rows: readonly R[]): void {
+    if (this.kept.has(sessionId) || rows.length === 0) return;
+    this.ahead.delete(sessionId);
+    this.ahead.set(sessionId, rows);
+    // ends: each pass deletes the oldest key, so the map holds at most `limit` chats
+    while (this.ahead.size > this.limit) this.ahead.delete(this.ahead.keys().next().value!);
+    for (const listener of this.aheadListeners) listener();
+  }
+
+  /// Calls `listener` when a chat's rows are offered ahead; returns its removal.
+  onAhead(listener: () => void): () => void {
+    this.aheadListeners.add(listener);
+    return () => void this.aheadListeners.delete(listener);
+  }
+
+  /// The oldest chat offered ahead that has no kept layout and is not `shown`, taken off the queue.
+  takeAhead(shown: string | undefined): { sessionId: string; rows: readonly R[] } | undefined {
+    for (const [sessionId, rows] of this.ahead) {
+      this.ahead.delete(sessionId);
+      if (sessionId !== shown && !this.kept.has(sessionId)) return { sessionId, rows };
+    }
+    return undefined;
+  }
+
+  /// Keeps the heights measured ahead for `sessionId`'s rows, unless it was shown meanwhile and keeps
+  /// what it drew.
+  recordAhead(sessionId: string, layout: Omit<KeptLayout<D, R>, "drawn">): void {
+    if (this.kept.has(sessionId)) return;
+    this.record(sessionId, { ...layout, drawn: undefined });
   }
 
   /// `sessionId` is measured with another look or registry: nothing it kept places a row now.
@@ -132,6 +194,7 @@ export class KeptLayouts<D, R extends KeptRow = KeptRow> {
   clear(): void {
     this.kept.clear();
     this.seeding.clear();
+    this.ahead.clear();
   }
 }
 

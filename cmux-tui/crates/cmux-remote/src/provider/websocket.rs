@@ -211,11 +211,12 @@ pub async fn connect_websocket_within(
     };
     let (socket, _) = tokio::time::timeout_at(
         deadline,
-        client_async_tls_with_config(request, stream, Some(config), None),
+        client_async_tls_with_config(request, stream, Some(config), native_tls()),
     )
     .await
     .map_err(|_| stage_timed_out(upgrade_stage))?
     .map_err(|error| LinkError::Transport(error.to_string()))?;
+    crate::phase_timing::mark("websocket-upgraded");
     Ok(TungsteniteWebSocketLink::new(description, maximum, socket))
 }
 
@@ -552,72 +553,34 @@ impl LinkGroup for WebSocketLinkGroup {
     }
 }
 
-#[cfg(test)]
-mod tests {
-
-    use tokio_tungstenite::tungstenite::protocol::frame::Frame;
-    use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
-
-    use super::*;
-
-    #[tokio::test]
-    async fn connected_link_description_redacts_websocket_capabilities() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let _ = socket.next().await;
-        });
-        let endpoint =
-            Url::parse(&format!("ws://{address}/capability-path?ticket=query-secret#fragment"))
-                .unwrap();
-
-        let link = connect_websocket(&endpoint, 65_535).await.unwrap();
-
-        assert_eq!(link.description(), sanitized_route(&endpoint));
-        link.close().await.unwrap();
-        server.await.unwrap();
+/// The `wss` trust of a connection with none of its own: the platform's roots (and
+/// `SSL_CERT_FILE`/`SSL_CERT_DIR`), read once per process. Given no connector, tokio-tungstenite
+/// reads them again at every connect (`load_native_certs`: on macOS, every keychain's trust
+/// settings, through trustd), which kept a reconnecting relay's daemon and trustd busy (NIGHTLY
+/// acpmux, 2026-11-28: a quarter to 40% of its on-CPU samples). None while no root is found: the
+/// connect fails as before, and the next one looks again.
+pub(crate) fn native_tls() -> Option<tokio_tungstenite::Connector> {
+    static CONFIG: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
+    if let Some(config) = CONFIG.get() {
+        return Some(tokio_tungstenite::Connector::Rustls(Arc::clone(config)));
     }
-
-    #[tokio::test]
-    async fn fragmented_oversize_message_is_rejected_by_websocket_codec() {
-        const MAXIMUM: usize = 8;
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            socket
-                .send(TungsteniteMessage::Frame(Frame::message(
-                    Bytes::from_static(b"12345"),
-                    OpCode::Data(Data::Binary),
-                    false,
-                )))
-                .await
-                .unwrap();
-            socket
-                .send(TungsteniteMessage::Frame(Frame::message(
-                    Bytes::from_static(b"67890"),
-                    OpCode::Data(Data::Continue),
-                    true,
-                )))
-                .await
-                .unwrap();
-        });
-        let endpoint = Url::parse(&format!("ws://{address}/v1/link")).unwrap();
-        let link = connect_websocket(&endpoint, MAXIMUM).await.unwrap();
-
-        let error = link.receive().await.expect_err("oversize fragmented message was accepted");
-        assert!(
-            matches!(
-                error,
-                LinkError::Transport(ref reason)
-                    if reason.contains("Message too long") && reason.contains("> 8")
-            ),
-            "message reached cmux's post-reassembly size check instead of the WebSocket codec: {error}"
-        );
-        server.await.unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    let (added, _) =
+        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    if added == 0 {
+        return None;
     }
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .ok()?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let config = CONFIG.get_or_init(|| Arc::new(config));
+    Some(tokio_tungstenite::Connector::Rustls(Arc::clone(config)))
 }
+
+#[cfg(test)]
+#[path = "websocket_tests.rs"]
+mod tests;

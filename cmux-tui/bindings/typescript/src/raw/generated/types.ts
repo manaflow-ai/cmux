@@ -202,6 +202,8 @@ export type ChiefWorkTask = {
 
 export type ClientInfo = {
   "attached": Array<Id>;
+  /** The capabilities this connection declared in set-client-info that the daemon recognized, sorted (for example agent-cli-hybrid-v1). Absent from daemons older than this field. */
+  "capabilities"?: Array<string>;
   "client": bigint;
   "connected_seconds": bigint;
   "kind": (string) | null;
@@ -222,6 +224,13 @@ export type ClientTransport = "local" | "unix" | "ws";
 
 export type CloseReason = "session_end";
 
+export type CloseSizingPolicy = {
+  /** Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal. */
+  "even"?: boolean;
+  /** Rescale surviving scrolling columns equally across the viewport when they fit before the close. */
+  "fit_columns"?: boolean;
+};
+
 export type CloseTerminalResult = {
   "already_closed": boolean;
   "closed": true;
@@ -239,6 +248,28 @@ export type CloudConversationPresenceParticipant = {
 };
 
 export type ColorHex = string;
+
+export type ColumnDock = {
+  /** `pinned-dock-v1`: a pinned column takes more tabs; omitted when false. */
+  "allow_tabs"?: boolean;
+  /** left or right (`dock-columns-v1`), top or bottom (also `edge-docks-v1`). */
+  "edge": ColumnDockEdge;
+  /** `docked` takes its width out of the scrolling area; `overlay` floats above the scrolling columns. */
+  "mode": ColumnDockMode;
+  /** `permanent-dock-v1`: the column stays docked on `edge` for every client; omitted when false. */
+  "permanent"?: boolean;
+  /** `pinned-dock-v1`: a pinned column (the Home dock); omitted when false. */
+  "pinned"?: boolean;
+  /** `dock-column-role-v1`: what the column is for; omitted when unset. */
+  "role"?: ColumnDockRole;
+  [key: string]: unknown;
+};
+
+export type ColumnDockEdge = "left" | "right" | "top" | "bottom";
+
+export type ColumnDockMode = "docked" | "overlay";
+
+export type ColumnDockRole = "agent_chat";
 
 export type ColumnMoveDirection = "left" | "right";
 
@@ -383,6 +414,8 @@ export type ConversationTabSplit = {
   "direction": string;
   /** Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed. */
   "pane_id"?: (string) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (SplitSizingPolicy) | null;
   /** Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed. */
   "split_id"?: (string) | null;
 };
@@ -465,6 +498,19 @@ export type ExportLayoutResult = {
 export type ExportedPane = {
   "pane": Id;
   "surfaces": Array<Id>;
+};
+
+export type FloatingPane = {
+  /** The height, 0 to 1. */
+  "h": number;
+  /** floating-panes-v1: the pane, still a leaf of the screen's layout; x, y, w and h are its frame as fractions of the screen's pane area. */
+  "pane": Id;
+  /** The width, 0 to 1. */
+  "w": number;
+  /** The left edge, 0 to 1. */
+  "x": number;
+  /** The top edge, 0 to 1. */
+  "y": number;
 };
 
 export type FocusDirectionResult = {
@@ -691,7 +737,7 @@ export type Layout = ({ "type": "leaf" } & {
 
 export type LayoutColumnNode = {
   /** dock-columns-v1: the viewport edge the column is pinned to. */
-  "dock"?: JsonValue;
+  "dock"?: ColumnDock;
   "id": Id;
   "layout": Layout;
   /** rows-v1: only for a column with two or more rows. */
@@ -905,6 +951,21 @@ export type ProcessInfoResult = {
   /** Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null. */
   "foreground_executable"?: (string) | null;
   "pid": (number) | null;
+};
+
+export type ProgramResumeRecord = {
+  "accepted_at_ms": bigint;
+  "argv": Array<string>;
+  "cwd": (string) | null;
+  "cwd_from_key": boolean;
+  "exited_at_ms": (bigint) | null;
+  "owner_pid": number;
+  "state": string;
+  "terminal_id": string;
+};
+
+export type ProgramResumeRecordsResult = {
+  "records": Array<ProgramResumeRecord>;
 };
 
 export type ProgramStatusState = "working" | "blocked" | "error" | "done";
@@ -1137,7 +1198,7 @@ export type Screen = {
   /** The screen's layout columns. */
   "columns"?: Array<LayoutColumnNode>;
   /** floating-panes-v1: panes above the tiled layout, back to front. */
-  "floating"?: JsonValue;
+  "floating"?: Array<FloatingPane>;
   /** The screen group the screen is in. */
   "group"?: (string) | null;
   /** split-divider-visibility-v1: splits whose divider is hidden. */
@@ -1146,6 +1207,8 @@ export type Screen = {
   "icon"?: (string) | null;
   "id": Id;
   "layout": Layout;
+  /** Monotonic layout revision incremented on structural or ratio changes to this screen. */
+  "layout_revision"?: bigint;
   "name": (string) | null;
   "panes": Array<Pane>;
   /** The screen is pinned. */
@@ -1592,6 +1655,8 @@ export type SplitRespawn = {
   "terminal_id"?: (string) | null;
   "url"?: (string) | null;
 };
+
+export type SplitSizingPolicy = "even" | "halve";
 
 export type SurfaceResult = {
   "pane_id"?: (string) | null;

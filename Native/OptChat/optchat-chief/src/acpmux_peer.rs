@@ -12,6 +12,9 @@
 //! - or, when the kernel hides its executable (a not-dumpable acpmux on
 //!   Linux, cx-0q7o), it is the daemon this host started from that binary
 //!   (`acpmux_daemon::started_daemon`: its child, never reaped while it runs);
+//!   such a daemon that a previous host of the same home left (systemd
+//!   restarted the host) is never admitted: a local host hands it off and
+//!   starts its own (`hidden_leftover`, `acpmux_daemon::ensure_with`);
 //! - or, when its executable is gone (an app update moved and deleted the
 //!   bundle a running acpmux came from), the kernel's code signature of the
 //!   running process is Apple-anchored and has the team ID and identifier of
@@ -121,6 +124,27 @@ pub fn check_with(
     // Its executable is gone (an app update moved and deleted the bundle it
     // runs from): only the kernel's signature can name it (code_signature).
     moved(stream, expected).map_err(|why| format!("{gone}; {why}"))
+}
+
+/// The pid of the daemon answering on `socket` when the peer check refuses
+/// it only because the kernel hides its executable: this user's process, its
+/// `/proc/PID/exe` unreadable (a not-dumpable acpmux, cx-0q7o), not started
+/// by this host. That is the daemon a previous host of the same acpmux home
+/// left running (a Cloud Chief's host restarted by systemd), which this host
+/// can never admit (`acpmux_daemon::ensure_with` hands it off). None: the
+/// check passes, the socket does not answer, or it is refused for another
+/// reason (another user, another binary).
+pub fn hidden_leftover(socket: &Path) -> Option<i32> {
+    let stream = UnixStream::connect(socket).ok()?;
+    if check(&stream, expected().as_deref()).is_ok() {
+        return None;
+    }
+    let peer = peer(&stream).ok()?;
+    // SAFETY: getuid has no preconditions.
+    if peer.uid != unsafe { libc::getuid() } {
+        return None;
+    }
+    executable(peer.pid).is_err().then_some(peer.pid)
 }
 
 /// Whether `pid` is the daemon this host started (`started`) from the binary

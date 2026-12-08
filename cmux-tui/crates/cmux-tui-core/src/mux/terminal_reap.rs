@@ -399,7 +399,7 @@ impl Mux {
     /// a terminal running.
     pub(crate) fn terminal_attached(&self, public_id: &TerminalPublicId) -> bool {
         self.resource_surface_for_terminal(public_id)
-            .is_some_and(|runtime| self.control_clients.attach_observation(&[runtime]).0)
+            .is_some_and(|runtime| self.clients.attach_observation(&[runtime]).0)
     }
 
     pub(super) fn wake_terminal_reaper(&self) {
@@ -425,6 +425,9 @@ impl Mux {
             }
             if let Err(error) = registry.prune_terminal_resume_commands() {
                 self.report_internal_diagnostic(format!("resume command prune failed: {error}"));
+            }
+            if let Err(error) = registry.prune_program_resume(program_resume::now_ms()) {
+                self.report_internal_diagnostic(format!("program resume prune failed: {error}"));
             }
             registry.kept_terminals()?
         };
@@ -559,7 +562,7 @@ impl Mux {
             }
         };
         let Some(runtime_view) = runtime_view else { return Ok(ReapOutcome::Retained) };
-        if self.control_clients.attach_observation(&[runtime_view]).0 {
+        if self.clients.attach_observation(&[runtime_view]).0 {
             return Ok(ReapOutcome::Attached);
         }
         // ARCHIVE-1: capture the screen and the running program before the
@@ -627,13 +630,9 @@ impl Mux {
         {
             Ok(mut reapable) => {
                 schedule.observe_unplaced(now, grace, &reapable);
-                let connected = self.control_clients.main_frontend_connected();
-                let relaunching = schedule.relaunch_hold(
-                    now,
-                    grace,
-                    self.control_clients.frontend_seen(),
-                    connected,
-                );
+                let connected = self.clients.main_frontend_connected();
+                let relaunching =
+                    schedule.relaunch_hold(now, grace, self.clients.frontend_seen(), connected);
                 schedule.hold_adopted(now, grace, connected);
                 self.end_adoption_of_attached(schedule);
                 if relaunching {

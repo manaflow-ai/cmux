@@ -12,7 +12,10 @@ const SECOND = 1_000;
 export const WAITING_STEER_IDS = ["waiting-steer-1", "waiting-steer-2", "waiting-steer-3"] as const;
 
 /// The snapshot fields acpmux would send with these rows, which a debug seed sets beside them.
-export type SeedSnapshotFields = Pick<AcpmuxSnapshot, "isWorking" | "waitingSteers" | "newestOwnSteer"> & {
+export type SeedSnapshotFields = Pick<
+  AcpmuxSnapshot,
+  "isWorking" | "waitingSteers" | "newestOwnSteer" | "sinceKey" | "sinceLands"
+> & {
   summary: { steering?: boolean; backgroundsWork?: boolean; goal?: TaskGoal };
 };
 

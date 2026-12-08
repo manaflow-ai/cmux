@@ -31,7 +31,7 @@ const MAX_FRAME: usize = 512 * 1024;
 /// A record bigger than this is sent cut.
 const MAX_RECORD: usize = 256 * 1024;
 /// Records one attach or history page asks for.
-const PAGE: u64 = 200;
+pub(super) const PAGE: u64 = 200;
 /// A guest's prompts held at once, and the decided ones a snapshot names.
 const MAX_HELD: usize = 16;
 const MAX_DECIDED: usize = 16;
@@ -44,6 +44,11 @@ const MAX_WAITING: usize = 64;
 /// pages among them: past these an ask is refused at once (`share.busy`, an empty page).
 pub(super) const MAX_ASKS: usize = 64;
 const MAX_PENDING: usize = 32;
+/// The relay's calls the daemon listens to at once on its attachment: the daemon refuses one past
+/// its `MAX_CALLS` (`agent_session.limit`). A prompt past it waits in the guest's ledger and goes
+/// when an answer frees a slot: a burst of 9 or more while acpmux was slow to accept had its
+/// later prompts refused though the guest was under [`MAX_HELD`].
+const DAEMON_CALLS: usize = crate::server::agent_session_attach::MAX_CALLS;
 const MAX_PAGES: usize = 2;
 /// The records the daemon sends before the attach answer, kept for after the snapshot (each
 /// cut first), by count and by bytes.
@@ -238,6 +243,8 @@ pub(super) enum Out {
     /// Try again to start the relay of this connected guest (no connection permit was free, or
     /// its last relay ended while the guest stayed connected).
     Retry(String),
+    /// A frame for the room from other work of the host socket (a fork's refusal).
+    Room(Value),
 }
 
 /// One running relay, as the host socket keeps it. Dropping it ends the relay.
@@ -321,6 +328,10 @@ async fn run(
             && let Some(ask) = link.waiting.pop_front()
         {
             open = link.ask(ask).await;
+        }
+        // An answer may have freed a call slot for a prompt waiting in the ledger.
+        if open && link.attached {
+            open = link.pump().await;
         }
     }
     // The prompts it sent and did not get answered stay in the guest's ledger: its next relay
@@ -454,14 +465,8 @@ impl Link {
                     return false;
                 }
                 // The guest's prompts no daemon answered yet (taken before this attachment, or
-                // by an earlier relay): sent again.
-                let unanswered = self.ledger().unanswered.clone();
-                for (prompt, client_id, text) in unanswered {
-                    if !self.send(prompt, client_id, text).await {
-                        return false;
-                    }
-                }
-                true
+                // by an earlier relay): sent again, as call slots allow.
+                self.pump().await
             }
             Pending::Page if ok => {
                 let page = json!({"v": 1, "t": "page", "to": self.guest_id});
@@ -515,6 +520,29 @@ impl Link {
         None
     }
 
+    /// The calls the daemon counts against the attachment's slots: a cancel is a notification,
+    /// and the bind and attach come before the attachment.
+    fn calls_in_flight(&self) -> usize {
+        (self.pending.values())
+            .filter(|p| !matches!(p, Pending::Bind | Pending::Attach | Pending::Cancel))
+            .count()
+    }
+
+    /// Sends the guest's unanswered prompts, oldest first, while the attachment has a call slot
+    /// free ([`DAEMON_CALLS`]); the rest wait in the ledger for a later answer.
+    async fn pump(&mut self) -> bool {
+        let unanswered = self.ledger().unanswered.clone();
+        for (prompt, client_id, text) in unanswered {
+            if self.calls_in_flight() >= DAEMON_CALLS {
+                break;
+            }
+            if !self.send(prompt, client_id, text).await {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Sends a prompt the ledger took, unless this relay sent it and awaits its answer.
     async fn send(&mut self, prompt: String, client_id: String, text: String) -> bool {
         if self.pending.values().any(|p| matches!(p, Pending::Prompt(p) if *p == prompt)) {
@@ -545,8 +573,8 @@ impl Link {
                     self.busy(Ask::Prompt { client_id, text });
                     return true;
                 }
-                match self.take(client_id.clone(), text.clone()) {
-                    Some(prompt) => self.send(prompt, client_id, text).await,
+                match self.take(client_id, text) {
+                    Some(_) => self.pump().await,
                     None => true,
                 }
             }
@@ -648,7 +676,7 @@ impl Link {
 }
 
 /// The page's records, oldest first.
-fn ordered(data: &Value) -> Vec<Value> {
+pub(super) fn ordered(data: &Value) -> Vec<Value> {
     let mut records = data.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
     records.sort_by_key(|record| record.get("seq").and_then(Value::as_u64).unwrap_or(0));
     records
@@ -669,7 +697,7 @@ fn decision(record: &Value) -> Option<(String, &'static str)> {
 }
 
 /// A record over [`MAX_RECORD`] as its seq, dir and kind, `truncated` with its size.
-fn cut(record: Value) -> Value {
+pub(super) fn cut(record: Value) -> Value {
     let full = record.to_string().len();
     if full <= MAX_RECORD {
         return record;

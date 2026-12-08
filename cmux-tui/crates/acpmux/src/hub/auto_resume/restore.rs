@@ -17,6 +17,11 @@
 //! resurrected by restoring Web control, re-importing the chat, or a second daemon restart.
 use super::*;
 
+/// The oldest failed turn with no retry record that a restart still continues: the window
+/// between a `turn_result` and its schedule is milliseconds, and a daemon is back within
+/// minutes of an update or a crash.
+const SYNTHESIS_MAX_AGE_MS: u64 = 3_600_000;
+
 impl Hub {
     /// After this session's log and queue have been restored, before held messages retry.
     /// Startup/import can resume queues repeatedly; claim this session instance only once.
@@ -285,6 +290,22 @@ impl Hub {
             );
             return;
         }
+        // A failure with no retry record that is older than the window below was not cut off
+        // by this restart: it is one the daemon of its day did not class as transient (a cause
+        // a later build learned to read, as "codex app-server stopped: it exited" was), and
+        // the person has left it since. It is settled, not sent a turn nobody asked for.
+        if retry.is_none()
+            && !has_retry_marker
+            && crate::hub::now_ms().saturating_sub(last.at) > SYNTHESIS_MAX_AGE_MS
+        {
+            self.append(
+                session,
+                "mux",
+                "auto_resume_settled",
+                json!({"turnId": turn_id, "promptId": last.msg.get("promptId"), "why": "stale"}),
+            );
+            return;
+        }
         // `turn_result` is durable before the asynchronous scheduler runs. If restart cuts
         // that small window, synthesize its first retry now instead of losing the transient
         // failure forever.
@@ -411,7 +432,6 @@ impl Hub {
             hub.wait_retry(&session, &turn_id, retry.reason, retry.next_at, &wake).await;
             // A restored capacity wait reads as an outage still on: the first due probes it.
             hub.capacity_gate_cut(&session, Some(retry.reason));
-            let _permit = hub.capacity_gate_admit(&session, &turn_id, retry.reason, &wake).await;
             let cut = CutTurn {
                 from: from.as_deref(),
                 prompt_id: &retry.prompt_id,
@@ -423,7 +443,7 @@ impl Hub {
                 slash: slash.as_deref(),
             };
             let attempt = usize::try_from(retry.attempt).unwrap_or(usize::MAX);
-            hub.resume_or_compact(&session, cut, attempt).await;
+            hub.resume_or_compact(&session, cut, attempt, Some((wake, retry.reason))).await;
         });
     }
 }
@@ -472,6 +492,6 @@ fn last_turn_summary(result: &EventRecord) -> Value {
     Value::Object(summary)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "restore_tests.rs"]
 mod tests;

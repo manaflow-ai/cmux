@@ -60,7 +60,10 @@ struct AgentPaneSubagentTranscriptRelayTests {
 
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, params: #"{"sessionId":"other","runId":"wf_run","agentId":"agent"}"#)]) == .sessionNotInPane,
                 "a transcript read cannot escape the selected chat")
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, params: #"{"sessionId":"s","runId":"wf_run","agentId":"agent","_meta":{"acpmux":{}}}"#)]) == .intentInvalid)
-        #expect(reads().count == 1, "a refused read reached acpmux: \(reads())")
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, params: #"{"sessionId":"s","runId":"wf_run","agentId":"agent","_meta":{"acpmux":{}}}"#)]) == nil,
+                "a `_meta` this app does not know on the read is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":3"#)
+        #expect(reads().count == 2 && !(reads().last ?? "_meta").contains("_meta"),
+                "a refused read or a dropped `_meta` reached acpmux: \(reads())")
     }
 }

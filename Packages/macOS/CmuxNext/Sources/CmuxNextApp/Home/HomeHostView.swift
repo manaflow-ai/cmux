@@ -107,9 +107,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         loadAvatar()
         // The header's top-right toggles (Share Screen, Memory): each runs its panel's action.
-        transcript.onHeaderPanel = { [weak self] id in
-            if let self { HomeHeaderPanels.toggle(id, headerPanelContext) }
-        }
+        transcript.onHeaderPanel = { [weak self] id in if let self { HomeHeaderPanels.toggle(id, headerPanelContext) } }
         followChosenPicture()
         transcript.chatColors = service.chatColors  // Chat Colors…: this chat's own colours, live
         // task-owner: lives as long as this view; event-driven (Observation)
@@ -143,10 +141,9 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // A link pressed and moved: dragged into the layout's drop zones, a split or a pane opens it (LinkDragSession).
         transcript.onDragLink = { [weak services] url, point in services?.linkDrags.begin(url, screenPoint: point) ?? false }
-        // Forward… on a bubble: Send To… with its text (the palette asks where).
-        transcript.onForward = { text in
-            _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user))
-        }
+        // Forward… on a bubble: Send To… with its text (the palette asks where). Sign in on a signed-out Chief's card: the agent's own login typed and run in a terminal tab.
+        transcript.onForward = { text in _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user)) }
+        transcript.onChiefSignIn = { agent in _ = registry.perform("accounts.reauthenticate", invocation: ActionInvocation(arguments: ["provider": .string(agent)], origin: .user)) }
         let store = service.homeStore
         // task-owner: lives as long as this view; event-driven (Observation):
         // whether this is the Chief conversation, and a refresh of the
@@ -164,7 +161,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 return (chief, store.transcriptVersion[id] ?? 0, name ?? row?.summary.title ?? "", service.isCloudConversation(id),
                         row?.isTyping ?? false, row.flatMap { ChiefHome.namedChief(in: $0.summary.participants) },
                         service.cloudChiefPlacement(of: conversation)?.placed != true,
-                        row.flatMap { HomeService.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
+                        row.flatMap { HomeMessagingPolicy.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
             }) {
                 guard let self else { return }
                 // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
@@ -588,14 +585,11 @@ extension HomeHostView {
             return index.flatMap(CloudMachineSecrets.index(from:)).map(CloudMachineSecrets.names(in:))
         }
         view.connections.source = .init(services.accounts.chiefConnections)
-        view.bindCloudComputers(services.registry) { [weak services] in
-            services?.machines.cloud.compactMap { $0.effectiveStatus == .destroyed ? nil : .init(id: $0.machineID, title: $0.machine.title) } ?? []
-        }
+        view.bindCloudComputers(services.registry) { [] }
     }
 
     private func followComputerControl() {
-        guard let popover = card.popover else { return }
-        ChiefComputerWiring.followControl(popover, popup: computerPopup, host: control.services, conversation: control.conversation.rawValue)
+        ChiefComputerWiring.followControl(card.popover, popup: computerPopup, host: control.services, conversation: control.conversation.rawValue)
     }
 
     /// A Chief turn started or ended (`working`: a Chief that uses a computer answers): the live view over the chat follows it.
@@ -619,6 +613,7 @@ extension HomeHostView {
             popup.topAnchor.constraint(equalTo: topAnchor, constant: Self.computerPopupTop),
             popup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.computerPopupInset),
         ])
+        followComputerControl()
         return popup
     }
 }

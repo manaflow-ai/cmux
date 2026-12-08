@@ -158,10 +158,11 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// and keeps every stored color (Lawrence 2026-10-22: "need to be able to remove all
     /// workspace colors"). On by default.
     public var showColors = true
-    /// `workspaceColors.indicatorStyle` (#25653): a workspace's color as its row's dot, a leading
-    /// rail (the default, as in classic: Lawrence 2026-11-09, "red dot on left feels weird") or the
-    /// whole row's fill. `showColors` off draws none of them.
-    public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    /// `workspaceColors.indicatorStyle` (#25653): a workspace's color as a glass tint of its row (the
+    /// default since 2026-12-05, Lawrence's pick in #75022), its row's dot, a leading rail (classic's
+    /// look; Lawrence 2026-11-09, "red dot on left feels weird") or the whole row's fill. `showColors`
+    /// off draws none of them.
+    public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .glass
     /// `sidebar.showLocalMachine`: with more than one machine listed, this Mac's workspace rows
     /// carry its machine mark too. Off by default (Leo 2026-10-20): only another machine's rows
     /// are marked, since that is the news; this Mac is where a row runs unless it says otherwise.
@@ -238,7 +239,6 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     }
 
     public static let defaults = SidebarSectionsPreferences()
-    public static let shareRange: ClosedRange<Double> = 0.1...0.9
     /// The two shares together leave at least this much for the list.
     public static let maxShareSum = 0.8
 }
@@ -256,16 +256,45 @@ public nonisolated enum AgentBadgesExperiment: String, Hashable, Sendable, CaseI
 
     /// The arm the two switches pick (`CmuxConfigSnapshot.experimentSwitches`, keyed by the path's last part): the
     /// beam switch does nothing while Agent Badges is off.
+    /// The rule is Rust's (cmux-design-core `tokens.layout_agent_badges`); only the settings applier asks it.
     public init(switches: [String: Bool]) {
-        guard switches["agentBadges"] == true else {
-            self = .off
-            return
-        }
-        self = switches["agentBadgesBeam"] == true ? .beam : .pills
+        // Rust names only these three arms (same raw values).
+        self = Self(rawValue: AgentBadgesWire.ask(switches).experiment) ?? .off
     }
 
     /// Whether tabs and rows draw the pills.
-    public var showsPills: Bool { self != .off }
+    public var showsPills: Bool { AgentBadgesWire.looks[self]?.showsPills ?? false }
     /// Whether a running row draws the edge beam.
-    public var showsBeam: Bool { self == .beam }
+    public var showsBeam: Bool { AgentBadgesWire.looks[self]?.showsBeam ?? false }
+}
+
+/// `tokens.layout_agent_badges` on the wire, and each arm's look, read once (rows read it as they draw).
+private nonisolated struct AgentBadgesWire {
+    init() {}
+
+    struct Request: Encodable {
+        let switches: [String: Bool]
+    }
+
+    struct Reply: Decodable, Sendable {
+        let experiment: String
+        let showsPills: Bool
+        let showsBeam: Bool
+    }
+
+    static func ask(_ switches: [String: Bool]) -> Reply {
+        DesignCore.value("tokens.layout_agent_badges", Request(switches: switches), as: Reply.self,
+                         else: Reply(experiment: AgentBadgesExperiment.off.rawValue, showsPills: false, showsBeam: false))
+    }
+
+    /// The arm's look, from the switches that pick each arm.
+    static let looks: [AgentBadgesExperiment: Reply] = {
+        let picks: [[String: Bool]] = [[:], ["agentBadges": true], ["agentBadges": true, "agentBadgesBeam": true]]
+        var looks: [AgentBadgesExperiment: Reply] = [:]
+        for switches in picks {
+            let reply = ask(switches)
+            if let arm = AgentBadgesExperiment(rawValue: reply.experiment) { looks[arm] = reply }
+        }
+        return looks
+    }()
 }

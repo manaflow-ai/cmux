@@ -2,59 +2,61 @@
 // sends every text localized and never a key (only whether one is set, its kind, its last four
 // characters for admins, and when); admins add, replace and remove, members read the status. A pasted
 // key lives only in the open form's state until it is sent, then is cleared.
+// Hidden while signed out of cmux so the page keeps a single sign-in prompt at the top.
 import { useId, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
-import { SignInButton } from "../../../ui/SignInButton";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { Select } from "../editors/Select";
 import type { TeamAgentKeyRow, TeamAgentKeysState } from "../ops";
 
 export function TeamAgentKeysCard() {
-  const keys = useSettingsState().accounts?.agentKeys;
-  const store = useStore();
-  if (!keys) return null;
+  const keys = useSettingsSelector((state) => state.accounts?.agentKeys);
+  // Signed out of cmux: hide Team agent keys (matching ActiveTeam and TeamsGroup).
+  if (!keys || keys.signIn) return null;
+  const hasAgents = keys.agents.length > 0;
   return (
     <section className="group" data-card="team-agent-keys" aria-busy={keys.busy}>
       <h3 className="group-title">{keys.title}</h3>
+      {hasAgents && keys.detail && <p className="accounts-sec-desc">{keys.detail}</p>}
       <div className="rows">
-        <div className="row accounts-row">
-          <div className="row-label">
-            <p className="row-help">{keys.detail}</p>
-            {keys.note && (
-              <p className="row-help" data-agent-keys-note="">
-                {keys.note}
-              </p>
-            )}
-            {keys.error && (
-              <p className="row-error" role="alert">
-                {keys.error}
-              </p>
-            )}
+        {!hasAgents && (
+          <div className="row accounts-row">
+            <div className="row-main">
+              <div className="row-label">
+                {keys.note ? (
+                  <div className="row-help" data-agent-keys-note="">
+                    {keys.note}
+                  </div>
+                ) : (
+                  <div className="row-help">{keys.detail}</div>
+                )}
+                {keys.error && (
+                  <div className="row-error" role="alert">
+                    {keys.error}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-          <div className="accounts-body">
-            <div className="accounts-buttons">
-              {keys.signIn ? (
-                <SignInButton
-                  label={keys.signIn}
-                  backend={keys.signInBackend}
-                  onSignIn={() => void store.runAccounts({ action: "signIn" })}
-                />
-              ) : (
-                keys.agents.length > 0 && (
-                  <Button
-                    className="button"
-                    disabled={keys.busy}
-                    onClick={() => void store.runAccounts({ action: "agentKeyRefresh" })}
-                  >
-                    {keys.refresh}
-                  </Button>
-                )
+        )}
+        {hasAgents && (keys.note || keys.error) && (
+          <div className="row accounts-row accounts-row-quiet">
+            <div className="row-label">
+              {keys.note && (
+                <div className="row-help" data-agent-keys-note="">
+                  {keys.note}
+                </div>
+              )}
+              {keys.error && (
+                <div className="row-error" role="alert">
+                  {keys.error}
+                </div>
               )}
             </div>
           </div>
-        </div>
+        )}
         {keys.agents.map((row) => (
           <AgentKeyRow key={row.agent} row={row} keys={keys} />
         ))}
@@ -67,25 +69,27 @@ function AgentKeyRow({ row, keys }: { row: TeamAgentKeyRow; keys: TeamAgentKeysS
   const store = useStore();
   const [mode, setMode] = useState<"idle" | "edit" | "confirm">("idle");
   const labels = keys.labels;
+  const hasExpansion =
+    (keys.canManage && (mode === "confirm" || mode === "edit")) || Boolean(row.notice) || Boolean(row.error);
   return (
     <div className="row accounts-row" data-agent-key={row.agent}>
       <div className="row-main">
-        <span className="accounts-mark" aria-hidden="true">
-          <AgentMark agent={row.agent} size={16} />
+        <span className="accounts-service-icon" aria-hidden="true">
+          <AgentMark agent={row.agent} size={20} />
         </span>
         <div className="row-label">
-          <div className="row-title">{row.name}</div>
+          <div className="accounts-title-line">
+            <span className="row-title">{row.name}</span>
+            <span className="accounts-status" data-status={row.set ? "success" : "quiet"}>
+              {row.status}
+            </span>
+          </div>
           {row.detail && <div className="row-help">{row.detail}</div>}
         </div>
-        <span className="accounts-status" data-status={row.set ? "success" : "quiet"}>
-          <span className="accounts-dot" aria-hidden="true" />
-          {row.status}
-        </span>
-      </div>
-      <div className="accounts-body">
         {keys.canManage && mode === "idle" && (
-          <div className="accounts-buttons">
+          <div className="row-control accounts-buttons">
             <Button
+              type="button"
               className="button"
               data-agent-key-action="edit"
               disabled={keys.busy}
@@ -96,7 +100,9 @@ function AgentKeyRow({ row, keys }: { row: TeamAgentKeyRow; keys: TeamAgentKeysS
             {row.set && (
               <Button
                 danger
-                className="button danger"
+                variant="ghost"
+                type="button"
+                className="button accounts-ghost-danger"
                 data-agent-key-action="remove"
                 disabled={keys.busy}
                 onClick={() => setMode("confirm")}
@@ -106,36 +112,41 @@ function AgentKeyRow({ row, keys }: { row: TeamAgentKeyRow; keys: TeamAgentKeysS
             )}
           </div>
         )}
-        {keys.canManage && mode === "confirm" && (
-          <div className="accounts-form" data-agent-key-confirm="">
-            <output className="row-help">{labels.confirmRemove}</output>
-            <div className="accounts-buttons">
-              <Button
-                danger
-                className="button danger"
-                data-agent-key-action="confirm-remove"
-                disabled={keys.busy}
-                onClick={() => {
-                  setMode("idle");
-                  void store.runAccounts({ action: "agentKeyRemove", provider: row.agent });
-                }}
-              >
-                {labels.remove}
-              </Button>
-              <Button className="button" onClick={() => setMode("idle")}>
-                {labels.cancel}
-              </Button>
-            </div>
-          </div>
-        )}
-        {keys.canManage && mode === "edit" && <KeyForm row={row} keys={keys} onDone={() => setMode("idle")} />}
-        {row.notice && <output className="row-help">{row.notice}</output>}
-        {row.error && (
-          <div className="row-error" role="alert" data-outcome="danger">
-            {row.error}
-          </div>
-        )}
       </div>
+      {hasExpansion && (
+        <div className="accounts-body accounts-body-flush">
+          {keys.canManage && mode === "confirm" && (
+            <div className="accounts-form" data-agent-key-confirm="">
+              <output className="row-help">{labels.confirmRemove}</output>
+              <div className="accounts-buttons">
+                <Button
+                  danger
+                  type="button"
+                  className="button danger"
+                  data-agent-key-action="confirm-remove"
+                  disabled={keys.busy}
+                  onClick={() => {
+                    setMode("idle");
+                    void store.runAccounts({ action: "agentKeyRemove", provider: row.agent });
+                  }}
+                >
+                  {labels.remove}
+                </Button>
+                <Button type="button" className="button" onClick={() => setMode("idle")}>
+                  {labels.cancel}
+                </Button>
+              </div>
+            </div>
+          )}
+          {keys.canManage && mode === "edit" && <KeyForm row={row} keys={keys} onDone={() => setMode("idle")} />}
+          {row.notice && <output className="row-help">{row.notice}</output>}
+          {row.error && (
+            <div className="row-error" role="alert" data-outcome="danger">
+              {row.error}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -191,7 +202,8 @@ function KeyForm({ row, keys, onDone }: { row: TeamAgentKeyRow; keys: TeamAgentK
       <div className="accounts-buttons">
         <Button
           type="button"
-          className="button"
+          variant="solid"
+          className="button accounts-primary-btn"
           data-agent-key-action="save"
           disabled={keys.busy || secret.trim() === ""}
           onClick={send}

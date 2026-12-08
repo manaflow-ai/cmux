@@ -186,10 +186,9 @@ public struct MobileHostPairedDevices: Sendable, Equatable, Codable {
 
     /// The acpmux pairing name of phone `id`'s own credential (acpmux role `phone`): what
     /// Settings > Devices joins the phone's row to for its Full-access setting
-    /// (`DeviceDirectory.phoneRecordName`, kept equal by a test). The rule is Rust's
-    /// (`cmux-mobile-host-core` `record_name`, ``MobileHostRules``).
+    /// (`DeviceDirectory.phoneRecordName`, kept equal by a test).
     public static func acpmuxRecordName(_ id: String) -> String {
-        MobileHostRules.ask("record_name", ["id": id])?["name"] as? String ?? "phone-"
+        "phone-" + String(id.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }.prefix(74))
     }
 
     /// The approvers acpmux gets (`_acpmux/approvers_set`).
@@ -200,11 +199,11 @@ public struct MobileHostPairedDevices: Sendable, Equatable, Codable {
         hostdDevices.first { phone.owns($0.id) }
     }
 
-    /// The paired phones (link ids) that are among the account's `phones`: only these get an
-    /// acpmux credential, so a phone removed from the account while this Mac was not running
-    /// (still paired here, with no row in Settings > Devices) never holds Full access.
-    public func listed(in phones: [MobileHostKnownPhone]) -> Set<String> {
-        Set(hostdDevices.map(\.id).filter { id in phones.contains { $0.owns(id) } })
+    /// Every paired phone's link id gets its own acpmux credential, listed by the account or not (T45: a
+    /// failed or late list read left it a stranger to acpmux); nil signed out or the setting unread.
+    public func credentialed(connections: Bool?, signedIn: Bool) -> Set<String>? {
+        guard signedIn, let connections else { return nil }
+        return connections ? Set(hostdDevices.filter { $0.kind == "phone" }.map(\.id)) : []
     }
 
     public func approversParams(macDevice: String) -> [String: Any] {

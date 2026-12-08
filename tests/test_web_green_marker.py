@@ -7,6 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("web_subareas", ROOT / "scripts/ci/web_subareas.py")
@@ -89,8 +96,13 @@ class GreenKeyTests(unittest.TestCase):
             "react_apps: ${{ steps.reuse.outputs.react_apps }}",
         ):
             self.assertIn(needle, text)
-        # a full-ci pull request never reuses a marker
-        self.assertEqual(text.count("!contains(github.event.pull_request.labels.*.name, 'full-ci') }}\n        continue-on-error: true\n        uses: actions/cache/restore"), 2)
+        # a full-ci pull request never reuses a marker (since the one-shot full-ci rule: the label skips the
+        # lookup for a non-feat-cmux-next base, the labeled event itself, or CI_FULL_CI_ONE_SHOT=0)
+        self.assertEqual(text.count("&& !(contains(github.event.pull_request.labels.*.name, 'full-ci') && "
+                                    "(github.event.pull_request.base.ref != 'feat-cmux-next' || "
+                                    "(github.event.action == 'labeled' && github.event.label.name == 'full-ci') || "
+                                    "(vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}\n        continue-on-error: true\n"
+                                    "        uses: actions/cache/restore"), 2)
 
 
 if __name__ == "__main__":

@@ -25,6 +25,15 @@ class Due(unittest.TestCase):
         self.assertTrue(due.decide(fresh, [{"modified": ["cmux-tui/Cargo.lock"]}], NOW, 120)[0])
         self.assertFalse(due.decide(fresh, [{"modified": ["cmux-tui/src/main.rs"]}], NOW, 120)[0])
 
+    def test_the_workflow_seeds_on_each_base_push(self):
+        # A seed a minute old is due at 0 minutes: each feat-cmux-next push starts one (the concurrency group keeps
+        # one running and the newest pending), so a compile job's seed lags its base by one run, not run + 30 min.
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-tui-clippy-seed.yml").read_text()
+        self.assertIn('SEED_INTERVAL_MINUTES: "0"', workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertTrue(due.decide(datetime(2026, 11, 27, 11, 59, tzinfo=timezone.utc), [], NOW, 0)[0])
+        self.assertTrue(due.decide(NOW, [], NOW, 0)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

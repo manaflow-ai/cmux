@@ -109,7 +109,7 @@ test("the quiet line names the stage and counts its seconds, never a usual wait,
   // The copy stage, the hint arm's segments (machine done, copy current, agent next), and the arm
   // that keeps the line as it was.
   const hint = renderToStaticMarkup(<CloudStartView start={start} quietLook="hint" />);
-  expect(hint).toContain("Copying your project");
+  expect(hint).toContain("Linking your folder");
   expect(hint.match(/data-step="(done|current|next)"/g)).toEqual([
     'data-step="done"',
     'data-step="current"',
@@ -295,7 +295,7 @@ test("a plan refusal shows the pricing card: cmux NEXT Plus, Pro and Max with Su
   // Smallest first: Plus, then Pro, then Max.
   expect(html).toMatch(/data-plan="next_plus"[\s\S]*data-plan="next_pro"[\s\S]*data-plan="next_max"/);
   expect(html).toContain("cmux NEXT Plus");
-  expect(html).toContain("$20 / month");
+  expect(html).toContain("$10 / month");
   expect(html).toContain("Machines up to 4 vCPU and 16 GB memory");
   expect(html).toContain("cmux NEXT Pro");
   expect(html).toContain("$50 / month");
@@ -614,60 +614,6 @@ test("a start this Mac refused before it reached Cloud marks no step failed", ()
   expect(startupChecklist({ ...failed, refusedHere: true }).map((row) => row.status)).not.toContain("error");
 });
 
-const ask = {
-  id: "ask-1",
-  kind: "codexDevice" as const,
-  title: "Sign in to Codex",
-  lines: ["Enter this one-time code: WXYZ-1234"],
-  buttons: [
-    { id: "cancel", title: "Cancel", role: "cancel" as const },
-    { id: "signedIn", title: "I signed in", role: "default" as const },
-  ],
-  code: "WXYZ-1234",
-  link: { url: "https://auth.openai.com/codex/device", title: "Open sign-in" },
-};
-
-test("the host's question shows in the card with one filled button and its page as a link", () => {
-  for (const name of ["inline", "sheet", "banner"]) {
-    (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "cloud-start-ask": name };
-    const html = renderToStaticMarkup(<CloudStartView start={{ ...start, ask }} onAnswer={async () => true} />);
-    expect(html).toContain(`data-look="${name}"`);
-    expect(html).toContain("Sign in to Codex");
-    expect(html).toContain("WXYZ-1234");
-    expect(html).toContain('href="https://auth.openai.com/codex/device"');
-    expect(html.match(/data-role="default"/g)).toHaveLength(1);
-    expect(html).toContain('data-open="true"');
-  }
-  expect(renderToStaticMarkup(<CloudStartView start={start} />)).not.toContain("acpmux-cloud-ask");
-});
-
-test("a click answers once with the ask's id and the button; a refused answer lets the buttons take another", async () => {
-  const container = installDom();
-  const answers: [string, string][] = [];
-  let take = false;
-  const onAnswer = async (id: string, button: string) => {
-    answers.push([id, button]);
-    return take;
-  };
-  await act(async () => {
-    root = createRoot(container);
-    root.render(<CloudStartView start={{ ...start, ask }} onAnswer={onAnswer} />);
-  });
-  const yes = () => container.querySelector<HTMLButtonElement>('.acpmux-cloud-ask__button[data-role="default"]')!;
-  await act(async () => yes().click());
-  expect(answers).toEqual([["ask-1", "signedIn"]]);
-  expect(yes().disabled).toBe(false);
-  take = true;
-  await act(async () => yes().click());
-  expect(answers).toHaveLength(2);
-  expect(yes().disabled).toBe(true);
-  // The host takes the question away: the row closes and answers nothing more.
-  await act(async () => root!.render(<CloudStartView start={start} onAnswer={onAnswer} />));
-  const row = container.querySelector(".acpmux-cloud-ask-row");
-  expect(row?.getAttribute("data-open")).toBe("false");
-  expect(row?.getAttribute("aria-hidden")).toBe("true");
-});
-
 test("Retry shows only on a failure another try can help", async () => {
   const failed = { ...start, state: "failed" as const, message: "paint-dev didn't connect in time." };
   expect(renderToStaticMarkup(<CloudStartView start={failed} onRetry={() => undefined} />)).not.toContain(
@@ -721,7 +667,7 @@ test("a start connecting GitHub would fix offers Connect GitHub beside Retry, an
     );
   });
   const connect = container.querySelector<HTMLButtonElement>('[data-action="connect-github"]');
-  expect(connect?.textContent).toBe("Connect GitHub");
+  expect(connect?.textContent).toBe("Sign in with GitHub");
   expect(connect?.getAttribute("data-role")).toBe("default");
   await act(async () => connect?.click());
   expect(calls).toEqual(["github.connect"]);
@@ -933,4 +879,30 @@ test("every failed start offers a way on in the card: the folder, a new Cloud ch
     ),
   );
   expect(container.querySelector(".acpmux-cloud-start__way-on")).toBeNull();
+});
+
+test("the connection card offers the preserved send on This Mac", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  const task = "keep this prompt";
+  const local: string[] = [];
+  const connect: string[] = [];
+  await act(async () =>
+    root!.render(
+      <CloudStartView
+        start={{ key: "k", task, state: "failed", code: "cloud_setup_required", cloudSetup: { family: "codex" } }}
+        onRunHere={() => local.push(task)}
+        onSetUp={(action) => connect.push(action)}
+        onSetUpDismiss={() => undefined}
+      />,
+    ),
+  );
+  const buttons = [...container.querySelectorAll("button")];
+  // The card's one way in is Settings > Cloud > Cloud models (cloudSetup.ts `cloudSetupAction`), whatever the family.
+  expect(buttons.map((button) => button.dataset.action)).toEqual(["openSettings", "run-here", "dismiss"]);
+  expect(buttons[1]?.textContent).toBe("Run on This Mac");
+  expect(container.textContent).toContain(task);
+  await act(async () => buttons[1]!.click());
+  expect(local).toEqual([task]);
+  expect(connect).toEqual([]);
 });

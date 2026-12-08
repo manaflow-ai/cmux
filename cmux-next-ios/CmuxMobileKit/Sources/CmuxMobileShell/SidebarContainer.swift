@@ -42,6 +42,12 @@ public final class SidebarModel {
 /// A pan (or the toolbar button) pushes the card aside by `sidebarWidth`, with
 /// a velocity-carrying spring, rubber band past the width, scrim, continuous
 /// corners, stroke, shadow and sidebar parallax.
+///
+/// On the wide layout (iPhone Duo's inner display) the same drawer slides in
+/// over the card instead, the way iPadOS overlays an on-demand sidebar: the
+/// card stays put, so the split view inside it keeps its columns on the fold.
+/// Pushing it would move the fold in the split's coordinates, and the split
+/// would squeeze its list to the strip left of the moved fold.
 final class SidebarContainerViewController: UIViewController, UIGestureRecognizerDelegate {
     private let model: SidebarModel
     private let sidebarController: UIViewController
@@ -51,7 +57,11 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     private let cardView = UIView()
     private let strokeView = UIView()
     private let scrimView = ScrimView()
+    /// The overlaid sidebar's trailing hairline (wide layout only).
+    private let edgeView = UIView()
     private var pan: UIPanGestureRecognizer!
+    /// The drawer slides over the card instead of pushing it (wide layout).
+    private(set) var overlays = false
 
     /// Card translation in points (rubber-banded beyond `sidebarWidth`).
     private var offset: CGFloat = 0
@@ -112,6 +122,16 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         scrimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(scrimTapped)))
         cardView.addSubview(scrimView)
 
+        edgeView.isUserInteractionEnabled = false
+        edgeView.alpha = 0
+        view.addSubview(edgeView)
+
+        let sidebarLayer = sidebarController.view.layer
+        sidebarLayer.shadowColor = UIColor.black.cgColor
+        sidebarLayer.shadowRadius = theme.metrics.cardShadowRadius
+        sidebarLayer.shadowOffset = CGSize(width: -theme.metrics.cardShadowOffset.width, height: theme.metrics.cardShadowOffset.height)
+        sidebarLayer.shadowOpacity = 0
+
         strokeView.isUserInteractionEnabled = false
         strokeView.backgroundColor = .clear
         strokeView.layer.borderWidth = theme.metrics.cardStrokeWidth
@@ -129,9 +149,13 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         view.addGestureRecognizer(TouchDownProbe { [weak self] in self?.noteTouchDown() })
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: Self, _) in
-            self.strokeView.layer.borderColor = theme.colors.cardStroke.uiColor.resolvedColor(with: self.traitCollection).cgColor
+            self.updateStrokeColors()
         }
-        strokeView.layer.borderColor = theme.colors.cardStroke.uiColor.resolvedColor(with: traitCollection).cgColor
+        registerForTraitChanges([UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self]) { (self: Self, _) in
+            self.updateMode()
+        }
+        updateStrokeColors()
+        updateMode()
         apply()
         // Closed at launch: the sidebar is out of the accessibility tree
         // and off screen until it opens (SPEC 6).
@@ -139,33 +163,33 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         setSidebarPresent(model.isOpen)
     }
 
+    private func updateStrokeColors() {
+        let stroke = theme.colors.cardStroke.uiColor.resolvedColor(with: traitCollection)
+        strokeView.layer.borderColor = stroke.cgColor
+        edgeView.backgroundColor = stroke
+    }
+
+    /// Push on the phone layout, overlay on the wide one. Follows a fold or
+    /// unfold at once, open or closed, without moving the drawer's state.
+    private func updateMode() {
+        let overlay = CmuxMobileLayoutClass(traitCollection) == .wide
+        guard overlay != overlays else { return }
+        overlays = overlay
+        if overlay {
+            view.bringSubviewToFront(sidebarController.view)
+            view.bringSubviewToFront(edgeView)
+        } else {
+            view.sendSubviewToBack(sidebarController.view)
+        }
+        setCorners(rounded: model.isOpen || isTracking || animator != nil)
+        apply()
+    }
+
     /// The closed sidebar is hidden, so VoiceOver and the accessibility tree
     /// never reach controls that cannot be seen; it is shown again as soon
     /// as a drag or an open begins.
     private func setSidebarPresent(_ present: Bool) {
-        if present { sizeSidebar() }
         if sidebarController.view.isHidden == present { sidebarController.view.isHidden = !present }
-    }
-
-    /// The sidebar's frame for the container's current bounds; a no-op when
-    /// it already has it.
-    private func sizeSidebar() {
-        let frame = CGRect(x: 0, y: 0, width: sidebarWidth, height: view.bounds.height)
-        let sidebarTransform = sidebarController.view.transform
-        sidebarController.view.transform = .identity
-        if sidebarController.view.frame != frame { sidebarController.view.frame = frame }
-        sidebarController.view.transform = sidebarTransform
-    }
-
-    /// The grounds again when the Mac's theme changes (ask-87d30da8e5): UIKit tracks the
-    /// Observation reads here and calls this again on a change.
-    override func updateProperties() {
-        super.updateProperties()
-        let bg = theme.colors.bg.uiColor
-        view.backgroundColor = bg
-        sidebarController.view.backgroundColor = bg
-        shadowView.backgroundColor = bg
-        cardView.backgroundColor = bg
     }
 
     override func viewDidLayoutSubviews() {
@@ -180,11 +204,15 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         contentController.view.frame = cardView.bounds
         scrimView.frame = cardView.bounds
         shadowView.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: theme.metrics.sidebarCardRadius).cgPath
-        // The closed sidebar is hidden: it takes the new size when it shows
-        // (`setSidebarPresent`). Resized here it laid out its whole SwiftUI
-        // list on every rotation, in the turn's one long main-thread pass,
-        // for a view nobody could see (ios-rotate, optimum ledger row 8).
-        if !sidebarController.view.isHidden { sizeSidebar() }
+        let sidebarFrame = CGRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height)
+        let edgeFrame = CGRect(x: sidebarFrame.maxX - theme.metrics.cardStrokeWidth, y: 0, width: theme.metrics.cardStrokeWidth, height: bounds.height)
+        for (moved, frame) in [(sidebarController.view!, sidebarFrame), (edgeView, edgeFrame)] {
+            let transform = moved.transform
+            moved.transform = .identity
+            moved.frame = frame
+            moved.transform = transform
+        }
+        sidebarController.view.layer.shadowPath = UIBezierPath(rect: sidebarFrame).cgPath
         if animator == nil, !isTracking {
             offset = model.isOpen ? sidebarWidth : 0
             apply()
@@ -203,18 +231,37 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     /// tracking and inside animation blocks while settling.
     private func apply() {
         let p = progress
-        let card = CGAffineTransform(translationX: offset, y: 0)
-        cardView.transform = card
-        shadowView.transform = card
-        strokeView.transform = card
-        sidebarController.view.transform = CGAffineTransform(translationX: -theme.metrics.sidebarParallax * (1 - p), y: 0)
         scrimView.alpha = p
-        strokeView.alpha = p
-        shadowView.alpha = p
+        if overlays {
+            // The card stays; the sidebar slides over it (no rubber band
+            // past the width: that would open a gap at the leading edge).
+            let sidebar = CGAffineTransform(translationX: min(0, offset - sidebarWidth), y: 0)
+            cardView.transform = .identity
+            shadowView.transform = .identity
+            strokeView.transform = .identity
+            sidebarController.view.transform = sidebar
+            edgeView.transform = sidebar
+            sidebarController.view.layer.shadowOpacity = theme.metrics.cardShadowOpacity * Float(p)
+            edgeView.alpha = p
+            strokeView.alpha = 0
+            shadowView.alpha = 0
+        } else {
+            let card = CGAffineTransform(translationX: offset, y: 0)
+            cardView.transform = card
+            shadowView.transform = card
+            strokeView.transform = card
+            sidebarController.view.transform = CGAffineTransform(translationX: -theme.metrics.sidebarParallax * (1 - p), y: 0)
+            sidebarController.view.layer.shadowOpacity = 0
+            edgeView.alpha = 0
+            strokeView.alpha = p
+            shadowView.alpha = p
+        }
     }
 
+    /// The pushed card rounds its corners while it is away; an overlaid
+    /// drawer leaves the card square.
     private func setCorners(rounded: Bool) {
-        cardView.layer.cornerRadius = rounded ? theme.metrics.sidebarCardRadius : 0
+        cardView.layer.cornerRadius = rounded && !overlays ? theme.metrics.sidebarCardRadius : 0
     }
 
     private func publish(open: Bool) {
@@ -276,7 +323,9 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     /// of a drag, so grabbing a moving card never jumps.
     func beginTracking() {
         if let animator, animator.state == .active {
-            let presented = cardView.layer.presentation()?.affineTransform().tx ?? offset
+            let presented = overlays
+                ? (sidebarController.view.layer.presentation()?.affineTransform().tx).map { $0 + sidebarWidth } ?? offset
+                : cardView.layer.presentation()?.affineTransform().tx ?? offset
             animator.stopAnimation(true)
             self.animator = nil
             offset = presented

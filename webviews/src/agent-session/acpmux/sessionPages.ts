@@ -1,38 +1,33 @@
-// The pane's session list in keyset pages (cx-2lv1k). `_acpmux/watch` with `limit` answers the
-// newest sessions and a `nextCursor`; `_acpmux/sessions` with that cursor answers the next page.
-// The first page draws the pane and opens its chat, and the pane then follows the list's changes
-// from the first page's cursor (`session-list-follow-v1`). The later pages are read only when
-// something on screen asks for every chat (`wantAllSessions`: the composer's @ chat search): read
-// at every mount, each pane cost the whole list at 10,000 sessions, about 1 MB a mount (Leo,
-// 2026-11-04: "never ... acceptable ... linear time growth degradation"). All Chats pages itself
-// (`chats.page`), and one chat the pane needs that the page lacks is asked by `_acpmux/resolve`.
-// A daemon that ignores `limit` answers the whole list with no cursor, as before, or (past its
-// largest reply) its first rows and a cursor.
+// The pane's session list comes in keyset pages (cx-2lv1k). `_acpmux/watch` with `limit` answers the newest sessions and a `nextCursor`;
+// `_acpmux/sessions` with that cursor answers the next page. The first page draws the pane and opens its chat,
+// then the pane follows changes from its cursor (`session-list-follow-v1`). Later pages are read only when something
+// asks for every chat (`wantAllSessions`: the composer's @ chat search). Read at every mount, each pane cost
+// about 1 MB at 10,000 sessions (Leo, 2026-11-04: "never ... acceptable ... linear time growth degradation").
+// All Chats pages itself (`chats.page`); a missing chat is asked by `_acpmux/resolve`.
+// A daemon that ignores `limit` answers the whole list with no cursor, or (past its largest reply) its first rows and a cursor.
 
 import { translate } from "./i18n";
 
-/** Sessions in one reply: the first page, and each later one. */
+/** Sessions per reply, first page and later ones. */
 export const SESSION_PAGE = 200;
 /** Later pages one list reads at most (a million sessions) before reading the whole list instead. */
 const MAX_PAGES = 5000;
-/** Times a later page that failed for another reason is asked again, from the same cursor, before
- * the whole list is read instead. */
+/** Retries of a later page that failed for another reason, from the same cursor, before reading the whole list. */
 const PAGE_RETRIES = 3;
-/** The wait before a failed page is asked again, when acpmux names none. */
+/** Wait before retrying a failed page when acpmux names none. */
 const PAGE_RETRY_MS = 500;
-/** The longest wait a refusal's `retryAfterMs` is followed for. */
+/** Longest wait a refusal's `retryAfterMs` is followed for. */
 const MAX_PAGE_RETRY_MS = 10_000;
 
-/** acpmux's reply to a list read past its pace (`list.paced`): the page is asked again after its
- * `retryAfterMs`, from the same cursor, for as long as this list is current. Read whole instead,
- * every paced page cost the whole list in one reply, itself paced and read again 2 s later: 31 MB
- * replies about seven times a minute on one Mac (2026-11-11: "im at 100% cpu rn"). */
+/** acpmux's reply to a read past its pace (`list.paced`): the page is asked again after `retryAfterMs`, from the same cursor,
+ * while this list is current. Read whole instead, each paced page cost the whole list: 31 MB replies about seven times a
+ * minute on one Mac (2026-11-11: "im at 100% cpu rn"). */
 function paced(error: unknown): boolean {
   const data = (error as { data?: { reason?: unknown; retryable?: unknown } } | undefined)?.data;
   return data?.reason === "list.paced" || data?.retryable === true;
 }
 
-/** How long to wait before asking a page again after `error`: acpmux's `retryAfterMs`, else a moment. */
+/** Wait before asking a page again after `error`: acpmux's `retryAfterMs`, else a default. */
 function retryWait(error: unknown): number {
   const data = (error as { data?: { retryAfterMs?: unknown } } | undefined)?.data;
   const ms = Number(data?.retryAfterMs);
@@ -42,7 +37,7 @@ function retryWait(error: unknown): number {
 type Request = (method: string, params: Record<string, unknown>) => Promise<any>;
 type Summary = { sessionId: string } & Record<string, any>;
 
-/** A protocol failure whose user-facing text is localized while the wire log keeps its detail. */
+/** A protocol failure with localized user text; the wire log keeps the detail. */
 export class SessionPageError extends Error {
   constructor(readonly detail: string) {
     super(translate("error.connectFailed"));
@@ -50,18 +45,15 @@ export class SessionPageError extends Error {
   }
 }
 
-/** A page, and (a first page) the list it starts: its later pages end when a newer list starts.
- * `tab`: a chat on another machine's wire names the session that machine's daemon attached as the
- * tab's own (RemoteAcpmuxWire `tabSessionId`). */
+/** A page; a first page also starts the list, whose later pages end when a newer list starts.
+ * `tab`: the session a remote machine's daemon attached as the tab's own (RemoteAcpmuxWire `tabSessionId`). */
 export type SessionPage<S extends Summary> = { sessions: S[]; next?: string; run?: number; tab?: string };
 
-/** The `initialize` capability of an acpmux that stamps `listSeq` and follows a watch from
- *  `afterSeq` (acpmux hub/row_log.rs). */
+/** `initialize` capability of an acpmux that stamps `listSeq` and follows a watch from `afterSeq` (acpmux hub/row_log.rs). */
 export const LIST_FOLLOW_CAPABILITY = "session-list-follow-v1";
 
-/** The `initialize` capability of an acpmux that answers `_acpmux/usage`: every listed chat's
- *  `usageStats` and nothing else, `unchanged` while the digest the client holds is current
- *  (acpmux hub/usage_answer.rs). */
+/** `initialize` capability of an acpmux that answers `_acpmux/usage`: each chat's `usageStats` only, `unchanged` while
+ *  the client's digest is current (acpmux hub/usage_answer.rs). */
 export const USAGE_CAPABILITY = "session-usage-v1";
 
 /** A list position: the daemon run's `listEpoch` and a `listSeq` in it. */
@@ -74,11 +66,9 @@ function cursorOf(reply: any): Cursor | undefined {
   return typeof epoch === "string" && Number.isSafeInteger(seq) && seq >= 0 ? { epoch, seq } : undefined;
 }
 
-/** The list a page holds for one daemon connection (`SessionPager.share`): its rows, the cursor
- *  they are current to, and the page after them when they are not the whole list. Kept for the
- *  page's life, one per connection identity, so the next client of that connection in this page (a
- *  reconnect, a new chat in the same page) follows from the cursor instead of reading the list
- *  again. A daemon that restarted answers the cursor with a reset, which replaces it. */
+/** The list held per daemon connection (`SessionPager.share`): rows, the cursor they are current to, and the next page
+ *  when they are not the whole list. Kept for the page's life per connection identity, so a reconnect or new chat follows
+ *  from the cursor instead of rereading. A restarted daemon answers the cursor with a reset, which replaces it. */
 type HeldList = { rows: Summary[]; cursor: Cursor; more?: string };
 const heldLists = new Map<string, HeldList>();
 
@@ -88,24 +78,22 @@ export function forgetHeldLists(): void {
   allWanted = false;
 }
 
-/** What asks for every chat (`wantAllSessions`), and the pagers that answer it. */
+/** Pagers waiting on `wantAllSessions`. */
 const wantsAll = new Set<() => void>();
 
-/** Whether something in this page asked for every chat (`wantAllSessions`): a list read anew
- *  after that (a reconnect, a daemon restart) reads its later pages too. */
+/** Whether anything asked for every chat (`wantAllSessions`): a list read anew afterwards reads its later pages too. */
 let allWanted = false;
 export function allSessionsWanted(): boolean {
   return allWanted;
 }
 
-/** Something on screen needs every chat, not only the first page's (the composer's @ chat
- *  search): each connected pane reads the later pages once, and follows from then on. */
+/** Something needs every chat (the composer's @ chat search): each connected pane reads the later pages once, then follows. */
 export function wantAllSessions(): void {
   allWanted = true;
   for (const want of wantsAll) want();
 }
 
-/** `list` with `row` in place of its own copy (the same id and peer), newest first as acpmux sorts. */
+/** `list` with `row` replacing its copy (same id and peer), newest first as acpmux sorts. */
 export function withSession<S extends Summary>(list: readonly S[], row: S): S[] {
   const key = goneKey(row.sessionId, row.peer);
   return [...list.filter((held) => goneKey(held.sessionId, held.peer) !== key), row].sort(newestFirst);
@@ -120,11 +108,9 @@ export function onWantAllSessions(want: () => void): () => void {
 /** A row a follow names gone: this daemon's own (no `peer`) or a peer's copy. */
 const goneKey = (sessionId: string, peer: unknown) => `${sessionId}\u0000${typeof peer === "string" ? peer : ""}`;
 
-/** The rows' `modes` and `configOptions` this page holds, one copy for every row that names the same
- *  ones. Most of a daemon's chats share their harness's modes and options, and each row read off
- *  the wire is its own copy: 3,000 listed chats held about 0.7 MB of identical copies in every
- *  chat's page (bench/sim-ladder.bench.ts, chats heap). Bounded: a list of many shapes keeps the
- *  first ones only. The rows are never changed in place (a change is a new row), so sharing is safe. */
+/** One shared copy of `modes` and `configOptions` per distinct shape. Most chats share their harness's, but each wire row
+ *  is its own copy: 3,000 chats held about 0.7 MB of duplicates (bench/sim-ladder.bench.ts, chats heap). Bounded: past
+ *  many shapes only the first are kept. Rows are never mutated, so sharing is safe. */
 const SHARED_SHAPES = 64;
 const sharedShapes = new Map<string, unknown>();
 
@@ -137,7 +123,7 @@ function shared(value: unknown): unknown {
   return value;
 }
 
-/** `session` with its `modes` and `configOptions` the page's shared copies (`shared`). */
+/** `session` with its `modes` and `configOptions` replaced by the shared copies. */
 export function withSharedShapes<S extends Summary>(session: S): S {
   const row: Summary = session;
   if (row.modes !== undefined) row.modes = shared(row.modes);
@@ -150,42 +136,38 @@ function pageOf<S extends Summary>(reply: any): SessionPage<S> {
     (session: any): session is S => typeof session?.sessionId === "string" && session.sessionId !== "",
   );
   for (const session of sessions) withSharedShapes(session);
-  // A page may contain no usable rows yet still have a continuation. The cursor
-  // belongs to the daemon's page, independently of what the client can display.
+  // A page may have no usable rows yet still continue: the cursor belongs to the daemon's page, not what the client shows.
   const next = typeof reply?.nextCursor === "string" ? reply.nextCursor : undefined;
   const tab = typeof reply?.tabSessionId === "string" && reply.tabSessionId ? reply.tabSessionId : undefined;
   return { sessions, ...(next !== undefined ? { next } : {}), ...(tab ? { tab } : {}) };
 }
 
 /**
- * A page of a whole-list read, held to what acpmux's own client holds it to (client.rs
- * `whole_list`): a cursor that is neither a string nor null, or a paged reply with no `sessions`,
- * is an error, never a short list. An empty page still names the rest.
+ * A page of a whole-list read, held to acpmux's own client standard (client.rs `whole_list`): a cursor that is neither
+ * string nor null, or a paged reply without `sessions`, is an error, never a short list. An empty page still names the rest.
  */
 function wholePageOf<S extends Summary>(reply: any, after?: string): SessionPage<S> {
   const cursor = reply?.nextCursor;
   if (cursor !== undefined && cursor !== null && typeof cursor !== "string")
     throw new SessionPageError(
-      // l10n-allow: diagnostic detail is wire-log only; SessionPageError.message is localized
+      // l10n-allow: wire-log detail only; SessionPageError.message is localized
       `acpmux gave the page cursor ${JSON.stringify(cursor)}`,
     );
   if ((after !== undefined || typeof cursor === "string") && !Array.isArray(reply?.sessions))
     throw new SessionPageError(
-      // l10n-allow: diagnostic detail is wire-log only; SessionPageError.message is localized
+      // l10n-allow: wire-log detail only; SessionPageError.message is localized
       `the ${after === undefined ? "first page" : `page after cursor ${JSON.stringify(after)}`} lists no sessions`,
     );
   return { sessions: pageOf<S>(reply).sessions, ...(typeof cursor === "string" ? { next: cursor } : {}) };
 }
-/** `list` in acpmux's order, the same array when it already is: a chat that changed or was added while
- *  later pages came is put where its change sorts it, as the list read at once sorts it. */
+/** `list` in acpmux's order (same array if already sorted): a chat changed or added while later pages came is placed as a whole read would. */
 export function inNewestOrder<S extends Summary>(list: S[]): S[] {
   for (let index = 1; index < list.length; index += 1)
     if (newestFirst(list[index - 1]!, list[index]!) > 0) return [...list].sort(newestFirst);
   return list;
 }
 
-/** acpmux's order (hub/session_pages.rs `sort_session_summaries`): newest first, then by
- * `sessionId`, then by `peer`, this daemon's own row (no `peer`) first. */
+/** acpmux's order (hub/session_pages.rs `sort_session_summaries`): newest first, then `sessionId`, then `peer`, own row (no `peer`) first. */
 function newestFirst(a: Summary, b: Summary): number {
   const updated = (session: Summary) => (typeof session.updatedAt === "number" ? session.updatedAt : 0);
   const order = (x: string | undefined, y: string | undefined) =>
@@ -195,71 +177,62 @@ function newestFirst(a: Summary, b: Summary): number {
 }
 
 /**
- * Reads the session list a page at a time. Starting a list again (a reconnect, a lagged watch)
- * or `stop` ends the pages of the one before. Every `session_changed` while the list loads is
- * remembered: a page read before it carries the older state, so `settle` lays the changes over
- * the pages, and `rest` never adds a session the pane already holds or one purged meanwhile.
- * Once the list is whole (`done`) the changes are forgotten and no more are kept: the pane's own
- * list takes each one from then on. Kept for the client's life instead, every chat ever closed
- * stayed in `purged` and the newest summary of every chat ever changed in `changed`, one entry
- * per closed chat for as long as the pane lived (test/state-growth.test.ts, session-churn).
+ * Reads the session list a page at a time. Starting a list again (reconnect, lagged watch) or `stop` ends the earlier pages.
+ * Every `session_changed` during loading is remembered: a page read earlier is older, so `settle` lays changes over the
+ * pages, and `rest` never adds a session already held or purged meanwhile. Once whole (`done`) the changes are dropped
+ * and the pane's own list takes over. Kept for the client's life, `purged` and `changed` grew one entry per closed or
+ * changed chat (test/state-growth.test.ts, session-churn).
  */
 export class SessionPager<S extends Summary> {
   private run = 0;
   private loading = false;
-  /** Whole-list reads still out (`settledWhole`): changes are kept until each lands and is settled. */
+  /** Whole-list reads in flight (`settledWhole`): changes are kept until each lands and settles. */
   private wholeReads = 0;
   private purged = new Set<string>();
   private changed = new Map<string, S>();
-  /** The `listSeq` each kept change came with (`changedSession`, `purgedSession`). */
+  /** The `listSeq` of each kept change (`changedSession`, `purgedSession`). */
   private changedAt = new Map<string, number>();
   /**
-   * The session list as a row log (acpmux hub/row_log.rs, Leo, 2026-11-12: "it's unacceptable to
-   * be having so many of these connectivity issues"). `follows`: this connection's acpmux has
-   * `LIST_FOLLOW_CAPABILITY`. `cursor`: the highest `listSeq` of a list held whole, kept across
-   * reconnects of this client, so a reconnect or a lagged watch asks only the rows changed since
-   * (`first`) instead of the whole list. `reading`: the position of the list being read, the
-   * cursor once it is whole (`done`). `listedAt`: the position the held list is current to; a
-   * notice below it is older than the row held (`fresh`).
+   * The session list as a row log (acpmux hub/row_log.rs, Leo, 2026-11-12: "it's unacceptable to be having so many of these
+   * connectivity issues"). `follows`: acpmux has `LIST_FOLLOW_CAPABILITY`. `cursor`: highest `listSeq` of a whole list, kept
+   * across reconnects so a reconnect or lag asks only rows changed since (`first`). `reading`: position of the list being read;
+   * it becomes the cursor once whole (`done`). `listedAt`: position the held list is current to; a lower notice is stale (`fresh`).
    */
   follows = false;
-  /** This connection's acpmux has `USAGE_CAPABILITY`: `usage` asks it alone, not every page. */
+  /** acpmux has `USAGE_CAPABILITY`: `usage` asks it alone, not every page. */
   usageAlone = false;
-  /** The last `_acpmux/usage` answer and its digest, which the next ask sends (`usage`). */
+  /** Last `_acpmux/usage` answer and its digest, sent on the next ask (`usage`). */
   private usageHeld?: { digest: string; usage: Map<string, unknown> };
   private cursor?: Cursor;
   private reading?: Cursor;
   private listedAt = 0;
-  /** Some notices were deliberately deferred: no cursor can describe the rows held now. */
+  /** Some notices were deliberately deferred, so no cursor describes the held rows. */
   private missedChanges = false;
   private invalidations = 0;
   private readInvalidations = 0;
-  /** The connection identity this page's held list is kept under (`share`, `heldLists`). */
+  /** Connection identity the held list is kept under (`share`, `heldLists`). */
   private key?: string;
-  /** The page after the rows held, while they are the first page and its follows rather than the
-   *  whole list: read only when something asks for every chat (`later`). */
+  /** Next page while the rows held are only the first page: read when something asks for every chat (`later`). */
   private more?: string;
 
   /**
-   * Rows of peer batches (`_acpmux/peer_rows_changed`, acpmux hub/list_guard.rs
-   * `send_remote_batch`) that no list or follow read here holds yet: the position before the
-   * first (`after`) and the last (`through`). acpmux sends a batch, in place of a `session_changed`
-   * per row, only to a client whose `initialize` asked (`peerRowBatches`): a peer's list of 400
-   * rows was 400 notices ahead of every reply on the connection. The cursor stays at most `after`
-   * until a read holds them, so a follow from it reads them.
+   * Peer batch rows (`_acpmux/peer_rows_changed`, acpmux hub/list_guard.rs `send_remote_batch`) not yet held by any read:
+   * the position before the first (`after`) and the last (`through`). acpmux sends batches instead of a `session_changed` per
+   * row only to a client whose `initialize` asked (`peerRowBatches`): a peer's 400 rows were 400 notices ahead of every reply.
+   * The cursor stays at most `after` until a read holds them, so a follow reads them.
    */
   private owed?: { after: number; through: number; epoch?: string };
 
-  /** `held`: the rows the client holds now, which a follow lays its changes over. `readOwed`: asks
-   *  for a list read (`first`), called when peer batch rows are owed and no read is out for them. */
+  /** `held`: rows the client holds, which a follow lays changes over. `readOwed`: requests a list read (`first`) when peer
+   *  batch rows are owed and no read is out. */
   constructor(
     private readonly request: Request,
     private readonly held: () => S[] = () => [],
     private readonly readOwed: () => void = () => {},
   ) {}
 
-  /** One peer's rows changed at once (`_acpmux/peer_rows_changed {afterSeq, listSeq}`): read them
-   *  with the next follow. One with no positions asks for a read all the same. */
+  /** One peer's rows changed at once (`_acpmux/peer_rows_changed {afterSeq, listSeq}`): read with the next follow.
+   *  Without positions it still asks for a read. */
   peerRowsChanged(afterSeq: unknown, listSeq: unknown): void {
     if (
       typeof afterSeq === "number" &&
@@ -267,7 +240,7 @@ export class SessionPager<S extends Summary> {
       typeof listSeq === "number" &&
       Number.isSafeInteger(listSeq)
     ) {
-      // The positions are the daemon run's the pager reads now (`listEpoch`): the list being read, else the one held.
+      // Positions belong to the daemon run being read (`listEpoch`): the list being read, else the held one.
       const epoch = this.reading?.epoch ?? this.cursor?.epoch;
       this.owed =
         this.owed && this.owed.epoch === epoch
@@ -278,7 +251,7 @@ export class SessionPager<S extends Summary> {
     if (!this.loading) this.readOwed();
   }
 
-  /** The cursor, and the position of the list being read, kept at most the owed rows' `after`. */
+  /** Keeps the cursor and the reading position at most the owed rows' `after`. */
   private keepBelowOwed(): void {
     const owed = this.owed;
     if (!owed) return;
@@ -286,13 +259,11 @@ export class SessionPager<S extends Summary> {
     if (this.reading && this.reading.seq > owed.after) this.reading = { ...this.reading, seq: owed.after };
   }
 
-  /** A reply current to `seq` of a read of the rows changed after `from` (0: a whole list) holds the
-   *  owed rows up to `seq` when it started at or below them; none are owed once that reaches the last.
-   *  A reply of another daemon run (`epoch`: the daemon restarted since the batch) owes none: that run's
-   *  rows and positions are gone, and the new run's list is read anew. Before, its positions (lower than
-   *  the batch's) never reached the batch's last row, so every list settled asked for one more read: the
-   *  agent page read the list again and again at idle (renderer 0.36-0.56 % of a core, the bundle's
-   *  acpmux 11-13 context switches a second, against 0.017 % and 0.2 before #46563). */
+  /** A reply current to `seq` of a read after `from` (0: whole list) holds the owed rows up to `seq` if it started at or below
+   *  them; none are owed once it reaches the last. A reply of another daemon run (`epoch`) owes none: that run's rows and
+   *  positions are gone and the list is read anew. Before, its lower positions never reached the batch's last row, so every
+   *  settled list asked for another read and the agent page reread at idle (renderer 0.36-0.56 % of a core, acpmux 11-13
+   *  context switches a second, against 0.017 % and 0.2 before #46563). */
   private readOwedTo(from: number, seq: number, epoch: string): void {
     const owed = this.owed;
     if (!owed) return;
@@ -305,39 +276,33 @@ export class SessionPager<S extends Summary> {
     this.owed = after < owed.through ? { after, through: owed.through, epoch } : undefined;
   }
 
-  /** Keeps this pager's list under `key`, the daemon connection it reads (`heldLists`): a pager of
-   *  the same connection that holds no cursor yet follows from the one kept there. */
+  /** Keeps this pager's list under `key`, the daemon connection: a pager of the same connection with no cursor follows from it. */
   share(key: string): void {
     this.key = key;
   }
 
-  /** Whether the rows held are the whole list: no later page waits to be read (`later`). */
+  /** Whether the rows held are the whole list: no later page waits (`later`). */
   get holdsAll(): boolean {
     return this.more === undefined;
   }
 
-  /** The watch is paused (`pause`) until the next `first` turns it on again. */
+  /** The watch is paused (`pause`) until the next `first`. */
   private pausedWatch = false;
-  /** The request that turned the watch off, while it is out: every `first` waits for it, so on one
-   *  connection acpmux turns the watch on after, never before, the pause. */
+  /** The in-flight request that turned the watch off: every `first` waits for it, so acpmux turns the watch on after the pause. */
   private pauseOut?: Promise<unknown>;
 
-  /** Whether the watch is paused: acpmux sends this page no other chat's change until the next `first`. */
+  /** Whether the watch is paused: acpmux sends no other chat's change until the next `first`. */
   get paused(): boolean {
     return this.pausedWatch;
   }
 
   /**
-   * A hidden page stops hearing the list: `_acpmux/watch {enabled: false}` is acpmux's per-connection
-   * pause (server/interest.rs `set_watching`), so no other chat's change is sent, decoded, logged or
-   * dropped here while nobody sees the page. The chats this connection attached (its own) are still
-   * told. The rows held stay, and so does their cursor: the notices that still come (the attached
-   * chats', or every chat's from an acpmux that ignores the pause) neither move it nor invalidate it,
-   * so the next `first` (the page shown) follows from it, one read of the rows changed while hidden.
-   * Every pane hidden in the app's one renderer took each change of 3,761 listed chats before
-   * (sim-ladder `--churn-hidden`). Not while a list is being read (its notices lay over its pages).
-   * `limit: 1`: an acpmux that answers the pause with the list sends one row, not every page.
-   * True when this paused it.
+   * A hidden page stops hearing the list: `_acpmux/watch {enabled: false}` is acpmux's per-connection pause (server/interest.rs
+   * `set_watching`), so no other chat's change is sent, decoded or logged while hidden. This connection's attached chats are
+   * still told. Held rows and cursor stay; notices that still arrive neither move nor invalidate it, so the next `first` follows
+   * from it with one read of rows changed while hidden. Before, every hidden pane took each change of 3,761 chats (sim-ladder
+   * `--churn-hidden`). Not while a list is being read. `limit: 1`: an acpmux that answers the pause with the list sends one
+   * row. True when this paused it.
    */
   pause(): boolean {
     if (this.pausedWatch || this.loading || this.wholeReads > 0) return false;
@@ -351,7 +316,7 @@ export class SessionPager<S extends Summary> {
     return true;
   }
 
-  /** A hidden page discarded a notice; its next read must reset, even if later notices arrive. */
+  /** A hidden page discarded a notice; the next read must reset even if later notices arrive. */
   invalidate(): void {
     this.missedChanges = true;
     this.invalidations += 1;
@@ -360,13 +325,12 @@ export class SessionPager<S extends Summary> {
     if (this.key) heldLists.delete(this.key);
   }
 
-  /** Turns the watch on and answers its first page, or undefined when a newer list started meanwhile.
-   *  With a cursor (`follows`) it answers the held rows with every change since laid over them, as
-   *  one whole page; a cursor acpmux cannot follow is answered with the first page (`reset`). */
+  /** Turns the watch on and answers its first page, or undefined if a newer list started. With a cursor (`follows`) it
+   *  answers the held rows with every change since laid over them, as one whole page; a cursor acpmux cannot follow gets
+   *  the first page (`reset`). */
   async first(): Promise<SessionPage<S> | undefined> {
     const run = ++this.run;
-    // A pause still out goes first: this watch turns the list on again after it. The cursor stays
-    // where the pause left it until this read takes the notices over (`loading`).
+    // A pause still out goes first: this watch re-enables the list after it. The cursor stays until this read takes the notices over (`loading`).
     const pauseOut = this.pauseOut;
     if (pauseOut) {
       await pauseOut;
@@ -378,19 +342,17 @@ export class SessionPager<S extends Summary> {
     this.changedAt.clear();
     this.loading = true;
     this.reading = undefined;
-    // Positions start again on another daemon run; until this list's reply says where it is, every
-    // notice is kept (and one older than the reply dropped then, `listedFrom`).
+    // Positions restart on another daemon run: until the reply says where the list is, every notice is kept (older ones dropped then, `listedFrom`).
     this.listedAt = 0;
     let from = this.follows && !this.missedChanges ? this.cursor : undefined;
-    // A new client of a connection this page read before (a reconnect, a client made again): the
-    // list kept for it, followed from its cursor, never read again.
+    // A new client of a connection read before (reconnect): follow the kept list from its cursor, never reread.
     const kept = this.follows && !this.missedChanges && !from && this.key ? heldLists.get(this.key) : undefined;
     this.readInvalidations = this.invalidations;
     if (kept) {
       from = kept.cursor;
       this.more = kept.more;
     }
-    // The position the follow out now reads after, for the peer rows owed (`readOwedTo`).
+    // Position the in-flight follow reads after, for owed peer rows (`readOwedTo`).
     let asked = from?.seq ?? 0;
     const params = from ? { enabled: true, afterSeq: from.seq, listEpoch: from.epoch } : {};
     let reply = await this.request("_acpmux/watch", { enabled: true, limit: SESSION_PAGE, ...params });
@@ -402,8 +364,7 @@ export class SessionPager<S extends Summary> {
       this.listedFrom(reply, asked);
       const at = cursorOf(reply);
       if (reply.more !== true || at === undefined) break;
-      // A reply that says more but leaves the cursor where it was asked would be asked again
-      // forever; what it held is laid over the list, and the next lag or reconnect reads on.
+      // A reply that says more but leaves the cursor unmoved would be asked forever; its rows are laid over the list and the next lag or reconnect reads on.
       if (at.seq <= asked) break;
       asked = at.seq;
       reply = await this.request("_acpmux/watch", {
@@ -413,14 +374,13 @@ export class SessionPager<S extends Summary> {
         listEpoch: at.epoch,
       });
       if (run !== this.run) return undefined;
-      // One acpmux cannot follow from its own position (it restarted between the two): its first page.
+      // acpmux cannot follow from this position (it restarted): use its first page.
       if (reply?.follow !== true) return this.reset(reply, run);
     }
     return { sessions: list, run };
   }
 
-  /** A list read anew (no cursor, or one acpmux could not follow): its first page, and the page
-   *  after it, which is read only when asked (`later`). */
+  /** A list read anew (no cursor, or one acpmux could not follow): its first page; later pages are read only on request (`later`). */
   private reset(reply: any, run: number): SessionPage<S> {
     this.listedFrom(reply);
     const page = pageOf<S>(reply);
@@ -428,8 +388,7 @@ export class SessionPager<S extends Summary> {
     return { ...page, run };
   }
 
-  /** `list` with a follow's rows put in place of the ones held (or added) and its `gone` rows
-   *  removed, newest first. */
+  /** `list` with a follow's rows replacing or added to held ones and its `gone` rows removed, newest first. */
   private applyFollow(list: S[], reply: any): S[] {
     const rows = pageOf<S>(reply).sessions;
     const gone = new Set(
@@ -438,7 +397,7 @@ export class SessionPager<S extends Summary> {
         .map((row: any) => goneKey(row.sessionId, row.peer)),
     );
     if (rows.length === 0 && gone.size === 0) return list;
-    // A row is its id and its peer's: this daemon's chat and a peer's of the same id are two rows.
+    // A row is its id plus its peer: a local chat and a peer's chat of the same id are two rows.
     const changed = new Set(rows.map((row) => goneKey(row.sessionId, row.peer)));
     const kept = list.filter((row) => {
       const key = goneKey(row.sessionId, row.peer);
@@ -447,11 +406,9 @@ export class SessionPager<S extends Summary> {
     return [...kept, ...rows].sort(newestFirst);
   }
 
-  /** A list reply current to its `listSeq`: the list being read is, and a change kept while it was
-   *  out with a lower position is in it already (a newer row than the change's), so it is dropped.
-   *  `asked`: the position a follow read after (a whole list holds every row). */
+  /** A list reply current to its `listSeq`. A change kept while the list was out with a lower position is already in it, so it is dropped. `asked`: the position a follow read after (a whole list holds every row). */
   private listedFrom(reply: any, asked = 0): void {
-    // A list read anew replaces the rows held: until it is whole, there is nothing to follow from.
+    // A list read anew replaces held rows; until it is whole there is nothing to follow from.
     if (reply?.follow !== true) this.cursor = undefined;
     const at = cursorOf(reply);
     if (!at) return;
@@ -472,15 +429,14 @@ export class SessionPager<S extends Summary> {
   }
 
   /**
-   * Whether a `session_changed` at `listSeq` may replace the row held: not when its position is
-   * lower than the list the row came with. A newer one moves the cursor of a list held whole. A
-   * notice with no position (an older acpmux) always may.
+   * Whether a `session_changed` at `listSeq` may replace the held row: not if its position is lower
+   * than the list the row came with. A newer one moves the cursor of a whole list. A notice with no
+   * position (older acpmux) always may.
    */
   fresh(listSeq: unknown): boolean {
     if (typeof listSeq !== "number" || !Number.isSafeInteger(listSeq)) return true;
     if (listSeq < this.listedAt) return false;
-    // Paused, the cursor stays where the page stopped hearing the list: a notice that still comes
-    // (an attached chat's) is newer than rows this page did not hear.
+    // Paused, the cursor stays where the page stopped hearing the list; a notice still arriving (an attached chat's) is newer than unheard rows.
     if (this.pausedWatch) return true;
     if (this.cursor && !this.loading && listSeq > this.cursor.seq) this.cursor = { ...this.cursor, seq: listSeq };
     if (this.reading && listSeq > this.reading.seq) this.reading = { ...this.reading, seq: listSeq };
@@ -489,9 +445,9 @@ export class SessionPager<S extends Summary> {
   }
 
   /**
-   * The whole list, for a decision that cannot wait for the pages: watch without a `limit`, as
-   * every host answers it (a remote pane's host never pages). A list past acpmux's largest reply
-   * comes as its first rows and a `nextCursor`; the rest is read by `_acpmux/sessions` from it.
+   * The whole list, for a decision that cannot wait for pages: watch without a `limit`, as every host
+   * answers it (a remote pane's host never pages). A list past acpmux's largest reply comes as first
+   * rows plus a `nextCursor`; `_acpmux/sessions` reads the rest.
    */
   async whole(): Promise<S[]> {
     const reply = await this.pacedRequest("_acpmux/watch", { enabled: true });
@@ -509,12 +465,11 @@ export class SessionPager<S extends Summary> {
       page = wholePageOf<S>(await this.pacedRequest("_acpmux/sessions", { cursor: next }), next);
       for (const session of page.sessions) sessions.push(session);
     }
-    // The pages come in an order updates do not change (hash order), not newest first.
+    // Pages arrive in an order updates do not change (hash order), not newest first.
     return seen.size > 0 ? sessions.sort(newestFirst) : sessions;
   }
 
-  /** `request`, asked again after acpmux's wait while acpmux paces it (`paced`), so a whole-list
-   *  read resumes from the page it reached instead of starting over. Any other failure throws. */
+  /** `request`, re-asked after acpmux's wait while it paces (`paced`), so a whole-list read resumes from its page. Other failures throw. */
   private async pacedRequest(method: string, params: Record<string, unknown>): Promise<any> {
     for (;;) {
       try {
@@ -528,8 +483,8 @@ export class SessionPager<S extends Summary> {
 
   /**
    * The whole list (`whole`) with every change since it was asked laid over it. Changes are kept
-   * while it is out even if a newer list finishes meanwhile (`done`), so a reply that lands after
-   * a chat closed never brings the chat back.
+   * while it is out even if a newer list finishes (`done`), so a reply landing after a chat closed
+   * never revives it.
    */
   async settledWhole(): Promise<S[]> {
     this.wholeReads += 1;
@@ -551,7 +506,7 @@ export class SessionPager<S extends Summary> {
     this.changedAt.clear();
   }
 
-  /** A `session_changed` seen while the list loads, at its `listSeq` when acpmux names one. */
+  /** A `session_changed` seen while the list loads, at its `listSeq` if acpmux names one. */
   changedSession(session: S, listSeq?: unknown): void {
     if (!this.tracking) return;
     this.purged.delete(session.sessionId);
@@ -572,15 +527,12 @@ export class SessionPager<S extends Summary> {
     else this.changedAt.delete(sessionId);
   }
 
-  /** The list `run` started is whole and settled into the pane's: its changes are forgotten. A newer
-   *  list (another `first` meanwhile) keeps its own. */
+  /** The list `run` started is whole and settled: its changes are forgotten. A newer list (another `first`) keeps its own. */
   done(run: number | undefined): void {
     if (run === undefined || run !== this.run) return;
     this.loading = false;
     if (this.readInvalidations === this.invalidations) this.missedChanges = false;
-    // Held now (the first page and its follows, or the whole list): a reconnect or a lag follows
-    // from here. A list with no position (an older acpmux) leaves none, and the next one is read
-    // anew as before.
+    // Held now: a reconnect or lag follows from here. A list with no position (older acpmux) leaves no cursor, so the next is read anew.
     this.cursor = this.missedChanges ? undefined : this.reading;
     this.keepBelowOwed();
     // A whole-list read still out keeps them until it lands (`settledWhole`).
@@ -590,24 +542,22 @@ export class SessionPager<S extends Summary> {
     this.keep();
   }
 
-  /** Keeps the rows held and their cursor for this page's next client of the connection
-   *  (`heldLists`): at each list settled, and when the client closes (its cursor moved with every
-   *  notice since). */
+  /** Keeps the held rows and cursor for this page's next client of the connection (`heldLists`): at each settled list, and when the client closes. */
   keep(): void {
     if (!this.key || !this.cursor || this.loading || this.missedChanges) return;
     heldLists.set(this.key, { rows: this.held(), cursor: this.cursor, ...(this.more ? { more: this.more } : {}) });
   }
 
   /**
-   * The pages after the rows held, read when something asks for every chat (`wantAllSessions`),
-   * handing `add` the sessions the client lacks, as `rest` does. True once the list is whole (or
-   * already was); false when a newer list started meanwhile, which reads its own.
+   * Reads the pages after the held rows when something asks for every chat (`wantAllSessions`),
+   * handing `add` the sessions the client lacks, as `rest` does. True once the list is whole; false
+   * when a newer list started, which reads its own.
    */
   async later(held: () => S[], add: (sessions: S[]) => void): Promise<boolean> {
     const next = this.more;
     if (next === undefined) return true;
     const run = this.run;
-    // Every notice while the pages are out is laid over them, as for a list being read (`rest`).
+    // Every notice while pages are out is laid over them, as in `rest`.
     this.loading = true;
     try {
       return await this.rest({ sessions: [], next, run }, held, add);
@@ -622,25 +572,23 @@ export class SessionPager<S extends Summary> {
     }
   }
 
-  /** `list` with every change since the list started laid over it, newest first as acpmux sorts. */
+  /** `list` with every change since the list started laid over it, newest first. */
   settle(list: S[]): S[] {
     const kept = list.filter((session) => !this.purged.has(session.sessionId) && !this.changed.has(session.sessionId));
     return [...kept, ...this.changed.values()].sort(newestFirst);
   }
 
   /**
-   * Reads every page after `first`, handing `add` the sessions the pane lacks. Answers false when
-   * a newer list replaced the one `first` started. A paced page is asked again from its cursor
-   * after acpmux's wait until it comes (`paced`); one that fails otherwise, `PAGE_RETRIES` times.
-   * One that still fails, a cursor that comes back, or a list past `MAX_PAGES` falls back to the
-   * whole list (`whole`); when that fails too, it throws.
+   * Reads every page after `first`, handing `add` the sessions the pane lacks. False when a newer
+   * list replaced `first`'s. A paced page is re-asked from its cursor after acpmux's wait (`paced`);
+   * other failures retry `PAGE_RETRIES` times. Still failing, a repeated cursor, or a list past
+   * `MAX_PAGES` falls back to the whole list (`whole`); if that fails too, it throws.
    */
   async rest(first: SessionPage<S>, held: () => S[], add: (sessions: S[]) => void): Promise<boolean> {
     const run = first.run;
     let next = first.next;
     const seen = new Set<string>();
-    // Keep an index of rows already held, instead of rescanning every prior page.
-    // A session_changed during paging is covered by changed/purged below.
+    // Index held rows instead of rescanning prior pages. A session_changed during paging is covered by changed/purged.
     const known = new Set(held().map((session) => session.sessionId));
     while (next !== undefined) {
       if (run !== this.run) return false;
@@ -667,8 +615,7 @@ export class SessionPager<S extends Summary> {
           !known.has(session.sessionId) && !this.changed.has(session.sessionId) && !this.purged.has(session.sessionId),
       );
       if (fresh.length > 0) {
-        // Only learn IDs after filtering, preserving the previous behavior for duplicate
-        // session IDs inside one page (for example, a local and a peer copy).
+        // Learn IDs only after filtering, so duplicate session IDs within one page (a local and a peer copy) behave as before.
         for (const session of fresh) known.add(session.sessionId);
         add(fresh);
       }
@@ -680,10 +627,9 @@ export class SessionPager<S extends Summary> {
 
   /**
    * Every listed session's `usageStats` as acpmux reads them now, by session id. `usage: true` has
-   * acpmux read each chat's harness records first (at most one pass every 5 s, waited for at most
-   * 750 ms); without it a list carries the last pass's, or none when nothing asked since acpmux
-   * started. Read a page at a time, as `rest`; a cursor that comes back or a list past
-   * `MAX_PAGES` ends it with what came.
+   * acpmux read each chat's harness records first (at most once per 5 s, waiting at most 750 ms);
+   * without it a list carries the last pass's stats, or none. Paged like `rest`; a repeated cursor
+   * or a list past `MAX_PAGES` ends it with what came.
    */
   async usage(): Promise<Map<string, unknown>> {
     if (this.usageAlone) return this.usageByDigest();
@@ -709,12 +655,11 @@ export class SessionPager<S extends Summary> {
   }
 
   /**
-   * `usage` from an acpmux with `USAGE_CAPABILITY`: one `_acpmux/usage`, its cost the chats that
-   * report usage, not the list. It sends the digest of the answer held, and an `unchanged` reply
-   * keeps that answer, so Session Info shown again reads no stats while none changed. A refusal (a
-   * host whose pane policy predates the method) reads the pages from then on; a failed request
-   * (a timeout, a dropped link) or a reply without stats (stats past a reply page) reads them this
-   * time only.
+   * `usage` for an acpmux with `USAGE_CAPABILITY`: one `_acpmux/usage`, costing only the chats that
+   * report usage. It sends the held answer's digest; an `unchanged` reply keeps it, so Session Info
+   * shown again reads nothing while stats are unchanged. A refusal (host policy predates the method)
+   * reads pages from then on; a failed request or a reply without stats (past a reply page) does so
+   * this time only.
    */
   private async usageByDigest(): Promise<Map<string, unknown>> {
     const held = this.usageHeld;
@@ -750,10 +695,9 @@ const sameBut = (a: unknown, b: unknown) =>
   JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
 
 /**
- * `list` with each session's `usageStats` from `usage` (SessionPager.usage), the same array when
- * none changed. A session keeps the stats it holds when they are newer (a turn's end announced
- * them after the read began) or read the same but for `updatedAt` (nothing to draw again), and a
- * session `usage` does not name keeps its own.
+ * `list` with each session's `usageStats` from `usage` (SessionPager.usage); the same array if
+ * none changed. A session keeps held stats when they are newer (a turn's end announced them
+ * mid-read) or equal but for `updatedAt`; a session `usage` does not name keeps its own.
  */
 export function withUsage<S extends Summary>(list: S[], usage: ReadonlyMap<string, unknown>): S[] {
   const at = (stats: unknown) =>
@@ -771,8 +715,7 @@ export function withUsage<S extends Summary>(list: S[], usage: ReadonlyMap<strin
   return changed ? next : list;
 }
 
-/** A host or acpmux without the method: acpmux's unknown method, the host's allowlist, or a
- *  remote chat's wire without the relay (as `cloudAgentLogin.ts` `methodMissing`). */
+/** Host or acpmux lacks the method: acpmux's unknown method, the host's allowlist, or a remote chat's wire without the relay (as `cloudAgentLogin.ts` `methodMissing`). */
 function methodRefused(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return code === -32601 || code === "transport.method_refused" || code === "remote.unsupported";

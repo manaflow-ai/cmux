@@ -23,6 +23,9 @@ public struct TerminalLastFrames {
     /// terminal's card shows how it last looked, never an empty tile.
     private let pictures = TerminalEvictedPictures()
 
+    /// Hibernated workspaces' terminals' frames, on disk (``stow(_:)``): one record each in memory, not a frame.
+    private let dormant = TerminalDormantFrames()
+
     /// `key`'s kept picture (only a terminal that had output), at most ``TerminalEvictedPictures/side`` px.
     public func picture(_ key: String) -> CGImage? { pictures.image(key) }
 
@@ -43,11 +46,26 @@ public struct TerminalLastFrames {
         return trim(to: capacity)
     }
 
-    /// Forgets `key`'s frame and picture (the tab closed, or its new surface shows it).
+    /// Forgets `key`'s frame and picture, in memory or asleep on disk (the tab closed, or its new surface shows it).
     @discardableResult
     public mutating func remove(_ key: String) -> TerminalLastFrame? {
         pictures.drop(key)
+        dormant.drop(key)
         return removeFrame(key)
+    }
+
+    /// `key`'s workspace hibernated (its terminal just evicted): its frame leaves memory for a file and a
+    /// ``DormantRecord`` (``TerminalDormantFrames``); its picture stays for the hover card. Skips PNG encoding
+    /// under memory pressure or when the frame's point size no longer matches the pane's current target size.
+    public mutating func stow(_ key: String, targetSize: CGSize? = nil, underMemoryPressure: Bool = false) {
+        guard let frame = removeFrame(key) else { return }
+        if underMemoryPressure { return note("skipped_sleep_pressure") }
+        if let targetSize, targetSize.width >= 1, targetSize.height >= 1,
+           abs(frame.pointSize.width - targetSize.width) > 1 || abs(frame.pointSize.height - targetSize.height) > 1 {
+            return note("skipped_sleep_mismatch")
+        }
+        dormant.stow(frame, key: key)
+        note("slept")
     }
 
     @discardableResult
@@ -75,10 +93,10 @@ public struct TerminalLastFrames {
     /// eviction in a 9-workspace, 18-terminal session, and every switch back showed an empty pane.
     public static func capacity(warm: Int) -> Int { capacity(warm: warm, physicalBytes: ProcessInfo.processInfo.physicalMemory) }
 
-    /// ``capacity(warm:)`` for a Mac with `physicalBytes` of memory.
+    /// ``capacity(warm:)`` for a Mac with `physicalBytes` of memory (capped at `warm + 32`).
     public static func capacity(warm: Int, physicalBytes: UInt64) -> Int {
         guard warm > 0 else { return 0 }
-        return warm + min(128, Int((physicalBytes / 32) / frameCostBytes))
+        return warm + min(32, Int((physicalBytes / 32) / frameCostBytes))
     }
 
     /// One frame of a large pane on a 2x display (about 1800 x 1100 points, BGRA): 24 MB.
@@ -118,10 +136,24 @@ public struct TerminalLastFrames {
 
     /// `key`'s new session draws now: it shows the frame that waits for it, if any.
     public mutating func show(_ key: String, on session: TerminalSession) {
-        guard let frame = remove(key) else { return }
-        note(session.showLastFrame(frame) ?? "shown")
+        let waking = dormant.wake(key)
+        if let frame = remove(key) { return note(session.showLastFrame(frame) ?? "shown") }
+        switch waking {
+        case .frame(let frame): note(session.showLastFrame(frame) ?? "shown")
+        case .image(let image): note(TerminalLaunchFrame(image).show(on: session) ? "shown_from_disk" : "has_content")
+        case nil: return
+        }
     }
 
+    /// Hibernated terminals' frames: still being encoded, and kept on disk (count and bytes).
+    public var sleeping: (encoding: Int, stored: Int, bytes: Int) { dormant.counts }
+
+    /// Returns once every sleeping frame's encode and file write started so far is done (tests).
+    func sleepSettled() async { await dormant.settled() }
+
     /// `debug.surfaces` last_frames: the outcome counts and the frames stored now.
-    public var report: [String: Int] { outcomes.merging(["stored": count]) { $1 } }
+    public var report: [String: Int] {
+        let sleeping = dormant.counts
+        return outcomes.merging(["stored": count, "sleeping": sleeping.encoding + sleeping.stored, "sleeping_bytes": sleeping.bytes]) { $1 }
+    }
 }

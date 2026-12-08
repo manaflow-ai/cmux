@@ -23,7 +23,8 @@ pub(super) const DEFAULT_LAUNCHER: &str = "claude";
 /// Shells whose `-c SCRIPT NAME ARGS…` sets `$0` and `$@` the POSIX way.
 const POSIX_SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "mksh"];
 /// The harnesses `resume` knows, in the order a launcher is searched.
-const HARNESSES: &[&str] = &["claude", "codex", "opencode", "gemini", "amp", "antigravity"];
+const HARNESSES: &[&str] =
+    &["claude", "codex", "opencode", "gemini", "amp", "antigravity", "cursor"];
 
 /// One agent launch: the shell, the launcher line and its extra arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,10 +96,12 @@ pub(in crate::cli) fn harness_of(launcher: &str) -> Option<String> {
 }
 
 /// The program that runs `harness` when nothing names a launcher: its own
-/// name, except Antigravity, whose CLI is `agy`.
+/// name, except Antigravity, whose CLI is `agy`, and Cursor, whose CLI is
+/// `cursor-agent`.
 pub(in crate::cli) fn default_program(harness: &str) -> &str {
     match harness {
         "antigravity" => "agy",
+        "cursor" => "cursor-agent",
         other => other,
     }
 }
@@ -107,7 +110,7 @@ pub(in crate::cli) fn default_program(harness: &str) -> &str {
 /// grammar; `None` for a harness `resume` does not know.
 pub(in crate::cli) fn resume_args(harness: &str, id: &str) -> Option<Vec<String>> {
     let words: &[&str] = match harness_name(harness).as_str() {
-        "claude" | "gemini" => &["--resume"],
+        "claude" | "gemini" | "cursor" => &["--resume"],
         "codex" => &["resume"],
         "opencode" => &["--session"],
         "amp" => &["threads", "continue"],
@@ -117,6 +120,16 @@ pub(in crate::cli) fn resume_args(harness: &str, id: &str) -> Option<Vec<String>
     let mut args: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     args.push(id.to_owned());
     Some(args)
+}
+
+/// Whether a launch already picks its model (`--model X` or `--model=X`, in
+/// its launcher line or its arguments): an Antigravity resume then adds none.
+pub(in crate::cli) fn names_model(launch: &Launch) -> bool {
+    launch
+        .launcher
+        .split_whitespace()
+        .chain(launch.args.iter().map(String::as_str))
+        .any(|word| word == "--model" || word.starts_with("--model="))
 }
 
 /// Whether `id` can be a harness session id: what the daemon publishes

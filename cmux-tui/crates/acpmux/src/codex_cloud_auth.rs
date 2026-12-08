@@ -108,6 +108,8 @@ impl Inputs<'_> {
             .or_else(|| self.model_plane_var("CMUX_CODEROUTER_URL"))
             .or_else(|| self.image_origin_for_home_plane())
             .filter(|u| u.starts_with("https://"))
+            // The person named this host (CMUX_CODEROUTER_URL); a redirect off it is still checked.
+            .inspect(|u| cmux_egress::allow_named(u))
     }
 
     /// The image's `CMUX_CODEROUTER_URL` when the per-home file has none but its `OPENAI_BASE_URL`
@@ -150,7 +152,7 @@ const MODEL_PLANE_ENV: &str = "etc/cmux/model-plane.env";
 
 /// One `export KEY='value'` (or `KEY=value`) line's value from a model-plane env file, unquoted;
 /// None when the file or the key is missing or the value is empty.
-fn file_var(path: &Path, key: &str) -> Option<String> {
+pub(crate) fn file_var(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     text.lines().rev().find_map(|line| {
         let line = line.trim();
@@ -205,25 +207,9 @@ where
     None
 }
 
-/// The longest `host_resolves` waits for the resolver: a hang breaker only. A resolver still
-/// coming up on a fresh machine answers in its own time (its own retries and timeouts), so a slow
-/// answer is waited for rather than read as unreachable, which would switch Codex to own mode.
-const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// The `host:port` a lookup of `host` (an https origin's host, port optional) asks for.
 pub(crate) fn lookup_target(host: String) -> String {
     if host.contains(':') { host } else { format!("{host}:443") }
-}
-
-/// Whether `host` resolves (`agent-auth.sh` treats curl's exit 6 as unreachable); a resolver that
-/// gives no answer by `RESOLVE_DEADLINE` counts as unreachable.
-pub async fn host_resolves(host: String) -> bool {
-    let lookup =
-        tokio::time::timeout(RESOLVE_DEADLINE, tokio::net::lookup_host(lookup_target(host)));
-    match lookup.await {
-        Ok(Ok(mut addrs)) => addrs.next().is_some(),
-        _ => false,
-    }
 }
 
 /// Own mode for one codex launch (module docs): the provider override right after the subcommand, and
@@ -309,6 +295,23 @@ pub fn explain_missing_key(message: &str) -> Option<String> {
     ))
 }
 
-#[cfg(test)]
+/// The named failure for codex's "unexpected status 401 Unauthorized: …" (its model provider
+/// refused the credential; on a Cloud machine in team mode, the Cloud model route has no ChatGPT
+/// account or model plane for this person). None for any other text, or one already explained.
+/// Codex's own words stay at the end, so the text is still typed `auth.signed_out`
+/// (`recovery::says_codex_unauthorized`).
+pub fn explain_unauthorized(message: &str) -> Option<String> {
+    if !crate::recovery::says_codex_unauthorized(message) || message.starts_with(NOT_SIGNED_IN) {
+        return None;
+    }
+    Some(format!(
+        "{NOT_SIGNED_IN}: its model route refused the sign-in (401), so this account has no \
+         ChatGPT sign-in or team model plane for Codex here. Sign in to Codex (or connect ChatGPT \
+         for Cloud: `cmux cloud connect chatgpt`), then send the message again. (Codex said: {})",
+        message.trim()
+    ))
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "codex_cloud_auth_tests.rs"]
 mod tests;

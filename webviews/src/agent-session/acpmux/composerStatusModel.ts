@@ -1,4 +1,4 @@
-// What the composer status dot shows (ComposerStatusDot.tsx), and nothing it draws. acpmux decides the
+// What acpmux says of a chat's status (the composer status dot that drew it was removed, Leo 2026-11-30). acpmux decides the
 // session's items and facts (`summary.composerStatus`, cmux-tui/crates/acpmux/src/protocol/
 // composer_status.rs) and the machine link's item (`status` on a peer's link); the pane adds only what
 // it alone knows (its own connection to acpmux, a send it holds). Everything here is pure: the dot's
@@ -94,6 +94,43 @@ const WORDS: Record<string, StringKey> = {
   "status.restoringSessions.restoring": "status.restoringSessions.restoring",
   "status.sendsHeld.held": "status.sendsHeld.held",
 };
+
+/// The words key a machine's concrete offline reason draws, for the chat-unavailable state's title
+/// (ChatUnavailableState): the dot's words stay named here, in the dot's own files (RFD 0128).
+export function offlineWhyWordsKey(
+  why:
+    | "authFailed"
+    | "updateRequired"
+    | "credentialUnavailable"
+    | "machineStopped"
+    | "loginNeeded"
+    | "restartBudgetExceeded"
+    | "diskFull",
+): StringKey {
+  switch (why) {
+    case "authFailed":
+      return "status.machineLink.authFailed";
+    case "updateRequired":
+      return "status.machineLink.updateRequired";
+    case "credentialUnavailable":
+      return "status.machineLink.offline.credentialUnavailable";
+    case "machineStopped":
+      return "status.machineLink.offline.machineStopped";
+    case "loginNeeded":
+      return "status.machineLink.offline.loginNeeded";
+    case "restartBudgetExceeded":
+      return "status.machineLink.offline.restartBudgetExceeded";
+    case "diskFull":
+      return "status.machineLink.offline.diskFull";
+  }
+}
+
+/// The words key a running turn's live line draws while the pane is not live-attached to its
+/// machine (conversation/reconnectingLine.ts): the dot's words stay named here, in the dot's own
+/// files (RFD 0128).
+export function reconnectingWordsKey(named: boolean): StringKey {
+  return named ? "status.machineLink.reconnecting" : "status.agentService.reconnecting";
+}
 
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
 /// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of
@@ -219,6 +256,14 @@ export function nextWake(times: readonly (number | undefined)[], now: number): n
   let next: number | undefined;
   for (const at of times) if (at !== undefined && at > now && (next === undefined || at < next)) next = at;
   return next;
+}
+
+/// Whether an item lights and tints the dot. A provider's own state (its rate limit, its "over
+/// capacity") does not: it is the provider's, not the chat's or the machine's, and it passes on its own
+/// (Leo, 2026-11-29, of the lone pink dot it lit: "dont have that dot"). The card still lists it
+/// whenever something else shows the dot.
+export function lightsDot(item: Pick<StatusItem, "kind" | "words">): boolean {
+  return item.kind !== "rateLimited" && item.words !== "status.stuck.capacity";
 }
 
 /// The worst level among `items`, or undefined for none.

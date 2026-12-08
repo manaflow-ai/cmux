@@ -136,3 +136,31 @@ fn only_an_own_socket_is_reached() {
         "a symlink is never followed to a socket"
     );
 }
+
+/// Windows (Leo, 2026-11-29: "mac or linux or windows"): the same rules for the daemon's AF_UNIX
+/// socket file there. Only a socket this user owns is reached; a plain file, a folder, a missing
+/// path and a symlink to the socket refuse.
+#[cfg(windows)]
+#[test]
+fn only_an_own_socket_is_reached_on_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(session_socket(None).unwrap_err().reason, "service.off");
+    assert_eq!(session_socket(Some(Path::new("relative.sock"))).unwrap_err().reason, "service.off");
+    let missing = dir.path().join("missing.sock");
+    assert_eq!(session_socket(Some(&missing)).unwrap_err().reason, "service.unreachable");
+    let folder = dir.path().join("folder.sock");
+    std::fs::create_dir(&folder).unwrap();
+    assert_eq!(session_socket(Some(&folder)).unwrap_err().reason, "service.unreachable");
+    let socket = dir.path().join("tui.sock");
+    let _listener = cmux::local_socket::listen_explicit(&socket).unwrap();
+    assert_eq!(session_socket(Some(&socket)).unwrap(), socket);
+    let link = dir.path().join("link.sock");
+    // A symlink needs Developer Mode or an elevated token; without either there is none to refuse.
+    if std::os::windows::fs::symlink_file(&socket, &link).is_ok() {
+        assert_eq!(
+            session_socket(Some(&link)).unwrap_err().reason,
+            "service.unreachable",
+            "a symlink is never followed to a socket"
+        );
+    }
+}

@@ -67,6 +67,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -111,6 +112,17 @@ except OSError:
     pass
 sys.exit(child.wait())
 '''
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def now() -> float:
@@ -246,7 +258,7 @@ def make_handler(hub: FakeHub):
             # A waiting poll whose daemon went away (its connection closed) ends.
             try:
                 import select
-                r, _, _ = select.select([self.connection], [], [], 0)
+                r, _, _ = (_readable([self.connection], 0), [], [])
                 if r and not self.connection.recv(1, socket.MSG_PEEK):
                     return False
             except OSError:

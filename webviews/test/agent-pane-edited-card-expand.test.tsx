@@ -1,8 +1,8 @@
 // l10n-allow-file: test fixture paths and file text, not shipped UI.
 // Single-file headers open the file's diff inline, inside the card (Leo, 2026-11-22: "it should be
-// able to just open inline inside the fucking existing agent chat situation."), and the opened diff's
+// able to just open inline inside the existing agent chat situation."), and the opened diff's
 // Open in Changes icon opens the changes pane, retaining tool-call and checkpoint diffs. There is no
-// View changes button beside the header ("we cant be having bullshit like this"). Multi-file cards
+// View changes button beside the header ("we cant be having nonsense like this"). Multi-file cards
 // still expand their file lists in the transcript, and each file row opens its own diff under it.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM } from "jsdom";
@@ -11,8 +11,12 @@ import type { Root } from "react-dom/client";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { TurnCheckpointLoad } from "../src/agent-session/acpmux/changes/turnCheckpoint";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
 import { editedRows } from "./support/unknownWrite";
-import { setEditedFilesSettings } from "../src/agent-session/acpmux/turnChanges/settings";
+
+const { setEditedFilesSettings } = await importWithDom(
+  () => import("../src/agent-session/acpmux/turnChanges/settings"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [

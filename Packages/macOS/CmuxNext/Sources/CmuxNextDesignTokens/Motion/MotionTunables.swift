@@ -186,14 +186,15 @@ public nonisolated enum MotionTunables {
     // MARK: Agent cursor
 
     /// User, 2026-10-20: the agent cursor's motion is "quick: short, snappy".
-    /// A glide keeps the cmux-cua path (speed envelope, then the spring
-    /// settle) and plays it in this share of its time, never longer than
-    /// ``agentCursorGlideMax``, the motion scale's ceiling (Leo 2026-10-20;
-    /// it was 0.28 s).
+    /// A browser-use glide plays Computer Use's own glide (straight and
+    /// critically damped, about 0.15 s for a short hop and 0.3 s for a long
+    /// one) in this share of its time, never longer than
+    /// ``agentCursorGlideMax``, the motion scale's ceiling (Leo 2026-10-20).
+    /// 1 since Lawrence, 2026-12-01: browser use moves as Computer Use does.
     public static let agentCursorGlideScale = Tunable<Double>.number(
         "motion.agentCursor.glideScale", .fades, "Agent cursor glide time",
-        help: "Share of the cmux-cua glide time an agent cursor glide plays in.",
-        default: 0.5, range: 0.1...1, step: 0.05, unit: .multiplier, code: "MotionTunables.agentCursorGlideScale")
+        help: "Share of the Computer Use glide time a browser-use cursor glide plays in.",
+        default: 1, range: 0.1...1, step: 0.05, unit: .multiplier, code: "MotionTunables.agentCursorGlideScale")
     public static let agentCursorGlideMax = Tunable<Double>.number(
         "motion.agentCursor.glideMax", .fades, "Agent cursor glide limit",
         help: "The longest an agent cursor glide plays, however far it goes.",

@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxMobileDesign
 import UIKit
 
 /// Copy Mode on the phone (the Mac's Toggle Copy Mode): the page menu's Select Text… or
@@ -39,7 +38,9 @@ final class TerminalCopyModeController {
     private let bar = UIView()
     private let hint = UILabel()
 
-    func install(in view: UIView, above anchor: NSLayoutYAxisAnchor) {
+    /// `centerX`: where the bar centers (the page between its side insets); the view's center
+    /// when nil.
+    func install(in view: UIView, above anchor: NSLayoutYAxisAnchor, centerX: NSLayoutXAxisAnchor? = nil) {
         keyView.controller = self
         keyView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         keyView.isAccessibilityElement = false
@@ -78,7 +79,7 @@ final class TerminalCopyModeController {
             stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -6),
             stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 6),
             stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -6),
-            bar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bar.centerXAnchor.constraint(equalTo: centerX ?? view.centerXAnchor),
             bar.bottomAnchor.constraint(equalTo: anchor, constant: -10),
         ])
     }
@@ -105,7 +106,7 @@ final class TerminalCopyModeController {
         redraw()
         reveal(mode.cursor.row)
         activeChanged(true)
-        CmuxMobileTheme.standard.haptics.selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 
     func toggle(terminalHadFocus: Bool) {
@@ -135,7 +136,7 @@ final class TerminalCopyModeController {
         case .copy(let from, let to):
             if let raw = text(from, to) {
                 UIPasteboard.general.string = TerminalTextSelection.cleaned(raw)
-                CmuxMobileTheme.standard.haptics.notify(.success)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
             exit()
         case .exit:

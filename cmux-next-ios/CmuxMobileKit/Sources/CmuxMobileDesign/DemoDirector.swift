@@ -42,6 +42,8 @@ public final class DemoDirector {
         /// "subagents", "checkpoints", "handoff", or a subagent's name.
         case chatOpenParity(String)
         case parityClose
+        /// The Event Inspector's filter text (the list rig types it).
+        case inspectorFilter(String)
         case checkpointRestore(id: String)
         case checkpointConfirm
         case handoffPick(id: String)
@@ -59,6 +61,8 @@ public final class DemoDirector {
         case onboardingTypeCode(String)
         case setupPickTeam(index: Int)
         case setupNotNow
+        /// Setup's intro: Continue.
+        case setupContinue
         // Team appearance editor.
         case editorColor(hex: String)
         case editorEmoji(String)

@@ -28,24 +28,43 @@ use serde_json::Value;
 
 use crate::store::EventRecord;
 
-/// How many replies are kept: the chats an app keeps asking for at once.
-pub(crate) const ENTRIES: usize = 16;
+/// How many replies are kept: recent open/older/prompt-index pages across active chats.
+pub(crate) const ENTRIES: usize = 32;
 
-/// The largest page kept (the app's pages are 128 KiB).
-pub(crate) const MAX_PAGE_BYTES: usize = 256 << 10;
+/// The largest single page kept (covers 1–2 MiB older scroll pages and full prompt skeletons).
+pub(crate) const MAX_PAGE_BYTES: usize = 2 << 20;
+
+/// Total serialized-byte budget across all kept replies so raising `MAX_PAGE_BYTES` keeps memory bounded.
+pub(crate) const MAX_TOTAL_BYTES: usize = 16 << 20;
 
 struct Entry {
     session: String,
     key: String,
     last_seq: u64,
     stamp: u64,
+    bytes: usize,
     reply: Value,
+}
+
+fn value_approx_bytes(v: &Value) -> usize {
+    match v {
+        Value::Null | Value::Bool(_) => 8,
+        Value::Number(_) => 16,
+        Value::String(s) => s.len() + 24,
+        Value::Array(items) => 24 + items.iter().map(value_approx_bytes).sum::<usize>(),
+        Value::Object(map) => {
+            24 + map.iter().map(|(k, v)| k.len() + 24 + value_approx_bytes(v)).sum::<usize>()
+        }
+    }
 }
 
 /// The kept replies, newest asked first.
 #[derive(Default)]
 pub(crate) struct PageReplies {
     entries: Mutex<VecDeque<Entry>>,
+    /// Where each subagent's records start in its chat's log, once a read proved it
+    /// (`subagent_starts.rs`): its later pages read from there.
+    pub(crate) starts: super::paging::subagent_starts::SubagentStarts,
 }
 
 /// The ask's key: its params as sent, less `_meta` (who sent it, not what it asks).
@@ -88,10 +107,29 @@ impl PageReplies {
 
     /// Keeps `reply` for this ask, read under `last_seq` and `stamp`.
     pub(crate) fn put(&self, session: &str, key: String, last_seq: u64, stamp: u64, reply: Value) {
+        let bytes = value_approx_bytes(&reply);
+        if bytes > MAX_TOTAL_BYTES / 2 {
+            return;
+        }
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries.retain(|e| !(e.session == session && e.key == key));
-        entries.push_front(Entry { session: session.to_owned(), key, last_seq, stamp, reply });
+        entries.push_front(Entry {
+            session: session.to_owned(),
+            key,
+            last_seq,
+            stamp,
+            bytes,
+            reply,
+        });
         entries.truncate(ENTRIES);
+        let mut total: usize = entries.iter().map(|e| e.bytes).sum();
+        while entries.len() > 1 && total > MAX_TOTAL_BYTES {
+            if let Some(dropped) = entries.pop_back() {
+                total = total.saturating_sub(dropped.bytes);
+            } else {
+                break;
+            }
+        }
     }
 
     #[cfg(test)]
@@ -107,6 +145,38 @@ impl super::Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "page_replies_tests.rs"]
 mod tests;
+
+/// Which rows a list read holds: this daemon's always, the ssh peers' when `peers`, the hub
+/// machines' (`mesh_book.rs`) when `hub`. A connection that cannot open a hub machine's chat (a
+/// web client with the listener token and no enrolled device, `server/mesh_read.rs`
+/// `may_reach_hub`) is never listed one: each was a row whose every open was refused
+/// `device.required` (cmux#54008 drew that refusal; Leo, 2026-11-30: "i feel like 54008 shouldnt
+/// land we should just prevent the problem from being fixed at the root").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub(crate) peers: bool,
+    pub(crate) hub: bool,
+}
+
+impl Reach {
+    /// Every row: this daemon's, the peers' and the hub machines'.
+    pub(crate) const ALL: Self = Self { peers: true, hub: true };
+    /// This daemon's rows alone (a peer daemon's link).
+    pub(crate) const OWN: Self = Self { peers: false, hub: false };
+    /// Every row but the hub machines'.
+    pub(crate) const NO_HUB: Self = Self { peers: true, hub: false };
+
+    /// [`Self::OWN`] when `own_only`, else [`Self::ALL`].
+    #[cfg(test)]
+    pub(crate) const fn own_only(own_only: bool) -> Self {
+        if own_only { Self::OWN } else { Self::ALL }
+    }
+
+    /// Whether it holds this daemon's rows alone.
+    pub(crate) const fn is_own(self) -> bool {
+        !self.peers && !self.hub
+    }
+}

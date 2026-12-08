@@ -1,7 +1,7 @@
 //! `cmux cloud connect claude|api-key|chatgpt` and `cmux cloud connections`: add the model
 //! connection a Cloud session runs on, from a terminal or an agent, the way Settings > Models does.
 //!
-//! A secret goes into the login Keychain first (service `cmux-model-key`, account
+//! A secret goes into the login Keychain first, written by acpmux (service `cmux-model-key`, account
 //! `claude-token-<8 hex>` or `<provider>-<8 hex>`, the items the app's own flow writes), and
 //! acpmux's `_acpmux/connections/*.add` gets only its reference, `keychain:cmux-model-key/ACCOUNT`.
 //! A refused add takes the item back out. The secret is never in argv, never printed and never
@@ -31,11 +31,12 @@ pub(super) use acpmux::claude_token::store::SERVICE;
 /// The longest key or token (`keyLimit` in the app).
 const KEY_LIMIT: usize = 16_384;
 /// The providers `api-key` adds.
-pub(super) const KEY_PROVIDERS: &[&str] = &["anthropic", "openai"];
+pub(super) const KEY_PROVIDERS: &[&str] =
+    &["anthropic", "openai", "google", "vertex-express", "xai", "openrouter"];
 /// How long `chatgpt` waits for the browser sign-in by default.
 const CHATGPT_TIMEOUT: Duration = Duration::from_secs(600);
 
-const USAGE: &str = "usage: cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai [--label L] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
+const USAGE: &str = "usage: cmux cloud connect claude [--label L] [--token-stdin] | cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L] | cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS] | cmux cloud connect chatgpt --wait ATTEMPT [--timeout SECONDS] | cmux cloud connect chatgpt --cancel ATTEMPT | cmux cloud connections [--remove ID [--keychain-account ACCOUNT]]";
 
 const HELP: &str = "\
 cmux cloud connect claude [--label L]
@@ -43,7 +44,7 @@ cmux cloud connect claude [--label L]
     sk-ant-oat token it prints is captured straight into the Keychain (cmux-model-key /
     claude-token-XXXXXXXX), never shown, and added as a Claude subscription connection.
     --token-stdin reads an sk-ant-oat token from stdin instead (an unattended run: CI, a script).
-cmux cloud connect api-key --provider anthropic|openai [--label L]
+cmux cloud connect api-key --provider anthropic|openai|google|vertex-express|xai [--label L]
     Reads the key from a hidden prompt (or stdin), stores it in the Keychain (cmux-model-key /
     PROVIDER-XXXXXXXX) and adds it as an API key connection.
 cmux cloud connect chatgpt [--id ID] [--no-wait] [--timeout SECONDS]
@@ -93,7 +94,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let io = Io {
         daemon: &daemon,
-        keychain: &LiveKeychain,
+        keychain: &LiveKeychain(&daemon),
         claude_token: &|| capture::claude_setup_token(),
         api_key: &|provider: &str| {
             acpmux::cli::harness_secret::read_value(&format!("the {provider} API key"))
@@ -314,7 +315,27 @@ pub(super) fn run(
         Command::Help => Ok(json!({ "usage": HELP })),
         Command::Connections => io.daemon.call(method::MUX_CONNECTIONS, json!({})),
         Command::Remove { id, keychain_account } => {
-            let state = io.daemon.call(method::MUX_CONNECTIONS_REMOVE, json!({ "id": id }))?;
+            let listed = io.daemon.call(method::MUX_CONNECTIONS, json!({}))?;
+            let instance = listed
+                .get("connections")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|connection| {
+                    connection.get("id").and_then(Value::as_str) == Some(id.as_str())
+                })
+                .and_then(|connection| connection.get("credential_instance"))
+                .and_then(Value::as_str)
+                .filter(|instance| !instance.is_empty())
+                .ok_or_else(|| {
+                    crate::localization::catalog()
+                        .cli_connection
+                        .model_connection_unverified
+                        .to_owned()
+                })?;
+            let state = io
+                .daemon
+                .call(method::MUX_CONNECTIONS_REMOVE, json!({ "id": id, "instance": instance }))?;
             if let Some(account) = keychain_account {
                 io.keychain.delete(account);
             }
@@ -328,7 +349,18 @@ pub(super) fn run(
             let token = if *token_stdin {
                 // `claude setup-token` wraps its token; a pasted or piped one loses its whitespace (#56100).
                 let read = (io.api_key)("the Claude setup-token")?;
-                Zeroizing::new(read.split_whitespace().collect::<String>())
+                // Zero-width spaces and a BOM too: not whitespace to Unicode, but a copy adds them (cmux#57418).
+                Zeroizing::new(
+                    read.chars()
+                        .filter(|c| {
+                            !c.is_whitespace()
+                                && !matches!(
+                                    c,
+                                    '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}'
+                                )
+                        })
+                        .collect::<String>(),
+                )
             } else {
                 (io.claude_token)()?
             };
@@ -354,7 +386,7 @@ pub(super) fn run(
                 provider,
                 trimmed,
                 method::MUX_CONNECTIONS_KEY_ADD,
-                json!({ "provider": provider }),
+                json!({ "provider": provider, "servesCloud": true }),
                 label,
             )
         }
@@ -670,16 +702,24 @@ impl Daemon for LiveDaemon {
     }
 }
 
-/// The login Keychain (`security -i`, the value on its stdin only); `secret-tool` off macOS.
-struct LiveKeychain;
+/// The login Keychain, written by the daemon (`connections/secret.store`): on macOS acpmux adds the
+/// item through the Security framework, so it trusts acpmux, which reads it, and not this `cmux` or
+/// `/usr/bin/security`. The value goes only over the unix socket.
+struct LiveKeychain<'a>(&'a LiveDaemon);
 
-impl Keychain for LiveKeychain {
+impl Keychain for LiveKeychain<'_> {
     fn store(&self, account: &str, label: &str, value: &str) -> Result<(), String> {
-        acpmux::claude_token::store::keychain_store(account, label, value)
+        self.0
+            .call(
+                method::MUX_CONNECTIONS_SECRET_STORE,
+                json!({ "account": account, "label": label, "secret": value }),
+            )
+            .map(|_| ())
+            .map_err(|error| format!("cannot store it in the Keychain: {error}"))
     }
 
     fn delete(&self, account: &str) {
-        acpmux::claude_token::store::keychain_delete(account);
+        let _ = self.0.call(method::MUX_CONNECTIONS_SECRET_DELETE, json!({ "account": account }));
     }
 }
 

@@ -59,7 +59,7 @@ fn a_terminal_journal_follower_gets_a_row_for_a_live_fact() {
     // A plugin follows the journal from its tail, as the screen detection
     // plugin does.
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let open = resource_request(

@@ -341,6 +341,32 @@ fn a_failed_turn_end_carries_its_cause() {
     assert!(page["items"][0].get("error").is_none(), "{page}");
 }
 
+/// A turn refused before its agent starts (acpmux `fail_unstarted_turn`: a `turn_error` such as
+/// -32000, then a failed `turn_result` with turnSeq 0) still reads back as a failed turn end that
+/// carries the error, so `chat send --wait` ends on it instead of waiting for a start.
+#[test]
+fn a_turn_refused_before_its_agent_starts_ends_failed_with_its_error() {
+    let refused = "the agent could not start: its sandbox refused the folder";
+    let events = vec![
+        mux(1, "user_message", json!({"text": "go"})),
+        mux(2, "turn_error", json!({"error": refused, "code": -32000, "turnSeq": 0})),
+        mux(
+            3,
+            "turn_result",
+            json!({"status": "failed", "errorText": refused, "code": -32000, "turnSeq": 0,
+                   "agentStarted": false}),
+        ),
+    ];
+    let page = transcript(&events).page("c", 0, 10, false, 3);
+    let items = page["items"].as_array().unwrap();
+    let end = items.last().unwrap();
+    assert_eq!(end["role"], "turn_end", "{page}");
+    assert_eq!(end["status"], "failed", "{page}");
+    assert_eq!(end["error"], refused, "{page}");
+    assert_eq!(end["code"], -32000, "{page}");
+    assert_eq!(items.iter().filter(|i| i["role"] == "turn_end").count(), 1, "{page}");
+}
+
 #[test]
 fn a_turn_failure_prefers_error_text_reads_objects_masks_and_caps() {
     let failure = turn_failure(&json!({"errorText": "  shown  ", "error": "raw"}));
@@ -407,4 +433,24 @@ fn a_chat_a_tab_of_this_session_shows_is_in_scope() {
     assert!(!shown_in_workspace(&snapshot, &topology, other));
     assert!(!shown_in_workspace(&json!({"workspaces": []}), &topology, chat));
     assert!(!shown_in_workspace(&snapshot, &json!({}), chat));
+}
+
+/// The live shapes: the daemon names its workspace by its own id with the app's key in
+/// `extra.key` (a dashed UUID); the app names it `ws_<hex>` with that key in `key`.
+#[test]
+fn a_tab_matches_this_session_by_workspace_key_not_by_id() {
+    let chat = "01a2290c-e0e1-76a4-9c32-2b633f390da4";
+    let snapshot = json!({"workspaces": [{
+        "id": "ws_9f00aa11bb22cc33dd44ee55ff660077",
+        "extra": {"key": "3F2A6B10-8C1D-4E5F-9A0B-1C2D3E4F5A6B"},
+    }]});
+    let tab = json!({"panes": [{"tabs": [{"kind": "conversation", "agent_session": format!("acp:{chat}")}]}]});
+    let mut ours = tab.clone();
+    ours["id"] = json!("ws_3f2a6b108c1d4e5f9a0b1c2d3e4f5a6b");
+    ours["key"] = json!("3F2A6B10-8C1D-4E5F-9A0B-1C2D3E4F5A6B");
+    assert!(shown_in_workspace(&snapshot, &json!({"workspaces": [ours]}), chat));
+    let mut theirs = tab;
+    theirs["id"] = json!("ws_00000000000040008000000000000001");
+    theirs["key"] = json!("00000000-0000-4000-8000-000000000001");
+    assert!(!shown_in_workspace(&snapshot, &json!({"workspaces": [theirs]}), chat));
 }

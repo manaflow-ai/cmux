@@ -1,0 +1,34 @@
+{
+  "id": "chief-tab-main-conversation",
+  "title": "The first tab is Chief, never Home (Aziz, 2026-12-06: \"home tab on iOS will turn into Chief and it will simply be a single conversation of the main chief\"): a launch with no tab lands in the main Chief's conversation (its message box, the Teams button, the tab bar), a message typed there sends and Chief answers, in light and dark, with the message box resting above the tab bar; an empty Chief opens with no keyboard raised; before Chief answers the header still names Chief; the link to the Mac (Offline · Retry), no Mac on the team (Set Up goes to Workspaces) and Chief not started there are the screen's top toast, with the conversation kept under it; the header's \"…\" menu opens New Message and reaches the Mac's other Chiefs and conversations; New Message with the main Chief under To: stays on its blank page and its send lands on the root; a notification or link about the main Chief opens the root, never a second copy over it",
+  "source": [
+    "request:aziz-2026-12-06",
+    "aziz:T46"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefTabTests",
+    "CmuxMobileChiefTests/MacConversationLoaderTests",
+    "CmuxMobileShellTests/ChiefTabShellTests",
+    "CmuxMobileShellTests/MessageChiefNoSheetTests",
+    "CmuxMobileChiefTests/ConversationHeaderPresentationTests"
+  ],
+  "ui": [
+    "ChiefTabUITests",
+    "TabBarVisibilityUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefPageMenu.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefNotificationPath.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/HomeNewMessage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/MacHome.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel+Navigation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationHeaderPresentation.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationHeaderView.swift",
+    "cmux-next-ios/UITests/ChiefTabUITests.swift"
+  ]
+}

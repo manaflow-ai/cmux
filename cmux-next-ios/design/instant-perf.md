@@ -112,22 +112,16 @@ oldest first after `afterSeq` alone, and `toolOutputMaxBytes`) with index arithm
 its own cost does not grow with the log. A cut record's line is made once per log and kept,
 as every other record is a prebuilt line.
 
-UI level (`cmux-next-ios/UITests/InstantListPerfUITests.swift`, wired; runs on
-owned simulators):
-
-| Metric | How | Target |
-|---|---|---|
-| cold launch to first Home row | `XCTApplicationLaunchMetric`, `XCTClockMetric` to `home.row.stress-4` | 300 ms |
-| warm launch to first Home row | `XCTApplicationLaunchMetric(waitUntilResponsive:)`, `XCTClockMetric` | 100 ms |
-| Home scroll, 20 vs 5,000 rows | `XCTOSSignpostMetric.scrollingAndDecelerationMetric`, `XCTCPUMetric` | no hitches |
-| reconnect after a network change | skipped: needs a DEBUG link-drop hook | 150 ms |
-| fold or unfold (iPhone Duo): selection and scroll kept, no reload | skipped: no two-column layout yet (`testFoldTransitionKeepsSelectionAndScroll`) | one frame, 0 reloads, 0 pt |
+UI level: none now. `InstantListPerfUITests` timed the first Home row and Home's scroll; Home's
+list left the iPhone on 2026-12-06 (the first tab is Chief's conversation), and the test with it.
+The kit benches above still time the Mac's list as the phone reads it (Chief's "…" menu and New
+Message read it).
 
 ## Running it
 
 Locally (a Mac you may build on; never huge-blue, big-red, air-blue or cosmic-gray):
 
-    swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileInstantPerfTests
+    CMUX_MOBILE_KIT_TEST_TARGETS=CmuxMobileInstantPerfTests swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileInstantPerfTests
     CMUX_INSTANT_PERF_OUT=/tmp/instant-perf.jsonl CMUX_INSTANT_PERF_RUNS=9 swift test ...   # JSONL, more runs
     python3 cmux-next-ios/scripts/instant_perf_table.py /tmp     # the table
 
@@ -138,7 +132,6 @@ the Debug build the kit's tests use.
 
 On the simulator: `xcodebuild test -scheme CmuxMobileKit-Package -only-testing:CmuxMobileInstantPerfTests`
 with `TEST_RUNNER_CMUX_INSTANT_PERF_OUT=...` (xcodebuild strips the prefix for the test process).
-UI half: `scripts/ci/cmux-next-ios-sim.sh test ui=InstantListPerfUITests`.
 
 In CI, `.github/workflows/cmux-next-ios-kit.yml` skips the bench in the main
 `swift test` and `xcodebuild test` runs, then runs it alone on macOS and on the iOS
@@ -146,7 +139,11 @@ simulator, prints the table to the job log and the job summary, and uploads the
 JSONL as the `instant-perf-*` artifact. Both bench steps are advisory there
 (`continue-on-error`, since 2026-11-21): a miss is a warning on the report step, not a
 red job, because on shared runners the bench was red on most kit runs for code the pull
-request never touched. The rules above still hold when you run it yourself; a known-red
+request never touched. Both bench steps set `CMUX_MOBILE_KIT_TEST_TARGETS=CmuxMobileInstantPerfTests`,
+which `Package.swift` reads to keep only that test target (the library targets all stay): `--filter` and
+`-only-testing:` alone still compile every test target, so a compile error in a neighbour
+(CmuxMobileShellTests, base run 45853032811) left the bench with no INSTANTPERF line. Set it
+when you run the bench yourself too. The rules above still hold when you run it yourself; a known-red
 or a fix is still how a red check is answered.
 
 ## Adding a metric

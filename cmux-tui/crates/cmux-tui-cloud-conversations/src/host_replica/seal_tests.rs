@@ -240,7 +240,7 @@ fn without_a_seal_the_frames_are_unchanged_and_require_seal_refuses_the_lease() 
     replica.shutdown();
 
     let (replica, backend, _wire) = start_replica(true);
-    let refused = replica.set_lease(params(None)).err().expect("refused").to_string();
+    let refused = replica.set_lease(params(None)).expect_err("refused").to_string();
     assert!(refused.contains("seal is required"), "{refused}");
     std::thread::sleep(Duration::from_millis(30));
     assert!(backend.posted().is_empty() && backend.connected().is_empty(), "nothing enrolled");

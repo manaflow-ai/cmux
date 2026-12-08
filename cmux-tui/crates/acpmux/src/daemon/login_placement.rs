@@ -155,6 +155,22 @@ pub(crate) fn start_failed_warning(error: &str) -> String {
     )
 }
 
+/// `daemon status`'s line for `loginSessionEnded` (`hub/views.rs`): None unless the last health
+/// check found this daemon's macOS login ended.
+pub(crate) fn ended_login_line(ended: &serde_json::Value) -> Option<String> {
+    let daemon = ended.get("daemonSession")?.as_u64()?;
+    let now = match ended.get("loginSession").and_then(serde_json::Value::as_u64) {
+        Some(login) => format!("the login now is session {login}"),
+        None => "it has no window server session".to_owned(),
+    };
+    Some(format!(
+        "keychain: unreadable: this daemon runs in a macOS login that ended (session {daemon}; \
+         {now}), so its agents cannot read the login keychain or \
+         your preferences. Fix: quit and reopen cmux, or `acpmux daemon shutdown --end-agents` in a \
+         terminal (the agents run in the ended login too)"
+    ))
+}
+
 /// `daemon status`'s keychain line: `in_login_session` as the daemon reports it (None: it
 /// could not read its session), `own_home` whether its home is the person's own (only such
 /// a daemon moves to the login session, so only it is told how). None when there is nothing
@@ -248,6 +264,6 @@ pub(crate) fn job_home(job_print: &str) -> Option<std::path::PathBuf> {
         .flatten()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "login_placement_tests.rs"]
 mod tests;

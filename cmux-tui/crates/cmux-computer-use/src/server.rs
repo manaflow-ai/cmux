@@ -19,7 +19,11 @@
 //! - Lifecycle: `session/attach` holds its connection open for the agent's
 //!   life (the bridge's); when the last one of a session closes (the agent's
 //!   process exited or crashed), the session ends as with `session/end`, so
-//!   its cursor never lingers. `session/idle {session, prefix?}` ends the
+//!   its cursor never lingers. A session that calls with no attach (the
+//!   `cmux computer-use call` CLI, one process per call; a relayed remote
+//!   call) keeps its state between its calls, so the element ids one call
+//!   showed act in the next, and ends once idle or crowded out
+//!   ([`detached`]). `session/idle {session, prefix?}` ends the
 //!   Computer Use of a session whose agent turn ended (the daemon and
 //!   acpmux send it), keeping its approvals.
 //! - Hot upgrade (the worker's, [`serve_replaceable`]): once the worker's executable was
@@ -41,6 +45,7 @@ use crate::engine::{CallContext, Engine, ToolOutput, set_key};
 use crate::policy::OriginKind;
 use crate::wire;
 
+pub mod detached;
 pub mod lanes;
 #[cfg(unix)]
 #[path = "server/unix.rs"]
@@ -82,6 +87,8 @@ struct Shared {
     connections: Mutex<Vec<Weak<dyn Stream>>>,
     /// Open `session/attach` connections per session.
     attached: Mutex<std::collections::HashMap<String, usize>>,
+    /// Sessions that call with no open attach, ended once idle ([`detached`]).
+    detached: Mutex<detached::Detached>,
     /// The worker's watch on its own executable (hot upgrade); None in cmux Remote.
     swap: Option<Arc<crate::replaced::Swap>>,
 }
@@ -92,6 +99,8 @@ pub struct Server {
     shared: Arc<Shared>,
     listener: Arc<transport::Listener>,
     accept: Option<std::thread::JoinHandle<()>>,
+    /// The idle sweep ([`sweep_loop`]): dropping the sender ends it at once.
+    sweep: Option<(std::sync::mpsc::Sender<()>, std::thread::JoinHandle<()>)>,
     endpoint: String,
 }
 
@@ -133,6 +142,7 @@ fn serve_on(
         lanes: lanes::Lanes::new(),
         connections: Mutex::new(Vec::new()),
         attached: Mutex::new(std::collections::HashMap::new()),
+        detached: Mutex::new(detached::Detached::default()),
         swap,
     });
     let accept = {
@@ -142,7 +152,16 @@ fn serve_on(
             .name("cmux-cu-accept".into())
             .spawn(move || accept_loop(&shared, &listener))?
     };
-    Ok(Server { shared, listener, accept: Some(accept), endpoint: endpoint.to_string() })
+    let sweep = {
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let shared = Arc::downgrade(&shared);
+        std::thread::Builder::new()
+            .name("cmux-cu-idle".into())
+            .spawn(move || sweep_loop(&shared, &stopped))
+            .ok()
+            .map(|thread| (stop, thread))
+    };
+    Ok(Server { shared, listener, accept: Some(accept), sweep, endpoint: endpoint.to_string() })
 }
 
 impl Server {
@@ -161,6 +180,10 @@ impl Server {
         self.listener.wake();
         if let Some(accept) = self.accept.take() {
             let _ = accept.join();
+        }
+        if let Some((stop, sweep)) = self.sweep.take() {
+            drop(stop);
+            let _ = sweep.join();
         }
         self.listener.remove();
         for connection in lock(&self.shared.connections).drain(..) {
@@ -382,6 +405,59 @@ impl Outbox {
     }
 }
 
+/// Admit a call and its detached-session expiries together. Lifecycle locks
+/// always precede lane admission, so an expiry cannot overtake the call that
+/// refreshed its session. A queued expiry rechecks its ticket and attachment
+/// while holding those same locks through cleanup.
+fn submit_call(shared: &Arc<Shared>, session: &str, run: impl FnOnce() + Send + 'static) {
+    let attached = lock(&shared.attached);
+    let mut detached = lock(&shared.detached);
+    let ended = detached
+        .touch(session, std::time::Instant::now(), |s| attached.get(s).is_some_and(|n| *n > 0));
+    submit_expiries(shared, ended);
+    shared.lanes.submit(session, run);
+}
+
+/// Ends the detached sessions idle past their limit with no call coming (an
+/// app that quit mid-session sends none), every [`detached::SWEEP_EVERY`]
+/// until the server stops (its sender drops) or goes.
+fn sweep_loop(shared: &Weak<Shared>, stopped: &std::sync::mpsc::Receiver<()>) {
+    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+        stopped.recv_timeout(detached::SWEEP_EVERY)
+    {
+        let Some(shared) = shared.upgrade() else { return };
+        if shared.stopped.load(Ordering::SeqCst) {
+            return;
+        }
+        expire_detached(&shared, std::time::Instant::now());
+    }
+}
+
+/// The idle sweep at `now`, under the same locks as a call's admission.
+fn expire_detached(shared: &Arc<Shared>, now: std::time::Instant) {
+    let attached = lock(&shared.attached);
+    let mut detached = lock(&shared.detached);
+    let ended = detached.expire(now, |s| attached.get(s).is_some_and(|n| *n > 0));
+    submit_expiries(shared, ended);
+}
+
+/// Queues each expiry on its session's lane; it ends the session only if no
+/// later call or attach claimed it first. Called with the lifecycle locks held.
+fn submit_expiries(shared: &Arc<Shared>, ended: Vec<(String, u64)>) {
+    for (session, ticket) in ended {
+        let expiry = Arc::clone(shared);
+        let ended = session.clone();
+        shared.lanes.submit(&session, move || {
+            let attached = lock(&expiry.attached);
+            let mut detached = lock(&expiry.detached);
+            if detached.take_expiry(&ended, ticket) && attached.get(&ended).is_none_or(|n| *n == 0)
+            {
+                expiry.engine.end_session(&ended);
+            }
+        });
+    }
+}
+
 /// A call's context from its request. `origin` is the bridge's (the only
 /// client that holds the secret); a remote origin only ever narrows what the
 /// policy allows, and a missing one is a local agent.
@@ -438,7 +514,7 @@ fn handle(
             let (engine, stream, writer) =
                 (Arc::clone(&shared.engine), Arc::clone(stream), Arc::clone(writer));
             let session = ctx.session.clone();
-            shared.lanes.submit(&session, move || {
+            submit_call(shared, &session, move || {
                 let _ticket = ticket;
                 let out = engine.call(&ctx, &name, &arguments);
                 send(&stream, &writer, &json!({"id": id, "ok": true, "result": out.to_json()}));
@@ -448,6 +524,7 @@ fn handle(
             let (engine, stream, writer) =
                 (Arc::clone(&shared.engine), Arc::clone(stream), Arc::clone(writer));
             let session = ctx.session.clone();
+            lock(&shared.detached).forget(&session);
             shared.lanes.submit(&session, move || {
                 let _ticket = ticket;
                 engine.end_session(&ctx.session);
@@ -456,7 +533,9 @@ fn handle(
         }
         "session/attach" => {
             if !conn.attached.contains(&ctx.session) {
-                *lock(&shared.attached).entry(ctx.session.clone()).or_insert(0) += 1;
+                let mut attached = lock(&shared.attached);
+                *attached.entry(ctx.session.clone()).or_insert(0) += 1;
+                lock(&shared.detached).forget(&ctx.session);
                 conn.attached.push(ctx.session);
             }
             send(stream, writer, &json!({"id": id, "ok": true, "result": {}}));

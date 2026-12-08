@@ -22,6 +22,7 @@ stops matching any job fails this test rather than quietly guarding nothing.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -48,9 +49,42 @@ OWN_SUPERSESSION = {
     # (next_batch.py `superseded`), within its 15-minute timeout. Cancelling one
     # instead would read as a red run on the pull request.
     "cmux-next-batch.yml": "debounce runs supersede themselves and exit 0",
+    # Its seconds-long `changed` gate has no group on purpose: it diffs against the previous head, and a push that
+    # measures nothing must not cancel the head still being measured. The measuring `report` job cancels per pull
+    # request through its own job-level concurrency.
+    "chat-open-perf-report.yml": "the changed gate has no group; the report job cancels per pull request",
 }
 # Every context whose workflows must be bounded. Tests patch this name.
 REQUIRED_CONTEXTS = tuple(dict.fromkeys((*_required_status_checks.REQUIRED_CHECKS, *ALWAYS_BOUNDED)))
+
+
+# A job whose `if` is `github.event_name == 'workflow_dispatch' && ...` (no top-level ||) never runs on a pull
+# request, so it leaves no superseded pull request run; its group is keyed by its dispatch inputs (cmux#63833
+# verify-fleet keys on inputs.pr), which a pull request context cannot evaluate.
+DISPATCH_ONLY = re.compile(r"^\$\{\{\s*github\.event_name == 'workflow_dispatch' && ")
+
+
+def pull_request_jobs(workflow: dict) -> dict:
+    def dispatch_only(job) -> bool:
+        cond = " ".join(str((job or {}).get("if") or "").split())
+        return bool(DISPATCH_ONLY.match(cond)) and "||" not in _top_level(cond)
+    jobs = {job_id: job for job_id, job in (workflow.get("jobs") or {}).items() if not dispatch_only(job)}
+    return {**workflow, "jobs": jobs}
+
+
+def _top_level(cond: str) -> str:
+    """COND with every parenthesized and quoted part removed."""
+    out, depth, quoted = [], 0, False
+    for char in cond.strip()[3:-2] if cond.strip().startswith("${{") else cond:
+        if char == "'":
+            quoted = not quoted
+        elif not quoted and char == "(":
+            depth += 1
+        elif not quoted and char == ")":
+            depth -= 1
+        elif not quoted and depth == 0:
+            out.append(char)
+    return "".join(out)
 
 
 def load(path: Path) -> dict:
@@ -149,8 +183,13 @@ def main() -> int:
     for path, workflow in workflows.items():
         if "pull_request" not in triggers(workflow):
             continue
-        # A group is the requirement; whether it cancels a superseded pull
-        # request run is checked by test_ci_pr_runs_cancel_superseded.py.
+        # Job-level groups also bound superseded work. Validate every job, including
+        # the explicitly preserved short gate, rather than exempt the whole workflow.
+        from test_ci_pr_runs_cancel_superseded import job_groups_problem
+
+        if not workflow.get("concurrency") and job_groups_problem(
+                pull_request_jobs(workflow), path.name, "pull_request") is None:
+            continue
         if not workflow.get("concurrency") and path.name not in OWN_SUPERSESSION:
             failures.append(
                 f"{path.relative_to(ROOT)} runs on pull_request with no "
@@ -173,7 +212,7 @@ def main() -> int:
 
     print(
         f"{len(REQUIRED_CONTEXTS)} required and always-bounded checks are bounded; "
-        "every pull_request workflow has a concurrency group"
+        "every pull_request workflow bounds superseded work"
     )
     return 0
 

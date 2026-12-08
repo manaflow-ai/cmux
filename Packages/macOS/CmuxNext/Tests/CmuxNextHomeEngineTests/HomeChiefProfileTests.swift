@@ -74,6 +74,29 @@ import Testing
         #expect(panel.gateButton.keyEquivalent.isEmpty)
     }
 
+    /// cmux issue 59902: a plan read that failed showed the upsell. The tab says why the plan could not be read and reads
+    /// it again on its own (no Try Again, never Upgrade); once a plan reads, the error goes and the tab follows the plan.
+    @Test func aPlanThatCannotBeReadSaysSoInsteadOfUpgrade() {
+        let panel = HomeChiefProfileView(settings: Self.card())
+        var error: String? = "Cloud isn’t answering right now."
+        var reads = 0
+        panel.paid = { true }
+        panel.cloudChief = { true }
+        panel.planError = { error }
+        panel.onRetryPlan = { reads += 1 }
+        panel.select(.computer)
+        #expect(panel.shownGate == .planUnreadable)
+        #expect(panel.gateLabel.stringValue.contains("Cloud isn’t answering right now."))
+        #expect(panel.gateButton.isHidden, "no Try Again and no Upgrade: the plan is read again on its own")
+        #expect(panel.planRetry.isFailing)
+        panel.readPlanAgain()
+        #expect(reads == 1)
+        error = nil
+        panel.refresh()
+        #expect(panel.shownGate == .notSetUp)
+        #expect(!panel.planRetry.isFailing, "a plan that reads ends the reads")
+    }
+
     /// Every Settings row puts its control in one column, whatever the control: the pickers, Can Wake the
     /// Chief, and an Appearance row (the panel at its width, laid out).
     @Test func settingsRowsShareOneControlColumn() throws {

@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 import CmuxNextCompat
 
 /// Counts every wakeup the sanctioned primitives perform, per owner and
@@ -10,6 +10,9 @@ import CmuxNextCompat
 /// ``activitySequence`` to know whether anything woke since its last look.
 public final class WakeupLedger: Sendable {
     public static let shared = WakeupLedger()
+    /// The one serial queue the file watches recording here (`RetryWake`) run their vnode handlers on: a queue per
+    /// watch made hundreds of queues, a concurrent one let a watch's handlers overlap.
+    public let fileWatchQueue = DispatchQueue(label: "com.cmuxterm.next.retry-wake", qos: .utility)
     /// The deadlines that may run early on a wake that already happened (``DemandTimer`` `early`).
     public let coalescer = WakeCoalescer()
 
@@ -80,9 +83,6 @@ public final class WakeupLedger: Sendable {
 
     /// Monotonic nanoseconds (CLOCK_UPTIME_RAW).
     public static let systemUptime: @Sendable () -> UInt64 = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
-
-    /// Increments on every recorded wakeup.
-    public var activitySequence: UInt64 { activity.load(ordering: .relaxed) }
 
     /// Records one wakeup. Cheap enough for a 120 Hz frame tick.
     public func record(_ owner: String, reason: String = "wake", count: UInt32 = 1) {

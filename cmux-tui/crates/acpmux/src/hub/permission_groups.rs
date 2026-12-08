@@ -83,15 +83,21 @@ pub(super) fn eligible(request: &Value) -> bool {
 pub(super) fn plain_tool_ask(request: &Value) -> bool {
     let tool = &request["toolCall"];
     tool["kind"].as_str() != Some("switch_mode")
-        && super::questions::trust_cwd(request).is_none()
+        && !super::questions::person_card(request)
         && tool.pointer("/rawInput/questions").is_none()
         && tool.pointer("/_meta/codexAppServer/question").and_then(Value::as_bool) != Some(true)
         && not_interactive(request)
 }
 
+/// The prefix of the tool call id Antigravity gives a question it asks the person as a permission
+/// request (its "interaction" asks). Other ACP clients (T3 Code, acpx) keep these for the person
+/// too, also under their auto-approve.
+const QUESTION_CALL_PREFIX: &str = "interaction_";
+
 fn not_interactive(request: &Value) -> bool {
     let tool = &request["toolCall"];
     !super::permissions::external::is_external(request)
+        && !tool["toolCallId"].as_str().is_some_and(|id| id.starts_with(QUESTION_CALL_PREFIX))
         && request.get("interactive").and_then(Value::as_bool) != Some(true)
         && request.pointer("/_meta/acpmux/interactive").and_then(Value::as_bool) != Some(true)
         && tool.pointer("/_meta/acpmux/interactive").and_then(Value::as_bool) != Some(true)
@@ -542,7 +548,9 @@ impl Hub {
         if !matches!(choice.as_str(), "allow_once" | "allow_chat" | "deny") {
             return Err(RpcError::invalid_params("unknown decision"));
         }
-        // A Web answer allows once or denies: it never grants the chat.
+        // A Web answer allows once or denies: it never grants the chat. Nor does the owner's
+        // phone's (T45): a group allow counts only as an enrolled Mac's signed one-time allow of
+        // every member (`mac_approvers.rs`), and no signature grants a chat.
         if control == Control::Web && choice == "allow_chat" {
             return Err(super::web_control::lasting_grant_refused("allow_chat"));
         }
@@ -702,14 +710,14 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "permission_groups_plain_tool_ask_tests.rs"]
 mod plain_tool_ask_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "permission_groups_ask_display_tests.rs"]
 mod ask_display_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "permission_groups_approver_proofs_tests.rs"]
 mod approver_proofs_tests;

@@ -50,9 +50,11 @@ extension TabStripView {
         // Only a cell that lost the selection drops its zoomed state (VoiceOver).
         if let lastSelectedID, lastSelectedID != selected, let cell = cells[lastSelectedID] {
             cell.isSelected = false
+            cell.siteChromeARGB = nil
             cell.showsZoom = false
         }
         if let selected, let cell = cells[selected] {
+            cell.siteChromeARGB = activeTabSiteChromeARGB
             cell.isSelected = true
             cell.showsZoom = input.zoomsSelected // VoiceOver's zoomed state follows the selection
         }
@@ -90,7 +92,7 @@ extension TabStripView {
                 groups.membershipOverride = [:]
                 if let detachedID, !order.contains(detachedID) { self.detachedID = nil }
                 if let detached = groups.detachedGroupID, !membership.contains(detached) { groups.detachedGroupID = nil }
-                if let pendingDrop, !order.contains(pendingDrop.id) { (self.pendingDrop, dropPlaceholderIndex) = (nil, nil) }
+                if let pendingDrop, !order.contains(pendingDrop.id) { (self.pendingDrop, dropPlaceholderIndex, groups.phantomTabWidth) = (nil, nil, nil) }
                 lastModelOrder = order
                 groups.lastMembership = membership
             }
@@ -184,23 +186,24 @@ extension TabStripView {
             closingWatch.end()
         }
 
-        if pendingDrop.map({ ids.contains($0.id) }) == true { (dropPlaceholderIndex, dropPlaceholderGroup) = (nil, nil) }
+        if pendingDrop.map({ ids.contains($0.id) }) == true { (dropPlaceholderIndex, dropPlaceholderGroup, groups.phantomTabWidth) = (nil, nil, nil) }
 
         displayed = ordered
         let styleChanged = lastStyle != nil && lastStyle != model.style
         lastStyle = model.style
         for item in displayed {
             let cell = cells[item.id]
-            cell?.isSelected = item.id == model.selectedID
-            cell?.showsZoom = model.zoomsSelected && item.id == model.selectedID
+            let isSelected = item.id == model.selectedID
+            if isSelected { cell?.siteChromeARGB = activeTabSiteChromeARGB }
+            cell?.isSelected = isSelected
+            if !isSelected { cell?.siteChromeARGB = nil }
+            cell?.showsZoom = model.zoomsSelected && isSelected
             cell?.style = model.style
         }
         applyMultiSelection()
-        if newTabButton.isHidden == model.showsNewTabButton {
-            newTabButton.isHidden = !model.showsNewTabButton
-            needsLayout = true
-        }
-        newTabMenuButton.isHidden = !model.showsNewTabButton || !showsTypeChooser
+        let wasHidden = newTabButton.isHidden
+        syncNewTabControlsVisibility()
+        if newTabButton.isHidden != wasHidden { needsLayout = true }
 
         let selected = model.selectedID
         let revealsSelection = selected.map(added.contains) ?? false

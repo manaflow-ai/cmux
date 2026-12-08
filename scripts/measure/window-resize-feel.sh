@@ -51,9 +51,9 @@ cleanup() { python3 scripts/cmux-next/tag_teardown.py "$app" || true; }
 trap cleanup EXIT
 mkdir -p "$out/films"
 made=0
-IFS=',' read -r -a arm_list <<< "$arms"
+IFS=',' read -r -a arm_list < <(printf '%s\n' "$arms")
 for arm in "${arm_list[@]}"; do
-  IFS=':' read -r name live drag share <<< "$arm"
+  IFS=':' read -r name live drag share < <(printf '%s\n' "$arm")
   dir="$out/films/$name"
   mkdir -p "$dir"
   echo "window-resize-feel: arm $name live=${live}ms drag=${drag}ms share=$share"

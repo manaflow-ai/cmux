@@ -45,7 +45,7 @@ struct AcpmuxPaneMachineHarnessesParamsTests {
     /// The relay filters no `_acpmux/harnesses` reply itself, so a peer's harness list (and its
     /// `peer` field) reaches the page as acpmux sends it.
     @Test func theRelayLeavesTheHarnessReplyWhole() {
-        #expect(AcpmuxPaneMethods.replyShapes["_acpmux/harnesses"] == nil)
+        #expect(!AcpmuxPaneMethods.replyShapedMethods.contains("_acpmux/harnesses"))
     }
 }
 
@@ -74,6 +74,11 @@ struct AgentPaneMachineHarnessesRelayTests {
         #expect(reached.first?.contains(#""peer":"studio""#) == true, "\(reached)")
 
         let extra = #"{"jsonrpc":"2.0","id":6,"method":"_acpmux/harnesses","params":{"_meta":{"acpmux":{"peer":"studio","harness":"x"}}}}"#
-        #expect(await transport.send(connection: id, frames: [extra]) == .intentInvalid)
+        // A param this app does not know is dropped, not refused (P0): the read goes out without it.
+        #expect(await transport.send(connection: id, frames: [extra]) == nil)
+        _ = await inbox.frame(containing: #""id":6"#)
+        let after = (server.peers.first?.frames ?? []).filter { $0.contains("_acpmux/harnesses") }
+        #expect(after.count == 2 && after.last?.contains(#""peer":"studio""#) == true
+                && after.last?.contains(#""harness""#) == false, "\(after)")
     }
 }

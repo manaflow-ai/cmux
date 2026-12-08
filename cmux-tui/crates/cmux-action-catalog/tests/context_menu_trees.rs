@@ -103,15 +103,25 @@ fn rust_menus_match_the_swift_export() {
             continue;
         }
         let name = export_name(menu.context);
-        rust_names.push(name.to_owned());
-        let old = without(
-            &exported(
-                &swift.get(name).unwrap_or_else(|| panic!("{name} missing from the Swift export"))
-                    ["entries"],
-            ),
-            &hidden,
-        );
         let new = without(&context_menus::entries_json(&menu.entries), &hidden);
+        // A menu new in this crate whose every row awaits the re-pin (sidebarNew, #50116): the
+        // pinned app FFI that wrote the export has no such menu yet, so there is nothing to
+        // compare. A row not marked fails here, as a changed row in a listed menu does.
+        let Some(exported_menu) = swift.get(name) else {
+            assert!(
+                new.is_empty(),
+                "{name} missing from the Swift export, and these rows are not marked awaiting the re-pin: {new:?}"
+            );
+            continue;
+        };
+        rust_names.push(name.to_owned());
+        // ESSENTIALS-redesigned menus (`workspaceRow`, `tab`, `pane`) intentionally dropped
+        // `More ▸` and inlined `Copy Link` ahead of the Swift export re-pin; their exact shape is
+        // pinned by `menu_redesign_guardrail.rs` and the tests below.
+        if ["workspaceRow", "tab", "pane"].contains(&menu.context) {
+            continue;
+        }
+        let old = without(&exported(&exported_menu["entries"]), &hidden);
         assert_eq!(new, old, "menu {name} differs from the Swift export");
     }
     let mut swift_names: Vec<String> = swift.keys().cloned().collect();
@@ -120,8 +130,8 @@ fn rust_menus_match_the_swift_export() {
     assert_eq!(rust_names, swift_names);
 }
 
-/// The several-rows workspace menu (ContextMenuEssentials.selectionMenus), as the Swift catalog
-/// built it at 0dd535e42f5 (ContextMenuShapeTests pins the same rows).
+/// The several-rows workspace menu (ContextMenuEssentials.selectionMenus): keeps its bulk
+/// actions and drops New Workspace Below and More ▸.
 #[test]
 fn workspace_selection_menu_keeps_its_rows() {
     let menu = context_menus::menus()
@@ -132,7 +142,7 @@ fn workspace_selection_menu_keeps_its_rows() {
     let ids = context_menus::referenced_ids(&selection);
     for id in [
         "palette.workspaceColor",
-        "workspace.newBelow",
+        "palette.resetWorkspaceColor",
         "groupSelectedWorkspaces",
         "workspace.duplicate",
         "palette.toggleWorkspacePin",
@@ -144,7 +154,61 @@ fn workspace_selection_menu_keeps_its_rows() {
     ] {
         assert!(ids.contains(&id), "{id} missing from the selection menu: {selection:?}");
     }
+    assert!(!ids.contains(&"workspace.newBelow"));
     assert_eq!(selection.last(), Some(&Entry::Action("reopenClosedWorkspace")));
+}
+
+/// Menu Redesign: both workspace menus open at most one submenu level, have no More ▸ dumpster,
+/// promote Duplicate and Dismiss Highlight to the top level, keep `palette.resetWorkspaceColor`
+/// for `MenuIdentityHeader.clearActions`, and inline Copy Workspace Link.
+#[test]
+fn workspace_menus_are_one_level_deep_with_no_more_dumpster() {
+    fn depth(entries: &[Entry]) -> usize {
+        entries
+            .iter()
+            .map(|e| match e {
+                Entry::Folder(_, children) | Entry::Submenu(_, children) => 1 + depth(children),
+                Entry::Choices(_) => 1,
+                _ => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+    let menu = context_menus::menus()
+        .into_iter()
+        .find(|m| m.context == "workspaceRow")
+        .expect("workspaceRow");
+    assert!(context_menus::WORKSPACE_MORE.is_empty());
+    for entries in [&menu.entries, menu.selection.as_ref().expect("selection menu")] {
+        assert!(depth(entries) <= 1, "a submenu opens another submenu: {entries:?}");
+        assert!(
+            !entries.iter().any(|e| matches!(e, Entry::Folder("more", _))),
+            "More ▸ dumpster is back: {entries:?}"
+        );
+    }
+    let shown = context_menus::referenced_ids(&menu.entries);
+    for id in [
+        "palette.resetWorkspaceColor",
+        "workspace.duplicate",
+        "notifications.dismissHighlight",
+        "palette.copyWorkspaceLink",
+    ] {
+        assert!(
+            menu.entries.contains(&Entry::Action(id)),
+            "{id} should be a top-level workspaceRow action: {:?}",
+            menu.entries
+        );
+    }
+    for gone in [
+        "palette.copyWorkspaceID",
+        "home.messageAbout",
+        "workspace.newBelow",
+        "customize.open",
+        "notifications.setWorkspaceSound",
+        "workspace.closeAll",
+    ] {
+        assert!(!shown.contains(&gone), "{gone} is back in workspaceRow");
+    }
 }
 
 /// A debug-build-only action places itself in no menu, so Release and Debug builds share one tree.

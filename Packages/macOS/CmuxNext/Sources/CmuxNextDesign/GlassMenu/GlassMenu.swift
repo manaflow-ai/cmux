@@ -43,7 +43,8 @@ public final class GlassMenu {
     public init(menu: NSMenu) {
         self.menu = menu
         host = NativePopupHost(panel: panel)
-        surface = Glass.makeMenuPanel(content: list)
+        host.closesPanelWhenHidden = true
+        surface = Glass.makeMenuPanel(content: list, cornerRadius: GlassMenuMaterial.menuCornerRadius)
         surface.samplesBehindWindow = true
         // The rounder card, and its shadow, at the menu radius (the host gives a card the popup radius).
         panel.adoptPopupStyle(card: surface).cornerRadius = GlassMenuMaterial.menuCornerRadius

@@ -111,11 +111,8 @@ fn verify_launchers_checked(
     let candidates: Vec<(String, Vec<String>)> = cfg
         .harnesses
         .iter()
-        .filter(|(n, p)| {
-            is_subrouter_proxy(&p.argv)
-                || (n.as_str() == super::CODEROUTER_CLAUDE_PROFILE
-                    && p.kind == HarnessKind::ClaudeStdio)
-        })
+        // fleet-only-ok: the base already checks these; this only drops the CodeRouter arm.
+        .filter(|(_, p)| is_subrouter_proxy(&p.argv))
         .map(|(n, p)| (n.clone(), p.argv.clone()))
         .collect();
     let checked: Vec<_> = std::thread::scope(|scope| {
@@ -299,27 +296,62 @@ pub(crate) fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
     None
 }
 
-/// Claude Code's and Codex's own installers put `claude` and `codex` in `~/.local/bin`, which a login
-/// PATH may not list (the installers only ask the person to add it), and a daemon read that PATH when
-/// it started: so one installed there (`acpmux harness install`, the Harnesses page's Install on a Mac
-/// with no npm) is found on the next look. Without it a fresh Mac's Codex install ended in "cmux can't
-/// run it yet" (first-run findings row 3).
+/// Where installers put a harness CLI, relative to home, whether or not the login PATH lists them.
+/// Claude Code's, Codex's and Antigravity's (`agy`) own installers use `~/.local/bin`; OpenCode's (`opencode.ai/install`)
+/// uses `~/.opencode/bin` and only adds it to `.zshrc`; bun, npm's user prefix, pnpm, Volta, Deno,
+/// cargo and mise put global installs in their own directories. The login PATH misses all of them
+/// when the login-shell read timed out (a slow `.zshrc`), or when the CLI was installed after the
+/// daemon read that PATH. Leo, 2026-11-30: "opencode shows as unavailable for some reason evne though
+/// i have it": the picker marked OpenCode not installed because `which("opencode")` found nothing.
+const HOME_INSTALL_DIRS: &[&str] = &[
+    ".local/bin",
+    ".opencode/bin",
+    ".bun/bin",
+    ".npm-global/bin",
+    ".npm/bin",
+    "Library/pnpm",
+    ".local/share/pnpm",
+    ".volta/bin",
+    ".deno/bin",
+    ".cargo/bin",
+    ".local/share/mise/shims",
+    ".asdf/shims",
+    "go/bin",
+];
+
+/// Package-manager directories outside home: Homebrew on Apple silicon and Intel, and Linuxbrew.
+/// A launchd or systemd daemon's PATH lists none of them.
+const SYSTEM_INSTALL_DIRS: &[&str] =
+    &["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+
+/// A harness CLI in one of the known install directories (`HOME_INSTALL_DIRS` under home, then
+/// `SYSTEM_INSTALL_DIRS`), for every harness binary, so a CLI the login PATH did not list is found
+/// on the next look. Without it a fresh Mac's Codex install ended in "cmux can't run it yet"
+/// (first-run findings row 3), and an installed OpenCode showed as unavailable (ask c-b1c4bf40e6).
 fn native_install(bin: &str) -> Option<String> {
-    native_install_in(&dirs::home_dir()?, bin)
+    let home = dirs::home_dir();
+    native_install_in(home.as_deref(), SYSTEM_INSTALL_DIRS, bin)
 }
 
-/// [`native_install`] under `home`.
-fn native_install_in(home: &std::path::Path, bin: &str) -> Option<String> {
-    if !matches!(bin, "claude" | "codex") {
+/// [`native_install`] under `home`, then in `system`.
+fn native_install_in(home: Option<&std::path::Path>, system: &[&str], bin: &str) -> Option<String> {
+    if bin.is_empty() || bin.contains('/') {
         return None;
     }
-    let candidate = home.join(".local/bin").join(bin);
-    // A stale or non-executable file there is no installed CLI (as `harness install` checks).
-    crate::harness_install::is_executable(&candidate)
-        .then(|| candidate.to_string_lossy().into_owned())
+    let under_home =
+        home.into_iter().flat_map(|h| HOME_INSTALL_DIRS.iter().map(move |d| h.join(d)));
+    let dirs = under_home.chain(system.iter().map(std::path::PathBuf::from));
+    for dir in dirs {
+        let candidate = dir.join(bin);
+        // A stale or non-executable file there is no installed CLI (as `harness install` checks).
+        if crate::harness_install::is_executable(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::which_in;
     use std::os::unix::fs::PermissionsExt as _;
@@ -348,20 +380,91 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let bin = home.path().join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
-        for name in ["codex", "claude"] {
+        for name in ["codex", "claude", "agy"] {
             let file = bin.join(name);
             std::fs::write(&file, "#!/bin/sh\n").unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert_eq!(
-                super::native_install_in(home.path(), name),
+                super::native_install_in(Some(home.path()), &[], name),
                 Some(file.to_string_lossy().into_owned()),
                 "{name}"
             );
         }
         std::fs::write(bin.join("opencode"), "").unwrap();
-        assert_eq!(super::native_install_in(home.path(), "opencode"), None);
+        assert_eq!(super::native_install_in(Some(home.path()), &[], "opencode"), None);
+        assert_eq!(super::native_install_in(Some(home.path()), &[], "cursor-agent"), None);
         let empty = tempfile::tempdir().unwrap();
-        assert_eq!(super::native_install_in(empty.path(), "codex"), None);
+        assert_eq!(super::native_install_in(Some(empty.path()), &[], "codex"), None);
+    }
+
+    /// OpenCode's own installer puts `opencode` in `~/.opencode/bin` (and bun in `~/.bun/bin`), which
+    /// a login PATH does not list: it must still be found (ask c-b1c4bf40e6, "opencode shows as
+    /// unavailable ... even though i have it"). A file that cannot run is no install.
+    #[test]
+    fn opencode_from_its_own_installer_is_found_outside_the_login_path() {
+        for dir in [".opencode/bin", ".bun/bin"] {
+            let home = tempfile::tempdir().unwrap();
+            let bin = home.path().join(dir);
+            std::fs::create_dir_all(&bin).unwrap();
+            let file = bin.join("opencode");
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            assert_eq!(
+                super::native_install_in(Some(home.path()), &[], "opencode"),
+                None,
+                "{dir} not runnable"
+            );
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                super::native_install_in(Some(home.path()), &[], "opencode"),
+                Some(file.to_string_lossy().into_owned()),
+                "{dir}"
+            );
+        }
+    }
+
+    /// Leo, 2026-11-30: "opencode shows as unavailable for some reason evne though i have it".
+    /// OpenCode's installer puts `opencode` in `~/.opencode/bin` and lists it only in `.zshrc`; a
+    /// daemon whose login-PATH read missed it found no `opencode`, and the picker said not installed.
+    /// Every harness in an installer's own directory (OpenCode's, bun's, npm's user prefix, mise's
+    /// shims, Homebrew) is found without the login PATH; a file that cannot run, or a name with a
+    /// slash, is not.
+    #[test]
+    fn a_harness_in_an_installers_own_dir_is_found_without_the_login_path() {
+        let home = tempfile::tempdir().unwrap();
+        let brew = tempfile::tempdir().unwrap();
+        let install = |dir: &std::path::Path, name: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            let file = dir.join(name);
+            std::fs::write(&file, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file.to_string_lossy().into_owned()
+        };
+        let cases = [
+            (".opencode/bin", "opencode"),
+            (".bun/bin", "pi-acp"),
+            (".npm-global/bin", "gemini"),
+            (".local/share/mise/shims", "codex-acp"),
+            (".cargo/bin", "grok"),
+        ];
+        for (dir, name) in cases {
+            let file = install(&home.path().join(dir), name);
+            let system = [brew.path().to_str().unwrap()];
+            assert_eq!(
+                super::native_install_in(Some(home.path()), &system, name),
+                Some(file),
+                "{dir}"
+            );
+        }
+        let system = [brew.path().to_str().unwrap()];
+        let hermes = install(brew.path(), "hermes");
+        assert_eq!(super::native_install_in(Some(home.path()), &system, "hermes"), Some(hermes));
+        assert_eq!(super::native_install_in(None, &system, "opencode"), None);
+        std::fs::write(brew.path().join("omp"), "").unwrap();
+        assert_eq!(super::native_install_in(Some(home.path()), &system, "omp"), None);
+        assert_eq!(
+            super::native_install_in(Some(home.path()), &system, ".opencode/bin/opencode"),
+            None
+        );
     }
 
     /// A Cloud image keeps `claude` in `/opt/cmux/current/bin`, which only a login shell lists on
@@ -385,6 +488,6 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "launchers_cache_tests.rs"]
 mod cache_tests;

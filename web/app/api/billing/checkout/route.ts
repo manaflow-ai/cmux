@@ -116,7 +116,10 @@ async function teamRefusalBillingRedirect(request: NextRequest, refusal: NextRes
 }
 
 // Action codes are stable across locales. The fallback action contains only
-// invariant command syntax or a URL, which older CLI clients can still use.
+// invariant command syntax or a page of this site, which older CLI clients can
+// still use. A page is a path here and goes out on the origin that answered, so
+// staging's refusal links to staging, not to cmux.com (first-time user
+// walkthrough, 2026-12-01: staging's links pointed at the production site).
 type NativeCheckoutError =
   | "unauthorized"
   | "invalid_plan"
@@ -128,23 +131,25 @@ type NativeCheckoutError =
 const NATIVE_CHECKOUT_ERRORS = {
   unauthorized: { actionCode: "auth_login", action: "cmux auth login", status: 401 },
   invalid_plan: { actionCode: "choose_plan", action: "cmux billing checkout --plan <go|pro|max>", status: 400 },
-  billing_unavailable: { actionCode: "open_pricing", action: "https://cmux.com/pricing", status: 503 },
+  billing_unavailable: { actionCode: "open_pricing", action: "/pricing", status: 503 },
   plan_unavailable: { actionCode: "plan_unavailable", action: "cmux billing checkout --plan pro", status: 403 },
-  team_id_required: { actionCode: "open_teams", action: "https://cmux.com/dashboard/teams", status: 400 },
+  team_id_required: { actionCode: "open_teams", action: "/dashboard/teams", status: 400 },
   // The personal entry routes to Pro/Max; Team checkout needs a real team.
   personal_team_not_upgradable_to_team: {
     actionCode: "choose_plan",
     action: "cmux billing checkout --plan <go|pro|max>",
     status: teamBillingAccessStatus("personal_team_not_upgradable_to_team"),
   },
-  team_not_found: { actionCode: "open_teams", action: "https://cmux.com/dashboard/teams", status: teamBillingAccessStatus("team_not_found") },
-  team_admin_required: { actionCode: "ask_team_admin", action: "https://cmux.com/dashboard/teams", status: teamBillingAccessStatus("team_admin_required") },
-  authorization_unavailable: { actionCode: "retry", action: "https://cmux.com/dashboard/billing", status: teamBillingAccessStatus("authorization_unavailable") },
+  team_not_found: { actionCode: "open_teams", action: "/dashboard/teams", status: teamBillingAccessStatus("team_not_found") },
+  team_admin_required: { actionCode: "ask_team_admin", action: "/dashboard/teams", status: teamBillingAccessStatus("team_admin_required") },
+  authorization_unavailable: { actionCode: "retry", action: "/dashboard/billing", status: teamBillingAccessStatus("authorization_unavailable") },
 } as const satisfies Record<NativeCheckoutError, { actionCode: string; action: string; status: number }>;
 
-function nativeCheckoutError(error: NativeCheckoutError) {
-  const { status, ...action } = NATIVE_CHECKOUT_ERRORS[error];
-  return NextResponse.json({ error, ...action }, { status });
+/** The refusal's JSON; a page action becomes an absolute URL on `request`'s own origin. */
+function nativeCheckoutError(request: NextRequest, error: NativeCheckoutError) {
+  const { status, actionCode, action } = NATIVE_CHECKOUT_ERRORS[error];
+  const resolved = action.startsWith("/") ? new URL(action, requestOrigin(request)).toString() : action;
+  return NextResponse.json({ error, actionCode, action: resolved }, { status });
 }
 
 async function goPlanUnavailable(userID: string, plan: unknown): Promise<boolean> {
@@ -153,17 +158,17 @@ async function goPlanUnavailable(userID: string, plan: unknown): Promise<boolean
 
 /** Native/CLI checkout binds the purchaser to the app's authenticated account. */
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  if (!parseNativeStackTokens(request)) return nativeCheckoutError("unauthorized");
+  if (!parseNativeStackTokens(request)) return nativeCheckoutError(request, "unauthorized");
   try {
     const user = await verifyRequest(request);
-    if (!user || user.isAnonymous) return nativeCheckoutError("unauthorized");
+    if (!user || user.isAnonymous) return nativeCheckoutError(request, "unauthorized");
     const body = await request.json();
     const plan = nativeCheckoutPlan(body);
     if (plan === "team") return await nativeTeamCheckout(request, user.id, body);
-    if (!plan) return nativeCheckoutError("invalid_plan");
-    if (await goPlanUnavailable(user.id, plan)) return nativeCheckoutError("plan_unavailable");
+    if (!plan) return nativeCheckoutError(request, "invalid_plan");
+    if (await goPlanUnavailable(user.id, plan)) return nativeCheckoutError(request, "plan_unavailable");
     const app = await checkoutStackServerApp();
-    if (!app || !isStripeBillingConfigured()) return nativeCheckoutError("billing_unavailable");
+    if (!app || !isStripeBillingConfigured()) return nativeCheckoutError(request, "billing_unavailable");
     const attribution = nativeCheckoutAttribution();
     const scheme = validatedNativeCallbackScheme(typeof body.cmux_scheme === "string" ? body.cmux_scheme : null, request);
     const response = await stripePersonalCheckout(request, app, plan, "month", scheme, attribution, user.id);
@@ -174,14 +179,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const portal = await personalPortalSession({ userId: user.id, origin: requestOrigin(request), target: plan, attribution });
       return NextResponse.json({ url: portal.url, plan: plan, flow: "portal" });
     }
-    if (url.searchParams.has("billing")) return nativeCheckoutError("billing_unavailable");
+    if (url.searchParams.has("billing")) return nativeCheckoutError(request, "billing_unavailable");
     if (url.pathname === "/dashboard/billing" && url.origin === requestOrigin(request)) {
       return NextResponse.json({ url: destination, plan: plan, flow: "dashboard" });
     }
     return NextResponse.json({ url: destination, plan: plan, flow: url.searchParams.has("welcome") ? "already_active" : "checkout" });
   } catch (error) {
     captureBillingError(error, { route: "/api/billing/checkout", method: "POST" });
-    return nativeCheckoutError("billing_unavailable");
+    return nativeCheckoutError(request, "billing_unavailable");
   }
 }
 
@@ -205,9 +210,9 @@ async function nativeTeamCheckout(
   body: { readonly teamId?: unknown; readonly cmux_scheme?: unknown },
 ): Promise<NextResponse> {
   const teamId = explicitTeamId(body.teamId);
-  if (!teamId) return nativeCheckoutError("team_id_required");
+  if (!teamId) return nativeCheckoutError(request, "team_id_required");
   const app = await checkoutStackServerApp();
-  if (!app || !isStripeBillingConfigured()) return nativeCheckoutError("billing_unavailable");
+  if (!app || !isStripeBillingConfigured()) return nativeCheckoutError(request, "billing_unavailable");
   const scheme = validatedNativeCallbackScheme(typeof body.cmux_scheme === "string" ? body.cmux_scheme : null, request);
   const response = await stripeTeamCheckout(request, app, "month", scheme, nativeCheckoutAttribution(), {
     teamId,
@@ -218,10 +223,10 @@ async function nativeTeamCheckout(
   const url = new URL(destination);
   if (url.pathname === "/api/billing/portal" && url.origin === requestOrigin(request)) {
     const portal = await teamPortalSession({ teamId, origin: requestOrigin(request) });
-    if (!portal) return nativeCheckoutError("billing_unavailable");
+    if (!portal) return nativeCheckoutError(request, "billing_unavailable");
     return NextResponse.json({ url: portal.url, plan: "team", teamId, flow: "portal" });
   }
-  if (url.searchParams.has("billing")) return nativeCheckoutError("billing_unavailable");
+  if (url.searchParams.has("billing")) return nativeCheckoutError(request, "billing_unavailable");
   return NextResponse.json({ url: destination, plan: "team", teamId, flow: "checkout" });
 }
 
@@ -507,7 +512,7 @@ async function stripeTeamCheckout(
     const stackUserId = checkoutPrincipalId(user.id, "user");
     captureCheckoutAuthenticated(request, user.id, "team", attribution);
     const resolved = await teamCheckoutCustomer(user, target.teamId);
-    if (!resolved.ok) return nativeCheckoutError(resolved.error);
+    if (!resolved.ok) return nativeCheckoutError(request, resolved.error);
     const team = resolved.team;
     const resolvedTeamId = checkoutPrincipalId(team.id, "team");
     teamId = resolvedTeamId;

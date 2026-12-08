@@ -81,6 +81,17 @@ BUNDLE_ID = "com.cmuxterm.app.nightly.cmux-next"
 NIGHTLY_BUNDLE_ID = "com.cmuxterm.app.nightly"
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def feed_bundle_id(feed):
     """The bundle id of the app FEED publishes."""
     return BUNDLE_ID if "/nightly-next/next/" in feed else NIGHTLY_BUNDLE_ID
@@ -556,7 +567,7 @@ class Recorder:
         self.w, self.h, self.hz = self.ready["w"], self.ready["h"], self.ready["display_hz"]
 
     def reply(self, timeout):
-        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
+        ready, _, _ = (_readable([self.process.stdout], timeout), [], [])
         if not ready:
             return None
         line = self.process.stdout.readline()
@@ -680,7 +691,7 @@ class App:
         with open(self.marks_out, "a") as out:
             buf = b""
             while True:
-                ready, _, _ = select.select([fd], [], [], 1.0)
+                ready = _readable([fd], 1.0)
                 if not ready:
                     if self.pid is not None and not self.alive():
                         break
@@ -893,6 +904,15 @@ def new_workspace(app: App, known):
     return current
 
 
+def bench_memory():
+    """scripts/cmux-next/bench_memory.py, imported on use (it loads macOS's libraries at import)."""
+    folder = str(REPO / "scripts" / "cmux-next")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+    import bench_memory as bm  # noqa: PLC0415
+    return bm
+
+
 def acpmux_socket(app: App, seconds=90):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -900,8 +920,7 @@ def acpmux_socket(app: App, seconds=90):
             if under(command, app.root) and "/bin/acpmux daemon run" in command:
                 listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"], capture_output=True, text=True,
                                         timeout=30).stdout
-                paths = [line[1:] for line in listed.splitlines()
-                         if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
+                paths = bench_memory().daemon_socket_paths(listed)  # one rule: staged binds, never .mcp.sock
                 if paths:
                     return paths[0]
         time.sleep(1)  # harness: waiting for the app's acpmux to listen
@@ -952,6 +971,11 @@ def seed_chat(app: App, opts):
     if not sock or not os.access(cli, os.X_OK):
         return {"error": f"no acpmux socket ({sock}) or CLI"}
     env = dict(os.environ, ACPMUX_SOCKET=sock, HOME=str(app.root / "h"))
+    # The socket counts only beside its daemon's ACPMUX_HOME (a build other than NIGHTLY keeps it under
+    # ~/.acpmux/builds/<key>, not HOME's ~/.acpmux): read it from the daemon, as bench_memory.acpmux_cli_env does.
+    home = bench_memory().acpmux_daemon_home(sock)
+    if home:
+        env["ACPMUX_HOME"] = home
     made = subprocess.run([str(cli), "new", "--json", "-d", "-m", TURNS_AGENT[0], "turn: 0"],
                           capture_output=True, text=True, timeout=180, env=env)
     try:

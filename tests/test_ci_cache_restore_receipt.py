@@ -46,7 +46,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
         step = table.steps["cache-receipts"]
         # The job's setup makes the one venv with the workflow parser; its bin leads the steps' PATH,
         # so the step's `python3` is that Python.
-        self.assertIn("python3 -m venv", table.setup["linux"])
+        self.assertIn("scripts/ci/venv-with-packages.sh", table.setup["linux"])
         self.assertIn("PyYAML==6.0.3", table.setup["linux"])
         self.assertIn('"$CI_TOOLS"', table.setup["linux"])
         self.assertNotIn("setup-python", table.setup["linux"])
@@ -70,6 +70,10 @@ class CacheRestoreReceiptTests(unittest.TestCase):
             # workflow_jobs finds each `${{ }}` with scripts/ci/gh_expressions.py.
             (fixture / "scripts/ci").mkdir(parents=True)
             shutil.copyfile(ROOT / "scripts/ci/gh_expressions.py", fixture / "scripts/ci/gh_expressions.py")
+            # The guard reads nightly.yml's decide script through tests/nightly_workflow_text.py, which puts the
+            # scripts/ci/nightly-steps/ files back inline (cmux#73996 moved them out of nightly.yml).
+            shutil.copyfile(ROOT / "tests/nightly_workflow_text.py", fixture / "tests/nightly_workflow_text.py")
+            shutil.copytree(ROOT / "scripts/ci/nightly-steps", fixture / "scripts/ci/nightly-steps")
             action_path = fixture / ".github/actions/cache-restore/action.yml"
             original = action_path.read_text()
             workflow_path = fixture / ".github/workflows/cmux-tui-build-package.yml"

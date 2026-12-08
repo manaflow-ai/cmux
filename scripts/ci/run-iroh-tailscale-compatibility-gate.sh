@@ -31,7 +31,7 @@ run_package_gate() {
   )"
   local expected_test
   for expected_test in "$@"; do
-    if ! grep -Fqx "$expected_test" <<<"$list_output"; then
+    if ! grep -Fqx "$expected_test" < <(printf '%s\n' "$list_output"); then
       echo "Missing compatibility-gate test: $expected_test" >&2
       exit 1
     fi

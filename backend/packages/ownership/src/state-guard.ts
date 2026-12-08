@@ -34,9 +34,11 @@ export const stateLargest = (head: unknown, top = 5): { key: string; bytes: numb
 
 /** A refusal message when `json` (a head about to be committed) is past STATE_MAX_BYTES, else undefined.
  * It names the head's largest parts so a refusal in a probe or log shows which part grew. */
-export const stateFull = (json: string, stream: string, op: string): string | undefined => {
+export const stateFull = (json: string, stream: string, op: string, currentBytes?: () => number): string | undefined => {
   const bytes = utf8Length(json)
   if (bytes <= STATE_MAX_BYTES) return undefined
+  // Past the limit, a head no larger than the stored one still commits (it can only drain); read lazily, only here.
+  if (currentBytes && bytes <= currentBytes()) return undefined
   let largest: ReturnType<typeof stateLargest> = []
   try {
     largest = stateLargest(JSON.parse(json))

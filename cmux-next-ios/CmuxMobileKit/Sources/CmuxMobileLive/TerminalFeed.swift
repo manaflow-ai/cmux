@@ -53,7 +53,7 @@ public final class TerminalFeed {
         public var texts: Texts?
         /// The approval a terminal agent still waits on (a Claude Code permission prompt; the
         /// daemon's `approval`, memory only, while the agent is blocked on it): the card answers
-        /// it with Allow once / Deny, typed on its approval screen (`TerminalApprovalKeys`).
+        /// it with Allow once, Always allow or Deny, typed on its approval screen (`TerminalApprovalKeys`).
         public var approval: TerminalApproval?
 
         public init?(json: [String: Any]) {
@@ -183,16 +183,13 @@ public final class TerminalFeed {
     private var unclaimed: [Int: [Texts]] = [:]
     /// Whether this connection's daemon checks a reply's agent (nil: not asked yet).
     private var replySupported: Bool?
-    /// Answers and replies sent while the link was being redialed, waiting for
-    /// the next connection's ledger (``waitForLink(after:)``), by id.
-    private var linkWaiters: [Int: CheckedContinuation<Bool, Never>] = [:]
-    private var nextLinkWaiter = 0
-    /// How long an answer or a reply waits for a redialed link before it says
-    /// "not connected": the keyboard's hold (`DaemonTerminalSession.inputHoldLimit`, 10 s),
-    /// so a tap made while the app is coming back from the background goes
-    /// through instead of failing (Leo, 2026-11-22: "shit shouldnt somehow
-    /// instantly dissipate after i navigate away for like one second").
-    var linkWait: Duration = .seconds(10)
+    /// Whether each live approval's dialog has a lasting Yes row (Always allow), read from its
+    /// screen before its card shows (T45 review), and how often a dialog not drawn yet was read.
+    private var lastingRows: [String: Bool] = [:]
+    private var dialogTries: [String: Int] = [:]
+    /// How often a dialog not on screen yet is read again (a second apart) before its card stays
+    /// with Allow once and Deny; a tap still reads the screen first.
+    static let dialogTryLimit = 3
 
     public init(store: FeedStore) {
         self.store = store
@@ -206,11 +203,16 @@ public final class TerminalFeed {
     /// The Mac's tree arrived (`connection` names the daemon channel it came
     /// on): a new connection reads the ledger (history); a changed unread
     /// marker reads it again (a new notification, or a read on the Mac).
-    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil) {
+    /// `changedRows`: the rows of `changedWorkspaceIDs` as `tree` holds them, when the caller has
+    /// them (`WorkspaceSync.publishedRows`): they are read instead of every row of the tree.
+    public func treeChanged(_ tree: DaemonTree, macID: String, connection: Int, changedWorkspaceIDs: Set<String>? = nil,
+                            changedRows: [Workspace]? = nil) {
         if macID != self.macID {
             texts = [:]
             textOrder = []
             unclaimed = [:]
+            lastingRows = [:]
+            dialogTries = [:]
         }
         if connection != self.connection || macID != self.macID {
             unclaimed = [:]
@@ -229,8 +231,10 @@ public final class TerminalFeed {
         }
         self.tree = tree
         var resumed: Set<Int> = []
-        for workspace in tree.workspaces + tree.homeWorkspaces where changedWorkspaceIDs?.contains(workspace.id) ?? true {
-            for tab in workspace.tabs where tab.kind == .terminal {
+        let changedRows = changedWorkspaceIDs == nil ? nil : changedRows
+        Self.each(tree, in: changedWorkspaceIDs, rows: changedRows) { workspace in
+            // The stubs: every workspace of the Mac is read here, and none from disk.
+            for tab in workspace.tabStubs where tab.kind == .terminal {
                 guard let surface = tree.surfaces[tab.id] else { continue }
                 if let harness = tab.harness { harnesses[surface] = harness }
                 // Only a change seen here counts: a first sight of "working" may predate the ask.
@@ -244,14 +248,18 @@ public final class TerminalFeed {
         }
         let changed = changedWorkspaceIDs == nil && tree.notificationMarkers != markers
         markers = tree.notificationMarkers
-        apply(changedWorkspaceIDs: changedWorkspaceIDs)
-        // Back at work or no longer waiting: the asks shown on that terminal were answered there.
-        // An ask that arrives later waits again.
-        for entry in entries {
-            guard let surface = entry.surface, resumed.contains(surface) else { continue }
-            let id = Self.itemID(macID: macID, entry: entry.id)
-            if let item = store.item(id: id), item.waitsInTerminal {
-                store.resolveElsewhere(id, text: "Answered in the terminal")
+        // One Feed change for the whole tree, not one per item it touches.
+        store.batch {
+            apply(changedWorkspaceIDs: changedWorkspaceIDs, changedRows: changedRows)
+            // Back at work or no longer waiting: the asks shown on that terminal were answered there.
+            // An ask that arrives later waits again.
+            guard !resumed.isEmpty else { return }
+            for entry in entries {
+                guard let surface = entry.surface, resumed.contains(surface) else { continue }
+                let id = Self.itemID(macID: macID, entry: entry.id)
+                if let item = store.item(id: id), item.waitsInTerminal {
+                    store.resolveElsewhere(id, text: "Answered in the terminal")
+                }
             }
         }
         if !hydrated || changed { Task { await refresh() } }
@@ -292,15 +300,15 @@ public final class TerminalFeed {
             guard let request, let connection = self.connection else { return }
             do {
                 let reply = try await request("list-notifications", ["limit": Self.limit], connection)
+                // Parsed off the main thread: up to `limit` rows of JSON on every notification.
+                let ledger = try await Task.detached(priority: .userInitiated) { try Self.entries(ledger: reply) }.value
+                await readDialogs(of: ledger, request: request, connection: connection, generation: generation)
                 // A newer connection queued its own read (`dirty`): go round again.
                 guard generation == self.generation else { continue }
-                apply(ledger: try WorkspaceSync.check(reply))
+                apply(entries: ledger)
             } catch let error as DaemonReplyError {
                 // An older Mac without the ledger (`notification-ack-v1`): no terminal events.
-                if generation == self.generation {
-                    unsupported = true
-                    resumeLinkWaiters(true)
-                }
+                if generation == self.generation { unsupported = true }
                 log.error("list-notifications refused: \(error.message, privacy: .public)")
                 return
             } catch {
@@ -310,70 +318,72 @@ public final class TerminalFeed {
         } while dirty
     }
 
+    /// Reads the dialog of each live approval not read yet (`read-screen`), so its card offers
+    /// Always allow only where the dialog has that row (``TerminalApprovalKeys/screenOffers``).
+    private func readDialogs(of ledger: [Entry], request: @MainActor (String, [String: Int], Int) async throws -> Data,
+                             connection: Int, generation: Int) async {
+        let waiting = Set(ledger.lazy.filter { $0.approval != nil }.map(\.id))
+        lastingRows = lastingRows.filter { waiting.contains($0.key) }
+        dialogTries = dialogTries.filter { waiting.contains($0.key) }
+        var undrawn = false
+        for entry in ledger where lastingRows[entry.id] == nil && dialogTries[entry.id, default: 0] < Self.dialogTryLimit {
+            guard let approval = entry.approval, let surface = entry.surface, TerminalApprovalKeys.subject(approval) != nil else { continue }
+            let data = try? await request("read-screen", ["surface": surface], connection)
+            guard generation == self.generation else { return }
+            let screen = ((data.flatMap { try? WorkspaceSync.check($0) })?["data"] as? [String: Any])?["text"] as? String ?? ""
+            guard TerminalApprovalKeys.screenShows(screen, approval: approval) else {
+                dialogTries[entry.id, default: 0] += 1
+                undrawn = undrawn || dialogTries[entry.id, default: 0] < Self.dialogTryLimit
+                continue
+            }
+            lastingRows[entry.id] = TerminalApprovalKeys.screenOffers(screen, option: TerminalApproval.allowAlways)
+        }
+        guard undrawn else { return }
+        // task-owner: one later read of the ledger for a dialog the agent had not drawn yet;
+        // bounded by `dialogTryLimit` per approval, and it ends with this feed.
+        Task { [weak self] in
+            guard let clock = self?.clock else { return }
+            try? await clock.sleep(for: .seconds(1))
+            await self?.refresh()
+        }
+    }
+
     /// The Mac cleared its notifications (Clear All Notifications): their
     /// terminal events leave the Feed, then the ledger is read again.
     public func cleared() {
-        for entry in entries {
-            let id = Self.itemID(macID: macID, entry: entry.id)
-            if store.item(id: id) != nil { store.remove(id) }
+        store.batch {
+            for entry in entries {
+                let id = Self.itemID(macID: macID, entry: entry.id)
+                if store.item(id: id) != nil { store.remove(id) }
+            }
         }
         entries = []
         Task { await refresh() }
     }
 
     func apply(ledger reply: [String: Any]) {
+        apply(entries: Self.entries(ledger: reply))
+    }
+
+    /// A `list-notifications` reply's rows, oldest first (any thread).
+    nonisolated static func entries(ledger reply: Data) throws -> [Entry] {
+        entries(ledger: try WorkspaceSync.check(reply))
+    }
+
+    nonisolated static func entries(ledger reply: [String: Any]) -> [Entry] {
         let rows = ((reply["data"] as? [String: Any])?["notifications"] as? [[String: Any]]) ?? []
-        entries = rows.compactMap(Entry.init(json:)).sorted { $0.createdAt < $1.createdAt }
+        return rows.compactMap(Entry.init(json:)).sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Maps a ledger read onto the Feed in one Feed change.
+    func apply(entries ledger: [Entry]) {
+        entries = ledger
         if !hydrated { historyIDs = Set(entries.map(\.id)) }
-        apply()
+        store.batch { apply() }
         // An older Mac's texts are for this ledger read's new rows only, never a later row's
         // (a tree change between the event and this read must not drop them).
         if hydrated { unclaimed = [:] }
         hydrated = true
-        resumeLinkWaiters(true)
-    }
-
-    // MARK: Waiting for a redialed link
-
-    /// Whether `connection` is a bound one whose ledger was read (or that has none).
-    private func linkReady(after old: Int?) -> Bool {
-        guard request != nil, let connection, connection != old else { return false }
-        return hydrated || unsupported
-    }
-
-    /// Waits until a connection newer than `old` is bound and its ledger read,
-    /// at most `linkWait`. True when it is.
-    func waitForLink(after old: Int?) async -> Bool {
-        if linkReady(after: old) { return true }
-        let id = nextLinkWaiter
-        nextLinkWaiter += 1
-        let clock = clock
-        let limit = linkWait
-        let timer = Task { [weak self] in
-            try? await clock.sleep(for: limit)
-            self?.resumeLinkWaiter(id, false)
-        }
-        defer { timer.cancel() }
-        let ready = await withCheckedContinuation { linkWaiters[id] = $0 }
-        return ready && linkReady(after: old)
-    }
-
-    /// Some answer or reply waits for a redialed link (tests).
-    var waitsForLink: Bool { !linkWaiters.isEmpty }
-
-    private func resumeLinkWaiter(_ id: Int, _ ready: Bool) {
-        linkWaiters.removeValue(forKey: id)?.resume(returning: ready)
-    }
-
-    private func resumeLinkWaiters(_ ready: Bool) {
-        let waiters = linkWaiters
-        linkWaiters = [:]
-        for waiter in waiters.values { waiter.resume(returning: ready) }
-    }
-
-    /// Whether `error` says the link was down (the request never left the phone).
-    static func isNoLink(_ error: any Error) -> Bool {
-        (error as? LinkError)?.code == "no-link"
     }
 
     /// The phone read these items (opened, swiped, marked): the Mac marks
@@ -454,9 +464,9 @@ public final class TerminalFeed {
     /// Maps the ledger onto the Feed: history merges in, a row new to this
     /// connection goes on top, the Mac's reads mark items read, and a
     /// terminal waiting for input is resolved once it moved on.
-    private func apply(changedWorkspaceIDs: Set<String>? = nil) {
+    private func apply(changedWorkspaceIDs: Set<String>? = nil, changedRows: [Workspace]? = nil) {
         guard let tree, !macID.isEmpty else { return }
-        let places = Self.places(tree, workspaceIDs: changedWorkspaceIDs)
+        let places = Self.places(tree, workspaceIDs: changedWorkspaceIDs, rows: changedRows)
         var history: [FeedItem] = []
         var fresh: [FeedItem] = []
         for entry in entries {
@@ -469,8 +479,8 @@ public final class TerminalFeed {
                 continue
             }
             guard let place = places[surface] else { continue }
-            guard place.tab.kind == .terminal else { continue }
-            let harness = place.tab.harness ?? harnesses[surface] ?? Self.harness(title: entry.title) ?? "terminal"
+            guard place.stub.kind == .terminal else { continue }
+            let harness = place.stub.harness ?? harnesses[surface] ?? Self.harness(title: entry.title) ?? "terminal"
             let isFresh = known == nil && hydrated && !historyIDs.contains(entry.id)
             // `entries` is oldest first, so an older Mac's events claim their rows in order.
             if isFresh, texts[entry.id] == nil, entry.source == "agent", let kept = unclaimed[surface]?.first {
@@ -480,7 +490,7 @@ public final class TerminalFeed {
             // The live event's texts, else what the ledger read still carries.
             let rowTexts = texts[entry.id] ?? entry.texts
             var item = Self.item(entry, id: id, harness: harness, workspace: place.workspace, tab: place.tab,
-                                 texts: rowTexts)
+                                 texts: rowTexts, offersAlways: lastingRows[entry.id] == true)
             if rowTexts == nil, let known, Self.isRicher(known, than: item) {
                 // Shown with its texts before (this launch, or the archive): a later read of the
                 // thin ledger row keeps them.
@@ -577,30 +587,50 @@ public final class TerminalFeed {
         return out
     }
 
+    /// A tab and its workspace. The tab is read when asked for: the places of a whole tree
+    /// name every workspace of the Mac, and only the few a Feed row is on are read.
     struct Place {
         var workspace: Workspace
-        var tab: WorkspaceTab
+        var stub: WorkspaceTabStub
+        var tab: WorkspaceTab {
+            workspace.tabs.first { $0.id == stub.id } ?? WorkspaceTab(id: stub.id, kind: stub.kind, title: "", harness: stub.harness,
+                                                                     agentStatus: stub.agentStatus)
+        }
     }
 
-    static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil) -> [Int: Place] {
+    static func places(_ tree: DaemonTree, workspaceIDs: Set<String>? = nil, rows: [Workspace]? = nil) -> [Int: Place] {
         var places: [Int: Place] = [:]
-        // The Mac's home workspace too: an agent there still reaches the Feed.
-        for workspace in tree.workspaces + tree.homeWorkspaces where workspaceIDs?.contains(workspace.id) ?? true {
-            for tab in workspace.tabs {
-                if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, tab: tab) }
+        each(tree, in: workspaceIDs, rows: rows) { workspace in
+            for tab in workspace.tabStubs {
+                if let surface = tree.surfaces[tab.id] { places[surface] = Place(workspace: workspace, stub: tab) }
             }
         }
         return places
     }
 
+    /// The tree's workspaces, then the Mac's home workspaces (an agent there still reaches the
+    /// Feed), or only those in `ids`, each read where it is. The two lists joined into one was a
+    /// copy of every workspace of the Mac, made twice for each frame an agent reported in: a
+    /// tenth of the main thread with a 10,000-workspace Mac at work.
+    /// `rows`: the rows of `ids`, when the caller already has them (no pass over the tree).
+    static func each(_ tree: DaemonTree, in ids: Set<String>?, rows: [Workspace]? = nil, _ body: (Workspace) -> Void) {
+        if ids != nil, let rows {
+            for index in rows.indices { body(rows[index]) }
+            return
+        }
+        for list in [tree.workspaces, tree.homeWorkspaces] {
+            for index in list.indices where ids?.contains(list[index].id) ?? true { body(list[index]) }
+        }
+    }
+
     static func item(_ entry: Entry, id: String, harness: String, workspace: Workspace, tab: WorkspaceTab,
-                     texts: Texts? = nil) -> FeedItem {
+                     texts: Texts? = nil, offersAlways: Bool = false) -> FeedItem {
         let agentName = harness == "terminal" ? "Terminal" : DaemonTree.agentName(harness)
         var kind: FeedItem.Kind = entry.question.map { .question($0) }
             ?? entry.approval.flatMap { approval in
                 // Only an approval its dialog can be told by gets buttons (`TerminalApprovalKeys.subject`).
                 TerminalApprovalKeys.subject(approval) == nil ? nil
-                    : entry.surface.map { .permission(approval.request(ledgerID: entry.id, surface: $0)) }
+                    : entry.surface.map { .permission(approval.request(ledgerID: entry.id, surface: $0, offersAlways: offersAlways)) }
             }
             ?? kind(entry)
         var markdown = entry.question?.items.first?.prompt
@@ -673,50 +703,31 @@ public final class TerminalFeed {
     /// foreground program must be the agent, not a shell
     /// (the daemon checks that again right before each write, so text never
     /// lands in a shell that took the terminal back).
-    ///
-    /// Sent while the link is being redialed (the app just came back from the
-    /// background), it waits for the new connection (`linkWait`) and goes
-    /// then, checked again there, instead of failing at once.
     public func reply(itemID: String, text: String) async -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "Type a reply first." }
-        let old = connection
-        if case .done(let message) = await replyOnce(itemID: itemID, text: text) { return message }
-        guard await waitForLink(after: old) else { return "Not connected to the Mac." }
-        if case .done(let message) = await replyOnce(itemID: itemID, text: text) { return message }
-        return "Couldn't reach the Mac. The reply was not sent."
-    }
-
-    /// One try of ``reply(itemID:text:)``: `.noLink` when nothing left the
-    /// phone because the link was down.
-    private enum ReplyTry {
-        case done(String?)
-        case noLink
-    }
-
-    private func replyOnce(itemID: String, text: String) async -> ReplyTry {
-        guard let request, let send, let connection, let tree, !macID.isEmpty else { return .noLink }
+        guard let request, let send, let connection, let tree, !macID.isEmpty else { return "Not connected to the Mac." }
         guard let entry = entries.first(where: { Self.itemID(macID: macID, entry: $0.id) == itemID }), let surface = entry.surface else {
-            return .done("This event is no longer on the Mac. Open the terminal to reply.")
+            return "This event is no longer on the Mac. Open the terminal to reply."
         }
         let newest = entries.filter { $0.surface == surface && !isEcho($0) }.max { $0.createdAt < $1.createdAt }
-        guard newest?.id == entry.id else { return .done("The agent has posted since. Reply to its newest event, or open the terminal.") }
-        guard let tab = Self.places(tree)[surface]?.tab, tab.kind == .terminal, let harness = tab.harness else {
-            return .done("The agent is no longer running in that terminal.")
+        guard newest?.id == entry.id else { return "The agent has posted since. Reply to its newest event, or open the terminal." }
+        guard let tab = Self.places(tree)[surface]?.stub, tab.kind == .terminal, let harness = tab.harness else {
+            return "The agent is no longer running in that terminal."
         }
-        guard let item = store.item(id: itemID), item.harness != "terminal" else { return .done("Open the terminal to reply.") }
-        guard item.harness == harness else { return .done("Another agent runs in that terminal now. Open it to reply.") }
+        guard let item = store.item(id: itemID), item.harness != "terminal" else { return "Open the terminal to reply." }
+        guard item.harness == harness else { return "Another agent runs in that terminal now. Open it to reply." }
         // Only at the agent's prompt: text typed while it works, or into an approval or a
         // question on its screen, would answer something else.
         switch tab.agentStatus {
-        case .working: return .done("The agent is still working. Reply when it finishes, or open the terminal.")
-        case .waiting: return .done("The agent is waiting for an answer in the terminal. Open it to answer.")
+        case .working: return "The agent is still working. Reply when it finishes, or open the terminal."
+        case .waiting: return "The agent is waiting for an answer in the terminal. Open it to answer."
         case nil: break
         }
         // The daemon checks the agent against the session that posted; without one (an older
         // Mac, or an event this launch did not see) nothing names that session.
         guard let session = texts[entry.id]?.session else {
-            return .done("This event's agent session isn't known here. Open the terminal to reply.")
+            return "This event's agent session isn't known here. Open the terminal to reply."
         }
         var sending = false
         do {
@@ -727,34 +738,32 @@ public final class TerminalFeed {
                 let data = identify["data"] as? [String: Any] ?? identify
                 replySupported = (data["capabilities"] as? [String] ?? []).contains(Self.replyCapability)
             }
-            guard replySupported == true else { return .done("Update cmux on the Mac to reply from here. Open the terminal to reply.") }
+            guard replySupported == true else { return "Update cmux on the Mac to reply from here. Open the terminal to reply." }
             let info = try WorkspaceSync.check(try await request("process-info", ["surface": surface], connection))
             let data = info["data"] as? [String: Any] ?? info
             guard let program = Self.runningProgram(foreground: data["foreground_executable"] as? String,
                                                     command: data["command"] as? String) else {
-                return .done("Only a shell runs in that terminal now, so the reply was not sent.")
+                return "Only a shell runs in that terminal now, so the reply was not sent."
             }
             sending = true
             _ = try WorkspaceSync.check(try await send(surface, Self.typable(text), program, session, connection))
         } catch let error as DaemonReplyError {
             log.error("terminal reply refused: \(error.message, privacy: .public)")
             if error.message.contains("after the text was written") {
-                return .done("The reply was typed but may not have been submitted. Open the terminal to check.")
+                return "The reply was typed but may not have been submitted. Open the terminal to check."
             }
-            if error.message.contains("foreground changed") { return .done("The agent left that terminal, so the reply was not sent.") }
+            if error.message.contains("foreground changed") { return "The agent left that terminal, so the reply was not sent." }
             if error.message.contains("agent not waiting") {
-                return .done("Open the terminal to answer the agent.")
+                return "Open the terminal to answer the agent."
             }
-            return .done("The Mac refused the reply: \(error.message)")
+            return "The Mac refused the reply: \(error.message)"
         } catch {
-            // The link was down: nothing left the phone, so it may go again on the next one.
-            if Self.isNoLink(error) { return .noLink }
             log.error("terminal reply failed: \(String(describing: error), privacy: .public)")
             // The send may have reached the Mac before the link dropped: say so, so it is not typed twice.
-            return .done(sending ? "The link dropped while sending. Open the terminal to check whether the reply arrived."
-                : "Couldn't reach the Mac. The reply was not sent.")
+            return sending ? "The link dropped while sending. Open the terminal to check whether the reply arrived."
+                : "Couldn't reach the Mac. The reply was not sent."
         }
-        return .done(nil)
+        return nil
     }
 
     /// The reply as the agent's input: line breaks and tabs kept, every other
@@ -880,16 +889,10 @@ extension TerminalFeed {
         try await typeOnQuestionScreen(item, question: question, answer: answer, keys: keys)
     }
 
-    /// Answers a terminal agent's approval (Allow once or Deny) by typing it on its approval
-    /// screen (`TerminalApprovalKeys`), only while that terminal shows this approval.
+    /// Answers a terminal agent's approval (Allow once, Always allow or Deny) by typing it on its
+    /// approval screen (`TerminalApprovalKeys`), only while that terminal shows this approval.
     public func respond(_ item: FeedItem, request permission: ACPPermissionRequest, option: ACPPermissionOption) async throws {
-        try await onLink { request, type, connection in
-            try await self.respondOnce(item, permission: permission, option: option, request: request, type: type, connection: connection)
-        }
-    }
-
-    private func respondOnce(_ item: FeedItem, permission: ACPPermissionRequest, option: ACPPermissionOption,
-                             request: Request, type: TypeKeys, connection: Int) async throws {
+        guard let request, let type, let connection else { throw QuestionRefused(message: FeedStore.notConnectedMessage) }
         // The Mac's ledger now, read for this answer alone (never this phone's last read, nor a
         // coalesced read that may not run): the row must still carry this very approval (its
         // agent still blocked on it), or a newer one may be on screen. A failed read types nothing.
@@ -897,7 +900,6 @@ extension TerminalFeed {
         do {
             ledger = try WorkspaceSync.check(try await request("list-notifications", ["limit": Self.limit], connection))
         } catch {
-            if Self.isNoLink(error) { throw error }
             log.error("terminal approval \(item.id, privacy: .public): ledger read failed; nothing typed")
             throw QuestionRefused(message: String(localized: "Couldn't check the approval on the Mac. Nothing was typed."))
         }
@@ -913,6 +915,9 @@ extension TerminalFeed {
             log.info("terminal approval \(item.id, privacy: .public): the terminal no longer shows it; nothing typed")
             throw QuestionRefused(message: String(localized: "The terminal isn't showing this approval anymore. Nothing was typed."))
         }
+        guard TerminalApprovalKeys.screenOffers(screen, option: option) else {
+            throw QuestionRefused(message: String(localized: "The terminal doesn't offer that answer for this approval. Nothing was typed."))
+        }
         for key in TerminalApprovalKeys.keys(option) { try await type(surface, key, connection) }
     }
 
@@ -923,17 +928,10 @@ extension TerminalFeed {
     }
 
     private func typeOnQuestionScreen(_ item: FeedItem, question: AgentQuestion, answer: AgentQuestionAnswer, keys: [Data]) async throws {
-        guard let surface = Int(question.source.session.dropFirst()), question.source.session.hasPrefix("s") else {
+        guard let request, let type, let connection, let surface = Int(question.source.session.dropFirst()),
+              question.source.session.hasPrefix("s") else {
             throw QuestionRefused(message: FeedStore.notConnectedMessage)
         }
-        try await onLink { request, type, connection in
-            try await self.typeOnQuestionScreenOnce(item, question: question, answer: answer, keys: keys, surface: surface,
-                                                    request: request, type: type, connection: connection)
-        }
-    }
-
-    private func typeOnQuestionScreenOnce(_ item: FeedItem, question: AgentQuestion, answer: AgentQuestionAnswer, keys: [Data],
-                                          surface: Int, request: Request, type: TypeKeys, connection: Int) async throws {
         let reply = try WorkspaceSync.check(try await request("read-screen", ["surface": surface], connection))
         let screen = (reply["data"] as? [String: Any])?["text"] as? String ?? ""
         guard TerminalQuestionKeys.screenShows(screen, question: question, answer: answer) else {
@@ -943,48 +941,6 @@ extension TerminalFeed {
         for (index, key) in keys.enumerated() {
             if index > 0 { try await clock.sleep(for: keyPause) }
             try await type(surface, key, connection)
-        }
-    }
-}
-
-extension TerminalFeed {
-    typealias Request = @MainActor (_ command: String, _ params: [String: Int], _ connection: Int) async throws -> Data
-    typealias TypeKeys = @MainActor (_ surface: Int, _ bytes: Data, _ connection: Int) async throws -> Void
-
-    /// Counts the keys a try typed: one that typed any is never tried again.
-    private final class TypedKeys {
-        var any = false
-    }
-
-    /// Runs `body` (a screen check, then its keys) on the bound connection.
-    /// When the link is down before any key was typed (the app just came back
-    /// from the background and the link is being redialed), it waits for the
-    /// next connection (`linkWait`) and runs `body` once more there, the
-    /// screen checked again, instead of failing at once. A key that already
-    /// went is never typed twice: that try ends with what it did.
-    func onLink(_ body: @MainActor (_ request: Request, _ type: TypeKeys, _ connection: Int) async throws -> Void) async throws {
-        let old = connection
-        if let request, let type, let connection {
-            let typed = TypedKeys()
-            do {
-                return try await body(request, { surface, bytes, connection in
-                    try await type(surface, bytes, connection)
-                    typed.any = true
-                }, connection)
-            } catch let error where Self.isNoLink(error) {
-                guard !typed.any else {
-                    throw QuestionRefused(message: String(localized: "The link dropped while typing the answer. Open the terminal to check it."))
-                }
-                log.info("terminal answer: the link is down; waiting for the next one")
-            }
-        }
-        guard await waitForLink(after: old), let request, let type, let connection else {
-            throw QuestionRefused(message: FeedStore.notConnectedMessage)
-        }
-        do {
-            try await body(request, type, connection)
-        } catch let error where Self.isNoLink(error) {
-            throw QuestionRefused(message: FeedStore.notConnectedMessage)
         }
     }
 }

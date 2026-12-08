@@ -4,9 +4,18 @@ use super::*;
 fn a_move_folder_is_checked_before_anything_is_made() {
     let folder = |v: Value| named_folder(v.as_object().unwrap());
     assert!(folder(json!({"home": "Projects/x"})).is_ok());
-    for home in ["", "/abs", "../up", "a/../b", "a b", "x\ny"] {
+    for home in ["/abs", "../up", "a/../b", "a b", "x\ny", ".", "./", "/"] {
         assert!(folder(json!({"home": home})).is_err(), "{home:?}");
     }
+    let home = dirs::home_dir().unwrap().to_string_lossy().into_owned();
+    assert!(matches!(
+        folder(json!({"home": ""})).unwrap(),
+        crate::cli::session_move_plan::Folder::Plain { cwd } if cwd == home
+    ));
+    assert!(matches!(
+        folder(json!({"home": ".local/state/x"})).unwrap(),
+        crate::cli::session_move_plan::Folder::Plain { cwd } if cwd == format!("{home}/.local/state/x")
+    ));
     let ok = json!({"repo": "o/n", "url": "https://github.com/o/n.git", "branch": "lane/x", "subdir": ""});
     assert!(folder(ok.clone()).is_ok());
     for (key, bad) in [
@@ -79,4 +88,77 @@ fn only_the_old_version_refusal_reads_as_a_target_too_old() {
         (json!(true), json!("transfer.target_too_old"))
     );
     assert!(too_old("transfer.cwd: outside the roots", "h", 1).is_none());
+}
+
+/// A hub that answers a key it saw with that first message's receipt, as the team hub does
+/// (cmux-platform `mesh/Core.ts` `send`): the first forget expires, every later new one is
+/// delivered with `{"landed": false}`.
+#[derive(Default)]
+struct OnceExpired(std::sync::Mutex<std::collections::HashMap<String, crate::mesh::Receipt>>);
+
+impl crate::mesh::MeshHub for OnceExpired {
+    fn send<'a>(
+        &'a self,
+        m: &'a crate::mesh::OutMessage,
+    ) -> BoxFuture<'a, Result<crate::mesh::Receipt, crate::mesh::HubError>> {
+        let mut seen = self.0.lock().unwrap();
+        let first = seen.is_empty();
+        let receipt = seen
+            .entry(m.idempotency_key.clone())
+            .or_insert_with(|| {
+                let mut r = json!({"messageId": m.idempotency_key, "state": "delivered",
+                                   "result": json!({"landed": false}).to_string()});
+                if first {
+                    r = json!({"messageId": m.idempotency_key, "state": "expired"});
+                }
+                serde_json::from_value(r).unwrap()
+            })
+            .clone();
+        Box::pin(async move { Ok(receipt) })
+    }
+    fn inbox(
+        &self,
+        _: std::time::Duration,
+        _: usize,
+    ) -> BoxFuture<'_, Result<Vec<crate::mesh::InMessage>, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn ack<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a crate::mesh::Ack,
+    ) -> BoxFuture<'a, Result<(), crate::mesh::HubError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn receipt<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<crate::mesh::Receipt, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn heartbeat<'a>(
+        &'a self,
+        _: &'a crate::mesh::Heartbeat,
+    ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, crate::mesh::HubError>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// One forget that expired does not freeze the move for good: the next lease's ask reaches the
+/// target and the move is decided (the 2026-11-29 ring's chat stayed undecided 2 h).
+#[tokio::test]
+async fn a_forget_that_expired_once_is_asked_again_and_decides_the_move() {
+    use super::transfer_watch::TargetSays;
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let fake = Arc::new(OnceExpired::default());
+    hub.mesh.set(fake.clone());
+    let daemon = "inst_0123abcd";
+    let first = hub.ask_hub_forget(daemon, "s-1", "t-1").await;
+    assert!(matches!(first, TargetSays::Unknown), "the expired ask cannot say");
+    let second = hub.ask_hub_forget(daemon, "s-1", "t-1").await;
+    assert!(matches!(second, TargetSays::NotLanded), "the next lease's ask decides the move");
+    assert_eq!(fake.0.lock().unwrap().len(), 2, "each ask is its own hub message");
 }

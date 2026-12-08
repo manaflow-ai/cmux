@@ -63,6 +63,16 @@ warnings only.
                  most one sidebar row mapped per tick (debug.sidebar_perf row_maps: O(changed rows), at any
                  count of workspaces).
 
+  idle           the app at rest after launch (one terminal, nothing typed) for PERF_GATE_IDLE_SECONDS (60): it
+                 starts no `cmux cloud api` child (children.launches, every launch site's count; and a ps
+                 watch of the app's children every 20 ms, which also sees a launch site that counts nothing).
+                 The NIGHTLY spawned one about 13 times a second at rest (2026-11-30), each a process and a
+                 temp file, fseventsd at 92 % CPU. Host-independent, blocks; every other child started at
+                 rest is listed (a warning).
+                 The same window's layout work (layout_root_layouts + pane_snapshots + workspace_applies +
+                 pane count flips, goal no-layout-work-when-nothing-changes) is reported in phases.idle.layout
+                 with its top callers: a warning when non-zero, a check under PERF_GATE_IDLE_LAYOUT_BLOCKS=1.
+
 The drag lag, the theme blend and the tab switch and new workspace timings (the app times them
 per frame) need a window that draws. On a console without a lit display (fleet minis, CI VMs)
 the window is occluded and the display link does not tick: with
@@ -72,6 +82,7 @@ with --frames required (the GUI host) no frames is a failure. A budget breach na
 
 Usage:
   perf-gate.py --source-guard-only
+  perf-gate.py --count-children PID [--seconds 10]   (any running app: its idle `cmux cloud api` children; exit 1 on any)
   perf-gate.py --app "<dir>/cmux DEV <tag>.app" --out DIR [--frames auto|required] [--only a,b]
 CI: the cmux-scheme-compile job of .github/workflows/cmux-next.yml, on the app it compiled.
 GUI host, before a landing that touches panes, tabs, workspaces, the sidebar or themes:
@@ -112,6 +123,19 @@ BUDGET = {
     # snapshot when the pane mounts on its restored tabs, no re-run as the restore goes on (cx-8w027.23).
     "restore": {"pane_snapshots": 1},
 }
+# Children an idle app starts per idle window, by children.launches key: none of these, ever (blocks).
+IDLE_FORBIDDEN_CHILDREN = {"cmux cloud api": 0}
+IDLE_SECONDS = float(os.environ.get("PERF_GATE_IDLE_SECONDS", "60"))
+# Layout work in the same idle window (goal no-layout-work-when-nothing-changes, cmuxterm-hq goals/): nothing changes,
+# so nothing is laid out. Reported (phases.idle.layout, with top callers) and warned while CI's number is unmeasured;
+# IDLE_LAYOUT_BLOCKS flips to a check once main reads 0.
+IDLE_LAYOUT_COUNTERS = ("layout_root_layouts", "pane_snapshots", "workspace_applies")
+IDLE_LAYOUT_BLOCKS = os.environ.get("PERF_GATE_IDLE_LAYOUT_BLOCKS") == "1"
+
+
+def pane_count_flips(changes):
+    """Pane counts that went back to a value they just left (1, 2, 1): a flicker, as `cmux app perf doctor` counts."""
+    return sum(1 for a, _b, c in zip(changes, changes[1:], changes[2:]) if a == c and a != _b)
 # Status ticks: rows the sidebar's row feed maps per tick (`row_maps`, SidebarRowFeed): its own row at most.
 STATUS_ROW_MAPS_PER_TICK = 1
 # Known breaches of a budget above: (scenario, counter) -> (the value measured today, the bead that
@@ -136,7 +160,7 @@ NEW_ROW_BUDGET_MS = FRAME_BUDGET_MS
 # session per activation (user 2026-10-21, msg 9674/9682).
 ACTIVATION_MAX_RESYNCS = 64
 ACTIVATION_BUDGET_MS = 8
-SCENARIOS = ["workspaces", "theme", "drag", "tabs", "pane_focus", "split", "relaunch", "new_workspaces", "activation", "status"]
+SCENARIOS = ["idle", "workspaces", "theme", "drag", "tabs", "pane_focus", "split", "relaunch", "new_workspaces", "activation", "status"]
 
 ROOT = os.path.abspath(os.path.join(HERE, "../.."))
 # The source guard's rule lives in check-perf-source-guard.py, which CI and the pre-push gate run alone.
@@ -353,6 +377,74 @@ class App:
         time.sleep(1.0)  # sleep-ok: the frame probe's sampling window (frames counted over 1 s)
         stats = self.rpc("debug.frames", {"action": "stop"}) or {}
         return (stats.get("frames") or 0) >= 10, stats
+
+
+class ChildWatch:
+    """Every descendant of `root` that ps shows while it runs (a 20 ms poll), keyed as children.launches keys
+    them (executable name, then its first two words that are not options), each pid once."""
+
+    def __init__(self, root, interval=0.02):
+        self.root, self.interval, self.seen, self._pids = root, interval, {}, set()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        # The children already running (the shell, long-lived helpers) are not launches in the window.
+        self._pids = set(self._descendants())
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(5)
+
+    @staticmethod
+    def key(argv):
+        words, skip = [os.path.basename(argv[0]) if argv else "?"], False
+        for arg in argv[1:]:
+            if len(words) == 3:
+                break
+            if skip:
+                skip = False
+                continue
+            if arg.startswith("-"):
+                skip = arg.startswith("--") and "=" not in arg
+                continue
+            words.append(arg)
+        return " ".join(words)
+
+    def _descendants(self):
+        """{pid: args} of every process under `root` now."""
+        try:
+            rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,args="], capture_output=True, text=True, timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        parent, args = {}, {}
+        for row in rows.splitlines():
+            parts = row.split(None, 2)
+            if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+                parent[int(parts[0])], args[int(parts[0])] = int(parts[1]), parts[2]
+        found = {}
+        for pid, line in args.items():
+            up, hops = parent.get(pid), 0
+            while up and up != self.root and hops < 16:
+                up, hops = parent.get(up), hops + 1
+            if up == self.root:
+                found[pid] = line
+        return found
+
+    def _run(self):
+        while not self._stop.is_set():
+            for pid, line in self._descendants().items():
+                if pid in self._pids:
+                    continue
+                self._pids.add(pid)
+                # ps prints argv joined by spaces: an executable path with a space ("cmux DEV x.app") splits early.
+                argv = line.split()
+                # The last `cmux` word is the executable: "/Applications/cmux NIGHTLY.app/.../bin/cmux" splits into two.
+                exe = max((i for i, w in enumerate(argv) if os.path.basename(w) in ("cmux", "cmux-dev")), default=0)
+                key = self.key(argv[exe:])
+                self.seen[key] = self.seen.get(key, 0) + 1
+            self._stop.wait(self.interval)
 
 
 def wait(predicate, seconds, step=0.25):
@@ -1036,6 +1128,58 @@ class Gate:
             warn(f"activation notices p95 {p95} ms (over {ACTIVATION_BUDGET_MS} ms; light session "
                  f"{result['light']['observers_ms']['p95']} ms)", "activation")
 
+    def idle(self):
+        """The app at rest starts no `cmux cloud api` child (a NIGHTLY spawned 13 a second, 2026-11-30)."""
+        app = self.app
+        first = app.rpc("children.launches")
+        if not isinstance(first, dict) or "error" in first:
+            return check(False, f"children.launches did not answer (an app without the launch count): {first}", "idle")
+        app.settle()
+        app.rpc("children.launches", {"reset": True})
+        app.counters()  # reset: the window's layout work is counted from here
+        seen = ChildWatch(app.process.pid)
+        seen.start()
+        time.sleep(IDLE_SECONDS)  # sleep-ok: the measured idle window
+        seen.stop()
+        self.idle_layout(app.counters())
+        read = app.rpc("children.launches")
+        if not isinstance(read, dict) or "error" in read:
+            return check(False, f"children.launches did not answer after the idle window: {read}", "idle")
+        counted = {k: int(v) for k, v in read.items()}
+        report["phases"]["idle"] = {"seconds": IDLE_SECONDS, "child_launches": counted, "ps_seen": seen.seen}
+        per_minute = 60.0 / IDLE_SECONDS
+        for key, budget in IDLE_FORBIDDEN_CHILDREN.items():
+            # The larger of the app's own count and the children ps saw: a launch site that notes nothing still shows.
+            n = max(counted.get(key, 0), seen.seen.get(key, 0))
+            check(n <= budget, f"{n} `{key}` children in {IDLE_SECONDS:g} s idle ({n * per_minute:.0f} a minute; budget {budget})",
+                  "idle")
+        others = {k: v for k, v in counted.items() if k not in IDLE_FORBIDDEN_CHILDREN}
+        if others:
+            warn(f"children started at rest in {IDLE_SECONDS:g} s: {others}", "idle")
+
+    def idle_layout(self, measured):
+        """Layout work in the idle window: the goal no-layout-work-when-nothing-changes's sum (root layouts + pane
+        snapshots + workspace applies + pane count flips), 0 when nothing changes; non-zero names its callers.
+        A warning until CI's idle window reads 0 on main; then IDLE_LAYOUT_BLOCKS turns it into a check."""
+        flips = pane_count_flips(measured.get("pane_count_changes") or [])
+        counts = {k: int(measured.get(k) or 0) for k in IDLE_LAYOUT_COUNTERS}
+        counts["pane_count_flips"] = flips
+        total = sum(counts.values())
+        sources = measured.get("sources") or {}
+        callers = sorted(((n, site) for site, n in sources.items() if isinstance(n, (int, float)) and n > 0),
+                         reverse=True)[:10]
+        report["phases"].setdefault("idle", {})["layout"] = {
+            "seconds": IDLE_SECONDS, "total": total, "counts": counts,
+            "top_callers": [{"site": site, "count": n} for n, site in callers]}
+        what = (f"{total} layout passes + flips in {IDLE_SECONDS:g} s idle {counts}"
+                + (f"; top callers {[f'{site} x{n}' for n, site in callers[:5]]}" if callers else ""))
+        if IDLE_LAYOUT_BLOCKS:
+            check(total == 0, what, "idle")
+        elif total:
+            warn(what, "idle")
+        else:
+            print(f"ok   [idle] {what}", flush=True)
+
     def status(self):
         app = self.app
         if not getattr(self, "grid", None):
@@ -1104,8 +1248,18 @@ def main():
     parser.add_argument("--only", help=f"comma list of scenarios ({','.join(SCENARIOS)})")
     parser.add_argument("--lag", type=int, default=3, help="drag steps the rendered grid may trail the fitted grid")
     parser.add_argument("--source-guard-only", action="store_true")
+    parser.add_argument("--count-children", type=int, metavar="PID",
+                        help="no gate: count the children PID (a running app, a NIGHTLY too) starts for --seconds, by kind")
+    parser.add_argument("--seconds", type=float, default=10)
     parser.add_argument("--hang-ms", type=int, help="sample main-thread stalls over N ms (debug.hangs) and print them")
     opts = parser.parse_args()
+    if opts.count_children:
+        watch = ChildWatch(opts.count_children)
+        watch.start()
+        time.sleep(opts.seconds)  # sleep-ok: the counted window
+        watch.stop()
+        print(json.dumps({"pid": opts.count_children, "seconds": opts.seconds, "children": watch.seen}), flush=True)
+        sys.exit(1 if any(watch.seen.get(k, 0) > v for k, v in IDLE_FORBIDDEN_CHILDREN.items()) else 0)
     os.makedirs(opts.out, exist_ok=True)
     out = os.path.join(opts.out, "perf-gate.json")
     source_guard()

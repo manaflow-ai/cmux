@@ -16,6 +16,13 @@ the perf100 scenarios that need no app and no browser:
              daemon wrote to the attach sockets.
   S3  scale: --scale-terminals terminals in --scale-workspaces workspaces;
              threads and RSS per terminal.
+  S4  agents: --agents terminals each drawing like a streaming Claude Code
+             TUI (agent_tui_emit.py: a redrawn status region at --agent-fps,
+             a committed line every fourth frame), --attach of them attached,
+             one event subscription. Measures daemon CPU (user and system),
+             page faults and the top threads over --agent-window seconds
+             (Linux: per thread from /proc). Leo, 2026-11-29: "why is cmux
+             still loading so high. we benched vs claude code."
 
 Thread and memory numbers come from /proc on Linux and from ps/proc_pidinfo
 (through `ps -M` and `ps -o rss`) on macOS. Run it on rbx or a fleet host,
@@ -23,7 +30,7 @@ never on a laptop.
 
 Usage:
   bench_tui_service.py --binary target/release/cmux-tui [--label NAME]
-      [--scenarios S0,S1,S3] [--out FILE.json]
+      [--scenarios S0,S1,S3,S4] [--out FILE.json]
 """
 import argparse
 import json
@@ -464,6 +471,68 @@ def scenario_s3(binary, terminals, workspaces):
         daemon.stop()
 
 
+def thread_times(pid):
+    """Per thread name (surface hosts folded): user, system ticks and minor faults (Linux)."""
+    found = {}
+    if not LINUX:
+        return found
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{tid}/stat") as handle:
+                fields = handle.read().rsplit(")", 1)[1].split()
+            with open(f"/proc/{pid}/task/{tid}/comm") as handle:
+                name = handle.read().strip()
+        except OSError:
+            continue
+        if name.startswith("surface-") and name.endswith("-host"):
+            name = "surface-*-host"
+        found[(tid, name)] = (int(fields[11]), int(fields[12]), int(fields[7]))
+    return found
+
+
+def scenario_s4(binary, agents, attach, fps, window):
+    emit = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agent_tui_emit.py")
+    daemon = Daemon(binary)
+    try:
+        for index in range(agents):
+            daemon.run_terminal([sys.executable, "-I", emit, str(fps)], f"agent-{index}")
+        surfaces = [surface for _, surface, _ in daemon.surfaces()]
+        events = Drain(daemon.socket, {"id": 1, "cmd": "subscribe"})
+        streams = [Drain(daemon.socket, {"id": 2, "cmd": "attach-surface", "surface": surface,
+                                         "cols": 120, "rows": 40}) for surface in surfaces[:attach]]
+        time.sleep(5)  # sleep-ok: every agent terminal drawing before the window
+        threads_before = thread_times(daemon.pid)
+        before = daemon.usage()
+        started = time.monotonic()
+        time.sleep(window)  # sleep-ok: the measured window (--agent-window s between two reads)
+        wall = time.monotonic() - started
+        after = daemon.usage()
+        threads_after = thread_times(daemon.pid)
+        user = system = faults = 0
+        by_name = {}
+        for key, (u1, s1, f1) in threads_after.items():
+            u0, s0, f0 = threads_before.get(key, (u1, s1, f1))
+            user, system, faults = user + u1 - u0, system + s1 - s0, faults + f1 - f0
+            by_name[key[1]] = by_name.get(key[1], 0) + (u1 - u0) + (s1 - s0)
+        used = delta(before, after)
+        top = sorted(by_name.items(), key=lambda item: -item[1])[:6]
+        result = {"agents": len(surfaces), "attached": len(streams), "fps": fps, "window_s": round(wall, 1),
+                  "daemon_cpu_pct": round(used["daemon_cpu"] * 100 / wall, 1),
+                  "host_cpu_pct": round(used["host_cpu"] * 100 / wall, 1),
+                  "attach_bytes": sum(stream.bytes for stream in streams)}
+        if LINUX:
+            result.update({"daemon_user_pct": round(user * 100 / HZ / wall, 1),
+                           "daemon_system_pct": round(system * 100 / HZ / wall, 1),
+                           "daemon_minor_faults_per_s": round(faults / wall),
+                           "top_threads_pct": {name: round(ticks * 100 / HZ / wall, 1) for name, ticks in top}})
+        for stream in streams:
+            stream.close()
+        events.close()
+        return result
+    finally:
+        daemon.stop()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
@@ -477,6 +546,10 @@ def main():
     parser.add_argument("--flood-timeout", type=float, default=600)
     parser.add_argument("--scale-terminals", type=int, default=1000)
     parser.add_argument("--scale-workspaces", type=int, default=200)
+    parser.add_argument("--agents", type=int, default=25)
+    parser.add_argument("--agent-attach", type=int, default=3)
+    parser.add_argument("--agent-fps", type=float, default=20)
+    parser.add_argument("--agent-window", type=float, default=60)
     parser.add_argument("--out")
     args = parser.parse_args()
     wanted = {name.strip().upper() for name in args.scenarios.split(",")}
@@ -490,6 +563,9 @@ def main():
     if "S3" in wanted:
         report["S3"] = scenario_s3(args.binary, args.scale_terminals, args.scale_workspaces)
         print(json.dumps({"S3": report["S3"]}), flush=True)
+    if "S4" in wanted:
+        report["S4"] = scenario_s4(args.binary, args.agents, args.agent_attach, args.agent_fps, args.agent_window)
+        print(json.dumps({"S4": report["S4"]}), flush=True)
     text = json.dumps(report, indent=2)
     if args.out:
         with open(args.out, "w") as handle:

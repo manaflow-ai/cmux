@@ -228,13 +228,15 @@ import Testing
             let suite = "cmux-mobile-signout-\(UUID().uuidString)"
             defaults = UserDefaults(suiteName: suite)!
             snapshots = LiveSnapshotStore(directory: directory.appending(path: "snapshots"))
-            lists = LastKnownListStore(directory: directory.appending(path: "lists"))
+            memory = WorkspaceMemoryDatabase(url: directory.appending(path: "memory.sqlite"))
         }
 
         func archive(_ user: String) -> FeedArchive { FeedArchive(url: directory.appending(path: "feed-\(user).json")) }
         func marks(_ user: String) -> FeedReadMarks { FeedReadMarks(url: directory.appending(path: "read-\(user).json")) }
         let snapshots: LiveSnapshotStore
-        let lists: LastKnownListStore
+        /// The last tabs of `user`, in this fixture's own database.
+        let memory: WorkspaceMemoryDatabase
+        func tabs(_ user: String) -> TabMemory { TabMemory(database: memory, account: { user }) }
     }
 
     static func item(_ id: String) -> FeedItem {
@@ -244,10 +246,9 @@ import Testing
 
     func signOut(_ f: Fixture, chief: @escaping @MainActor () -> Void = {},
                  keptChats: @escaping @MainActor () -> Void = {}) -> AccountSignOut {
-        AccountSignOut(lastKnownLists: f.lists, snapshots: f.snapshots, feedStore: f.feed,
-                       removeFeedArchives: { f.archive($0).remove() }, readMarks: f.marks,
-                       preferences: AccountPreferences(defaults: f.defaults), discardChiefTranscripts: chief,
-                       discardKeptChats: keptChats)
+        AccountSignOut(snapshots: f.snapshots, feedStore: f.feed, feedArchive: f.archive, readMarks: f.marks,
+                       preferences: AccountPreferences(defaults: f.defaults), tabMemory: f.tabs("nobody"),
+                       discardChiefTranscripts: chief, discardKeptChats: keptChats)
     }
 
     /// The Home rows, Agent Chats lists and agent chat messages kept to show at once leave
@@ -280,8 +281,6 @@ import Testing
     @Test func signOutDropsTheAccountsFeedSnapshotsAndUnsentChief() throws {
         let f = Fixture()
         let item = Self.item("e1")
-        let directory = f.lists.list(accountID: "user-a", teamID: "t", screen: "members")
-        directory.save(["member"])
         f.feed.replaceAll([item])
         f.archive("user-a").save([item])
         f.snapshots.save(LiveSnapshot(teamID: "t", teamName: "T", macs: [], linkedMacID: nil, workspaces: [:]), accountID: "user-a")
@@ -289,8 +288,6 @@ import Testing
         let discards = Tally()
         signOut(f) { discards.count += 1 }.signedOut(userID: "user-a", session: Session())
         f.snapshots.flush()
-        directory.save(["late reply"])
-        #expect(f.lists.list(accountID: "user-a", teamID: "t", screen: "members").read([String].self) == nil)
         #expect(f.feed.items.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: f.archive("user-a").url.path))
         #expect(f.snapshots.load(accountID: "user-a") == nil)
@@ -329,6 +326,22 @@ import Testing
         prefs.activate(userID: "user-a")
         #expect(f.defaults.object(forKey: "cmuxMobile.setupComplete") == nil)
         #expect(f.marks("user-a").load().isEmpty)
+    }
+
+    /// The last tab per workspace is rows under the account: a sign-out keeps them for its next
+    /// sign-in, and a deleted account's go.
+    @Test func lastTabsStayWithASignedOutAccountAndGoWithADeletedOne() {
+        let f = Fixture()
+        f.tabs("user-a").set("t-docs", for: "ws-1")
+        f.tabs("user-b").set("t-zsh", for: "ws-1")
+        signOut(f).signedOut(userID: "user-a", session: Session())
+        #expect(f.tabs("user-a").load() == ["ws-1": "t-docs"])
+
+        let session = Session()
+        session.accountDeleted = true
+        signOut(f).signedOut(userID: "user-a", session: session)
+        #expect(f.tabs("user-a").load().isEmpty, "a deleted account's last tabs stayed on the phone")
+        #expect(f.tabs("user-b").load() == ["ws-1": "t-zsh"])
     }
 
     @Test func feedReadMarksAreKeptPerAccount() {

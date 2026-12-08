@@ -15,8 +15,7 @@ configs:
   # the Demo build. Built by scripts/demo-build.sh --config Production.
   Production: release
   # TestFlight: the shipping build for App Store Connect app "cmux INTERNAL"
-  # (bundle dev.cmux.app.internal, ASC app id 6791408425). The App Store
-  # submission is cmux INTERNAL, built by this configuration. Everything
+  # (bundle dev.cmux.app.internal, ASC app id 6791408425). Everything
   # Production has (no DEBUG, production Stack project) plus the production
   # Worker, App Store distribution signing, push (production APNs) and Sign in
   # with Apple. Built only by scripts/testflight-build.sh. See
@@ -29,21 +28,27 @@ configs:
   # `scripts/testflight-build.sh --config TestFlightStaging`; production
   # (TestFlight) stays the default.
   TestFlightStaging: release
-  # AppStore: a build for App Store Connect app "cmux" (bundle com.cmux.app,
-  # ASC 6783338052, the record the classic ios/ app used). It is NOT the App
-  # Store submission: the App Store submission is cmux INTERNAL
-  # (dev.cmux.app.internal, ASC 6791408425), built by the TestFlight
-  # configuration above (Leo, 2026-11-22). This configuration is the
-  # TestFlight configuration with the com.cmux.app identity: production Stack
-  # project, Worker and Cloud, App Store signing, push and Sign in with Apple.
-  # Built only by `scripts/testflight-build.sh --config AppStore`, by hand or
-  # from the one-off rc/ upload workflow
+  # AppStore: the public App Store build, App Store Connect app "cmux" (bundle
+  # com.cmux.app, the record the classic ios/ app used; this app replaces it as
+  # an update). The TestFlight configuration with the production identity:
+  # production Stack project, Worker and Cloud, App Store signing, push and Sign
+  # in with Apple. Built only by `scripts/testflight-build.sh --config AppStore`,
+  # by hand or from the one-off rc/ upload workflow
   # (.github/workflows/ios-appstore-next-review.yml on rc/cnx-ios-appstore-review);
-  # main's ios-appstore-upload.yml still builds the classic ios/ app. Its
-  # version is its own (MARKETING_VERSION below). A phone updating from the
+  # main's ios-app-store.yml and ios-appstore-upload.yml still build the
+  # classic ios/ app. Its version is its own (MARKETING_VERSION below): the
+  # public App Store history starts at 1.0.0 with this app. A phone updating from the
   # classic app keeps its Keychain items and settings: ClassicLeftovers
   # (CmuxMobileLive) deletes them once at the first launch.
   AppStore: release
+  # Beta: the public TestFlight beta, App Store Connect app "cmux β" (bundle
+  # com.cmux.app.beta, app id 6843544087). The AppStore configuration's feature
+  # set, backend (production Stack project, Worker and Cloud), signing, push and
+  # Sign in with Apple, under its own bundle id, name, version and Keychain
+  # groups. TestFlight only: never an App Store submission. Built only by
+  # `scripts/testflight-build.sh --config Beta`, from the dispatch-only RC
+  # workflow (.github/workflows/ios-beta-testflight.yml); verify/public-beta.md.
+  Beta: release
 options:
   bundleIdPrefix: dev.cmux.mobile
   deploymentTarget:
@@ -59,12 +64,22 @@ settings:
     # ".prod", Release, TestFlight, TestFlightStaging and AppStore send none either.
     CMUX_MOBILE_DEV_TAG: ""
     CMUX_MOBILE_SOURCE_COMMIT: ""
+    # The DSN of the iPhone app's Sentry project (Info.plist CmuxSentryDSN; docs/OBSERVABILITY.md, "Sentry").
+    # Empty is Sentry OFF: the app links the SDK but never starts it. Never commit a real DSN: the build
+    # supplies it (testflight-build.sh passes the CMUX_SENTRY_DSN environment value as a build setting). A
+    # DSN set in an xcconfig must be written `https:/$()/key@host/id`: a bare `//` starts a comment there.
+    CMUX_SENTRY_DSN: ""
+    # Whether the app's Info.plist asks for the microphone and speech recognition and declares the
+    # `audio` background mode (CmuxMobileApp's "Voice purpose strings" phase). Only the DEV builds
+    # (Debug and Demo, which define DEBUG) compile voice in; every other configuration compiles it
+    # out (CmuxMobileVoice VoiceBuild) and carries none of the three keys (I56).
+    CMUX_MOBILE_VOICE_PURPOSE_STRINGS: "NO"
     CMUX_MOBILE_DISPLAY_NAME: cmux
     # How this build names the phone to the account's Macs (Info.plist CmuxMobileInstanceLabel,
     # CmuxMobileLive DeviceInstanceName): the phone's name plus this label in parentheses. Each build
     # on a phone is its own device, so the label tells them apart. The App Store build has none (the
-    # phone's name alone); every other configuration sets its own. A future BETA configuration
-    # (dev.cmux.app.beta) sets BETA.
+    # phone's name alone); every other configuration sets its own. The Beta configuration (cmux β,
+    # com.cmux.app.beta) sets BETA.
     CMUX_MOBILE_INSTANCE_LABEL: DEV
     # The cmux-mobile-api base URL baked into Info.plist (CmuxMobileAPIBase). DEBUG
     # builds fall back to the dev Worker when it is empty; a non-DEBUG build
@@ -138,6 +153,7 @@ settings:
   configs:
     Debug:
       CMUX_MOBILE_DEV_TAG: $(CMUX_MOBILE_TAG)
+      CMUX_MOBILE_VOICE_PURPOSE_STRINGS: "YES"
     Release:
       CMUX_MOBILE_INSTANCE_LABEL: RELEASE
       # Release (the `xcodebuild archive` default) is a production build too.
@@ -146,6 +162,7 @@ settings:
     Demo:
       CMUX_MOBILE_INSTANCE_LABEL: DEMO
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG CMUX_MOBILE_DEMO
+      CMUX_MOBILE_VOICE_PURPOSE_STRINGS: "YES"
       SWIFT_OPTIMIZATION_LEVEL: -O
     Production:
       CMUX_MOBILE_INSTANCE_LABEL: PROD
@@ -192,10 +209,10 @@ settings:
       # 7WLXT3NR37.com.cmux.app.push; the App Group (when on) is group.com.cmux.app.
       CMUX_MOBILE_APP_BUNDLE_ID: com.cmux.app
       CMUX_MOBILE_DISPLAY_NAME: cmux
-      # The com.cmux.app version, independent of the INTERNAL lane's base
+      # The App Store version, independent of the INTERNAL lane's base
       # MARKETING_VERSION (1.2.0 above, which must not go down on
-      # dev.cmux.app.internal; the App Store submission is cmux INTERNAL on
-      # that 1.2.x base, not this record). testflight-build.sh --config AppStore,
+      # dev.cmux.app.internal). The App Store record's history starts at 1.0.0
+      # with cmux-next. testflight-build.sh --config AppStore,
       # app_review_gate.py `version --lane appstore` and asc_review_package.py
       # read this value; the review package
       # (cmux-next-ios/AppStoreReview/metadata/version/<it>) is named for it.
@@ -205,16 +222,33 @@ settings:
       CMUX_MOBILE_APP_PROFILE: cmux App Store CI
       CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux App Store CI Notification Content
       CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux App Store CI Notification Service
+    Beta:
+      CMUX_MOBILE_INSTANCE_LABEL: BETA
+      # The AppStore configuration's compile conditions: no code tells the beta apart at compile
+      # time. What differs at run time (the connectivity report's `config`) reads the bundle id.
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: CMUX_MOBILE_PRODUCTION CMUX_MOBILE_APPSTORE
+      SWIFT_OPTIMIZATION_LEVEL: -O
+      CMUX_MOBILE_TAG: ""
+      # The extensions are com.cmux.app.beta.notification-content and
+      # com.cmux.app.beta.notification-service; the Keychain groups are
+      # 7WLXT3NR37.com.cmux.app.beta and 7WLXT3NR37.com.cmux.app.beta.push.
+      CMUX_MOBILE_APP_BUNDLE_ID: com.cmux.app.beta
+      # The App Store Connect record's name.
+      CMUX_MOBILE_DISPLAY_NAME: cmux β
+      # cmux β's own version, independent of cmux INTERNAL's base MARKETING_VERSION and the App
+      # Store's. Each RC dispatch names its version (never below the highest one cmux β holds);
+      # this is the version a build that names none gets. 1.0.0: the first public beta (Aziz, 2026-12-06).
+      MARKETING_VERSION: 1.0.0
+      CMUX_MOBILE_API_BASE: $(CMUX_MOBILE_PROD_API_BASE)
+      CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
+      CMUX_MOBILE_APP_PROFILE: cmux Beta CI
+      CMUX_MOBILE_CONTENT_EXTENSION_PROFILE: cmux Beta CI Notification Content
+      CMUX_MOBILE_SERVICE_EXTENSION_PROFILE: cmux Beta CI Notification Service
 packages:
   CmuxMobileKit:
     path: CmuxMobileKit
   CmuxChiefVoiceCore:
     path: ../Packages/Shared/CmuxChiefVoiceCore
-  # Swift live code in the simulator (scripts/live-code/ios-sim.sh); only DEBUG code uses it. Linked
-  # into every configuration, but on iOS its sources compile only with DEBUG, so a Release, TestFlight
-  # or App Store binary holds none of it (Packages/Shared/CmuxLiveCode/Sources/CmuxLiveCode/LiveEngine.swift).
-  CmuxLiveCode:
-    path: ../Packages/Shared/CmuxLiveCode
   CmuxConversation:
     path: ../Packages/iOS/CmuxConversation
 targets:
@@ -232,6 +266,11 @@ targets:
         product: CmuxMobileAuth
       - package: CmuxMobileKit
         product: CmuxMobileModel
+      # Crashes, app hangs and out-of-memory terminations to Sentry, only with a DSN and the policy's say-so.
+      - package: CmuxMobileKit
+        product: CmuxMobileSentry
+      - package: CmuxMobileKit
+        product: CmuxMobileResources
       - package: CmuxMobileKit
         product: CmuxMobileTerminal
       - package: CmuxMobileKit
@@ -239,7 +278,6 @@ targets:
       - package: CmuxMobileKit
         product: CmuxMobileChief
       - package: CmuxChiefVoiceCore
-      - package: CmuxLiveCode
       # Long-press view of every cmux notification (verify/rich-push.md).
       - target: CmuxMobileNotificationContent
       # Opens sealed pushes (verify/notifications-trust.md).
@@ -286,12 +324,10 @@ targets:
         CMUX_MOBILE_APPLE_SIGN_IN: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        # The "Voice purpose strings" phase edits the built Info.plist, which a sandboxed
+        # script cannot write without declaring it an output (another task's output).
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
       configs:
-        # Debug also runs on an iPad mini simulator: its window stands in for an
-        # unfolded foldable iPhone's (cmuxterm-hq docs/design/ios-foldable.md).
-        # Every build people install stays iPhone-only.
-        Debug:
-          TARGETED_DEVICE_FAMILY: "1,2"
         Production:
           # Its own keychain access group ($(AppIdentifierPrefix)dev.cmux.mobile.prod):
           # Stack tokens never mix with the Demo or Debug installs. No app group:
@@ -332,6 +368,36 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_APP_PROFILE)
+        Beta:
+          # AppStore's entitlements with com.cmux.app.beta's values: push, Time Sensitive
+          # notifications, Sign in with Apple, $(AppIdentifierPrefix)com.cmux.app.beta and the .push
+          # group, signed with the "cmux Beta CI" profile (scripts/asc_ensure_signing.py makes it).
+          CMUX_MOBILE_ENTITLEMENTS_NO: $(CMUX_MOBILE_DISTRIBUTION_ENTITLEMENTS_$(CMUX_MOBILE_ASSOCIATED_DOMAINS))
+          CMUX_MOBILE_ENTITLEMENTS_YES: $(CMUX_MOBILE_DISTRIBUTION_GROUP_ENTITLEMENTS_$(CMUX_MOBILE_ASSOCIATED_DOMAINS))
+          CMUX_MOBILE_PUSH: "YES"
+          CMUX_MOBILE_APPLE_SIGN_IN: "YES"
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_APP_PROFILE)
+    postBuildScripts:
+      # I56 (Aziz 2026-12-03: voice is removed from the iPhone app's v1). Release, Production,
+      # TestFlight, TestFlightStaging and AppStore compile every microphone and speech API out
+      # (CmuxMobileVoice VoiceBuild), so their Info.plist asks for neither and declares no audio
+      # background mode; the App Review gates and testflight-build.sh fail a binary that links
+      # either API without its key (ITMS-90683). DEV builds (Debug, Demo) keep voice behind its
+      # switch and get the three keys here, before signing.
+      - name: Voice purpose strings
+        basedOnDependencyAnalysis: false
+        # The processed Info.plist: the phase runs after it is written and before signing.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          [ "${CMUX_MOBILE_VOICE_PURPOSE_STRINGS}" = YES ] || exit 0
+          plist="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          plutil -replace NSMicrophoneUsageDescription -string "Record audio messages for Chief and your agents." "$plist"
+          plutil -replace NSSpeechRecognitionUsageDescription -string "Turn your voice notes for Chief into text on this device. Audio is not sent for recognition." "$plist"
+          # The Action Button Chief call keeps recording while the phone is locked.
+          plutil -replace UIBackgroundModes -json '["audio"]' "$plist"
     info:
       path: App/Info.plist
       properties:
@@ -356,6 +422,8 @@ targets:
         # The commit an archive was built from (testflight-build.sh sets it;
         # --from-archive refuses an archive of another commit).
         CmuxMobileSourceCommit: $(CMUX_MOBILE_SOURCE_COMMIT)
+        # The iPhone Sentry project's DSN; empty (every build that was given none) starts no Sentry.
+        CmuxSentryDSN: $(CMUX_SENTRY_DSN)
         CmuxMobilePush: $(CMUX_MOBILE_PUSH)
         CmuxMobileAppleSignIn: $(CMUX_MOBILE_APPLE_SIGN_IN)
         # The App Group the notification content extension shares (when signed with it).
@@ -378,10 +446,6 @@ targets:
         # The Mac link dials the Mac's LAN address directly (WireGuard UDP,
         # WebRTC host candidates) before falling back to the relay.
         NSLocalNetworkUsageDescription: Connect directly to your Mac on this network for a faster, private link.
-        # A Mac nearby is found by Bonjour (`_cmux-link._tcp`, over Wi-Fi and peer-to-peer) and dialed
-        # through its local hub, with no internet needed (LocalLinkBrowser). iOS 14+ refuses a browse
-        # for a type not listed here.
-        NSBonjourServices: [_cmux-link._tcp]
         NSCameraUsageDescription: Take a photo to attach to a message for your agent, or scan an invite code on your Mac.
         # cmux links (CmuxLink: `cmux://tab/tab_…`, `cmux://agent/claude/…`) in each Mac
         # build's scheme open what they name, from Safari, Messages, Notes or a QR code.
@@ -390,11 +454,10 @@ targets:
           - CFBundleURLName: dev.cmux.mobile.link
             CFBundleURLSchemes: [cmux, cmux-nightly, cmux-rc, cmux-dev]
         NSPhotoLibraryAddUsageDescription: Save images from your sessions to Photos.
-        NSPhotoLibraryUsageDescription: Attach photos to messages for Chief and your agents.
-        NSMicrophoneUsageDescription: Talk to Chief on calls and record audio messages for Chief and your agents.
-        NSSpeechRecognitionUsageDescription: Turn your voice notes for Chief into text on this device, and dictate messages. Dictation uses Apple's speech recognition on this device when it can, otherwise Apple's servers.
-        # The Action Button Chief call keeps recording while the phone is locked.
-        UIBackgroundModes: [audio]
+        NSPhotoLibraryUsageDescription: Attach photos and videos to messages for Chief and your agents.
+        # No NSMicrophoneUsageDescription, NSSpeechRecognitionUsageDescription or UIBackgroundModes
+        # audio here: Release builds link no recording or speech API (I56). DEV builds get them
+        # from the "Voice purpose strings" phase below.
         NSFaceIDUsageDescription: Unlock cmux with Face ID when Require Face ID is on.
         CADisableMinimumFrameDurationOnPhone: true
         UILaunchScreen:
@@ -443,11 +506,6 @@ targets:
         CMUX_MOBILE_ENTITLEMENTS_YES: NotificationContent/NotificationContent-Group.entitlements
         CODE_SIGN_ENTITLEMENTS: $(CMUX_MOBILE_ENTITLEMENTS_$(CMUX_MOBILE_APP_GROUP))
       configs:
-        # Debug also runs on an iPad mini simulator: its window stands in for an
-        # unfolded foldable iPhone's (cmuxterm-hq docs/design/ios-foldable.md).
-        # Every build people install stays iPhone-only.
-        Debug:
-          TARGETED_DEVICE_FAMILY: "1,2"
         TestFlight:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
@@ -457,6 +515,10 @@ targets:
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_CONTENT_EXTENSION_PROFILE)
         AppStore:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_CONTENT_EXTENSION_PROFILE)
+        Beta:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_CONTENT_EXTENSION_PROFILE)
@@ -510,11 +572,6 @@ targets:
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         CODE_SIGN_ENTITLEMENTS: NotificationService/NotificationService.entitlements
       configs:
-        # Debug also runs on an iPad mini simulator: its window stands in for an
-        # unfolded foldable iPhone's (cmuxterm-hq docs/design/ios-foldable.md).
-        # Every build people install stays iPhone-only.
-        Debug:
-          TARGETED_DEVICE_FAMILY: "1,2"
         TestFlight:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
@@ -524,6 +581,10 @@ targets:
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SERVICE_EXTENSION_PROFILE)
         AppStore:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SERVICE_EXTENSION_PROFILE)
+        Beta:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: $(CMUX_MOBILE_SERVICE_EXTENSION_PROFILE)
@@ -557,9 +618,3 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         DEVELOPMENT_TEAM: 7WLXT3NR37
         CODE_SIGN_STYLE: Automatic
-      configs:
-        # Debug also runs on an iPad mini simulator: its window stands in for an
-        # unfolded foldable iPhone's (cmuxterm-hq docs/design/ios-foldable.md).
-        # Every build people install stays iPhone-only.
-        Debug:
-          TARGETED_DEVICE_FAMILY: "1,2"

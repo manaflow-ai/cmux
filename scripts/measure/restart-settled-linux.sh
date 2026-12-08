@@ -81,15 +81,38 @@ if [[ "$only" != terminal ]]; then
     shell_line="$("$root/scripts/ci/ensure-system-chrome.sh" --optional 2>/dev/null | grep -E '^CMUX_CHROME_HEADLESS_SHELL=' | tail -n 1 || true)"
     [[ -z "$shell_line" ]] || export "$shell_line"
   fi
-  IFS=, read -r -a each <<<"$links"
+  IFS=, read -r -a each < <(printf '%s\n' "$links")
   for link in "${each[@]}"; do
     LINK="$link" MODE=down ROUNDS="$rounds" TURNS="$turns" ACPMUX_DOWN_MS="$down" FIXTURE="$fixture" OPEN="$open" CPU="$cpu" LINK_ZLIB="$zlib" \
       bun bench/first-load-after-restart.bench.ts >"$out/chat-$link.log" 2>&1 ||
-      { status=1; echo "restart-settled: the chat bench failed on $link:"; grep -v BABEL "$out/chat-$link.log" | tail -n 20; }
+      {
+        status=1
+        echo "restart-settled: the chat bench failed on $link:"
+        # What a warm load that never settled said (the bench's `WARM` lines) comes before the tail: the tail alone
+        # is the stack of the timeout, never its cause.
+        grep -E "^WARM " "$out/chat-$link.log" | head -n 60 || true
+        grep -v BABEL "$out/chat-$link.log" | tail -n 20
+      }
     grep -E "^RESTART_SETTLED_JSON |^restart split" "$out/chat-$link.log" || true
+    # A round measured while other processes kept a quarter of the cores or more busy (bench/hostBusy.ts) is the
+    # machine's time, not the change's: say so beside the row.
+    python3 - "$out/chat-$link.log" "$link" <<'LOADED' || true
+import json, sys
+for line in open(sys.argv[1], errors="replace"):
+    if line.startswith("RESTART_SETTLED_JSON "):
+        row = json.loads(line[len("RESTART_SETTLED_JSON "):])
+        if row.get("loadedRounds"):
+            print(f"RESTART_SETTLED_LOADED link={sys.argv[2]} rounds={row['loadedRounds']}/{row['rounds']} "
+                  f"busyCores={row.get('hostBusyCoresEach')} spinMs={row.get('spinMsEach')}: "
+                  "this machine was busy with other work; run the pair again before reading it")
+LOADED
     # PROFILE=1 or WIRE_TRACE=1 (the bench's knobs, passed through the environment): what they print, too.
     if [[ "${PROFILE:-}" == 1 || "${WIRE_TRACE:-}" == 1 ]]; then
       grep -E "^wire |relaunch long tasks|^  round |^    [0-9]+-[0-9]+ |profile|^ +[0-9.]+ ms " "$out/chat-$link.log" | head -n 3000 || true
+    fi
+    # RES_TRACE=1: each round's resource timings and user-timing marks (the `RES` block, two-space lines under it).
+    if [[ "${RES_TRACE:-}" == 1 ]]; then
+      awk '/^RES /{on=1; print; next} on && /^  /{print; next} {on=0}' "$out/chat-$link.log" | head -n 3000 || true
     fi
   done
 fi
@@ -114,6 +137,7 @@ for link in sorted(set(chat) | set(term)):
         "chatFirstContentMs": c.get("firstContentMs"), "chatSettledMs": cs, "chatShifts": c.get("shifts"),
         "chatShiftPxMax": c.get("shiftPxMax"), "chatBytes": c.get("bytesDown"),
         "chatWireBytes": c.get("wireDown"), "chatZlib": c.get("zlib"),
+        "chatLoadedRounds": c.get("loadedRounds"),
         "terminalFirstContentMs": t.get("firstContentMs"), "terminalSettledMs": ts,
         "terminalChanges": t.get("changesAfterFirst"), "terminalBytes": t.get("bytes"),
         "ratio": round(cs / ts, 2) if cs and ts else None,

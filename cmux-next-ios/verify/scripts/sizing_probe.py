@@ -26,7 +26,6 @@ szpol-htop and szpol-vim (a file of numbered lines), at the Mac pane's size.
 import argparse
 import json
 import os
-import select
 import socket
 import sys
 import tempfile
@@ -161,7 +160,7 @@ def main():
             emit({"surface": surface, "cols": vt.get("cols"), "rows": vt.get("rows"),
                   "reason": state.get("reason"), "mode": (state.get("policy") or {}).get("mode"),
                   "owners": owners, "participants": parts})
-        select.select([], [], [], a.interval)
+        time.sleep(a.interval)
 
 
 if __name__ == "__main__":

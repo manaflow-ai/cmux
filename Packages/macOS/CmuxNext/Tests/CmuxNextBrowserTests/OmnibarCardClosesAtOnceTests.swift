@@ -12,7 +12,7 @@ import Testing
 /// A fade runs only on a screen: a host with none (the fleet's headless test lanes) skips the suite; `cmux-ci run
 /// --display` runs it in a console session, where a skip fails the step.
 @MainActor
-@Suite(.serialized, .enabled(if: NSScreen.main != nil, "the card's fade runs only on a screen: run on a display host"))
+@Suite(.serialized, .enabled(if: NSScreen.main != nil, "the card's fade runs only on a screen: run on a display host"), .inTreePagesOff)
 struct OmnibarCardClosesAtOnceTests {
     private func bar() throws -> (AddressBarView, NSWindow) {
         let bar = AddressBarView()

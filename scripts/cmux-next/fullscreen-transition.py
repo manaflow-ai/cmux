@@ -16,11 +16,12 @@ terminal grid reports and daemon resizes), `debug.frames` (missed vsyncs) and `d
   missed         display frames the main thread missed
 
 Layout rows: after a round trip the top row (toolbar band, sidebar, main pane, the first tab of every strip)
-is where it was before; in full screen and back, no strip's first tab sits under the traffic lights.
+is where it was before; in full screen and back, no strip's first tab sits under the traffic lights; windowed
+and in full screen, the toolbar band, the sidebar's + and the top tabs' pills share one line (TopRowLine).
 --spaces also switches Spaces (Ctrl-Right / Ctrl-Left through System Events) while in full screen.
 
 Usage: fullscreen-transition.py --tag <tag> --app PATH [--rounds 3] [--parked 10] [--triggers action,key,zoom]
-       [--json PATH] [--out DIR] [--gate]
+       [--json PATH] [--out DIR] [--gate] [--sidebar-hidden-shot]
 """
 import argparse, glob, hashlib, json, os, re, signal, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,6 +36,8 @@ parser.add_argument("--triggers", default="action,key,zoom")
 parser.add_argument("--spaces", action="store_true")
 parser.add_argument("--json")
 parser.add_argument("--out", default="/tmp")
+parser.add_argument("--sidebar-hidden-shot", action="store_true",
+                    help="in full screen also picture the window with the sidebar hidden (full-<trigger>-sidebar-hidden.png)")
 parser.add_argument("--gate", action="store_true", help="fail on the timing budget rows too, not only layout")
 parser.add_argument("--settle-budget-ms", type=float, default=150.0, help="settle_ms after didEnter/didExit")
 opts, _unknown = parser.parse_known_args()
@@ -77,7 +80,7 @@ def rpc(method, params=None, timeout=30):
 
 
 def action(name, args=None, timeout=60):
-    return rpc("action.run", {"action": name, "args": args or {}, "focus": True, "origin": "user"}, timeout=timeout)
+    return rpc("action.run", {"action": name, "args": args or {}, "focus": True, "origin": "script"}, timeout=timeout)
 
 
 def wait(check, seconds, step=0.1):
@@ -183,6 +186,32 @@ def lights_clear(geo, tabs):
     lx, ly, lw, lh = lights
     bad = [t for t in tabs.values() if t[0] < lx + lw and t[0] + t[2] > lx and t[1] < ly + lh and t[1] + t[3] > ly]
     return not bad, f"lights {lights} tabs under them {bad}"
+
+
+def top_row_line(geo, label):
+    """The top row on one line (TopRowLine), windowed and in full screen (the user, 2026-12-07: "in fullscreen top left
+    alignment looks bad"): the toolbar band's and the topmost tab pills' centers, from the window's top, within half a
+    point of each other (FullScreenTopRowLineTests holds the sidebar's + too). geometry() rects are window points from
+    the bottom-left, pane_chrome's from the top-left."""
+    height = (geo.get("content") or [0, 0, 0, 0])[3]
+    centers = {}
+    r = geo.get("toolbar_band")
+    if r and r[2] > 0 and r[3] > 0:
+        centers["toolbar_band"] = round(height - (r[1] + r[3] / 2), 2)
+    pills = [p["pill"] for w in ((rpc("debug.pane_chrome") or {}).get("windows") or [])[:1] for p in w.get("panes") or []
+             if p.get("pill") and not p.get("strip_hidden")]
+    pills = [p if isinstance(p, list) else [p["x"], p["y"], p["width"], p["height"]] for p in pills]
+    if pills:
+        top = min(p[1] for p in pills)
+        centers["top_pills"] = sorted({round(p[1] + p[3] / 2, 2) for p in pills if p[1] - top < 4})
+    flat = [v for k, v in centers.items() for v in (v if isinstance(v, list) else [v])]
+    if "toolbar_band" not in centers or "top_pills" not in centers:
+        # The band is 0 wide (sidebar hidden, it opens on hover) or no top-row strip shows: nothing to compare.
+        print(f"INFO | {label}: band and top tabs on one line | not measured | {centers}", flush=True)
+        return
+    ok = max(flat) - min(flat) <= 0.5
+    row(f"{label}: band and top tabs on one line", "spread <= 0.5 pt",
+        f"{centers} content {geo.get('content')} content_layout {geo.get('content_layout')} safe_top {geo.get('safe_top')}", ok)
 
 
 def all_panes():
@@ -298,6 +327,7 @@ def main():
     rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "windowed.png")})
     ok, info = lights_clear(before, tabs_before)
     row("windowed: no tab under the traffic lights", "clear", info, ok)
+    top_row_line(before, "windowed")
     for kind in opts.triggers.split(","):
         for index in range(opts.rounds):
             enter = transition(kind, True, f"{kind} #{index} enter")
@@ -307,6 +337,17 @@ def main():
             report["geometry"].setdefault(f"full-{kind}-{index}", {"geo": full, "tabs": tabs_full})
             if index == 0:
                 rpc("debug.window_snapshot", {"path": os.path.join(opts.out, f"full-{kind}.png")})
+                top_row_line(full, f"{kind} #{index} full screen")
+                if opts.sidebar_hidden_shot:
+                    # The user's look (2026-12-07): full screen with the sidebar hidden, the top row's first tab at the
+                    # window's corner. The window's own picture once the sidebar's slide settles.
+                    action("toggleSidebar")
+                    wait_stable(window_hash, "the window after hiding the sidebar", timeout=10, interval=0.2,
+                                raise_on_timeout=False)
+                    rpc("debug.window_snapshot", {"path": os.path.join(opts.out, f"full-{kind}-sidebar-hidden.png")})
+                    action("toggleSidebar")
+                    wait_stable(window_hash, "the window after showing the sidebar", timeout=10, interval=0.2,
+                                raise_on_timeout=False)
             if opts.spaces and index == 0 and kind == opts.triggers.split(",")[0]:
                 report["spaces"] = spaces_round()
             leave = transition(kind, False, f"{kind} #{index} exit")

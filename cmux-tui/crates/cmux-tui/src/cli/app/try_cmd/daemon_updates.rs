@@ -21,7 +21,12 @@
 //!
 //! 1. It checks the signed nightly-live pointer (`channels/mac-live.json`) 30 s
 //!    after it starts, then every 15 s plus jitter. It re-reads the setting at
-//!    every check, so a turn on or off takes effect without a restart.
+//!    every check, so a turn on or off takes effect without a restart. A
+//!    daemon that can never take an update (not NIGHTLY or the tip app, not
+//!    release-stamped, not the app's own session, `CI` or
+//!    `CMUX_DAEMON_UPDATES=off`) stops at its first look ([`lasting_refusal`]):
+//!    its thread looked every 15 s for good before, 13 to 15 thread wakes a
+//!    look in an idle DEV app's two daemons (cmux20-bench 2026-12-02).
 //! 2. It takes a pointer only when all of these hold:
 //!    - it verifies;
 //!    - it lists the app's CMUXCommit in `daemon_from`;
@@ -159,6 +164,33 @@ pub(super) fn gate(inputs: &Gate<'_>) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A refusal of [`gate`] that holds for this process's whole life: its bundle, build stamp, session and environment
+/// never change while it runs, whatever the setting and the managed policy say (those a person can change). The
+/// worker ends on one instead of looking again every 15 s for good.
+pub(super) fn lasting_refusal(inputs: &Gate<'_>) -> Option<&'static str> {
+    let falsy =
+        |value: &str| matches!(value.to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no");
+    if (inputs.env)("CMUX_DAEMON_UPDATES").is_some_and(|value| falsy(&value)) {
+        return Some("CMUX_DAEMON_UPDATES");
+    }
+    if (inputs.env)("CI").is_some_and(|value| !value.is_empty()) {
+        return Some("CI");
+    }
+    let Some((bundle_id, feed)) = inputs.bundle else {
+        return Some("not in an app bundle");
+    };
+    if !bundle_takes_updates(bundle_id, feed) {
+        return Some("only NIGHTLY and the tip app take daemon updates");
+    }
+    if !inputs.release_build {
+        return Some("not a release build");
+    }
+    if !inputs.app_session {
+        return Some("not the app's own daemon");
+    }
+    None
+}
+
 /// The commit a check takes, or why it takes none.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Look {
@@ -166,15 +198,27 @@ pub(super) enum Look {
     Nothing(String),
 }
 
-/// What one verified pointer means for an app at `app_commit` whose last apply
-/// is `applied` and last attempt `attempted` (each a `committed_at`).
-pub(super) fn look(
-    payload: &ChannelPayload,
-    app_commit: Option<&str>,
-    applied: Option<u64>,
-    attempted: Option<u64>,
-) -> Look {
-    let Some(app_commit) = app_commit else {
+/// Where this Mac's daemon stands when it reads a pointer: the app's CMUXCommit (a nightly
+/// stamps it short), the last apply and last attempt (each a `committed_at`), the commit of the
+/// last apply, and the id the staged rollout buckets this Mac by ([`host_id`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Seat<'a> {
+    pub app_commit: Option<&'a str>,
+    pub applied: Option<u64>,
+    pub attempted: Option<u64>,
+    pub applied_commit: Option<&'a str>,
+    pub host: Option<&'a str>,
+}
+
+/// What one verified pointer means for a daemon at `seat`.
+///
+/// hq RFD 0224 phase 3: a pointer whose `rollout.pct` leaves this Mac's bucket out
+/// ([`cmux_rollout::Rollout::held_back`], `hash(host id, commit) mod 100 < pct`) is not taken
+/// yet; a later file with a larger share is. A daemon on a revoked commit (the app's own, or
+/// the last apply's) takes the pointer at any share: the kill switch is never staged. A file
+/// with no `rollout` is every Mac, as before.
+pub(super) fn look(payload: &ChannelPayload, seat: Seat<'_>) -> Look {
+    let Some(app_commit) = seat.app_commit else {
         return Look::Nothing("the app has no CMUXCommit".to_owned());
     };
     if !live::takes(live::daemon_list(&payload.daemon_from, &payload.live_from), app_commit) {
@@ -182,11 +226,62 @@ pub(super) fn look(
             "the app's commit {app_commit} is not in the pointer's daemon_from (it needs a new app)"
         ));
     }
-    let floor = applied.max(attempted);
+    let floor = seat.applied.max(seat.attempted);
     if !live::channel_is_newer(floor, payload.committed_at) {
         return Look::Nothing(format!("{} is current", short(&payload.commit)));
     }
+    if !on_revoked(payload, seat)
+        && let Some(why) = payload.rollout.held_back(seat.host, &payload.commit)
+    {
+        return Look::Nothing(format!("{} waits: {why}", short(&payload.commit)));
+    }
     Look::Take { commit: payload.commit.clone(), committed_at: payload.committed_at }
+}
+
+/// Whether the daemon runs a commit the pointer revokes: the last apply's, else the app's own
+/// (a short CMUXCommit matches the full commit it starts).
+fn on_revoked(payload: &ChannelPayload, seat: Seat<'_>) -> bool {
+    let running = seat.applied_commit.or(seat.app_commit).filter(|c| c.len() >= 7);
+    running.is_some_and(|have| payload.revoked.iter().any(|r| r.starts_with(have)))
+}
+
+/// The id the staged rollout buckets this Mac by: the same fingerprint acpmux's self-update
+/// uses on this Mac (`acpmux` `host_fingerprint::current`, a domain-separated SHA-256 of the
+/// host UUID), so the app's daemon and acpmux land in one bucket for a commit. `None` (no host
+/// UUID) waits for 100%.
+pub(super) fn host_id() -> Option<String> {
+    host_uuid().map(|raw| fingerprint(&raw))
+}
+
+/// acpmux's `host_fingerprint::of`: the bucket key, never the raw id.
+pub(super) fn fingerprint(raw: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"acpmux machine credential host v1\0");
+    hash.update(raw.as_bytes());
+    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn host_uuid() -> Option<String> {
+    let mut uuid = [0u8; 16];
+    let timeout = libc::timespec { tv_sec: 5, tv_nsec: 0 };
+    // SAFETY: gethostuuid writes exactly 16 bytes into `uuid`.
+    let status = unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &timeout) };
+    (status == 0 && uuid.iter().any(|byte| *byte != 0))
+        .then(|| uuid.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn host_uuid() -> Option<String> {
+    None
+}
+
+/// The commit of the last apply (`channel.json`'s `commit`), `None` when there was none.
+pub(super) fn applied_commit(store: &Store) -> Option<String> {
+    let body = std::fs::read(store.root.join("channel.json")).ok()?;
+    let value = serde_json::from_slice::<Value>(&body).ok()?;
+    value.get("commit")?.as_str().filter(|c| !c.is_empty()).map(str::to_owned)
 }
 
 /// Whether the swap goes at `now_ms`, given the daemon's activity snapshot
@@ -292,6 +387,8 @@ fn worker(session: &str, socket: Option<PathBuf>) {
     let mut child: Option<cmux_process::Child> = None;
     // The commit waiting on input, and since when (ms): the hold is capped per commit.
     let mut held: Option<(String, u64)> = None;
+    // Set by a look whose refusal holds for this process's life ([`lasting_refusal`]).
+    let mut ends = false;
     loop {
         // One apply at a time: a child still running holds every look.
         let running = child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
@@ -299,7 +396,7 @@ fn worker(session: &str, socket: Option<PathBuf>) {
             "an apply is still running".to_owned()
         } else {
             child = None;
-            match check(session, socket.as_deref(), &mut held) {
+            match check(session, socket.as_deref(), &mut held, &mut ends) {
                 Ok((line, started)) => {
                     child = Some(started);
                     line
@@ -311,6 +408,9 @@ fn worker(session: &str, socket: Option<PathBuf>) {
             crate::client_log::info(LOG_AREA, &line);
             last_line = line;
         }
+        if ends {
+            return;
+        }
         std::thread::sleep(next_wait(jitter_draw()));
     }
 }
@@ -321,6 +421,7 @@ fn check(
     session: &str,
     socket: Option<&Path>,
     held: &mut Option<(String, u64)>,
+    ends: &mut bool,
 ) -> Result<(String, cmux_process::Child), String> {
     let exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
     let app = exe.as_deref().and_then(crate::app_identity::containing_app_bundle);
@@ -337,15 +438,19 @@ fn check(
     let env = |name: &str| std::env::var(name).ok();
     let managed = cmux_config::managed::default_reader(env).read();
     let settings = crate::feature_flags::settings();
-    gate(&Gate {
+    let inputs = Gate {
         settings: settings.as_ref(),
         managed_forced: &managed.forced,
         env: &env,
         release_build: crate::version_report::RELEASE_STAMPED,
         bundle: bundle_id.as_deref().map(|id| (id, feed.as_deref())),
         app_session,
-    })
-    .map_err(|why| format!("off ({why})"))?;
+    };
+    if let Some(why) = lasting_refusal(&inputs) {
+        *ends = true;
+        return Err(format!("off ({why}) for as long as this daemon runs; the updater stops"));
+    }
+    gate(&inputs).map_err(|why| format!("off ({why})"))?;
     let app = app.ok_or("off (not in an app bundle)")?;
     let store = Store::default_root(Some(&app))
         .map(|root| Store { root })
@@ -360,11 +465,19 @@ fn check(
         live::verify_channel(&body, &cmux_host::updater::channel::trusted_keys(), super::now())
             .map_err(|error| format!("channel refused ({error})"))?;
     let applied = store.channel_last().map_err(|error| format!("store unreadable ({error})"))?;
-    let (commit, committed_at) =
-        match look(&payload, super::app_commit(&app).as_deref(), applied, last_attempt(&store)) {
-            Look::Nothing(why) => return Err(why),
-            Look::Take { commit, committed_at } => (commit, committed_at),
-        };
+    let (app_commit, applied_commit, host) =
+        (super::app_commit(&app), applied_commit(&store), host_id());
+    let seat = Seat {
+        app_commit: app_commit.as_deref(),
+        applied,
+        attempted: last_attempt(&store),
+        applied_commit: applied_commit.as_deref(),
+        host: host.as_deref(),
+    };
+    let (commit, committed_at) = match look(&payload, seat) {
+        Look::Nothing(why) => return Err(why),
+        Look::Take { commit, committed_at } => (commit, committed_at),
+    };
     team_set_ready(cmux_link::app_caller::signed_app_build(), payload.tree_key.as_deref(), |key| {
         let url = live::team_signed_url(&live::files_base(), key);
         live::get_small(&url, live::LIVE_MAX_BYTES).map(|body| body.is_some())

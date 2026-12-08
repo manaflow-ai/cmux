@@ -2536,8 +2536,35 @@ func (value *ClientFocusResult) UnmarshalJSON(data []byte) error {
 
 // ClosePaneRequest is the exact close-pane wire payload.
 type ClosePaneRequest struct {
-	EndTerminals *bool `json:"end_terminals,omitempty"`
-	Pane         ID    `json:"pane"`
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing  Presence[CloseSizingPolicy] `json:"-"`
+	EndTerminals *bool                       `json:"end_terminals,omitempty"`
+	Pane         ID                          `json:"pane"`
+}
+
+func (value ClosePaneRequest) MarshalJSON() ([]byte, error) {
+	type wire ClosePaneRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ClosePaneRequest.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *ClosePaneRequest) UnmarshalJSON(data []byte) error {
@@ -2545,14 +2572,16 @@ func (value *ClosePaneRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ClosePaneRequest: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
-		Pane         *ID                       `json:"pane"`
+		CloseSizing  Presence[CloseSizingPolicy] `json:"close_sizing"`
+		EndTerminals optionalNonNullJSON[bool]   `json:"end_terminals"`
+		Pane         *ID                         `json:"pane"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ClosePaneRequest: %w", err)
 	}
 	type wire ClosePaneRequest
 	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
 	if fields.EndTerminals.null {
 		return fmt.Errorf("decode ClosePaneRequest: non-nullable field end_terminals is null")
 	}
@@ -2570,7 +2599,34 @@ func (value *ClosePaneRequest) UnmarshalJSON(data []byte) error {
 type ClosePaneResult = EmptyResult
 
 type ClosePaneOptions struct {
-	EndTerminals *bool `json:"end_terminals,omitempty"`
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing  Presence[CloseSizingPolicy] `json:"-"`
+	EndTerminals *bool                       `json:"end_terminals,omitempty"`
+}
+
+func (value ClosePaneOptions) MarshalJSON() ([]byte, error) {
+	type wire ClosePaneOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ClosePaneOptions.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *ClosePaneOptions) UnmarshalJSON(data []byte) error {
@@ -2578,13 +2634,15 @@ func (value *ClosePaneOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ClosePaneOptions: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
+		CloseSizing  Presence[CloseSizingPolicy] `json:"close_sizing"`
+		EndTerminals optionalNonNullJSON[bool]   `json:"end_terminals"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ClosePaneOptions: %w", err)
 	}
 	type wire ClosePaneOptions
 	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
 	if fields.EndTerminals.null {
 		return fmt.Errorf("decode ClosePaneOptions: non-nullable field end_terminals is null")
 	}
@@ -2758,7 +2816,34 @@ func (value *CloseScreenGroupOptions) UnmarshalJSON(data []byte) error {
 
 // CloseSurfaceRequest is the exact close-surface wire payload.
 type CloseSurfaceRequest struct {
-	Surface ID `json:"surface"`
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing Presence[CloseSizingPolicy] `json:"-"`
+	Surface     ID                          `json:"surface"`
+}
+
+func (value CloseSurfaceRequest) MarshalJSON() ([]byte, error) {
+	type wire CloseSurfaceRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseSurfaceRequest.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *CloseSurfaceRequest) UnmarshalJSON(data []byte) error {
@@ -2766,13 +2851,15 @@ func (value *CloseSurfaceRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CloseSurfaceRequest: expected object")
 	}
 	var fields struct {
-		Surface *ID `json:"surface"`
+		CloseSizing Presence[CloseSizingPolicy] `json:"close_sizing"`
+		Surface     *ID                         `json:"surface"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CloseSurfaceRequest: %w", err)
 	}
 	type wire CloseSurfaceRequest
 	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
 	if fields.Surface == nil {
 		return fmt.Errorf("decode CloseSurfaceRequest: required field surface is missing or null")
 	}
@@ -2783,10 +2870,84 @@ func (value *CloseSurfaceRequest) UnmarshalJSON(data []byte) error {
 
 type CloseSurfaceResult = EmptyResult
 
+type CloseSurfaceOptions struct {
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing Presence[CloseSizingPolicy] `json:"-"`
+}
+
+func (value CloseSurfaceOptions) MarshalJSON() ([]byte, error) {
+	type wire CloseSurfaceOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseSurfaceOptions.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *CloseSurfaceOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode CloseSurfaceOptions: expected object")
+	}
+	var fields struct {
+		CloseSizing Presence[CloseSizingPolicy] `json:"close_sizing"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode CloseSurfaceOptions: %w", err)
+	}
+	type wire CloseSurfaceOptions
+	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
+	*value = CloseSurfaceOptions(decoded)
+	return nil
+}
+
 // CloseTabGroupRequest is the exact close-tab-group wire payload.
 type CloseTabGroupRequest struct {
-	EndTerminals *bool  `json:"end_terminals,omitempty"`
-	Group        string `json:"group"`
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing  Presence[CloseSizingPolicy] `json:"-"`
+	EndTerminals *bool                       `json:"end_terminals,omitempty"`
+	Group        string                      `json:"group"`
+}
+
+func (value CloseTabGroupRequest) MarshalJSON() ([]byte, error) {
+	type wire CloseTabGroupRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTabGroupRequest.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *CloseTabGroupRequest) UnmarshalJSON(data []byte) error {
@@ -2794,14 +2955,16 @@ func (value *CloseTabGroupRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CloseTabGroupRequest: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
-		Group        *string                   `json:"group"`
+		CloseSizing  Presence[CloseSizingPolicy] `json:"close_sizing"`
+		EndTerminals optionalNonNullJSON[bool]   `json:"end_terminals"`
+		Group        *string                     `json:"group"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CloseTabGroupRequest: %w", err)
 	}
 	type wire CloseTabGroupRequest
 	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
 	if fields.EndTerminals.null {
 		return fmt.Errorf("decode CloseTabGroupRequest: non-nullable field end_terminals is null")
 	}
@@ -2893,7 +3056,34 @@ func (value *CloseTabGroupResult) UnmarshalJSON(data []byte) error {
 }
 
 type CloseTabGroupOptions struct {
-	EndTerminals *bool `json:"end_terminals,omitempty"`
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing  Presence[CloseSizingPolicy] `json:"-"`
+	EndTerminals *bool                       `json:"end_terminals,omitempty"`
+}
+
+func (value CloseTabGroupOptions) MarshalJSON() ([]byte, error) {
+	type wire CloseTabGroupOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTabGroupOptions.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *CloseTabGroupOptions) UnmarshalJSON(data []byte) error {
@@ -2901,13 +3091,15 @@ func (value *CloseTabGroupOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CloseTabGroupOptions: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
+		CloseSizing  Presence[CloseSizingPolicy] `json:"close_sizing"`
+		EndTerminals optionalNonNullJSON[bool]   `json:"end_terminals"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CloseTabGroupOptions: %w", err)
 	}
 	type wire CloseTabGroupOptions
 	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
 	if fields.EndTerminals.null {
 		return fmt.Errorf("decode CloseTabGroupOptions: non-nullable field end_terminals is null")
 	}
@@ -2920,11 +3112,13 @@ func (value *CloseTabGroupOptions) UnmarshalJSON(data []byte) error {
 
 // CloseTabsRequest is the exact close-tabs wire payload.
 type CloseTabsRequest struct {
-	EndTerminals       *bool            `json:"end_terminals,omitempty"`
-	ExpectedGeneration Presence[string] `json:"-"`
-	ExpectedRevision   Presence[uint64] `json:"-"`
-	MutationID         Presence[string] `json:"-"`
-	Origin             Presence[string] `json:"-"`
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing        Presence[CloseSizingPolicy] `json:"-"`
+	EndTerminals       *bool                       `json:"end_terminals,omitempty"`
+	ExpectedGeneration Presence[string]            `json:"-"`
+	ExpectedRevision   Presence[uint64]            `json:"-"`
+	MutationID         Presence[string]            `json:"-"`
+	Origin             Presence[string]            `json:"-"`
 	// The close is not recorded in the closed history (session_end).
 	Reason      Presence[CloseReason] `json:"-"`
 	Surfaces    []TabRef              `json:"surfaces"`
@@ -2940,6 +3134,18 @@ func (value CloseTabsRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTabsRequest.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
 	}
 	if value.ExpectedGeneration.IsAbsent() {
 		delete(object, "expected_generation")
@@ -3021,20 +3227,22 @@ func (value *CloseTabsRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CloseTabsRequest: expected object")
 	}
 	var fields struct {
-		EndTerminals       optionalNonNullJSON[bool] `json:"end_terminals"`
-		ExpectedGeneration Presence[string]          `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]          `json:"expected_revision"`
-		MutationID         Presence[string]          `json:"mutation_id"`
-		Origin             Presence[string]          `json:"origin"`
-		Reason             Presence[CloseReason]     `json:"reason"`
-		Surfaces           *[]TabRef                 `json:"surfaces"`
-		Transaction        Presence[string]          `json:"transaction"`
+		CloseSizing        Presence[CloseSizingPolicy] `json:"close_sizing"`
+		EndTerminals       optionalNonNullJSON[bool]   `json:"end_terminals"`
+		ExpectedGeneration Presence[string]            `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
+		MutationID         Presence[string]            `json:"mutation_id"`
+		Origin             Presence[string]            `json:"origin"`
+		Reason             Presence[CloseReason]       `json:"reason"`
+		Surfaces           *[]TabRef                   `json:"surfaces"`
+		Transaction        Presence[string]            `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CloseTabsRequest: %w", err)
 	}
 	type wire CloseTabsRequest
 	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
 	if fields.EndTerminals.null {
 		return fmt.Errorf("decode CloseTabsRequest: non-nullable field end_terminals is null")
 	}
@@ -3058,11 +3266,13 @@ func (value *CloseTabsRequest) UnmarshalJSON(data []byte) error {
 type CloseTabsResult = JSONValue
 
 type CloseTabsOptions struct {
-	EndTerminals       *bool            `json:"end_terminals,omitempty"`
-	ExpectedGeneration Presence[string] `json:"-"`
-	ExpectedRevision   Presence[uint64] `json:"-"`
-	MutationID         Presence[string] `json:"-"`
-	Origin             Presence[string] `json:"-"`
+	// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+	CloseSizing        Presence[CloseSizingPolicy] `json:"-"`
+	EndTerminals       *bool                       `json:"end_terminals,omitempty"`
+	ExpectedGeneration Presence[string]            `json:"-"`
+	ExpectedRevision   Presence[uint64]            `json:"-"`
+	MutationID         Presence[string]            `json:"-"`
+	Origin             Presence[string]            `json:"-"`
 	// The close is not recorded in the closed history (session_end).
 	Reason      Presence[CloseReason] `json:"-"`
 	Transaction Presence[string]      `json:"-"`
@@ -3077,6 +3287,18 @@ func (value CloseTabsOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.CloseSizing.IsAbsent() {
+		delete(object, "close_sizing")
+	} else if value.CloseSizing.IsNull() {
+		object["close_sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.CloseSizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode CloseTabsOptions.CloseSizing: %w", err)
+		}
+		object["close_sizing"] = encodedField
 	}
 	if value.ExpectedGeneration.IsAbsent() {
 		delete(object, "expected_generation")
@@ -3158,19 +3380,21 @@ func (value *CloseTabsOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode CloseTabsOptions: expected object")
 	}
 	var fields struct {
-		EndTerminals       optionalNonNullJSON[bool] `json:"end_terminals"`
-		ExpectedGeneration Presence[string]          `json:"expected_generation"`
-		ExpectedRevision   Presence[uint64]          `json:"expected_revision"`
-		MutationID         Presence[string]          `json:"mutation_id"`
-		Origin             Presence[string]          `json:"origin"`
-		Reason             Presence[CloseReason]     `json:"reason"`
-		Transaction        Presence[string]          `json:"transaction"`
+		CloseSizing        Presence[CloseSizingPolicy] `json:"close_sizing"`
+		EndTerminals       optionalNonNullJSON[bool]   `json:"end_terminals"`
+		ExpectedGeneration Presence[string]            `json:"expected_generation"`
+		ExpectedRevision   Presence[uint64]            `json:"expected_revision"`
+		MutationID         Presence[string]            `json:"mutation_id"`
+		Origin             Presence[string]            `json:"origin"`
+		Reason             Presence[CloseReason]       `json:"reason"`
+		Transaction        Presence[string]            `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode CloseTabsOptions: %w", err)
 	}
 	type wire CloseTabsOptions
 	var decoded wire
+	decoded.CloseSizing = fields.CloseSizing
 	if fields.EndTerminals.null {
 		return fmt.Errorf("decode CloseTabsOptions: non-nullable field end_terminals is null")
 	}
@@ -17076,6 +17300,107 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 
 type ListWorkspacesResult = Tree
 
+// LiveAutoRequest is the exact live-auto wire payload.
+type LiveAutoRequest struct {
+	Op       string           `json:"op"`
+	Worktree Presence[string] `json:"-"`
+}
+
+func (value LiveAutoRequest) MarshalJSON() ([]byte, error) {
+	type wire LiveAutoRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Worktree.IsAbsent() {
+		delete(object, "worktree")
+	} else if value.Worktree.IsNull() {
+		object["worktree"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Worktree.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode LiveAutoRequest.Worktree: %w", err)
+		}
+		object["worktree"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *LiveAutoRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode LiveAutoRequest: expected object")
+	}
+	var fields struct {
+		Op       *string          `json:"op"`
+		Worktree Presence[string] `json:"worktree"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode LiveAutoRequest: %w", err)
+	}
+	type wire LiveAutoRequest
+	var decoded wire
+	if fields.Op == nil {
+		return fmt.Errorf("decode LiveAutoRequest: required field op is missing or null")
+	}
+	decoded.Op = *fields.Op
+	decoded.Worktree = fields.Worktree
+	*value = LiveAutoRequest(decoded)
+	return nil
+}
+
+type LiveAutoResult = JSONValue
+
+type LiveAutoOptions struct {
+	Worktree Presence[string] `json:"-"`
+}
+
+func (value LiveAutoOptions) MarshalJSON() ([]byte, error) {
+	type wire LiveAutoOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Worktree.IsAbsent() {
+		delete(object, "worktree")
+	} else if value.Worktree.IsNull() {
+		object["worktree"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Worktree.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode LiveAutoOptions.Worktree: %w", err)
+		}
+		object["worktree"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *LiveAutoOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode LiveAutoOptions: expected object")
+	}
+	var fields struct {
+		Worktree Presence[string] `json:"worktree"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode LiveAutoOptions: %w", err)
+	}
+	type wire LiveAutoOptions
+	var decoded wire
+	decoded.Worktree = fields.Worktree
+	*value = LiveAutoOptions(decoded)
+	return nil
+}
+
 // MachineListeningTcpRequest is the exact machine-listening-tcp wire payload.
 type MachineListeningTcpRequest struct {
 }
@@ -18488,11 +18813,13 @@ func (value *MoveTabGroupToNewWorkspaceOptions) UnmarshalJSON(data []byte) error
 
 // MoveTabGroupToSplitRequest is the exact move-tab-group-to-split wire payload.
 type MoveTabGroupToSplitRequest struct {
-	Edge        string            `json:"edge"`
-	Group       string            `json:"group"`
-	Pane        PaneRef           `json:"pane"`
-	Ratio       Presence[float32] `json:"-"`
-	Transaction Presence[string]  `json:"-"`
+	Edge  string            `json:"edge"`
+	Group string            `json:"group"`
+	Pane  PaneRef           `json:"pane"`
+	Ratio Presence[float32] `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing      Presence[SplitSizingPolicy] `json:"-"`
+	Transaction Presence[string]            `json:"-"`
 }
 
 func (value MoveTabGroupToSplitRequest) MarshalJSON() ([]byte, error) {
@@ -18517,6 +18844,18 @@ func (value MoveTabGroupToSplitRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["ratio"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabGroupToSplitRequest.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
 	} else if value.Transaction.IsNull() {
@@ -18537,11 +18876,12 @@ func (value *MoveTabGroupToSplitRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode MoveTabGroupToSplitRequest: expected object")
 	}
 	var fields struct {
-		Edge        *string           `json:"edge"`
-		Group       *string           `json:"group"`
-		Pane        *PaneRef          `json:"pane"`
-		Ratio       Presence[float32] `json:"ratio"`
-		Transaction Presence[string]  `json:"transaction"`
+		Edge        *string                     `json:"edge"`
+		Group       *string                     `json:"group"`
+		Pane        *PaneRef                    `json:"pane"`
+		Ratio       Presence[float32]           `json:"ratio"`
+		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
+		Transaction Presence[string]            `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode MoveTabGroupToSplitRequest: %w", err)
@@ -18561,6 +18901,7 @@ func (value *MoveTabGroupToSplitRequest) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Pane = *fields.Pane
 	decoded.Ratio = fields.Ratio
+	decoded.Sizing = fields.Sizing
 	decoded.Transaction = fields.Transaction
 	*value = MoveTabGroupToSplitRequest(decoded)
 	return nil
@@ -18569,8 +18910,10 @@ func (value *MoveTabGroupToSplitRequest) UnmarshalJSON(data []byte) error {
 type MoveTabGroupToSplitResult = TabGroupOutcome
 
 type MoveTabGroupToSplitOptions struct {
-	Ratio       Presence[float32] `json:"-"`
-	Transaction Presence[string]  `json:"-"`
+	Ratio Presence[float32] `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing      Presence[SplitSizingPolicy] `json:"-"`
+	Transaction Presence[string]            `json:"-"`
 }
 
 func (value MoveTabGroupToSplitOptions) MarshalJSON() ([]byte, error) {
@@ -18595,6 +18938,18 @@ func (value MoveTabGroupToSplitOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["ratio"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabGroupToSplitOptions.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
 	} else if value.Transaction.IsNull() {
@@ -18615,8 +18970,9 @@ func (value *MoveTabGroupToSplitOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode MoveTabGroupToSplitOptions: expected object")
 	}
 	var fields struct {
-		Ratio       Presence[float32] `json:"ratio"`
-		Transaction Presence[string]  `json:"transaction"`
+		Ratio       Presence[float32]           `json:"ratio"`
+		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
+		Transaction Presence[string]            `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode MoveTabGroupToSplitOptions: %w", err)
@@ -18624,6 +18980,7 @@ func (value *MoveTabGroupToSplitOptions) UnmarshalJSON(data []byte) error {
 	type wire MoveTabGroupToSplitOptions
 	var decoded wire
 	decoded.Ratio = fields.Ratio
+	decoded.Sizing = fields.Sizing
 	decoded.Transaction = fields.Transaction
 	*value = MoveTabGroupToSplitOptions(decoded)
 	return nil
@@ -19149,13 +19506,16 @@ func (value *MoveTabToNewWorkspaceOptions) UnmarshalJSON(data []byte) error {
 
 // MoveTabToSplitRequest is the exact move-tab-to-split wire payload.
 type MoveTabToSplitRequest struct {
-	Edge        string                 `json:"edge"`
-	KeepFocus   *bool                  `json:"keep_focus,omitempty"`
-	Pane        ID                     `json:"pane"`
-	Ratio       Presence[float32]      `json:"-"`
-	Respawn     Presence[SplitRespawn] `json:"-"`
-	Surface     ID                     `json:"surface"`
-	Transaction Presence[string]       `json:"-"`
+	Edge      string                 `json:"edge"`
+	KeepFocus *bool                  `json:"keep_focus,omitempty"`
+	Pane      ID                     `json:"pane"`
+	PaneID    Presence[string]       `json:"-"`
+	Ratio     Presence[float32]      `json:"-"`
+	Respawn   Presence[SplitRespawn] `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing      Presence[SplitSizingPolicy] `json:"-"`
+	Surface     ID                          `json:"surface"`
+	Transaction Presence[string]            `json:"-"`
 }
 
 func (value MoveTabToSplitRequest) MarshalJSON() ([]byte, error) {
@@ -19167,6 +19527,18 @@ func (value MoveTabToSplitRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.PaneID.IsAbsent() {
+		delete(object, "pane_id")
+	} else if value.PaneID.IsNull() {
+		object["pane_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PaneID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitRequest.PaneID: %w", err)
+		}
+		object["pane_id"] = encodedField
 	}
 	if value.Ratio.IsAbsent() {
 		delete(object, "ratio")
@@ -19192,6 +19564,18 @@ func (value MoveTabToSplitRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["respawn"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitRequest.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
 	} else if value.Transaction.IsNull() {
@@ -19212,13 +19596,15 @@ func (value *MoveTabToSplitRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode MoveTabToSplitRequest: expected object")
 	}
 	var fields struct {
-		Edge        *string                   `json:"edge"`
-		KeepFocus   optionalNonNullJSON[bool] `json:"keep_focus"`
-		Pane        *ID                       `json:"pane"`
-		Ratio       Presence[float32]         `json:"ratio"`
-		Respawn     Presence[SplitRespawn]    `json:"respawn"`
-		Surface     *ID                       `json:"surface"`
-		Transaction Presence[string]          `json:"transaction"`
+		Edge        *string                     `json:"edge"`
+		KeepFocus   optionalNonNullJSON[bool]   `json:"keep_focus"`
+		Pane        *ID                         `json:"pane"`
+		PaneID      Presence[string]            `json:"pane_id"`
+		Ratio       Presence[float32]           `json:"ratio"`
+		Respawn     Presence[SplitRespawn]      `json:"respawn"`
+		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
+		Surface     *ID                         `json:"surface"`
+		Transaction Presence[string]            `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode MoveTabToSplitRequest: %w", err)
@@ -19239,8 +19625,10 @@ func (value *MoveTabToSplitRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode MoveTabToSplitRequest: required field pane is missing or null")
 	}
 	decoded.Pane = *fields.Pane
+	decoded.PaneID = fields.PaneID
 	decoded.Ratio = fields.Ratio
 	decoded.Respawn = fields.Respawn
+	decoded.Sizing = fields.Sizing
 	if fields.Surface == nil {
 		return fmt.Errorf("decode MoveTabToSplitRequest: required field surface is missing or null")
 	}
@@ -19253,10 +19641,13 @@ func (value *MoveTabToSplitRequest) UnmarshalJSON(data []byte) error {
 type MoveTabToSplitResult = JSONValue
 
 type MoveTabToSplitOptions struct {
-	KeepFocus   *bool                  `json:"keep_focus,omitempty"`
-	Ratio       Presence[float32]      `json:"-"`
-	Respawn     Presence[SplitRespawn] `json:"-"`
-	Transaction Presence[string]       `json:"-"`
+	KeepFocus *bool                  `json:"keep_focus,omitempty"`
+	PaneID    Presence[string]       `json:"-"`
+	Ratio     Presence[float32]      `json:"-"`
+	Respawn   Presence[SplitRespawn] `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing      Presence[SplitSizingPolicy] `json:"-"`
+	Transaction Presence[string]            `json:"-"`
 }
 
 func (value MoveTabToSplitOptions) MarshalJSON() ([]byte, error) {
@@ -19268,6 +19659,18 @@ func (value MoveTabToSplitOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.PaneID.IsAbsent() {
+		delete(object, "pane_id")
+	} else if value.PaneID.IsNull() {
+		object["pane_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PaneID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitOptions.PaneID: %w", err)
+		}
+		object["pane_id"] = encodedField
 	}
 	if value.Ratio.IsAbsent() {
 		delete(object, "ratio")
@@ -19293,6 +19696,18 @@ func (value MoveTabToSplitOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["respawn"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode MoveTabToSplitOptions.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
 	} else if value.Transaction.IsNull() {
@@ -19313,10 +19728,12 @@ func (value *MoveTabToSplitOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode MoveTabToSplitOptions: expected object")
 	}
 	var fields struct {
-		KeepFocus   optionalNonNullJSON[bool] `json:"keep_focus"`
-		Ratio       Presence[float32]         `json:"ratio"`
-		Respawn     Presence[SplitRespawn]    `json:"respawn"`
-		Transaction Presence[string]          `json:"transaction"`
+		KeepFocus   optionalNonNullJSON[bool]   `json:"keep_focus"`
+		PaneID      Presence[string]            `json:"pane_id"`
+		Ratio       Presence[float32]           `json:"ratio"`
+		Respawn     Presence[SplitRespawn]      `json:"respawn"`
+		Sizing      Presence[SplitSizingPolicy] `json:"sizing"`
+		Transaction Presence[string]            `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode MoveTabToSplitOptions: %w", err)
@@ -19329,8 +19746,10 @@ func (value *MoveTabToSplitOptions) UnmarshalJSON(data []byte) error {
 	if fields.KeepFocus.set {
 		decoded.KeepFocus = &fields.KeepFocus.value
 	}
+	decoded.PaneID = fields.PaneID
 	decoded.Ratio = fields.Ratio
 	decoded.Respawn = fields.Respawn
+	decoded.Sizing = fields.Sizing
 	decoded.Transaction = fields.Transaction
 	*value = MoveTabToSplitOptions(decoded)
 	return nil
@@ -24675,6 +25094,99 @@ func (value *ProcessInfoRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ProgramResumeRecordsRequest is the exact program-resume-records wire payload.
+type ProgramResumeRecordsRequest struct {
+	TerminalID Presence[string] `json:"-"`
+}
+
+func (value ProgramResumeRecordsRequest) MarshalJSON() ([]byte, error) {
+	type wire ProgramResumeRecordsRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecordsRequest.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ProgramResumeRecordsRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecordsRequest: expected object")
+	}
+	var fields struct {
+		TerminalID Presence[string] `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecordsRequest: %w", err)
+	}
+	type wire ProgramResumeRecordsRequest
+	var decoded wire
+	decoded.TerminalID = fields.TerminalID
+	*value = ProgramResumeRecordsRequest(decoded)
+	return nil
+}
+
+type ProgramResumeRecordsOptions struct {
+	TerminalID Presence[string] `json:"-"`
+}
+
+func (value ProgramResumeRecordsOptions) MarshalJSON() ([]byte, error) {
+	type wire ProgramResumeRecordsOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.TerminalID.IsAbsent() {
+		delete(object, "terminal_id")
+	} else if value.TerminalID.IsNull() {
+		object["terminal_id"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.TerminalID.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecordsOptions.TerminalID: %w", err)
+		}
+		object["terminal_id"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ProgramResumeRecordsOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecordsOptions: expected object")
+	}
+	var fields struct {
+		TerminalID Presence[string] `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecordsOptions: %w", err)
+	}
+	type wire ProgramResumeRecordsOptions
+	var decoded wire
+	decoded.TerminalID = fields.TerminalID
+	*value = ProgramResumeRecordsOptions(decoded)
+	return nil
+}
+
 // PutBlobRequest is the exact put-blob wire payload.
 type PutBlobRequest struct {
 	Data      string `json:"data"`
@@ -25559,6 +26071,116 @@ func (value *ReattachViewOptions) UnmarshalJSON(data []byte) error {
 	var decoded wire
 	decoded.Counts = fields.Counts
 	*value = ReattachViewOptions(decoded)
+	return nil
+}
+
+// RecordNotificationDeliveryRequest is the exact record-notification-delivery wire payload.
+type RecordNotificationDeliveryRequest struct {
+	// shown or suppressed.
+	Desktop      string `json:"desktop"`
+	Notification uint64 `json:"notification"`
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryRequest) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryRequest.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: expected object")
+	}
+	var fields struct {
+		Desktop      *string          `json:"desktop"`
+		Notification *uint64          `json:"notification"`
+		Reason       Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: %w", err)
+	}
+	type wire RecordNotificationDeliveryRequest
+	var decoded wire
+	if fields.Desktop == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field desktop is missing or null")
+	}
+	decoded.Desktop = *fields.Desktop
+	if fields.Notification == nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryRequest: required field notification is missing or null")
+	}
+	decoded.Notification = *fields.Notification
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryRequest(decoded)
+	return nil
+}
+
+type RecordNotificationDeliveryResult = JSONValue
+
+type RecordNotificationDeliveryOptions struct {
+	// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+	Reason Presence[string] `json:"-"`
+}
+
+func (value RecordNotificationDeliveryOptions) MarshalJSON() ([]byte, error) {
+	type wire RecordNotificationDeliveryOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.Reason.IsAbsent() {
+		delete(object, "reason")
+	} else if value.Reason.IsNull() {
+		object["reason"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Reason.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode RecordNotificationDeliveryOptions.Reason: %w", err)
+		}
+		object["reason"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *RecordNotificationDeliveryOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: expected object")
+	}
+	var fields struct {
+		Reason Presence[string] `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode RecordNotificationDeliveryOptions: %w", err)
+	}
+	type wire RecordNotificationDeliveryOptions
+	var decoded wire
+	decoded.Reason = fields.Reason
+	*value = RecordNotificationDeliveryOptions(decoded)
 	return nil
 }
 
@@ -30330,8 +30952,35 @@ func (value *SetHostSizePolicyRequest) UnmarshalJSON(data []byte) error {
 
 // SetLayoutSizesRequest is the exact set-layout-sizes wire payload.
 type SetLayoutSizesRequest struct {
-	Transaction uint64            `json:"transaction"`
-	Values      []LayoutSizeValue `json:"values"`
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64]  `json:"-"`
+	Transaction            uint64            `json:"transaction"`
+	Values                 []LayoutSizeValue `json:"values"`
+}
+
+func (value SetLayoutSizesRequest) MarshalJSON() ([]byte, error) {
+	type wire SetLayoutSizesRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetLayoutSizesRequest.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
+	}
+	return json.Marshal(object)
 }
 
 func (value *SetLayoutSizesRequest) UnmarshalJSON(data []byte) error {
@@ -30339,14 +30988,16 @@ func (value *SetLayoutSizesRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetLayoutSizesRequest: expected object")
 	}
 	var fields struct {
-		Transaction *uint64            `json:"transaction"`
-		Values      *[]LayoutSizeValue `json:"values"`
+		ExpectedLayoutRevision Presence[uint64]   `json:"expected_layout_revision"`
+		Transaction            *uint64            `json:"transaction"`
+		Values                 *[]LayoutSizeValue `json:"values"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SetLayoutSizesRequest: %w", err)
 	}
 	type wire SetLayoutSizesRequest
 	var decoded wire
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
 	if fields.Transaction == nil {
 		return fmt.Errorf("decode SetLayoutSizesRequest: required field transaction is missing or null")
 	}
@@ -30360,6 +31011,53 @@ func (value *SetLayoutSizesRequest) UnmarshalJSON(data []byte) error {
 }
 
 type SetLayoutSizesResult = EmptyResult
+
+type SetLayoutSizesOptions struct {
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64] `json:"-"`
+}
+
+func (value SetLayoutSizesOptions) MarshalJSON() ([]byte, error) {
+	type wire SetLayoutSizesOptions
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetLayoutSizesOptions.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *SetLayoutSizesOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode SetLayoutSizesOptions: expected object")
+	}
+	var fields struct {
+		ExpectedLayoutRevision Presence[uint64] `json:"expected_layout_revision"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode SetLayoutSizesOptions: %w", err)
+	}
+	type wire SetLayoutSizesOptions
+	var decoded wire
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
+	*value = SetLayoutSizesOptions(decoded)
+	return nil
+}
 
 // SetPersonalTerminalRequest is the exact set-personal-terminal wire payload.
 type SetPersonalTerminalRequest struct {
@@ -30769,10 +31467,12 @@ type SetRatioResult = EmptyResult
 
 // SetRowHeightsRequest is the exact set-row-heights wire payload.
 type SetRowHeightsRequest struct {
-	Column      ID               `json:"column"`
-	Fit         *bool            `json:"fit,omitempty"`
-	Heights     []RowHeight      `json:"heights"`
-	Transaction Presence[uint64] `json:"-"`
+	Column ID `json:"column"`
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64] `json:"-"`
+	Fit                    *bool            `json:"fit,omitempty"`
+	Heights                []RowHeight      `json:"heights"`
+	Transaction            Presence[uint64] `json:"-"`
 }
 
 func (value SetRowHeightsRequest) MarshalJSON() ([]byte, error) {
@@ -30784,6 +31484,18 @@ func (value SetRowHeightsRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetRowHeightsRequest.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
 	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
@@ -30805,10 +31517,11 @@ func (value *SetRowHeightsRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetRowHeightsRequest: expected object")
 	}
 	var fields struct {
-		Column      *ID                       `json:"column"`
-		Fit         optionalNonNullJSON[bool] `json:"fit"`
-		Heights     *[]RowHeight              `json:"heights"`
-		Transaction Presence[uint64]          `json:"transaction"`
+		Column                 *ID                       `json:"column"`
+		ExpectedLayoutRevision Presence[uint64]          `json:"expected_layout_revision"`
+		Fit                    optionalNonNullJSON[bool] `json:"fit"`
+		Heights                *[]RowHeight              `json:"heights"`
+		Transaction            Presence[uint64]          `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SetRowHeightsRequest: %w", err)
@@ -30819,6 +31532,7 @@ func (value *SetRowHeightsRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetRowHeightsRequest: required field column is missing or null")
 	}
 	decoded.Column = *fields.Column
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
 	if fields.Fit.null {
 		return fmt.Errorf("decode SetRowHeightsRequest: non-nullable field fit is null")
 	}
@@ -30837,8 +31551,10 @@ func (value *SetRowHeightsRequest) UnmarshalJSON(data []byte) error {
 type SetRowHeightsResult = JSONValue
 
 type SetRowHeightsOptions struct {
-	Fit         *bool            `json:"fit,omitempty"`
-	Transaction Presence[uint64] `json:"-"`
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64] `json:"-"`
+	Fit                    *bool            `json:"fit,omitempty"`
+	Transaction            Presence[uint64] `json:"-"`
 }
 
 func (value SetRowHeightsOptions) MarshalJSON() ([]byte, error) {
@@ -30850,6 +31566,18 @@ func (value SetRowHeightsOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetRowHeightsOptions.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
 	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
@@ -30871,14 +31599,16 @@ func (value *SetRowHeightsOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetRowHeightsOptions: expected object")
 	}
 	var fields struct {
-		Fit         optionalNonNullJSON[bool] `json:"fit"`
-		Transaction Presence[uint64]          `json:"transaction"`
+		ExpectedLayoutRevision Presence[uint64]          `json:"expected_layout_revision"`
+		Fit                    optionalNonNullJSON[bool] `json:"fit"`
+		Transaction            Presence[uint64]          `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SetRowHeightsOptions: %w", err)
 	}
 	type wire SetRowHeightsOptions
 	var decoded wire
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
 	if fields.Fit.null {
 		return fmt.Errorf("decode SetRowHeightsOptions: non-nullable field fit is null")
 	}
@@ -31488,9 +32218,11 @@ func (value *SetSizePolicyOptions) UnmarshalJSON(data []byte) error {
 
 // SetSplitRatioRequest is the exact set-split-ratio wire payload.
 type SetSplitRatioRequest struct {
-	Ratio       float32          `json:"ratio"`
-	Split       ID               `json:"split"`
-	Transaction Presence[uint64] `json:"-"`
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64] `json:"-"`
+	Ratio                  float32          `json:"ratio"`
+	Split                  ID               `json:"split"`
+	Transaction            Presence[uint64] `json:"-"`
 }
 
 func (value SetSplitRatioRequest) MarshalJSON() ([]byte, error) {
@@ -31502,6 +32234,18 @@ func (value SetSplitRatioRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetSplitRatioRequest.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
 	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
@@ -31523,15 +32267,17 @@ func (value *SetSplitRatioRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetSplitRatioRequest: expected object")
 	}
 	var fields struct {
-		Ratio       *float32         `json:"ratio"`
-		Split       *ID              `json:"split"`
-		Transaction Presence[uint64] `json:"transaction"`
+		ExpectedLayoutRevision Presence[uint64] `json:"expected_layout_revision"`
+		Ratio                  *float32         `json:"ratio"`
+		Split                  *ID              `json:"split"`
+		Transaction            Presence[uint64] `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SetSplitRatioRequest: %w", err)
 	}
 	type wire SetSplitRatioRequest
 	var decoded wire
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
 	if fields.Ratio == nil {
 		return fmt.Errorf("decode SetSplitRatioRequest: required field ratio is missing or null")
 	}
@@ -31548,7 +32294,9 @@ func (value *SetSplitRatioRequest) UnmarshalJSON(data []byte) error {
 type SetSplitRatioResult = EmptyResult
 
 type SetSplitRatioOptions struct {
-	Transaction Presence[uint64] `json:"-"`
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64] `json:"-"`
+	Transaction            Presence[uint64] `json:"-"`
 }
 
 func (value SetSplitRatioOptions) MarshalJSON() ([]byte, error) {
@@ -31560,6 +32308,18 @@ func (value SetSplitRatioOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetSplitRatioOptions.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
 	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
@@ -31581,13 +32341,15 @@ func (value *SetSplitRatioOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetSplitRatioOptions: expected object")
 	}
 	var fields struct {
-		Transaction Presence[uint64] `json:"transaction"`
+		ExpectedLayoutRevision Presence[uint64] `json:"expected_layout_revision"`
+		Transaction            Presence[uint64] `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SetSplitRatioOptions: %w", err)
 	}
 	type wire SetSplitRatioOptions
 	var decoded wire
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
 	decoded.Transaction = fields.Transaction
 	*value = SetSplitRatioOptions(decoded)
 	return nil
@@ -32140,9 +32902,11 @@ func (value *SetTerminalTailPinOptions) UnmarshalJSON(data []byte) error {
 
 // SetViewportPaneWidthRequest is the exact set-viewport-pane-width wire payload.
 type SetViewportPaneWidthRequest struct {
-	Pane        ID               `json:"pane"`
-	Transaction Presence[uint64] `json:"-"`
-	Width       float32          `json:"width"`
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64] `json:"-"`
+	Pane                   ID               `json:"pane"`
+	Transaction            Presence[uint64] `json:"-"`
+	Width                  float32          `json:"width"`
 }
 
 func (value SetViewportPaneWidthRequest) MarshalJSON() ([]byte, error) {
@@ -32154,6 +32918,18 @@ func (value SetViewportPaneWidthRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetViewportPaneWidthRequest.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
 	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
@@ -32175,15 +32951,17 @@ func (value *SetViewportPaneWidthRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetViewportPaneWidthRequest: expected object")
 	}
 	var fields struct {
-		Pane        *ID              `json:"pane"`
-		Transaction Presence[uint64] `json:"transaction"`
-		Width       *float32         `json:"width"`
+		ExpectedLayoutRevision Presence[uint64] `json:"expected_layout_revision"`
+		Pane                   *ID              `json:"pane"`
+		Transaction            Presence[uint64] `json:"transaction"`
+		Width                  *float32         `json:"width"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SetViewportPaneWidthRequest: %w", err)
 	}
 	type wire SetViewportPaneWidthRequest
 	var decoded wire
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
 	if fields.Pane == nil {
 		return fmt.Errorf("decode SetViewportPaneWidthRequest: required field pane is missing or null")
 	}
@@ -32200,7 +32978,9 @@ func (value *SetViewportPaneWidthRequest) UnmarshalJSON(data []byte) error {
 type SetViewportPaneWidthResult = ViewportPaneWidthResult
 
 type SetViewportPaneWidthOptions struct {
-	Transaction Presence[uint64] `json:"-"`
+	// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+	ExpectedLayoutRevision Presence[uint64] `json:"-"`
+	Transaction            Presence[uint64] `json:"-"`
 }
 
 func (value SetViewportPaneWidthOptions) MarshalJSON() ([]byte, error) {
@@ -32212,6 +32992,18 @@ func (value SetViewportPaneWidthOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.ExpectedLayoutRevision.IsAbsent() {
+		delete(object, "expected_layout_revision")
+	} else if value.ExpectedLayoutRevision.IsNull() {
+		object["expected_layout_revision"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExpectedLayoutRevision.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SetViewportPaneWidthOptions.ExpectedLayoutRevision: %w", err)
+		}
+		object["expected_layout_revision"] = encodedField
 	}
 	if value.Transaction.IsAbsent() {
 		delete(object, "transaction")
@@ -32233,13 +33025,15 @@ func (value *SetViewportPaneWidthOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode SetViewportPaneWidthOptions: expected object")
 	}
 	var fields struct {
-		Transaction Presence[uint64] `json:"transaction"`
+		ExpectedLayoutRevision Presence[uint64] `json:"expected_layout_revision"`
+		Transaction            Presence[uint64] `json:"transaction"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode SetViewportPaneWidthOptions: %w", err)
 	}
 	type wire SetViewportPaneWidthOptions
 	var decoded wire
+	decoded.ExpectedLayoutRevision = fields.ExpectedLayoutRevision
 	decoded.Transaction = fields.Transaction
 	*value = SetViewportPaneWidthOptions(decoded)
 	return nil
@@ -33004,13 +33798,14 @@ type ShellStopResult = JSONValue
 
 // ShutdownDaemonRequest is the exact shutdown-daemon wire payload.
 type ShutdownDaemonRequest struct {
-	EndTerminals *bool          `json:"end_terminals,omitempty"`
-	Force        *bool          `json:"force,omitempty"`
-	Generation   string         `json:"generation"`
-	IfIdle       *bool          `json:"if_idle,omitempty"`
-	KeepLayout   *bool          `json:"keep_layout,omitempty"`
-	PID          uint32         `json:"pid"`
-	Restart      Presence[bool] `json:"-"`
+	EndTerminals   *bool            `json:"end_terminals,omitempty"`
+	Force          *bool            `json:"force,omitempty"`
+	Generation     string           `json:"generation"`
+	HandListenerTo Presence[string] `json:"-"`
+	IfIdle         *bool            `json:"if_idle,omitempty"`
+	KeepLayout     *bool            `json:"keep_layout,omitempty"`
+	PID            uint32           `json:"pid"`
+	Restart        Presence[bool]   `json:"-"`
 }
 
 func (value ShutdownDaemonRequest) MarshalJSON() ([]byte, error) {
@@ -33022,6 +33817,18 @@ func (value ShutdownDaemonRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.HandListenerTo.IsAbsent() {
+		delete(object, "hand_listener_to")
+	} else if value.HandListenerTo.IsNull() {
+		object["hand_listener_to"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.HandListenerTo.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ShutdownDaemonRequest.HandListenerTo: %w", err)
+		}
+		object["hand_listener_to"] = encodedField
 	}
 	if value.Restart.IsAbsent() {
 		delete(object, "restart")
@@ -33043,13 +33850,14 @@ func (value *ShutdownDaemonRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ShutdownDaemonRequest: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
-		Force        optionalNonNullJSON[bool] `json:"force"`
-		Generation   *string                   `json:"generation"`
-		IfIdle       optionalNonNullJSON[bool] `json:"if_idle"`
-		KeepLayout   optionalNonNullJSON[bool] `json:"keep_layout"`
-		PID          *uint32                   `json:"pid"`
-		Restart      Presence[bool]            `json:"restart"`
+		EndTerminals   optionalNonNullJSON[bool] `json:"end_terminals"`
+		Force          optionalNonNullJSON[bool] `json:"force"`
+		Generation     *string                   `json:"generation"`
+		HandListenerTo Presence[string]          `json:"hand_listener_to"`
+		IfIdle         optionalNonNullJSON[bool] `json:"if_idle"`
+		KeepLayout     optionalNonNullJSON[bool] `json:"keep_layout"`
+		PID            *uint32                   `json:"pid"`
+		Restart        Presence[bool]            `json:"restart"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ShutdownDaemonRequest: %w", err)
@@ -33072,6 +33880,7 @@ func (value *ShutdownDaemonRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ShutdownDaemonRequest: required field generation is missing or null")
 	}
 	decoded.Generation = *fields.Generation
+	decoded.HandListenerTo = fields.HandListenerTo
 	if fields.IfIdle.null {
 		return fmt.Errorf("decode ShutdownDaemonRequest: non-nullable field if_idle is null")
 	}
@@ -33094,11 +33903,12 @@ func (value *ShutdownDaemonRequest) UnmarshalJSON(data []byte) error {
 }
 
 type ShutdownDaemonOptions struct {
-	EndTerminals *bool          `json:"end_terminals,omitempty"`
-	Force        *bool          `json:"force,omitempty"`
-	IfIdle       *bool          `json:"if_idle,omitempty"`
-	KeepLayout   *bool          `json:"keep_layout,omitempty"`
-	Restart      Presence[bool] `json:"-"`
+	EndTerminals   *bool            `json:"end_terminals,omitempty"`
+	Force          *bool            `json:"force,omitempty"`
+	HandListenerTo Presence[string] `json:"-"`
+	IfIdle         *bool            `json:"if_idle,omitempty"`
+	KeepLayout     *bool            `json:"keep_layout,omitempty"`
+	Restart        Presence[bool]   `json:"-"`
 }
 
 func (value ShutdownDaemonOptions) MarshalJSON() ([]byte, error) {
@@ -33110,6 +33920,18 @@ func (value ShutdownDaemonOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.HandListenerTo.IsAbsent() {
+		delete(object, "hand_listener_to")
+	} else if value.HandListenerTo.IsNull() {
+		object["hand_listener_to"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.HandListenerTo.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ShutdownDaemonOptions.HandListenerTo: %w", err)
+		}
+		object["hand_listener_to"] = encodedField
 	}
 	if value.Restart.IsAbsent() {
 		delete(object, "restart")
@@ -33131,11 +33953,12 @@ func (value *ShutdownDaemonOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ShutdownDaemonOptions: expected object")
 	}
 	var fields struct {
-		EndTerminals optionalNonNullJSON[bool] `json:"end_terminals"`
-		Force        optionalNonNullJSON[bool] `json:"force"`
-		IfIdle       optionalNonNullJSON[bool] `json:"if_idle"`
-		KeepLayout   optionalNonNullJSON[bool] `json:"keep_layout"`
-		Restart      Presence[bool]            `json:"restart"`
+		EndTerminals   optionalNonNullJSON[bool] `json:"end_terminals"`
+		Force          optionalNonNullJSON[bool] `json:"force"`
+		HandListenerTo Presence[string]          `json:"hand_listener_to"`
+		IfIdle         optionalNonNullJSON[bool] `json:"if_idle"`
+		KeepLayout     optionalNonNullJSON[bool] `json:"keep_layout"`
+		Restart        Presence[bool]            `json:"restart"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ShutdownDaemonOptions: %w", err)
@@ -33154,6 +33977,7 @@ func (value *ShutdownDaemonOptions) UnmarshalJSON(data []byte) error {
 	if fields.Force.set {
 		decoded.Force = &fields.Force.value
 	}
+	decoded.HandListenerTo = fields.HandListenerTo
 	if fields.IfIdle.null {
 		return fmt.Errorf("decode ShutdownDaemonOptions: non-nullable field if_idle is null")
 	}
@@ -33398,18 +34222,20 @@ func (value *SnapshotRequestOptions) UnmarshalJSON(data []byte) error {
 // SplitRequest is the exact split wire payload.
 type SplitRequest struct {
 	// The split the new split wraps whole (the new pane after it, as wide or tall as the whole subtree): inserting a pane at a divider. pane must be that split's last pane and dir right or down.
-	Around     Presence[ID]                `json:"-"`
-	Before     *bool                       `json:"before,omitempty"`
-	Cols       Presence[uint16]            `json:"-"`
-	Cwd        Presence[string]            `json:"-"`
-	Dir        SplitDirection              `json:"dir"`
-	Env        Presence[map[string]string] `json:"-"`
-	Keep       *bool                       `json:"keep,omitempty"`
-	Kind       Presence[PaneKind]          `json:"-"`
-	Pane       ID                          `json:"pane"`
-	PaneID     Presence[string]            `json:"-"`
-	Rows       Presence[uint16]            `json:"-"`
-	ShellArgs  Presence[[]string]          `json:"-"`
+	Around    Presence[ID]                `json:"-"`
+	Before    *bool                       `json:"before,omitempty"`
+	Cols      Presence[uint16]            `json:"-"`
+	Cwd       Presence[string]            `json:"-"`
+	Dir       SplitDirection              `json:"dir"`
+	Env       Presence[map[string]string] `json:"-"`
+	Keep      *bool                       `json:"keep,omitempty"`
+	Kind      Presence[PaneKind]          `json:"-"`
+	Pane      ID                          `json:"pane"`
+	PaneID    Presence[string]            `json:"-"`
+	Rows      Presence[uint16]            `json:"-"`
+	ShellArgs Presence[[]string]          `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing     Presence[SplitSizingPolicy] `json:"-"`
 	SplitID    Presence[string]            `json:"-"`
 	TabID      Presence[string]            `json:"-"`
 	TerminalID Presence[string]            `json:"-"`
@@ -33522,6 +34348,18 @@ func (value SplitRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["shell_args"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SplitRequest.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.SplitID.IsAbsent() {
 		delete(object, "split_id")
 	} else if value.SplitID.IsNull() {
@@ -33590,6 +34428,7 @@ func (value *SplitRequest) UnmarshalJSON(data []byte) error {
 		PaneID     Presence[string]            `json:"pane_id"`
 		Rows       Presence[uint16]            `json:"rows"`
 		ShellArgs  Presence[[]string]          `json:"shell_args"`
+		Sizing     Presence[SplitSizingPolicy] `json:"sizing"`
 		SplitID    Presence[string]            `json:"split_id"`
 		TabID      Presence[string]            `json:"tab_id"`
 		TerminalID Presence[string]            `json:"terminal_id"`
@@ -33628,6 +34467,7 @@ func (value *SplitRequest) UnmarshalJSON(data []byte) error {
 	decoded.PaneID = fields.PaneID
 	decoded.Rows = fields.Rows
 	decoded.ShellArgs = fields.ShellArgs
+	decoded.Sizing = fields.Sizing
 	decoded.SplitID = fields.SplitID
 	decoded.TabID = fields.TabID
 	decoded.TerminalID = fields.TerminalID
@@ -33640,16 +34480,18 @@ type SplitResult = PaneSurfaceResult
 
 type SplitOptions struct {
 	// The split the new split wraps whole (the new pane after it, as wide or tall as the whole subtree): inserting a pane at a divider. pane must be that split's last pane and dir right or down.
-	Around     Presence[ID]                `json:"-"`
-	Before     *bool                       `json:"before,omitempty"`
-	Cols       Presence[uint16]            `json:"-"`
-	Cwd        Presence[string]            `json:"-"`
-	Env        Presence[map[string]string] `json:"-"`
-	Keep       *bool                       `json:"keep,omitempty"`
-	Kind       Presence[PaneKind]          `json:"-"`
-	PaneID     Presence[string]            `json:"-"`
-	Rows       Presence[uint16]            `json:"-"`
-	ShellArgs  Presence[[]string]          `json:"-"`
+	Around    Presence[ID]                `json:"-"`
+	Before    *bool                       `json:"before,omitempty"`
+	Cols      Presence[uint16]            `json:"-"`
+	Cwd       Presence[string]            `json:"-"`
+	Env       Presence[map[string]string] `json:"-"`
+	Keep      *bool                       `json:"keep,omitempty"`
+	Kind      Presence[PaneKind]          `json:"-"`
+	PaneID    Presence[string]            `json:"-"`
+	Rows      Presence[uint16]            `json:"-"`
+	ShellArgs Presence[[]string]          `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing     Presence[SplitSizingPolicy] `json:"-"`
 	SplitID    Presence[string]            `json:"-"`
 	TabID      Presence[string]            `json:"-"`
 	TerminalID Presence[string]            `json:"-"`
@@ -33762,6 +34604,18 @@ func (value SplitOptions) MarshalJSON() ([]byte, error) {
 		}
 		object["shell_args"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode SplitOptions.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.SplitID.IsAbsent() {
 		delete(object, "split_id")
 	} else if value.SplitID.IsNull() {
@@ -33828,6 +34682,7 @@ func (value *SplitOptions) UnmarshalJSON(data []byte) error {
 		PaneID     Presence[string]            `json:"pane_id"`
 		Rows       Presence[uint16]            `json:"rows"`
 		ShellArgs  Presence[[]string]          `json:"shell_args"`
+		Sizing     Presence[SplitSizingPolicy] `json:"sizing"`
 		SplitID    Presence[string]            `json:"split_id"`
 		TabID      Presence[string]            `json:"tab_id"`
 		TerminalID Presence[string]            `json:"terminal_id"`
@@ -33858,6 +34713,7 @@ func (value *SplitOptions) UnmarshalJSON(data []byte) error {
 	decoded.PaneID = fields.PaneID
 	decoded.Rows = fields.Rows
 	decoded.ShellArgs = fields.ShellArgs
+	decoded.Sizing = fields.Sizing
 	decoded.SplitID = fields.SplitID
 	decoded.TabID = fields.TabID
 	decoded.TerminalID = fields.TerminalID
@@ -36176,6 +37032,8 @@ func (value *UpdateBrowserProfileOptions) UnmarshalJSON(data []byte) error {
 
 // UpdateFrontendBrowserTabRequest is the exact update-frontend-browser-tab wire payload.
 type UpdateFrontendBrowserTabRequest struct {
+	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
 	Owner      Presence[string] `json:"-"`
 	// Move the frontend browser tab to this browser profile; null clears its profile.
@@ -36194,6 +37052,18 @@ func (value UpdateFrontendBrowserTabRequest) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Engine.IsAbsent() {
+		delete(object, "engine")
+	} else if value.Engine.IsNull() {
+		object["engine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Engine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabRequest.Engine: %w", err)
+		}
+		object["engine"] = encodedField
 	}
 	if value.FaviconURL.IsAbsent() {
 		delete(object, "favicon_url")
@@ -36263,6 +37133,7 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabRequest: expected object")
 	}
 	var fields struct {
+		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
 		Owner      Presence[string] `json:"owner"`
 		ProfileID  Presence[string] `json:"profile_id"`
@@ -36275,6 +37146,7 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabRequest
 	var decoded wire
+	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.Owner = fields.Owner
 	decoded.ProfileID = fields.ProfileID
@@ -36291,6 +37163,8 @@ func (value *UpdateFrontendBrowserTabRequest) UnmarshalJSON(data []byte) error {
 type UpdateFrontendBrowserTabResult = JSONValue
 
 type UpdateFrontendBrowserTabOptions struct {
+	// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+	Engine     Presence[string] `json:"-"`
 	FaviconURL Presence[string] `json:"-"`
 	Owner      Presence[string] `json:"-"`
 	// Move the frontend browser tab to this browser profile; null clears its profile.
@@ -36308,6 +37182,18 @@ func (value UpdateFrontendBrowserTabOptions) MarshalJSON() ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(encoded, &object); err != nil {
 		return nil, err
+	}
+	if value.Engine.IsAbsent() {
+		delete(object, "engine")
+	} else if value.Engine.IsNull() {
+		object["engine"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Engine.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode UpdateFrontendBrowserTabOptions.Engine: %w", err)
+		}
+		object["engine"] = encodedField
 	}
 	if value.FaviconURL.IsAbsent() {
 		delete(object, "favicon_url")
@@ -36377,6 +37263,7 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode UpdateFrontendBrowserTabOptions: expected object")
 	}
 	var fields struct {
+		Engine     Presence[string] `json:"engine"`
 		FaviconURL Presence[string] `json:"favicon_url"`
 		Owner      Presence[string] `json:"owner"`
 		ProfileID  Presence[string] `json:"profile_id"`
@@ -36388,6 +37275,7 @@ func (value *UpdateFrontendBrowserTabOptions) UnmarshalJSON(data []byte) error {
 	}
 	type wire UpdateFrontendBrowserTabOptions
 	var decoded wire
+	decoded.Engine = fields.Engine
 	decoded.FaviconURL = fields.FaviconURL
 	decoded.Owner = fields.Owner
 	decoded.ProfileID = fields.ProfileID
@@ -37693,6 +38581,77 @@ func (value *URLOpenSubscribeRequest) UnmarshalJSON(data []byte) error {
 
 type URLOpenSubscribeResult = GuestURLSubscribeResult
 
+// VaultEnvRequest is the exact vault-env wire payload.
+type VaultEnvRequest struct {
+	AccessToken    string                      `json:"access_token"`
+	Action         string                      `json:"action"`
+	Params         RequiredNullable[JSONValue] `json:"-"`
+	PlatformOrigin string                      `json:"platform_origin"`
+}
+
+func (value VaultEnvRequest) MarshalJSON() ([]byte, error) {
+	type wire VaultEnvRequest
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.Params.IsSet() {
+		return nil, fmt.Errorf("encode VaultEnvRequest: required nullable field params is missing")
+	}
+	if value.Params.IsNull() {
+		object["params"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Params.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode VaultEnvRequest.Params: %w", err)
+		}
+		object["params"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *VaultEnvRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode VaultEnvRequest: expected object")
+	}
+	var fields struct {
+		AccessToken    *string                     `json:"access_token"`
+		Action         *string                     `json:"action"`
+		Params         RequiredNullable[JSONValue] `json:"params"`
+		PlatformOrigin *string                     `json:"platform_origin"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode VaultEnvRequest: %w", err)
+	}
+	type wire VaultEnvRequest
+	var decoded wire
+	if fields.AccessToken == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field access_token is missing or null")
+	}
+	decoded.AccessToken = *fields.AccessToken
+	if fields.Action == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field action is missing or null")
+	}
+	decoded.Action = *fields.Action
+	if !fields.Params.IsSet() {
+		return fmt.Errorf("decode VaultEnvRequest: required field params is missing")
+	}
+	decoded.Params = fields.Params
+	if fields.PlatformOrigin == nil {
+		return fmt.Errorf("decode VaultEnvRequest: required field platform_origin is missing or null")
+	}
+	decoded.PlatformOrigin = *fields.PlatformOrigin
+	*value = VaultEnvRequest(decoded)
+	return nil
+}
+
+type VaultEnvResult = JSONValue
+
 // VTStateRequest is the exact vt-state wire payload.
 type VTStateRequest struct {
 	Surface ID `json:"surface"`
@@ -38354,8 +39313,13 @@ func (c *Client) CloseScreenGroup(ctx context.Context, group string, options Clo
 }
 
 // CloseSurface sends close-surface. Protocol v5; authority control.
-func (c *Client) CloseSurface(ctx context.Context, surface ID) error {
-	err := c.requestGenerated(ctx, commandMetadata["close-surface"], "close-surface", map[string]any{"surface": surface}, nil)
+func (c *Client) CloseSurface(ctx context.Context, surface ID, options CloseSurfaceOptions) error {
+	params, err := mergeCommandParams(map[string]any{"surface": surface}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode close-surface parameters: %v", ErrInvalidArgument, err)
+		return err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["close-surface"], "close-surface", params, nil)
 	return err
 }
 
@@ -39533,6 +40497,18 @@ func (c *Client) ListWorkspaceGroups(ctx context.Context) (ListWorkspaceGroupsRe
 	return result, err
 }
 
+// LiveAuto sends live-auto. Protocol v12; authority local-admin.
+func (c *Client) LiveAuto(ctx context.Context, op string, options LiveAutoOptions) (LiveAutoResult, error) {
+	var result LiveAutoResult
+	params, err := mergeCommandParams(map[string]any{"op": op}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode live-auto parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["live-auto"], "live-auto", params, &result)
+	return result, err
+}
+
 // MachineListeningTcp sends machine-listening-tcp. Protocol v12; authority control.
 func (c *Client) MachineListeningTcp(ctx context.Context) (MachineListeningTcpResult, error) {
 	var result MachineListeningTcpResult
@@ -40018,6 +40994,18 @@ func (c *Client) ProcessInfo(ctx context.Context, surface ID) (ProcessInfoResult
 	return result, err
 }
 
+// ProgramResumeRecords sends program-resume-records. Protocol v12; authority control.
+func (c *Client) ProgramResumeRecords(ctx context.Context, options ProgramResumeRecordsOptions) (ProgramResumeRecordsResult, error) {
+	var result ProgramResumeRecordsResult
+	params, err := commandMap(options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode program-resume-records parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["program-resume-records"], "program-resume-records", params, &result)
+	return result, err
+}
+
 // PutBlob sends put-blob. Protocol v12; authority control.
 func (c *Client) PutBlob(ctx context.Context, data string, mediaType string) (PutBlobResult, error) {
 	var result PutBlobResult
@@ -40084,6 +41072,18 @@ func (c *Client) ReattachView(ctx context.Context, surface ID, options ReattachV
 		return result, err
 	}
 	err = c.requestGenerated(ctx, commandMetadata["reattach-view"], "reattach-view", params, &result)
+	return result, err
+}
+
+// RecordNotificationDelivery sends record-notification-delivery. Protocol v12; authority control.
+func (c *Client) RecordNotificationDelivery(ctx context.Context, desktop string, notification uint64, options RecordNotificationDeliveryOptions) (RecordNotificationDeliveryResult, error) {
+	var result RecordNotificationDeliveryResult
+	params, err := mergeCommandParams(map[string]any{"desktop": desktop, "notification": notification}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode record-notification-delivery parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["record-notification-delivery"], "record-notification-delivery", params, &result)
 	return result, err
 }
 
@@ -41125,6 +42125,18 @@ func (c *Client) URLOpenClaim(ctx context.Context, requestID string) (URLOpenCla
 func (c *Client) URLOpenResult(ctx context.Context, opened bool, requestID string) (URLOpenResultResult, error) {
 	var result URLOpenResultResult
 	err := c.requestGenerated(ctx, commandMetadata["url-open-result"], "url-open-result", map[string]any{"opened": opened, "request_id": requestID}, &result)
+	return result, err
+}
+
+// VaultEnv sends vault-env. Protocol v12; authority local-admin.
+func (c *Client) VaultEnv(ctx context.Context, request VaultEnvRequest) (VaultEnvResult, error) {
+	var result VaultEnvResult
+	params, err := commandMap(request)
+	if err != nil {
+		err = fmt.Errorf("%w: encode vault-env parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["vault-env"], "vault-env", params, &result)
 	return result, err
 }
 

@@ -45,8 +45,6 @@ FAILURE_ONLY = {
     ("cmux-next-ios-kit.yml", "base-red-notice", "kit-tests"):
         "the notice names the new red tests from a finished kit job's log (ios_kit_base_red.py reads only "
         "success or failure); a stopped kit job named no test",
-    ("nightly.yml", "report-nightly-shelf-red", "check-nightly-app-store-shelf"):
-        "the issue reports a shelf listing the check judged broken; a stopped check judged nothing and the next nightly reruns it",
     ("cmux-next-web.yml", "web-bisect", "web"):
         "a bisect needs the red files a finished run names; a stopped run named none",
     ("cmux-next.yml", "release-compile-revert", "release-compile"):
@@ -55,6 +53,21 @@ FAILURE_ONLY = {
         "a revert needs a compile that judged the merge; a stopped admission judged nothing",
     ("cmux-next-fast-gates.yml", "fast-gates-fail-fast", "fast-gates"):
         HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-swift-fail-fast", "compile-swift"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-swift-tests-fail-fast", "compile-swift-tests"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-rust-fail-fast", "compile-rust"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "cargo-locks-fail-fast", "cargo-locks"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-ts-fail-fast", "compile-ts"):
+        HEAD_FAIL_FAST,
+    ("cmux-tui-artifacts.yml", "linux-retry-plan", "build-linux"):
+        "a build-linux that ends cancelled (no leg failed) is stop-linux-legs-on-compile-red cancelling the legs of a "
+        "commit that does not compile, or a leg that ran out of time, which cmux_tui_artifacts_retry.py decides after "
+        "the run; cmux_tui_linux_retry_plan.py reads a cancelled leg with no failed step as a lost runner, so planning "
+        "on cancelled would build them again",
     ("cmux-next-guards.yml", "tooling-tests-fail-fast", "tooling-tests"):
         HEAD_FAIL_FAST,
     ("cmux-next.yml", "app-compile-fleet-fail-fast", "app-compile-fleet"):

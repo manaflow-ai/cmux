@@ -17,35 +17,49 @@ public final class CmuxToastNeverShowStore {
     public static let defaultsKey = "cmux.toasts.neverShow"
 
     private let defaults: UserDefaults?
-    private var kinds: Set<String>
+    /// The store as Rust keeps it (`NeverShowStore`): the hidden kinds, sorted.
+    private var state: State
+
+    private nonisolated struct State: Codable { var kinds: [String] }
+    private nonisolated struct Request: Encodable {
+        let store: State
+        var kind = ""
+    }
+    private nonisolated struct Reply: Decodable {
+        let store: State
+        let persist: [String]?
+    }
 
     /// - Parameter defaults: Where the hidden kinds persist; nil keeps them in memory only (a center
     ///   made before the app gives it its store, a headless run).
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
-        kinds = Set(defaults?.stringArray(forKey: Self.defaultsKey) ?? [])
+        state = State(kinds: Set(defaults?.stringArray(forKey: Self.defaultsKey) ?? []).sorted())
     }
 
     /// Whether toasts of `kind` are hidden.
-    public func isHidden(_ kind: String) -> Bool { kinds.contains(kind) }
+    public func isHidden(_ kind: String) -> Bool {
+        DesignCore.value("toast.neverShowIsHidden", Request(store: state, kind: kind), else: state.kinds.contains(kind))
+    }
 
     /// The hidden kinds, sorted.
-    public var hiddenKinds: [String] { kinds.sorted() }
+    public var hiddenKinds: [String] { state.kinds }
 
     /// Hides every toast of `kind` from now on.
-    public func hide(_ kind: String) {
-        guard kinds.insert(kind).inserted else { return }
-        persist()
-    }
+    public func hide(_ kind: String) { apply("toast.neverShowHide", Request(store: state, kind: kind)) }
 
     /// Shows every hidden kind again.
-    public func showAll() {
-        guard !kinds.isEmpty else { return }
-        kinds.removeAll()
-        persist()
-    }
+    public func showAll() { apply("toast.neverShowAll", Request(store: state)) }
 
-    private func persist() {
-        if kinds.isEmpty { defaults?.removeObject(forKey: Self.defaultsKey) } else { defaults?.set(kinds.sorted(), forKey: Self.defaultsKey) }
+    /// Runs `op` and writes what changed: the sorted kinds, or no key once none is hidden.
+    private func apply(_ op: String, _ request: Request) {
+        let reply = DesignCore.value(op, request, else: Reply(store: state, persist: nil))
+        let changed = reply.store.kinds != state.kinds
+        state = reply.store
+        if let kinds = reply.persist {
+            defaults?.set(kinds, forKey: Self.defaultsKey)
+        } else if changed {
+            defaults?.removeObject(forKey: Self.defaultsKey)
+        }
     }
 }

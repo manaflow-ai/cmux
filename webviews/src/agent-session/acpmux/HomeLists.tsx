@@ -1,7 +1,7 @@
 import React, { memo } from "react";
 import { useStableCallback } from "./stableCallback";
 
-import { HomeInbox, type HomeInboxActions, type HomeInboxLook, HomeAge } from "./HomeInbox";
+import { HomeAge, HomeInbox, type HomeInboxActions, type HomeInboxLook } from "./HomeInbox";
 import { useT } from "./i18n";
 
 import { type WatchedAsk } from "./needsYou/model";

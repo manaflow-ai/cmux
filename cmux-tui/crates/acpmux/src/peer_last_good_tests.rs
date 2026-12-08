@@ -32,6 +32,7 @@ fn the_last_good_path_is_read_again_after_a_restart_and_dialed_first() {
         assert_eq!(mode & 0o777, 0o600);
     }
     book.forget("mini");
+    assert!(book.flush(Duration::from_secs(10)), "the write runs behind; it ends");
     assert!(LastGood::open(Some(dir.path())).get("mini").is_none());
 }
 

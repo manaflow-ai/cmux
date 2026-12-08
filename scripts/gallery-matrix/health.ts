@@ -32,9 +32,15 @@
 //
 // The first render runs --concurrency cases at once (default: one per CPU), each worker with its
 // own browser: rendered one at a time, a shard's ~1,400 cases took ~23 minutes. Budgets are CPU
-// time, so a busy runner does not stretch them. The renders again (the retries) run one at a time,
-// so a state that broke, ran slow or shifted only because its neighbours loaded the runner is
-// judged again on a quiet one.
+// time, so a busy runner does not stretch them. The renders again (the retries) run a quarter as many
+// workers (at least one), so a state that broke, ran slow or shifted only because its neighbours
+// loaded the runner is judged again on a quieter one. One at a time, a shard whose first render left
+// 86 cases not ready spent its 20-minute step on ~97 retries at 7-15 s each (most waiting out a play's
+// timeout, not CPU) and timed out with no verdict (batch run 46081509797, leg 21, 2026-11-28).
+// The last retry renders one case at a time when few cases are left (QUIET_RETRY_CASES), as the base
+// replay in gallery-health.yml does: judged under a quarter of the workers, a state that only shifted
+// or ran slow from load stayed red on the head while the quiet base replay rendered it clean, and the
+// judge failed it as the head's own (10 legs of batch run 46113542594, 2026-11-28).
 //
 //   CMUX_GALLERY_IN_VM=1 bun health.ts --manifest m.json --gallery-dir ../../webviews/dist/gallery
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -47,6 +53,16 @@ import { type Engine, type MatrixCase, parseManifest, runLocal, shardCases } fro
 import { INVARIANT_BASELINE_PATH, type InvariantResult, everyRun, invariantSummary, invariantsOf, judgeInvariants, readInvariantBaseline } from "./invariant-baseline";
 import { SHIFT_BASELINE_PATH, type ShiftResult, judgeShift, least, limit as shiftLimit, readShiftBaseline, shiftScores, shiftSummary } from "./shift-baseline";
 import { UNDECLARED_BASELINE_PATH, type UndeclaredResult, judgeUndeclared, leastCount, readUndeclaredBaseline, undeclaredCounts, undeclaredSummary } from "./undeclared-baseline";
+
+/** Cases the last retry still renders one at a time: ~15 s each at worst, a few minutes of the step. */
+export const QUIET_RETRY_CASES = 24;
+
+/**
+ * Workers for a retry render: a quarter of the first render's, at least one; the last retry of at
+ * most QUIET_RETRY_CASES cases runs one at a time, as the base replay does (see the header).
+ */
+export const retryConcurrency = (concurrency: number, last = false, cases = Infinity): number =>
+  last && cases <= QUIET_RETRY_CASES ? 1 : Math.max(1, Math.floor(concurrency / 4));
 
 export type HealthResult = {
   id: string;
@@ -88,6 +104,28 @@ export function brokenReason(result: HealthResult): string | null {
 export const stateKey = (result: { params?: Record<string, unknown> }): string =>
   `${String(result.params?.entry ?? "")}#${String(result.params?.variant ?? "")}`;
 
+/**
+ * The shard's cases, split by state: every case of a state lands in the shard its state's FNV-1a hash
+ * names, whatever cases come before it. The split by position (shardCases, `--shard-by index`) moved
+ * every state to another shard whenever one case was added or removed ahead of it, so `health (8)` was a
+ * different set of states at each commit: a post-merge bisect probe judged leg 8 at its commit by states
+ * that were never red at the batch (the red one was in another leg there), and a standing red hopped legs
+ * from batch to batch and was a "new" red again each time (batch run 46040477174: legs 6, 8, 14 and 15 red,
+ * each on a state the base replay did not share). Keyed by state, a leg holds the same states at any commit
+ * with the same shard count, and a state's themes and widths render (and retry) in one shard.
+ */
+export function shardStates<T extends { params?: Record<string, unknown> }>(cases: T[], shardCount: number, shardIndex: number): T[] {
+  if (!Number.isInteger(shardCount) || shardCount < 1) throw new Error("shardCount must be a positive integer");
+  if (!Number.isInteger(shardIndex) || shardIndex < 0 || shardIndex >= shardCount) throw new Error("shardIndex must be within shardCount");
+  return cases.filter((item) => stateShard(stateKey(item), shardCount) === shardIndex);
+}
+
+export function stateShard(state: string, shardCount: number): number {
+  let hash = 0x811c9dc5;
+  for (const byte of new TextEncoder().encode(state)) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0;
+  return hash % shardCount;
+}
+
 export type Verdict = {
   /** Broken states the allowlist does not name: the check fails on these. */
   fresh: { state: string; reason: string }[];
@@ -117,6 +155,19 @@ export function brokenStates(results: HealthResult[]): Map<string, string> {
   return broken;
 }
 
+/**
+ * The states broken on every render so far, each with the newest render's reason. The first render's
+ * reason was kept, and it is the one a loaded runner writes: batch run 46553659118 (2026-12-01) rendered
+ * agent-pane.composer-send-one-motion#15-lines-idle-scrolled-up at 21.2 s with no ready report on the first
+ * render of leg 15 (job 142323862708, every worker busy), and at 14.5-15.2 s with ready=1 on both retries;
+ * the verdict still said "never reported ready". The base replay renders one case at a time and said
+ * "play threw: the send moved in 2 phases", so the judge (scripts/ci/test_reds.py) read one red as two
+ * kinds and called it the head's own. The last retry is the render that matches the base replay (header).
+ */
+export function stillBroken(before: Map<string, string>, again: Map<string, string>): Map<string, string> {
+  return new Map([...again].filter(([state]) => before.has(state)));
+}
+
 export function summary(verdict: Verdict, cases: number): string {
   const lines = [`Gallery health: ${cases} cases; ${verdict.fresh.length} newly broken state(s), ${verdict.known.length} on the allowlist.`];
   if (verdict.fresh.length) {
@@ -144,6 +195,39 @@ export function budgetSummary(slow: Timing[], lower: Timing[]): string {
   return lines.join("\n");
 }
 
+export type AxeRule = { rule: string; impact: string | null; states: number; nodes: number };
+export type AxeReport = { states: number; withViolations: number; nodes: number; rules: AxeRule[] };
+
+/** RFD 0216 adoption 10: axe's WCAG violations across the render, by rule. Advisory: it never fails the check. */
+export function axeReport(results: { params?: Record<string, unknown>; axe?: unknown }[]): AxeReport {
+  const checked = new Set<string>();
+  const flagged = new Set<string>();
+  const rules = new Map<string, { impact: string | null; states: Set<string>; nodes: number }>();
+  for (const result of results) {
+    if (!Array.isArray(result.axe)) continue;
+    const state = stateKey(result);
+    checked.add(state);
+    for (const v of result.axe as { id: string; impact: string | null; nodes: number }[]) {
+      flagged.add(state);
+      const rule = rules.get(v.id) ?? { impact: v.impact, states: new Set<string>(), nodes: 0 };
+      rule.states.add(state);
+      rule.nodes += v.nodes;
+      rules.set(v.id, rule);
+    }
+  }
+  const sorted = [...rules]
+    .map(([rule, { impact, states, nodes }]) => ({ rule, impact, states: states.size, nodes }))
+    .sort((a, b) => b.states - a.states || a.rule.localeCompare(b.rule));
+  return { states: checked.size, withViolations: flagged.size, nodes: sorted.reduce((n, r) => n + r.nodes, 0), rules: sorted };
+}
+
+export function axeSummary(report: AxeReport): string {
+  if (!report.states) return "";
+  const lines = [`### axe (advisory, WCAG A/AA): ${report.withViolations} of ${report.states} states have violations, ${report.nodes} nodes`];
+  for (const r of report.rules) lines.push(`- ${r.rule} (${r.impact ?? "unknown"}): ${r.states} states, ${r.nodes} nodes`);
+  return lines.join("\n");
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -159,6 +243,8 @@ async function main(): Promise<void> {
       retries: { type: "string", default: "2" },
       "shard-count": { type: "string", default: "1" },
       "shard-index": { type: "string", default: "0" },
+      // state (shardStates: a leg is the same states at every commit) or index (shardCases, by position).
+      "shard-by": { type: "string", default: "state" },
       concurrency: { type: "string", default: String(availableParallelism()) },
     },
   });
@@ -172,13 +258,15 @@ async function main(): Promise<void> {
   const undeclaredBaseline = readUndeclaredBaseline(values["undeclared-baseline"]);
   const invariantBaseline = readInvariantBaseline(values["invariant-baseline"]);
   const all = parseManifest(JSON.parse(await readFile(values.manifest, "utf8")));
-  const cases = shardCases(all, Number(values["shard-count"]), Number(values["shard-index"]));
+  if (values["shard-by"] !== "state" && values["shard-by"] !== "index") throw new Error("--shard-by is state or index");
+  const cases = (values["shard-by"] === "index" ? shardCases : shardStates)(all, Number(values["shard-count"]), Number(values["shard-index"]));
   const outputDir = resolve(values["output-dir"]);
   await mkdir(outputDir, { recursive: true });
   const concurrency = Number(values.concurrency);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error("--concurrency must be a positive integer");
-  const run = (manifest: string, attempt: number) =>
-    runLocal({ manifest, galleryDir: values["gallery-dir"]!, outputDir: join(outputDir, `attempt-${attempt}`), threshold: 0, engines, shardCount: 1, shardIndex: 0, concurrency: attempt === 0 ? concurrency : 1 });
+  const retries = Number(values.retries);
+  const run = (manifest: string, attempt: number, cases = Infinity) =>
+    runLocal({ manifest, galleryDir: values["gallery-dir"]!, outputDir: join(outputDir, `attempt-${attempt}`), threshold: 0, engines, shardCount: 1, shardIndex: 0, concurrency: attempt === 0 ? concurrency : retryConcurrency(concurrency, attempt === retries, cases) });
 
   const shard = join(outputDir, "shard.json");
   await writeFile(shard, JSON.stringify(cases));
@@ -191,6 +279,8 @@ async function main(): Promise<void> {
     await writeFile(join(outputDir, "health.json"), `${JSON.stringify({ error: message }, null, 2)}\n`);
     throw new Error(message);
   }
+  // axe reads the first full render only: retries render a subset, and axe never retries.
+  const axe = axeReport(results);
   let broken = brokenStates(results);
   const timings = [readyTimes(results)];
   const slowStates = () => new Set(overBudget(fastest(timings), budgets).map(({ state }) => state));
@@ -212,7 +302,7 @@ async function main(): Promise<void> {
   let breaking = breakingStates();
   for (
     let attempt = 1;
-    attempt <= Number(values.retries) && (broken.size || slow.size || shifting.size || breaking.size || moving.size);
+    attempt <= retries && (broken.size || slow.size || shifting.size || breaking.size || moving.size);
     attempt++
   ) {
     // Render again only the cases of states still broken, slow or shifting; a state stays broken
@@ -221,9 +311,8 @@ async function main(): Promise<void> {
     const again: MatrixCase[] = cases.filter((item) => retried.has(stateKey(item)));
     const manifest = join(outputDir, `retry-${attempt}.json`);
     await writeFile(manifest, JSON.stringify(again));
-    results = (await run(manifest, attempt)) as HealthResult[];
-    const still = brokenStates(results);
-    broken = new Map([...broken].filter(([state]) => still.has(state)));
+    results = (await run(manifest, attempt, again.length)) as HealthResult[];
+    broken = stillBroken(broken, brokenStates(results));
     timings.push(readyTimes(results));
     slow = slowStates();
     shiftRuns.push(shiftScores(results));
@@ -247,12 +336,12 @@ async function main(): Promise<void> {
     new Map([...everyRun(invariantRuns)].filter(([state]) => !broken.has(state))),
     invariantBaseline,
   );
-  const text = [summary(verdict, cases.length), budgetSummary(over, lower), shiftSummary(shift), undeclaredSummary(undeclared), invariantSummary(geometry)]
+  const text = [summary(verdict, cases.length), budgetSummary(over, lower), shiftSummary(shift), undeclaredSummary(undeclared), invariantSummary(geometry), axeSummary(axe)]
     .filter(Boolean)
     .join("\n");
   await writeFile(
     join(outputDir, "health.json"),
-    `${JSON.stringify({ ...verdict, slow: over, lower, shifted: shift.shifted, unbaselined: shift.unbaselined, shiftLower: shift.lower, undeclared: undeclared.moved, undeclaredLower: undeclared.lower, geometry: geometry.broke, geometryUnlisted: geometry.unlisted, geometryMended: geometry.mended }, null, 2)}\n`,
+    `${JSON.stringify({ ...verdict, slow: over, lower, shifted: shift.shifted, unbaselined: shift.unbaselined, shiftLower: shift.lower, undeclared: undeclared.moved, undeclaredLower: undeclared.lower, geometry: geometry.broke, geometryUnlisted: geometry.unlisted, geometryMended: geometry.mended, axe }, null, 2)}\n`,
   );
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text}\n`);

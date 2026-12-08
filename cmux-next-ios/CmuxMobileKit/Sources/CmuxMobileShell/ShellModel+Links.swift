@@ -23,8 +23,12 @@ extension NotificationTarget {
             workspaces.first { $0.resourceID == resourceID }
         }
         func tab(where matches: (WorkspaceTab) -> Bool) -> (Workspace, WorkspaceTab)? {
-            for workspace in workspaces {
-                if let tab = workspace.tabs.first(where: matches) { return (workspace, tab) }
+            // The workspaces whose tabs are in memory first (the ones used last, where a link
+            // most often points); only a link to none of them reads the others' tabs from disk.
+            for inMemory in [true, false] {
+                for workspace in workspaces where workspace.contentsInMemory == inMemory {
+                    if let tab = workspace.tabs.first(where: matches) { return (workspace, tab) }
+                }
             }
             return nil
         }
@@ -48,15 +52,14 @@ extension NotificationTarget {
                 ?? tab { $0.linkIDs?.harnessSession == session && knownHarness($0.harness) == nil }
             return running.map { .workspace(id: $0.0.id, tabID: $0.1.id) }
         case .group(_, let id):
+            // A cloud group: no Cloud on the iPhone for now (CloudGate), so it names nothing here.
+            guard CloudGate.enabled else { return nil }
             guard let id else { return .workspaces }
             return workspace(id).map { .workspace(id: $0.id, tabID: nil) }
         case .conversation(let conversationID, _):
             // The same destination as a Chief notification, which already
             // knows how to open a named Cloud or Mac Home conversation.
             return .chief(conversationID: conversationID)
-        case .macScreen:
-            // Opened by Screen Sharing, not a workspace route (``ShellModel/openLink(_:)``).
-            return nil
         }
     }
 
@@ -79,7 +82,7 @@ extension NotificationTarget {
     /// Said when a link names nothing the phone lists (its Mac is offline, the
     /// tab closed, or it is on another account's Mac).
     static func linkNotFoundToast() -> CmuxMobileToast {
-        CmuxMobileToast(symbol: "link", text: String(localized: "Couldn't find that link on your Macs."))
+        CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Couldn't find that link on your Macs."))
     }
 }
 
@@ -90,18 +93,6 @@ extension ShellModel {
     func openLink(_ link: CmuxLink) -> Bool {
         // A link decides where the app opens: a launch restore never lands over it.
         cancelRestore()
-        if case .macScreen(let screen) = link.target {
-            // The device hub lists the account's Macs; Screen Sharing says when this one isn't there.
-            guard screenSharing != nil else {
-                if !NotificationRouter.shared.isExpired(), auth.isSignedIn { return false }
-                toast = NotificationTarget.linkNotFoundToast()
-                theme.haptics.error()
-                return true
-            }
-            linkLog.info("cmux link (mac-screen) opens Screen Sharing, control: \(screen.control, privacy: .public)")
-            macScreenLink = MacScreenLinkPresentation(link: screen)
-            return true
-        }
         let target = NotificationTarget.resolve(link, workspaces: store.activeWorkspaces) { [live] session in
             live?.destination(sessionID: session, workspaceID: nil, tabID: nil)
         }

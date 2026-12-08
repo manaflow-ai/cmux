@@ -49,8 +49,8 @@ import Testing
     @Test func theLineStaysOnTheBlockThroughTheRetriesUntilADialWorks() {
         var machine = LinkMachine(transport: .wireGuard)
         _ = machine.handle(.target(LinkMachine.Target(macID: "m", name: "Studio", isOnline: true)))
-        // A dial on its own says nothing.
-        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == nil)
+        // A dial on its own says the usual line (11-22's "Reconnecting…").
+        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == "Reconnecting…")
         let block = NetworkBlock(json: #"{"udp":"blocked","turn":"no_allocation","relay":"timeout"}"#)
         // A dial that found no path: the block, then its failure (a quiet retry).
         _ = machine.handle(.networkBlocked(generation: machine.generation, block))
@@ -69,8 +69,9 @@ import Testing
         // Another network: the dial works, and the block is gone.
         _ = machine.handle(.dialSucceeded(generation: machine.generation, path: .httpsRelay))
         #expect(machine.networkBlock == nil)
-        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == nil)
-        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard relay (cmux, HTTPS)")
+        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == "Connected")
+        // The transport's label is "Built-in" since #74835 (App Review), as LinkStatusPathTests reads it.
+        #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · Built-in relay (cmux, HTTPS)")
     }
 
     /// Review of #53164: after moving to a good network, a later failure of
@@ -86,7 +87,7 @@ import Testing
         // The quiet retry fails with a plain timeout: no networkBlocked before it.
         _ = machine.handle(.dialFailed(generation: machine.generation, reason: LinkError.timeoutReason))
         #expect(machine.networkBlock == nil)
-        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == nil)
+        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == "Reconnecting…")
     }
 
     @Test func anotherMacOrTransportForgetsTheBlock() {

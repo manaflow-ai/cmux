@@ -21,9 +21,9 @@
 //! repair that loads a page again) passes without the part's signal
 //! coming back (a `repairResult` with `ok: false` makes it due at once).
 //! Past [`policy::MAX_REPAIRS`] attempts in [`policy::REPAIR_WINDOW_MS`] the
-//! part is `failed`: it tries again by itself from step 1 once its oldest
-//! attempt leaves the window, and the user's click clears the cap and starts
-//! again at step 1 at once. The episode ends only when the signal comes back
+//! part is `failed` once its episode has lasted [`policy::FAILURE_MIN_MS`]: it tries again by
+//! itself from step 1 once its oldest attempt leaves the window, and the user's click clears the
+//! cap and starts again at step 1 at once. The episode ends only when the signal comes back
 //! (a beat, `responsive`, `connected`, `loaded`), never on a result alone.
 //!
 //! Pages silent together are one stall ([`policy::PAGE_SHARED_STALL_MS`]): the model keeps the
@@ -41,6 +41,9 @@ use crate::policy;
 use crate::{Action, Kind, Outcome, PartView, PendingView, Receipt, RepairAction, Snapshot, State};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, VecDeque};
+
+mod evaluate;
+use evaluate::{evaluate, hung_at};
 
 /// How a stuck part is repaired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,6 +111,11 @@ struct Signals {
     loading_since: Option<u64>,
     unresponsive_since: Option<u64>,
     disconnected: bool,
+    /// The page's last sign of progress other than a beat (`busy`: a long frame it drew while
+    /// visible): its thread runs, slowly. Times a hang after an unanswered probe ([`PAGE_HUNG_MS`]).
+    ///
+    /// [`PAGE_HUNG_MS`]: policy::PAGE_HUNG_MS
+    busy_at: Option<u64>,
     listener_missing: bool,
     load_failures: VecDeque<u64>,
     /// Two `loadFailed` in the window; cleared by `loaded`.
@@ -127,6 +135,8 @@ struct Signals {
 /// The repair episode of a part.
 #[derive(Debug, Default)]
 struct Repair {
+    /// When this stuck episode began, including time before its first repair tick.
+    started_at: Option<u64>,
     /// Attempts in this episode (0: none yet).
     attempt: u32,
     /// Attempt times inside the cap's window.
@@ -137,9 +147,19 @@ struct Repair {
     action: RepairAction,
     /// Actions sent to this part, never reset (each [`Action::token`]).
     sent: u64,
+    /// The ladder is exhausted; its visible failure still waits for FAILURE_MIN_MS.
     failed: bool,
     /// `holdReplace` was sent for the current daemon process.
     held: bool,
+    /// This episode's probe ([`RepairAction::ProbePage`]) was sent; the ladder waits until then.
+    probe_until: Option<u64>,
+    /// The person asked for this episode's repair (`repairNow`): no probe, no busy wait.
+    asked: bool,
+    /// The last probe before a reload was sent: once the busy hold ends, the page is asked again, and
+    /// only that probe going unanswered reloads it. A page at rest beats no more, so a minute with no
+    /// beat says nothing about it; its answer does (Leo's NIGHTLY 1cec498, 2026-12-01: two visible
+    /// chat reloads by app health in 2.9 h after #69211).
+    reprobed: bool,
 }
 
 #[derive(Debug)]
@@ -197,6 +217,8 @@ pub struct Health {
     receipts: VecDeque<Receipt>,
     /// Newest first.
     pending: VecDeque<PendingView>,
+    /// Ticks that came [`policy::OBSERVER_LATE_MS`] or more past their deadline ([`Self::forgive`]).
+    observer_stalls: u64,
     /// Heap entries popped by `tick` (the scale test's counter).
     #[cfg(test)]
     pub(crate) visited: u64,
@@ -208,188 +230,6 @@ type ReceiptParts = (RepairAction, Outcome, String);
 fn prune(times: &mut VecDeque<u64>, window: u64, now: u64) {
     while times.front().is_some_and(|&t| t.saturating_add(window) <= now) {
         times.pop_front();
-    }
-}
-
-/// A page stuck by silence while another timed page has been silent at least
-/// [`policy::PAGE_SLOW_SILENT_MS`]: one stall of what they share. `slow` and waited out; past
-/// [`policy::PAGE_SHARED_STALL_MS`] from the oldest silence (and the backoff after the last renderer
-/// restart, [`policy::shared_wait_after`]), the page silent longest alone restarts the renderer
-/// (`Mode::Shared`; past the cap it is `failed` until the oldest restart leaves the window).
-/// `None`: not a shared stall.
-fn shared_stall(slot: usize, silent_ms: u64, siblings: Siblings, now: u64) -> Option<Cond> {
-    let other = siblings.other_beat?;
-    if other.saturating_add(policy::PAGE_SLOW_SILENT_MS) > now {
-        return None;
-    }
-    let (since, leader) = siblings.oldest?;
-    let cause = Cause::PagesStalled { ms: silent_ms };
-    if siblings.restarts >= policy::MAX_REPAIRS {
-        if leader == slot {
-            let stuck = Cond::at(State::Stuck, cause, Mode::Shared);
-            return Some(match siblings.restarts_free_at {
-                Some(at) => stuck.until(at),
-                None => stuck,
-            });
-        }
-        let recheck = now.saturating_add(policy::PAGE_SHARED_RECHECK_MS);
-        return Some(Cond::at(State::Slow, cause, Mode::Wait).until(recheck));
-    }
-    let after_restart = siblings
-        .restarted_at
-        .map_or(0, |at| at.saturating_add(policy::shared_wait_after(siblings.restarts)));
-    let escalate_at = since.saturating_add(policy::PAGE_SHARED_STALL_MS).max(after_restart);
-    if leader == slot && now >= escalate_at {
-        return Some(Cond::at(State::Stuck, cause, Mode::Shared));
-    }
-    let recheck = now.saturating_add(policy::PAGE_SHARED_RECHECK_MS);
-    let next = if escalate_at > now { escalate_at.min(recheck) } else { recheck };
-    Some(Cond::at(State::Slow, cause, Mode::Wait).until(next))
-}
-
-/// The condition of `part` (in `slot`) at `now` (the daemon's start list is pruned).
-fn evaluate(part: &mut Part, slot: usize, siblings: Siblings, now: u64) -> Cond {
-    let healthy = Cond::default();
-    if !part.visible {
-        return healthy;
-    }
-    let s = &mut part.signals;
-    let stuck = |cause, mode| Cond::at(State::Stuck, cause, mode);
-    let slow = |cause| Cond::at(State::Slow, cause, Mode::Wait);
-    match part.kind {
-        Kind::Page => {
-            let ladder = Mode::Ladder(policy::PAGE_LADDER);
-            if s.crashed {
-                return stuck(Cause::PageCrashed, ladder);
-            }
-            // Its document loads: not hung, whatever the old document's silence or input says. A
-            // page in a repair episode keeps the ladder's own boot wait (`policy::wait_after`).
-            if let Some(since) = s.loading_since.filter(|_| part.repair.attempt == 0) {
-                let ends = since.saturating_add(policy::PAGE_LOAD_MS);
-                if now < ends {
-                    let ms = now.saturating_sub(since);
-                    let slow_at = since.saturating_add(policy::PAGE_SLOW_SILENT_MS);
-                    let (level, next) = if now >= slow_at {
-                        (State::Slow, ends)
-                    } else {
-                        (State::Healthy, slow_at)
-                    };
-                    return Cond::at(level, Cause::PageLoading { ms }, Mode::Wait).until(next);
-                }
-            }
-            // Silent with its siblings: their shared renderer or the Mac stalls, not this page (its
-            // unhandled input then waits for the same thread).
-            let silent_ms = s.last_beat.filter(|_| !s.resting).map(|beat| now.saturating_sub(beat));
-            let shared = silent_ms
-                .filter(|&ms| ms >= policy::PAGE_STUCK_MS)
-                .and_then(|ms| shared_stall(slot, ms, siblings, now));
-            if let Some(shared) = shared {
-                return shared;
-            }
-            // A resting page beats no more until something happens in it: silence is its normal state.
-            let silence = s.last_beat.filter(|_| !s.resting).map_or(healthy, |beat| {
-                let ms = now.saturating_sub(beat);
-                if ms >= policy::PAGE_STUCK_MS {
-                    stuck(Cause::PageSilent { ms }, ladder)
-                } else if ms >= policy::PAGE_SLOW_SILENT_MS {
-                    slow(Cause::PageSilent { ms }).until(beat + policy::PAGE_STUCK_MS)
-                } else {
-                    healthy.until(beat + policy::PAGE_SLOW_SILENT_MS)
-                }
-            });
-            let input = s.input_since.map_or(healthy, |since| {
-                let ms = now.saturating_sub(since);
-                if ms >= policy::PAGE_STUCK_MS {
-                    stuck(Cause::PageInput { ms }, ladder)
-                } else if ms >= policy::PAGE_SLOW_INPUT_MS {
-                    slow(Cause::PageInput { ms }).until(since + policy::PAGE_STUCK_MS)
-                } else {
-                    healthy.until(since + policy::PAGE_SLOW_INPUT_MS)
-                }
-            });
-            silence.or(input)
-        }
-        Kind::Renderer => {
-            let ladder = Mode::Ladder(policy::RENDERER_LADDER);
-            if s.crashed {
-                return stuck(Cause::RendererCrashed, ladder);
-            }
-            s.unresponsive_since.map_or(healthy, |since| {
-                let ms = now.saturating_sub(since);
-                if ms >= policy::RENDERER_STUCK_MS {
-                    stuck(Cause::RendererUnresponsive { ms }, ladder)
-                } else {
-                    healthy.until(since + policy::RENDERER_STUCK_MS)
-                }
-            })
-        }
-        Kind::Acpmux => {
-            let ladder = Mode::Ladder(policy::ACPMUX_LADDER);
-            if s.disconnected {
-                return stuck(Cause::AcpmuxDisconnected, ladder);
-            }
-            s.last_beat.map_or(healthy, |beat| {
-                let ms = now.saturating_sub(beat);
-                if ms >= policy::ACPMUX_SILENT_MS {
-                    stuck(Cause::AcpmuxSilent { ms }, ladder)
-                } else {
-                    healthy.until(beat + policy::ACPMUX_SILENT_MS)
-                }
-            })
-        }
-        Kind::PageHost => {
-            let ladder = Mode::Ladder(policy::PAGE_HOST_LADDER);
-            if s.listener_missing {
-                stuck(Cause::HostListenerMissing, ladder)
-            } else if s.host_broken {
-                stuck(Cause::HostLoadFailed, ladder)
-            } else {
-                healthy
-            }
-        }
-        Kind::SessionDaemon => {
-            prune(&mut s.starts, policy::DAEMON_LOOP_WINDOW_MS, now);
-            let starts = s.starts.len();
-            let loop_starts = starts.checked_sub(policy::DAEMON_LOOP_STARTS).and_then(|third| {
-                Some((*s.starts.front()?, *s.starts.back()?, *s.starts.get(third)?))
-            });
-            let looping = if let Some((first, last, third)) = loop_starts {
-                let span_ms = last - first;
-                // Ends when the third newest start leaves the window.
-                let ends = third + policy::DAEMON_LOOP_WINDOW_MS;
-                stuck(Cause::DaemonLoop { starts, span_ms }, Mode::Hold).until(ends)
-            } else {
-                healthy
-            };
-            let restore = if s.restoring {
-                let ms = now.saturating_sub(s.last_progress);
-                let bytes = s.restore_bytes;
-                if ms >= policy::DAEMON_STALL_MS {
-                    stuck(Cause::DaemonStalled { bytes, ms }, Mode::Wait)
-                } else {
-                    slow(Cause::DaemonRestoring { bytes, total: s.size })
-                        .until(s.last_progress + policy::DAEMON_STALL_MS)
-                }
-            } else {
-                healthy
-            };
-            let size = if s.size > policy::DAEMON_OVERSIZE_BYTES {
-                slow(Cause::DaemonOversize { bytes: s.size })
-            } else {
-                healthy
-            };
-            looping.or(restore).or(size)
-        }
-        Kind::Roster => s.roster_since.map_or(healthy, |since| {
-            let ms = now.saturating_sub(since);
-            if ms >= policy::ROSTER_STUCK_MS {
-                stuck(Cause::RosterStuck { ms }, Mode::Wait)
-            } else if ms >= policy::ROSTER_SLOW_MS {
-                slow(Cause::RosterSlow { ms }).until(since + policy::ROSTER_STUCK_MS)
-            } else {
-                healthy.until(since + policy::ROSTER_SLOW_MS)
-            }
-        }),
     }
 }
 
@@ -532,6 +372,7 @@ impl Health {
             part.visible = visible;
             let r = &mut part.repair;
             (r.attempt, r.next_at, r.failed, r.action) = (0, None, false, RepairAction::None);
+            (r.probe_until, r.asked, r.reprobed) = (None, false, false);
             if visible {
                 let s = &mut part.signals;
                 s.last_beat = Some(now);
@@ -549,6 +390,8 @@ impl Health {
             let s = &mut part.signals;
             match event {
                 "crashed" => s.crashed = true,
+                // The page drew a long frame while visible: busy, its thread alive.
+                "busy" => s.busy_at = Some(now),
                 // The host started loading the page's document (a reload for a web source change,
                 // crash recovery, a repair): it loads, and its old document's input died with it.
                 "navigationStarted" => {
@@ -656,6 +499,37 @@ impl Health {
         let Some(slot) = self.slot(id) else { return };
         let Some(part) = self.part(slot) else { return };
         let stale = token.is_some_and(|token| token != part.repair.sent);
+        if action == RepairAction::ProbePage {
+            // An answered probe is the page's beat, and the input it was sent is handled: the page
+            // is not stuck, so nothing reloads. An unanswered one makes the ladder's first step due
+            // now. A probe is a question, not a repair: no receipt either way.
+            let r = &mut part.repair;
+            // A late answer is still an answer: a page that answered after its window is alive, and
+            // its answer ends the episode (the host's wait and this window race under load). A late
+            // `no answer` changes nothing: the window already counted it.
+            let waiting = r.probe_until.is_some_and(|until| until > now);
+            if stale
+                || r.attempt != 0
+                || r.action != action
+                || !(waiting || (ok && r.probe_until.is_some()))
+            {
+                return;
+            }
+            if ok {
+                r.probe_until = None;
+                let s = &mut part.signals;
+                s.last_beat = Some(now);
+                // An answer wakes nothing: a page at rest stays at rest (its silence untimed), or the
+                // chat it answered for was probed again every 10 s.
+                (s.crashed, s.disconnected) = (false, false);
+                s.handled = s.handled.max(s.sent);
+                s.input_since = None;
+            } else {
+                r.probe_until = Some(now);
+            }
+            self.refresh(slot, now, None);
+            return;
+        }
         if part.repair.attempt == 0 || part.repair.action != action || stale {
             return;
         }
@@ -679,8 +553,14 @@ impl Health {
         if repairable {
             let shared = part.mode == Mode::Shared;
             // `sent` never resets: a result for the action still out cannot match the click's.
-            part.repair =
-                Repair { held: part.repair.held, sent: part.repair.sent, ..Repair::default() };
+            // The person asked for the repair: no probe first.
+            part.repair = Repair {
+                held: part.repair.held,
+                sent: part.repair.sent,
+                probe_until: Some(now),
+                asked: true,
+                ..Repair::default()
+            };
             // The click on a stall clears its renderer restarts' cap too.
             if shared {
                 self.renderer_restarts.clear();
@@ -692,6 +572,13 @@ impl Health {
 
     /// Runs every expired deadline; the actions for the host.
     pub fn tick(&mut self, now: u64) -> Vec<Action> {
+        // The host's timer came late: the host itself (its main thread, the Mac) ran nothing for that
+        // long, so no beat could reach the model either. That time is the observer's, not the pages'.
+        if let Some(late) = self.next_tick_ms().map(|due| now.saturating_sub(due))
+            && late >= policy::OBSERVER_LATE_MS
+        {
+            self.forgive(late, now);
+        }
         let mut due = Vec::new();
         while let Some(&Reverse((deadline, generation, slot))) = self.heap.peek() {
             if deadline > now {
@@ -717,6 +604,45 @@ impl Health {
             self.refresh(slot, now, Some(&mut actions));
         }
         actions
+    }
+
+    /// Moves every silence clock forward by `late` (never past `now`): the time the observer stalled
+    /// is not charged to the parts it watches. Leo's Mac, 2026-11-27 13:30:57 and 13:31:32 (load 187
+    /// on 15 cores): two agent chats were reloaded for "Not answering for 65 s" and "Has not handled
+    /// your clicks or typing for 10 s" while the app's own main thread, which delivers their beats and
+    /// runs this timer, was stalled (the app relaunched 37 s later). Leo, 2026-11-22: "we need to make
+    /// sure any solutions that reloading would help with, we never encounter those classes of bugs in
+    /// the first place." A page that really hangs stays silent after the stall and is judged from
+    /// there, at most [`policy::PAGE_STUCK_MS`] later. The same shape as the daemon's admission lease
+    /// (cmux#62394): wall time the runtime gave no task is not the task's fault.
+    fn forgive(&mut self, late: u64, now: u64) {
+        let shift = |t: &mut Option<u64>| {
+            if let Some(at) = t {
+                *at = at.saturating_add(late).min(now);
+            }
+        };
+        self.observer_stalls = self.observer_stalls.saturating_add(1);
+        self.timed.clear();
+        for (slot, part) in self.slots.iter_mut().enumerate() {
+            let Some(part) = part.as_mut() else { continue };
+            let s = &mut part.signals;
+            shift(&mut s.last_beat);
+            shift(&mut s.input_since);
+            shift(&mut s.loading_since);
+            shift(&mut s.unresponsive_since);
+            shift(&mut s.roster_since);
+            s.last_progress = s.last_progress.saturating_add(late).min(now);
+            shift(&mut part.timed_beat);
+            if let Some(beat) = part.timed_beat {
+                self.timed.insert((beat, slot));
+            }
+        }
+    }
+
+    /// How many times the host's timer came at least [`policy::OBSERVER_LATE_MS`] late (each one's
+    /// stall was not charged to the parts): the detector of this class.
+    pub fn observer_stalls(&self) -> u64 {
+        self.observer_stalls
     }
 
     /// The earliest live deadline: the host's one timer. `None`: no timer.
@@ -803,9 +729,12 @@ impl Health {
         let kind = part.kind;
         // What the host logs with each action: which part, and why.
         let (label, cause) = (part.label.clone(), detail::cause(cond.cause));
+        let hung_at = hung_at(part, cond.cause);
+        let mut busy = false;
         let r = &mut part.repair;
-        let state = match (cond.level, cond.mode) {
+        let mut state = match (cond.level, cond.mode) {
             (State::Stuck, Mode::Ladder(ladder)) => {
+                r.started_at.get_or_insert(now);
                 if r.failed {
                     // The cap is MAX_REPAIRS in the window, not for good: once the oldest attempt leaves
                     // it, the part tries again by itself from step 1, with no click (David Beyer,
@@ -815,9 +744,52 @@ impl Health {
                         (r.failed, r.attempt, r.next_at) = (false, 0, None);
                     }
                 }
-                let due = r.attempt == 0 || r.next_at.is_some_and(|at| at <= now);
+                // A page stuck by silence or unhandled input is asked first (`probePage`): one that
+                // answers is slow, not hung, and its answer is the beat that ends the episode.
+                let probes = kind == Kind::Page
+                    && matches!(cond.cause, Cause::PageSilent { .. } | Cause::PageInput { .. });
+                let probing = r.probe_until.is_some_and(|at| now < at);
+                let due = (r.attempt == 0 && !probing) || r.next_at.is_some_and(|at| at <= now);
                 if r.failed {
                     State::Failed
+                } else if probes && r.attempt == 0 && r.probe_until.is_none() {
+                    if let Some(out) = actions.as_deref_mut() {
+                        r.probe_until = Some(now.saturating_add(policy::PAGE_PROBE_MS));
+                        r.action = RepairAction::ProbePage;
+                        r.sent += 1;
+                        let (action, token, id) = (r.action, r.sent, part.id.clone());
+                        out.push(Action { id, kind, action, attempt: 0, token, label, cause });
+                        State::Repairing
+                    } else {
+                        deadline = Some(now);
+                        State::Stuck
+                    }
+                } else if probes
+                    && r.attempt == 0
+                    && !r.asked
+                    && !probing
+                    && let Some(at) = hung_at.filter(|&at| now < at)
+                {
+                    // Its probe went unanswered, but its process lives: busy, not hung, until it has
+                    // shown no progress for `PAGE_HUNG_MS`. Any beat ends the episode.
+                    busy = true;
+                    deadline = earliest(deadline, Some(at));
+                    State::Slow
+                } else if probes && r.attempt == 0 && !r.asked && !probing && !r.reprobed {
+                    // The hold ended: one last probe before the reload. A page that answers it is
+                    // alive (at rest, or its beats lost) and is not reloaded under the person.
+                    if let Some(out) = actions.as_deref_mut() {
+                        r.reprobed = true;
+                        r.probe_until = Some(now.saturating_add(policy::PAGE_PROBE_MS));
+                        r.action = RepairAction::ProbePage;
+                        r.sent += 1;
+                        let (action, token, id) = (r.action, r.sent, part.id.clone());
+                        out.push(Action { id, kind, action, attempt: 0, token, label, cause });
+                        State::Repairing
+                    } else {
+                        deadline = Some(now);
+                        State::Stuck
+                    }
                 } else if !due {
                     State::Repairing
                 } else if let Some(out) = actions.as_deref_mut() {
@@ -896,6 +868,8 @@ impl Health {
             }
             (level, _) => {
                 // Not a stuck the model repairs: any episode is over.
+                r.started_at = None;
+                (r.probe_until, r.asked, r.reprobed) = (None, false, false);
                 if r.attempt > 0 || r.failed {
                     if level == State::Healthy {
                         receipts.push((r.action, Outcome::Ok, detail::receipt_recovered(kind)));
@@ -906,8 +880,18 @@ impl Health {
                 level
             }
         };
+        if state == State::Failed
+            && let Some(at) = r.started_at.map(|at| at.saturating_add(policy::FAILURE_MIN_MS))
+            && now < at
+        {
+            // Exhausted attempts cannot turn a brief reconnect into an alert.
+            // Reuse this part's one deadline; recovery invalidates it normally.
+            state = State::Repairing;
+            deadline = earliest(deadline, Some(at));
+        }
         if state == State::Repairing {
             deadline = earliest(deadline, r.next_at);
+            deadline = earliest(deadline, r.probe_until.filter(|&at| at > now));
         }
         if state == State::Failed {
             // One deadline: when the oldest attempt leaves the cap's window, it tries again by itself.
@@ -920,6 +904,7 @@ impl Health {
                 detail::repairing(kind, cond.cause, r.action, r.attempt, policy::MAX_REPAIRS)
             }
             State::Failed => detail::failed(kind, cond.cause, policy::MAX_REPAIRS),
+            State::Slow if busy => detail::busy(cond.cause, policy::PAGE_HUNG_MS),
             State::Slow | State::Stuck => detail::cause(cond.cause),
         };
         part.mode = cond.mode;

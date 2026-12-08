@@ -10,12 +10,21 @@
 //! cool-down after a failed resume, with the hint's own bounds on top.
 //!
 //! Bounds, so a stray focus cannot keep a machine awake and billing:
-//! - a hint only starts the wake of a `paused` machine; it never touches an awake one, so it
-//!   never extends that machine's idle timer;
+//! - a hint starts the machine whatever status the app last saw (that status lags the platform's:
+//!   a machine its idle window paused still reads `running` here). A start of an awake machine
+//!   changes nothing on the platform; only a machine the app saw `paused` is a wake this ledger
+//!   owns, caps and re-pauses, and any other start that does wake is bounded by the platform's own
+//!   idle window;
 //! - one hint per machine per [`DEBOUNCE_MS`], and at most [`MAX_HINT_WAKES`] hint wakes per
 //!   machine per [`CAP_WINDOW_MS`];
 //! - a machine a hint woke with no input within [`IDLE_BOUND_MS`] pauses again; the wake is
 //!   counted `false` with the awake seconds it cost, else `used`.
+//!
+//! Reads never wake (RFD 0144, "A read never wakes a VM"): when the shell says it serves the chat
+//! without the machine (`readsWithoutWake`: the daemon's copy of a peer chat, `_acpmux/peer_snapshot`,
+//! behind the hidden `cloud.openWithoutWake`, default on since cmux#66354), opening or unlocking onto that chat is
+//! a glance, not a wake. A terminal still wakes (it needs a process), and so does the composer's
+//! first keystroke (the typing prewarm), which is where work starts.
 //!
 //! Versioned: [`WAKE_HINT_VERSION`]. A hint of a newer version is read by its known fields (a
 //! newer client adds fields, never changes these); an unknown signal is skipped, never guessed.
@@ -45,10 +54,14 @@ pub const IDLE_BOUND_MS: u64 = 30_000;
 pub enum Signal {
     /// The app or the machine's chat became key / visible.
     Focus,
+    /// The person clicked or focused the chat composer.
+    ComposerFocus,
     /// A terminal on that machine opened.
     Terminal,
     /// The phone unlocked with that machine's chat in front.
     Unlock,
+    /// The person typed in the chat's composer: work starts, never a read.
+    Typing,
     /// A signal this version does not know (a newer client's): skipped.
     #[serde(other)]
     Unknown,
@@ -68,6 +81,9 @@ pub struct Hint {
     pub allowed: bool,
     pub loaded: bool,
     pub status: Option<String>,
+    /// The shell serves this machine's chat without it (RFD 0144 piece 2): a `focus` or `unlock`
+    /// is then a read, which never wakes. Absent (an older shell): false, the hint wakes as before.
+    pub reads_without_wake: bool,
 }
 
 /// What a hint does.
@@ -140,6 +156,9 @@ impl WakeHints {
             None | Some(Signal::Unknown) => return HintDecision::Skip("unknownSignal"),
             Some(signal) => signal,
         };
+        if hint.reads_without_wake && matches!(signal, Signal::Focus | Signal::Unlock) {
+            return HintDecision::Skip("readsWithoutWake");
+        }
         if hint.machine.is_empty() {
             return HintDecision::Skip("notListed");
         }
@@ -149,6 +168,7 @@ impl WakeHints {
             loaded: hint.loaded,
             status: hint.status.clone(),
             since_failure_ms: machine.last_failure.map(|at| now_ms.saturating_sub(at)),
+            since_attempt_ms: None,
         };
         if let Prewarm::Skip(reason) = decide::prewarm(&facts) {
             return HintDecision::Skip(reason);
@@ -160,6 +180,11 @@ impl WakeHints {
             return HintDecision::Skip("debounced");
         }
         machine.last_hint = Some(now_ms);
+        // An awake machine (as the app saw it): the start is a no-op there, or a wake the platform's
+        // idle window bounds. Not a wake of this ledger's: no cap, no re-pause.
+        if !decide::prewarm_wakes(hint.status.as_deref()) {
+            return HintDecision::Resume;
+        }
         while machine.wakes.front().is_some_and(|&at| now_ms.saturating_sub(at) >= CAP_WINDOW_MS) {
             machine.wakes.pop_front();
         }

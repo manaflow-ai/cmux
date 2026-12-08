@@ -46,6 +46,9 @@ for _ in $(seq 50); do curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 && br
 export RUNNER_OS=Linux RUNNER_ARCH=X64 CMUX_LAN_CACHE_SOCKET="$TMP/none.sock" TOOLCHAIN_PINS_FILE="$TMP/pins"
 export TOOLCHAIN_R2_URL="http://127.0.0.1:$port" HOME="$TMP/home"; mkdir -p "$HOME"
 export RUNNER_TOOL_CACHE="$TMP/tool" RUNNER_NAME=fsr-1-test-j1
+# The runner kind comes from these cases alone, not the host: a self-hosted runner (the owned fleet runner that runs
+# the guard group) exports RUNNER_ENVIRONMENT=self-hosted, which the restore reads since #67776.
+unset RUNNER_ENVIRONMENT TOOLCHAIN_R2_ALL
 # no real rustup on this PATH: the restore must bring its own
 export PATH="/usr/bin:/bin"; command -v rustup >/dev/null 2>&1 && fail "this machine has rustup on /usr/bin; the test needs it absent"
 
@@ -72,10 +75,11 @@ bash "$SCRIPT" restore bun 8.8.9 | grep -q "no pin" || fail "an unpinned bun was
 TOOLCHAIN_R2_URL="http://127.0.0.1:1" bash "$SCRIPT" restore node 9.9.9 >/dev/null || fail "an unreachable bucket failed the step"
 TOOLCHAIN_R2_URL='' bash "$SCRIPT" restore node 9.9.9 | grep -q "no cache URL" || fail "an empty URL did not turn it off"
 
-# Not a Freestyle runner: nothing happens.
+# A GitHub-hosted runner (neither Freestyle nor self-hosted): nothing happens.
 rm -rf "$TMP/tool"
-RUNNER_NAME=cmux-linux-1 bash "$SCRIPT" restore node 9.9.9 | grep -q "not a Freestyle runner" || fail "an owned runner was touched"
-[[ ! -e "$TMP/tool" ]] || fail "an owned runner got a node"
+RUNNER_NAME=GitHub-Actions-1 RUNNER_ENVIRONMENT=github-hosted bash "$SCRIPT" restore node 9.9.9 \
+  | grep -q "not a Freestyle or self-hosted runner" || fail "a hosted runner was touched"
+[[ ! -e "$TMP/tool" ]] || fail "a hosted runner got a node"
 
 # rust: the toolchain and its update hash go into RUSTUP_HOME and rustup arrives when none is installed.
 export RUSTUP_HOME="$TMP/rustup"

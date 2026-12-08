@@ -35,6 +35,11 @@ fn output(value: Value, invited_as: Option<&str>) -> Output {
         Some("indeterminate") => format!("{}\n", messages.indeterminate),
         _ => format!("{}\n", messages.unpaired),
     };
+    // Paired and joined, but the box does not keep itself on the newest build: why, as acpmux said.
+    let human = match value.pointer("/machine/note").and_then(Value::as_str) {
+        Some(note) => format!("{human}{note}\n"),
+        None => human,
+    };
     Output::new(value, human)
 }
 
@@ -51,7 +56,7 @@ pub(super) fn app_view(ctx: &Context<'_>) -> Value {
 
 pub(super) fn begin(ctx: &Context<'_>, args: &Args) -> Result<Output> {
     // Validate before creating a directory, key, HTTP client or socket.
-    let api = pairing::api_origin(args.value("api-origin").unwrap_or(pairing::DEFAULT_API))?;
+    let api = pairing::named_api_origin(args.value("api-origin"))?;
     let invite = args.value("invite").map(pairing::invite::normalize).transpose()?;
     let name = args.value("name").map(str::to_owned).unwrap_or_else(pairing::info::name);
     if name.trim().is_empty()

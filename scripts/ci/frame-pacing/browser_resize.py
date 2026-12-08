@@ -145,7 +145,9 @@ def judge_drag(trace: dict, refresh: float) -> dict:
         "frames": len(samples),
         "host_moving_frames": moving,
         "host_lag": {"p50": _percentile(host_lags, 0.5), "max": max(host_lags, default=0)},
-        "window_lag": {"p50": _percentile(window_lags, 0.5), "max": max(window_lags, default=0)},
+        # No sample with a page window (in-tree pages, or a page that never got one): not measured, never a 0.
+        "window_lag": ({"p50": _percentile(window_lags, 0.5), "max": max(window_lags, default=0)}
+                       if any(width >= 0 for _, width in page_window) else None),
         "layout_lag": {"p50": round(_percentile(layout_lags, 0.5), 2), "p95": round(_percentile(layout_lags, 0.95), 2),
                        "max": round(max(layout_lags, default=0.0), 2), "measured": len(layout_lags)},
         "stale_frames": stale,
@@ -172,7 +174,7 @@ def judge(data: dict, refresh: float) -> dict:
         "stale_frames": sum(drag["stale_frames"] for drag in measured),
         "moving_frames": sum(drag["host_moving_frames"] for drag in measured),
         "host_lag_max": max(drag["host_lag"]["max"] for drag in measured),
-        "window_lag_max": max(drag["window_lag"]["max"] for drag in measured),
+        "window_lag_max": max((drag["window_lag"]["max"] for drag in measured if drag["window_lag"]), default=None),
     }
 
 
@@ -182,5 +184,7 @@ def markdown_row(verdict: dict) -> str:
     return ("| browser_resize | ok | | | | Chromium page laid out at its host's width "
             f"{verdict['layout_lag_p50']:g}/{verdict['layout_lag_p95']:g}/{verdict['layout_lag_max']:g} frames after it "
             f"(p50/p95/max), stale in {verdict['stale_frames']} of {verdict['moving_frames']} moving frames; "
-            f"host trails window ≤{verdict['host_lag_max']} and page window trails host ≤{verdict['window_lag_max']} frames "
-            "(reported only) |")
+            f"host trails window ≤{verdict['host_lag_max']} frames and "
+            + ("no page window to time" if verdict["window_lag_max"] is None
+               else f"page window trails host ≤{verdict['window_lag_max']} frames")
+            + " (reported only) |")

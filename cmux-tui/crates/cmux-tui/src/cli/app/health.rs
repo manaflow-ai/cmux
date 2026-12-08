@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use cmux_tui_core::resource::ResourceOperation;
+use cmux_tui_core::resource::{ResourceOperation, TerminalPublicId};
 use serde_json::{Value, json};
 
 use super::super::command::{RequestPlan, ResponseView, WireOperation};
@@ -307,21 +307,33 @@ fn terminal_check(global: &GlobalArgs, identify: &Value) -> Verdict {
     };
     let mut daemon_global = global.clone();
     daemon_global.socket = Some(daemon);
-    let nonce = nonce();
-    let terminal = terminal_id();
-    let call = |operation: ResourceOperation, params: Value| {
+    probe_terminal(&nonce(), |operation, params| {
         super::super::mcp::agent_resource(&daemon_global, plan(operation, params))
-    };
-    if let Err(error) = call(
+    })
+}
+
+fn probe_terminal(
+    nonce: &str,
+    mut call: impl FnMut(ResourceOperation, Value) -> Result<Value, Value>,
+) -> Verdict {
+    let created = match call(
         ResourceOperation::TabCreateTerminal,
         json!({
             "name": "cmux health",
             "argv": ["/bin/sh"],
-            "terminal_id": terminal,
         }),
     ) {
-        return Verdict::fail("terminal.create", error_text(&error));
-    }
+        Ok(created) => created,
+        Err(error) => return Verdict::fail("terminal.create", error_text(&error)),
+    };
+    let Some(terminal) =
+        created["value"]["terminal_id"].as_str().and_then(|id| TerminalPublicId::parse(id).ok())
+    else {
+        return Verdict::fail(
+            "terminal.create",
+            "tab.create_terminal returned no public terminal id",
+        );
+    };
     let verdict = (|| {
         // `%s-%s` keeps the typed line from matching: only the output joins the two halves.
         let text = format!("printf '%s-%s\\n' cmuxhealth {nonce}\n");
@@ -539,14 +551,6 @@ fn daemon_socket(_identify: &Value) -> Option<PathBuf> {
 /// 16 lowercase hex characters, fresh per run.
 fn nonce() -> String {
     random_hex(16)
-}
-
-/// A UUIDv4 in 32 lowercase hex characters, the form `terminal_id` takes.
-fn terminal_id() -> String {
-    let mut hex: Vec<char> = random_hex(32).chars().collect();
-    hex[12] = '4';
-    hex[16] = ['8', '9', 'a', 'b'][hex[16].to_digit(16).unwrap_or(0) as usize % 4];
-    hex.into_iter().collect()
 }
 
 fn random_hex(len: usize) -> String {

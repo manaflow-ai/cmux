@@ -12,7 +12,9 @@
 //   bun scripts/chat-sim.ts --long 1000 --trace /tmp/long.jsonl
 //   bun scripts/chat-sim.ts --replay ~/.acpmux/sessions/<id> [--from SEQ --to SEQ --last N --limit N]
 //   bun scripts/chat-sim.ts --replay ~/.acpmux/sessions/<id> --sanitize out.ndjson   (a fixture safe to commit)
-//   bun scripts/chat-sim.ts --replay test/fixtures/chat-sim/<name>.ndjson
+//   bun scripts/chat-sim.ts --replay test/fixtures/chat-sim/<name>.ndjson [--family claude]
+//   bun scripts/chat-sim.ts basic --emit-ndjson /tmp/basic.ndjson   (a scenario as records: --replay reads it back,
+//                                                                    and bench/simLogs.ts serves it to the load benches)
 //   bun scripts/chat-sim.ts --sweep ~/.acpmux/sessions [--jobs 4]   (replay every chat there, grouped)
 //   bun scripts/chat-sim.ts --capture SESSION --window "2:05PM NOV 22 TO 2:11PM" --name leo-2205-x
 //   bun scripts/chat-sim.ts --capture SESSION --report "WHY DID IT" [--minutes 6]   (the minutes before that prompt)
@@ -23,6 +25,11 @@
 //   bun scripts/chat-sim.ts --replay ~/.acpmux/sessions/<id> --integrity   (bubble-integrity checker only)
 //   bun scripts/chat-sim.ts --stream-map [ID...]                           (the stream scenario map, model cases)
 //   ... --start-at S | --seek-to-event SEQ [--lead S]   (apply the steps before at once; trace from there)
+//
+// --emit-ndjson OUT writes the records the one scenario run (a name, --long N or --replay) folds, one JSON per
+// line, as acpmux writes them (reader steps such as scrolls are not records and are left out). A record names no
+// harness family, so a replay folds as Codex does unless --family names one: replay a scenario's file with the
+// --family it prints (claude for every named scenario and --long).
 //
 // Exit status: 0 with no violations, 1 with any (2: bad arguments).
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -600,10 +607,10 @@ if (replay) {
     const clean = sanitizeRecords(raw, { limit });
     writeFileSync(sanitizeTo, clean.map((record) => JSON.stringify(record)).join("\n") + "\n");
     console.log(`wrote ${clean.length} sanitized records (of ${raw.length}) to ${sanitizeTo}`);
-    scenarios.push(replayScenario(`replay:${sanitizeTo}`, clean));
+    scenarios.push({ ...replayScenario(`replay:${sanitizeTo}`, clean), family: value("--family") });
   } else {
     const kept = raw.slice(0, limit);
-    scenarios.push(replayScenario(`replay:${replay}`, kept));
+    scenarios.push({ ...replayScenario(`replay:${replay}`, kept), family: value("--family") });
   }
 } else if (value("--long")) {
   scenarios.push(longRun(Number(value("--long"))));
@@ -613,6 +620,19 @@ if (replay) {
   const name = args.find((arg, at) => !arg.startsWith("--") && !args[at - 1]?.startsWith("--"));
   if (!name || !SCENARIOS[name]) usage(2);
   scenarios.push(SCENARIOS[name]!());
+}
+
+const emitTo = value("--emit-ndjson");
+if (emitTo) {
+  const only = scenarios.length === 1 ? scenarios[0]! : undefined;
+  if (!only) {
+    console.error("--emit-ndjson writes one scenario: name one, or pass --long N or --replay PATH (not --all)");
+    process.exit(2);
+  }
+  writeFileSync(emitTo, only.events.map((record) => JSON.stringify(record)).join("\n") + "\n");
+  console.log(
+    `wrote ${only.events.length} records of ${only.name} to ${emitTo}${only.family ? ` (replay it with --family ${only.family})` : ""}`,
+  );
 }
 
 // The bubble-integrity checker on recorded chats: one line a finding, exit 1 on any.

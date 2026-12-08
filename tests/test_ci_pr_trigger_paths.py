@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
 git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+sys.modules[_git_fixture_spec.name] = git_fixture_env
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 if str(ROOT / "scripts" / "ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -153,13 +154,9 @@ class DerivedTests(unittest.TestCase):
         config = api.load_config(ROOT / "scripts/ci/classic-auto-deploy.json")
         rules = frozen.load(ROOT / ".github/classic-frozen.txt")
         api_globs = router.pr_events((ROOT / ".github/workflows/classic-api-guard.yml").read_text())["pull_request"]["paths"]
-        frozen_globs = router.pr_events(
-            (ROOT / ".github/workflows/classic-frozen-guard.yml").read_text())["pull_request_target"]["paths"]
         for path in sorted(router.tracked(ROOT)):
             if api.guarded_hits(config, [path]):
                 self.assertTrue(router.starts(api_globs, [path]), path)
-            if frozen.frozen(rules, "main", [path]):
-                self.assertTrue(router.starts(frozen_globs, [path]), path)
 
     def test_a_stale_block_fails_and_write_mends_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -647,7 +647,7 @@ fn fixture_actions() -> Value {
             "arguments": [{"name": "confirm", "title": "Confirm", "kind": "bool", "required": false}],
         },
         {
-            "id": "accounts.connect", "title": "Connect Account", "cli_name": "accounts connect",
+            "id": "accounts.reauthenticate", "title": "Re-authenticate Provider", "cli_name": "accounts reauth",
             "PLAN": {"cli": "offered", "mcp": "credentials"}, "targets": [],
             "arguments": [{"name": "provider", "title": "Provider", "kind": "enum", "required": true,
                            "choices": [{"value": "codex", "title": "Codex"}]}],
@@ -735,7 +735,7 @@ fn cli_actions_become_tools_with_the_cli_request_and_an_mcp_origin() {
     assert_eq!(names, ["app_workspace_rename", "app_new_window", "app_workspace_close"]);
     // The app decides (surfaces.mcp); an app that does not say is refused.
     assert_eq!(excluded.len(), 2);
-    assert!(excluded[0].name.starts_with("accounts.connect"));
+    assert!(excluded[0].name.starts_with("accounts.reauthenticate"));
     assert!(excluded[0].reason.contains("credentials"));
     assert!(excluded[1].name.starts_with("oldApp"));
     assert!(!names.iter().any(|name| name.contains("sidebar")), "GUI-only actions stay out");
@@ -1095,6 +1095,39 @@ fn json_rpc_lifecycle_and_errors() {
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0]["result"], json!({}));
     assert_eq!(lines[1]["error"]["code"], -32700);
+}
+
+#[test]
+fn stdio_message_size_limit_matches_in_both_modes() {
+    let ping = b"{\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\"}\n";
+    let mut input = vec![b' '; super::MAX_MESSAGE_BYTES - ping.len()];
+    input.extend_from_slice(ping);
+    input.extend(std::iter::repeat_n(b' ', super::MAX_MESSAGE_BYTES));
+    input.push(b'\n');
+    input.extend_from_slice(ping);
+
+    for enabled in [true, false] {
+        let buffer = SharedBuffer::default();
+        let output = watch::Output::new(buffer.clone());
+        let status = if enabled {
+            Server::new(Fake::with_actions(), None).run(input.as_slice(), &output)
+        } else {
+            off::Off::new("disabled".into()).run(input.as_slice(), &output)
+        };
+        assert_eq!(status, 1);
+        let lines = buffer.text();
+        let replies = lines
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            replies,
+            [
+                json!({"jsonrpc": "2.0", "id": "p", "result": {}}),
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32600, "message": "message exceeds 8 MiB"}}),
+            ]
+        );
+    }
 }
 
 /// A writer whose bytes a test reads back.
@@ -1770,6 +1803,7 @@ mod cloud_agent_tools;
 mod cloud_connect;
 mod cloud_workspace_list;
 mod computer_use;
+mod exec_listing;
 mod keys;
 mod live_open;
 mod machine_catalog;

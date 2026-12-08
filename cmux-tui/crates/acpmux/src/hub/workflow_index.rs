@@ -241,7 +241,7 @@ pub(crate) fn handle(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
                 .resolve(session)
                 .ok()
                 .filter(|chat| !chat.purged.load(std::sync::atomic::Ordering::SeqCst))
-                .map(|chat| chat.meta().name);
+                .map(|chat| chat.read_meta(|m| m.name.clone()));
             names.insert(session.to_owned(), name);
         }
     }
@@ -265,6 +265,6 @@ pub(crate) fn handle(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
     Ok(json!({"workflows": rows}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "workflow_index_tests.rs"]
 mod tests;

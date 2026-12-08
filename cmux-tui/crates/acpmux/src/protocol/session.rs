@@ -124,6 +124,10 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(default)]
     pub harness_sandbox_failing: bool,
+    /// The refused operation, redacted and bounded; cleared on recovery.
+    #[serde(default)]
+    #[schemars(default)]
+    pub harness_sandbox_error: Option<String>,
     pub agent_session_id: Option<String>,
     /// The chat's earlier native ids, oldest first (`SessionMeta::retired_agent_session_ids`):
     /// a Codex chat's earlier roots, which its older records still name, so a client folding
@@ -182,11 +186,25 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(default)]
     pub created_by: Option<crate::store::CreatedBy>,
+    /// A one-shot session purged when the connection that made it closes (`acpmux run
+    /// --ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client
+    /// never draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(default)]
+    pub ephemeral: bool,
     /// The pull request URLs its `gh pr create` calls printed, oldest first;
     /// absent from a peer on an older acpmux.
     #[serde(default)]
     #[schemars(default)]
     pub pull_requests: Vec<String>,
+    /// Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge
+    /// (`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),
+    /// `R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report
+    /// about it says it ran something unusual; empty, and absent from a peer on an older acpmux,
+    /// when it did none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[schemars(default)]
+    pub taint: String,
     /// The session whose agent started this one with its `start_session`
     /// tool (`hub/subsessions.rs`); null for a session a person or client
     /// started. Kept when the parent is closed or gone, so a client draws
@@ -234,6 +252,13 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(default)]
     pub working_below: bool,
+    /// What the chat costs its machine now, versioned (`v`): `resident` (a harness runs),
+    /// `busy` (a turn runs), `hibernatedAt`, and the idle `policy` with this chat's
+    /// period (`hub/residency.rs`, `acpmux_list_types::residency`). A cap counts every resident
+    /// chat. Absent from a peer on an older acpmux: unknown, not idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default)]
+    pub residency: Option<Value>,
     /// A turn failed: the prompts behind it wait for a client to resume them.
     pub queue_paused: bool,
     /// A daemon start holds what this chat queued until a person opens it: its folder is guarded
@@ -312,6 +337,10 @@ pub struct SessionSummary {
     /// The harness's current reasoning effort, when it reports one.
     /// Additive for older clients and peers.
     pub effort: Option<String>,
+    /// The resolved effort this new chat will start on, until the harness reports its options.
+    /// Unlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_effort: Option<String>,
     pub policy: Option<String>,
     #[schemars(with = "Enforcement")]
     pub enforcement: Value,
@@ -655,9 +684,28 @@ pub struct TurnSummary {
     /// (`secret_scan`); null until it calls one (`hub/activity.rs`).
     pub activity: Option<String>,
     /// Since when it has stalled: no tool call in flight and no sign of its
-    /// model since then, for `stalledTurnMs` or more (`hub/activity.rs`);
+    /// model since then, for `stalledTurnMs` or more, or a call in flight
+    /// 2 min past the bound it declared, from then (`hub/activity.rs`);
     /// null while it has not.
     pub stalled_since: Option<u64>,
+    /// What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is.
+    #[serde(default)]
+    #[schemars(default)]
+    pub wchan: Option<Wchan>,
+}
+
+/// A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(transform = require_all)]
+pub struct Wchan {
+    pub tool_call_id: String,
+    /// Its title, masked (`secret_scan`) and cut; null while untitled.
+    pub title: Option<String>,
+    /// When acpmux first saw it, ms since the epoch.
+    pub started_at: u64,
+    /// The bound it declared at its start (`rawInput.timeout`, ms); null when it declared none.
+    pub bound_ms: Option<u64>,
 }
 
 /// A prompt waiting for the running turn to end.

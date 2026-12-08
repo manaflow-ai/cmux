@@ -85,7 +85,10 @@ while IFS= read -r path; do
 done < <(git diff --name-only "$merge_base" "$base_ref" -- "${paths[@]}")
 
 if (( ${#stale[@]} )); then
-  mapfile -t stale < <(printf '%s\n' "${stale[@]}" | sort -u)
+  # A read loop, not mapfile: cmux-next-pr-autofix.yml's action-exports job runs this on a Mac, under /bin/bash 3.2.
+  sorted=()
+  while IFS= read -r line; do sorted+=("$line"); done < <(printf '%s\n' "${stale[@]}" | sort -u)
+  stale=("${sorted[@]}")
   {
     echo "generator merge snapshot is stale: it kept the PR side for a base input:"
     printf '  %s\n' "${stale[@]}"

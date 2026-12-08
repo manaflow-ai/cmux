@@ -33,11 +33,11 @@ const stripComments = (text: string): string => {
 };
 
 it("sweeps tunnels in every deployed environment, VMs and agent keys only in staging and production, idle VMs only in staging", () => {
-  expect(cronPlan("production")).toEqual({ reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: false });
-  expect(cronPlan("staging")).toEqual({ reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: true });
-  expect(cronPlan("preview")).toEqual({ reap: false, sweepVms: false, sweepTunnels: true, sweepIdleVms: false });
-  expect(cronPlan("local")).toEqual({ reap: false, sweepVms: false, sweepTunnels: false, sweepIdleVms: false });
-  expect(cronPlan(undefined)).toEqual({ reap: false, sweepVms: false, sweepTunnels: false, sweepIdleVms: false });
+  expect(cronPlan("production")).toEqual({ reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: false, census: true, addressRelease: true });
+  expect(cronPlan("staging")).toEqual({ reap: true, sweepVms: true, sweepTunnels: true, sweepIdleVms: true, census: true, addressRelease: true });
+  expect(cronPlan("preview")).toEqual({ reap: false, sweepVms: false, sweepTunnels: true, sweepIdleVms: false, census: false, addressRelease: false });
+  expect(cronPlan("local")).toEqual({ reap: false, sweepVms: false, sweepTunnels: false, sweepIdleVms: false, census: false, addressRelease: false });
+  expect(cronPlan(undefined)).toEqual({ reap: false, sweepVms: false, sweepTunnels: false, sweepIdleVms: false, census: false, addressRelease: false });
 });
 
 it("gives every environment the VM API deploys to a cron trigger", () => {

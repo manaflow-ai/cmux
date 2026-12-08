@@ -99,60 +99,25 @@ final class StagedUpdateRefresh {
         guard updater.disabledReason == nil, let staged = updater.stagedBuild(), !staged.isEmpty else { return install() }
         if !isCancellable(updater), updater.isKnownPulled(staged) {
             updater.log.append("install click: staged build \(staged) was pulled and this app cannot replace it; not installing it")
+            updater.installClickWaiting = false
             updater.presentUpdateUI?()
             return
         }
-        if hasFreshRead(updater), !updater.isKnownPulled(staged) {
-            // The feed and the pulled list were read just before the click: they decide it now. A
-            // staged build known pulled takes the path below: settling here, inside the phase sync
-            // that ran the click, would end ``clickWaits`` before that sync's own pulled follow-up
-            // (``UpdaterService/followPulled()``) and drop the build twice.
-            clicks += 1
-            pendingClick = PendingClick(install: install, click: clicks, probed: true, listAnswered: true)
-            updater.log.append("install click: the feed and the pulled list were read in the last \(Int(Self.clickReadFreshness)) s; deciding now")
-            #if DEBUG || CMUX_BENCH_HOOKS
-            UpdateHarness.mark("install_click.read_ahead")
-            #endif
-            return settleClick(answered: true, updater: updater)
-        }
-        updater.log.append("install click: looking for a build newer than staged build \(staged)")
-        #if DEBUG || CMUX_BENCH_HOOKS
-        UpdateHarness.mark("install_click.feed_read")
-        #endif
+        // The click never waits on the network (Leo 2026-11-29: "restart to update is sometimes unresponsive/i
+        // click and it doesnt seem to do anything"; "dont say why, just dont run into those problems and go
+        // restart to update asap"): the feed read, the pulled list and the staged build's pre-warm used to hold
+        // a click silently for up to 3 s, 15 s and 3 s. The reads made ahead of the click (``prefetch(updater:)``,
+        // Sparkle's own as it staged the build) decide it now, however old; with none, the staged build installs.
+        let fresh = hasFreshFeed(updater)
+        if !hasFreshRead(updater) { updater.readFeedAhead(); updater.pulledWatch.refresh() }
         clicks += 1
-        let click = clicks
-        pendingClick = PendingClick(install: install, click: click)
-        let probe = updater.probe()
-        let pulled = updater.pulledWatch.refresh()
-        clickTimer.schedule(after: Self.clickProbeDeadline) { @MainActor [weak self, weak updater] in
-            guard let self, let updater else { return }
-            // A feed that answered in time still counts while the pulled list is read.
-            self.settleClick(answered: self.pendingClick?.probed == true, updater: updater)
-        }
-        // The pulled list has its own bound (each read's 15-second request timeout): a deadline that
-        // passed while it read settles once it answers.
-        Task { @MainActor [weak self, weak updater] in
-            await pulled.value
-            guard let self, let updater, self.pendingClick?.click == click else { return }
-            self.pendingClick?.listAnswered = true
-            if self.pendingClick?.deadlinePassed == true { self.settleClick(answered: self.pendingClick?.probed == true, updater: updater) }
-        }
-        Task { @MainActor [weak self, weak updater] in
-            let failure = await probe.value
-            guard let self, self.pendingClick?.click == click else { return }
-            if failure == nil, let updater {
-                self.pendingClick?.probed = true
-                // A strictly newer build this app can swap to decides the click at once: whatever the
-                // pulled list says, the staged build gives way.
-                if let now = updater.stagedBuild(), Self.probedNewer(than: now, updater: updater) != nil, self.isCancellable(updater) {
-                    return self.settleClick(answered: true, updater: updater)
-                }
-            }
-            await pulled.value
-            guard let updater, self.pendingClick?.click == click else { return }
-            self.pendingClick?.listAnswered = true
-            self.settleClick(answered: failure == nil, updater: updater)
-        }
+        pendingClick = PendingClick(install: install, click: clicks, probed: fresh, listAnswered: true)
+        updater.log.append(fresh ? "install click: the feed was read in the last \(Int(Self.clickReadFreshness)) s; deciding now"
+                                 : "install click: no fresh feed read; installing without waiting for one")
+        #if DEBUG || CMUX_BENCH_HOOKS
+        UpdateHarness.mark(fresh ? "install_click.read_ahead" : "install_click.no_wait")
+        #endif
+        settleClick(answered: fresh, updater: updater)
     }
 
     /// The probed ring's build when it is strictly newer than `staged`, else nil.
@@ -192,10 +157,11 @@ final class StagedUpdateRefresh {
             return install()
         }
         let why = pulled ? "staged build \(staged) was pulled" : "build \(newer ?? "") is newer than staged build \(staged)"
-        guard isCancellable(updater), updater.cancelStaged() else {
+        guard isCancellable(updater), updater.cancelStagedUpdate() else {
             guard !pulled else {
                 // A pulled build is never installed: the update sheet says what failed, so the click never ends in silence.
                 updater.log.append("install click: \(why), but no installer was held to cancel; not installing it")
+                updater.installClickWaiting = false
                 updater.presentUpdateUI?()
                 return
             }
@@ -205,7 +171,10 @@ final class StagedUpdateRefresh {
         if pulled, !updater.droppedPulled.insert(staged).inserted {
             // The newest-build check staged the pulled build again (a cached appcast): dropped, and nothing
             // fetches it again until Sparkle's next scheduled check.
-            updater.log.append("install click: \(why) and was staged again: dropped, not installed")
+            // The click never ends in silence: the update sheet says what happened.
+            updater.log.append("install click: \(why) and was staged again: dropped, not installed; showing the update")
+            updater.installClickWaiting = false
+            updater.presentUpdateUI?()
             return
         }
         updater.log.append("install click: \(why): getting the newest build instead")
@@ -240,6 +209,12 @@ final class StagedUpdateRefresh {
         guard let feed = updater.lastFeedRead, feed.ring == updater.ring,
               updater.now().timeIntervalSince(feed.at) <= Self.clickReadFreshness else { return false }
         return hasFreshList(updater)
+    }
+
+    /// Whether the feed answered for the followed ring within ``clickReadFreshness``.
+    private func hasFreshFeed(_ updater: UpdaterService) -> Bool {
+        guard let feed = updater.lastFeedRead, feed.ring == updater.ring else { return false }
+        return updater.now().timeIntervalSince(feed.at) <= Self.clickReadFreshness
     }
 
     /// Whether every pulled list was read within ``clickReadFreshness``.
@@ -360,7 +335,7 @@ final class StagedUpdateRefresh {
         guard let newer = newerBuild(than: staged, failure: failure, asked: asked, updater: updater) else {
             return keep(updater, asked: asked)
         }
-        guard updater.cancelStaged() else {
+        guard updater.cancelStagedUpdate() else {
             updater.log.append("build \(newer) is newer than staged build \(staged), but no installer was held to cancel")
             return keep(updater, asked: asked)
         }
@@ -409,7 +384,7 @@ final class StagedUpdateRefresh {
         let running = updater.identity.build
         guard case .ready = updater.sourcePhase, let build = updater.stagedBuild(), !build.isEmpty,
               SUStandardVersionComparator.default.compareVersion(build, toVersion: running) != .orderedDescending,
-              updater.cancelStaged() else { return }
+              updater.cancelStagedUpdate() else { return }
         updater.log.append("staged build \(build) is not newer than build \(running): cancelling its installer")
     }
 }

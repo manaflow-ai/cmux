@@ -36,6 +36,8 @@
 # its fat cmux-tui/<sha>/ build, and every Cloud machine updated to identical code. A key that
 # cannot be computed (the commit is not fetchable) keeps the old rule: the channel moves.
 #
+# A Cloud machine payload is first judged against the Mac apps still shipped (skew_gate below).
+#
 # DIR is a private scratch directory (mode 700). Reads SIGNING_KEY, R2_ENDPOINT and the R2
 # credentials (AWS_*) from the environment. A Linux release file is also signed with
 # LINUX_RELEASE_SIGNING_KEY (the secret CMUX_LINUX_RELEASE_SIGNING_KEY, the dedicated release key of
@@ -96,7 +98,7 @@ tree_key_of() { # COMMIT: its v2 tree key, fetching the commit when this checkou
   if [[ ! "$key" =~ ^[0-9a-f]{40}$ ]]; then
     local depth=()  # --depth only in an already-shallow checkout, so a full clone stays full
     [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
-    scripts/ci/timeout.sh 60 git fetch --no-tags ${depth[@]+"${depth[@]}"} origin "$1" >/dev/null 2>&1 || true
+    scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags ${depth[@]+"${depth[@]}"} origin "$1" >/dev/null 2>&1 || true
     key="$(scripts/ci/timeout.sh 90 python3 "$tk" --version v2 "$1" 2>/dev/null)" || key=""
   fi
   [[ "$key" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$key"
@@ -106,6 +108,42 @@ tree_key=""
 if [[ -n "$same_tree" ]]; then
   tree_key="$(tree_key_of "$commit")"
   [[ -n "$tree_key" ]] || echo "::warning::no tree key for $commit; the channel moves by commit time alone"
+fi
+# Shipped Mac apps vs this Cloud machine build (cmuxterm-hq RFD draft cross-version-ci-matrix): the machine
+# serves the agent pane relay to every Mac app still on an older NIGHTLY or stable build, and nothing else
+# asked whether they can still open a chat before every machine took the build. scripts/ci/protocol_skew_check.py
+# judges the payload's commit against each shipped build, with the channel's current commit as the base (a skew
+# the running machines already have only warns). A refusal holds the channel; a check that could not run (exit 2,
+# a crash) warns and lets it move, so the gate never stalls updates on its own failure.
+# CLOUD_CHANNEL_SKEW_OVERRIDE="why" moves it anyway (a fix forward or a rollback), logged.
+# CLOUD_CHANNEL_SKEW_RESULT: a verdict file cmux-machine-channel-skew.sh wrote for this commit (the workflow's own
+# step, which also writes the job summary); its first line "commit <sha> rc <exit>". Any other commit's is ignored.
+skew_gate() {
+  local out rc=0 result="${CLOUD_CHANNEL_SKEW_RESULT:-}"
+  if [[ -n "$result" && -f "$result" ]] && [[ "$(head -n1 "$result")" =~ ^commit\ ([0-9a-f]{40})\ rc\ ([0-9]+)$ ]] \
+      && [[ "${BASH_REMATCH[1]}" == "$commit" ]]; then
+    rc=${BASH_REMATCH[2]}
+    out="$(tail -n +2 "$result")"
+    echo "shipped-app skew: the verdict of the skew step ($result)"
+  else
+    out="$(scripts/ci/timeout.sh 600 python3 scripts/ci/protocol_skew_check.py \
+      --channel-base "${CLOUD_CHANNEL_URL:-https://files.cmux.com/cmux-tui/channels/cloud-machine.json}" \
+      --head "$commit" 2>&1)" || rc=$?
+    printf '%s\n' "$out"
+  fi
+  if [[ $rc == 1 ]] && grep -qE '^protocol skew: [1-9][0-9]* refusal\(s\) against' < <(printf '%s\n' "$out"); then
+    if [[ -n "${CLOUD_CHANNEL_SKEW_OVERRIDE:-}" ]]; then
+      echo "::warning::the $label moves past a shipped-app skew: CLOUD_CHANNEL_SKEW_OVERRIDE=$CLOUD_CHANNEL_SKEW_OVERRIDE"
+      return 0
+    fi
+    echo "::error::the $label stays: $commit would refuse a Mac app still shipped (above). Fix the skew, or set CLOUD_CHANNEL_SKEW_OVERRIDE with the reason"
+    return 1
+  fi
+  [[ $rc == 0 ]] || echo "::warning::the shipped-app skew check did not run (exit $rc); the $label moves unjudged"
+  return 0
+}
+if [[ "$purpose" == cmux-cloud-machine-update && -z "${CLOUD_CHANNEL_SKEW_SKIP:-}" ]]; then
+  skew_gate || exit 1
 fi
 if [[ -z "${SIGNING_KEY:-}" ]]; then
   echo "::error::CMUX_WEB_OTA_SIGNING_KEY is required to sign the $label"

@@ -39,6 +39,8 @@ const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 struct BgSpawn<'a> {
     fixed_id: Option<&'a str>,
     subagent: Option<Value>,
+    /// The harness tool call that started it (`bg_run::Spec::tool_call_id`).
+    tool_call_id: Option<String>,
     /// Its CPU class (`bg_start`'s `class`): a filler task's scope runs at `CPUWeight=idle`.
     class: crate::session_budget::TaskClass,
 }
@@ -70,6 +72,31 @@ pub fn bg_owner_words(subagent: Option<&Value>) -> String {
         (Some(kind), Some(id)) => format!("the {kind} subagent {id}"),
         (None, Some(id)) => format!("the subagent {id}"),
         _ => "the chat's lead agent (no subagent)".to_owned(),
+    }
+}
+
+/// What a `_acpmux/bg/list` keeps of its scope's tasks (default: every one).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BgListFilter {
+    /// Only tasks still running (`running: true`).
+    pub running: bool,
+    /// Only these task ids (`ids: [...]`), whatever their state.
+    pub ids: Option<std::collections::HashSet<String>>,
+}
+
+impl BgListFilter {
+    fn narrows(&self) -> bool {
+        self.running || self.ids.is_some()
+    }
+
+    /// Whether the list keeps `task`: its id and state are read without making its view.
+    fn keeps(&self, dir: &std::path::Path, task: &super::bg_folder::BgTask) -> bool {
+        if let Some(ids) = &self.ids
+            && !ids.contains(&task.record.id)
+        {
+            return false;
+        }
+        !self.running || (task.record.ended_at.is_none() && !task.gone(dir))
     }
 }
 
@@ -106,7 +133,9 @@ impl Hub {
     /// one message when it ends ([`Hub::bg_notify`]). With `subagent` (`{id, type}`, plain words:
     /// the Claude Code subagent whose MCP call starts it, `subagent_call.rs`), it runs as that
     /// subagent's Bash would (`cli::sender::SUBAGENT_ENV`), so an `acpmux send` in it names that
-    /// subagent, and its end goes to that subagent while it runs (`bg_notify.rs`).
+    /// subagent, and its end goes to that subagent while it runs (`bg_notify.rs`). With
+    /// `tool_call_id` (the Bash call acpmux's hook rewrote), the process registry lists the task
+    /// under that call (`bg_registry.rs`).
     #[allow(clippy::too_many_arguments)]
     pub async fn bg_start(
         self: &Arc<Self>,
@@ -117,9 +146,10 @@ impl Hub {
         notify: bool,
         result_line: bool,
         subagent: Option<Value>,
+        tool_call_id: Option<String>,
         class: crate::session_budget::TaskClass,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id: None, subagent, class };
+        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -138,7 +168,7 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id, subagent, class: Default::default() };
+        let spawn = BgSpawn { fixed_id, subagent, tool_call_id: None, class: Default::default() };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -152,7 +182,7 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let BgSpawn { fixed_id, subagent, class } = spawn;
+        let BgSpawn { fixed_id, subagent, tool_call_id, class } = spawn;
         if command.trim().is_empty() {
             return Err(RpcError::invalid_params("command is empty"));
         }
@@ -236,10 +266,12 @@ impl Hub {
             segment,
             retain_all: fixed_id.is_some(),
             generation,
+            gate: false,
             description: description.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),
             notify,
             result_line,
             subagent,
+            tool_call_id: tool_call_id.filter(|c| !c.trim().is_empty()),
         };
         bg_spawn(&runner, &spec, class).await.map_err(|e| RpcError::internal(format!("{e:#}")))?;
         // A stop or purge that came meanwhile missed it: it ends here.
@@ -247,12 +279,75 @@ impl Hub {
             bg_run::request_stop(&dir, &id, &spec.generation);
             return Err(RpcError::invalid_params("the chat stopped; its task was stopped"));
         }
-        let record = bg_run::read_record(&dir, &id)
-            .ok_or_else(|| RpcError::internal("the task's runner wrote no record"))?;
-        if record.notify {
-            self.bg_watch(&dir, &record);
-        }
+        let record = bg_run::read_record(&dir, &id);
+        // Every task is watched, from its lock alone when its record cannot be read now (the
+        // runner runs it all the same): its end reaches the process registry's clients, and with
+        // `notify` its chat (`bg_notify.rs`). A listing gives such a task its row
+        // (`bg_registry.rs` `bg_reconcile`).
+        let watched = record.clone().unwrap_or_else(|| Record {
+            id: id.clone(),
+            session_id: session.id.clone(),
+            generation: spec.generation.clone(),
+            ..Record::default()
+        });
+        self.bg_watch(&dir, &watched);
+        let record =
+            record.ok_or_else(|| RpcError::internal("the task's runner wrote no record"))?;
+        self.bg_publish(session, &dir, &record);
+        // Each start bounds the ended tasks the folder keeps, off the start's path.
+        let hub = self.clone();
+        let pruned = dir.clone();
+        drop(tokio::task::spawn_blocking(move || hub.bg_prune_ended(&pruned, unix_ms_now())));
         Ok(bg_view(&dir, &record, LIST_TAIL))
+    }
+
+    /// [`Self::bg_prune_ended`] over every chat's folder, once at the daemon's start: a chat that
+    /// never starts a task again (an old coordinator's, 8,594 tasks) is still listed by every
+    /// look over the chats.
+    pub(super) fn bg_prune_every_folder(&self) -> usize {
+        let Ok(folders) = std::fs::read_dir(crate::config::home().join("bg")) else { return 0 };
+        let now = unix_ms_now();
+        folders
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| self.bg_prune_ended(&e.path(), now))
+            .sum()
+    }
+
+    /// Removes the files of a folder's oldest ended tasks past [`BG_KEEP_ENDED`]: a task whose
+    /// runner is gone, whose end was told (its `.notified` mark, or it asked for no message), that
+    /// ended more than [`BG_PRUNE_AFTER_MS`] ago, and that is no workflow's (a `.claim`: its id is
+    /// its identity). Runs only once the folder holds [`BG_PRUNE_SLACK`] more ended tasks than it
+    /// keeps, so a start pays a scan once per that many starts, not each time.
+    ///
+    /// Why: one coordinator chat on Leo's Mac had run 8,594 tasks (34,339 files in one folder);
+    /// every list, look and relist after a start walked them all, and nothing ever removed one.
+    pub(super) fn bg_prune_ended(&self, dir: &std::path::Path, now_ms: u64) -> usize {
+        let folder = self.bg_records(dir);
+        let mut ended: Vec<_> =
+            folder.tasks.iter().filter(|t| t.record.ended_at.is_some()).collect();
+        if ended.len() <= BG_KEEP_ENDED + BG_PRUNE_SLACK {
+            return 0;
+        }
+        // Newest last: by end, then start.
+        ended.sort_by_key(|t| (t.record.ended_at, t.record.started_at));
+        let past = ended.len() - BG_KEEP_ENDED;
+        let mut removed = 0;
+        for task in ended.iter().take(past) {
+            let id = &task.record.id;
+            let told = !task.record.notify || bg_run::notified_path(dir, id).exists();
+            let old =
+                task.record.ended_at.is_some_and(|e| now_ms.saturating_sub(e) >= BG_PRUNE_AFTER_MS);
+            if !told || !old || dir.join(format!("{id}.claim")).exists() || !task.gone(dir) {
+                continue;
+            }
+            bg_remove_task_files(dir, id, folder.segments(id).unwrap_or_default());
+            removed += 1;
+        }
+        if removed > 0 {
+            tracing::info!(dir = %dir.display(), removed, "pruned ended background tasks past the kept bound");
+        }
+        removed
     }
 
     /// The environment the chat's agent runs with, so a task sees what the agent's own shell
@@ -274,10 +369,20 @@ impl Hub {
         };
         let profile = self.spawn_profile_for(meta, &profile, &defaults.env).await?;
         let at = Some((session.id.as_str(), meta.name.as_str()));
-        let cmd = crate::agent::harness_command_ready(&meta.harness, &profile, &meta.cwd, None, at)
-            .await
-            .map_err(|e| RpcError::internal(format!("{e:#}")))?;
-        Ok(crate::agent::command_env(&cmd).into_iter().collect())
+        let (cmd, scratch) =
+            crate::agent::harness_command_ready(&meta.harness, &profile, &meta.cwd, None, at)
+                .await
+                .map_err(|e| RpcError::internal(format!("{e:#}")))?;
+        if scratch.is_some() {
+            return Err(RpcError::invalid_params(
+                "GitHub Copilot credentials require an agent launch",
+            ));
+        }
+        let mut env = crate::agent::command_env(&cmd).into_iter().collect();
+        // Its Go and cargo values sized to the tasks slice it runs in, not the harness's tool
+        // cgroup (`heavy_tool_env.rs`).
+        crate::heavy_tool_env::retarget_for_tasks(&mut env);
+        Ok(env)
     }
 
     /// The folder's tasks, oldest first: only records of its own generation, so a runner that
@@ -297,9 +402,7 @@ impl Hub {
         self.bg_records(dir)
             .tasks
             .iter()
-            .filter(|t| {
-                t.record.ended_at.is_none() && want(&t.record) && !bg_gone(dir, &t.record.id)
-            })
+            .filter(|t| t.record.ended_at.is_none() && want(&t.record) && !t.gone(dir))
             .count()
     }
 
@@ -309,9 +412,54 @@ impl Hub {
         self.bg_records(&dir)
             .tasks
             .iter()
-            .filter(|t| t.record.ended_at.is_none() && !bg_gone(&dir, &t.record.id))
+            .filter(|t| t.record.ended_at.is_none() && !t.gone(&dir))
             .map(|t| (t.record.id.clone(), t.record.cwd.clone()))
             .collect()
+    }
+
+    /// The chat's running tasks' records, for what a move would interrupt (`move_interrupts.rs`).
+    pub(super) fn bg_running_records(&self, session: &Session) -> Vec<Record> {
+        let dir = self.bg_dir(session);
+        self.bg_records(&dir)
+            .tasks
+            .iter()
+            .filter(|t| t.record.ended_at.is_none() && !t.gone(&dir))
+            .map(|t| t.record.clone())
+            .collect()
+    }
+
+    /// The chat's running tasks that are re-armable waits (`rearm.rs`), as `bgWaits` rows:
+    /// `{id, kind, form, repo, number, sha, until, deadlineMs, description, notify, resultLine}`.
+    /// A session move starts each again at the destination (`server/bg_rearm.rs`).
+    pub(crate) fn bg_waits(&self, session: &Session) -> Vec<Value> {
+        let dir = self.bg_dir(session);
+        self.bg_records(&dir)
+            .tasks
+            .iter()
+            .filter(|t| t.record.ended_at.is_none() && !t.gone(&dir))
+            .filter_map(|t| {
+                let r = &t.record;
+                let mut row = crate::rearm::parse(&r.command, r.started_at)?.to_json();
+                row.set("id", json!(r.id));
+                row.set("description", json!(r.description));
+                row.set("notify", json!(r.notify));
+                row.set("resultLine", json!(r.result_line));
+                // Its call, so its registry row names it again at the destination (`bg_rearm.rs`).
+                row.set("toolCallId", json!(r.tool_call_id));
+                Some(row)
+            })
+            .collect()
+    }
+
+    /// The running task `id` of the chat, when it is a re-armable wait.
+    pub(crate) fn bg_wait(&self, session: &Session, id: &str) -> Option<crate::rearm::Wait> {
+        let dir = self.bg_dir(session);
+        let folder = self.bg_records(&dir);
+        let t = folder.tasks.iter().find(|t| t.record.id == id)?;
+        if t.record.ended_at.is_some() || t.gone(&dir) {
+            return None;
+        }
+        crate::rearm::parse(&t.record.command, t.record.started_at)
     }
 
     /// One task's list view, when the chat's folder holds it.
@@ -338,9 +486,8 @@ impl Hub {
         self.bg_records(&dir)
             .tasks
             .iter()
-            .map(|t| &t.record)
-            .filter(|r| r.ended_at.is_none() && r.pid > 0 && !bg_gone(&dir, &r.id))
-            .map(|r| r.pid)
+            .filter(|t| t.record.ended_at.is_none() && t.record.pid > 0 && !t.gone(&dir))
+            .map(|t| t.record.pid)
             .collect()
     }
 
@@ -391,12 +538,35 @@ impl Hub {
 
     /// `_acpmux/bg/list` for `scope`: its tasks, and `otherOwners`, how many it leaves out.
     pub fn bg_list_as(&self, session: &Session, scope: &BgScope) -> Value {
+        self.bg_list_where(session, scope, &BgListFilter::default())
+    }
+
+    /// `_acpmux/bg/list` for `scope` narrowed by `filter`: only the tasks it keeps get a view.
+    /// `otherOwners` still counts the other callers' tasks the scope leaves out, and
+    /// `filteredOut` how many of the scope's own the filter left out.
+    ///
+    /// Why: one coordinator chat on Leo's Mac had run 8,594 tasks, so every list answered about
+    /// 10 MB (a 1 KB tail each), and hooks that only ask "does anything still run" or "how is
+    /// task X" asked it 55 times a minute: 270 MB a minute of views, JSON and socket writes, the
+    /// daemon at 150-190% of a core (Leo: "you guys are using 100% cpu").
+    pub fn bg_list_where(
+        &self,
+        session: &Session,
+        scope: &BgScope,
+        filter: &BgListFilter,
+    ) -> Value {
         let dir = self.bg_dir(session);
         let folder = self.bg_records(&dir);
         let (mine, others): (Vec<_>, Vec<_>) =
             folder.tasks.iter().partition(|t| scope.covers(&t.record));
-        let tasks: Vec<Value> = mine.iter().map(|t| folder.view(&dir, t, LIST_TAIL)).collect();
-        json!({"tasks": tasks, "otherOwners": others.len()})
+        let kept: Vec<_> = mine.iter().filter(|t| filter.keeps(&dir, t)).collect();
+        let filtered_out = mine.len() - kept.len();
+        let tasks: Vec<Value> = kept.iter().map(|t| folder.view(&dir, t, LIST_TAIL)).collect();
+        let mut out = json!({"tasks": tasks, "otherOwners": others.len()});
+        if filter.narrows() {
+            out.set("filteredOut", json!(filtered_out));
+        }
+        out
     }
 
     pub(crate) fn workflow_bg_uncertain(&self, session: &Session, id: &str) -> bool {
@@ -428,7 +598,11 @@ impl Hub {
         Ok(view)
     }
 
-    fn bg_record(&self, session: &Session, id: &str) -> Result<(PathBuf, Record), RpcError> {
+    pub(super) fn bg_record(
+        &self,
+        session: &Session,
+        id: &str,
+    ) -> Result<(PathBuf, Record), RpcError> {
         let dir = self.bg_dir(session);
         let known = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
         let generation = bg_generation(&dir, false).ok();
@@ -669,6 +843,32 @@ fn bg_task_ids(dir: &std::path::Path) -> std::io::Result<Vec<String>> {
     Ok(ids.into_iter().collect())
 }
 
+/// How many ended tasks a chat's folder keeps (`Hub::bg_prune_ended`): a list and a look read
+/// at most about this many, whatever the chat ran.
+pub(super) const BG_KEEP_ENDED: usize = 500;
+/// How far past [`BG_KEEP_ENDED`] a folder grows before a start prunes it back.
+pub(super) const BG_PRUNE_SLACK: usize = 100;
+/// An ended task stays at least this long (an hour) after its end, whatever the count.
+pub(super) const BG_PRUNE_AFTER_MS: u64 = 60 * 60 * 1000;
+
+fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// An ended task's files: its record, output segments, end mark, stop FIFO and lock. The record
+/// goes first, so a look between lists no task whose output is gone.
+fn bg_remove_task_files(dir: &std::path::Path, id: &str, segments: &[u64]) {
+    let _ = crate::home_fs::remove_file(dir.join(format!("{id}.json")));
+    for start in segments {
+        let _ = crate::home_fs::remove_file(bg_run::segment_path(dir, id, *start));
+    }
+    let _ = crate::home_fs::remove_file(bg_run::notified_path(dir, id));
+    let _ = crate::home_fs::remove_file(bg_run::ctl_path(dir, id));
+    let _ = crate::home_fs::remove_file(bg_run::lock_path(dir, id));
+}
+
 /// The folder's generation (`.generation`, made with the folder's first task when `make`). An
 /// empty file (a write a crash or a full disk cut short) is no generation: no task ever started
 /// with one, and `make` replaces it. A new one appears whole (written aside, then renamed), so a
@@ -712,8 +912,9 @@ const STOP_WAIT: std::time::Duration =
 const STOP_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Whether the task's runner is surely gone: its lock is free or missing. A lock that cannot be
-/// probed proves nothing, so it never counts.
-fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
+/// probed proves nothing, so it never counts. Counts and lists ask the folder's look instead
+/// (`BgTask::gone`, `bg_folder.rs`), which keeps the answer; a stop's wait and a sweep ask here.
+pub(super) fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
     #[cfg(unix)]
     {
         matches!(
@@ -730,7 +931,7 @@ fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
 
 /// Waits until the task's runner exited (nothing holds its lock), at most [`STOP_WAIT`]: a
 /// non-blocking look every [`STOP_LOOK`], so no thread or descriptor outlives the wait.
-async fn bg_wait_gone(dir: &std::path::Path, id: &str) -> bool {
+pub(super) async fn bg_wait_gone(dir: &std::path::Path, id: &str) -> bool {
     let deadline = tokio::time::Instant::now() + STOP_WAIT;
     while !bg_gone(dir, id) {
         if tokio::time::Instant::now() >= deadline {
@@ -789,8 +990,19 @@ pub(super) fn bg_view_at(
     tail: u64,
     segments: Option<&[u64]>,
 ) -> Value {
+    bg_view_with(dir, r, tail, segments, || bg_gone(dir, &r.id))
+}
+
+/// [`bg_view_at`], with `gone` saying whether the task's runner is surely gone.
+pub(super) fn bg_view_with(
+    dir: &std::path::Path,
+    r: &Record,
+    tail: u64,
+    segments: Option<&[u64]>,
+    gone: impl FnOnce() -> bool,
+) -> Value {
     // An exit the runner wrote is final; without one, only a free lock says the runner is gone.
-    let running = r.ended_at.is_none() && !bg_gone(dir, &r.id);
+    let running = r.ended_at.is_none() && !gone();
     let state = match (running, r.ended_at, r.stopped, r.signal) {
         (true, ..) => "running",
         (_, None, ..) => "lost",
@@ -809,12 +1021,17 @@ pub(super) fn bg_view_at(
         "outputError": r.output_error,
         // The Claude Code subagent that started it (`{id, type}`); null: the lead agent.
         "startedBy": r.subagent,
+        // The harness tool call that started it (the Bash call acpmux's hook rewrote); null: none.
+        "toolCallId": r.tool_call_id,
     });
     if r.result_line {
         let end = bg_run::read_output_at(dir, &r.id, None, LIST_TAIL, segments).unwrap_or_default();
         let text = String::from_utf8_lossy(&end.data);
         let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default();
         view.set("lastLine", json!(last));
+    }
+    if let Some(why) = bg_run::exit_warning(&view) {
+        view.set("exitWarning", json!(why));
     }
     let (summary, status) = bg_run::outcome(&view);
     view.set("summary", json!(summary));
@@ -829,6 +1046,16 @@ async fn bg_spawn(
     class: crate::session_budget::TaskClass,
 ) -> Result<()> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    // This build's one supervisor runs every task (`bg_supervisor.rs`); a start that reaches
+    // none runs under a runner of its own, as before.
+    #[cfg(unix)]
+    match crate::bg_supervisor::start_on_supervisor(runner, spec, class, START_WAIT).await {
+        Ok(()) => return Ok(()),
+        Err(Err(e)) => return Err(e),
+        Err(Ok(crate::bg_supervisor::Unreached(e))) => {
+            tracing::debug!("bg task {}: no supervisor, its own runner: {e:#}", spec.id);
+        }
+    }
     let mut cmd = tokio::process::Command::from(runner.command(&[bg_run::RUN_ARG]));
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -889,7 +1116,7 @@ async fn bg_spawn(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod workflow_output_tests {
     use super::*;
     use base64::Engine;
@@ -976,7 +1203,7 @@ mod workflow_output_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_hub, unix))]
 mod wait_lock_tests {
     use super::*;
 

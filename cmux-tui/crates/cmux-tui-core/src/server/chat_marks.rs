@@ -8,19 +8,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{AcpmuxLink, LinkError};
+use crate::chat_mark_error::ChatMarkError;
 use crate::mux::chat_index::{PIN_TAG, PINNED};
 
 /// How long a mark waits for acpmux: it answers once the change is on disk.
 const MARK_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Why a chat mark did not happen.
-#[derive(Debug)]
-pub(crate) enum ChatMarkError {
-    /// No acpmux socket, or acpmux did not answer.
-    Unavailable(String),
-    /// acpmux (or the chat's peer) answered with an error.
-    Refused(String),
-}
 
 impl crate::mux::Mux {
     /// `_acpmux/markRead {sessionId}`: clears the chat's unread mark and count.
@@ -40,7 +32,7 @@ impl crate::mux::Mux {
 
     fn acp_chat_call(&self, method: &str, params: Value) -> Result<(), ChatMarkError> {
         let socket = self
-            .control_clients
+            .control_clients()
             .agent_sessions
             .socket()
             .ok_or_else(|| ChatMarkError::Unavailable("acpmux is not running here".into()))?;

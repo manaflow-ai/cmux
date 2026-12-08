@@ -5,10 +5,10 @@
 //! `list_displays` (geometry, no grant), so it needs no app window and asks
 //! nobody anything. Exit 0 only when every check passes.
 
-use acpmux::computer_use::client::{DaemonError, ENDPOINT_CMD, Outcome, new_call_id};
+use acpmux::computer_use::client::{DaemonError, ENDPOINT_CMD, Outcome};
 use serde_json::{Value, json};
 
-use super::{GlobalArgs, caller, legacy, with_machine};
+use super::{GlobalArgs, call_once, legacy, with_machine};
 use crate::cli::OutputMode;
 
 /// The one fixed folder every build stages the helper in (`cmux_signed_bundle::helper_folder`,
@@ -336,10 +336,17 @@ pub(super) fn helper(body: &Value, marker: &dyn Fn(&str) -> Marker) -> Check {
             ),
             RESTAGE_FIX,
         ),
+        // Not under the fixed folder by name (a relocated or symlinked HOME: the worker reports
+        // its resolved path), but its folder's `.verified` marker holds its own digest: it is
+        // the copy the stager verified (cmux#65759). Never one nested in another app: macOS
+        // would check that app's grants.
+        (_, Marker::Matches) if exe.matches(".app/").count() == 1 => {
+            pass("helper", format!("{exe} (staged, verified copy: its folder's {MARKER} matches)"))
+        }
         _ if os == "macos" => fail(
             "helper",
             format!(
-                "{exe} is not the staged, verified copy (~{STAGED_SEGMENT}<bundle id>/): macOS checks the grants of the app it runs inside"
+                "{exe} is not under ~{STAGED_SEGMENT}<bundle id>/ and its folder has no {MARKER} marker matching it, so it is not the staged, verified copy: macOS checks the grants of the app it runs inside"
             ),
             RESTAGE_FIX,
         ),
@@ -387,7 +394,7 @@ pub(super) fn run(global: &GlobalArgs, machine: Option<&str>, json_flag: bool) -
                 message: "not asked".into(),
             };
         }
-        caller(global).call(tool, &with_machine(json!({}), machine), &new_call_id()).into()
+        call_once(global, tool, &with_machine(json!({}), machine)).into()
     };
     let status = call("status");
     let displays = call("list_displays");

@@ -22,7 +22,6 @@ button.acpmux-artifact-tab text 4.15
 button.acpmux-ask-action.is-primary text 4.10
 button.acpmux-ask-toggle text 2.60
 button.acpmux-attachment-remove icon 1.39
-button.acpmux-bg-card__toggle icon 1.77
 button.acpmux-chat-gallery-filter icon 1.00
 button.acpmux-chief-card-main icon 1.50
 button.acpmux-chief-card-main text 2.91
@@ -108,7 +107,6 @@ button.cv-agentmsg__toggle text 1.85
 button.cv-card-copy__button icon 1.66
 button.cv-chip.is-path icon 2.88
 button.cv-chip.is-path text 3.63
-button.cv-coach__action.cv-coach__copy icon 1.32
 button.cv-disclosure__toggle icon 2.57
 button.cv-disclosure__toggle text 2.50
 button.cv-disclosure__toggle.is-status icon 1.85
@@ -216,6 +214,7 @@ button.ui-button.ui-btn text 1.32
 button.ui-button.ui-btn.acpmux-bg__fold icon 1.85
 button.ui-button.ui-btn.acpmux-bg__icon icon 1.85
 button.ui-button.ui-btn.acpmux-bg__line icon 2.19
+button.ui-button.ui-btn.acpmux-bg__row-open icon 1.77
 button.ui-button.ui-btn.button text 1.85
 button.ui-button.ui-btn.cls-versions-toggle text 2.82
 button.ui-button.ui-disclosure-trigger text 4.37

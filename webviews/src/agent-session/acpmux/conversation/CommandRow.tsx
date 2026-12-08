@@ -1,4 +1,5 @@
 // A command row names the work and opens to the full shell input, output and exit status.
+import { tagWord } from "./tagWord";
 import { useToolRowCount } from "./toolRowCount";
 import { useFindReveal } from "./chatFind";
 import { memo, useId, useMemo, useState, useContext } from "react";
@@ -64,8 +65,8 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
   // How long it took, said in its opened Shell card once it ended (RunningTime.tsx says it while it runs).
   const took = running ? undefined : toolDuration(t, tool);
   // Codex marks no command as passed or failed (Lawrence and Lucas, 2026-11-11 standup): the row
-  // draws no check and no time once it ends. A failed call's word ("failed", "Exit 1") stays for
-  // screen readers only (conversation.css clips it away); the opened Shell block says "Exit code N".
+  // draws no check and no time once it ends. A failed call says so in a word ("failed", "Exit 1") on
+  // its row (Leo, 2026-11-29, conversation.css); the opened Shell block says "Exit code N".
   const tag = tool.background
     ? tool.background.state === "failed"
       ? t("tools.failed")
@@ -142,7 +143,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
         </span>
         {tag && (
           <span className="cv-command__failed" data-find-skip>
-            {tag}
+            {tagWord(tag)}
           </span>
         )}
         <span className="cv-command__meta">

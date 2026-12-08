@@ -34,7 +34,7 @@
 //! under the harness (`hub/idle_census.rs`). A Ctrl-B or a Bash `timeout` cannot hand a running
 //! shell to the daemon; only the hook, before it starts, can. A wait whose own bound is short
 //! (`--timeout 60`, [`QUICK_WAIT_SECS`]) is a read and runs as asked. Leo, on 60 such chats of
-//! about 190 awake on the fleet: "thats extremely dumb. simply clear th bullshit. theres noway
+//! about 190 awake on the fleet: "thats extremely dumb. simply clear th nonsense. theres noway
 //! tere's >100 of actually needed stuff much less >400".
 
 use cmux_json::JsonSet as _;
@@ -360,6 +360,11 @@ as asked."
     if let Some(why) = slow {
         words.extend(["--slow".to_owned(), why.to_owned()]);
     }
+    // The call itself: the process registry lists the task under it, so the transcript's Bash
+    // row and the task are one (`hub/bg_registry.rs`).
+    if let Some(call) = input.get("tool_use_id").and_then(Value::as_str).filter(|c| !c.is_empty()) {
+        words.extend(["--tool-call".to_owned(), call.to_owned()]);
+    }
     words.extend(["--".to_owned(), cli.run_vm.as_deref().unwrap_or(command).to_owned()]);
     let mut tool_input = input.get("tool_input").filter(|t| t.is_object())?.clone();
     tool_input.set("command", json!(crate::agent_tools::quoted(&words)));
@@ -367,6 +372,48 @@ as asked."
     Some(json!({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "updatedInput": tool_input,
+    }}))
+}
+
+/// Claude Code's own tool that stops its background shells and agents.
+pub const TASK_STOP_TOOL: &str = "TaskStop";
+
+/// Whether `id` is a daemon task's id ([`crate::bg_run`]): `bg-` and 12 lowercase hex digits.
+pub fn daemon_task_id(id: &str) -> bool {
+    id.strip_prefix("bg-").is_some_and(|hex| {
+        hex.len() == 12 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// The hook's answer to a TaskStop call naming a daemon task, or None to let the call run.
+///
+/// A task acpmux runs (`bg_start`, or a Bash call this hook moved into one, [`decide`]) is the
+/// daemon's, not Claude Code's: TaskStop answers that it knows no such task, and the agent had
+/// no other way to stop it when its chat lists no `bg_stop` (a Chief subagent left three CI
+/// waiters running, 2026-12-03). The call is turned away with the one that stops it: the
+/// `acpmux bg stop` CLI, which every agent's shell has and which, like `bg_stop`, reaches only a
+/// task its caller started (`server/bg_tasks.rs`). Any other id runs as asked. Claude Code
+/// 2.1.335 checks TaskStop's id before its hooks run, so a `bg-` id fails there and this answer
+/// is not asked for (measured 2026-12-03, docs/hibernation.md); the start's answer
+/// (`cli/process.rs`) and the subagent rules name `acpmux bg stop` instead.
+pub fn task_stop_answer(input: &Value) -> Option<Value> {
+    if input.get("tool_name").and_then(Value::as_str) != Some(TASK_STOP_TOOL) {
+        return None;
+    }
+    let named = |key: &str| input.pointer(&format!("/tool_input/{key}")).and_then(Value::as_str);
+    let id = named("task_id").or_else(|| named("shell_id"))?.trim();
+    if !daemon_task_id(id) {
+        return None;
+    }
+    let reason = format!(
+        "Not run: {id} is a background task the acpmux daemon runs, not one of Claude Code's, so \
+TaskStop cannot stop it. Stop it from your shell with `acpmux bg stop {id}` (Bash); it stops only \
+a task you started. `acpmux bg list` lists your tasks and `acpmux bg output {id}` reads its output."
+    );
+    Some(json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
     }}))
 }
 
@@ -663,11 +710,25 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
             subagent_call_starts(home, session, &input);
             return None;
         }
+        // TaskStop on a daemon task: the call that does stop it ([`task_stop_answer`]).
+        Some("PreToolUse")
+            if input.get("tool_name").and_then(Value::as_str) == Some(TASK_STOP_TOOL) =>
+        {
+            return task_stop_answer(&input);
+        }
+        // Harness magic `router` (RFD 0158 §6, `model_router.rs`): a subagent start with no
+        // model names the one its kind is routed to.
+        Some("PreToolUse") if crate::model_router::starts_subagent(&input) => {
+            return crate::model_router::route(&input);
+        }
         _ => {}
     }
     input.pointer("/tool_input/command").and_then(Value::as_str)?;
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
+    }
+    if auto_mode::on(&input) {
+        return auto_mode::answer(home, session, &input);
     }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
@@ -676,11 +737,28 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
         words.extend(this.args_lossy::<&str>(&[]));
         words
     };
+    // Under the aggressive pause policy a foreground `sleep N` waits outside the machine
+    // (`parked_wait.rs`): rewritten into the parked waiter, which returns what `sleep` would.
+    // Only such a call reads the policy file: its stat is the slow part of every other `Bash`.
+    if crate::parked_wait::parkable(&input).is_some()
+        && crate::parked_wait::aggressive(std::path::Path::new("/"))
+        && let Some(answer) = crate::parked_wait::rewrite(&input, &self_words())
+    {
+        let marked = answer.pointer("/hookSpecificOutput/updatedInput").and_then(|updated| {
+            let mut call = input.clone();
+            call.set("tool_input", updated.clone());
+            subagent_mark(&call)
+        });
+        return Some(marked.unwrap_or(answer));
+    }
     // Harness magic `sharedCache` (RFD 0158 §9, `ci_log_cache.rs`): a CI log read goes through
     // this machine's cache of finished logs. The rewritten call is the one every later rule
     // reads; with nothing else to say, the answer is the rewrite itself.
     let mut input = input;
     let shared = shared_cache(&mut input, &self_words);
+    // Harness magic `speculative` (RFD 0158 §4, `spec_exec.rs`): a check the daemon already ran
+    // ahead of the lane is served from that run while the tree is as it was.
+    let shared = speculative(&mut input, &self_words) || shared;
     let shared_answer = |input: &Value| shared.then(|| updated_answer(input)).flatten();
     let command = input.pointer("/tool_input/command").and_then(Value::as_str)?;
     // A heavy build or test on a Cloud machine with AutoCloud on runs on a fork (RFD 0144
@@ -766,6 +844,37 @@ fn shared_cache(input: &mut Value, self_words: &dyn Fn() -> Vec<String>) -> bool
     words.extend([crate::ci_log_cache::SUBCOMMAND.to_owned(), "--".to_owned()]);
     let Some(rewritten) =
         crate::ci_log_cache::rewrite(command, &crate::agent_tools::quoted(&words))
+    else {
+        return false;
+    };
+    match input.pointer_mut("/tool_input/command") {
+        Some(slot) => {
+            *slot = json!(rewritten);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Rewrites `input`'s command through `spec-serve` when the feature is on and a kept run of
+/// that command in the call's folder exists; whether it did.
+fn speculative(input: &mut Value, self_words: &dyn Fn() -> Vec<String>) -> bool {
+    let (Some(command), Some(cwd)) = (
+        input.pointer("/tool_input/command").and_then(Value::as_str),
+        input.get("cwd").and_then(Value::as_str),
+    ) else {
+        return false;
+    };
+    if input.pointer("/tool_input/run_in_background").and_then(Value::as_bool) == Some(true)
+        || !crate::spec_exec::is_check(command)
+        || !crate::spec_exec::has_record(std::path::Path::new(cwd), command)
+        || !crate::spec_exec::enabled()
+    {
+        return false;
+    }
+    let mut words = self_words();
+    words.extend([crate::spec_exec::SUBCOMMAND.to_owned(), "--".to_owned()]);
+    let Some(rewritten) = crate::spec_exec::rewrite(command, &crate::agent_tools::quoted(&words))
     else {
         return false;
     };
@@ -869,6 +978,9 @@ fn edit_keys<R>(
     Err(std::io::Error::other("no denied-calls file off unix"))
 }
 
-#[cfg(test)]
+#[path = "bg_hook_auto_mode.rs"]
+mod auto_mode;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "bg_hook_tests.rs"]
 mod tests;

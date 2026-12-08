@@ -8,7 +8,8 @@ import CoreGraphics
 /// the chat widens; no fade, no squeeze of the rows. ``reveal`` is how much of the list shows, in
 /// points: 0 folded, the list's width open. It runs on the sidebar springs (`appear` to show,
 /// `disappear` to hide; neither passes its target), so a second click mid-slide turns it around
-/// from where it is with the speed it has, never a jump.
+/// from where it is, never a jump: a speed toward the new target carries, one away from it is
+/// dropped (no bounce, #40288 `SpringParameters.admitted`).
 struct HomeSidebarSlide: Equatable {
     private(set) var spring: SpringValue
     private(set) var parameters: SpringParameters
@@ -29,7 +30,7 @@ struct HomeSidebarSlide: Equatable {
 
     var target: CGFloat { spring.target }
 
-    /// Turns toward `to` from where it is, keeping its speed.
+    /// Turns toward `to` from where it is (its speed carries only toward `to`).
     mutating func retarget(_ to: CGFloat, parameters: SpringParameters) {
         spring.target = to
         self.parameters = parameters

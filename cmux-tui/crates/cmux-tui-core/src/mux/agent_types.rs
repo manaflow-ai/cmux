@@ -120,19 +120,18 @@ pub(super) struct AgentRosterHost {
     pub(super) cursor: u64,
 }
 
+/// The CLI that sent hook `ingress` (`claude`, `codex`, ...): its adapter.
+/// The terminal's harness, which a respawn resumes, comes only from it. A
+/// hook's `agent_type` is the role of the agent that fired it inside that
+/// CLI (a Claude subagent's `general-purpose`, a `--agent` name), not a CLI:
+/// read as the harness, it renamed the terminal's harness, and a respawn
+/// after a crash or reboot found no CLI by that name and resumed nothing.
 pub(super) fn agent_provider_identity(ingress: &crate::JournalIngress) -> Option<String> {
     ingress
         .payload
-        .get("normalized")
-        .and_then(|normalized| normalized.get("agent_type"))
+        .get("adapter")
+        .and_then(|adapter| adapter.get("id"))
         .and_then(Value::as_str)
-        .or_else(|| {
-            ingress
-                .payload
-                .get("adapter")
-                .and_then(|adapter| adapter.get("id"))
-                .and_then(Value::as_str)
-        })
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_ascii_lowercase)

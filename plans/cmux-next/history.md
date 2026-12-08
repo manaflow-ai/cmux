@@ -136,9 +136,14 @@ the standard browser chords, cmux's workspace keys, and Ghostty's split resize
 bindings. Rejected: Cmd-[ / Cmd-] (page history), Ctrl-Cmd-[ / ] (workspaces),
 and Ctrl-Opt-arrows (Rectangle's defaults).
 
-Cmd-[ / Cmd-] act only in a browser context or on a page with its own
-history (4.2b) (user 2026-09-30, "consistency is most important for
-keyboard shortcuts"). In a terminal or any other context they do nothing: cmux consumes them, so neither Ghostty's
+Go Back / Go Forward's own keys are Opt-Cmd-, / Opt-Cmd-. in every pane (Lawrence
+2026-11-07). Cmd-[ / Cmd-] are never Go Back / Go Forward (Lawrence 2026-12-02: "get rid
+of cmd[] shortcuts for navigating history, only allow cmd opt <>"); Opt-Cmd-[ / ] are
+Previous / Next Space, so they are not history keys either.
+
+Cmd-[ / Cmd-] act only in a browser context (user 2026-09-30, "consistency is most
+important for keyboard shortcuts"). In a terminal, on a page with its own history
+(4.2b) or any other context they do nothing: cmux consumes them, so neither Ghostty's
 `super+[` keybind nor the shell gets them (focus.md section 5).
 
 Rules:
@@ -225,8 +230,8 @@ navigations. Back leaves the chat to what the tab showed before it (New
 Tab), else falls to the trail; with neither it is disabled.
 
 Every entry point runs the same two actions, `focusHistoryBack` and
-`focusHistoryForward`: the titlebar arrows, Ctrl-- / Ctrl-Shift--, Cmd-[ /
-Cmd-] on a page with page history (a browser page keeps `browserBack`), the
+`focusHistoryForward`: the titlebar arrows, Opt-Cmd-, / Opt-Cmd-., Ctrl-- /
+Ctrl-Shift-- (a browser page keeps `browserBack` on Cmd-[), the
 mouse side buttons and a swipe over a page, and a page's own crumb ("<
 Discover"). The arrows are enabled exactly when one level has somewhere to
 go, and re-read on every page navigation, focus settle and top page

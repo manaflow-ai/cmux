@@ -6,10 +6,11 @@ use serde_json::{Value, json};
 
 use super::{CloudConversations, CloudError, HttpReply};
 
-fn invalid() -> CloudError {
-    CloudError::BadRequest(
-        "Invalid cloud environment request. Check the fields and try again.".into(),
-    )
+#[path = "environments_v2.rs"]
+mod v2;
+
+pub(super) fn invalid() -> CloudError {
+    CloudError::BadRequest("Invalid cloud environment request. Check the fields.".into())
 }
 
 /// The fields a create or an update may carry, the platform's own (cmux-platform
@@ -50,7 +51,7 @@ fn repository(value: Option<&Value>) -> Result<&str, CloudError> {
         .ok_or_else(invalid)
 }
 
-fn identifier(value: Option<&Value>) -> Result<&str, CloudError> {
+pub(super) fn identifier(value: Option<&Value>) -> Result<&str, CloudError> {
     value
         .and_then(Value::as_str)
         .filter(|id| {
@@ -66,7 +67,7 @@ fn identifier(value: Option<&Value>) -> Result<&str, CloudError> {
 /// `vault.*` save failures) is forwarded alone, shape and length checked, even for a 503. Any
 /// other 4xx code becomes `http_<status>`. The message is always ours, never the upstream's: a
 /// validation service can quote a submitted write-only value.
-fn refused(reply: &HttpReply) -> Result<(), CloudError> {
+pub(super) fn refused(reply: &HttpReply) -> Result<(), CloudError> {
     if (200..=299).contains(&reply.status) {
         return Ok(());
     }
@@ -78,16 +79,14 @@ fn refused(reply: &HttpReply) -> Result<(), CloudError> {
     }) {
         return Err(CloudError::Rejected {
             code: code.into(),
-            message: "Could not save or load the cloud environment. Try again.".into(),
+            message: "cmux Cloud could not save or load the cloud environment.".into(),
             retryable: reply.status >= 500 || reply.status == 429,
         });
     }
     super::contract::classify(reply).map_err(|error| match error {
         CloudError::Rejected { retryable, .. } => CloudError::Rejected {
             code: format!("http_{}", reply.status),
-            message:
-                "Could not save or load the cloud environment. Check the fields and try again."
-                    .into(),
+            message: "Could not save or load the cloud environment. Check the fields.".into(),
             retryable,
         },
         other => other,
@@ -102,6 +101,10 @@ impl CloudConversations {
         origin: &str,
         access_token: &str,
     ) -> Result<Value, CloudError> {
+        let params = parameters.as_object().ok_or_else(invalid)?;
+        if let Some(target) = v2::active_target(access_token) {
+            return v2::dispatch(self, action, params, &target);
+        }
         // The verified native app supplies the existing platform resolver's origin and a
         // freshly minted cmux install token. Neither is a page parameter or a Home lease.
         let base = url::Url::parse(origin).map_err(|_| invalid())?;
@@ -123,7 +126,6 @@ impl CloudConversations {
                     CloudError::Unavailable("The cloud environment could not be reached.".into())
                 })
         };
-        let params = parameters.as_object().ok_or_else(invalid)?;
         let reply = match action {
             "list" if params.is_empty() => send("GET", "/v1/cloud-environments", &Value::Null)?,
             "get" if params.len() == 1 => {

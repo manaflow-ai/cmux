@@ -107,6 +107,12 @@ impl Hub {
             branch: self.git_branch_now(m),
             pull_requests: m.pull_requests.clone(),
             updated_at: m.updated_at,
+            // The tag cmux#76427's `reply_to.rs` reads: `session.reply_to`.
+            reply_to: m
+                .tags
+                .get("session.reply_to")
+                .map(|t| t.value.trim().to_owned())
+                .filter(|v| !v.is_empty()),
             files: m.touched_files.clone(),
         }
     }
@@ -403,6 +409,6 @@ fn set(v: &mut Value, key: &str, value: Value) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "touched_tests.rs"]
 mod tests;

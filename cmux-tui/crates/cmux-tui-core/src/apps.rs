@@ -49,9 +49,15 @@ mod git_install;
 #[cfg(unix)]
 mod git_source;
 #[cfg(unix)]
+mod git_updates;
+#[cfg(unix)]
 mod github_gateway;
 #[cfg(unix)]
 mod grants;
+#[cfg(unix)]
+mod update_offers;
+#[cfg(unix)]
+pub(crate) use update_offers::{CHECK_EVERY, FIRST_CHECK_AFTER};
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
@@ -141,6 +147,10 @@ mod store_panels;
 mod store_sections;
 #[cfg(unix)]
 mod store_trust;
+#[cfg(unix)]
+mod streams;
+#[cfg(unix)]
+pub(crate) use streams::AppStreamSink;
 #[cfg(unix)]
 mod subscriptions;
 #[cfg(unix)]

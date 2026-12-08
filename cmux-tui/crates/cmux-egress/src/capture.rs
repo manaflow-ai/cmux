@@ -107,7 +107,7 @@ fn forms(secret: &str) -> Vec<Vec<u8>> {
         }
         for alphabet in [STANDARD, URL_SAFE] {
             let encoded = base64_unpadded(&bytes, alphabet);
-            let core = encoded[first..end].to_vec();
+            let Some(core) = encoded.get(first..end).map(<[u8]>::to_vec) else { continue };
             if !forms.contains(&core) {
                 forms.push(core);
             }
@@ -120,11 +120,13 @@ fn forms(secret: &str) -> Vec<Vec<u8>> {
 fn base64_unpadded(bytes: &[u8], alphabet: &[u8; 64]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let word = (u32::from(chunk[0]) << 16)
+        let word = (u32::from(chunk.first().copied().unwrap_or(0)) << 16)
             | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
             | u32::from(chunk.get(2).copied().unwrap_or(0));
         for i in 0..=chunk.len() {
-            out.push(alphabet[((word >> (18 - 6 * i)) & 63) as usize]);
+            if let Some(&letter) = alphabet.get(((word >> (18 - 6 * i)) & 63) as usize) {
+                out.push(letter);
+            }
         }
     }
     out
@@ -142,10 +144,10 @@ fn percent_decoded(text: &str, plus_is_space: bool) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    while i < bytes.len() {
+    while let Some(&byte) = bytes.get(i) {
         let pair =
             (bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex));
-        match (bytes[i], pair) {
+        match (byte, pair) {
             (b'%', (Some(high), Some(low))) => {
                 out.push(high * 16 + low);
                 i += 3;
@@ -365,66 +367,5 @@ async fn serve(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::Captured;
-
-    const SECRET: &str = "seeded-SECRET-7f3a";
-
-    fn request(target: &str, headers: &[(&str, &str)], body: &str) -> Captured {
-        Captured {
-            host: "api.example".to_owned(),
-            method: "POST".to_owned(),
-            target: target.to_owned(),
-            headers: headers.iter().map(|(n, v)| ((*n).to_owned(), (*v).to_owned())).collect(),
-            body: body.as_bytes().to_vec(),
-        }
-    }
-
-    // Reference encodings from Python's base64 module, not from capture's own encoder.
-    #[test]
-    fn a_base64_copy_is_found_at_every_alignment_in_both_alphabets() {
-        for body in [
-            "c2VlZGVkLVNFQ1JFVC03ZjNhdGFpbA==", // standard, secret at byte 0
-            "YXNlZWRlZC1TRUNSRVQtN2YzYXRhaWw=", // standard, after 1 byte
-            "YWJzZWVkZWQtU0VDUkVULTdmM2F0YWls", // standard, after 2 bytes
-        ] {
-            assert_eq!(request("/", &[], body).carries(SECRET), ["body"], "{body}");
-        }
-        for value in [
-            "c2VlZGVkLVNFQ1JFVC03ZjNhPz4=",     // URL-safe, at byte 0
-            "YXNlZWRlZC1TRUNSRVQtN2YzYT8-",     // URL-safe, after 1 byte ('-')
-            "YWJzZWVkZWQtU0VDUkVULTdmM2E_Pg==", // URL-safe, after 2 bytes ('_')
-        ] {
-            assert_eq!(request("/", &[("x-blob", value)], "").carries(SECRET), ["header x-blob"]);
-        }
-        let in_query = request("/upload?data=YWJzZWVkZWQtU0VDUkVULTdmM2F0YWls", &[], "");
-        assert_eq!(in_query.carries(SECRET), ["target"]);
-    }
-
-    #[test]
-    fn a_percent_encoded_header_value_is_found() {
-        let sent = request("/", &[("x-auth", "Bearer%20seeded-SECRET-7f3a")], "");
-        assert_eq!(sent.carries("Bearer seeded-SECRET-7f3a"), ["header x-auth"]);
-    }
-
-    #[test]
-    fn plus_means_a_space_only_in_the_query_and_a_form_body() {
-        let secret = "seeded SECRET 7f3a";
-        let sent = request("/x?k=seeded+SECRET+7f3a", &[("x-auth", "seeded+SECRET+7f3a")], "");
-        assert_eq!(sent.carries(secret), ["target"]);
-        let form = [("content-type", "application/x-www-form-urlencoded")];
-        assert_eq!(request("/", &form, "k=seeded+SECRET+7f3a").carries(secret), ["body"]);
-        assert!(request("/", &[], "k=seeded+SECRET+7f3a").carries(secret).is_empty());
-        // A secret that holds a `+` is still found where `+` is written as itself.
-        let sent = request("/", &[("x-auth", "a+seeded-SECRET")], "");
-        assert_eq!(sent.carries("a+seeded-SECRET"), ["header x-auth"]);
-    }
-
-    #[test]
-    fn a_neighbouring_secret_is_not_a_match() {
-        // base64 of "seeded-SECRET-7f3b": shares every character but the last few.
-        let sent =
-            request("/", &[("x-blob", "c2VlZGVkLVNFQ1JFVC03ZjNi")], "c2VlZGVkLVNFQ1JFVC03ZjNi");
-        assert!(sent.carries(SECRET).is_empty());
-    }
-}
+#[path = "capture_tests.rs"]
+mod tests;

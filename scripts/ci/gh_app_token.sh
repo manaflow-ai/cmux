@@ -31,7 +31,12 @@ REAL_GH=gh # --install writes the real gh's path here
 set -u
 
 dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-app-token"
-ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait"
+# The ledger is this job's alone: a self-hosted runner can keep $RUNNER_TEMP across jobs (2026-12-03: an
+# earlier job's 08:31Z deadline left in it cut RFD 0135 gates (move) at 09:30Z, run 47076421035), so the
+# directory is keyed by the runner's per-job RUNNER_TRACKING_ID (else run, attempt and job). job_deadline.py
+# ledger_dir() is the same; tests/test_job_deadline_ledger_scoped.py holds every copy to it.
+ledger_job="${RUNNER_TRACKING_ID:-${GITHUB_RUN_ID:+$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-}}}"
+ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait${ledger_job:+/job-$ledger_job}"
 max_total="${GH_BUDGET_WAIT_MAX_SECONDS:-3600}"
 attempts="${GH_APP_TOKEN_ATTEMPTS:-4}"
 throttled='rate limit exceeded|secondary rate limit|abuse detection|too many requests|HTTP 429'
@@ -156,6 +161,20 @@ while :; do
   left=$((max_total - spent))
   [ "$left" -gt 0 ] || break
   [ "$want" -le "$left" ] || want="$left"
+  # The job's deadline (JOB_END_EPOCH, gh_http's GH_HTTP_DEADLINE_AT, gh_budget_wait's recorded one; see
+  # scripts/ci/job_deadline.sh, inlined since --install runs a copy of this file): a back-off the runner
+  # would cut off mid-sleep is not taken; the call fails now, naming when to rerun.
+  end=""
+  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(l="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; case "$l" in '' | *[!0-9]*) ;; *) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
+    case "$at" in '' | *[!0-9]*) continue ;; esac
+    if [ -z "$end" ] || [ "$at" -lt "$end" ]; then end="$at"; fi
+  done
+  if [ -n "$end" ] && [ "$want" -gt $((end - ${GH_BUDGET_WAIT_LEAVE_SECONDS:-90} - $(date +%s))) ]; then
+    until="$(date -u -d "@$(($(date +%s) + want))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + want))" +%H:%MZ)"
+    note "gh ${1:-} ${2:-} was refused with the App token and with github.token; rate-limited until $until; not backing off ${want}s: the job ends before then (JOB_END_EPOCH). Rerun after $until."
+    [ /dev/fd/1 -ef /dev/fd/2 ] || echo "::error title=GitHub rate limit::gh ${1:-} ${2:-}: rate-limited until $until; the job's deadline leaves no room to wait. Rerun after $until." >&2
+    break
+  fi
   # Reserve the wait before sleeping, written whole and renamed into place; a wait that
   # cannot be recorded is not taken (later steps could not see it).
   if ! { mkdir -p "$ledger_dir" 2>/dev/null &&

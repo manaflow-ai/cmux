@@ -341,6 +341,88 @@ class GitCowTests(unittest.TestCase):
         self.assertEqual(version.returncode, 0, version.stderr)
         self.assertTrue(version.stdout.startswith("git-cow "), version.stdout)
 
+    def test_remove_never_collects_an_overlay_checkout_that_is_not_mounted(self) -> None:
+        # A `wt new` overlay checkout after a reboot, which git has let go of: its folder shows only the .git file,
+        # its files are in its layer (<parent>/.wt-overlay/<name>/u). `git cow remove` finishes a mounted one git
+        # unregistered (cmuxterm-hq's tests/test_git_cow.py mounts it for real); this one must stay, every file kept.
+        target = self.f.tmp / "rebooted"
+        self.assertEqual(self.cow("add", "-b", "rebooted", str(target)).returncode, 0)
+        layer = self.f.tmp / ".wt-overlay" / "rebooted"
+        (layer / "u").mkdir(parents=True)
+        (layer / "u" / "mine.txt").write_text("work\n")
+        (layer / "mount.json").write_text(json.dumps({"target": str(target), "upper": str(layer / "u")}))
+        gitdir = Path(git(target, "rev-parse", "--absolute-git-dir").stdout.strip())
+        subprocess.run(["rm", "-rf", "--", str(gitdir)], check=True)
+        removed = self.cow("remove", str(target))
+        self.assertNotEqual(removed.returncode, 0)
+        self.assertIn("not mounted", removed.stderr)
+        self.assertEqual((layer / "u" / "mine.txt").read_text(), "work\n")
+        self.assertTrue(target.is_dir())
+
+
+def load_tool():
+    spec = importlib.util.spec_from_file_location("cmux_worktree_under_test", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up by name
+    spec.loader.exec_module(module)
+    return module
+
+
+@unittest.skipUnless(Path("/proc/self/fd").is_dir(), "reads holders from /proc")
+class MountHolderTests(unittest.TestCase):
+    """A lazy `umount -l` leaves the overlay alive until its holders let go: git cow names them, never silently."""
+
+    def test_names_the_processes_with_a_cwd_or_an_open_file_inside(self) -> None:
+        tool_module = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp).resolve() / "lane--held"
+            (target / "sub").mkdir(parents=True)
+            (target / "open.txt").write_text("x\n")
+            outside = Path(tmp).resolve() / "lane--held-not"  # a sibling whose name starts with TARGET's
+            outside.mkdir()
+            in_cwd = subprocess.Popen(["sleep", "60"], cwd=target / "sub")
+            out_cwd = subprocess.Popen(["sleep", "60"], cwd=outside)
+            with open(target / "open.txt", encoding="utf-8") as handle:
+                in_fd = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                         pass_fds=(handle.fileno(),), cwd=tmp)
+            try:
+                time.sleep(0.2)  # sleep-ok: let the children exec before /proc is read
+                held, _ = tool_module.mount_holders(target)
+            finally:
+                for child in (in_cwd, out_cwd, in_fd):
+                    child.kill()
+                    child.wait()
+        text = "\n".join(held)
+        self.assertIn(f"{in_cwd.pid} (sleep: cwd)", text)
+        self.assertRegex(text, rf"{in_fd.pid} \([^:]+: fd \d+\)")
+        self.assertNotIn(f"{out_cwd.pid} (", text)
+
+    def test_counts_the_processes_it_could_not_read(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root reads every process")
+        tool_module = load_tool()
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp) / "proc"
+            hidden = proc / "4242"
+            (hidden / "fd").mkdir(parents=True)
+            os.chmod(hidden / "fd", 0)
+            try:
+                held, unreadable = tool_module.mount_holders(Path("/no/such/lane"), proc=proc)
+            finally:
+                os.chmod(hidden / "fd", 0o700)
+        self.assertEqual((held, unreadable), ([], 1))
+
+    def test_the_lazy_note_says_umount_l_and_names_holders_or_says_it_could_not_look(self) -> None:
+        tool_module = load_tool()
+        target = Path("/w/lane--x")
+        named = tool_module.lazy_unmount_note(target, ["17 (zsh: cwd)"], 0)
+        self.assertIn("umount -l", named)
+        self.assertIn("still held by 17 (zsh: cwd)", named)
+        blind = tool_module.lazy_unmount_note(target, [], 3)
+        self.assertIn("no holder this user can see", blind)
+        self.assertIn("3 process(es) this user cannot read", blind)
+        self.assertIn(f"fuser -vm {target}", blind)
+
 
 @unittest.skipUnless(DARWIN, "dedupe needs APFS clones")
 class DedupeTests(unittest.TestCase):
@@ -424,6 +506,67 @@ class StatMatchTests(unittest.TestCase):
             moved[5] += 1  # another inode: a different file
             self.assertFalse(module.same_stat(fresh, moved))
 
+
+
+class SparseCheckoutCloneTests(unittest.TestCase):
+    """Sparse-checkout worktrees carry CE_SKIP_WORKTREE entries that are absent on disk."""
+
+    def _load_module(self):
+        spec = importlib.util.spec_from_file_location("cmux_worktree", TOOL)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def _make_sparse_repo(self, tmp: Path):
+        f = Fixture(tmp)
+        (f.repo / "excluded").mkdir()
+        (f.repo / "excluded" / ".gitignore").write_text("*.png\n")
+        (f.repo / "excluded" / "heavy.bin").write_bytes(b"heavy")
+        git(f.repo, "add", "-A")
+        git(f.repo, "commit", "-qm", "add excluded dir")
+        git(f.repo, "push", "-q", "origin", "main")
+        git(f.repo, "fetch", "-q", "origin")
+        head = git(f.repo, "rev-parse", "HEAD").stdout.strip()
+        git(f.repo, "config", "extensions.worktreeConfig", "true")
+        git(f.repo, "config", "core.sparseCheckout", "true")
+        (f.repo / ".git" / "info" / "sparse-checkout").write_text("/*\n!/excluded/\n")
+        return f, head
+
+    def test_clone_from_seed_preserves_sparse_skip_worktree_entries(self) -> None:
+        module = self._load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            f, head = self._make_sparse_repo(Path(tmp).resolve())
+            git(f.repo, "worktree", "add", "-q", "--detach", str(f.seed), head)
+            self.assertFalse((f.seed / "excluded").exists())
+            dest = f.tmp / "wt"
+            git(f.repo, "worktree", "add", "-q", "--no-checkout", "-b", "sparse-wt", str(dest), head)
+            orig_clone = module.clone_path
+            if not volume_clones(f.tmp):
+                module.clone_path = lambda src, dst, reflink="always": orig_clone(src, dst, reflink="auto")
+            try:
+                seed_commit, count = module.clone_from_seed(module.Seed(f.seed), dest, 20)
+            finally:
+                module.clone_path = orig_clone
+            self.assertEqual(seed_commit, head)
+            self.assertGreater(count, 0)
+            self.assertFalse((dest / "excluded").exists(), "sparse-excluded folder was materialized")
+            self.assertEqual(git(dest, "diff-files", "--name-only").stdout, "")
+            self.assertEqual(git(dest, "status", "--porcelain").stdout, "")
+            ls_v = git(dest, "ls-files", "-v", "excluded/.gitignore").stdout.strip()
+            self.assertTrue(ls_v.startswith("S "), f"expected skip-worktree flag, got: {ls_v!r}")
+
+    def test_clone_from_seed_refuses_mismatched_sparse_rules(self) -> None:
+        module = self._load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            f, head = self._make_sparse_repo(Path(tmp).resolve())
+            git(f.repo, "worktree", "add", "-q", "--detach", str(f.seed), head)
+            dest = f.tmp / "wt"
+            git(f.repo, "worktree", "add", "-q", "--no-checkout", "-b", "sparse-diff", str(dest), head)
+            dest_gdir = Path(git(dest, "rev-parse", "--path-format=absolute", "--git-dir").stdout.strip())
+            (dest_gdir / "info" / "sparse-checkout").write_text("/*\n")
+            with self.assertRaises(ValueError):
+                module.clone_from_seed(module.Seed(f.seed), dest, 20)
 
 class GcTests(unittest.TestCase):
     def test_gc_removes_only_landed_clean_idle_worktrees(self) -> None:

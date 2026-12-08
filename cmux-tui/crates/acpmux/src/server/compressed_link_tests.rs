@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Compression negotiated on a WebSocket (`frame_compress.rs`): a fleet-sized list (20,000
 //! rows, past 50 MB of JSON) reaches a peer link whole, every row once, in far fewer bytes than
 //! its text, and whole from a server that does not compress; a client that does not ask the

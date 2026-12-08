@@ -58,7 +58,14 @@ beforeAll(() => {
     },
   });
   window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-    const width = this.classList.contains("acpmux-header") ? paneWidth : this.querySelectorAll("button").length * 26;
+    // A shrinking button (useHeaderFold's edge) gives up its shrink, as the browser's layout would.
+    const shrunk = [...this.querySelectorAll<HTMLElement>("[data-header-shrink]")].reduce(
+      (sum, button) => sum + (Number.parseFloat(button.style.getPropertyValue("--acpmux-fold-shrink")) || 0),
+      0,
+    );
+    const width = this.classList.contains("acpmux-header")
+      ? paneWidth
+      : this.querySelectorAll("button").length * 26 - shrunk;
     return { width, height: 24, x: 0, y: 0, top: 0, left: 0, right: width, bottom: 24, toJSON: () => ({}) } as DOMRect;
   };
 });
@@ -145,9 +152,17 @@ test("a narrow pane folds the trailing header buttons into the chat menu and a w
   };
   expect(shown()).toEqual(["terminal", "browser", "splitDown"]);
 
-  // Room for the leading reserve, "..." and two of the three buttons.
+  // One pixel short: the trailing button shrinks by that pixel and stays (Leo, 2026-11-29: "its browser icon then
+  // terminal icon should gradually just shrink out of view"), so the row follows the divider step by step.
+  const shrinking = () => doc.querySelector<HTMLElement>(".acpmux-header-tools [data-header-shrink]");
   resize(120 + 4 * 26 - 1);
+  expect(shown()).toEqual(["terminal", "browser", "splitDown"]);
+  expect(shrinking()?.getAttribute("data-quick-action")).toBe("splitDown");
+  expect(shrinking()?.style.getPropertyValue("--acpmux-fold-shrink")).toBe("1px");
+  // Room for the leading reserve, "..." and two of the three buttons: the third is folded whole.
+  resize(120 + 3 * 26);
   expect(shown()).toEqual(["terminal", "browser"]);
+  expect(shrinking()).toBeNull();
   await act(async () => void openPicker("Chat actions"));
   expect(labels()[0]).toBe("Split Down");
   expect(labels()).toContain("Rename");
@@ -181,7 +196,7 @@ test("mounting reads no layout; the observer's first report folds before control
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
   configureQuickActions({ quickActions: ["terminal", "browser", "splitDown"] });
-  paneWidth = 120 + 4 * 26 - 1;
+  paneWidth = 120 + 3 * 26;
   const proto = doc.defaultView!.HTMLElement.prototype;
   const rect = proto.getBoundingClientRect;
   let reads = 0;
@@ -216,4 +231,32 @@ test("mounting reads no layout; the observer's first report folds before control
   act(() => root?.unmount());
   root = undefined;
   configureQuickActions({});
+});
+
+// Leo, 2026-11-29: "it just simply doesnt follow the divider when moving" and "its browser icon then terminal icon
+// should gradually just shrink out of view, leaving only the session info, then leaving only hte ellipsis". Every
+// pixel of overflow comes off the row: whole items fold, the next one shrinks by the rest.
+test("the fold plan takes exactly the overflow off the row, whole items first", async () => {
+  const { headerFoldPlan } = await import("../src/agent-session/acpmux/header/headerOverflow");
+  expect(headerFoldPlan(0, 3, 26)).toEqual({ fold: 0, shrink: 0 });
+  expect(headerFoldPlan(-5, 3, 26)).toEqual({ fold: 0, shrink: 0 });
+  expect(headerFoldPlan(1, 3, 26)).toEqual({ fold: 0, shrink: 1 });
+  expect(headerFoldPlan(26, 3, 26)).toEqual({ fold: 1, shrink: 0 });
+  expect(headerFoldPlan(40, 3, 26)).toEqual({ fold: 1, shrink: 14 });
+  // Past every item only "..." is left: nothing more to shrink.
+  expect(headerFoldPlan(500, 3, 26)).toEqual({ fold: 3, shrink: 0 });
+  for (let over = 0; over < 78; over += 0.5) {
+    const plan = headerFoldPlan(over, 3, 26);
+    expect(plan.fold * 26 + plan.shrink).toBe(over);
+  }
+});
+
+// The panel toggle (Session Info) can be wider than a quick action's square: its own share folds it, so it never
+// comes back into a row it does not fit and folds again a frame later.
+test("the fold plan takes each item's own share", async () => {
+  const { headerFoldPlan } = await import("../src/agent-session/acpmux/header/headerOverflow");
+  expect(headerFoldPlan(30, 3, [26, 26, 40])).toEqual({ fold: 1, shrink: 4 });
+  expect(headerFoldPlan(52, 3, [26, 26, 40])).toEqual({ fold: 2, shrink: 0 });
+  expect(headerFoldPlan(91, 3, [26, 26, 40])).toEqual({ fold: 2, shrink: 39 });
+  expect(headerFoldPlan(92, 3, [26, 26, 40])).toEqual({ fold: 3, shrink: 0 });
 });

@@ -115,15 +115,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     base = args.base.resolve()
     changed = changed_files(args.base_rev)
-    ok = subprocess.run(["bash", CONCURRENCY, "--pr"]).returncode == 0
-    print(f"crash-class rules (concurrency): {'ok' if ok else 'red for files this change touches'}")
+    rc = subprocess.run(["bash", CONCURRENCY, "--pr"]).returncode
+    ok = rc == 0
+    # A kill (the host's memory cap) is no verdict, never "red for files this change touches"; the fast gates runner
+    # reads this line's exit and names the gate "(infra)" when nothing else in it is a finding.
+    killed = rc in (-9, -15, 137, 143)
+    print(f"crash-class rules (concurrency): "
+          f"{'ok' if ok else f'killed (exit {rc}), no verdict' if killed else 'red for files this change touches'}")
     for name, script, prefix in WHOLE_TREE:
         if not inputs_changed(name, changed):
             print(f"crash-class rules ({name}): skipped, the merge changes none of its inputs over the base "
                   f"({', '.join(INPUTS[name][:3])} ...), so it can add no failure")
             continue
-        ok = whole_tree(name, script, prefix, base) and ok
-    return 0 if ok else 1
+        found = not whole_tree(name, script, prefix, base)
+        ok = ok and not found
+        killed = killed and not found
+    return 0 if ok else 137 if killed else 1
 
 
 if __name__ == "__main__":

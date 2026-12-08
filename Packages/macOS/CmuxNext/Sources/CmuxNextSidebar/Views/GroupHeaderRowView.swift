@@ -47,7 +47,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// The next layout came from a status change, not a reload: the spinner's slot animates.
     private var fadesNextActivity = false
     private let badge = UnreadBadgeView()
-    private let pin = DecorativeImageView()
+    let pin = DecorativeImageView()
     /// The group's icon inside its chip, before the name (`workspace-group-icon-v1`).
     let glyph = SidebarIconView()
     /// The row's fill: the band (`SidebarGroupHeaderStyle.band` and `.wash`); internal so tests can
@@ -71,6 +71,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// its menu and editor.
     let pinButton = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: GroupEditorStrings.unpin)
     private var pinned = false
+    var pinToggle: SidebarPinToggle? // the bar's pin as its own Unpin (`GroupHeaderRowView+PinToggle`)
     /// A remote group's machine mark (``SidebarGroup/machine``, ``SidebarHostGroupLook``).
     let machineMark = DecorativeImageView()
     /// A remote group's status dot, in the machine header's colors (`SectionHeaderRowView.tone`).
@@ -105,9 +106,6 @@ final class GroupHeaderRowView: SidebarRowView {
             needsDisplay = true
         }
     }
-    /// How far this header's frame reaches left of its members' x, over their rail (`SidebarListView.railReach(for:)`):
-    /// the bar and the dot start there, at the rail's left edge, and the name keeps the members' text column.
-    var railReach: CGFloat = 0 { didSet { if railReach != oldValue { needsLayout = true } } }
     /// Shows the group's full menu: VoiceOver's More Group Actions (a right-click shows the same menu).
     var onMore: (() -> Void)?
     /// Opens the group editor (name, color and actions): the more button and VoiceOver's Edit action.
@@ -116,7 +114,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// Unpins the group: the pin button of a pinned header (nil where the group has no pin, a machine's).
     var onUnpin: (() -> Void)?
 
-    override var interactiveSubviews: [NSView] { [addButton, moreButton, pinButton] }
+    override var interactiveSubviews: [NSView] { [addButton, moreButton, pinButton] + (pinToggle.map { [$0.button] } ?? []) }
     override var hoverPaintedControls: [NSView] { [addButton, moreButton, pinButton] }
 
     required init(key: SidebarRowKey) {
@@ -171,16 +169,6 @@ final class GroupHeaderRowView: SidebarRowView {
         onUnpin = nil
     }
 
-    private struct Content: Hashable {
-        var group: SidebarGroup
-        var childCount: Int
-        var collapsed: Bool
-        var fontSize: CGFloat
-        var details: GroupHeaderDetails
-        var status: StatusIndicatorState?
-        var look: SidebarHostGroupLook
-    }
-
     /// Shows `group`. A collapsed header shows its loading spinner on the right; `details` turns
     /// on its member count, unread total and other states (all off by default).
     ///
@@ -188,9 +176,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// of the group and its subgroups); nil rolls up `group`'s own members.
     func configure(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails = GroupHeaderDetails(),
                    status rollUp: StatusIndicatorState? = nil, animated: Bool) {
-        let content = Content(group: group, childCount: row.childCount, collapsed: row.isCollapsed,
-                              fontSize: SidebarStyle.headerFont.pointSize, details: details, status: rollUp,
-                              look: group.hostLook)
+        let content = Content(group, row: row, details: details, rollUp: rollUp)
         guard needsConfigure(content) else { return }
         tint = group.tint
         backgroundStyle = details.background
@@ -212,17 +198,14 @@ final class GroupHeaderRowView: SidebarRowView {
         chevron.setImage(NSImage.icon(.disclosureCollapsed, size: SidebarStyle.rowSymbolSide)) // the + ⋮ and Unpin's size (#49583)
         chevron.setOpen(!collapsed, animated: animated && configuredOnce)
         configuredOnce = true
-        // Lawrence 2026-10-20: "All we care about is the loading"; msg 11983: and blue, orange and red.
-        let status = collapsed && details.otherStates ? group.aggregateActivity : rollUp ?? group.statusRollUp(collapsed: collapsed)
-        if status.isVisible {
+        if content.status.isVisible {
             activityEnding = false
-            activity.configure(status)
+            activity.configure(content.status)
         } else if activity.state.isVisible {
             activityEnding = true
         }
         fadesNextActivity = animated
-        let unread = group.unreadTotal
-        badge.configure(details.unreadCount && collapsed && unread > 0 ? .count(unread) : .none)
+        badge.configure(content.unread > 0 ? .count(content.unread) : .none)
         setAccessibilityElement(true)
         setAccessibilityRole(.disclosureTriangle)
         setAccessibilityLabel(group.machine.map { "\(group.name), \(SectionHeaderRowView.statusWords($0.status))" }
@@ -256,6 +239,13 @@ final class GroupHeaderRowView: SidebarRowView {
     var debugBadge: UnreadState { badge.state }
     /// Whether the header shows a loading or activity mark.
     var debugActivityVisible: Bool { activity.state.isVisible }
+    /// What the header draws that its labels don't say: the tint, the pin, the icon, the machine's look and the status
+    /// mark it keeps (`GroupHeaderTickTests`: a header configured again shows what a fresh one shows).
+    var debugDrawn: String {
+        "tint \(tint) | pinned \(pinned) | icon \(hasIcon) chip \(glyph.showsChip) | look \(hostLook)"
+            + " | machine \(machine?.name ?? "-") \(machineTone.map { "\($0)" } ?? "-")"
+            + " | status \(activityEnding ? StatusIndicatorState.idle : activity.state) | style \(backgroundStyle)"
+    }
     /// The header's status mark's frame, in the header's coordinates (`SidebarStatusGlyphParityTests`).
     var debugActivityFrame: CGRect { activitySlot.convert(activity.frame, to: self) }
     /// Whether the header's mark ignores the scale setting, as the rows' badges do (`SidebarStatusGlyphParityTests`).
@@ -358,6 +348,7 @@ final class GroupHeaderRowView: SidebarRowView {
             glyph.symbolInk = ink
             pin.contentTintColor = ink
             chevron.contentTintColor = ink
+            pinToggle?.button.tintOverride = ink
             moreButton.tintOverride = ink
             addButton.tintOverride = ink
             pinButton.tintOverride = ink
@@ -465,8 +456,8 @@ final class GroupHeaderRowView: SidebarRowView {
     /// chip/border/rail around member tabs with NO indent"): the name, its icon and its pin sit on a slim chip in the
     /// group's color, the solid band's fill and ink (`GroupBackground`, so a group with no color draws a neutral chip
     /// and every ink holds its contrast on the chip); the chevron, the count, the + and more sit on the sidebar in the
-    /// quiet ink. A hover steps the chip's fill; a drop takes the row's selection fill. The chip starts at the rail's
-    /// left edge (`railReach`) and ends after the name (`layout`).
+    /// quiet ink. A hover steps the chip's fill; a drop takes the row's selection fill. The chip starts at the header's
+    /// left edge, its members' own (`SidebarListView.frame(for:)`), and ends after the name (`layout`).
     private func paintChip(_ tokens: ThemeTokens, _ look: (style: SidebarGroupHeaderStyle, palette: GroupPalette)) {
         let alpha: CGFloat = archived ? SidebarStyle.archivedAlpha : 1
         let quiet = tokens.textSecondary.nsColor.withAlphaComponent(alpha)
@@ -564,7 +555,7 @@ final class GroupHeaderRowView: SidebarRowView {
         // The bar fills the row (as tall as a workspace row); the type and glyphs keep their scale.
         // Type and glyphs follow a one-line row: an Expanded header is two lines tall, its name is not bigger.
         let barHeight = SidebarStyle.groupHeaderContentHeight(rowHeight: min(b.height, SidebarLayoutMetrics.standard.rowHeight))
-        let columns = SidebarStyle.columns(rowWidth: b.width, leadingOffset: railReach)
+        let columns = SidebarStyle.columns(rowWidth: b.width)
         // The name starts where ungrouped rows start (`SidebarStyle.contentInset`): an icon
         // on their icon column with the name on their text column, or the name alone on it.
         let lead = columns.lead
@@ -636,18 +627,18 @@ final class GroupHeaderRowView: SidebarRowView {
             self.activityEnding = false
             self.activity.configure(.idle)
         }
-        let glyphBox = SidebarStyle.iconColumnBox
+        // A pinned group's icon is a pinned workspace row's size, the optical glyph square, in either look, so the two
+        // kinds of pinned row draw their icons at one size on one center line (#42431).
+        let glyphBox = pinned ? SidebarStyle.rowGlyphOpticalSide : SidebarStyle.iconColumnBox
         let glyphSide = min(glyphBox, barHeight)
         glyph.isHidden = !hasIcon || leadsWithMachineMark
         // A pinned group's pin leads the bar, its ink centered on the rows' icon column, and its icon and name take the
         // one text column after it, as a pinned workspace row's do (Lawrence 2026-10-28, "home and pinned are not
         // aligned"; Leo 2026-10-28, "the alignment").
         let pinSide = SidebarStyle.pinGlyphSide // Home's glyph square, as a pinned workspace row's pin (#38061)
-        // A pinned group with its own icon (or a machine mark) draws it in the pin's place, so its name starts at Home's
-        // label x as a pinned workspace row's title does (`SidebarPinnedRowLeading`, #38061).
-        // Leo 2026-11-23 (ask c-b5d3e0efb6): "it puts a symbol at the left. immediately questionable." A pinned group's
-        // header leads as an unpinned one's does; pinning only moves it to the top, and its hover Unpin unpins it.
-        let showsPin = false
+        // A pinned group keeps its pin, and its own icon (or a machine mark) takes the next column, as a pinned workspace
+        // row's does (`SidebarPinnedRowLeading.pinThenIcon`, #42431, #63247). The Debug `ownIcon` look draws it in the pin's place.
+        let showsPin = pinned && (!(hasIcon || leadsWithMachineMark) || !SidebarStyle.pinnedRowLeadsWithOwnIcon)
         pin.isHidden = !showsPin
         // `configure` sets the image; a density or type scale change since then moves `pinGlyphSide`.
         if showsPin, pin.image?.size.width != pinSide { pin.image = NSImage.icon(.statePinned, size: pinSide, style: .solid) }
@@ -665,8 +656,9 @@ final class GroupHeaderRowView: SidebarRowView {
             let pinX = SidebarStyle.iconColumnCenterX(leading: lead) - (pinInk?.midX ?? pinSide / 2)
             pin.frame = NSRect(x: (pinX * scale).rounded() / scale, y: (b.height - pinSide) / 2, width: pinSide, height: pinSide)
         }
+        layoutPinToggle(shows: showsPin && !renaming)
         // After a pin, the header's own icon and name move one icon column in, as a pinned row's do.
-        let inner = showsPin ? SidebarStyle.columns(rowWidth: b.width, leadingOffset: railReach + columns.text - columns.lead) : columns
+        let inner = showsPin ? SidebarStyle.columns(rowWidth: b.width, leadingOffset: columns.text - columns.lead) : columns
         glyph.frame = NSRect(x: inner.lead, y: (b.height - glyphSide) / 2, width: glyphSide, height: glyphSide)
         // A remote group's machine mark leads in the icon's place, on the same icon column (its image centers in the box).
         if leadsWithMachineMark {
@@ -700,11 +692,11 @@ final class GroupHeaderRowView: SidebarRowView {
         pill.cornerRadius = SidebarStyle.rowCornerRadius // one radius with the pinned and workspace rows
         pill.cornerCurve = Metrics.tabCornerCurve // and one curve with the tabs
         pill.maskedCorners = SidebarGroupLine.barCorners(open: !collapsed, flipped: pill.contentsAreFlipped()) // joined: an L
-        // The quiet styles' dot sits where the members' line starts (`railReach` less the layout's overhang, `groupLineX`).
+        // The quiet styles' dot sits where the members' line starts (`SidebarStyle.groupRailOffset`).
         let dotSide = SidebarStyle.groupDotSize
-        dot.frame = CGRect(x: max(0, railReach - SidebarStyle.groupRailReach), y: (b.height - dotSide) / 2, width: dotSide, height: dotSide)
+        dot.frame = CGRect(x: SidebarStyle.groupRailOffset(), y: (b.height - dotSide) / 2, width: dotSide, height: dotSide)
         dot.cornerRadius = dotSide / 2
-        // No two icons share a box (Leo 2026-11-22: "fucking overlapping icons"): the unread count clears while it
+        // No two icons share a box (Leo 2026-11-22: "overlapping icons"): the unread count clears while it
         // meets the chevron or a hover control, at any width.
         clearMarksMeetingIcons(keep: [chevron, moreButton, addButton, pinButton], marks: [badge], fades: false)
         // The members' line starts under this bar: one layer per group
@@ -725,15 +717,6 @@ final class GroupHeaderRowView: SidebarRowView {
 extension GroupHeaderRowView {
     /// The remote group's machine mark leads the name, in the icon's place (``SidebarHostGroupLook/leadingMark``).
     var leadsWithMachineMark: Bool { machineIsShown && hostLook == .leadingMark }
-    /// The pinned group's pin square in the header's coordinates; nil when it draws no pin (tests, #38061).
-    var pinSquareFrame: CGRect? { pin.isHidden || pin.image == nil ? nil : pin.frame }
-    /// The pin's drawn ink in the header's coordinates; nil without a pin (tests).
-    var pinInkFrame: CGRect? {
-        guard let square = pinSquareFrame, let image = pin.image,
-              let ink = SidebarGlyphInk.shared.box(of: image, glyph: SidebarItemRowView.pinGlyph) else { return nil }
-        return SidebarItemRowView.drawnInk(ink, image: image, in: square)
-    }
-
     private var machineIsShown: Bool { !machineMark.isHidden || !machineDot.isHidden || !machineWords.isHidden }
 
     /// Whether this header is a remote group's (tests, the gallery).

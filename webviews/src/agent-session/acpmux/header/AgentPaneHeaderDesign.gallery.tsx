@@ -6,6 +6,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { Play, PlayContext } from "../../../gallery/play";
 import { KeyHint } from "../../../ui/KeyHint";
+import { FORK_ICON } from "../icons/forkIcon";
 import { Icon } from "../icons/Icon";
 
 type MenuRow = readonly [icon: string, label: string, submenu?: boolean];
@@ -17,9 +18,9 @@ type AgentTabs = "flat" | "strip";
 
 const TITLE_MENU = [
   ["action.edit", "Rename"],
-  ["agent.fork", "Fork"],
+  [FORK_ICON, "Fork"],
   ["app.open.external", "Open in", true],
-  ["view.list", "Transcript view", true],
+  ["view.list", "Transcript View", true],
   ["code", "Output style", true],
   ["inbox", "Archive"],
   ["action.delete", "Delete"],

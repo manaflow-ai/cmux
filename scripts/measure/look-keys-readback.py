@@ -146,16 +146,44 @@ def cua(tool: str, args: dict, timeout: float = 90) -> dict:
         return {"error": str(error)}
     try:
         value = json.loads(run.stdout)
-        return value if isinstance(value, dict) else {"value": value}
     except ValueError:
         return {"error": f"exit {run.returncode}: {(run.stdout + run.stderr)[-400:]}"}
+    if not isinstance(value, dict):
+        return {"value": value}
+    # CuaDriver answers as an MCP tool result, its fields under `structuredContent`. Every caller here reads
+    # them at the top (`.get("windows")`), so lift them up, keeping the wrapper for the callers that unwrap
+    # it themselves. Without this, autocloud-toggle-look.py and customizer-toggle-readback.py read no windows
+    # and so no elements: run 46770743635 failed "chip MISSING" with an empty outline while its own window
+    # shot showed the chip.
+    inner = value.get("structuredContent")
+    return {**value, **inner} if isinstance(inner, dict) else value
+
+
+def windows_of(pid: int) -> list:
+    """The app's windows as CuaDriver lists them (front to back), a structuredContent answer unwrapped."""
+    listed = cua("list_windows", {"pid": pid})
+    if isinstance(listed.get("structuredContent"), dict):
+        listed = listed["structuredContent"]
+    return [w for w in listed.get("windows") or [] if isinstance(w, dict) and w.get("window_id") is not None]
+
+
+def pick_window(windows: list) -> dict | None:
+    """The window the person sees: on screen first, then the key window, then the largest. The largest alone can
+    be a window the person does not see: in run 46245369027 the cloud MVP readback's window shot after Cmd-N was all
+    white while the desktop shot showed the copy's window, not key, on the terminal the step had just opened and no
+    New Tab page, so the shot and the Cmd-N went to a window that was not the one on screen."""
+    size = lambda w: (w.get("bounds") or {}).get("width", 0) * (w.get("bounds") or {}).get("height", 0)
+    windows = [w for w in windows if size(w) > 100 * 60]
+    shown = [w for w in windows if w.get("is_on_screen") is not False]
+    pool = shown or windows
+    if not pool:
+        return None
+    return max(pool, key=lambda w: (bool(w.get("is_key")), size(w)))
 
 
 def window_of(pid: int) -> int | None:
-    windows = cua("list_windows", {"pid": pid}).get("windows") or []
-    size = lambda w: (w.get("bounds") or {}).get("width", 0) * (w.get("bounds") or {}).get("height", 0)
-    windows = [w for w in windows if isinstance(w, dict) and size(w) > 100 * 60]
-    return max(windows, key=size).get("window_id") if windows else None
+    window = pick_window(windows_of(pid))
+    return window.get("window_id") if window else None
 
 
 def shoot(pid: int, folder: Path, name: str) -> dict:

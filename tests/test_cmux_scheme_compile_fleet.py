@@ -49,7 +49,15 @@ class Workflow(unittest.TestCase):
         self.assertIs(checkout["with"]["persist-credentials"], False)
 
     def test_the_fleet_job_runs_where_the_mac_compile_does_minus_forks_and_dev_daily(self):
-        mac_if = self.mac["if"][len("${{ "):-len(" }}")]
+        # The Mac compile also waits on the web bundles it packs (#61532); the fleet compile reads no bundle.
+        web_bundles = "(needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && "
+        self.assertIn(web_bundles, self.mac["if"])
+        # A dev_daily run whose Release compile the build fleet answered skips the Mac job (#67751); the fleet job
+        # never runs on dev_daily (inputs.dev_daily != true below), so that term is the dev_daily part it leaves out.
+        dev_release = (" && !(inputs.dev_daily == true && contains(fromJSON('[\"pass\",\"fail\"]'), "
+                       "needs.dev-release-fleet.outputs.verdict))")
+        self.assertIn(dev_release, self.mac["if"])
+        mac_if = self.mac["if"][len("${{ "):-len(" }}")].replace(web_bundles, "", 1).replace(dev_release, "", 1)
         self.assertTrue(self.fleet["if"].endswith(mac_if + " }}"))
         for part in ("inputs.dev_daily != true", "(vars.CI_SCHEME_COMPILE_FLEET || '1') != '0'",
                      "github.repository_owner == 'manaflow-ai'",

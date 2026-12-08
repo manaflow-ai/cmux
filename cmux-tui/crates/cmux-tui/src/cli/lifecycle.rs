@@ -41,6 +41,11 @@ pub(super) enum ServerAction {
         /// first stop an owner that accepts but does not answer `identify`
         /// (`local_owner::replace_if_unresponsive`), then ensure as usual.
         replace_unresponsive: bool,
+        /// Private app contract (RFD 0082 path 4, the app's version
+        /// handoff): spawn an owner that takes the session over warm from
+        /// this `PID:GENERATION` owner (`--take-over-from`), which the app
+        /// did not stop.
+        take_over_from: Option<String>,
     },
     Stop {
         force: bool,
@@ -152,6 +157,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
         progress,
         websocket,
         replace_unresponsive,
+        take_over_from,
     } = plan.action
     {
         // Read before anything else: stdin is the app's pipe, never argv/env.
@@ -168,7 +174,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
             install_key,
             (socket, socket_is_derived),
             (progress, replace_unresponsive),
-            (websocket, None),
+            (websocket, None, take_over_from),
             global.output,
         );
     }
@@ -183,14 +189,14 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
     // The new owner takes the stopped owner's session (its `identify`), so a
     // restart by `--socket` alone never starts a "main" owner beside it.
     // It starts with the stopped owner's launch flags and environment.
-    let ensure_after_stop = |session: Option<String>, stopped: Option<(u32, CarriedLaunch)>| {
+    let ensure_after_stop = |session: Option<String>, stopped: Option<Stopped>| {
         run_ensure(
             session,
             (None, None),
             None,
             (socket.clone(), socket_is_derived),
             (false, false),
-            (None, stopped),
+            (None, stopped, None),
             global.output,
         )
     };
@@ -208,64 +214,110 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
             return exit_code;
         }
     }
-    let stream = match cmux_tui_core::server::connect_session_socket(&socket, socket_is_derived) {
-        Ok(stream) => stream,
-        Err(error) if restart && is_absent(&error) => {
-            return ensure_after_stop(expected_session, None);
+    // A session that is starting, being replaced, or restoring answers in a
+    // moment: wait for it here instead of telling the person to run the
+    // command again. Only the connect and `identify` repeat, and neither
+    // changes anything in the session.
+    let mut patience =
+        cmux_tui_core::retry::Patience::new("the cmux session to start", LIFECYCLE_CONNECT_WAIT);
+    // Set once an owner answered on the socket and then went away: the next
+    // owner binds it in a moment, so a missing listener is worth waiting for.
+    let mut owner_seen = false;
+    let (mut connection, identity, deadline) = loop {
+        let stream = match cmux_tui_core::server::connect_session_socket(&socket, socket_is_derived)
+        {
+            Ok(stream) => stream,
+            Err(error) if restart && is_absent(&error) => {
+                return ensure_after_stop(expected_session, None);
+            }
+            Err(error) if matches!(action, ServerAction::Stop { .. }) && is_absent(&error) => {
+                // A start lock an earlier owner left goes too.
+                let removed = remove_start_lock(&socket);
+                return print_success(
+                    json!({
+                        "status":"not_running",
+                        "session":expected_session,
+                        "socket":socket_output,
+                        "removed":removed,
+                        "message":crate::localization::catalog().local_server.not_running,
+                    }),
+                    global.output,
+                );
+            }
+            Err(error) => {
+                if (connect_may_pass_later(&error) || (owner_seen && is_absent(&error)))
+                    && patience.sleep(None)
+                {
+                    continue;
+                }
+                return local_error(
+                    "server.unavailable",
+                    crate::localization::catalog().local_server.connect_failed,
+                    global.output,
+                    3,
+                );
+            }
+        };
+        let mut connection = BufReader::new(stream);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // `restore_progress`: an owner still restoring answers it at once
+        // (`lifecycle_ready: false` with its restore phase) instead of parking
+        // the request until the restore ends, which read as a busy session.
+        let request = json!({"id":1,"cmd":"identify","restore_progress":true});
+        let identity = match exchange(&mut connection, request, deadline) {
+            Ok(identity) => identity,
+            // A timeout is a busy session, not a foreign one: say so, or the
+            // reader restarts a healthy session with another build.
+            Err(ExchangeError::Timeout) => {
+                return local_error(
+                    "server.busy",
+                    crate::localization::catalog().local_server.identity_timeout,
+                    global.output,
+                    3,
+                );
+            }
+            // The owner closed the connection before it answered (it is
+            // stopping for a restart, or still binding): ask the next one.
+            Err(ExchangeError::Closed | ExchangeError::Transport) => {
+                owner_seen = true;
+                if patience.sleep(None) {
+                    continue;
+                }
+                return local_error(
+                    "server.unavailable",
+                    crate::localization::catalog().local_server.communication_failed,
+                    global.output,
+                    3,
+                );
+            }
+            Err(_) => {
+                return local_error(
+                    "server.identity_failed",
+                    crate::localization::catalog().local_server.identity_failed,
+                    global.output,
+                    3,
+                );
+            }
+        };
+        if identity.get("app").and_then(Value::as_str) == Some("cmux-tui")
+            && identity.get("lifecycle_ready") == Some(&Value::Bool(false))
+        {
+            // Still starting: it takes lifecycle commands once it is ready.
+            if patience.sleep(None) {
+                continue;
+            }
+            let message = crate::localization::catalog().local_server.starting;
+            // Still retryable for a program that can wait longer.
+            let mut details = json!({"reason":"starting"});
+            if let Some(restore) = identity.get("restore")
+                && let Some(object) = details.as_object_mut()
+            {
+                object.insert("restore".to_owned(), restore.clone());
+            }
+            let error = json!({"code":"server.unavailable","message":message,"details":details,"retryable":true});
+            return super::wire::print_local_error(&error, global.output, 3);
         }
-        Err(error) if matches!(action, ServerAction::Stop { .. }) && is_absent(&error) => {
-            // A start lock an earlier owner left goes too.
-            let removed = remove_start_lock(&socket);
-            return print_success(
-                json!({
-                    "status":"not_running",
-                    "session":expected_session,
-                    "socket":socket_output,
-                    "removed":removed,
-                    "message":crate::localization::catalog().local_server.not_running,
-                }),
-                global.output,
-            );
-        }
-        Err(_) => {
-            return local_error(
-                "server.unavailable",
-                crate::localization::catalog().local_server.connect_failed,
-                global.output,
-                3,
-            );
-        }
-    };
-    let mut connection = BufReader::new(stream);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let identity = match exchange(&mut connection, json!({"id":1,"cmd":"identify"}), deadline) {
-        Ok(identity) => identity,
-        // A timeout is a busy session, not a foreign one: say so, or the
-        // reader restarts a healthy session with another build.
-        Err(ExchangeError::Timeout) => {
-            return local_error(
-                "server.busy",
-                crate::localization::catalog().local_server.identity_timeout,
-                global.output,
-                3,
-            );
-        }
-        Err(ExchangeError::Closed | ExchangeError::Transport) => {
-            return local_error(
-                "server.unavailable",
-                crate::localization::catalog().local_server.communication_failed,
-                global.output,
-                3,
-            );
-        }
-        Err(_) => {
-            return local_error(
-                "server.identity_failed",
-                crate::localization::catalog().local_server.identity_failed,
-                global.output,
-                3,
-            );
-        }
+        break (connection, identity, deadline);
     };
     if identity["app"] != "cmux-tui" {
         return local_error(
@@ -276,13 +328,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
         );
     }
     match identity.get("lifecycle_ready") {
-        Some(Value::Bool(true)) | None => {}
-        Some(Value::Bool(false)) => {
-            let message = crate::localization::catalog().local_server.starting;
-            // The message says to retry: a server still starting is retryable.
-            let error = json!({"code":"server.unavailable","message":message,"details":{"reason":"starting"},"retryable":true});
-            return super::wire::print_local_error(&error, global.output, 3);
-        }
+        Some(Value::Bool(_)) | None => {}
         Some(_) => {
             return local_error(
                 "server.invalid_identity",
@@ -485,6 +531,19 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
                     1,
                 );
             }
+            // A restart of an owner that hands over warm sends no stop: the
+            // new owner asks for the listener and the session itself and
+            // views resume where they were (RFD 0082 path 4). Older owners
+            // and `--force` stop first and the new owner restores.
+            if restart && !force && supports(&identity, DAEMON_TAKEOVER_CAPABILITY) {
+                let stopped = Stopped {
+                    pid,
+                    launch: CarriedLaunch::of_owner(pid),
+                    take_over_from: Some(format!("{pid}:{generation}")),
+                };
+                drop(connection);
+                return ensure_after_stop(Some(actual_session.to_owned()), Some(stopped));
+            }
             // Read while the old owner still runs: the new one repeats it.
             let launch = restart.then(|| CarriedLaunch::of_owner(pid));
             let mut request = json!({
@@ -559,7 +618,8 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
                 if let Err(message) = wait_for_exit(pid, Instant::now() + Duration::from_secs(10)) {
                     return local_error("server.stop_incomplete", &message, global.output, 3);
                 }
-                return ensure_after_stop(Some(actual_session.to_owned()), Some((pid, launch)));
+                let stopped = Stopped { pid, launch, take_over_from: None };
+                return ensure_after_stop(Some(actual_session.to_owned()), Some(stopped));
             }
             // A running owner never holds the start lock (only a bind does),
             // and the owner already closed its socket: remove the lock now.
@@ -882,21 +942,46 @@ fn read_install_key_from_stdin() -> std::io::Result<cmux_tui_core::server::Front
 /// and `--replace-unresponsive`. `stopped` is the owner a `server restart`
 /// stopped and its launch: an owner this call starts repeats that launch and
 /// reports `restarted` with the carried flags.
+/// The owner a `server restart` replaces: its pid, its launch, and the
+/// `PID:GENERATION` the new owner takes it over from when it hands over warm.
+struct Stopped {
+    pid: u32,
+    launch: CarriedLaunch,
+    take_over_from: Option<String>,
+}
+
+/// Whether the owner's `identify` lists `capability`.
+fn supports(identity: &Value, capability: &str) -> bool {
+    identity
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|values| values.iter().any(|value| value == capability))
+}
+
+#[cfg(unix)]
+const DAEMON_TAKEOVER_CAPABILITY: &str = cmux_tui_core::server::DAEMON_TAKEOVER_CAPABILITY;
+#[cfg(not(unix))]
+const DAEMON_TAKEOVER_CAPABILITY: &str = "daemon-takeover-v1";
+
 fn run_ensure(
     expected_session: Option<String>,
     (terminal_reap_grace, exit_with_pid): (Option<Duration>, Option<crate::local_owner::ExitWith>),
     install_key: Option<cmux_tui_core::server::FrontendKey>,
     (socket, socket_is_derived): (std::path::PathBuf, bool),
     (progress, replace_unresponsive): (bool, bool),
-    (websocket, stopped): (
+    (websocket, stopped, app_take_over): (
         Option<crate::local_owner::EnsureWebSocket>,
-        Option<(u32, CarriedLaunch)>,
+        Option<Stopped>,
+        Option<String>,
     ),
     output: OutputMode,
 ) -> i32 {
     let messages = &crate::localization::catalog().local_server;
     let socket_output = socket.to_string_lossy().into_owned();
-    let (previous_pid, launch) = stopped.unzip();
+    let (previous_pid, launch, take_over_from) = match stopped {
+        Some(Stopped { pid, launch, take_over_from }) => (Some(pid), Some(launch), take_over_from),
+        None => (None, None, app_take_over),
+    };
     let mut spec = crate::local_owner::OwnerSpec {
         session: expected_session.clone().unwrap_or_else(|| "main".to_string()),
         socket,
@@ -914,6 +999,7 @@ fn run_ensure(
         chief_brains: cmux_tui_core::chief_brains::taken(),
         websocket,
         carried_env: Vec::new(),
+        take_over_from,
     };
     let carried_flags = launch.as_ref().map(CarriedLaunch::flags);
     if let Some(launch) = launch {
@@ -1249,6 +1335,26 @@ fn exchange_io_error(error: std::io::Error) -> ExchangeError {
     } else {
         ExchangeError::Transport
     }
+}
+
+/// How long a lifecycle command waits for a session that is starting,
+/// being replaced or restoring before it names the cause.
+const LIFECYCLE_CONNECT_WAIT: Duration = Duration::from_secs(20);
+
+/// Whether a later connect to the session socket can pass: an interrupted,
+/// reset or backed-up connect can. No listener at all (`NotFound`,
+/// `ConnectionRefused`) means no session runs there, and `daemon status` says
+/// so at once; a permission error never passes.
+fn connect_may_pass_later(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        error.kind(),
+        ErrorKind::Interrupted
+            | ErrorKind::WouldBlock
+            | ErrorKind::TimedOut
+            | ErrorKind::ConnectionReset
+            | ErrorKind::ConnectionAborted
+    )
 }
 
 fn is_absent(error: &std::io::Error) -> bool {

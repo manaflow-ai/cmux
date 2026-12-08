@@ -41,10 +41,10 @@ fn fields(value: Value) -> serde_json::Map<String, Value> {
 #[test]
 fn only_the_owner_connection_controls_the_chief() {
     let mux = Mux::new_for_test("chief-control", crate::SurfaceOptions::default());
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
     assert!(require_owner(&mux, owner).is_ok());
     for transport in [ClientTransport::Remote, ClientTransport::WebSocket] {
-        let other = mux.control_clients.register(transport, writer());
+        let other = mux.control_clients().register(transport, writer());
         assert_eq!(require_owner(&mux, other).unwrap_err().code, "origin.forbidden");
     }
     // An agent-bound connection (the Chief's own turn) is refused too.
@@ -57,7 +57,7 @@ fn only_the_owner_connection_controls_the_chief() {
     )
     .unwrap()["token"]
         .clone();
-    let agent = mux.control_clients.register(ClientTransport::Unix, writer());
+    let agent = mux.control_clients().register(ClientTransport::Unix, writer());
     handle_command(
         &mux,
         agent,
@@ -169,7 +169,7 @@ fn call(mux: &Arc<Mux>, client: u64, operation: &str, socket: &Path) -> Value {
 #[test]
 fn an_agent_bound_connection_reaches_nothing_and_the_owner_reaches_the_brain() {
     let mux = Mux::new_for_test("chief-control-gate", crate::SurfaceOptions::default());
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
     let token = handle_command(
         &mux,
         owner,
@@ -179,7 +179,7 @@ fn an_agent_bound_connection_reaches_nothing_and_the_owner_reaches_the_brain() {
     )
     .unwrap()["token"]
         .clone();
-    let agent = mux.control_clients.register(ClientTransport::Unix, writer());
+    let agent = mux.control_clients().register(ClientTransport::Unix, writer());
     handle_command(
         &mux,
         agent,
@@ -210,7 +210,7 @@ fn owner_turn_actions_pass_the_catalog_and_reach_the_brain() {
         ("chief.retry", json!({"retried":true}), json!({"tool":"retry","message":"msg_7"})),
     ] {
         let mux = Mux::new_for_test("chief-turn-action", crate::SurfaceOptions::default());
-        let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+        let owner = mux.control_clients().register(ClientTransport::Unix, writer());
         let (_dir, socket, seen) = brain(answer.clone());
         let reply = call(&mux, owner, operation, &socket);
         assert_eq!(reply["result"]["value"], answer, "{reply}");
@@ -367,7 +367,7 @@ fn the_owner_lists_and_updates_the_chiefs_automations_through_the_brain() {
         json!({"tool":"automations","automation":"au1","action":"pause"})
     );
     let mux = Mux::new_for_test("chief-automations", crate::SurfaceOptions::default());
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
     let list =
         json!({"automations":[{"id":"au1","name":"Morning PRs","paused":true}],"outcome":"done"});
     let (_dir, sock, seen) = brain(list.clone());
@@ -389,7 +389,7 @@ fn the_owner_lists_and_updates_the_chiefs_automations_through_the_brain() {
         ]
     );
     // A page or any other connection never reaches them.
-    let page = mux.control_clients.register(ClientTransport::WebSocket, writer());
+    let page = mux.control_clients().register(ClientTransport::WebSocket, writer());
     let refused = call_with(&mux, page, "chief.automation.list", json!({}), &sock);
     assert_eq!(refused["error"]["code"], "origin.forbidden", "{refused}");
     assert_eq!(seen.lock().unwrap().len(), 2);

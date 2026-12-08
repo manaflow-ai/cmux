@@ -2582,6 +2582,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub snapshot_id: ::std::option::Option<CreateVmRequestSnapshotId>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -2954,6 +2959,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }
@@ -4815,6 +4826,27 @@ pub mod types {
     pub struct FileList {
         pub entries: ::std::vec::Vec<FileEntry>,
     }
+    ///`FileReplica`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct FileReplica {
+        pub bytes: u64,
+        pub complete: bool,
+        pub files: u64,
+        pub root: GuestPath,
+        #[serde(rename = "seedMs")]
+        pub seed_ms: u64,
+        pub truncated: u64,
+    }
+    ///`FileSearch`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct FileSearch {
+        ///False when a bound (5000 files, 2000 folders, 16 MiB) left files under the path unread, or the limit cut the matches.
+        pub complete: bool,
+        pub matches: ::std::vec::Vec<SearchMatch>,
+        pub scanned: u64,
+        ///replica: answered from the copy of the text seeded while this VM has been paused, in one read. disk: read from the saved disk file by file (no replica, or the VM changed since it was seeded).
+        pub source: ::std::string::String,
+    }
     ///`FileStat`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct FileStat {
@@ -5078,6 +5110,165 @@ pub mod types {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for FilesReadFileXCmuxTeamId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///A literal, case-sensitive substring, matched line by line.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct FilesSearchFilesQuery(::std::string::String);
+    impl ::std::ops::Deref for FilesSearchFilesQuery {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<FilesSearchFilesQuery> for ::std::string::String {
+        fn from(value: FilesSearchFilesQuery) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for FilesSearchFilesQuery {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 256usize {
+                return Err("longer than 256 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for FilesSearchFilesQuery {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for FilesSearchFilesQuery {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for FilesSearchFilesQuery {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///a string at most 128 character(s) long
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct FilesSearchFilesXCmuxTeamId(::std::string::String);
+    impl ::std::ops::Deref for FilesSearchFilesXCmuxTeamId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<FilesSearchFilesXCmuxTeamId> for ::std::string::String {
+        fn from(value: FilesSearchFilesXCmuxTeamId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for FilesSearchFilesXCmuxTeamId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for FilesSearchFilesXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for FilesSearchFilesXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for FilesSearchFilesXCmuxTeamId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///a string at most 128 character(s) long
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct FilesSeedFileReplicaXCmuxTeamId(::std::string::String);
+    impl ::std::ops::Deref for FilesSeedFileReplicaXCmuxTeamId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<FilesSeedFileReplicaXCmuxTeamId> for ::std::string::String {
+        fn from(value: FilesSeedFileReplicaXCmuxTeamId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for FilesSeedFileReplicaXCmuxTeamId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for FilesSeedFileReplicaXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for FilesSeedFileReplicaXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for FilesSeedFileReplicaXCmuxTeamId {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,
@@ -5515,6 +5706,11 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub max_run_seconds: ::std::option::Option<i64>,
+        #[serde(
+            rename = "ttlSeconds",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub ttl_seconds: ::std::option::Option<i64>,
     }
     ///a string at most 100 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -7561,6 +7757,49 @@ pub mod types {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+    ///an integer
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    #[serde(transparent)]
+    pub struct NonNegativeInt(pub u64);
+    impl ::std::ops::Deref for NonNegativeInt {
+        type Target = u64;
+        fn deref(&self) -> &u64 {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<NonNegativeInt> for u64 {
+        fn from(value: NonNegativeInt) -> Self {
+            value.0
+        }
+    }
+    impl ::std::convert::From<u64> for NonNegativeInt {
+        fn from(value: u64) -> Self {
+            Self(value)
+        }
+    }
+    impl ::std::fmt::Display for NonNegativeInt {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            self.0.fmt(f)
+        }
+    }
+    impl ::std::str::FromStr for NonNegativeInt {
+        type Err = <u64 as ::std::str::FromStr>::Err;
+        fn from_str(value: &str) -> ::std::result::Result<Self, Self::Err> {
+            Ok(Self(value.parse()?))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: &str) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<String> for NonNegativeInt {
+        type Error = <u64 as ::std::str::FromStr>::Err;
+        fn try_from(value: String) -> ::std::result::Result<Self, Self::Error> {
+            value.parse()
         }
     }
     ///`NotFound`
@@ -10503,6 +10742,14 @@ pub mod types {
                 })
         }
     }
+    ///`SearchMatch`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SearchMatch {
+        pub line: ::std::num::NonZeroU64,
+        pub path: ::std::string::String,
+        ///The matching line, at most 400 characters.
+        pub text: ::std::string::String,
+    }
     ///`ServiceUnavailable`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ServiceUnavailable {
@@ -10518,6 +10765,18 @@ pub mod types {
             skip_serializing_if = "::std::option::Option::is_none"
         )]
         pub pending_snapshot_id: ::std::option::Option<ServiceUnavailablePendingSnapshotId>,
+        ///With retryAfterMs: how many creates are ahead of this one in that queue.
+        #[serde(
+            rename = "queueAhead",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub queue_ahead: ::std::option::Option<NonNegativeInt>,
+        ///Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried.
+        #[serde(
+            rename = "retryAfterMs",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        pub retry_after_ms: ::std::option::Option<NonNegativeInt>,
         #[serde(rename = "_tag")]
         pub tag: ServiceUnavailableTag,
     }
@@ -10623,6 +10882,12 @@ pub mod types {
         ) -> ::std::result::Result<Self, self::error::ConversionError> {
             value.parse()
         }
+    }
+    ///`SetIdleTimeoutRequest`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SetIdleTimeoutRequest {
+        #[serde(rename = "idleTimeoutSeconds")]
+        pub idle_timeout_seconds: i64,
     }
     ///An identity's own request, authenticated only by its install key: the cmux-mesh-v1 message with the purpose specified by the endpoint, the device id as target, an empty WireGuard key and name, and the recorded install public key. Fresh (120 s) and single use.
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -12812,6 +13077,12 @@ pub mod types {
         pub resources: VmResources,
         ///starting: booting. running: up. pausing/paused: frozen with memory kept; resume continues it exactly. stopped: shut down, disk kept, memory gone; start boots it again. unknown: a state this API version does not name.
         pub state: ::std::string::String,
+        ///Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never.
+        #[serde(
+            rename = "ttlSeconds",
+            deserialize_with = "::std::option::Option::deserialize"
+        )]
+        pub ttl_seconds: ::std::option::Option<f64>,
         #[serde(rename = "updatedAt")]
         pub updated_at: ::std::string::String,
     }
@@ -14164,6 +14435,70 @@ pub mod types {
                 })
         }
     }
+    ///`VmIdleTimeout`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct VmIdleTimeout {
+        ///a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$
+        pub id: VmIdleTimeoutId,
+        #[serde(rename = "idleTimeoutSeconds")]
+        pub idle_timeout_seconds: Int,
+    }
+    ///a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct VmIdleTimeoutId(::std::string::String);
+    impl ::std::ops::Deref for VmIdleTimeoutId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<VmIdleTimeoutId> for ::std::string::String {
+        fn from(value: VmIdleTimeoutId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for VmIdleTimeoutId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| {
+                    ::regress::Regex::new("^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$").unwrap()
+                });
+            if PATTERN.find(value).is_none() {
+                return Err(
+                    "doesn't match pattern \"^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$\"".into(),
+                );
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmIdleTimeoutId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmIdleTimeoutId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for VmIdleTimeoutId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
     ///Public image identity; provider snapshot references are never returned.
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct VmImage {
@@ -15338,6 +15673,103 @@ pub mod types {
                 })
         }
     }
+    ///a string at most 20 character(s) long
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct VmsCreateVmXCmuxCreateDeadline(::std::string::String);
+    impl ::std::ops::Deref for VmsCreateVmXCmuxCreateDeadline {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<VmsCreateVmXCmuxCreateDeadline> for ::std::string::String {
+        fn from(value: VmsCreateVmXCmuxCreateDeadline) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for VmsCreateVmXCmuxCreateDeadline {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 20usize {
+                return Err("longer than 20 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsCreateVmXCmuxCreateDeadline {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsCreateVmXCmuxCreateDeadline {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for VmsCreateVmXCmuxCreateDeadline {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`VmsCreateVmXCmuxCreatePriority`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum VmsCreateVmXCmuxCreatePriority {
+        #[serde(rename = "background")]
+        Background,
+    }
+    impl ::std::fmt::Display for VmsCreateVmXCmuxCreatePriority {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Background => f.write_str("background"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for VmsCreateVmXCmuxCreatePriority {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "background" => Ok(Self::Background),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsCreateVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsCreateVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     ///a string at most 128 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
@@ -16086,6 +16518,53 @@ pub mod types {
                 })
         }
     }
+    ///`VmsPauseVmXCmuxCreatePriority`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum VmsPauseVmXCmuxCreatePriority {
+        #[serde(rename = "background")]
+        Background,
+    }
+    impl ::std::fmt::Display for VmsPauseVmXCmuxCreatePriority {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Background => f.write_str("background"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for VmsPauseVmXCmuxCreatePriority {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "background" => Ok(Self::Background),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsPauseVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsPauseVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     ///a string at most 128 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
@@ -16351,6 +16830,53 @@ pub mod types {
                 })
         }
     }
+    ///`VmsResumeVmXCmuxCreatePriority`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum VmsResumeVmXCmuxCreatePriority {
+        #[serde(rename = "background")]
+        Background,
+    }
+    impl ::std::fmt::Display for VmsResumeVmXCmuxCreatePriority {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Background => f.write_str("background"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for VmsResumeVmXCmuxCreatePriority {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "background" => Ok(Self::Background),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsResumeVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsResumeVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
     ///a string at most 128 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
@@ -16513,6 +17039,106 @@ pub mod types {
     ///a string at most 128 character(s) long
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[serde(transparent)]
+    pub struct VmsSetVmIdleTimeoutXCmuxTeamId(::std::string::String);
+    impl ::std::ops::Deref for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<VmsSetVmIdleTimeoutXCmuxTeamId> for ::std::string::String {
+        fn from(value: VmsSetVmIdleTimeoutXCmuxTeamId) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            if value.chars().count() > 128usize {
+                return Err("longer than 128 characters".into());
+            }
+            if value.chars().count() < 1usize {
+                return Err("shorter than 1 characters".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsSetVmIdleTimeoutXCmuxTeamId {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for VmsSetVmIdleTimeoutXCmuxTeamId {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
+    }
+    ///`VmsStartVmXCmuxCreatePriority`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum VmsStartVmXCmuxCreatePriority {
+        #[serde(rename = "background")]
+        Background,
+    }
+    impl ::std::fmt::Display for VmsStartVmXCmuxCreatePriority {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Background => f.write_str("background"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for VmsStartVmXCmuxCreatePriority {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "background" => Ok(Self::Background),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsStartVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsStartVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///a string at most 128 character(s) long
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
     pub struct VmsStartVmXCmuxTeamId(::std::string::String);
     impl ::std::ops::Deref for VmsStartVmXCmuxTeamId {
         type Target = ::std::string::String;
@@ -16561,6 +17187,53 @@ pub mod types {
                 .map_err(|e: self::error::ConversionError| {
                     <D::Error as ::serde::de::Error>::custom(e.to_string())
                 })
+        }
+    }
+    ///`VmsStopVmXCmuxCreatePriority`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum VmsStopVmXCmuxCreatePriority {
+        #[serde(rename = "background")]
+        Background,
+    }
+    impl ::std::fmt::Display for VmsStopVmXCmuxCreatePriority {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Background => f.write_str("background"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for VmsStopVmXCmuxCreatePriority {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "background" => Ok(Self::Background),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for VmsStopVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for VmsStopVmXCmuxCreatePriority {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
         }
     }
     ///a string at most 128 character(s) long
@@ -16740,7 +17413,7 @@ impl Client {
     }
     /**Issue an agent key
 
-    Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes.
+    Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.
 
     Sends a `POST` request to `/v1/agent-keys`
 
@@ -16792,7 +17465,7 @@ impl Client {
     }
     /**Revoke an agent key and delete its VMs
 
-    Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
+    Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.
 
     Sends a `DELETE` request to `/v1/agent-keys/{keyId}`
 
@@ -19845,23 +20518,33 @@ impl Client {
 
     Arguments:
     - `idempotency_key`: a string at most 255 character(s) long
+    - `x_cmux_create_deadline`: a string at most 20 character(s) long
+    - `x_cmux_create_priority`
     - `x_cmux_team_id`: a string at most 128 character(s) long
     - `body`
     */
     pub async fn vms_create_vm<'a>(
         &'a self,
         idempotency_key: Option<&'a types::VmsCreateVmIdempotencyKey>,
+        x_cmux_create_deadline: Option<&'a types::VmsCreateVmXCmuxCreateDeadline>,
+        x_cmux_create_priority: Option<types::VmsCreateVmXCmuxCreatePriority>,
         x_cmux_team_id: Option<&'a types::VmsCreateVmXCmuxTeamId>,
         body: &'a types::CreateVmRequest,
     ) -> Result<ResponseValue<types::CreatedVm>, Error<ByteStream>> {
         let url = format!("{}/v1/vms", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(3usize);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(5usize);
         header_map.append(
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
         if let Some(value) = idempotency_key {
             header_map.append("idempotency-key", value.to_string().try_into()?);
+        }
+        if let Some(value) = x_cmux_create_deadline {
+            header_map.append("x-cmux-create-deadline", value.to_string().try_into()?);
+        }
+        if let Some(value) = x_cmux_create_priority {
+            header_map.append("x-cmux-create-priority", value.to_string().try_into()?);
         }
         if let Some(value) = x_cmux_team_id {
             header_map.append("x-cmux-team-id", value.to_string().try_into()?);
@@ -20421,6 +21104,132 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Seed a paused VM's read replica
+
+    Seed a paused VM's read replica. Requires the vm:files scope. Reads the text under the path from the paused VM's saved disk once and keeps it off the VM, so later searches under it answer in one read with no wake. Call it right after a pause. Replaces the previous replica. A VM that is not paused is 409. The replica answers only while the VM is unchanged; a resume makes it stale. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+
+    Sends a `POST` request to `/v1/vms/{vmId}/files/replica`
+
+    Arguments:
+    - `vm_id`
+    - `path`
+    - `x_cmux_team_id`: a string at most 128 character(s) long
+    */
+    pub async fn files_seed_file_replica<'a>(
+        &'a self,
+        vm_id: &'a str,
+        path: &'a types::GuestPath,
+        x_cmux_team_id: Option<&'a types::FilesSeedFileReplicaXCmuxTeamId>,
+    ) -> Result<ResponseValue<types::FileReplica>, Error<ByteStream>> {
+        let url = format!(
+            "{}/v1/vms/{}/files/replica",
+            self.baseurl,
+            encode_path(&vm_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        if let Some(value) = x_cmux_team_id {
+            header_map.append("x-cmux-team-id", value.to_string().try_into()?);
+        }
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new("path", &path))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "files_seed_file_replica",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            400u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            401u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            403u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            404u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            409u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            429u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            503u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Search the text of files under a folder in a VM
+
+    Search the text of files under a folder in a VM. Requires the vm:files scope. One request instead of a listing and a read per file. On a paused VM it never wakes the guest: it answers from the replica seeded at pause (POST files/replica) while the VM is unchanged since, and otherwise reads the saved disk and keeps what it read as the replica. On a running VM it reads the disk. Folders named .git, node_modules, target, .cache, .venv, __pycache__, .next, dist and build are skipped; binary files are not matched. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+
+    Sends a `GET` request to `/v1/vms/{vmId}/files/search`
+
+    Arguments:
+    - `vm_id`
+    - `limit`: a string to be decoded into a number
+    - `path`
+    - `query`: A literal, case-sensitive substring, matched line by line.
+    - `x_cmux_team_id`: a string at most 128 character(s) long
+    */
+    pub async fn files_search_files<'a>(
+        &'a self,
+        vm_id: &'a str,
+        limit: Option<&'a str>,
+        path: &'a types::GuestPath,
+        query: &'a types::FilesSearchFilesQuery,
+        x_cmux_team_id: Option<&'a types::FilesSearchFilesXCmuxTeamId>,
+    ) -> Result<ResponseValue<types::FileSearch>, Error<ByteStream>> {
+        let url = format!(
+            "{}/v1/vms/{}/files/search",
+            self.baseurl,
+            encode_path(&vm_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        if let Some(value) = x_cmux_team_id {
+            header_map.append("x-cmux-team-id", value.to_string().try_into()?);
+        }
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new("limit", &limit))
+            .query(&progenitor_client::QueryParam::new("path", &path))
+            .query(&progenitor_client::QueryParam::new("query", &query))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "files_search_files",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            400u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            401u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            403u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            404u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            409u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            429u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            503u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Read file metadata from a VM
 
     Read file metadata from a VM. Requires the vm:files scope. Reads metadata directly from saved disk on paused, stopped or retired VMs without starting or executing the guest. Symlinks are reported as symlinks even if their target is a file or directory. A missing path is 404 File not found. Malformed provider metadata answers 503 instead of inventing size, permissions or timestamps. The API adds no read audit row. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
@@ -20676,23 +21485,25 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
-    /**Pause a running VM
+    /**Set an existing VM's idle timeout
 
-    Pause a running VM. Requires the vm:write scope. Freezes the VM with its memory kept; resume or start continues it exactly. A VM that is not running is 409. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+    Set an existing VM's idle timeout. Requires the vm:write scope. Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
 
-    Sends a `POST` request to `/v1/vms/{vmId}/pause`
+    Sends a `POST` request to `/v1/vms/{vmId}/idle-timeout`
 
     Arguments:
     - `vm_id`
     - `x_cmux_team_id`: a string at most 128 character(s) long
+    - `body`
     */
-    pub async fn vms_pause_vm<'a>(
+    pub async fn vms_set_vm_idle_timeout<'a>(
         &'a self,
         vm_id: &'a str,
-        x_cmux_team_id: Option<&'a types::VmsPauseVmXCmuxTeamId>,
-    ) -> Result<ResponseValue<types::Vm>, Error<ByteStream>> {
+        x_cmux_team_id: Option<&'a types::VmsSetVmIdleTimeoutXCmuxTeamId>,
+        body: &'a types::SetIdleTimeoutRequest,
+    ) -> Result<ResponseValue<types::VmIdleTimeout>, Error<ByteStream>> {
         let url = format!(
-            "{}/v1/vms/{}/pause",
+            "{}/v1/vms/{}/idle-timeout",
             self.baseurl,
             encode_path(&vm_id.to_string()),
         );
@@ -20701,6 +21512,68 @@ impl Client {
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
+        if let Some(value) = x_cmux_team_id {
+            header_map.append("x-cmux-team-id", value.to_string().try_into()?);
+        }
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "vms_set_vm_idle_timeout",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            400u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            401u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            403u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            404u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            429u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            503u16 => Err(Error::ErrorResponse(ResponseValue::stream(response))),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Pause a running VM
+
+    Pause a running VM. Requires the vm:write scope. Freezes the VM with its memory kept; resume or start continues it exactly. A VM that is not running is 409. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.
+
+    Sends a `POST` request to `/v1/vms/{vmId}/pause`
+
+    Arguments:
+    - `vm_id`
+    - `x_cmux_create_priority`
+    - `x_cmux_team_id`: a string at most 128 character(s) long
+    */
+    pub async fn vms_pause_vm<'a>(
+        &'a self,
+        vm_id: &'a str,
+        x_cmux_create_priority: Option<types::VmsPauseVmXCmuxCreatePriority>,
+        x_cmux_team_id: Option<&'a types::VmsPauseVmXCmuxTeamId>,
+    ) -> Result<ResponseValue<types::Vm>, Error<ByteStream>> {
+        let url = format!(
+            "{}/v1/vms/{}/pause",
+            self.baseurl,
+            encode_path(&vm_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(3usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        if let Some(value) = x_cmux_create_priority {
+            header_map.append("x-cmux-create-priority", value.to_string().try_into()?);
+        }
         if let Some(value) = x_cmux_team_id {
             header_map.append("x-cmux-team-id", value.to_string().try_into()?);
         }
@@ -20975,11 +21848,13 @@ impl Client {
 
     Arguments:
     - `vm_id`
+    - `x_cmux_create_priority`
     - `x_cmux_team_id`: a string at most 128 character(s) long
     */
     pub async fn vms_resume_vm<'a>(
         &'a self,
         vm_id: &'a str,
+        x_cmux_create_priority: Option<types::VmsResumeVmXCmuxCreatePriority>,
         x_cmux_team_id: Option<&'a types::VmsResumeVmXCmuxTeamId>,
     ) -> Result<ResponseValue<types::Vm>, Error<ByteStream>> {
         let url = format!(
@@ -20987,11 +21862,14 @@ impl Client {
             self.baseurl,
             encode_path(&vm_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(3usize);
         header_map.append(
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
+        if let Some(value) = x_cmux_create_priority {
+            header_map.append("x-cmux-create-priority", value.to_string().try_into()?);
+        }
         if let Some(value) = x_cmux_team_id {
             header_map.append("x-cmux-team-id", value.to_string().try_into()?);
         }
@@ -21154,11 +22032,13 @@ impl Client {
 
     Arguments:
     - `vm_id`
+    - `x_cmux_create_priority`
     - `x_cmux_team_id`: a string at most 128 character(s) long
     */
     pub async fn vms_start_vm<'a>(
         &'a self,
         vm_id: &'a str,
+        x_cmux_create_priority: Option<types::VmsStartVmXCmuxCreatePriority>,
         x_cmux_team_id: Option<&'a types::VmsStartVmXCmuxTeamId>,
     ) -> Result<ResponseValue<types::Vm>, Error<ByteStream>> {
         let url = format!(
@@ -21166,11 +22046,14 @@ impl Client {
             self.baseurl,
             encode_path(&vm_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(3usize);
         header_map.append(
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
+        if let Some(value) = x_cmux_create_priority {
+            header_map.append("x-cmux-create-priority", value.to_string().try_into()?);
+        }
         if let Some(value) = x_cmux_team_id {
             header_map.append("x-cmux-team-id", value.to_string().try_into()?);
         }
@@ -21211,11 +22094,13 @@ impl Client {
 
     Arguments:
     - `vm_id`
+    - `x_cmux_create_priority`
     - `x_cmux_team_id`: a string at most 128 character(s) long
     */
     pub async fn vms_stop_vm<'a>(
         &'a self,
         vm_id: &'a str,
+        x_cmux_create_priority: Option<types::VmsStopVmXCmuxCreatePriority>,
         x_cmux_team_id: Option<&'a types::VmsStopVmXCmuxTeamId>,
     ) -> Result<ResponseValue<types::Vm>, Error<ByteStream>> {
         let url = format!(
@@ -21223,11 +22108,14 @@ impl Client {
             self.baseurl,
             encode_path(&vm_id.to_string()),
         );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(2usize);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(3usize);
         header_map.append(
             ::reqwest::header::HeaderName::from_static("api-version"),
             ::reqwest::header::HeaderValue::from_static(Self::api_version()),
         );
+        if let Some(value) = x_cmux_create_priority {
+            header_map.append("x-cmux-create-priority", value.to_string().try_into()?);
+        }
         if let Some(value) = x_cmux_team_id {
             header_map.append("x-cmux-team-id", value.to_string().try_into()?);
         }

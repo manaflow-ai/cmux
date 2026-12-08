@@ -177,52 +177,61 @@ pub(crate) fn start_host_runtime(
         read_pty_output(&reader_host, pty_reader, pty_poll_fd, pty_drain_waiter);
     })?;
     let child_host = shared.clone();
-    thread::Builder::new().name("terminal-host-child".into()).spawn(move || {
-        let observed_without_reaping = child.wait_exit_observed();
-        if observed_without_reaping {
-            child_host.mark_child_waitable();
-            let mut drain = exited_drain::ExitedDrain::start();
-            loop {
-                let signal = child_host.child_signal_lock.lock().recover_poison();
-                let escalation_complete =
-                    child_host.group_escalation_complete.load(Ordering::Acquire);
-                #[cfg(unix)]
-                let escalation_failed = child_host.group_escalation_failed.load(Ordering::Acquire);
-                #[cfg(not(unix))]
-                let escalation_failed = false;
-                let termination_started = child_host.termination_started.load(Ordering::Acquire);
-                let pty_drained = child_host.pty_drained.load(Ordering::Acquire);
-                if escalation_complete || escalation_failed || (!termination_started && pty_drained)
-                {
-                    let mut exit = child.wait_and_disarm();
+    thread::Builder::new()
+        .name("terminal-host-child".into())
+        // Waits on the child, then publishes its exit record: no deep work.
+        .stack_size(super::LIGHT_HOST_THREAD_STACK_BYTES)
+        .spawn(move || {
+            let observed_without_reaping = child.wait_exit_observed();
+            if observed_without_reaping {
+                child_host.mark_child_waitable();
+                let mut drain = exited_drain::ExitedDrain::start();
+                loop {
+                    let signal = child_host.child_signal_lock.lock().recover_poison();
+                    let escalation_complete =
+                        child_host.group_escalation_complete.load(Ordering::Acquire);
                     #[cfg(unix)]
-                    if escalation_failed {
-                        exit =
-                            TerminalExit::unknown(session_cleanup::SESSION_CLEANUP_FAILED_REASON);
+                    let escalation_failed =
+                        child_host.group_escalation_failed.load(Ordering::Acquire);
+                    #[cfg(not(unix))]
+                    let escalation_failed = false;
+                    let termination_started =
+                        child_host.termination_started.load(Ordering::Acquire);
+                    let pty_drained = child_host.pty_drained.load(Ordering::Acquire);
+                    if escalation_complete
+                        || escalation_failed
+                        || (!termination_started && pty_drained)
+                    {
+                        let mut exit = child.wait_and_disarm();
+                        #[cfg(unix)]
+                        if escalation_failed {
+                            exit = TerminalExit::unknown(
+                                session_cleanup::SESSION_CLEANUP_FAILED_REASON,
+                            );
+                        }
+                        child_host.child_reaped.store(true, Ordering::Release);
+                        drop(signal);
+                        *child_host.child_exit.0.lock().recover_poison() = Some(exit);
+                        break;
                     }
-                    child_host.child_reaped.store(true, Ordering::Release);
                     drop(signal);
-                    *child_host.child_exit.0.lock().recover_poison() = Some(exit);
-                    break;
+                    let state = child_host.child_exit.0.lock().recover_poison();
+                    drain.wait(&child_host, state);
                 }
-                drop(signal);
-                let state = child_host.child_exit.0.lock().recover_poison();
-                drain.wait(&child_host, state);
+                child_host.child_exit.1.notify_all();
+                child_host.publish_exit_if_drained();
+            } else {
+                // Native Unix PTYs always expose a PID and support waitid;
+                // retain a conservative fallback for alternate backends.
+                let exit = child.wait_and_disarm();
+                child_host.child_reaped.store(true, Ordering::Release);
+                child_host.mark_child_waitable();
+                let mut exited = child_host.child_exit.0.lock().recover_poison();
+                *exited = Some(exit);
+                child_host.child_exit.1.notify_all();
+                child_host.publish_exit_if_drained();
             }
-            child_host.child_exit.1.notify_all();
-            child_host.publish_exit_if_drained();
-        } else {
-            // Native Unix PTYs always expose a PID and support waitid;
-            // retain a conservative fallback for alternate backends.
-            let exit = child.wait_and_disarm();
-            child_host.child_reaped.store(true, Ordering::Release);
-            child_host.mark_child_waitable();
-            let mut exited = child_host.child_exit.0.lock().recover_poison();
-            *exited = Some(exit);
-            child_host.child_exit.1.notify_all();
-            child_host.publish_exit_if_drained();
-        }
-    })?;
+        })?;
     Ok(shared)
 }
 
@@ -356,8 +365,16 @@ fn publish_pty_frame(host: &HostShared, bytes: &[u8]) -> bool {
     // The daemon's mirror sets the drain's pace (it parses slower than a
     // flood drains): wait for room in its queue before taking any lock, so a
     // resize or a new client never waits behind the mirror.
+    host.smart.successor_hold.wait();
     host.smart.wait_for_owner_room(crate::terminal_host_protocol::HEADER_LEN.saturating_add(count));
-    let _source_order = host.source_order_lock.lock().recover_poison();
+    let mut _source_order = host.source_order_lock.lock().recover_poison();
+    // A successor fence can land between the wait above and this lock: wait
+    // again without the lock so these bytes go to the next owner too.
+    while host.smart.successor_hold.is_held() {
+        drop(_source_order);
+        host.smart.successor_hold.wait();
+        _source_order = host.source_order_lock.lock().recover_poison();
+    }
     host.parser_budget.reserve(count);
     // Publication deliberately precedes parser enqueue. The bounded queue
     // limits memory while letting a fast renderer consume source bytes

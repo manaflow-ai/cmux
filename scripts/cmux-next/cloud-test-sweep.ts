@@ -3,6 +3,7 @@
  * The staging agent test account's leftover sweep: delete its machines that have sat paused or idle for a day.
  *
  *   bun scripts/cmux-next/cloud-test-sweep.ts --backend staging [--min-age-hours 24] [--dry-run] [--out DIR]
+ *   bun scripts/cmux-next/cloud-test-sweep.ts --backend prod --production-probe-account [--min-age-hours 6] ...
  *
  * Every Cloud check that signs in as the staging agent test account (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD:
  * cloud-harness-matrix.yml, cloud-claude-matrix.yml, the count probe, start benches, hand runs with --keep) shares its
@@ -17,7 +18,15 @@
  * created_at, a running machine with recent or unknown activity, and a deleting or deleted row are kept. It sweeps
  * the account's personal scope and every team user.teams.list returns; on a shared team, only machines whose `creator` is
  * the test account itself (another member's machine is never touched, and a shared team is skipped when the account's
- * own user id is unknown). Production is refused.
+ * own user id is unknown). Production is refused, except the production probe account with --production-probe-account
+ * (productionAllowed).
+ *
+ * It also takes the journey-owned leftovers younger than the window, by the journey's own sweep rule
+ * (staleJourneyMachines: a name only a run that deletes its machine gives, past that run's bound, in any state), with
+ * the same creator filter. A journey sweeps them too, but only once a journey gets that far: 2026-11-28 07:12Z the
+ * staging test team held 102 machines, none a day old (this sweep picked 0), its owner object answered
+ * cloud.machine.list "Durable Object exceeded its CPU time limit", and the relay deploy's journey-staging failed twice
+ * on exec 503 vm_unavailable (overloaded) (run 46115218791).
  *
  * --out DIR gets sweep.json (every scope's counts, each deleted machine and its answer) and summary.md, the table of
  * what it deleted. Secrets are sent only in headers or bodies and scrubbed from every line printed. It fails when a
@@ -26,7 +35,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { STACK, STACK_API, listAllMachines, resolveBackend, scrub } from "./cloud-journey.ts";
+import { STACK, STACK_API, listAllMachines, resolveBackend, scrub, staleJourneyMachines } from "./cloud-journey.ts";
 
 type Answer = { status: number; body: any };
 
@@ -67,6 +76,25 @@ export function stalePicks(rows: any[], nowMs: number, minAgeMs: number, creator
   return out;
 }
 
+/**
+ * stalePicks, then the journey-owned rows staleJourneyMachines takes that stalePicks left (younger than the window),
+ * under the same creator filter, so a journey's leaked machines go within its own bound instead of a day.
+ */
+export function sweepPicks(rows: any[], nowMs: number, minAgeMs: number, creator: string | null = null): SweepPick[] {
+  const out = stalePicks(rows, nowMs, minAgeMs, creator);
+  const have = new Set(out.map((p) => p.id));
+  const mine = rows.filter((r) => r && typeof r === "object" && (creator === null || String(r.creator ?? "") === creator));
+  const byId = new Map(mine.map((r) => [String(r.id ?? r.machine_id ?? ""), r]));
+  for (const m of staleJourneyMachines(mine, nowMs)) {
+    if (have.has(m.id)) continue;
+    const r = byId.get(m.id);
+    const last = typeof r?.last_active_at === "number" && Number.isFinite(r.last_active_at) ? r.last_active_at : null;
+    out.push({ id: m.id, name: m.name, status: m.status, created: m.created, last_active: iso(last), why: `journey-owned ${m.status}, past its run's bound` });
+    have.add(m.id);
+  }
+  return out;
+}
+
 /** Count rows by status, for the record of what each scope held before and after. */
 export function statusCounts(rows: any[]): Record<string, number> {
   const out: Record<string, number> = {};
@@ -77,8 +105,45 @@ export function statusCounts(rows: any[]): Record<string, number> {
   return out;
 }
 
+/**
+ * A machine name with its run's own parts taken out (a `jr-`/`aj-`/`ts-` tag, a `vm_` id, any digit run), so the
+ * machines one workflow makes count as one family. 2026-11-29 00:43Z: this account held 90 machines (48 running), none
+ * a day old, and the staging journey failed on the owner object's "Durable Object is overloaded" (backend run
+ * 46206237045) while every sweep logged only state counts, so nothing said which workflow held them.
+ */
+export function nameFamily(name: unknown): string {
+  const n = typeof name === "string" ? name.trim() : "";
+  if (!n) return "(no name)";
+  return n.replace(/\b(?:jr|aj|ts)-[0-9a-z]+\b/g, "<tag>").replace(/\bvm_[0-9a-f]+\b/g, "<vm>").replace(/\d+/g, "N").slice(0, 80);
+}
+
+/**
+ * The FAMILIES most rows carry, most first, each with its counts by status, its oldest row's age in minutes and how
+ * many rows were active in the last hour: who holds a scope's machines, and whether they are live runs or leftovers.
+ * Run 46213544972 (2026-11-29 01:57Z) held 104 (50 running) and picked 0, and the family table could not say whether
+ * the 44 `cloud journey auto <tag>` rows were inside their 90 min ttl or a leak the platform's reaper missed.
+ */
+export type HeldFamily = { family: string; count: number; by_status: Record<string, number>; oldest_min: number | null; active_1h: number };
+export function heldByFamily(rows: any[], limit = 12, nowMs = Date.now()): HeldFamily[] {
+  const groups = new Map<string, any[]>();
+  for (const r of rows) {
+    const f = nameFamily(r?.name);
+    const g = groups.get(f);
+    if (g) g.push(r);
+    else groups.set(f, [r]);
+  }
+  return [...groups.entries()]
+    .map(([family, g]) => {
+      const born = g.map((r) => r?.created_at).filter((t): t is number => typeof t === "number" && Number.isFinite(t));
+      const active = g.filter((r) => typeof r?.last_active_at === "number" && nowMs - r.last_active_at <= 3_600_000).length;
+      return { family, count: g.length, by_status: statusCounts(g), oldest_min: born.length ? Math.floor((nowMs - Math.min(...born)) / 60_000) : null, active_1h: active };
+    })
+    .sort((a, b) => b.count - a.count || a.family.localeCompare(b.family))
+    .slice(0, limit);
+}
+
 /** The summary table: one row per deleted (or, with --dry-run, picked) machine. */
-export function summaryMarkdown(report: { backend: string; dry_run: boolean; min_age_hours: number; scopes: Array<{ scope: string; before: Record<string, number>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> }): string {
+export function summaryMarkdown(report: { backend: string; dry_run: boolean; min_age_hours: number; scopes: Array<{ scope: string; before: Record<string, number>; families?: ReturnType<typeof heldByFamily>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> }): string {
   const total = report.scopes.reduce((n, s) => n + s.picks.length, 0);
   const lines = [
     `### Staging test account sweep (${report.backend}${report.dry_run ? ", dry run" : ""})`,
@@ -90,6 +155,12 @@ export function summaryMarkdown(report: { backend: string; dry_run: boolean; min
     ...report.scopes.map((s) => `| ${s.scope} | ${Object.entries(s.before).map(([k, v]) => `${k} ${v}`).join(", ") || "none"} | ${s.picks.length} |`),
     "",
   ];
+  const fams = report.scopes.flatMap((s) => (s.families ?? []).map((f) => ({ scope: s.scope, ...f })));
+  if (fams.length) {
+    lines.push("Held by name family:", "", "| scope | family | machines | by status | oldest | active in 1 h |", "|---|---|---:|---|---:|---:|");
+    for (const f of fams) lines.push(`| ${f.scope} | ${f.family.replace(/\|/g, "/")} | ${f.count} | ${Object.entries(f.by_status).map(([k, v]) => `${k} ${v}`).join(", ")} | ${f.oldest_min === null || f.oldest_min === undefined ? "?" : `${f.oldest_min} min`} | ${f.active_1h ?? "?"} |`);
+    lines.push("");
+  }
   if (total) {
     lines.push("| scope | machine | name | status | created | last active | result |", "|---|---|---|---|---|---|---|");
     for (const s of report.scopes) for (const p of s.picks) lines.push(`| ${s.scope} | ${p.id} | ${p.name.replace(/\|/g, "/")} | ${p.status} | ${p.created} | ${p.last_active ?? ""} | ${report.dry_run ? "picked" : p.ok ? "deleted" : `refused: ${p.error ?? "?"}`} |`);
@@ -114,13 +185,82 @@ async function http(method: string, url: string, body: unknown, headers: Record<
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Tries of one /v1/read before the sweep gives up on it. */
+export const READ_TRIES = 3;
+
+/** A read answer worth sending again: no answer (transport), a 429 or 5xx, or one the API marks retryable. */
+export function retryableRead(r: Answer): boolean {
+  return r.status === 0 || r.status === 429 || r.status >= 500 || r.body?.error?.retryable === true;
+}
+
+/**
+ * One /v1/read, sent up to `tries` times while its answer is retryable (reads change nothing, so a resend is safe).
+ * Run 46130928568 (2026-11-28 09:32Z) went red on one cloud.machine.list that timed out at 30 s, answered as
+ * {"code":"transport","retryable":true}: the staging test team's owner object was CPU-bound (see the header), and
+ * the sweep read it once. A refusal that is not retryable, or the last try's answer, still throws.
+ */
+export async function readWithRetry(send: () => Promise<Answer>, name: string, tries = READ_TRIES, backoffMs = 5_000, wait: (ms: number) => Promise<unknown> = sleep): Promise<any> {
+  let r: Answer = { status: 0, body: {} };
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    r = await send();
+    if (r.status === 200 && r.body?.ok !== false) return r.body.value;
+    if (!retryableRead(r) || attempt === tries) break;
+    await wait(backoffMs * attempt);
+  }
+  throw new Error(`${name}: HTTP ${r.status} ${JSON.stringify(r.body?.error ?? r.body).slice(0, 300)}${tries > 1 && retryableRead(r) ? ` (after ${tries} tries)` : ""}`);
+}
+/** Tries of one cloud.machine.delete (same idempotency key each time) before the sweep reads where the machine stands. */
+export const DELETE_TRIES = 3;
+
+/**
+ * One cloud.machine.delete, resent under its idempotency key while its answer can still change (5xx, 409, 423, 429,
+ * no answer). A machine already gone (404, not_found) counts as deleted. If the last answer is
+ * `mutation.indeterminate` (the provider call was cut off and may have acted; cloud-machine-ops.ts PROVIDER) or a
+ * transport failure, the machine is read again: deleting, deleted or no longer listed counts as deleted, anything
+ * else stays refused, naming the status read. Run 46140030779 (2026-11-28 11:28Z) went red on one failed journey
+ * machine whose three deletes all answered mutation.indeterminate, with no read of where the machine stood after.
+ */
+export async function deleteMachine(send: () => Promise<Answer>, recheck: () => Promise<string | null>, tries = DELETE_TRIES, wait: (ms: number) => Promise<unknown> = sleep): Promise<{ ok: boolean; error: string | null }> {
+  let error = "";
+  for (let attempt = 1; attempt <= tries; attempt++) {
+    const a = await send();
+    const code = String(a.body?.error?.code ?? "");
+    if ((a.status === 200 && a.body?.ok === true) || a.status === 404 || /not[_.-]?found/i.test(code)) return { ok: true, error: null };
+    error = code || `HTTP ${a.status}`;
+    if (a.status >= 400 && a.status < 500 && ![409, 423, 429].includes(a.status)) return { ok: false, error };
+    if (attempt < tries) await wait(2000 * attempt);
+  }
+  if (error !== "mutation.indeterminate" && error !== "transport") return { ok: false, error };
+  const status = await recheck().catch(() => "unread");
+  if (status === null || status === "deleting" || status === "deleted") return { ok: true, error: null };
+  return { ok: false, error: `${error} (still ${status || "?"})` };
+}
+/** No sweep takes a machine younger than this: a running check never loses its machine. */
+export const MIN_AGE_FLOOR_HOURS = 6;
+/** The flag that lets the sweep act on production: only on the production probe account, the one the hourly journey signs in as. */
+export const PRODUCTION_FLAG = "--production-probe-account";
+
+/**
+ * Production is refused unless the run says --production-probe-account and runs in GitHub Actions in the
+ * cmux-next-cloud-journey environment (CMUX_SWEEP_ENVIRONMENT, set by cloud-prod-test-sweep.yml), whose
+ * CMUX_DOGFOOD_STACK_* pair is the production probe account the hourly journey signs in as. That account belongs to
+ * tests only, so the staging rule holds there too; a run on a laptop or with another pair never sweeps production.
+ * 2026-12-01 01:3xZ: journey-production failed its capacity preflight (quota_headroom used 6/5, 19 live machines on the
+ * probe account), and nothing swept production.
+ */
+export function productionAllowed(argv: string[], env: Record<string, string | undefined>): void {
+  if (!argv.includes(PRODUCTION_FLAG)) throw new Error(`production is out of scope without ${PRODUCTION_FLAG} (the production probe account only)`);
+  if (env.GITHUB_ACTIONS !== "true" || env.CMUX_SWEEP_ENVIRONMENT !== "cmux-next-cloud-journey") throw new Error(`${PRODUCTION_FLAG}: only in GitHub Actions in the cmux-next-cloud-journey environment (the production probe account)`);
+}
 const argValue = (flag: string, argv: string[]) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const backend = resolveBackend(argValue("--backend", argv) ?? "staging", argValue("--api", argv), argValue("--stack", argv));
-  if (backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api)) throw new Error("production is out of scope: this sweeps the staging agent test account only");
+  const production = backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api);
+  if (production) productionAllowed(argv, process.env);
   const hours = Number(argValue("--min-age-hours", argv) ?? DEFAULT_MIN_AGE_HOURS);
-  if (!Number.isFinite(hours) || hours < 6) throw new Error(`--min-age-hours ${hours}: at least 6, so a running check never loses its machine`);
+  if (!Number.isFinite(hours) || hours < MIN_AGE_FLOOR_HOURS) throw new Error(`--min-age-hours ${hours}: at least ${MIN_AGE_FLOOR_HOURS}, so a running check never loses its machine`);
   const dryRun = argv.includes("--dry-run");
   const outDir = argValue("--out", argv) ? path.resolve(argValue("--out", argv)!) : null;
   if (outDir) mkdirSync(outDir, { recursive: true });
@@ -141,11 +281,8 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   secrets.push(signIn.body.access_token, String(signIn.body.refresh_token ?? ""));
   const bearer = { authorization: `Bearer ${signIn.body.access_token}` };
   const headers = (team: string | null) => ({ ...bearer, ...(team ? { "x-cmux-team": team } : {}) });
-  const read = async (team: string | null, name: string, params: unknown) => {
-    const r = await http("POST", `${backend.api}/v1/read`, { op: name, params }, headers(team), 30_000);
-    if (r.status !== 200 || r.body?.ok === false) throw new Error(`${name}: HTTP ${r.status} ${JSON.stringify(r.body?.error ?? r.body).slice(0, 300)}`);
-    return r.body.value;
-  };
+  const read = (team: string | null, name: string, params: unknown) =>
+    readWithRetry(() => http("POST", `${backend.api}/v1/read`, { op: name, params }, headers(team), 30_000), name);
   const op = (team: string | null, name: string, params: unknown, key: string) => http("POST", `${backend.api}/v1/ops`, { op: name, params, idempotency_key: key }, headers(team));
 
   const ensure = await op(null, "user.ensure", {}, `${tag}-ensure`);
@@ -162,28 +299,25 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
 
   const now = Date.now();
   const minAgeMs = hours * 3_600_000;
-  const report = { backend: backend.name, api: backend.api, tag, dry_run: dryRun, min_age_hours: hours, scopes: [] as Array<{ scope: string; before: Record<string, number>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> };
+  const report = { backend: backend.name, api: backend.api, tag, dry_run: dryRun, min_age_hours: hours, scopes: [] as Array<{ scope: string; before: Record<string, number>; families?: ReturnType<typeof heldByFamily>; picks: Array<SweepPick & { ok?: boolean; error?: string | null }> }> };
   let budget = MAX_DELETES;
   let refused = 0;
   for (const { scope, team } of teams) {
-    const rows = await listAllMachines((p) => read(team, "cloud.machine.list", p), 40);
-    const picks = stalePicks(rows, now, minAgeMs, team === null ? null : me).slice(0, budget);
+    const rows = await listAllMachines((p) => read(team, "cloud.machine.list", p), 40, { partial: true });
+    const picks = sweepPicks(rows, now, minAgeMs, team === null ? null : me).slice(0, budget);
     budget -= picks.length;
-    const entry = { scope, before: statusCounts(rows), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
+    const entry = { scope, before: statusCounts(rows), families: heldByFamily(rows, 12, now), picks: picks as Array<SweepPick & { ok?: boolean; error?: string | null }> };
     report.scopes.push(entry);
     say(JSON.stringify({ scope, held: rows.length, by_status: entry.before, picked: picks.length }));
+    for (const f of entry.families) say(JSON.stringify({ scope, family: f.family, held: f.count, by_status: f.by_status, oldest_min: f.oldest_min, active_1h: f.active_1h }));
     if (dryRun) continue;
     for (const p of entry.picks) {
-      let a: Answer = { status: 0, body: {} };
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        a = await op(team, "cloud.machine.delete", { machine: p.id }, `${tag}-delete-${p.id}`);
-        const gone = a.status === 404 || /not[_.-]?found/i.test(String(a.body?.error?.code ?? ""));
-        if ((a.status === 200 && a.body?.ok === true) || gone) { p.ok = true; p.error = null; break; }
-        p.ok = false;
-        p.error = String(a.body?.error?.code ?? `HTTP ${a.status}`);
-        if (a.status >= 400 && a.status < 500 && ![409, 423, 429].includes(a.status)) break;
-        await sleep(2000 * attempt);
-      }
+      const recheck = async () => {
+        const now = await listAllMachines((q) => read(team, "cloud.machine.list", q), 40, { partial: true });
+        const r = now.find((x: any) => String(x?.id ?? x?.machine_id ?? "") === p.id);
+        return r ? String(r.status ?? "") : null;
+      };
+      Object.assign(p, await deleteMachine(() => op(team, "cloud.machine.delete", { machine: p.id }, `${tag}-delete-${p.id}`), recheck));
       if (!p.ok) refused++;
       say(JSON.stringify({ delete: p.id, name: p.name, status: p.status, created: p.created, ok: p.ok, error: p.error }));
     }

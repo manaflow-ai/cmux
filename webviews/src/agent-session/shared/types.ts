@@ -11,6 +11,9 @@ export type AgentSessionTheme = {
   softText: string;
   accent: string;
   accentSoft: string;
+  /// The least share of `text` (a percentage) at which a tool row's ink reads at 4.5:1 on the window
+  /// (`ThemeTokens.toolRowInkFloor`); the rows draw at their instrument level or this, the higher.
+  toolRowInkFloor?: string;
   /// A lit (pressed, on) control's glyph or label: the accent lifted to at least the muted text's
   /// contrast (`ThemeTokens.litGlyph`); without it, `accent`.
   litGlyph?: string;
@@ -41,6 +44,9 @@ export type AgentSessionTheme = {
   /// the running line's words (acpmux conversation/agentSignatureModel.ts). Absent or false draws nothing
   /// and asks acpmux for nothing.
   agentSignature?: boolean;
+  /// Whether a slow command offers "Run on a bigger machine" (acpmux conversation/runElsewhereModel.ts).
+  /// Off by default: absent or false shows no chip and asks acpmux for no plan.
+  runElsewhere?: boolean;
   /// A collapsed tool run's look (acpmux toolRunLook.ts): `kind` (absent), `pencil`, `quiet` or
   /// `quiet-pencil`. Only the gallery sends it, for the versions it keeps beside the default.
   toolRunLook?: string;

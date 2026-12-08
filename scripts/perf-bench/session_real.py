@@ -109,6 +109,17 @@ NAME = re.compile(r"^real-(\d{4})$")
 EXIT_FAULTS = 3  # the command ran to its end and wrote its output, but the result has failures
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def end_with(command, faults):
     """Ends the command with exit 3 when its result has failures; each one is printed first."""
     if not faults:
@@ -1106,7 +1117,7 @@ def clients(args):
             if not by_socket:
                 time.sleep(min(0.25, left))
                 continue
-            for sock in select.select(list(by_socket), [], [], min(0.25, left))[0]:
+            for sock in _readable(list(by_socket), min(0.25, left)):
                 try:
                     while True:
                         chunk = sock.recv(1 << 20)
@@ -1699,7 +1710,9 @@ def process_rows():
 
 
 BUNDLE = re.compile(r"/cmux DEV ([^/]+)\.app/Contents/")
-OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)@(\d+)(?:\s|$)")
+# A terminal host's `--owner <bundle id>:<tag>@<daemon pid>`, or a holder's `--owner <bundle id>:<tag>` (no pid: a holder
+# outlives each daemon; host_session.rs holder_owner_args).
+OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)(?:@(\d+))?(?:\s|$)")
 
 
 def slug(name):
@@ -1710,8 +1723,8 @@ def tag_processes(tag, rows, exclude=()):
     """The commands in `rows` ({pid: (ppid, start, command)}) that are processes of `tag`, by what each one says
     itself, as whole words: a daemon of the tag's session (`--session cmux-app-<tag>`), a process that runs from a
     `cmux DEV <name>.app` bundle whose name gives this tag (the name is not always the tag: `cmux DEV Chrome Parity
-    v2.app` is chrome-parity-v2), and a terminal host that names the tag (`--owner <bundle id>:<tag>@<pid>`; a host
-    stays after its daemon). Never a substring of another tag's name."""
+    v2.app` is chrome-parity-v2), and a terminal host or holder that names the tag (`--owner <bundle id>:<tag>@<pid>`,
+    a holder's without `@<pid>`; both stay after their daemon). Never a substring of another tag's name."""
     session = re.compile(r"(?:^|\s)--session(?:=|\s+)cmux-app-" + re.escape(tag) + r"(?:\s|$)")
     found = {}
     for pid, (_, _, command) in rows.items():
@@ -2148,7 +2161,7 @@ def tag_of_app(app):
 def hosts_of(daemon_pid, rows):
     """The pids in `rows` of the terminal hosts that name this daemon pid as their owner (`--owner ...@<pid>`)."""
     return sorted(pid for pid, (_, _, command) in rows.items()
-                  if (found := OWNER.search(command)) and int(found.group(3)) == daemon_pid)
+                  if (found := OWNER.search(command)) and found.group(3) and int(found.group(3)) == daemon_pid)
 
 
 def end_build_daemon(daemon, sock, rows=process_rows, connect=None, kill=os.kill, wait=30):

@@ -175,6 +175,9 @@ of that checkout: a build fetched from another Mac could not take patches. On a 
 the fleet's build. The fleet run is `scripts/measure/live-mode-swift.sh`: an edit before start,
 a save while on, and a stop into the optimized build, counted in pixels.
 
+Measured on a fleet Mac after cmux#54531 (FSEvents watch, cached compile command): pending,
+RFD 0174 slice 6.
+
 ## What a NIGHTLY can and can't do
 
 - Can: cmux Live for the web UI (`cmux live start`), and a pull request's Swift in a copy
@@ -193,7 +196,7 @@ a save while on, and a stop into the optimized build, counted in pixels.
 
 ## The iPhone app in the iOS Simulator
 
-Leo (2026-11-17): "can you just put the f***ing projection of whatever I have on Cosmic Gray just
+Leo (2026-11-17): "can you just put the projection of whatever I have on Cosmic Gray just
 as like a constantly running thing, and then you guys can just keep testing that as you go, just
 like hot swapping or whatever, similar to like how you can do stuff with [a JavaScript hot-reload tool]."
 

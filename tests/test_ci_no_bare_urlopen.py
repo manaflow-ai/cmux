@@ -51,8 +51,6 @@ LEGACY = {
     "ci_health_report.py": 1,
     "ci_steps.py": 3,
     "ci_timing_readout.py": 1,
-    "cleanup-stale-runs.py": 1,
-    "cloud_overflow_switch.py": 1,
     "cmux_binaries_prune.py": 1,
     "cmux_machine_channel_latency.py": 1,
     "cmux_machine_channel_pr_head.py": 1,
@@ -122,6 +120,7 @@ GH_HTTP_READERS = (
     "ci_receipt.py",
     "cmux_machine_channel_head_built.py",
     "pr_red_checks_comment.py",
+    "proof_record.py",
     "tooling_reuse.py",
 )
 # Files that name api.github.com and call deadline_http.request themselves (one try per read), per file, on
@@ -134,7 +133,6 @@ DIRECT_GITHUB = {
     "cancel_superseded_pr_runs.py": 1,
     "ci_receipt.py": 1,
     "cmux_next_tree_notify.py": 2,
-    "cmux_tui_feat_supersede.py": 1,
     "delta_since_green.py": 1,
     "dev_release_product_reuse.py": 1,
     "docs_only_paths.py": 1,

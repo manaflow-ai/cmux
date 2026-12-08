@@ -14,7 +14,7 @@ import Testing
 /// showed, as if cmux were in the background. They ask ``NSWindow/holdsKeyboard(key:)`` too, which
 /// counts the window's own page window as the window.
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .inTreePagesOff)
 struct WindowHoldsKeyboardTests {
     /// `CefNSWindow`, a Chromium page window's class: the app has it from the Chromium framework, a
     /// test process makes a stand-in of the same name.

@@ -30,8 +30,8 @@ extension ThemeCoordinator {
     /// The value `target` sets for `property` itself (nil: it inherits).
     func ownValue(_ property: AppearanceProperty, of target: AppearanceTarget) -> String? {
         switch (property, target) {
-        case (.theme, .window(let profile)): return roomTheme(profile)
-        case (.theme, .workspace(let id)): return workspaceTheme(id)
+        case (.theme, .window(let profile)): return theme(.room(profile))
+        case (.theme, .workspace(let id)): return theme(.workspace(id))
         case (.background, .workspace(let id)): return workspaceBackground(id)
         case (.opacity, .workspace(let id)): return workspaceOpacity(id).map { String($0) }
         default: return scopeKey(target).flatMap { appearanceScopes.background(for: "\($0)|\(property.rawValue)") }

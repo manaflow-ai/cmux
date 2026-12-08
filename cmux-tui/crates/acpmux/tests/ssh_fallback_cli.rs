@@ -175,6 +175,9 @@ args = sys.argv[1:]
 def refuse():
     sys.stderr.write("ssh: connect to host box.invalid port 22: Connection refused\n")
     sys.exit(255)
+{master}
+# The link's streams over the host master: refused, as `-W` is, until `dir/up` exists.
+stand_in_master(args, lambda port: (("127.0.0.1", port), 0) if os.path.exists(os.path.join(d, "up")) else None)
 if "-W" in args:
     if not os.path.exists(os.path.join(d, "up")):
         refuse()
@@ -210,6 +213,7 @@ os.write(1, out)
 "#,
         dir = q(dir),
         home = q(remote),
+        master = include_str!("support/stand_in_master.py"),
     );
     write_exe(&dir.join("ssh"), &script);
     // B's CLI, where the far login looks for acpmux first.
@@ -472,9 +476,11 @@ fn an_ssh_that_cannot_log_in_leaves_the_delivery_queued_until_it_can() {
     });
     assert!(matches!(queued["status"].as_str(), Some("queued" | "delivering")), "{queued}");
     assert_eq!(pair.turns(), before, "nothing reached B");
-    // ssh works again: the next attempt carries it.
+    // ssh works again: the next attempt carries it, once the host's carry cool-down after the
+    // refused one has run out (`server/ssh_carry.rs` COOLDOWN_FIRST, 60 s; #53719). A 60 s wait
+    // here ended with it, so the carry that delivers it came just after the test gave up.
     fs::remove_file(pair.dir.join("fail")).unwrap();
-    let delivered = within(60, "delivered once ssh works", || {
+    let delivered = within(120, "delivered once ssh works", || {
         let v = pair.status(&id);
         (v["status"] == "delivered").then_some(v)
     });

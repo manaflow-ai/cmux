@@ -25,7 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXT = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
+from nightly_workflow_text import nightly_text  # noqa: E402  (decide's script lives in scripts/ci/nightly-steps/decide.cjs)
+
+TEXT = nightly_text()
 DOC = yaml.safe_load(TEXT)
 JOBS = DOC["jobs"]
 failures: list[str] = []

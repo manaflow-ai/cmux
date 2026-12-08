@@ -49,6 +49,7 @@ typedef struct CmuxLaunchShellPlan {
     bool uses_default_frame;
     /* The bare launch's content (Home); otherwise the plain shell when there is no image. */
     bool shows_bare;
+    bool pins_frame;
     char window_id[129];
     /* Absolute; empty unless reason is 0. */
     char image_path[1025];
@@ -103,6 +104,28 @@ char *cmux_relaunch_cover_reveal_mismatch(CmuxRelaunchCoverReveal *reveal, const
 /* next_deadline_ms: when to call again, 0 when every cover is gone. */
 char *cmux_relaunch_cover_reveal_tick(CmuxRelaunchCoverReveal *reveal, uint64_t now_ms,
                                       uint64_t *next_deadline_ms);
+
+/* A rectangle in screen points (AppKit's coordinates). */
+typedef struct CmuxLaunchShellRect {
+    double x;
+    double y;
+    double width;
+    double height;
+} CmuxLaunchShellRect;
+
+/* A restored window's frame on today's displays (src/placement.rs restored_frame). visible: each
+ * display's visible frame, main first; saved: the saved display's index among them, or -1. */
+CmuxLaunchShellRect cmux_launch_shell_restored_frame(CmuxLaunchShellRect frame,
+                                                     const CmuxLaunchShellRect *visible,
+                                                     size_t count, intptr_t saved,
+                                                     bool display_gone);
+
+/* Whether a launch window already on screen at shown keeps it rather than move to target. */
+bool cmux_launch_shell_keeps_shown_frame(CmuxLaunchShellRect shown, CmuxLaunchShellRect target,
+                                         const CmuxLaunchShellRect *visible, size_t count);
+
+/* Whether the title bar of frame shows at least 40 x 10 points on visible: enough to drag. */
+bool cmux_launch_shell_can_grab_title_bar(CmuxLaunchShellRect frame, CmuxLaunchShellRect visible);
 
 #ifdef __cplusplus
 }

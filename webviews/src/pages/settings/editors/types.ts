@@ -5,4 +5,6 @@ export type EditorProps = {
   value: unknown;
   disabled: boolean;
   labelId: string;
+  /** When true, picking `appearance.theme` also sets `appearance.appTheme` to `followTerminal` if split. */
+  syncAppTheme?: boolean;
 };

@@ -1,7 +1,7 @@
 // Another agent's message waiting in the queue is no composer-queue row (Leo, 2026-10-25: "I don't
 // know why these things are queued up. It's kind of strange."): the transcript draws it at once as
-// its received line with no "Read after this turn" (Leo, 2026-10-29: "why the fuck do you guys keep
-// doing this fucking bullshit with the red after this turn?"), and a message's ⋯ menu, never the
+// its received line with no "Read after this turn" (Leo, 2026-10-29: "why do you guys keep
+// doing this nonsense with the red after this turn?"), and a message's ⋯ menu, never the
 // queue row's (conversation/QueuedMessageCard.tsx). The queue's rows, its fold and its "N more queued" count are the person's own
 // prompts alone (ComposerQueue.tsx).
 import { afterAll, expect, test } from "bun:test";
@@ -10,7 +10,6 @@ import path from "node:path";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -46,6 +45,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
 const host = dom.window.document.getElementById("root")!;
 const style = dom.window.document.createElement("style");
 style.textContent = readFileSync(

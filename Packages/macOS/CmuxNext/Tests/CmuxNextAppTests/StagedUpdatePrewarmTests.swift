@@ -71,24 +71,30 @@ import Testing
         let prewarm = StagedUpdatePrewarm(installation: root, bundleIdentifier: Self.bundleID, build: "200")
         #expect(prewarm.runs(bundle: full).map { "\($0.executable.lastPathComponent) \($0.arguments.joined(separator: " "))" }
             == ["cmux \(StagedUpdatePrewarm.argument)", "cmux --version", "cmux-tui --version",
-                "cmux Helper (GPU) --version", "cmux Helper --version", "cmux \(StagedUpdatePrewarm.chromiumArgument)"])
+                "cmux Helper (GPU) --version", "cmux Helper --version", "cmux \(StagedUpdatePrewarm.chromiumArgument)",
+                "cmux \(StagedUpdatePrewarm.argument)"])
         let bare = try Self.stage(root, "u2", "x2", build: "201", bins: [], helpers: [])
-        #expect(prewarm.runs(bundle: bare).map(\.arguments) == [[StagedUpdatePrewarm.argument], [StagedUpdatePrewarm.chromiumArgument]])
+        #expect(prewarm.runs(bundle: bare).map(\.arguments) == [[StagedUpdatePrewarm.argument], [StagedUpdatePrewarm.chromiumArgument],
+                                                                  [StagedUpdatePrewarm.argument]])
     }
 
-    /// Chromium's pre-warm runs the staged app itself, last, once the framework's first load is paid by the helpers'
-    /// `--version` runs; a bundle with no executable of its own gets no Chromium run either.
-    @Test func chromiumRunsLastAndOnlyWithTheAppsExecutable() throws {
+    /// Chromium's pre-warm runs the staged app itself once the framework's first load is paid by the helpers'
+    /// `--version` runs, and the app's exec to main runs once more after it, last: the Chromium start's code-sign clone
+    /// link makes macOS hold the next exec of the executable about 1.4 s, which that run pays (launch-tti's update row,
+    /// premain 1386 ms). A bundle with no executable of its own gets neither.
+    @Test func chromiumThenTheAppsExecOnceMoreRunLastAndOnlyWithTheAppsExecutable() throws {
         let root = try Self.temporary()
         defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
         let full = try Self.stage(root, "u1", "x1", build: "200")
         let prewarm = StagedUpdatePrewarm(installation: root, bundleIdentifier: Self.bundleID, build: "200")
         let runs = prewarm.runs(bundle: full)
-        #expect(runs.last?.arguments == [StagedUpdatePrewarm.chromiumArgument])
-        #expect(runs.last?.executable == runs.first?.executable, "Chromium's pre-warm ran something other than the staged app")
+        #expect(runs.dropLast().last?.arguments == [StagedUpdatePrewarm.chromiumArgument])
+        #expect(runs.dropLast().last?.executable == runs.first?.executable, "Chromium's pre-warm ran something other than the staged app")
+        #expect(runs.last == runs.first, "the last run is the app's exec to main once more")
         #expect(runs.filter { $0.arguments == [StagedUpdatePrewarm.chromiumArgument] }.count == 1)
         try FileManager.default.removeItem(at: full.appending(path: "Contents/MacOS/cmux"))
         #expect(!prewarm.runs(bundle: full).contains { $0.arguments == [StagedUpdatePrewarm.chromiumArgument] })
+        #expect(!prewarm.runs(bundle: full).contains { $0.arguments == [StagedUpdatePrewarm.argument] })
     }
 
     @Test func onlyTheChromiumArgumentStartsChromiumsPrewarm() {
@@ -105,11 +111,15 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
         try Self.stage(root, "u1", "x1", build: "200")
         let line = await StagedUpdatePrewarm(installation: root, bundleIdentifier: Self.bundleID, build: "200").perform(work: BackgroundWork())
-        // The exec and `--version` runs start together (any order), then the app's Chromium start once they ended.
+        // The exec and `--version` runs start together (any order), then the app's Chromium start once they ended, then
+        // the app's exec once more once the Chromium start's clone link is gone (a script: never linked).
         let ran = try String(contentsOf: root.appending(path: "ran.txt"), encoding: .utf8).split(separator: "\n")
-        #expect(ran.dropLast().sorted() == ["app \(StagedUpdatePrewarm.argument)", "cmux --version", "cmux Helper (GPU) --version",
+        #expect(ran.dropLast(2).sorted() == ["app \(StagedUpdatePrewarm.argument)", "cmux --version", "cmux Helper (GPU) --version",
                                             "cmux Helper --version", "cmux-tui --version"])
-        #expect(ran.last.map(String.init) == "app \(StagedUpdatePrewarm.chromiumArgument)")
+        #expect(ran.dropLast().last.map(String.init) == "app \(StagedUpdatePrewarm.chromiumArgument)")
+        #expect(ran.last.map(String.init) == "app \(StagedUpdatePrewarm.argument)")
+        // "gone N ms" once the pinned app FFI carries staged_prewarm.await_unlinked, "unread" before.
+        #expect(line.contains("clone link gone ") || line.contains("clone link unread"), "\(line)")
         #expect(line.hasPrefix("launch pre-warm of 200 (cmux.app): cmux exit 0"), "\(line)")
         #expect(line.contains("cmux-tui exit 0") && line.contains("cmux Helper (GPU) exit 0") && line.hasSuffix(" ms in all"), "\(line)")
         #expect(line.hasSuffix(" ms in all"), "\(line)")
@@ -202,7 +212,8 @@ import Testing
     }
 
     /// Run one after another under a load like Leo's, the parts took 95 s (desktop-leo's third read-back); started
-    /// together, the five exec and `--version` parts of 2 s each end in about 2 s, then the Chromium start: about 4 s, not 12.
+    /// together, the five exec and `--version` parts of 2 s each end in about 2 s, then the Chromium start, then the
+    /// app's exec once more: about 6 s, not 14.
     @Test func thePartsRunTogether() async throws {
         let root = try Self.temporary()
         defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
@@ -210,8 +221,8 @@ import Testing
         let started = ContinuousClock.now
         let line = await StagedUpdatePrewarm(installation: root, bundleIdentifier: Self.bundleID, build: "200").perform(work: BackgroundWork())
         let took = ContinuousClock.now - started
-        #expect(took < .seconds(9), "six 2 s parts took \(took): they ran one after another (\(line))")
-        #expect(try String(contentsOf: root.appending(path: "ran.txt"), encoding: .utf8).split(separator: "\n").count == 6)
+        #expect(took < .seconds(11), "seven 2 s parts took \(took): they ran one after another (\(line))")
+        #expect(try String(contentsOf: root.appending(path: "ran.txt"), encoding: .utf8).split(separator: "\n").count == 7)
     }
 
     /// The whole pre-warm stops at `total`: each part still going is stopped (its own process group) and says so.
@@ -224,7 +235,7 @@ import Testing
             .perform(work: BackgroundWork(), timeout: .seconds(120), total: .seconds(1))
         let took = ContinuousClock.now - started
         #expect(took < .seconds(20), "the 1 s cap held the pre-warm for \(took) (\(line))")
-        #expect(line.components(separatedBy: "stopped at the 1000 ms cap").count - 1 == 6, "the five parts and the Chromium start: \(line)")
+        #expect(line.components(separatedBy: "stopped at the 1000 ms cap").count - 1 == 7, "the five parts, the Chromium start and the last exec: \(line)")
         #expect(!FileManager.default.fileExists(atPath: root.appending(path: "ran.txt").path), "a stopped part ran to its end")
     }
 
@@ -266,12 +277,8 @@ import Testing
         }
     }
 
-    // Leo's NIGHTLY (cmux#43890's read-back): the update staged at 22:07:57Z, he clicked Restart to Update at
-    // 22:08:00Z and it relaunched at 22:08:03Z with no "launch pre-warm" line: a pre-warm that only runs while
-    // the update waits never finished for a person who installs at once. The click now waits for it, bounded.
-
-    /// The harness of the install click (the feed's newest is 300, staged build 400, so the click installs
-    /// what is staged) whose staged-build pre-warm runs until the returned continuation finishes.
+    /// The harness of the install click (the feed's newest is 300, staged build 400, so the click installs what is
+    /// staged) whose staged-build pre-warm runs until the returned continuation finishes (StagedUpdateClickPrewarmTests).
     static func clickHarness() -> (UpdateStagedYieldsToNewerTests.Harness, UpdateClickInstallsNewestTests.Installs,
                                    AsyncStream<Void>.Continuation) {
         let (h, installs) = UpdateClickInstallsNewestTests.make(newer: false)
@@ -283,47 +290,6 @@ import Testing
         // The harness's own staging pre-warmed build 300 (no staged bundle there); 400 is staged just now.
         h.sparkle.staged = "400"
         return (h, installs, open)
-    }
-
-    @Test func aClickRightAfterStagingInstallsOnceThePrewarmEnds() async throws {
-        let (h, installs, open) = Self.clickHarness()
-        h.updater.followStagedUpdate(.ready(version: "4.0.0"))
-        h.updater.installClicked()
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(installs.count == 0, "the click relaunched before the pre-warm of staged build 400 ended")
-        open.finish()
-        #expect(await eventually { installs.count == 1 }, "the click never installed")
-        #expect(h.updater.log.recent.contains { $0.hasPrefix("launch pre-warm before install: done, the install waited") },
-                "\(h.updater.log.recent)")
-    }
-
-    @Test func aPrewarmThatRunsPastTheBoundDoesNotHoldTheClick() async throws {
-        let (h, installs, open) = Self.clickHarness()
-        defer { open.finish() }
-        h.updater.followStagedUpdate(.ready(version: "4.0.0"))
-        #expect(h.updater.log.recent.contains("launch pre-warm of 400: started (staged)"), "\(h.updater.log.recent)")
-        h.updater.installClicked()
-        #expect(await eventually { h.updater.prewarmWaitTimer.isScheduled }, "no bound was armed")
-        #expect(installs.count == 0)
-        for _ in 0..<40 where installs.count == 0 {
-            h.clock.advance(by: .seconds(1))
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(installs.count == 1, "the click waits past its bound on a pre-warm that never ends")
-        #expect(h.updater.log.recent.contains { $0.hasPrefix("launch pre-warm before install: partial, still running after") },
-                "\(h.updater.log.recent)")
-    }
-
-    /// A click in the same turn as the staging (no phase change seen yet) starts the pre-warm itself.
-    @Test func aClickBeforeAnyPrewarmStartsOneAndWaitsForIt() async throws {
-        let (h, installs, open) = Self.clickHarness()
-        h.updater.installClicked()
-        #expect(await eventually { h.updater.log.recent.contains("launch pre-warm of 400: started (install)") },
-                "the click did not start the pre-warm: \(h.updater.log.recent)")
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(installs.count == 0, "the click relaunched before the pre-warm it started ended")
-        open.finish()
-        #expect(await eventually { installs.count == 1 })
     }
 
     // Leo's NIGHTLY (cmux#43890's second read-back, pid 12985): "staged, waiting for the user" at 22:38:18Z, "staged

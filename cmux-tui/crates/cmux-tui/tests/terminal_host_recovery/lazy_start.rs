@@ -2,7 +2,7 @@
 //! restored or never-shown tab doesn't spawn its shell until it is first
 //! shown. It keeps its title, cwd and scrollback from the snapshot."
 //!
-//! With `CMUX_TUI_LAZY_START=1`, a plain shell of a hidden workspace whose
+//! With lazy start on (the default; the harness also sets `CMUX_TUI_LAZY_START=1`), a plain shell of a hidden workspace whose
 //! host is gone after a reboot is parked (`relaunch.on_show`), not
 //! respawned; an agent terminal, a command and the shell of the shown
 //! workspace respawn as before. The parked shell starts on its first need,
@@ -14,6 +14,14 @@ use super::pty_custody::send_line;
 use super::*;
 
 const MARKER: &str = "session restored (previous process ended)";
+
+/// A harness whose daemon runs with lazy start off.
+fn lazy_off_harness(name: &str) -> RecoveryHarness {
+    let mut harness = RecoveryHarness::start_unstarted(name);
+    harness.extra_env.push(("CMUX_TUI_LAZY_START".into(), "0".into()));
+    harness.restart();
+    harness
+}
 
 fn lazy_harness(name: &str) -> RecoveryHarness {
     let mut harness = RecoveryHarness::start_unstarted(name);
@@ -360,11 +368,12 @@ fn every_first_need_path_starts_a_parked_shell() {
     }
 }
 
-/// Off (the default), the hidden plain shell respawns at once, as before.
+/// Off (`CMUX_TUI_LAZY_START=0`; on by default since #62069), the hidden
+/// plain shell respawns at once, as before.
 #[test]
 fn without_lazy_start_a_hidden_plain_shell_respawns_at_once() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start("lazy-off");
+    let mut harness = lazy_off_harness("lazy-off");
     let session = rebooted_session(&mut harness);
     let (lazy_id, lazy_incarnation, _) = &session.lazy;
     wait_for_respawn(&harness, lazy_id, lazy_incarnation);
@@ -525,11 +534,11 @@ fn concurrent_first_needs_start_a_never_shown_shell_once() {
     assert_eq!(respawn_count(&harness, &terminal_id), 1, "it started more than once");
 }
 
-/// Off (the default), a new workspace's shell starts at once.
+/// Off (`CMUX_TUI_LAZY_START=0`), a new workspace's shell starts at once.
 #[test]
 fn without_lazy_start_a_never_shown_shell_starts_at_once() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("lazy-new-off");
+    let harness = lazy_off_harness("lazy-new-off");
     request(&harness.socket, serde_json::json!({"cmd":"new-workspace","name":"fresh"}));
     let terminal_id = tab_named(&harness, "fresh")["terminal_id"].as_str().unwrap().to_string();
     assert!(host_of(&harness, &terminal_id));

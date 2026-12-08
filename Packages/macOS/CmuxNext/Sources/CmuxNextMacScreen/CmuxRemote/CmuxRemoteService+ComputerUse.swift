@@ -131,6 +131,14 @@ public struct CmuxRemoteComputerUsePolicy: Equatable, Sendable {
         self.cursorSpeed = cursorSpeed
     }
 
+    /// The person's settings: the policy, and the cursor animates while animations and the cursor's are on at a speed
+    /// other than off, at that speed's pace.
+    package init(settings snapshot: CmuxConfigSnapshot) {
+        let speed = snapshot.animationSpeed
+        let animates = snapshot.motionCategories.enabled && !snapshot.motionCategories.disabled.contains(.cursor) && speed != .off
+        self.init(policy: snapshot.computerUse.policyConfigJSON(), cursorAnimates: animates, cursorSpeed: speed.timeScale > 0 ? 1 / speed.timeScale : 1)
+    }
+
     /// The `computer-use-config` object: the PolicyConfig plus `cursorMotion` (the engine ignores
     /// keys it does not know; cmux Remote's worker reads it for the cursor).
     /// Decoded off the main actor.

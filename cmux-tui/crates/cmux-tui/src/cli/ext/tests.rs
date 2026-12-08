@@ -1310,6 +1310,19 @@ fn sources_name_folders_repositories_and_folders_inside_them() {
             None
         )
     );
+    // The community registry's ref form (its `ref` and `install_app`): a URL with no scheme.
+    assert_eq!(
+        git("github.com/acme/widgets@045033d72611844e7d5fc421140cea4be4cf7a50"),
+        (
+            "https://github.com/acme/widgets.git".into(),
+            vec!["045033d72611844e7d5fc421140cea4be4cf7a50".into()],
+            None
+        )
+    );
+    assert_eq!(
+        git("github.com/acme/widgets"),
+        ("https://github.com/acme/widgets.git".into(), vec![], None)
+    );
     assert_eq!(
         git("https://gitlab.example.com/g/sub/widgets#clock"),
         ("https://gitlab.example.com/g/sub/widgets.git".into(), vec![], Some("clock".into()))
@@ -1322,6 +1335,8 @@ fn sources_name_folders_repositories_and_folders_inside_them() {
         "https://github.com/acme/widgets/tree/main/../x",
         "https://github.com/acme/widgets/tree/--upload-pack=x/y",
         "not a source",
+        "user:token@github.com/acme/widgets",
+        "file.example/../etc/x",
     ] {
         assert!(source::parse(bad, cwd).is_err(), "{bad}");
     }
@@ -1392,6 +1407,31 @@ fn fetch_commit_pins_ignore_shadowing_remote_branches_and_tags() {
     git_in(&upstream, &["branch", &missing, "feature/x"]);
     git_in(&upstream, &["tag", &missing, "feature/x"]);
     assert!(source::fetch(&url, &[missing], Some("widgets/hello"), &clone).is_err());
+}
+
+/// A repository that moves a tag (cmux's `nightly` moves every night) must not break the next
+/// add: the cache clone takes the tag where it is now (base red: `git fetch --tags` refused with
+/// "would clobber existing tag", so every add from that repository failed after the first).
+#[test]
+fn a_second_add_follows_a_tag_the_repository_moved() {
+    let root = tempfile::tempdir().unwrap();
+    let upstream = extension_repo(root.path());
+    let url = upstream.to_string_lossy().into_owned();
+    let clone = root.path().join("clone");
+    git_in(&upstream, &["tag", "nightly"]);
+    let first = source::fetch(&url, &["nightly".into()], Some("widgets/hello"), &clone).unwrap();
+
+    std::fs::write(upstream.join("widgets/hello/README.md"), "tonight").unwrap();
+    git_in(&upstream, &["add", "-A"]);
+    git_in(&upstream, &["commit", "--quiet", "-m", "tonight"]);
+    git_in(&upstream, &["tag", "--force", "nightly"]);
+    let moved = git_in(&upstream, &["rev-parse", "HEAD"]);
+
+    let again = source::fetch(&url, &["nightly".into()], Some("widgets/hello"), &clone).unwrap();
+    assert_ne!(again.commit, first.commit);
+    assert_eq!(again.commit, moved);
+    // Another branch's add from the same clone works too.
+    assert!(source::fetch(&url, &[], Some("widgets/hello"), &clone).is_ok());
 }
 
 #[test]
@@ -1522,6 +1562,7 @@ fn share_prints_a_pinned_link_only_for_a_pushed_commit_with_its_script() {
     git_in(&work, &["commit", "--quiet", "-m", "drop the build"]);
     let check = share::check_share(&dir).unwrap();
     assert!(check.blocking.iter().any(|b| b.contains("not pushed")), "{check:?}");
+    assert_eq!(check.link, None, "a refused share prints no link: {check:?}");
     assert!(
         check.blocking.iter().any(|b| b.contains("dist/main.js is not committed")),
         "{check:?}"
@@ -1803,4 +1844,25 @@ fn the_new_tab_pick_reads_the_settings_file() {
     assert_eq!(pick, dev::NewTabPick { app: Some("local/customize".into()), native: true });
     assert_eq!(dev::NewTabPick::of("{}"), dev::NewTabPick::default());
     assert_eq!(dev::NewTabPick::of("not json"), dev::NewTabPick::default());
+}
+
+/// Seeded secrets on the wire (cmux_egress::capture): `ext search` sends a GitHub token only in
+/// `Authorization` and the person's search words only in the query.
+/// tests/egress_seeded.json names this test for `cmux_tui::cli::ext::share`.
+#[test]
+fn search_sends_the_github_token_only_in_authorization() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let token = "SEEDextSearchToken-4b9e";
+    let words = "SEEDextSearchWords-c07a";
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let _ = runtime.block_on(share::search_with(Some(words), Some(token)));
+    let sent = cmux_egress::capture::requests_to("api.github.com");
+    assert!(sent.iter().any(|r| r.target.starts_with("/search/repositories?")), "{sent:?}");
+    let places = cmux_egress::capture::leaks(token);
+    assert_eq!(places.len(), 1, "{places:?}");
+    assert!(places[0].ends_with(": header authorization"), "{places:?}");
+    let places = cmux_egress::capture::leaks(words);
+    assert!(!places.is_empty(), "{sent:?}");
+    assert!(places.iter().all(|p| p.ends_with(": target")), "{places:?}");
 }

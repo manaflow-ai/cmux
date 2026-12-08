@@ -11,12 +11,12 @@ import Testing
     @Test func cappedToolbarUsesItsFittedWidth() {
         let view = PaneToolbarView()
         let paneWidth: CGFloat = 600, cap = paneWidth / 2
-        let pins = Int((cap / TitlebarBandButton.side).rounded(.up)) + 2
+        let pins = Int((cap / Metrics.tabBarControlSide).rounded(.up)) + 2
         view.show([], zoomed: true, reserving: pins)
         #expect(view.intrinsicContentSize.width > cap, "the reserved room exceeds the half-pane cap")
 
         // What layout() shows at the cap: the trailing gap and Exit Zoom alone.
-        let shown = PaneToolbarView.trailingGap + TitlebarBandButton.side
+        let shown = PaneToolbarView.trailingGap + Metrics.tabBarControlSide
         #expect(view.tabRowWidth(fitting: cap) == shown)
         #expect(view.paneWidth(in: paneWidth, sharing: false) == shown,
                 "the strip gets the fitted toolbar width, not the half-pane cap")

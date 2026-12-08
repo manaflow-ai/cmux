@@ -199,6 +199,7 @@ from .options import (
 
 
 SnapshotT = TypeVar("SnapshotT", bound=Snapshot[Any])
+HandleT = TypeVar("HandleT", bound="_Handle[Any, Any]")
 ValueT = TypeVar("ValueT")
 StreamValueT = TypeVar("StreamValueT")
 LocalExecutor = Callable[[str, Mapping[str, Any]], Any]
@@ -2761,6 +2762,19 @@ class _Handle(Generic[IdT, SnapshotT]):
     def _params(self) -> Dict[str, Any]:
         return {**self._scope, self._selector_key: self.selector.encode()}
 
+    @classmethod
+    def _from_list(
+        cls: Type[HandleT],
+        client: "Client",
+        values: List[Any],
+        scope: Optional[Mapping[str, str]] = None,
+    ) -> List[HandleT]:
+        handles: List[HandleT] = []
+        for value in values:
+            snapshot = cls._decode_snapshot(value)
+            handles.append(cls(client, Selector.by_id(snapshot.id), scope, snapshot))
+        return handles
+
     def refresh(self) -> SnapshotT:
         return self._refresh_params(self._params())
 
@@ -2867,14 +2881,7 @@ class Client:
             self._read(Operations.MACHINE_LIST, catalog_params(catalog)),
             "machines",
         )
-        return [
-            Machine(
-                self,
-                Selector.by_id(snapshot.id),
-                snapshot=snapshot,
-            )
-            for snapshot in map(_machine_snapshot, values)
-        ]
+        return Machine._from_list(self, values)
 
     def find_machines_by_name(self, name: str, *, catalog: bool = False) -> List["Machine"]:
         return [
@@ -3631,18 +3638,7 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "workspaces",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        result: List[Workspace] = []
-        for value in values:
-            snapshot = _workspace_snapshot(value)
-            result.append(
-                Workspace(
-                    self._client,
-                    Selector.by_id(snapshot.id),
-                    scope,
-                    snapshot,
-                )
-            )
-        return result
+        return Workspace._from_list(self._client, values, scope)
 
     def find_workspaces_by_name(self, name: str) -> List["Workspace"]:
         return [
@@ -3682,18 +3678,7 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "clients",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        result: List[ConnectedClient] = []
-        for value in values:
-            snapshot = _connected_client_snapshot(value)
-            result.append(
-                ConnectedClient(
-                    self._client,
-                    Selector.by_id(snapshot.id),
-                    scope,
-                    snapshot,
-                )
-            )
-        return result
+        return ConnectedClient._from_list(self._client, values, scope)
 
     def list_terminals(self) -> List["Terminal"]:
         values = _list_payload(
@@ -3704,18 +3689,7 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "terminals",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        result: List[Terminal] = []
-        for value in values:
-            snapshot = _terminal_snapshot(value)
-            result.append(
-                Terminal(
-                    self._client,
-                    Selector.by_id(snapshot.id),
-                    scope,
-                    snapshot,
-                )
-            )
-        return result
+        return Terminal._from_list(self._client, values, scope)
 
     def list_browsers(self) -> List["Browser"]:
         values = _list_payload(
@@ -3726,18 +3700,7 @@ class Session(_Handle[SessionId, SessionSnapshot]):
             "browsers",
         )
         scope = {**self._scope, "session": self.selector.encode()}
-        result: List[Browser] = []
-        for value in values:
-            snapshot = _browser_snapshot(value)
-            result.append(
-                Browser(
-                    self._client,
-                    Selector.by_id(snapshot.id),
-                    scope,
-                    snapshot,
-                )
-            )
-        return result
+        return Browser._from_list(self._client, values, scope)
 
     def list_pairing_requests(self) -> List["PairingRequest"]:
         values = _list_payload(
@@ -3944,18 +3907,7 @@ class Workspace(_Handle[WorkspaceId, WorkspaceSnapshot]):
             self._client._read(Operations.SCREEN_LIST, scope),
             "screens",
         )
-        result: List[Screen] = []
-        for value in values:
-            snapshot = _screen_snapshot(value)
-            result.append(
-                Screen(
-                    self._client,
-                    Selector.by_id(snapshot.id),
-                    scope,
-                    snapshot,
-                )
-            )
-        return result
+        return Screen._from_list(self._client, values, scope)
 
     def find_screens_by_name(self, name: str) -> List["Screen"]:
         return [
@@ -4094,18 +4046,7 @@ class Screen(_Handle[ScreenId, ScreenSnapshot]):
             self._client._read(Operations.PANE_LIST, scope),
             "panes",
         )
-        result: List[Pane] = []
-        for value in values:
-            snapshot = _pane_snapshot(value)
-            result.append(
-                Pane(
-                    self._client,
-                    Selector.by_id(snapshot.id),
-                    scope,
-                    snapshot,
-                )
-            )
-        return result
+        return Pane._from_list(self._client, values, scope)
 
     def find_panes_by_name(self, name: str) -> List["Pane"]:
         return [
@@ -4282,18 +4223,7 @@ class Pane(_Handle[PaneId, PaneSnapshot]):
             self._client._read(Operations.TAB_LIST, scope),
             "tabs",
         )
-        result: List[Tab] = []
-        for value in values:
-            snapshot = _tab_snapshot(value)
-            result.append(
-                Tab(
-                    self._client,
-                    Selector.by_id(snapshot.id),
-                    scope,
-                    snapshot,
-                )
-            )
-        return result
+        return Tab._from_list(self._client, values, scope)
 
     def find_tabs_by_name(self, name: str) -> List["Tab"]:
         return [

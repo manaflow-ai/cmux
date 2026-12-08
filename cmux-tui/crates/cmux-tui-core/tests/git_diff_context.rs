@@ -405,6 +405,60 @@ fn checkpoint_pages_keep_their_original_live_tree_and_completeness() {
 }
 
 #[test]
+fn checkpoint_capture_starts_after_a_producer_finishes_replacing_the_index() {
+    let dir = std::env::temp_dir().join(unique("gcp-lock"));
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet"]);
+    write(&repo, "a.txt", "old\n");
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "one"],
+    );
+
+    // Prepare the index a producer will install while the lock is held. The
+    // rename is the same atomic replacement git uses after writing its index.
+    write(&repo, "a.txt", "new\n");
+    let index = repo.join(".git/index");
+    let replacement = repo.join(".git/index.replacement");
+    std::fs::copy(&index, &replacement).unwrap();
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .env("GIT_INDEX_FILE", &replacement)
+        .args(["add", "a.txt"])
+        .status()
+        .unwrap();
+    assert!(status.success(), "git add with replacement index failed");
+
+    let lock = repo.join(".git/index.lock");
+    std::fs::write(&lock, "capture test lock").unwrap();
+    let mux = Mux::open_persistent(
+        unique("checkpoint-lock"),
+        SurfaceOptions::default(),
+        &dir.join("state"),
+    )
+    .unwrap();
+    let socket = dir.join("s.sock");
+    server::serve(mux.clone(), Some(socket.clone())).unwrap();
+    let mut client = Client::connect(&socket);
+    let path = repo.to_string_lossy();
+    let producer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        std::fs::rename(replacement, index).unwrap();
+        std::fs::remove_file(lock).unwrap();
+    });
+    let created = client.read("git.checkpoint.create", json!({"path":path}));
+    producer.join().unwrap();
+    assert_eq!(created["value"]["complete"], true, "{created}");
+
+    mux.shutdown();
+    server::cleanup(&socket);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn git_diff_untracked_pages_include_every_file_and_large_line_counts() {
     let dir = std::env::temp_dir().join(unique("gdu"));
     let repo = dir.join("repo");
@@ -513,6 +567,65 @@ fn git_diff_untracked_large_text_and_binary_probe_keep_their_semantics() {
     assert_eq!(find("empty.txt")["additions"], 0);
     assert_eq!(find("newline.txt")["additions"], 1);
     assert_eq!(find("link.txt")["additions"], 0, "symlink must not be followed: {result}");
+    mux.shutdown();
+    server::cleanup(&socket);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A work tree whose untracked files are mostly generated dumps (Leo's
+/// leo-workspace: 445 MB of untracked text, Session Info's Changes said
+/// "+5975452 -0"): a tracked edit counts exactly, a dump past the request's
+/// 16 MiB line-count budget is probed but not read and counts none, a binary
+/// counts none, and the reply names what it left out.
+#[test]
+fn cmux_next_git_diff_counts_untracked_lines_within_a_bounded_budget() {
+    let dir = std::env::temp_dir().join(unique("gdb"));
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--quiet"]);
+    write(&repo, "src/main.rs", "fn main() {}\n");
+    git(&repo, &["add", "."]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "init"]);
+    write(&repo, "src/main.rs", "fn main() {\n    println!(\"hi\");\n}\n");
+    write(&repo, "a-notes.md", "one\ntwo\nthree\n");
+    // 20 MiB of one-line records: bigger than the whole budget.
+    let mut dump =
+        std::io::BufWriter::new(std::fs::File::create(repo.join("b-dump.json")).unwrap());
+    let mut line = [b'x'; 64];
+    line[63] = b'\n';
+    for _ in 0..(20 * 1024 * 1024 / 64) {
+        dump.write_all(&line).unwrap();
+    }
+    dump.flush().unwrap();
+    drop(dump);
+    let mut binary = vec![b'x'; 64 * 1024];
+    binary[10] = 0;
+    std::fs::write(repo.join("c-image.bin"), &binary).unwrap();
+    write(&repo, "d-todo.txt", "last\n");
+    let mux = Mux::new(unique("untracked-budget"), SurfaceOptions::default());
+    let socket = dir.join("s.sock");
+    server::serve(mux.clone(), Some(socket.clone())).unwrap();
+    let mut client = Client::connect(&socket);
+    let path = repo.to_string_lossy();
+    let reply = client.read("git.diff", json!({"path":path,"scope":"uncommitted"}));
+    let files = reply["files"].as_array().unwrap();
+    let find = |name: &str| files.iter().find(|file| file["path"] == name).unwrap();
+    assert_eq!(find("src/main.rs")["additions"], 3, "{reply}");
+    assert_eq!(find("src/main.rs")["deletions"], 1, "{reply}");
+    assert_eq!(find("a-notes.md")["additions"], 3, "{reply}");
+    assert_eq!(find("b-dump.json")["additions"], 0, "a dump past the budget counts none: {reply}");
+    assert_eq!(find("c-image.bin")["binary"], true, "{reply}");
+    assert_eq!(find("c-image.bin")["additions"], 0);
+    assert_eq!(find("d-todo.txt")["additions"], 1, "files after the dump still count: {reply}");
+    assert_eq!(reply["additions"], 3 + 3 + 1, "{reply}");
+    assert_eq!(reply["deletions"], 1, "{reply}");
+    assert_eq!(reply["total_files"], 5, "{reply}");
+    assert_eq!(reply["untracked_uncounted"], 1, "{reply}");
+    // A clean read names nothing uncounted.
+    let one =
+        client.read("git.diff", json!({"path":path,"scope":"uncommitted","paths":["a-notes.md"]}));
+    assert_eq!(one["additions"], 3, "{one}");
+    assert!(one.get("untracked_uncounted").is_none(), "{one}");
     mux.shutdown();
     server::cleanup(&socket);
     let _ = std::fs::remove_dir_all(&dir);

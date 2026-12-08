@@ -1,5 +1,6 @@
 //! The GUI TerminalAttachment protocol through the production Native entry.
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 fn terminal(entry: &Entry, stream: &mut UnixStream, reader: &mut BufReader<UnixStream>) -> u64 {
     let identity = ok(stream, reader, json!({"cmd":"identify"}));

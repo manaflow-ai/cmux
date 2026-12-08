@@ -16,6 +16,7 @@ import type {
 } from "./ops";
 import { agentFamily } from "../shared/signIn/ProviderReadiness";
 import type { ReadinessFixtureCase } from "../shared/signIn/galleryFixtures";
+import type { WalkTraits } from "./walkLook";
 
 function svg(body: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${body}</svg>`)}`;
@@ -522,37 +523,49 @@ export interface WalkBundle {
   name: string;
   line: string;
   sets: string[];
-  traits: { glass?: boolean; twoTone?: boolean; solid?: boolean; dense?: boolean };
+  traits: WalkTraits;
 }
 
-/** The five bundles the walk's look step offers (House is the control: today's defaults). */
+/** The six bundles the walk's look step offers (House is the control: today's defaults). */
 export const WALK_BUNDLES: readonly WalkBundle[] = [
-  { id: "house", name: "House", line: "Today's cmux, as it ships.", sets: [], traits: {} },
+  { id: "house", name: "House", line: "cmux as it ships.", sets: [], traits: {} },
+  {
+    id: "codex",
+    name: "Desktop Agent",
+    line: "One line per chat, round composer.",
+    sets: ["agentPane.display.presentation: messages", "agentPane.composerLook: studio", "sidebar.groupBy: folder"],
+    traits: { messages: true, round: true },
+  },
   {
     id: "glasshouse",
     name: "Glasshouse",
-    line: "Glass panes over a painting that shows through.",
+    line: "Clear glass over your desktop.",
     sets: ["appearance.backgroundImage", "appearance.backgroundBlur: glass", "appearance.backgroundOpacity: 60%"],
     traits: { glass: true },
   },
   {
-    id: "twoToneStudio",
-    name: "Two-Tone Studio",
-    line: "Sidebar and tab bar in a second color from your theme.",
-    sets: ["appearance.twoTone: auto"],
-    traits: { twoTone: true },
+    id: "studio",
+    name: "Studio",
+    line: "Dark sidebar, one round composer.",
+    sets: [
+      "agentPane.composerLook: studio",
+      "agentPane.emptyChatComposerPosition: center",
+      "sidebar.groupBy: folder",
+      "appearance.twoTone: auto",
+    ],
+    traits: { twoTone: true, round: true, centered: true },
   },
   {
     id: "quietSolid",
     name: "Quiet Solid",
-    line: "Opaque, no picture and no glass: the calmest window.",
+    line: "Opaque and calm.",
     sets: ["appearance.backgroundImage: none", "appearance.backgroundBlur: none"],
     traits: { solid: true },
   },
   {
     id: "denseOperator",
     name: "Dense Operator",
-    line: "Compact rows, so many sessions fit at once.",
+    line: "Compact rows.",
     sets: ["appearance.density: compact"],
     traits: { dense: true },
   },

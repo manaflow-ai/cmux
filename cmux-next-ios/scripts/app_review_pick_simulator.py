@@ -3,7 +3,8 @@
 
   iphone  the largest current iPhone (a Pro Max is regular width in
           landscape, so rotation exercises the compact/regular change)
-  ipad    a 13-inch iPad, the device App Review used for the 2026-11-07 run
+  ipad    the iPad Air 11-inch (M3) App Review rejected 1.0.0 on (2026-12-03), else a
+          13-inch iPad, the device App Review used for the 2026-11-07 run
   duo     iPhone Duo, the foldable, when the image has a runtime for it
 
 Exit 3 when the family has no device type or runtime on this machine.
@@ -23,7 +24,7 @@ from pathlib import Path
 
 PREFERRED = {
     "iphone": ["iPhone 17 Pro Max", "iPhone 16 Pro Max", "iPhone 17 Pro", "iPhone 17", "iPhone 16"],
-    "ipad": ["iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Air 13-inch (M3)"],
+    "ipad": ["iPad Air 11-inch (M3)", "iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Air 13-inch (M3)"],
     "duo": ["iPhone Duo"],
 }
 

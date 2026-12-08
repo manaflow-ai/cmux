@@ -34,7 +34,6 @@ chief-inspector
 chief-usage
 chief-views
 cloud
-cloud-progress
 debug-settings
 feed
 files
@@ -59,8 +58,6 @@ terminal-history
 "
 # The browser chrome's pages (CmuxNextPages BrowserChromeWebHost).
 PAGES="$PAGES site-settings site-data certificate"
-# The Import Cookies card (BrowserCookieImportCard, through BrowserChromeWebHost).
-PAGES="$PAGES cookie-import"
 # The sidebar's chat history blocks (CmuxNextSidebar SidebarChatHistoryHost: one page per block shown).
 PAGES="$PAGES sidebar-chats"
 # Pages whose string table ships as one script per locale (locales/<locale>.js), loaded before the
@@ -82,7 +79,8 @@ cd "$ROOT/webviews"
 
 # The strings tables are build output (#21946), made from the commit's catalogs; a missing
 # translation fails, unless CMUX_STRINGS_BEST_EFFORT=1 (the autofix export jobs only).
-bun scripts/pages/gen-strings.mjs
+# build-web-bundles.sh ran it already (CMUX_WEB_BUNDLES_PREPARED), before starting this builder beside the others.
+[ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs
 
 # No CSP meta: the scheme handler sends each page's policy as a header (PageCSP, strict unless a
 # first-party page widens it). A meta policy would also apply and could only narrow it.
@@ -140,7 +138,8 @@ done
 # The pages the first window never shows are stored raw-deflated and inflated in memory when a page
 # asks for them (scripts/pages/pack-pages.mjs, CmuxNextPages PagePackedFile.swift; CMUX-570). Home,
 # what the first window shows with it (its messages, the sidebar's chats, the setup card) and the
-# first-run onboarding stay as they are, with every chunk they can load.
+# first-run onboarding stay as they are, with every chunk they import statically; their dynamic
+# imports (KaTeX, emoji data, the palette, the highlighter) are packed and inflated on first use.
 bun scripts/pages/pack-pages.mjs "$WORK" "$WORK/metafile.json" --keep "$UNPACKED_PAGES" $PAGES
 for page in $PAGES; do
   out="$OUT_ROOT/$page/index.html"

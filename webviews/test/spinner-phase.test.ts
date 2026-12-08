@@ -27,6 +27,7 @@ await requireBrowserLane("spinner-phase.test.ts", async () => {
     css("agent-session/acpmux/conversation/conversation.css");
   const bundle = await Bun.build({
     entrypoints: [path.join(import.meta.dir, "support/installSpinnerClock.entry.ts")],
+    format: "iife",
     target: "browser",
   });
   if (!bundle.success) throw new Error(bundle.logs.join("\n"));

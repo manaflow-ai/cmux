@@ -10,8 +10,12 @@ import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import type { UpdateOffer } from "../src/agent-session/acpmux/harnessHealthNoticeModel";
-import { DEFAULT_COMPOSER, setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { DEFAULT_COMPOSER, setComposerSettings } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composerSettings"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -310,7 +314,8 @@ async function openCard() {
   const avatar = cols()!.querySelector<HTMLElement>("button.acpmux-cols-profile");
   expect(avatar, "the account avatar").not.toBeNull();
   await click(avatar!);
-  const card = cols()!.querySelector<HTMLElement>(".acpmux-cols-card");
+  // The card is its own popover beside the menu (cmux#66084), not inside it.
+  const card = doc().querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   return card!;
 }
@@ -441,7 +446,7 @@ test("Account preserves the selected legacy route while hiding other unknown rou
   expect(cardRows(card).map(nameOf)).toEqual(["CLI login"]);
 });
 
-// Leo 2026-10-29: "Why the fuck did you remove the fucking account switcher?" #27151 renamed the
+// Leo 2026-10-29: "Why did you remove the account switcher?" #27151 renamed the
 // composer's Account row to Provider. The account switcher stays; Cmux routers in it say Provider,
 // so Leo's "change provider to cmux" still reads as a provider choice.
 test("the composer keeps its Account switcher, with Cmux routers named Provider", async () => {
@@ -524,7 +529,7 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
 });
 
 test("every harness tab on the rail is a mark with no visible text, its name only its label", async () => {
-  // Leo 2026-10-31: "NOBODY FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON
+  // Leo 2026-10-31: "Nobody asked for the harnesses to have labeled text on
   // THEM THAT'S THE POINT". A glyph-only harness (no brand mark behind it) draws its initial.
   const { rememberHarnessIcons } = await import("../src/agent-session/shared/harnessIcons");
   rememberHarnessIcons([{ id: "glyph-harness", iconSpec: { kind: "glyph", name: "terminal", source: "default" } }]);
@@ -1129,4 +1134,22 @@ test("a search that names a level checks and lights that level in the Effort col
   expect(checked && nameOf(checked)).toBe("High");
   expect(checked?.hasAttribute("data-named")).toBe(true);
   expect(levels().filter((level) => level.hasAttribute("data-named"))).toHaveLength(1);
+});
+
+// Regression (2026-12-01): a chat running a newer Claude release with [1m] that the catalog does not
+// list drew "Fable 5.2 · 1M context" on the closed chip, then switched to the raw id
+// "claude-fable-5-2[1m]" once the menu opened. Both the chip and the open menu name it readably.
+test("an uncatalogued running Claude model is named readably in the open menu, never as its raw id", async () => {
+  await mount({ routes: [] }, { model: "claude-fable-5-9[1m]" });
+  expect(chipButton().textContent ?? "").toContain("Fable 5.9 · 1M context");
+  await open();
+  const names = modelNames(cols()!);
+  expect(
+    names.some((name) => name.includes("Fable 5.9 · 1M context")),
+    names.join(" | "),
+  ).toBe(true);
+  expect(
+    names.some((name) => name.includes("claude-fable-5-9")),
+    names.join(" | "),
+  ).toBe(false);
 });

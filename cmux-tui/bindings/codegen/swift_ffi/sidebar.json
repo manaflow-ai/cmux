@@ -1,0 +1,27 @@
+{
+  "rust_src": "cmux-tui/crates/cmux-layout-reducer/src",
+  "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar",
+  "output": "SidebarWire.generated.swift",
+  "imports": [],
+  "types": {
+    "sidebar_edits::Workspace": {"swift": "RustEditWorkspace", "access": "internal"},
+    "sidebar_edits::Member": {"swift": "RustEditMember", "access": "internal",
+      "cases": {"Workspace": {"labels": ["_"]}, "Item": {"labels": ["_"]}}},
+    "sidebar_edits::Group": {"swift": "RustEditGroup", "access": "internal"},
+    "sidebar_edits::Node": {"swift": "RustEditNode", "access": "internal",
+      "cases": {"Workspace": {"labels": ["_"]}, "Group": {"labels": ["_"]}, "Item": {"labels": ["_"]}}},
+    "sidebar_edits::Section": {"swift": "RustEditSection", "access": "internal"},
+    "sidebar_edits::EditReply": {"swift": "RustEditReply", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "sidebar_sections::Place": {"swift": "RustSectionsPlace", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "sidebar_sections::Edit": {"swift": "RustSectionsEdit", "access": "internal", "conforms": ["Decodable", "Sendable"]}
+  },
+  "names": {"SectionId": "RustSectionID", "FoldKind": "SidebarDoneFoldID.Kind", "ListHeader": "SidebarListHeader"},
+  "string_ids": ["GroupID", "WorkspaceID", "MachineID"],
+  "codable": {
+    "sidebar_layout_engine::SectionId": {"swift": "SectionID", "payloads": {"Machine": ["MachineID"]}},
+    "sidebar_layout_engine::StatusSection": {"swift": "SidebarStatusSection"},
+    "sidebar_layout_engine::FoldId": {"swift": "SidebarDoneFoldID", "fields": {"group": "GroupID?"}},
+    "sidebar_layout_engine::Key": {"swift": "SidebarRowKey",
+      "payloads": {"Group": ["GroupID"], "Workspace": ["WorkspaceID"], "EmptyGroup": ["GroupID"]}}
+  }
+}

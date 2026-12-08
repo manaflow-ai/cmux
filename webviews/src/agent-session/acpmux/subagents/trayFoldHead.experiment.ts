@@ -13,6 +13,11 @@ export const trayFoldHeadLook = defineExperiment({
   description:
     "What the running tray's header says: one plain line (10 subagents working, 2 background commands running), two groups (subagents, background) in words that shrink, a summary in words that shrinks with the width, each kind's mark and count (hover a kind for its names), the newest two by name, the newest one, or only counts.",
   arms: {
+    crown: {
+      label: "Leading pair crown",
+      description:
+        "Opaque recessed crown with monochrome 9+ corner sub-badges for subagents and commands side by side on the left (no divider), lead title, time, spinner or check, steady hide and panel icons, and flat direct-click rows.",
+    },
     line: {
       label: "One line: what runs, in plain words",
       description:
@@ -64,7 +69,7 @@ export const trayFoldHeadLook = defineExperiment({
   // Then only a mark and a number per kind (Leo, 2026-11-23: "just listing the # of each type of
   // ongoing thing would be better. symbol for subagents, potentially per harness, then whatever other
   // commands with their own symbols"; ""running" doesn't need text. it can usually just be. you can
-  // put symbols for state. and state can fucking only be relevant when you may need to
+  // put symbols for state. and state can only be relevant when you may need to
   // investigate/take action").
   // Then the tally's lone number read as too little, so the line says it in words while there is room
   // and gives them up step by step (Leo, 2026-11-23, on a hat that read the Claude mark and "2": "this 2
@@ -82,7 +87,7 @@ export const trayFoldHeadLook = defineExperiment({
   // unnecessary space to the point where it's just... not great" / "like claude code just has this and
   // they tuck it at the very bottom of the transcript after the latest message"). trayHeadKinds.ts
   // `trayHeadLine` writes it.
-  defaultArm: "line",
+  defaultArm: "crown",
 });
 
 /// One of the folded header's arms.

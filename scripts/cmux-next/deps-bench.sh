@@ -1,5 +1,5 @@
 #!/bin/bash
-# The dependency-cache bench for .github/workflows/machine-join-e2e.yml (bench=deps): run by
+# The dependency-cache bench for .github/workflows/machine-vault-e2e.yml (suite=machine-join, bench=deps): run by
 # machine-join-e2e.ts as the disposable user while its machine is joined to the development platform.
 #
 #   deps-bench.sh ACPMUX
@@ -17,6 +17,7 @@
 #   fresh the same with this machine's measurements ignored (a new machine), so the uploader's
 #         timing record decides
 # The last line is one JSON object of numbers and plain strings, the bench's evidence.
+# bash32-parse: skip (machine-vault-e2e.yml runs it on a Linux fleet runner; declare -A)
 set -euo pipefail
 
 acpmux="$1"

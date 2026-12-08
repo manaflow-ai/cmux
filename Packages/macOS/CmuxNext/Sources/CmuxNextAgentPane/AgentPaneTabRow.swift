@@ -1,7 +1,7 @@
 public import CoreGraphics
 public import CmuxNextDesign
 import CmuxNextSettings
-import Foundation
+public import Foundation
 
 /// A chat's header tools in its pane's tab row (header/tabRow.ts):
 /// the width the page last reported for them (`pane.tabRowTools {width}`, CSS pixels) and the row
@@ -35,6 +35,9 @@ import Foundation
     /// Only a shared page host has the return event stream needed by native controls.
     var supportsNativeTools = false
     public var nativeToolsEnabled: Bool { supportsNativeTools && ChromeTunables.nativeRowTools.value }
+    /// In Shell Islands (Shell / Connected Tab Sheet), keep the chat strictly inside the rounded card below
+    /// the tab strip so React renders the chat header and tool buttons inside the card without overlapping content.
+    private var keepsHeaderInCard: Bool { CornerFlush.isShellActive && !nativeToolsEnabled }
 
     /// The page loaded again and has not reported since: its tools keep their place in the row until it does
     /// (``sharedWidth(zoom:)``). A report, 0 included, ends it.
@@ -60,6 +63,15 @@ import Foundation
     /// grew the chat 40 pt up under the strip and narrowed the tabs by the tools' room, 120 ms after the chat showed
     /// (NIGHTLY 4557245517201 launch capture, frame 320; Leo, 2026-11-24: "layout shifted things are bad tho, so those
     /// all need to be prefetched/prerendered and all computed out properly").
+    /// The tools' need, in CSS pixels, that a new chat view starts its row with (``init(defaults:firstLaunchWidth:)``,
+    /// with the app's defaults and ``firstLaunchWidth``): the width kept from an earlier launch, else the shipped one. A
+    /// pane that draws a restored chat's last frame before the chat's view exists lays its row out with it, so the frame
+    /// is placed where the chat will draw (`PaneContentView.tabRowSharer`).
+    public static func launchNeed(defaults: UserDefaults = .standard) -> CGFloat {
+        let stored = CGFloat(defaults.double(forKey: keptWidthKey))
+        return stored > 0 ? stored : firstLaunchWidth
+    }
+
     init(defaults: UserDefaults? = nil, firstLaunchWidth: CGFloat = 0) {
         self.defaults = defaults
         let stored = CGFloat(defaults?.double(forKey: Self.keptWidthKey) ?? 0)
@@ -113,24 +125,29 @@ import Foundation
     /// somehow, like, shifting its layout"). A 0 the page reports is its tools leaving the row (a replay, a quick
     /// surface), and the tabs take the row back; a row offered anew gets the width again with no 0 (header/tabRow.ts).
     public func sharedWidth(zoom: CGFloat) -> CGFloat? {
+        if keepsHeaderInCard { return nil }
         if toolsWidth > 0 { return toolsWidth * max(0.25, zoom) }
         return awaitingReport ? sharedNeed(zoom: zoom) : nil
     }
 
     /// ``neededWidth`` in points at `zoom`; nil before the page reported (its first offer learns it).
     public func sharedNeed(zoom: CGFloat) -> CGFloat? {
+        if keepsHeaderInCard { return nil }
         guard neededWidth > 0 else { return nil }
         return neededWidth * max(0.25, zoom)
     }
 
     /// Offers `view`'s page the top `height` points of the pane, less `trailingInset` at the trailing
     /// end (0: no row), converted to CSS pixels; pushed only when it changed.
+    /// In Shell Islands (`keepsHeaderInCard`), the chat stays inside the rounded card below the tab strip
+    /// (height 0, nativeRowTools false) so React renders the header row above the transcript.
     public static func offer(points height: CGFloat, trailingInset: CGFloat, to view: AgentPaneView) {
-        let zoom = max(0.25, view.webView.pageZoom)
-        let on = height > 0
-        let nativeRowTools = view.model.tabRow.nativeToolsEnabled
+        let zoom = max(0.25, view.page.map { CGFloat($0.pageZoom) } ?? view.webView.pageZoom)
         let row = view.model.tabRow
-        let next = (height: on ? height / zoom : 0, trailingInset: on ? max(0, trailingInset) / zoom : 0, soloTab: on && !row.tabsShown,
+        let nativeRowTools = row.nativeToolsEnabled
+        let on = height > 0 && !row.keepsHeaderInCard
+        let next = (height: on ? height / zoom : 0, trailingInset: on ? max(0, trailingInset) / zoom : 0,
+                    soloTab: on && !row.tabsShown,
                     accessoryRoom: on ? accessoryRoomCSS(row.accessoryRoom / zoom) : nil)
         let shares = on && row.sharedWidth(zoom: zoom) != nil
         view.setTabRowCover(shares ? height : 0) // the pane lays the view under the strip only then
@@ -215,12 +232,41 @@ extension AgentPageEvent {
 
 /// A chat's header tools share its pane's tab row (the conformance is the App's, PaneContentView+Parking).
 extension PaneTabRowSharing where Self: AgentPaneView {
-    public var tabRowToolsWidth: CGFloat? { model.tabRow.sharedWidth(zoom: webView.pageZoom) }
-    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: webView.pageZoom) }
+    /// None while the New Tab page's omnibar row shows (``AgentPaneTopBar``): the row sits at the view's top, so a view
+    /// laid over the strip put it on the tabs. A new or reloaded page starts with the kept width (``sharedWidth(zoom:)``)
+    /// until it reports, so a New Tab page that loaded, or one shown in a fast run of switches, did that (Lucas
+    /// 2026-12-02: "the omnibar will go ontop of the tabs when navigating very fast or slow/loading").
+    public var tabRowToolsWidth: CGFloat? { topBar.shows ? nil : model.tabRow.sharedWidth(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
+    public var tabRowToolsNeed: CGFloat? { model.tabRow.sharedNeed(zoom: page.map { CGFloat($0.pageZoom) } ?? webView.pageZoom) }
     public var onTabRowToolsChange: (() -> Void)? { get { model.tabRow.onChange } set { model.tabRow.onChange = newValue } }
     public func setTabRow(height: CGFloat, trailingInset: CGFloat) { AgentPaneTabRow.offer(points: height, trailingInset: trailingInset, to: self) }
     public func setTabRowTabs(shown: Bool) { model.tabRow.tabsShown = shown }
     public func setTabRowAccessoryRoom(_ points: CGFloat) { model.tabRow.accessoryRoom = points }
     public var tabRowTakesLoneTab: Bool { true }
     public var tabRowHoleFill: CGColor? { model.tabRow.holeFill }
+}
+
+/// A restored chat's row tools before its view exists, while the chat's last frame stands in for it in its pane
+/// (`PaneContentView.tabRowSharer`): the tools' kept width (``AgentPaneTabRow/launchNeed(defaults:)``), taking
+/// the row as the chat's view will, so the first relaunch frame already narrows the strip, shows the pane's toolbar and
+/// lays the frame under the strip. Without it the first frame laid the strip full width with the frame 40 pt lower, and
+/// the chat's view relaid the pane 200-400 ms later (relaunch-shift bench, 2026-11-29; Leo, 2026-11-28: "first frame is
+/// good, second frame ruins it, then the settled frame is the same as the first frame so you shouldnt have torn down
+/// during second frame."). Offers go nowhere: the frame is pixels.
+@MainActor public final class LaunchImageTabRowStandIn: PaneTabRowSharing {
+    public let width: CGFloat
+    public var onTabRowToolsChange: (() -> Void)?
+    public init(width: CGFloat = AgentPaneTabRow.launchNeed() * max(0.25, DesignSettings.shared.uiScale)) { self.width = width }
+    public var tabRowToolsWidth: CGFloat? { width > 0 ? width : nil }
+    public var tabRowToolsNeed: CGFloat? { width > 0 ? width : nil }
+    public func setTabRow(height: CGFloat, trailingInset: CGFloat) {}
+    public var tabRowTakesLoneTab: Bool { true }
+
+    /// Itself for a frame of the pane's whole size (±2 pt of pixel rounding): the chat's own view at quit, sharing the
+    /// row. A frame of another size was taken below the strip or in another layout, and leaves the row to the strip.
+    public func sharer(paneSize: CGSize, imageSize: CGSize?) -> PaneTabRowSharing? {
+        guard !(CornerFlush.isShellActive && !ChromeTunables.nativeRowTools.value) else { return nil }
+        guard let imageSize, abs(imageSize.width - paneSize.width) <= 2, abs(imageSize.height - paneSize.height) <= 2 else { return nil }
+        return self
+    }
 }

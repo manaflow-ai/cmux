@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! `RecordHead::read`: the head of a line the daemon wrote, and None for any other
 //! (`store/log_line.rs`).
 
@@ -26,8 +27,8 @@ fn a_written_record_reads_its_head_and_parses_whole() {
             (42, 1_700, "in", "tool_call_update", host_seq)
         );
         assert_eq!(head.record(), Some(rec.clone()));
-        assert!(head.may_contain(b"\"hostSeq\":5"));
-        assert!(!head.may_contain(b"\"spawnAgent\""));
+        assert!(head.may_contain(&super::Needle::new(b"\"hostSeq\":5")));
+        assert!(!head.may_contain(&super::SPAWN_AGENT));
     }
 }
 

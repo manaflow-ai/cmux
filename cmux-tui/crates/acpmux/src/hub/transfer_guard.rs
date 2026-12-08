@@ -48,14 +48,24 @@ pub(super) struct Guard {
     /// from a request's `guard` (`parse` refuses the key), only set by the pull and kept in the
     /// receive's guard file.
     pub(super) owner: bool,
+    /// `vmBoundary: true` in a `peer` guard: the local caller (cmux-tui's `agent-transfer-receive`
+    /// on a Cloud host, after its owner gate took the move's `vm_kind: "owner"`) says this chat
+    /// is the person's own on their own VM, as a chat started there is (`vm_boundary.rs`). The
+    /// chat lands at the VM boundary while this machine takes it (`Hub::takes_vm_boundary`), so
+    /// it runs as the Cloud chats started there do, not in the bwrap sandbox, which refuses the
+    /// projected folder Move to Cloud mounts (`fuse.cmux`, a non-local filesystem).
+    pub(super) vm_boundary: bool,
 }
 
 impl Guard {
-    /// `_acpmux/transfer_receive`'s `guard`, checked: exactly `{control, roots}`.
+    /// `_acpmux/transfer_receive`'s `guard`, checked: `{control, roots}` and, for `peer` only,
+    /// `vmBoundary` (a boolean).
     pub(super) async fn parse(v: &Value) -> Result<Guard, RpcError> {
         let bad = |m: String| guard_error("guard", m);
         let obj = v.as_object().ok_or_else(|| bad("must be {control, roots}".into()))?;
-        if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots")) {
+        if let Some(k) =
+            obj.keys().find(|k| !matches!(k.as_str(), "control" | "roots" | "vmBoundary"))
+        {
             return Err(bad(format!("unknown key {k:?}")));
         }
         let control = match obj.get("control").and_then(Value::as_str) {
@@ -81,7 +91,42 @@ impl Guard {
                 roots.push(root);
             }
         }
-        Ok(Guard { control, roots, owner: false })
+        let vm_boundary = match obj.get("vmBoundary") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) if control == Control::Peer => true,
+            Some(Value::Bool(true)) => {
+                return Err(bad("vmBoundary is only for a peer guard".into()));
+            }
+            Some(other) => return Err(bad(format!("vmBoundary must be a boolean, not {other}"))),
+        };
+        Ok(Guard { control, roots, owner: false, vm_boundary })
+    }
+
+    /// The guard of a same-person hub move (`transfer_pull.rs` `hub_move_guard`), built from
+    /// this daemon's own config, never a request: `web_roots` under [`Guard::parse`]'s checks,
+    /// and with `home` the home folder itself, which `parse` refuses to any other caller. It
+    /// keeps the chat's origin (`owner`). Stored with the receive like any guard, so the write
+    /// and finish are held to the same roots; nothing outside the home folder is ever a root.
+    pub(super) async fn hub_move(web_roots: &[String], home: bool) -> Result<Guard, RpcError> {
+        let mut guard = if web_roots.is_empty() {
+            Guard { control: Control::Peer, roots: Vec::new(), owner: true, vm_boundary: false }
+        } else {
+            let mut g = Guard::from_config_roots(web_roots).await?;
+            g.owner = true;
+            g
+        };
+        if home {
+            let h = dirs::home_dir()
+                .ok_or_else(|| guard_error("guard", "this daemon has no home folder"))?;
+            let h = spelled(&h).await.unwrap_or(h);
+            if !guard.roots.contains(&h) {
+                guard.roots.push(h);
+            }
+        }
+        if guard.roots.is_empty() {
+            return Err(guard_error("guard", "a hub move needs a root"));
+        }
+        Ok(guard)
     }
 
     /// A hub move's guard (`transfer_pull.rs`, `transfer_hub_precopy.rs`), built from this
@@ -111,13 +156,16 @@ impl Guard {
         if !skipped.is_empty() {
             tracing::warn!("hub move guard left out webRoots: {}", skipped.join("; "));
         }
-        Ok(Guard { control: Control::Peer, roots, owner: false })
+        Ok(Guard { control: Control::Peer, roots, owner: false, vm_boundary: false })
     }
 
     pub(super) fn to_value(&self) -> Value {
         let mut v = json!({"control": self.control.as_str(), "roots": self.roots});
         if self.owner {
             v["owner"] = json!(true);
+        }
+        if self.vm_boundary {
+            v["vmBoundary"] = json!(true);
         }
         v
     }
@@ -149,7 +197,8 @@ impl Guard {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
         let owner = control == Control::Peer && v["owner"] == true;
-        Ok(Some(Guard { control, roots, owner }))
+        let vm_boundary = control == Control::Peer && v["vmBoundary"] == true;
+        Ok(Some(Guard { control, roots, owner, vm_boundary }))
     }
 
     /// The canonical form of `path` when it is a folder under one of the roots.
@@ -223,6 +272,14 @@ pub(super) fn bundle_path_kind(path: &str) -> Option<bool> {
         // A chat's images, each named by the SHA-256 of its bytes; a restore keeps one only when
         // its bytes have that hash, so a bundle cannot replace another chat's image.
         [d, id] if *d == super::prompt_images::BUNDLE_DIR && super::prompt_images::valid_id(id) => {
+            Some(false)
+        }
+        // A chat's uploads, under their upload id; a restore writes each only in the chat's own
+        // uploads folder (`transfer_uploads.rs`).
+        [d, upload, name]
+            if *d == super::transfer::transfer_uploads::BUNDLE_DIR
+                && super::transfer::transfer_uploads::valid_parts(upload, name) =>
+        {
             Some(false)
         }
         ["events", f] if f.len() > ".ndjson".len() && f.ends_with(".ndjson") => Some(false),
@@ -369,7 +426,8 @@ impl Hub {
 
     /// Rewrites a guarded receive's `session.json` to the chat it may be here, before the import,
     /// or refuses it: its folder (`cwd`, else its own) under a root, spelled canonically; its
-    /// family from this daemon's profile; no policy is `ask`, and under `web` its policy,
+    /// family from this daemon's profile; no policy is `ask` (the person's own move keeps none: this
+    /// daemon's default), and under `web` its policy,
     /// rules, mode and options asking; no preset, session env, store roots, argv or tags, and a remote origin (no
     /// preset args, no cmux MCP servers); a model only when the profile declares it; a Claude
     /// profile only when configured; and its agent store files exactly its session's. It keeps
@@ -416,11 +474,20 @@ impl Hub {
             meta.claude_profile =
                 meta.claude_profile.take().filter(|p| cfg.harnesses.contains_key(p));
         }
-        let policy = meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+        // A chat that names no policy runs on its daemon's default. The person's own move
+        // (`owner`) keeps that: it lands with none, so it runs here on this daemon's default, as a
+        // chat they start here with none does. Pinning `ask` refused every start of a moved chat
+        // whose harness cannot ask (`policy_unenforceable`: benchecho, chief), so it took its
+        // prompts into the inbox and never answered (offload round-trip probe, 2026-11-28 10:54Z:
+        // "inbox; threadId from:...", no turn in 90 s). Any other guarded receive asks.
+        if !guard.owner {
+            meta.permission_policy.get_or_insert_with(|| "ask".to_owned());
+        }
         // Under the Web's control everything must ask. A peer guard moves the person's chat
         // between their own machines, and a peer's prompts have no mode rule at dispatch, so it
         // keeps its policy, rules and mode (`hub/web_control.rs`).
         if guard.control == Control::Web {
+            let policy = meta.permission_policy.as_deref().unwrap_or("ask");
             if !person::asking_policy_value(Some(&json!(policy))) {
                 return Err(guard_error(
                     "policy",
@@ -458,11 +525,17 @@ impl Hub {
         // so its local prompts are owner prompts (the super-highway goal: a chat moves between
         // the same person's machines and keeps working). Any other guarded move lands remote.
         if guard.owner {
+            // A hub move never lands at the boundary (`kept_vm_boundary`), whatever its bundle says.
+            meta.vm_boundary = false;
             if meta.remote_origin {
                 self.remote_startable(&meta.harness).await?;
             }
         } else {
             meta.remote_origin = true;
+            // The person's own chat on their own VM (`Guard::vm_boundary`): at the boundary, as
+            // a chat started there. A machine that does not take it now keeps the sandbox, and a
+            // bundle's own `vmBoundary` never counts, only this guard's.
+            meta.vm_boundary = guard.vm_boundary && self.takes_vm_boundary().await;
         }
         if let Some(sid) = meta.agent_session_id.as_deref()
             && !plain_agent_session(sid)
@@ -538,14 +611,26 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_durable_harness_tests.rs"]
 mod durable_harness_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_retired_root_tests.rs"]
 mod retired_root_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_guard_config_root_tests.rs"]
 mod config_root_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_policy_tests.rs"]
+mod policy_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_hub_move_tests.rs"]
+mod hub_move_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_guard_vm_boundary_tests.rs"]
+mod vm_boundary_tests;

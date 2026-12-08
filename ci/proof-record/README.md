@@ -29,11 +29,12 @@ A new push means the old record no longer counts, so the loop runs again.
 |---|---|
 | `head_sha`, `base_sha`, `merged_base` | the commit the runs built, its merge base, and whether the loop merged a moved base in first |
 | `selection` | the selector's output: flows and the tests behind them |
-| `runs[]` | one per step: `name`, `result` (pass, fail, error, skipped), `worker`, `step` (the cmux-ci step id), `seconds` |
+| `runs[]` | one per step: `name`, `result` (pass, fail, error, skipped), `step` (the cmux-ci step id), `seconds`. No `worker`: the record is PR text, and a public repo's PR text names no fleet host; the step id leads to the worker |
 | `captures[]` | each screenshot's sha256 and its verdict against `baseline`: same, changed, new, missing or unbaselined |
 | `visual` | `{screens, baselined, baseline_source, changed, video, diffed}`: what the land-judge visual tier checks. A visual change lands only with screens diffed on a real simulator against the NIGHTLY: `baseline_source` is `nightly` when the baseline is the newest passing proof of a PR whose merge commit is in the `nightly-next` tag, `merged` when no proof is in the NIGHTLY yet and the newest merged one stood in, `none` with no baseline |
 | `verdict` | pass only if no run failed and at least one ran. A changed capture is evidence, not a failure |
 | `timing` | `pushed_at` (the head commit's time), `proof_at`, `push_to_proof_s` |
+| load failures | `ui_proof_verdict.build_record` fails the `look` run, and so the record, when a shot shows the app's error screen instead of the change: a Vite overlay (`Failed to resolve import`), a failed module load, an uncaught page error, an error boundary. It reads what the run read: the worker's OCR of each after/steps/flows shot and of the video's frames (`text.json`), a shot's DOM text (`<shot>.dom.json`) and the page console (`page/console.jsonl`). The note names the shot and the marker, and the comment's first line reads `fail: <why>` (cmux#72893 was `pass, 2 changed` over an overlay). A shot nothing read is `unverified` in the note and does not fail: a hand-run look has no text reader. Markers: `LOAD_FAILURE_MARKERS`, one list, add a line and a test |
 
 ## Using it from another suite
 

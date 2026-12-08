@@ -32,7 +32,7 @@ struct ChiefReplacesHomeTests {
         return SidebarFavicon(try #require(context.makeImage()))
     }
 
-    /// The top row reads as the Chief: its name beside Home's house (not the Chief's picture), its status and the subagents that need the person,
+    /// The top row reads as the Chief: its name beside Home's house (not the Chief's picture), its status (no badge, cmux#65795),
     /// and the blue dot while another chat is unread.
     @Test func theTopRowIsTheChiefThread() throws {
         let shown = ChiefSidebar.shared.status
@@ -47,7 +47,7 @@ struct ChiefReplacesHomeTests {
         #expect(row.favicon == nil && row.symbol == "house" && row.icon == .home,
                 "the top row draws \(row.symbol), not Home's house (Lucas 2026-11-23)")
         #expect(row.activity == .waiting, "the top row does not show that the Chief needs the person (\(row.activity))")
-        #expect(row.badge == 2, "the top row does not count the subagents that need the person (\(String(describing: row.badge)))")
+        #expect(row.badge == nil, "the top row counts subagents nobody can see under it (cmux#65795: \(String(describing: row.badge)))")
         #expect(row.unreadDot, "another unread chat no longer shows on the top row")
     }
 
@@ -115,6 +115,7 @@ struct ChiefReplacesHomeTests {
             let list = HomeSidebarView(frame: NSRect(x: 0, y: 0, width: 320, height: 600))
             list.update(HomeLoneChiefRailTests.model(chiefs: 3))
             let split = HomeSidebarSplitView(sidebar: list, content: NSView(), widths: HomeSidebarWidth(defaults: defaults))
+            split.tunables = HomeMessagingTogglesTests.tunables(topLeftButtons: true)
             split.windowKey = { "chats" }
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 600), styleMask: [.borderless],
                                   backing: .buffered, defer: false)

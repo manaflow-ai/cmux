@@ -1,4 +1,4 @@
-// Emoji by shortcode in the prompt (Leo, 2026-11-03: "yo wtf i want this kind of feature in
+// Emoji by shortcode in the prompt (Leo, 2026-11-03: "yo i want this kind of feature in
 // cmux-next too", of Claude desktop's `:` popover). Typing `:` and two letters at a word start lists
 // the emoji whose GitHub shortcode matches; a text emoticon (`:)`, `:DD`, `<3`) lists the face it
 // stands for. Picking one writes the glyph over what was typed (Composer.tsx, EmojiMenu.tsx).

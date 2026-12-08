@@ -36,8 +36,8 @@ fn command(value: Value) -> Command {
 
 fn connect(mux: &Arc<Mux>, kind: &str) -> Client {
     let (writer, outbound) = captured_writer();
-    let id = mux.control_clients.register(ClientTransport::Unix, writer.clone());
-    mux.control_clients.set_info(id, None, Some(kind.to_string()), None).unwrap();
+    let id = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    mux.control_clients().set_info(id, None, Some(kind.to_string()), None).unwrap();
     Client { id, writer, outbound }
 }
 
@@ -93,7 +93,7 @@ fn ask(
     terminal: &str,
 ) -> mpsc::Receiver<Option<Vec<u8>>> {
     let (read, answers) = fake_read(surface, token, terminal);
-    mux.control_clients.clipboard_reads.handle(HostSignal::Request(read));
+    mux.control_clients().clipboard_reads.handle(HostSignal::Request(read));
     answers
 }
 
@@ -430,7 +430,7 @@ fn a_host_cancel_withdraws_the_read_from_its_frontend() {
     subscribe(&mux, &frontend, &[TERMINAL]);
     let answers = ask(&mux, 1, 7, TERMINAL);
     let request_id = read_event(&frontend.outbound);
-    let broker = &mux.control_clients.clipboard_reads;
+    let broker = &mux.control_clients().clipboard_reads;
     broker.handle(HostSignal::Cancel { surface: 2, token: 7 });
     broker.handle(HostSignal::Cancel { surface: 1, token: 8 });
     assert_no_event(&frontend.outbound);

@@ -388,6 +388,7 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudVmProvisionApi
         | ResourceOperation::CloudVmPublicationApiKeys
         | ResourceOperation::CloudVmRevokePublicationApiKey
+        | ResourceOperation::CloudVmAgentKeyCreate
         | ResourceOperation::CloudRunsCreate
         | ResourceOperation::CloudRunsStart
         | ResourceOperation::CloudRunsWait
@@ -410,15 +411,18 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::CloudOwnerGithubCloneToken
         | ResourceOperation::CloudOwnerSlack
         | ResourceOperation::CloudOwnerSlackAwake
+        | ResourceOperation::CloudOwnerAccount
         | ResourceOperation::CloudOwnerTurnCheckpoint
         | ResourceOperation::CloudOwnerTurnRewind
         | ResourceOperation::CloudOwnerTurns
         | ResourceOperation::CloudPreviewsRefresh
         | ResourceOperation::CloudPreviewsCreateLink
         | ResourceOperation::CloudPreviewsRevokeLink
+        | ResourceOperation::CloudArtifactsRead
         | ResourceOperation::CloudMachineIo
         | ResourceOperation::CloudMachineChatAccess
         | ResourceOperation::CloudMachineShareChat
+        | ResourceOperation::CloudMachineChatSecrets
         | ResourceOperation::CloudMachineChiefStart
         | ResourceOperation::CloudMachineChiefResize
         | ResourceOperation::CloudMachineSetupDesktop

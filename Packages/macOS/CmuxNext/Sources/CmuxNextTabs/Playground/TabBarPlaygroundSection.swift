@@ -24,6 +24,8 @@ enum TabBarPlaygroundSection: Int, CaseIterable {
     case folderCorners
     /// How wide a tab grows in a roomy bar: three max widths (Leo 2026-11-24, "why half of the space taken up by blank!?").
     case tabMaxWidth
+    /// How a colored tab draws: its glass tint (Lawrence 2026-12-05, #75022).
+    case tabColors
 
     var title: String {
         switch self {
@@ -38,6 +40,7 @@ enum TabBarPlaygroundSection: Int, CaseIterable {
         case .hoverCard: String(localized: "tabs.playground.section.hoverCard", defaultValue: "Hover Card", bundle: .localizedModule)
         case .folderCorners: String(localized: "tabs.playground.section.folderCorners", defaultValue: "Folder Corners", bundle: .localizedModule)
         case .tabMaxWidth: String(localized: "tabs.playground.section.tabMaxWidth", defaultValue: "Tab Max Width", bundle: .localizedModule)
+        case .tabColors: String(localized: "tabs.playground.section.tabColors", defaultValue: "Tab Colors", bundle: .localizedModule)
         }
     }
 
@@ -54,6 +57,7 @@ enum TabBarPlaygroundSection: Int, CaseIterable {
         case .hoverCard: HoverCardEntrancePlaygroundVariants().all
         case .folderCorners: FolderCornerPlaygroundVariants().all
         case .tabMaxWidth: TabMaxWidthPlaygroundVariants().all
+        case .tabColors: TabColorPlaygroundVariants().all
         }
     }
 }

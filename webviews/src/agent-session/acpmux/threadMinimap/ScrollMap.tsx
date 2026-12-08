@@ -14,9 +14,13 @@ import { useHoverIntent } from "../../../ui/hoverIntent";
 import { useEscapeCloses } from "../../../ui/escapeDismiss";
 import { animateScroll, reducedMotion, stopScroll } from "./scrollMotion";
 import { PreviewCard } from "./PreviewCard";
+import { hideOnReaderWheel, ReaderQuiet } from "./readerWheel";
+import { focusCameFromKey } from "../../../ui/focusModality";
 import { RAIL_ACCESSIBILITY_ID, railEdge, useRailSide } from "./railSide";
 import { ContextMenu } from "../../../ui/ContextMenu";
+import { watchPress } from "../../../ui/pressRelease";
 import type { usePromptMarks } from "./promptMarks";
+import type { TranscriptMover } from "./transcriptMover";
 import {
   CARD_DELAY,
   JUMP_CURVE,
@@ -74,6 +78,7 @@ export function ScrollMap({
   placement,
   marks: bookmarks,
   jump,
+  mover,
   change,
 }: {
   rows: readonly AcpmuxRow[];
@@ -87,6 +92,8 @@ export function ScrollMap({
   marks: PromptMarks;
   /// The compact rail's jump to a prompt (ThreadMinimap), so a click lands and flashes the same.
   jump: (turn: number, how: "click" | "scrub") => number | undefined;
+  /// The transcript's own mover (ThreadMinimap `mover`): a click on a reply's mark asks it.
+  mover?: TranscriptMover;
   /// Where `rows` first differs from the last snapshot (VirtualTranscript), so the marks' rows index
   /// reads only the rows from there (mapGeometry.ts mapRows).
   change?: RowsChange;
@@ -159,6 +166,9 @@ export function ScrollMap({
   const card = useRef<HTMLDivElement>(null);
   const cardId = useId();
   const press = useRef<Press | undefined>(undefined);
+  /// Stops following the press (watchPress); the map gone mid-press leaves no listener behind.
+  const stopPress = useRef<() => void>(undefined);
+  useEffect(() => () => stopPress.current?.(), []);
   // The full-height map keeps its 36 px box and has no reveal strip, so it shows only where that box
   // overlaps the text by at most MAP_MAX_OVERLAP: past that its click and drag handlers would take
   // text selection and links (the compact rail compresses and reveals itself instead).
@@ -199,6 +209,29 @@ export function ScrollMap({
   const markOf = (key: string | undefined) => (key === undefined ? undefined : marks[byKey.get(key) ?? -1]);
   const cardAt = markOf(cardMark);
   const showCard = preview.shown !== null && cardAt !== undefined;
+  // The reader wheeling the transcript puts the card away, and only a real move on the map brings it
+  // back (readerWheel.ts; Leo: "bro the text getting overly hidden bug is here again"). Keyboard
+  // focus keeps its card.
+  const cardShown = useRef(false);
+  cardShown.current = showCard;
+  const [readerQuiet] = useState(() => new ReaderQuiet());
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    return hideOnReaderWheel(node, (at) => {
+      if (press.current?.moved || !cardShown.current) return;
+      const active = node.ownerDocument.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (rail.current?.contains(active) || card.current?.contains(active)) &&
+        focusCameFromKey(active)
+      )
+        return;
+      readerQuiet.hold(at);
+      setHovered(undefined);
+      dismiss();
+    });
+  }, [scroller, readerQuiet, dismiss]);
   if (!showCard && cardFocus) setCardFocus(false);
   useEscapeCloses(showCard && cardFocus, dismiss);
   const cardRow = cardAt ? rows[cardAt.row] : undefined;
@@ -239,6 +272,12 @@ export function ScrollMap({
     if (!mark || !node) return;
     if (mark.kind === "user" && mark.turn >= 0) {
       jump(mark.turn, "click");
+      return;
+    }
+    // The list's own mover puts the reply's row at the landing itself, at once.
+    const reply = rows[mark.row];
+    if (mover && reply) {
+      mover.toRow(reply.id, LANDING_OFFSET);
       return;
     }
     const target = () =>
@@ -289,18 +328,21 @@ export function ScrollMap({
     setCardMark(at);
     intend("map");
   };
-  const endPress = (event: React.PointerEvent<HTMLElement>) => {
-    const state = press.current;
+  /// Ends the press `state` on the rail `node`. Only a pointerup on the rail (`release`) that never
+  /// moved picks its mark or seeks; a release off the rail, a cancel, or one the page never heard
+  /// (watchPress) only ends it.
+  const endPress = (state: Press, node: HTMLElement, release?: { clientY: number }) => {
+    stopPress.current = undefined;
+    if (press.current !== state) return;
     press.current = undefined;
-    if (!state) return;
     if (state.moved) {
       setScrubbing(false);
-      if (event.currentTarget.hasPointerCapture?.(state.pointer))
-        event.currentTarget.releasePointerCapture(state.pointer);
+      if (node.hasPointerCapture?.(state.pointer)) node.releasePointerCapture(state.pointer);
       return;
     }
+    if (!release) return;
     if (state.mark !== undefined) activate(state.mark, state.target);
-    else seek(railY(event.clientY));
+    else seek(railY(release.clientY));
   };
   // The previewed message stays lit while the pointer is on its card.
   const active = hovered ?? focused ?? (showCard ? cardMark : undefined);
@@ -364,6 +406,7 @@ export function ScrollMap({
           data-reduce={reduce || undefined}
           onPointerEnter={() => setReduce(reducedMotion())}
           onPointerMove={(event) => {
+            if (!press.current && !readerQuiet.moved(event.clientX, event.clientY)) return;
             const y = railY(event.clientY);
             const state = press.current;
             if (state && !state.moved && Math.abs(event.clientY - state.y) >= SCRUB_SLOP) {
@@ -379,6 +422,7 @@ export function ScrollMap({
           }}
           onPointerLeave={(event) => {
             if (press.current?.moved) return;
+            readerQuiet.clear();
             setPointerY(undefined);
             setHovered(undefined);
             if (!within(card.current, event.relatedTarget)) intend(null);
@@ -395,22 +439,15 @@ export function ScrollMap({
               target,
             };
             press.current = state;
-            // A press released off the rail ends here, so a later hover cannot scrub.
-            const page = event.currentTarget.ownerDocument.defaultView ?? window;
-            const released = () => {
-              page.removeEventListener("pointerup", released);
-              page.removeEventListener("pointercancel", released);
-              if (press.current !== state) return;
-              press.current = undefined;
-              if (state.moved) setScrubbing(false);
-            };
-            page.addEventListener("pointerup", released);
-            page.addEventListener("pointercancel", released);
-          }}
-          onPointerUp={endPress}
-          onPointerCancel={(event) => {
-            if (press.current) press.current.moved = true;
-            endPress(event);
+            // The press ends wherever it is released, also off the rail or where the page never
+            // hears it (over another window, or after the window lost focus): a later hover cannot scrub.
+            const node = event.currentTarget;
+            stopPress.current?.();
+            stopPress.current = watchPress(node.ownerDocument, {
+              pointerId: event.pointerId,
+              end: (how, last) =>
+                endPress(state, node, how === "up" && last && node.contains(last.target as Node) ? last : undefined),
+            });
           }}
           onBlur={(event) => {
             const next = event.relatedTarget as Node | null;

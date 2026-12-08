@@ -185,3 +185,34 @@ fn look_c_failures() {
     );
     assert_eq!(p.primary.unwrap().id, Some("macScreen.card.retry"));
 }
+
+#[test]
+fn top_bar_reveals() {
+    // The default (and an unknown name) is every way back: the handle, the pin, the release reveal, Disconnect apart.
+    assert_eq!(top_bar(""), top_bar("best"));
+    let best = top_bar("best");
+    assert!(best.auto_hide && best.handle && best.pin && best.release_reveals && best.leave_apart);
+    let fade = top_bar("fade");
+    assert!(
+        fade.auto_hide && !fade.handle && !fade.pin && !fade.release_reveals && !fade.leave_apart
+    );
+    assert!(!top_bar("shown").auto_hide);
+    assert!(top_bar("handle").handle && !top_bar("handle").pin);
+    assert!(top_bar("pin").pin && top_bar("pin").release_reveals && !top_bar("pin").handle);
+
+    let live = |reveal: &str, kept_shown: bool| StateArgs {
+        look: "a".into(),
+        is_live: true,
+        has_frame: true,
+        reveal: reveal.into(),
+        kept_shown,
+        ..StateArgs::default()
+    };
+    // Live and idle, the bar fades unless it never hides or the person kept it shown where a pin exists.
+    assert!(!toolbar_pinned(&live("best", false)));
+    assert!(toolbar_pinned(&live("best", true)));
+    assert!(toolbar_pinned(&live("pin", true)));
+    assert!(!toolbar_pinned(&live("handle", true)));
+    assert!(!toolbar_pinned(&live("fade", true)));
+    assert!(toolbar_pinned(&live("shown", false)));
+}

@@ -5,6 +5,8 @@
 //! header's `place.start` (cmux-cloud-start-core `hybrid_show`). `cloud_hybrid_keep_count` answers
 //! the keep-running switch's count (cmux-cloud-start-core `keep_count`). `cloud_hybrid_balance`
 //! simulates where a chat's work should sit (cmux-cloud-start-core `balance`).
+//! `cloud_hybrid_reserve_row` answers Session Info's AutoCloud row: the reserve slider's stop and
+//! the agents' live share of this computer against it (cmux-cloud-start-core `reserve_row`).
 //! `cloud_computer_status` folds a
 //! session's facts (that Show, a move, the machine's pause and shape, a refusal, the pins) into the
 //! one `ComputerStatus` the chat header reads (cmux-cloud-start-core `computer_status`, RFD 0080);
@@ -13,17 +15,21 @@
 //! driver's newest Show itself when the app names the sessions folder and sends no `start`.
 //! `cloud_autosize_rows` adds one AutoSize notice (the Cloud wire's `cloud.machine.autosize`
 //! frame) to the chat's AutoSize rows (cmux-cloud-start-core `autosize_row`, RFD 0080 piece 4).
+//! `cloud_autosize_frame` feeds one Cloud wire frame into the app's one AutoSize feed, and
+//! `cloud_autosize_chat` answers a chat's machine's rows from it (`autosize_row::feed`).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-use cmux_cloud_start_core::autosize_row::{self, Row};
+use cmux_cloud_start_core::autosize_row::{self, Row, feed::Feed};
 use cmux_cloud_start_core::balance;
 use cmux_cloud_start_core::computer_status::{self, Facts, HybridFacts};
 use cmux_cloud_start_core::hybrid::{self, Account, Event, State};
 use cmux_cloud_start_core::hybrid_gui;
 use cmux_cloud_start_core::hybrid_show;
 use cmux_cloud_start_core::keep_count;
+use cmux_cloud_start_core::reserve_row;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -34,7 +40,11 @@ pub(crate) fn handles(operation: &[u8]) -> bool {
     operation.starts_with(b"cloud_hybrid_")
         || matches!(
             operation,
-            b"cloud_computer_status" | b"cloud_computer_status_live" | b"cloud_autosize_rows"
+            b"cloud_computer_status"
+                | b"cloud_computer_status_live"
+                | b"cloud_autosize_rows"
+                | b"cloud_autosize_frame"
+                | b"cloud_autosize_chat"
         )
 }
 
@@ -58,6 +68,29 @@ struct RowsAsk {
     event: autosize_row::Event,
     #[serde(default)]
     viewer: Option<String>,
+}
+
+/// The app's one AutoSize feed: every chat's rows, by machine record, as the Cloud wire sent them.
+static AUTOSIZE: LazyLock<Mutex<Feed>> = LazyLock::new(Mutex::default);
+
+fn autosize() -> MutexGuard<'static, Feed> {
+    AUTOSIZE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `cloud_autosize_frame`'s ask: one Cloud wire frame as it came, the socket's team, who looks.
+#[derive(Deserialize)]
+struct FrameAsk {
+    frame: serde_json::Value,
+    #[serde(default)]
+    team: Option<String>,
+    #[serde(default)]
+    viewer: Option<String>,
+}
+
+/// `cloud_autosize_chat`'s ask: the chat's machine id.
+#[derive(Deserialize)]
+struct ChatAsk {
+    machine: String,
 }
 
 #[derive(Deserialize)]
@@ -112,12 +145,15 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             }
         }
         // The app's Cloud send: run its first turn here while the machine boots, or not and why
-        // (cmux-cloud-start-core `hybrid_gui`). The kill switches are this process's env.
+        // (cmux-cloud-start-core `hybrid_gui`). The kill switches and the attach flag are this
+        // process's env.
         b"cloud_hybrid_gui_start" => {
             let mut send: hybrid_gui::Send = read(request)?;
             send.killed |= [hybrid_gui::ENV, hybrid_gui::GUI_ENV]
                 .iter()
                 .any(|name| hybrid_gui::says_off(std::env::var(name).ok().as_deref()));
+            send.attach_on |=
+                hybrid_gui::says_on(std::env::var(hybrid_gui::ATTACH_ENV).ok().as_deref());
             serde_json::to_value(hybrid_gui::decide(&send)).map_err(|_| ERR_INVALID)?
         }
         // One model call's `x-cmux-call-key` (cmux-platform#2074's dedupe).
@@ -171,6 +207,20 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 None => json!({ "rows": ask.rows, "added": false }),
             }
         }
+        // One Cloud wire frame into the AutoSize feed: `{added, machine?}`; `added` is false for any
+        // frame that is not a new AutoSize notice of the socket's team (the feed is as it was).
+        b"cloud_autosize_frame" => {
+            let ask: FrameAsk = read(request)?;
+            match autosize().add_frame(&ask.frame, ask.team.as_deref(), ask.viewer.as_deref()) {
+                Some(machine) => json!({ "added": true, "machine": machine }),
+                None => json!({ "added": false }),
+            }
+        }
+        // A chat's AutoSize rows from the feed: `{rows}`, oldest first, empty for none.
+        b"cloud_autosize_chat" => {
+            let ask: ChatAsk = read(request)?;
+            json!({ "rows": autosize().rows(&ask.machine) })
+        }
         // The keep-running switch's count (RFD 0135): `{plan?, kept, on, hoursUsed?}` answers the
         // plan's slots and hours, how many are kept, and what flipping this chat's switch does.
         b"cloud_hybrid_keep_count" => {
@@ -183,6 +233,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_hybrid_balance" => {
             let facts: balance::Facts = read(request)?;
             serde_json::to_value(balance::simulate(&facts)).map_err(|_| ERR_INVALID)?
+        }
+        // Session Info's AutoCloud row (RFD 0072): `{keep, stops, index, limit, used?, over, out?}`
+        // from the person's reserve setting and the daemon's `host_pressure.reserve`.
+        b"cloud_hybrid_reserve_row" => {
+            let facts: reserve_row::Facts = read(request)?;
+            serde_json::to_value(reserve_row::row(&facts)).map_err(|_| ERR_INVALID)?
         }
         _ => return Err(ERR_INVALID),
     };

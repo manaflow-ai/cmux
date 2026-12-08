@@ -2,14 +2,30 @@ use serde_json::{Value, json};
 
 use super::{Route, decide};
 
-fn machines() -> Option<Vec<Value>> {
-    json!([
+fn machines() -> Option<Result<Value, String>> {
+    Some(Ok(json!({"loaded": true, "last_error": null, "machines": [
         {"id": "vm_a7b3c9", "title": "build-box", "workspaces": []},
         {"id": "vm_d4e5f6", "title": "twin", "workspaces": []},
         {"id": "vm_000111", "title": "twin", "workspaces": []},
-    ])
-    .as_array()
-    .cloned()
+    ]})))
+}
+
+/// "stop having unreliable machines": a VM missing from an unloaded list, a list with the app's
+/// `last_error`, or a failed read is unread (retryable), never `selector.not_found`.
+#[test]
+fn a_vm_missing_from_a_degraded_list_is_unread_not_gone() {
+    let unloaded = || Some(Ok(json!({"loaded": false, "machines": []})));
+    let failed = || Some(Ok(json!({"loaded": true, "last_error": "HTTP 503", "machines": []})));
+    let unreadable = || Some(Err("timed out".to_owned()));
+    for (name, route) in [
+        ("unloaded", decide("vm:vm_a7b3c9", unloaded, link)),
+        ("last_error", decide("vm:vm_a7b3c9", failed, link)),
+        ("read failed", decide("vm:vm_a7b3c9", unreadable, link)),
+    ] {
+        let Route::Refused(error) = route else { panic!("{name}: {route:?}") };
+        assert_eq!(error["code"], "cloud.list_unread", "{name}");
+        assert_eq!(error["retryable"], true, "{name}");
+    }
 }
 
 fn link(machine: &str) -> Result<String, Value> {

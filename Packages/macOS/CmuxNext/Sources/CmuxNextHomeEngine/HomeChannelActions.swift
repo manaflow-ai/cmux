@@ -28,7 +28,10 @@ public struct HomeChannelActions {
     /// Binds `home.createChannel` in `registry`.
     public func bind(into registry: ActionRegistry) {
         let actions = self
-        registry.bindEffect("home.createChannel", effect: { invocation in
+        registry.bindEffect("home.createChannel", unavailable: {
+            HomeTunables.peopleMessaging.value ? nil : HomeMessagingPolicy.peopleMessagingDisabledMessage
+        }, effect: { invocation in
+            guard HomeTunables.peopleMessaging.value else { return .refused(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
             let (title, members, chief) = (invocation["title"]?.stringValue ?? "", invocation["members"]?.stringValue ?? "", invocation["chief"]?.stringValue)
             let shows = invocation.origin == .user
             // task-owner: the action run (its `.waiting` work awaits it; a capturing caller gets its value).

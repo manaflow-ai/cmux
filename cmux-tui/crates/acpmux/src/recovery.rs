@@ -82,9 +82,17 @@ pub mod kind {
     /// A Cloud machine's model call found the owner's own gateway (their Mac) not connected:
     /// the Mac is asleep, offline or not running cmux (`inference.gateway_offline`, `_gone`).
     pub const GATEWAY_OFFLINE: &str = "gateway.offline";
+    /// A joined machine's model route (the team's model plane through the hub) refused the
+    /// machine credential its egress proxy sent: the route's or the join's, never the person's
+    /// sign-in; the turn is continued once the route answers (`turn_errors::is_route_refused`).
+    pub const ROUTE_REFUSED: &str = "route.refused";
     /// The owner's gateway answered, but the agent's sign-in on their Mac is missing or expired
     /// (`inference.gateway_login`).
     pub const GATEWAY_LOGIN: &str = "gateway.login";
+    /// A Cloud chat runs on the owner's credential, which only their Mac sends, and this machine
+    /// has none since it restarted (a pause and resume): the Mac is offline or cmux is closed
+    /// (`hub/credentials.rs`).
+    pub const NEEDS_MAC: &str = "credentials.needs_mac";
     /// The agent does not know the model it was asked to run (Claude Code's
     /// `unrecognized_model`, an API's `model_not_found`; `model_catalog::is_model_error`). acpmux
     /// retries such a turn once under the model's catalog id when it has one
@@ -95,6 +103,106 @@ pub mod kind {
     pub const USAGE_LIMIT: &str = "usage.limit";
     /// The agent's provider disabled or suspended its account (`usage_limit.rs`).
     pub const ACCOUNT_DISABLED: &str = "account.disabled";
+    /// macOS: the daemon outlived the login it started in (a log out or a WindowServer crash),
+    /// so its agents read neither the login keychain nor the user's preferences, whatever their
+    /// sign-in (`daemon/login_session.rs` `ended`). Signing in again does not help; a daemon
+    /// started in the login at the screen does. `details`: `daemonSession`, `loginSession`.
+    pub const LOGIN_SESSION_ENDED: &str = "daemon.login_session_ended";
+}
+
+/// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`].
+/// The recovery sentence of [`kind::LOGIN_SESSION_ENDED`], with the command for this daemon.
+/// Not `acpmux daemon restart`: it execs in place, same pid, still in the ended login. Not a
+/// plain shutdown either: it keeps the agent hosts, which run in the ended login too, for the
+/// next daemon to adopt. After it cmux starts a new daemon, in its own login, at the next request.
+pub fn login_session_ended_recovery() -> String {
+    format!(
+        "Quit and reopen cmux, or run `{}` in a terminal and send your message again: acpmux then \
+         starts in the login you are in now. Your chats are kept.",
+        shutdown_command(
+            &crate::config::home(),
+            &crate::config::default_home(),
+            std::env::current_exe().ok().as_deref()
+        )
+    )
+}
+
+/// `acpmux daemon shutdown --end-agents` for the daemon of `home`: a cmux build with a home of
+/// its own (a NIGHTLY, a tagged build) names that home and its own binary, since the `acpmux` on
+/// PATH stops the default home's daemon.
+pub(crate) fn shutdown_command(home: &Path, default: &Path, exe: Option<&Path>) -> String {
+    const ARGS: &str = "daemon shutdown --end-agents";
+    match exe {
+        Some(exe) if home != default => format!(
+            "ACPMUX_HOME={} {} {ARGS}",
+            shell_quote(&home.to_string_lossy()),
+            shell_quote(&exe.to_string_lossy())
+        ),
+        _ => format!("acpmux {ARGS}"),
+    }
+}
+
+/// `text` as one POSIX shell word: as is when it needs no quoting, else in single quotes.
+fn shell_quote(text: &str) -> String {
+    if !text.is_empty()
+        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+=:@".contains(&b))
+    {
+        return text.to_owned();
+    }
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// The agent's own words for `e`: what it said before [`login_session_ended`] replaced them,
+/// else the message. A turn's streamed error chunks are matched by these.
+pub fn agent_words(e: &RpcError) -> &str {
+    is_login_session_ended(e)
+        .then(|| e.data.as_ref()?.get("details")?.get("agentMessage")?.as_str())
+        .flatten()
+        .unwrap_or(e.message.as_str())
+}
+
+/// A failed turn's card fields (`turn_result`'s `errorText`, `errorCode`, `errorSource`) follow
+/// a cause acpmux found in place of what the agent said in-band: the card shows `errorText`
+/// first, and Codex's own text ("Failed to synchronize managed preferences") would hide the
+/// restart this needs. Its streamed chunks stay hidden (`errorChunkSeqs`, matched by
+/// [`agent_words`]); the agent's text is in `details`.
+pub fn follow_retyped_cause(e: &RpcError, fields: &mut Map<String, Value>) {
+    if is_login_session_ended(e) {
+        fields.insert("errorText".into(), json!(e.message));
+        fields.insert("errorCode".into(), json!(kind::LOGIN_SESSION_ENDED));
+        fields.insert("errorSource".into(), json!("acpmux"));
+    }
+}
+
+/// Whether `e` was retyped by [`login_session_ended`].
+pub fn is_login_session_ended(e: &RpcError) -> bool {
+    e.data.as_ref().and_then(|d| d.get("errorKind")).and_then(Value::as_str)
+        == Some(kind::LOGIN_SESSION_ENDED)
+}
+
+/// Types `e` as [`kind::LOGIN_SESSION_ENDED`] and says why in its message, replacing a sign-in
+/// failure's kind and text: the agent was not signed out, its daemon was cut off from the login.
+/// `daemon` is the session the daemon runs in, `login` the session of the login at the screen
+/// (None when the ended login could not read it).
+/// The agent's own words move to `details.agentMessage`: the chat picks its card from the
+/// message's words (webviews `failureCopy.ts`), and "Please run /login" would offer Sign in.
+pub fn login_session_ended(e: &mut RpcError, daemon: u32, login: Option<u32>) {
+    let said = std::mem::take(&mut e.message);
+    let recovery = login_session_ended_recovery();
+    e.message = format!(
+        "acpmux runs in a macOS login that ended (a log out or a WindowServer crash), so this \
+         agent cannot read your keychain or your preferences. {recovery}"
+    );
+    object_data(e);
+    let Some(Value::Object(data)) = &mut e.data else { return };
+    // A start typed as a sign-in carried `agent.sign_in_required`, which shows Sign in.
+    data.remove("reason");
+    data.insert("errorKind".into(), json!(kind::LOGIN_SESSION_ENDED));
+    data.insert("recovery".into(), json!(recovery));
+    data.insert(
+        "details".into(),
+        json!({"daemonSession": daemon, "loginSession": login, "agentMessage": said}),
+    );
 }
 
 /// The `errorKind` of a model call the owner's own gateway could not answer, by the code the
@@ -121,7 +229,10 @@ pub fn auth_kind(message: &str) -> Option<&'static str> {
     }
     if crate::claude_auth::is_expired_credential(message) {
         Some(kind::AUTH_EXPIRED)
-    } else if crate::claude_auth::is_sign_in_failure(message) || says_missing_openai_key(message) {
+    } else if crate::claude_auth::is_sign_in_failure(message)
+        || says_missing_openai_key(message)
+        || says_codex_unauthorized(message)
+    {
         Some(kind::AUTH_SIGNED_OUT)
     } else {
         None
@@ -145,6 +256,15 @@ pub fn says_api_key(message: &str) -> bool {
 /// no placeholder) is signed out ([`auth_kind`]), and the chat shows Codex's Sign in card.
 pub fn says_missing_openai_key(message: &str) -> bool {
     message.to_lowercase().contains("missing environment variable: `openai_api_key`")
+}
+
+/// Whether `message` is codex's "unexpected status 401 Unauthorized: …": its model provider
+/// refused the request's credential. On a Cloud machine in team mode that is the Cloud model
+/// route with no ChatGPT account or model plane for this person (Leo's ask-45f594fffc, a
+/// NIGHTLY 2026-12-03: a 401 from the machine's CodeRouter), so Codex is
+/// signed out ([`auth_kind`]) and the chat shows Codex's Sign in card, not a bare failure.
+pub fn says_codex_unauthorized(message: &str) -> bool {
+    message.to_lowercase().contains("unexpected status 401")
 }
 
 /// The refusal of a spawn once the shutdown has begun (`recovery.rs` types it).
@@ -550,6 +670,22 @@ pub const SIGN_IN_REQUIRED: &str = "agent.sign_in_required";
 /// usable sign-in (cursor-agent's "Authentication required").
 pub const ACP_AUTH_REQUIRED: i64 = -32000;
 
+/// Reports a delivered API key refusal as a connection problem. The provider
+/// name comes from the credential type, and raw provider details are dropped.
+pub(crate) fn start_connection_key(e: &mut RpcError, provider: &str) -> bool {
+    let detail = e.message.to_ascii_lowercase();
+    if crate::turn_errors::says_unreachable(&detail)
+        || crate::turn_errors::model_not_available(&detail)
+        || !(says_api_key(&detail)
+            || ["401", "403"].iter().any(|status| crate::turn_errors::has_status(&detail, status)))
+    {
+        return false;
+    }
+    e.message = format!("Your {provider} key was refused. Replace it in Settings > Models.");
+    e.data = Some(json!({"reason": "credentials.key_refused", "provider": provider}));
+    true
+}
+
 /// Type `e`, the agent's own answer to `session/new` for `harness`, as a missing or expired
 /// sign-in when it is one: ACP's `auth_required`, a sign-in failure [`auth_kind`] knows, or an
 /// agent's own "API key missing" or "Authentication required". It gains `reason`
@@ -632,6 +768,6 @@ pub fn spawn_failed(e: &anyhow::Error, harness: &str, program: &str, cwd: &Path)
     }))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "recovery_tests.rs"]
 mod tests;

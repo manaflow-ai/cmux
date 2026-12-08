@@ -1,65 +1,301 @@
-//! Clipboard text sync (cap `clipboard.text`): the `clipboard` control message's parts,
-//! the sender that splits a text into them and paces them, and the receiver that joins
-//! them, for the host and the viewer alike. No I/O; every time is the caller's clock.
+//! Clipboard sync (caps `clipboard.text` and `clipboard.media`): the `clipboard` control
+//! message's parts, the sender that splits an item into them and paces them, and the receiver
+//! that joins them, for the host and the viewer alike. No I/O; every time is the caller's clock.
+//!
+//! An item is a text, a PNG image or a list of files ([`ClipboardItem`]). A text travels as
+//! itself; an image or files (only between peers that both list `clipboard.media`) travel as
+//! base64 of the item's bytes ([`ClipboardItem::encode`]) in a message with a `kind`, so a
+//! peer that knows only text never sees them.
 //!
 //! One control record must fit one sealed packet of the secure link (a Noise message is at
 //! most 65535 bytes) and every record waits in the link's window of 128 unacknowledged
-//! records, whose overflow ends the session. So a text travels in parts whose JSON-escaped
-//! text is at most [`MAX_PART_ENCODED`] bytes, at most one part per [`PART_INTERVAL_US`],
-//! and a newer text drops the unsent parts of an older one. A text over
-//! [`MAX_CLIPBOARD_TEXT`] bytes is refused whole and counted, never truncated.
+//! records, whose overflow ends the session. So an item travels in parts whose JSON-escaped
+//! payload is at most [`MAX_PART_ENCODED`] bytes, at most one part per [`PART_INTERVAL_US`],
+//! and a newer item drops the unsent parts of an older one. A text over
+//! [`MAX_CLIPBOARD_TEXT`] bytes, or an image or files over [`MAX_CLIPBOARD_MEDIA`], is refused
+//! whole and counted, never truncated.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+
 /// Largest clipboard text, in UTF-8 bytes (1 MiB, the stream carrier's frame limit).
 pub const MAX_CLIPBOARD_TEXT: usize = 1 << 20;
-/// Largest JSON-escaped text in one part: with the rest of the message the record stays
+/// Largest image, or files together, in bytes (16 MiB: a Retina screenshot is 2 to 8 MiB; at
+/// the part pace 16 MiB takes about 14 s).
+pub const MAX_CLIPBOARD_MEDIA: usize = 16 << 20;
+/// Most files in one copy.
+pub const MAX_CLIPBOARD_FILES: usize = 64;
+/// Longest file name, in UTF-8 bytes (the common file system limit).
+pub const MAX_FILE_NAME: usize = 255;
+/// Largest JSON-escaped payload in one part: with the rest of the message the record stays
 /// near the size of a `cursor_shape` record, far under one link packet.
 pub const MAX_PART_ENCODED: usize = 16 * 1024;
 /// Least time between two parts of one sender (at most 1.6 MB/s of escaped text; at a
 /// 300 ms round trip about 30 parts wait for their acknowledgement, a quarter of the window).
 pub const PART_INTERVAL_US: u64 = 10_000;
 
+/// The `kind` of a PNG image part.
+pub const KIND_PNG: &str = "image/png";
+/// The `kind` of a files part.
+pub const KIND_FILES: &str = "files";
+
+/// Largest encoded files item: the files' bytes and one header per file.
+const MAX_FILES_ENCODED: usize =
+    MAX_CLIPBOARD_MEDIA + MAX_CLIPBOARD_FILES * (2 + MAX_FILE_NAME + 8);
+/// Largest base64 payload of a media item.
+const MAX_MEDIA_PAYLOAD: usize = MAX_FILES_ENCODED.div_ceil(3) * 4;
+
+/// One file of a copy: its name (no directory) and its bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ClipboardFile {
+    pub name: String,
+    pub data: Vec<u8>,
+}
+
+/// What a clipboard holds, as it travels.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ClipboardItem {
+    Text(String),
+    /// A PNG image's bytes.
+    Png(Vec<u8>),
+    /// Regular files, in the order copied (directories are not sent).
+    Files(Vec<ClipboardFile>),
+}
+
+/// Why an item could not be encoded or decoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemError {
+    TooLarge,
+    Invalid,
+}
+
+impl ClipboardItem {
+    /// The message's `kind`: `None` for a text.
+    pub fn kind(&self) -> Option<&'static str> {
+        match self {
+            Self::Text(_) => None,
+            Self::Png(_) => Some(KIND_PNG),
+            Self::Files(_) => Some(KIND_FILES),
+        }
+    }
+
+    /// Whether this item needs the `clipboard.media` cap.
+    pub fn is_media(&self) -> bool {
+        self.kind().is_some()
+    }
+
+    /// Bytes this item counts against its bound.
+    pub fn size(&self) -> usize {
+        match self {
+            Self::Text(t) => t.len(),
+            Self::Png(p) => p.len(),
+            Self::Files(f) => f.iter().map(|f| f.data.len()).sum(),
+        }
+    }
+
+    /// Whether the item is within its bound (text, or media and file count and names).
+    pub fn check(&self) -> Result<(), ItemError> {
+        match self {
+            Self::Text(t) if t.len() > MAX_CLIPBOARD_TEXT => Err(ItemError::TooLarge),
+            Self::Text(_) => Ok(()),
+            Self::Png(p) if p.len() > MAX_CLIPBOARD_MEDIA => Err(ItemError::TooLarge),
+            Self::Png(p) if p.is_empty() => Err(ItemError::Invalid),
+            Self::Png(_) => Ok(()),
+            Self::Files(files) => {
+                if files.is_empty() || files.len() > MAX_CLIPBOARD_FILES {
+                    return Err(if files.is_empty() {
+                        ItemError::Invalid
+                    } else {
+                        ItemError::TooLarge
+                    });
+                }
+                if self.size() > MAX_CLIPBOARD_MEDIA {
+                    return Err(ItemError::TooLarge);
+                }
+                if files.iter().any(|f| safe_file_name(&f.name).as_deref() != Some(f.name.as_str()))
+                {
+                    return Err(ItemError::Invalid);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The bytes a media item travels as (before base64): a PNG as is; files as, per file, a
+    /// big-endian u16 name length, the UTF-8 name, a big-endian u64 data length and the data.
+    /// `None` for a text.
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Text(_) => None,
+            Self::Png(p) => Some(p.clone()),
+            Self::Files(files) => {
+                let mut out = Vec::with_capacity(self.size() + files.len() * 64);
+                for f in files {
+                    let name = f.name.as_bytes();
+                    out.extend_from_slice(&(name.len() as u16).to_be_bytes());
+                    out.extend_from_slice(name);
+                    out.extend_from_slice(&(f.data.len() as u64).to_be_bytes());
+                    out.extend_from_slice(&f.data);
+                }
+                Some(out)
+            }
+        }
+    }
+
+    /// The media item of `kind` from its bytes ([`Self::encode`]), checked against the bounds.
+    /// Names are checked ([`safe_file_name`]) and a repeated name gets a ` 2`, ` 3` suffix.
+    pub fn decode(kind: &str, bytes: Vec<u8>) -> Result<Self, ItemError> {
+        let item = match kind {
+            KIND_PNG => Self::Png(bytes),
+            KIND_FILES => Self::Files(decode_files(&bytes)?),
+            _ => return Err(ItemError::Invalid),
+        };
+        item.check()?;
+        Ok(item)
+    }
+}
+
+fn decode_files(mut bytes: &[u8]) -> Result<Vec<ClipboardFile>, ItemError> {
+    fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Result<&'a [u8], ItemError> {
+        if bytes.len() < n {
+            return Err(ItemError::Invalid);
+        }
+        let (head, rest) = bytes.split_at(n);
+        *bytes = rest;
+        Ok(head)
+    }
+    let mut files: Vec<ClipboardFile> = Vec::new();
+    let mut total = 0usize;
+    while !bytes.is_empty() {
+        if files.len() == MAX_CLIPBOARD_FILES {
+            return Err(ItemError::TooLarge);
+        }
+        let name_len =
+            u16::from_be_bytes(take(&mut bytes, 2)?.try_into().map_err(|_| ItemError::Invalid)?);
+        let name = std::str::from_utf8(take(&mut bytes, usize::from(name_len))?)
+            .map_err(|_| ItemError::Invalid)?;
+        let name = safe_file_name(name).ok_or(ItemError::Invalid)?;
+        let len =
+            u64::from_be_bytes(take(&mut bytes, 8)?.try_into().map_err(|_| ItemError::Invalid)?);
+        let len = usize::try_from(len).map_err(|_| ItemError::TooLarge)?;
+        total = total.saturating_add(len);
+        if total > MAX_CLIPBOARD_MEDIA {
+            return Err(ItemError::TooLarge);
+        }
+        let data = take(&mut bytes, len)?.to_vec();
+        let name = unique_name(&files, name);
+        files.push(ClipboardFile { name, data });
+    }
+    Ok(files)
+}
+
+/// `name` with ` 2`, ` 3`, ... before its extension until no file in `files` has it.
+fn unique_name(files: &[ClipboardFile], name: String) -> String {
+    if !files.iter().any(|f| f.name == name) {
+        return name;
+    }
+    let (stem, ext) = name
+        .rfind('.')
+        .filter(|&i| i > 0)
+        .and_then(|i| name.split_at_checked(i))
+        .unwrap_or((name.as_str(), ""));
+    (2..)
+        .map(|n| format!("{stem} {n}{ext}"))
+        .find(|candidate| {
+            candidate.len() <= MAX_FILE_NAME && !files.iter().any(|f| &f.name == candidate)
+        })
+        .unwrap_or(name)
+}
+
+/// The name a received file may be written as, or `None` when it cannot be one: a single
+/// path component (no `/`, `\`, NUL or other control character), not `.` or `..`, not empty,
+/// at most [`MAX_FILE_NAME`] bytes. A sender sends only the last component of a path.
+pub fn safe_file_name(name: &str) -> Option<String> {
+    let ok = !name.is_empty()
+        && name.len() <= MAX_FILE_NAME
+        && name != "."
+        && name != ".."
+        && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control());
+    ok.then(|| name.to_owned())
+}
+
+/// Which item to send from what a clipboard offers. Files first (a Finder copy also carries
+/// the names as text and an icon as an image); then an image when the clipboard's first type
+/// is one (a screenshot, Safari's Copy Image) or there is no text; then text (an editor or a
+/// spreadsheet copy also carries a rendered image of the text, after it).
+pub fn preferred(
+    has_files: bool,
+    has_image: bool,
+    has_text: bool,
+    image_first: bool,
+) -> Option<PreferredKind> {
+    if has_files {
+        Some(PreferredKind::Files)
+    } else if has_image && (image_first || !has_text) {
+        Some(PreferredKind::Png)
+    } else if has_text {
+        Some(PreferredKind::Text)
+    } else {
+        None
+    }
+}
+
+/// What [`preferred`] picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreferredKind {
+    Text,
+    Png,
+    Files,
+}
+
 /// One `clipboard` control message (`control::Control::Clipboard`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardPart {
     pub seq: u64,
+    /// The text, or a slice of the media item's base64.
     pub text: String,
-    /// UTF-8 byte offset of `text` in the whole; `None` for a whole text in one part.
+    /// Byte offset of `text` in the whole payload; `None` for a whole payload in one part.
     pub offset: Option<u64>,
-    /// UTF-8 length of the whole text; `None` for a whole text in one part.
+    /// Byte length of the whole payload; `None` for a whole payload in one part.
     pub total: Option<u64>,
+    /// `None` for a text; [`KIND_PNG`] or [`KIND_FILES`] for media.
+    pub kind: Option<String>,
 }
 
-/// What [`ClipboardSync::offer`] did with a local text.
+/// What [`ClipboardSync::offer`] did with a local item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Offer {
     /// Queued as `seq`; its parts come out of [`ClipboardSync::next_part`].
     Queued(u64),
-    /// The same text both sides already have (the peer's own text coming back): not sent.
+    /// The same item both sides already have (the peer's own item coming back): not sent.
     Unchanged,
-    /// Over [`MAX_CLIPBOARD_TEXT`]: refused and counted in [`ClipboardSync::dropped`].
+    /// Over its bound: refused and counted in [`ClipboardSync::dropped`].
     TooLarge,
+    /// An image or files to a peer without `clipboard.media`, or a malformed item: not sent.
+    Unsupported,
 }
 
 /// Why a received part was dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartError {
-    /// The whole text would pass [`MAX_CLIPBOARD_TEXT`].
+    /// The whole item would pass its bound.
     TooLarge,
-    /// A part that does not continue the text being joined, or an older `seq`.
+    /// A part that does not continue the item being joined, or an older `seq`.
     OutOfOrder,
-    /// `offset` and `total` not both set, or the parts pass `total`.
+    /// `offset` and `total` not both set, the parts pass `total`, a `kind` this side did not
+    /// agree to, or a payload that does not decode.
     Invalid,
 }
 
-/// Counters of refused texts and parts (both directions).
+/// Counters of refused items and parts (both directions).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Dropped {
-    /// Local texts refused for size.
+    /// Local items refused for size.
     pub local_too_large: u64,
-    /// Received texts refused for size.
+    /// Received items refused for size.
     pub remote_too_large: u64,
     /// Received parts out of order or malformed.
     pub remote_invalid: u64,
@@ -67,36 +303,40 @@ pub struct Dropped {
 
 struct Outgoing {
     seq: u64,
-    text: String,
-    /// Bytes of `text` already sent.
+    kind: Option<&'static str>,
+    payload: String,
+    /// Bytes of `payload` already sent.
     sent: usize,
 }
 
 struct Joining {
     seq: u64,
+    kind: Option<String>,
     total: usize,
-    text: String,
+    payload: String,
 }
 
-/// One side's clipboard sync: what it sends and what it receives, and the text both sides
-/// last agreed on, so a text set from the peer is not sent back (no echo).
+/// One side's clipboard sync: what it sends and what it receives, and the item both sides
+/// last agreed on, so an item set from the peer is not sent back (no echo).
 #[derive(Default)]
 pub struct ClipboardSync {
+    /// Both sides listed `clipboard.media`: images and files may go both ways.
+    media: bool,
     next_seq: u64,
     outgoing: Option<Outgoing>,
     next_part_us: u64,
     joining: Option<Joining>,
     /// The highest `seq` received (whole or begun).
     last_remote_seq: u64,
-    /// Fingerprint of the text both sides have now (last sent or last received).
+    /// Fingerprint of the item both sides have now (last sent or last received).
     shared: Option<(usize, u64)>,
     dropped: Dropped,
 }
 
-fn fingerprint(text: &str) -> (usize, u64) {
+fn fingerprint(item: &ClipboardItem) -> (usize, u64) {
     let mut h = DefaultHasher::new();
-    text.hash(&mut h);
-    (text.len(), h.finish())
+    item.hash(&mut h);
+    (item.size(), h.finish())
 }
 
 /// Bytes `c` takes inside a JSON string as serde_json writes it.
@@ -123,24 +363,56 @@ fn part_len(text: &str, budget: usize) -> usize {
 }
 
 impl ClipboardSync {
+    /// A text-only sync (`clipboard.text`).
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The local clipboard now holds `text`: queue it for the peer, unless it is what both
-    /// sides already have. A newer text replaces an older one still being sent.
+    /// A sync that also carries images and files: both sides listed `clipboard.media`.
+    pub fn with_media(media: bool) -> Self {
+        Self { media, ..Self::default() }
+    }
+
+    /// Whether images and files may go both ways.
+    pub fn media(&self) -> bool {
+        self.media
+    }
+
+    /// The local clipboard now holds `text`: [`Self::offer_item`] of a text.
     pub fn offer(&mut self, text: &str) -> Offer {
         if text.len() > MAX_CLIPBOARD_TEXT {
             self.dropped.local_too_large += 1;
             return Offer::TooLarge;
         }
-        let print = fingerprint(text);
+        self.offer_item(ClipboardItem::Text(text.to_owned()))
+    }
+
+    /// The local clipboard now holds `item`: queue it for the peer, unless it is what both
+    /// sides already have. A newer item replaces an older one still being sent.
+    pub fn offer_item(&mut self, item: ClipboardItem) -> Offer {
+        match item.check() {
+            Ok(()) => {}
+            Err(ItemError::TooLarge) => {
+                self.dropped.local_too_large += 1;
+                return Offer::TooLarge;
+            }
+            Err(ItemError::Invalid) => return Offer::Unsupported,
+        }
+        if item.is_media() && !self.media {
+            return Offer::Unsupported;
+        }
+        let print = fingerprint(&item);
         if self.shared == Some(print) {
             return Offer::Unchanged;
         }
         self.shared = Some(print);
         self.next_seq += 1;
-        self.outgoing = Some(Outgoing { seq: self.next_seq, text: text.to_owned(), sent: 0 });
+        let kind = item.kind();
+        let payload = match item {
+            ClipboardItem::Text(text) => text,
+            media => B64.encode(media.encode().unwrap_or_default()),
+        };
+        self.outgoing = Some(Outgoing { seq: self.next_seq, kind, payload, sent: 0 });
         Offer::Queued(self.next_seq)
     }
 
@@ -150,17 +422,18 @@ impl ClipboardSync {
             return None;
         }
         let out = self.outgoing.as_mut()?;
-        let rest = out.text.get(out.sent..).unwrap_or_default();
+        let rest = out.payload.get(out.sent..).unwrap_or_default();
         let len = part_len(rest, MAX_PART_ENCODED);
-        let whole = out.sent == 0 && len == out.text.len();
+        let whole = out.sent == 0 && len == out.payload.len();
         let part = ClipboardPart {
             seq: out.seq,
             text: rest.get(..len).unwrap_or_default().to_owned(),
             offset: (!whole).then_some(out.sent as u64),
-            total: (!whole).then_some(out.text.len() as u64),
+            total: (!whole).then_some(out.payload.len() as u64),
+            kind: out.kind.map(str::to_owned),
         };
         out.sent += len;
-        if out.sent >= out.text.len() {
+        if out.sent >= out.payload.len() {
             self.outgoing = None;
         }
         self.next_part_us = now_us.saturating_add(PART_INTERVAL_US);
@@ -172,27 +445,41 @@ impl ClipboardSync {
         self.outgoing.as_ref().map(|_| self.next_part_us)
     }
 
-    /// Drops the unsent parts of the text being sent (the session lost control). The peer
-    /// drops the begun text when the next one starts.
+    /// Drops the unsent parts of the item being sent (the session lost control). The peer
+    /// drops the begun item when the next one starts.
     pub fn cancel_outgoing(&mut self) {
         self.outgoing = None;
     }
 
-    /// Whether a text is still being sent.
+    /// Whether an item is still being sent.
     pub fn sending(&self) -> bool {
         self.outgoing.is_some()
     }
 
-    /// Takes one received part. `Ok(Some((seq, text)))` when it completes a text: set the
-    /// local clipboard to it. A completed text ends a local text still being sent (the
-    /// peer's is newer), so both sides end with the same text.
-    pub fn receive(&mut self, part: ClipboardPart) -> Result<Option<(u64, String)>, PartError> {
-        let result = self.join(part);
+    /// Takes one received part. `Ok(Some((seq, item)))` when it completes an item: set the
+    /// local clipboard to it. A completed item ends a local item still being sent (the
+    /// peer's is newer), so both sides end with the same item.
+    pub fn receive(
+        &mut self,
+        part: ClipboardPart,
+    ) -> Result<Option<(u64, ClipboardItem)>, PartError> {
+        let result = self.join(part).and_then(|done| match done {
+            None => Ok(None),
+            Some((seq, None, text)) => Ok(Some((seq, ClipboardItem::Text(text)))),
+            Some((seq, Some(kind), payload)) => {
+                let bytes = B64.decode(payload.as_bytes()).map_err(|_| PartError::Invalid)?;
+                match ClipboardItem::decode(&kind, bytes) {
+                    Ok(item) => Ok(Some((seq, item))),
+                    Err(ItemError::TooLarge) => Err(PartError::TooLarge),
+                    Err(ItemError::Invalid) => Err(PartError::Invalid),
+                }
+            }
+        });
         match &result {
             Err(PartError::TooLarge) => self.dropped.remote_too_large += 1,
             Err(_) => self.dropped.remote_invalid += 1,
-            Ok(Some((_, text))) => {
-                self.shared = Some(fingerprint(text));
+            Ok(Some((_, item))) => {
+                self.shared = Some(fingerprint(item));
                 self.outgoing = None;
             }
             Ok(None) => {}
@@ -200,62 +487,83 @@ impl ClipboardSync {
         result
     }
 
-    fn join(&mut self, part: ClipboardPart) -> Result<Option<(u64, String)>, PartError> {
-        let ClipboardPart { seq, text, offset, total } = part;
+    /// The bound on a payload of `kind`, or `None` for a kind this side did not agree to.
+    fn payload_bound(&self, kind: Option<&str>) -> Option<usize> {
+        match kind {
+            None => Some(MAX_CLIPBOARD_TEXT),
+            Some(KIND_PNG | KIND_FILES) if self.media => Some(MAX_MEDIA_PAYLOAD),
+            Some(_) => None,
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn join(
+        &mut self,
+        part: ClipboardPart,
+    ) -> Result<Option<(u64, Option<String>, String)>, PartError> {
+        let ClipboardPart { seq, text, offset, total, kind } = part;
+        match (offset, total) {
+            (None, None) | (Some(0), Some(_)) => {
+                if seq <= self.last_remote_seq {
+                    return Err(PartError::OutOfOrder);
+                }
+                self.last_remote_seq = seq;
+                self.joining = None;
+            }
+            (Some(_), Some(_)) => {}
+            _ => return Err(PartError::Invalid),
+        }
+        let Some(bound) = self.payload_bound(kind.as_deref()) else {
+            self.joining = None;
+            return Err(PartError::Invalid);
+        };
         match (offset, total) {
             (None, None) => {
-                if seq <= self.last_remote_seq {
-                    return Err(PartError::OutOfOrder);
-                }
-                self.last_remote_seq = seq;
-                self.joining = None;
-                if text.len() > MAX_CLIPBOARD_TEXT {
+                if text.len() > bound {
                     return Err(PartError::TooLarge);
                 }
-                Ok(Some((seq, text)))
+                Ok(Some((seq, kind, text)))
             }
             (Some(0), Some(total)) => {
-                if seq <= self.last_remote_seq {
-                    return Err(PartError::OutOfOrder);
-                }
-                self.last_remote_seq = seq;
-                self.joining = None;
                 let total = usize::try_from(total).unwrap_or(usize::MAX);
-                if total > MAX_CLIPBOARD_TEXT {
+                if total > bound {
                     return Err(PartError::TooLarge);
                 }
-                self.joining = Some(Joining { seq, total, text: String::new() });
-                self.append(seq, 0, text)
+                self.joining =
+                    Some(Joining { seq, kind: kind.clone(), total, payload: String::new() });
+                self.append(seq, 0, kind, text)
             }
-            (Some(offset), Some(_)) => self.append(seq, offset, text),
+            (Some(offset), Some(_)) => self.append(seq, offset, kind, text),
             _ => Err(PartError::Invalid),
         }
     }
 
+    #[allow(clippy::type_complexity)]
     fn append(
         &mut self,
         seq: u64,
         offset: u64,
+        kind: Option<String>,
         text: String,
-    ) -> Result<Option<(u64, String)>, PartError> {
+    ) -> Result<Option<(u64, Option<String>, String)>, PartError> {
         let Some(joining) = self.joining.as_mut() else { return Err(PartError::OutOfOrder) };
-        if joining.seq != seq || joining.text.len() as u64 != offset {
+        if joining.seq != seq || joining.payload.len() as u64 != offset || joining.kind != kind {
             self.joining = None;
             return Err(PartError::OutOfOrder);
         }
-        if joining.text.len() + text.len() > joining.total {
+        if joining.payload.len() + text.len() > joining.total {
             self.joining = None;
             return Err(PartError::Invalid);
         }
-        joining.text.push_str(&text);
-        if joining.text.len() < joining.total {
+        joining.payload.push_str(&text);
+        if joining.payload.len() < joining.total {
             return Ok(None);
         }
-        let done = self.joining.take().map(|j| (j.seq, j.text));
+        let done = self.joining.take().map(|j| (j.seq, j.kind, j.payload));
         Ok(done)
     }
 
-    /// Counts a local text the caller refused for size before offering it.
+    /// Counts a local item the caller refused for size before offering it.
     pub fn note_local_too_large(&mut self) {
         self.dropped.local_too_large += 1;
     }
@@ -265,7 +573,7 @@ impl ClipboardSync {
         self.dropped.remote_invalid += 1;
     }
 
-    /// Refused texts and parts so far.
+    /// Refused items and parts so far.
     pub fn dropped(&self) -> Dropped {
         self.dropped
     }

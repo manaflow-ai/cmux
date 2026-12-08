@@ -41,29 +41,21 @@ pub fn spawn_effort(m: &SessionMeta) -> Option<String> {
     current_effort(m).or_else(|| m.effort_request.clone())
 }
 
+pub use crate::model_catalog::{EFFORT_OPTION_IDS, effort_option_id};
+
 /// The option id a harness uses for thinking effort, given the name a
 /// client asked for. `effort` is the portable name; Codex calls it
-/// `reasoning_effort`.
+/// `reasoning_effort`, Antigravity `thinking_level`.
 pub fn resolve_config_id(m: &SessionMeta, id: &str) -> String {
-    let ids: Vec<String> = m
-        .config_options
-        .as_deref()
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|o| o.get("id").and_then(Value::as_str).map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    if ids.iter().any(|x| x == id) {
+    let options: &[Value] =
+        m.config_options.as_deref().and_then(Value::as_array).map_or(&[], Vec::as_slice);
+    if options.iter().any(|o| o.get("id").and_then(Value::as_str) == Some(id)) {
         return id.to_owned();
     }
-    if matches!(id, "effort" | "thinking" | "reasoning" | "reasoning_effort") {
-        for cand in ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level"] {
-            if ids.iter().any(|x| x == cand) {
-                return cand.to_owned();
-            }
-        }
+    if matches!(id, "effort" | "thinking" | "reasoning" | "reasoning_effort")
+        && let Some(found) = effort_option_id(options)
+    {
+        return found;
     }
     id.to_owned()
 }

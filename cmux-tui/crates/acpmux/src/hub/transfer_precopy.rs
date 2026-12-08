@@ -141,7 +141,7 @@ impl Hub {
         base: Option<&Value>,
         keep_turns: Option<u64>,
     ) -> Result<Value, RpcError> {
-        if let Some(to) = session.meta().moved_to {
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(super::moved_error(&to));
         }
         self.refuse_while_history_awaited(session)?;
@@ -813,7 +813,10 @@ impl Hub {
             crate::config::private_state_dir(&dir)?;
             crate::config::private_state_dir(&events)?;
             let segment = events.join("000000.ndjson");
-            anyhow::ensure!(!segment.exists(), "chat {id} has a segment 000000 already");
+            anyhow::ensure!(
+                !segment.exists() && !crate::store::cold_segments::idx_path(&dir, 0).exists(),
+                "chat {id} has a segment 000000 already"
+            );
             // The receive keeps its own name for the file until it goes: a finish tried again
             // after a failed import finds it.
             let linked = crate::home_fs::hard_link(file, &segment).is_ok();

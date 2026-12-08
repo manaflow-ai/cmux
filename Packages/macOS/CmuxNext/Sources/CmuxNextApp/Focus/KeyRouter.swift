@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextTerminal
 import CmuxNextFocus
+import CmuxNextPopups
 /// The one key dispatcher (plans/cmux-next/keybindings.md section 4,
 /// focus.md section 5). It decides every key-down of every cmux window in
 /// `CmuxApplication.sendEvent` (``interceptKeyDown(_:in:heldBefore:)``), before any
@@ -145,11 +146,9 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             }
         }
         // The code editor's Cmd-[ / Cmd-] are outdent and indent (Monaco), not page Back / Forward.
+        // Anywhere else but a web page they do nothing, also on a page with its own history: Go Back
+        // and Go Forward are Opt-Cmd-, / Opt-Cmd-. only (Lawrence 2026-12-02).
         guard !context.bits.contains(.codeEditorFocused), consumesBrowserOnlyChord(event, focus: focus) else { return .deliver }
-        // On a page with its own history, Cmd-[ / Cmd-] are Go Back / Go Forward (history.md 4.2b).
-        if facts.showsPageHistory, let id = BrowserChordTable.pageHistoryAction(for: event, registry: registry) {
-            return .run(Candidate(id: id, tier: registry.keyTier(for: id), source: .registry(argument: nil)))
-        }
         return .consume
     }
 
@@ -319,27 +318,22 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     /// binding table decides, with the popup's own context (a browser page,
     /// its omnibar while editing; no main-window focus), and the popup takes
     /// the keys that act on it. A close action (Cmd-W) closes the popup,
-    /// never the opener's tab; Focus Location Bar / Focus Address Bar
-    /// (Cmd-L) reach the popup's omnibar, never the opener's. Other keys
-    /// (Opt-Cmd-F: Search All Windows) go on as before.
+    /// never the opener's tab; the popup runs Cmd-L, Back, Forward, Reload
+    /// (``BrowserPopupWindow/perform(command:)``; a sign-in window too). Other
+    /// keys (Opt-Cmd-F: Search All Windows) go on as before.
     private func routesPopupKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
-        guard let services, let popup = services.popups.window(containing: window), Self.isChord(event.modifierFlags) else { return false }
+        guard let services, let popup = services.popups.window(containing: window) ?? BrowserPopupWindow.containing(window),
+              Self.isChord(event.modifierFlags) else { return false }
         var bits = registry.context.subtracting(ActionContext.focusBits).union(.browserFocused)
         if popup.addressBar.isEditing { bits.insert(.omnibarFocused) }
         var context = KeyContext(bits: bits)
         context[KeyContext.windowKind] = .string(KeyContext.WindowKindValue.browserPopup)
         guard let winner = resolve(event, context: context) else { return false }
-        if WindowKeyTable.isClose(winner.command) {
+        if WindowKeyTable.isClose(winner.command), services.popups.window(containing: window) != nil {
             services.popups.close(popup.page)
             return true
         }
-        switch winner.command {
-        case "focusLocation", "focusBrowserAddressBar":
-            popup.focusAddressBar()
-            return true
-        default:
-            return false
-        }
+        return popup.perform(command: winner.command.rawValue)
     }
 
     /// Printable keys typed before a page could take them, and the page

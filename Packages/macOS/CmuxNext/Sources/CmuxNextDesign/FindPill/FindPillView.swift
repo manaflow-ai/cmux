@@ -33,16 +33,10 @@ public final class FindPillView: NSView {
     /// policy beside the shared find field so terminal and browser pills get the same treatment.
     public static func shouldForwardArrowKeyDown(keyCode: UInt16, flags: NSEvent.ModifierFlags,
                                                  hasMarkedText: Bool) -> Bool {
+        // The rule is cmux-design-core's `overlay.findForwardsArrow`; a non-arrow never asks.
         guard !hasMarkedText, (123...126).contains(keyCode) else { return false }
-        let normalizedFlags = flags
-            .intersection(.deviceIndependentFlagsMask)
-            .subtracting([.numericPad, .function, .capsLock])
-        switch normalizedFlags {
-        case [], [.shift], [.option], [.option, .shift], [.command], [.command, .shift]:
-            return true
-        default:
-            return false
-        }
+        let request = ArrowRequest(keyCode: keyCode, flags: Self.flagNames(flags), hasMarkedText: hasMarkedText)
+        return DesignCore.value("overlay.findForwardsArrow", request, as: Bool.self, else: false)
     }
 
     /// Whether `responder` is the field editor currently editing this pill's query.
@@ -103,6 +97,7 @@ public final class FindPillView: NSView {
     private(set) var showsNoMatches = false
     /// The pill is shown or fading in (it stays unhidden while fading out).
     public private(set) var isPresented = false
+    private var fadeGeneration = 0
 
     /// - Parameters:
     ///   - labels: The localized placeholder and button labels; a nil ``FindPillLabels/matchCase``
@@ -280,7 +275,9 @@ public final class FindPillView: NSView {
             superview?.needsLayout = true // hosts frame the pill to its fitting width
         }
         showsNoMatches = noMatches
-        let enabled = canStep ?? (!text.isEmpty && !noMatches)
+        let enabled = DesignCore.value("overlay.findStepsEnabled",
+                                       StepsRequest(text: text, noMatches: noMatches, canStep: canStep),
+                                       as: Bool.self, else: canStep ?? true)
         for button in stepButtons where button.isEnabled != enabled { button.isEnabled = enabled }
         applyColors()
     }
@@ -302,13 +299,15 @@ public final class FindPillView: NSView {
     public func setPresented(_ presented: Bool) {
         guard presented != isPresented else { return }
         isPresented = presented
+        fadeGeneration &+= 1
+        let gen = fadeGeneration
         if presented {
             isHidden = false
             Motion.overlays.animate(.fadeIn, in: self) { animator().alphaValue = 1 }
         } else {
             Motion.overlays.animate(.fadeOut, in: self, { animator().alphaValue = 0 }, completion: { [weak self] in
-                // Reopened while fading out: stay visible.
-                guard let self, !self.isPresented else { return }
+                // Reopened (or closed again) while fading out: leave the newer fade alone.
+                guard let self, self.fadeGeneration == gen, !self.isPresented else { return }
                 self.isHidden = true
             })
         }

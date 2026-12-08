@@ -99,7 +99,6 @@ public final class AgentUnsentDrafts {
         model.tabKey = { key() }
         let slotted = { [weak self] in self?.slot(key(), machine: machine()) ?? key() }
         model.onUnsentDraft = { [weak self] text in self?.typed(text, for: slotted()) }
-        model.onCloudStartQueue = { [weak self] text in self?.queue(text, for: slotted()) }
         model.onNewChatLeftover = { [weak self] text in
             guard let self, let window = window(ofSlot: slotted()) else { return }
             leave(text, inWindow: window)
@@ -107,12 +106,6 @@ public final class AgentUnsentDrafts {
         model.onNewChatLeftoverTaken = { [weak self] text in
             guard let self, let window = window(ofSlot: slotted()) else { return }
             tookLeftover(text, inWindow: window)
-        }
-        // A New Tab page the host gave no leftover (the first page of a workspace, a restored one)
-        // reads its window's as its context reaches it.
-        model.newChatLeftoverDraft = { [weak self] in
-            guard let self, let window = window(ofSlot: slotted()) else { return nil }
-            return leftover(inWindow: window)
         }
         let started = model.onSessionChange
         model.onSessionChange = { [weak self] session in

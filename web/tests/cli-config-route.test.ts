@@ -12,7 +12,7 @@ const testEnvironment = {
   NEXT_PUBLIC_STACK_API_URL: "https://stack.example.test/api/v1",
   NEXT_PUBLIC_STACK_PROJECT_ID: "test-stack-project-id",
   NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: "test-stack-publishable-key",
-  SUBROUTER_HOSTED_URL: "https://subrouter.example.test",
+  SUBROUTER_HOSTED_URL: "https://model-pool.example.test",
   VERCEL_ENV: "preview",
 } satisfies Record<CliConfigEnvKey, string>;
 
@@ -88,7 +88,7 @@ describe("CLI config route", () => {
     });
   });
 
-  test("publishes CodeRouter and the hosted Subrouter POST contract", async () => {
+  test("publishes CodeRouter and the hosted model pool gateway POST contract", async () => {
     await withCliConfigEnvironment(testEnvironment, async () => {
       const response = GET(new Request("https://cmux.com/api/cli/config"));
       expect(response.status).toBe(200);
@@ -114,6 +114,10 @@ describe("CLI config route", () => {
             "https://cmux.com/api/coderouter/organizations",
           apiKeysSelfUrl: "https://cmux.com/api/coderouter/api-keys/self",
           openaiBaseUrl: "https://cmux.com/v1",
+        },
+        modelPool: {
+          url: testEnvironment.SUBROUTER_HOSTED_URL,
+          exchangeUrl: "https://cmux.com/api/subrouter/tenant-exchange",
         },
         subrouter: {
           url: testEnvironment.SUBROUTER_HOSTED_URL,
@@ -149,6 +153,8 @@ describe("CLI config route", () => {
       expect(body).toHaveProperty("auth");
       expect(body).toHaveProperty("coderouter");
       expect(body).toHaveProperty("subrouter");
+      expect(body).toHaveProperty("modelPool");
+      expect(body.modelPool).toEqual(body.subrouter);
     });
   });
 
@@ -216,7 +222,7 @@ describe("CLI config route", () => {
     );
   });
 
-  test("omits the hosted Subrouter when it isn't configured", async () => {
+  test("omits the hosted model pool gateway when it isn't configured", async () => {
     await withCliConfigEnvironment(
       { ...testEnvironment, SUBROUTER_HOSTED_URL: undefined, VERCEL_ENV: "production" },
       async () => {
@@ -224,13 +230,14 @@ describe("CLI config route", () => {
         expect(response.status).toBe(200);
         const body = await response.json();
         expect(body).not.toHaveProperty("subrouter");
+        expect(body).not.toHaveProperty("modelPool");
       },
     );
   });
 
-  test("returns 503 for an invalid hosted Subrouter URL", async () => {
+  test("returns 503 for an invalid hosted model pool gateway URL", async () => {
     await withCliConfigEnvironment(
-      { ...testEnvironment, SUBROUTER_HOSTED_URL: "http://subrouter.example.test" },
+      { ...testEnvironment, SUBROUTER_HOSTED_URL: "http://model-pool.example.test" },
       async () => {
         const response = GET(new Request("https://cmux.com/api/cli/config"));
         expect(response.status).toBe(503);

@@ -86,6 +86,12 @@ test("an unsent Cloud chat has Cloud sources and an unsent Mac chat has local fo
     kind: "localFolders",
     addFolder: true,
   });
+  // Cloud picked on a page of this Mac: Folder on this Mac is offered beside the repositories (a folder of this
+  // Mac goes to Cloud as itself); never without this Mac's list, nor once the start is out.
+  const listsThisMac = { ...preStart, cloudStartOut: false, cloudListsThisMac: true };
+  expect(folderMenu(listsThisMac)).toEqual({ kind: "cloudSources", addFolder: true });
+  expect(folderMenu({ ...listsThisMac, localChoices: false }).addFolder).toBe(false);
+  expect(folderMenu({ ...listsThisMac, cloudStartOut: true }).addFolder).toBe(false);
   expect(folderMenu({ ...preStart, cloudStartOut: true })).toEqual({ kind: "label", addFolder: false });
   // A started chat on this Mac keeps Add folder… (a new chat in a folder this Mac's panel picks).
   expect(
@@ -121,6 +127,8 @@ test("a DEV build's own agent-home folder is no project either (cmux#53226)", ()
   expect(
     isAgentHome("/Users/me/Library/Application Support/cmux/agent-home/398db4c1-a9ba-45ec-945f-c764b1d2cab6"),
   ).toBe(true);
+  // NIGHTLY's own (persona walk P1 step 0a082d21: shown as a stale folder, not "No folder").
+  expect(isAgentHome("/Users/me/Library/Application Support/cmux-next/agent-home/home")).toBe(true);
   // A project that only names the words elsewhere stays one.
   expect(isAgentHome("/Users/me/code/agent-home")).toBe(false);
   expect(isAgentHome("/Users/me/Library/Application Support/cmux-next/agent-home-notes")).toBe(false);
