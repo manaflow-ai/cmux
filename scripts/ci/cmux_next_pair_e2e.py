@@ -3395,46 +3395,70 @@ ACL_WRITE_RIGHTS = ("write", "append", "add_file", "add_subdirectory", "delete",
                     "writeextattr", "writesecurity", "chown")
 
 
-def writable_acl_ancestor(path, run=subprocess.run):
-    """The first existing folder at or above `path` whose extended ACL allows a write (`ls -lde`), or None. acpmux checks
-    each ancestor of a state folder for one (config.rs `validate_private_state_ancestors`) and refuses to start."""
-    probe = os.path.abspath(path)
-    while not os.path.lexists(probe) and probe != os.path.dirname(probe):
-        probe = os.path.dirname(probe)
-    folders = []
-    while True:
-        folders.append(probe)
-        if probe == os.path.dirname(probe):
-            break
-        probe = os.path.dirname(probe)
+def unsafe_state_ancestor(path, run=subprocess.run, lstat=os.lstat, uid=None):
+    """(folder, why) for the first existing folder at or above `path` (and above its real path) that acpmux refuses
+    as an ancestor of a state folder, or (None, None). acpmux's `validate_private_state_ancestors` (config.rs) refuses
+    each of: an owner other than this user or root; a folder group or other may write that is not sticky; an
+    extended ACL entry that allows a write (`ls -lde`). Then the daemon exits before it is ready, ten times, and the
+    app's start cap says "it stopped too often". Two fleet layouts did it: an owned worker's step HOME holds a
+    writable ACL (cmux28, step aead92fb), and an AWS Mac's `/Volumes/ephemeral0` is 0777 without the sticky bit
+    (aws-m4pro-9, step 07ba98b3)."""
+    uid = os.getuid() if uid is None else uid
+
+    def exists(folder):
+        try:
+            lstat(folder)
+            return True
+        except OSError:
+            return False
+
+    def chain(start):
+        probe = os.path.abspath(start)
+        while not exists(probe) and probe != os.path.dirname(probe):
+            probe = os.path.dirname(probe)
+        out = [probe]
+        while probe != os.path.dirname(probe):
+            probe = os.path.dirname(probe)
+            out.append(probe)
+        return out
+
+    folders = chain(path)
+    folders += [f for f in chain(os.path.realpath(folders[0])) if f not in folders]
     for folder in folders:
+        try:
+            st = lstat(folder)
+        except OSError:
+            continue
+        if st.st_uid not in (uid, 0):
+            return folder, f"{folder} is owned by another user (uid {st.st_uid})"
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & 0o022 and not st.st_mode & 0o1000:
+            return folder, f"{folder} is a non-sticky writable folder ({st.st_mode & 0o7777:04o})"
         listed = run(["/bin/ls", "-lde", folder], capture_output=True, text=True)
         for line in (listed.stdout or "").splitlines()[1:]:
             words = set(re.split(r"[\s:,]+", line.strip().lower()))
             if "allow" in words and words & set(ACL_WRITE_RIGHTS):
-                return folder
-    return None
+                return folder, f"{folder} has a writable extended ACL"
+    return None, None
 
 
-def choose_acpmux_root(hold, run=subprocess.run, platform=None, environ=None, mkdtemp=tempfile.mkdtemp):
+def choose_acpmux_root(hold, run=subprocess.run, platform=None, environ=None, mkdtemp=tempfile.mkdtemp,
+                       lstat=os.lstat):
     """(root, why, made): the acpmux root this run's Mac app gets (CMUX_NEXT_ACPMUX_ROOT; the app hands its daemon
-    ACPMUX_HOME below it, so both use the one root). HOME's `.acpmux` (app_acpmux_root), unless a folder at or above
-    it holds a writable extended ACL: acpmux refuses every state folder below such a folder, and no clearing below
-    HOME removes an entry HOME itself holds. An owned worker's step HOME has one (cmux28, step aead92fb:
-    `.acpmux/builds has a writable extended ACL`, the daemon exited before it was ready ten times, and the app's
-    start cap said "it stopped too often"); that run then gets a new 0700 folder under /private/tmp (`made`: the
-    rig removes it). A hold keeps HOME's root: its pairs share it across holds."""
+    ACPMUX_HOME below it, so both use the one root). HOME's `.acpmux` (app_acpmux_root), unless acpmux refuses a
+    folder at or above it (unsafe_state_ancestor): no change below HOME fixes a folder above it. That run then gets
+    a new 0700 folder under /private/tmp (root-owned and sticky, which acpmux accepts; `made`: the rig removes
+    it). A hold keeps HOME's root: its pairs share it across holds."""
     environ = os.environ if environ is None else environ
     platform = sys.platform if platform is None else platform
     home_root = app_acpmux_root({k: v for k, v in environ.items() if k != ACPMUX_ROOT_ENV})
     if hold or platform != "darwin":
         return home_root, "HOME's", False
-    blocked = writable_acl_ancestor(home_root, run=run)
+    blocked, why = unsafe_state_ancestor(home_root, run=run, lstat=lstat)
     if not blocked:
-        return home_root, "HOME's (no writable ACL at or above it)", False
+        return home_root, "HOME's (acpmux accepts every folder at or above it)", False
     root = mkdtemp(prefix="pair-acpmux-", dir="/private/tmp")
     os.chmod(root, 0o700)
-    return root, f"a new private folder: {blocked} has a writable extended ACL", True
+    return root, f"a new private folder: {why}", True
 
 
 def private_acpmux_root(root=None, run=subprocess.run, platform=None):

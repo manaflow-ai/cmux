@@ -604,18 +604,60 @@ class PrivateAcpmuxRoot(unittest.TestCase):
                 return tempfile.mkdtemp(prefix=prefix, dir=work)
 
             env = {"HOME": home}
-            self.assertEqual(PAIR.writable_acl_ancestor(os.path.join(home, ".acpmux"), run=run), home)
-            root, why, owned = PAIR.choose_acpmux_root(False, run=run, platform="darwin", environ=env, mkdtemp=mkdtemp)
+            ok = lambda path: os.stat_result((0o40755, 0, 0, 0, os.getuid(), 0, 0, 0, 0, 0))
+            got = PAIR.unsafe_state_ancestor(os.path.join(home, ".acpmux"), run=run, lstat=ok)
+            self.assertEqual(got, (home, f"{home} has a writable extended ACL"))
+            root, why, owned = PAIR.choose_acpmux_root(False, run=run, platform="darwin", environ=env, mkdtemp=mkdtemp,
+                                                       lstat=ok)
             self.assertTrue(owned)
             self.assertEqual(made, [("pair-acpmux-", "/private/tmp")])
             self.assertIn(f"{home} has a writable extended ACL", why)
             self.assertEqual(os.stat(root).st_mode & 0o777, 0o700)
             # No ACL: HOME's root, as before; a hold always keeps HOME's.
             clean = lambda argv, **_: subprocess.CompletedProcess(argv, 0, "drwx------ 2 u g 64 x\n", "")
-            got = PAIR.choose_acpmux_root(False, run=clean, platform="darwin", environ=env)
+            got = PAIR.choose_acpmux_root(False, run=clean, platform="darwin", environ=env, lstat=ok)
             self.assertEqual((got[0], got[2]), (os.path.join(home, ".acpmux"), False))
             got = PAIR.choose_acpmux_root(True, run=run, platform="darwin", environ=env)
             self.assertEqual((got[0], got[2]), (os.path.join(home, ".acpmux"), False))
+
+    def test_a_non_sticky_writable_or_foreign_folder_above_home_moves_the_root(self):
+        # aws-m4pro-9, step 07ba98b3: `/Volumes/ephemeral0 is a non-sticky writable ancestor of the state
+        # directory`, ten daemon exits, then "it stopped too often". acpmux's other ancestor rule: the owner.
+        import os
+
+        clean = lambda argv, **_: subprocess.CompletedProcess(argv, 0, "drwxr-xr-x 2 u g 64 x\n", "")
+        me = os.getuid()
+        home = "/Volumes/ephemeral0/cmux-ci/fleet-worker/steps/07ba/home"
+
+        def lstat_with(bad, mode, owner=me):
+            def lstat(path):
+                if path.endswith("/.acpmux"):
+                    raise FileNotFoundError(path)
+                return os.stat_result(((mode if path == bad else 0o40755), 0, 0, 0, (owner if path == bad else me),
+                                       0, 0, 0, 0, 0))
+            return lstat
+
+        got = PAIR.unsafe_state_ancestor(home + "/.acpmux", run=clean, lstat=lstat_with("/Volumes/ephemeral0", 0o40777))
+        self.assertEqual(got, ("/Volumes/ephemeral0", "/Volumes/ephemeral0 is a non-sticky writable folder (0777)"))
+        # Sticky and writable (as /private/tmp is) passes; so does root as the owner.
+        sticky = lstat_with("/Volumes/ephemeral0", 0o41777, owner=0)
+        self.assertEqual(PAIR.unsafe_state_ancestor(home + "/.acpmux", run=clean, lstat=sticky), (None, None))
+        other = lstat_with("/Volumes", 0o40755, owner=me + 1)
+        self.assertEqual(PAIR.unsafe_state_ancestor(home + "/.acpmux", run=clean, lstat=other)[0], "/Volumes")
+        made = []
+
+        def mkdtemp(prefix, dir):
+            made.append(dir)
+            return tempfile.mkdtemp(prefix=prefix)
+
+        root, why, owned = PAIR.choose_acpmux_root(False, run=clean, platform="darwin", environ={"HOME": home},
+                                                   mkdtemp=mkdtemp, lstat=lstat_with("/Volumes/ephemeral0", 0o40777))
+        try:
+            self.assertTrue(owned)
+            self.assertEqual(made, ["/private/tmp"])
+            self.assertIn("non-sticky writable folder", why)
+        finally:
+            os.rmdir(root)
 
     def test_the_chosen_root_is_what_every_later_lookup_names(self):
         self.assertEqual(PAIR.app_acpmux_root({"HOME": "/h", PAIR.ACPMUX_ROOT_ENV: "/private/tmp/pair-acpmux-1"}),
