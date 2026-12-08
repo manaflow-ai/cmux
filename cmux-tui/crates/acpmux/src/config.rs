@@ -2143,6 +2143,21 @@ fn write_then_rename(
     Ok(())
 }
 
+/// Lane-only variables (`wt_space` lane env): a lane is a throwaway volume with its own HOME. A shared host
+/// process a lane's command starts (the daemon, the Codex pool keeper) must not keep them: cmux23 2026-12-08, a
+/// lane's `acpmux daemon run --take-over` became the host's daemon with HOME inside the lane's space, so the lane's
+/// 8 GiB image stayed mounted and written after the lane died.
+pub(crate) const LANE_ONLY_KEYS: [&str; 3] = ["LANE_SPACE", "LANE_SPACE_CAP_GIB", "LANE_REAL_HOME"];
+
+/// What a shared host process starts with instead of its starter's lane env: the keys to drop, and the real
+/// `HOME` (the lane env's `LANE_REAL_HOME`) when the starter is in a lane. `None` outside a lane: HOME stays.
+pub(crate) fn lane_env_reset(
+    get: impl Fn(&str) -> Option<String>,
+) -> (&'static [&'static str], Option<PathBuf>) {
+    let real = get("LANE_REAL_HOME").filter(|h| !h.is_empty() && Path::new(h).is_absolute());
+    (&LANE_ONLY_KEYS, real.map(PathBuf::from))
+}
+
 mod nested_env;
 pub(crate) use nested_env::inherited_caller_scoped_keys;
 #[cfg(windows)]
@@ -2258,3 +2273,22 @@ pub fn web_url_for_session(url: &str, session: &str) -> String {
 #[cfg(test)]
 #[path = "config_web_url_tests.rs"]
 mod web_url_tests;
+
+#[cfg(test)]
+mod lane_env_reset_tests {
+    use super::*;
+
+    #[test]
+    fn a_lane_starter_gives_the_real_home_and_drops_the_lane_keys() {
+        let env = |k: &str| (k == "LANE_REAL_HOME").then(|| "/Users/cmux".to_owned());
+        let (drop, home) = lane_env_reset(env);
+        assert_eq!(home, Some(PathBuf::from("/Users/cmux")));
+        assert!(drop.contains(&"LANE_SPACE") && drop.contains(&"LANE_REAL_HOME"));
+    }
+
+    #[test]
+    fn outside_a_lane_home_is_left_alone() {
+        assert_eq!(lane_env_reset(|_| None).1, None);
+        assert_eq!(lane_env_reset(|_| Some("relative".into())).1, None);
+    }
+}
