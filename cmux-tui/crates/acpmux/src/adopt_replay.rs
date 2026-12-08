@@ -432,32 +432,10 @@ fn claude_prompt(content: &Value) -> Option<String> {
     (!echo).then_some(text)
 }
 
-/// Extracts a person-typed user prompt from one Claude Code transcript record using the exact
-/// filtering rules of [`claude_steps`] (`!isSidechain`, `!isCompactSummary`, `!isMeta`,
-/// `LineOrigin::Person`, `type == "user"`, no `tool_result` block, not a command/interrupt echo).
-pub(crate) fn claude_prompt_line(record: &Value) -> Option<String> {
-    let flag = |key: &str| record.get(key).and_then(Value::as_bool) == Some(true);
-    if flag("isSidechain") || flag("isCompactSummary") || flag("isMeta") {
-        return None;
-    }
-    if line_origin(record) != LineOrigin::Person {
-        return None;
-    }
-    if record.get("type").and_then(Value::as_str) != Some("user") {
-        return None;
-    }
-    let content = record.pointer("/message/content")?;
-    if content.as_array().is_some_and(|blocks| {
-        blocks.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
-    }) {
-        return None;
-    }
-    claude_prompt(content)
-}
-
 /// What a Claude Code user line starts with when it echoes a command or a hook or marks an
 /// interruption.
-const ECHOES: [&str; 4] = ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
+pub(crate) const ECHOES: [&str; 4] =
+    ["<command-", "<local-command-", "<bash-", "[Request interrupted"];
 
 /// What Claude Code queues by itself, not typed by the person: a finished background task or
 /// subagent, another session's message.
@@ -634,7 +612,7 @@ fn has_item_kinds(record: &Value) -> bool {
 }
 
 /// How Codex's injected `user` context begins, for rollouts without item kinds.
-const CODEX_CONTEXT: [&str; 4] = [
+pub(crate) const CODEX_CONTEXT: [&str; 4] = [
     "<environment_context>",
     "<user_instructions>",
     "# AGENTS.md instructions",

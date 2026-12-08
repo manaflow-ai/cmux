@@ -1767,15 +1767,28 @@ function ThreadMinimapView({
   const [ticksFor, setTicksFor] = useState<{ sessionId?: string } | undefined>(() =>
     showsChatSnapshot() ? { sessionId } : undefined,
   );
-  const ticksDrawn = ticksFor !== undefined && ticksFor.sessionId === sessionId;
+  /// When the rail goes (short chat, no room), its keyboard tick, hover and card go too. Only on the change, so a rail that mounts hidden cools nothing.
+  const wasShown = useRef(shown);
+  /// The chat last drawn without the rail (waiting for 100% prompt collection, short chat, or off arm):
+  /// once all user messages are collected and `shown` becomes true, the rail fades in cleanly via
+  /// `data-arrive` (`threadMinimap.css`), never popping in partial before collection finishes.
+  const drawnWithout = useRef<{ sessionId?: string } | undefined>(undefined);
+  const arrival = useRef<{ sessionId?: string; fade: boolean } | undefined>(undefined);
+  if (!shown) arrival.current = undefined;
+  else if (!arrival.current || arrival.current.sessionId !== sessionId)
+    arrival.current = { sessionId, fade: drawnWithout.current?.sessionId === sessionId };
+  const fadeIn = arrival.current?.fade === true;
+  // When arriving from `promptIndexPending`, paint real ticks synchronously in the arriving commit so
+  // the opacity fade-in animates complete ticks from frame 0 instead of fading an empty spacer.
+  const ticksDrawn = fadeIn || (ticksFor !== undefined && ticksFor.sessionId === sessionId);
   useEffect(() => {
-    if (ticksDrawn) return;
+    if (ticksDrawn || !shown) return;
     if (showsChatSnapshot()) {
       setTicksFor({ sessionId });
       return;
     }
     return drawTicksAfterPaint(() => setTicksFor({ sessionId }));
-  }, [ticksDrawn, sessionId]);
+  }, [ticksDrawn, shown, sessionId]);
   const drawnKey = ticksDrawn ? `drawn ${drawn.join(" ")}` : "none";
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ranges' contents, not the array.
   const ranges = useMemo(() => (ticksDrawn ? drawn : NO_RANGES), [drawnKey]);
@@ -1791,18 +1804,11 @@ function ThreadMinimapView({
       index === undefined || !ticks.at(index) ? undefined : { index, key: ticks.at(index)!.key };
     keyed.current = { focused: at(held.focused), hovered: at(held.hovered), card: at(held.card) };
   });
-  /// When the rail goes (short chat, no room), its keyboard tick, hover and card go too. Only on the change, so a rail that mounts hidden cools nothing.
-  const wasShown = useRef(shown);
-  /// The chat last drawn without the rail for want of a prompt or the arm (off): only a rail appearing in it fades in (threadMinimap.css). A chat opened, switched to or redrawn after restart paints its rail final, like its rows (Leo, 2026-11-25: "and then the scroll rail re-rednered").
-  const drawnWithout = useRef<{ sessionId?: string } | undefined>(undefined);
-  const arrival = useRef<{ sessionId?: string; fade: boolean } | undefined>(undefined);
-  if (!shown) arrival.current = undefined;
-  else if (!arrival.current || arrival.current.sessionId !== sessionId)
-    arrival.current = { sessionId, fade: drawnWithout.current?.sessionId === sessionId };
-  const fadeIn = arrival.current?.fade === true;
   useLayoutEffect(() => {
-    // Read from prompts and the arm, not view height: a restart's first frame can draw before the view is measured, and must not fade.
-    drawnWithout.current = !shown && (arm !== "compact" || known < MIN_PROMPTS) ? { sessionId } : undefined;
+    // Read from prompts, collection gate, and arm — not view height: a restart's first frame can
+    // draw before the view is measured, whereas waiting on `promptIndexPending` always fades in.
+    drawnWithout.current =
+      !shown && (arm !== "compact" || promptIndexPending || known < MIN_PROMPTS) ? { sessionId } : undefined;
   });
   // Single source of truth: `wave` is purely a visual projection of React's `hovered` state.
   // Driving it from one layout effect instead of imperative event handlers makes it impossible for

@@ -31,6 +31,7 @@ export type AdaptedChat = {
   rows: AcpmuxRow[];
   queue: QueuedPrompt[];
   canLoadOlder: boolean;
+  canLoadNewer: boolean;
 };
 
 /// One snapshot's view, adapted whole: the parity test's reading. A page adapts through a
@@ -83,6 +84,7 @@ export class ChatAdapter {
         return { id: entry.id, prompt: typeof whole === "string" ? whole : entry.text };
       }),
       canLoadOlder: snapshot.hasBefore,
+      canLoadNewer: snapshot.hasAfter,
     };
   }
 }

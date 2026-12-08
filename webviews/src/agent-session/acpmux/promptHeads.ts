@@ -266,6 +266,7 @@ export const PromptHeads = {
     );
   },
   seq: (heads: PromptHeads, index: number): number => heads.seqs[index]!,
+  at: (heads: PromptHeads, index: number): number => heads.ats[index]!,
   id: (heads: PromptHeads, index: number): string => `user-${heads.seqs[index]!}`,
   text,
   promptId,

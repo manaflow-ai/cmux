@@ -39,10 +39,10 @@ import { TurnPreviews, previewFromEvents, turnPreviewParams } from "./direct/tur
 import { isPersonSteerEvent } from "./direct/personSteer";
 import {
   dedupPromptHeadsByPromptId,
-  earlierForStoreRows,
   mergeWithoutDuplicateSteers,
   omitPromptIds,
   omitPromptSeqs,
+  partitionStoreRows,
   type InternalPromptHead,
 } from "./direct/promptHeadDedup";
 import type {
@@ -3297,7 +3297,7 @@ export class AcpmuxDirectClient {
     this.promptIndex?.cancel?.();
     this.promptIndex = undefined;
     this.earlierShown = undefined;
-    this.earlierShownStore = undefined;
+    this.storePromptPartition = undefined;
     this.laterShown = undefined;
     this.resolveChatRowsPageWaiters();
     this.lastSeq = 0;
@@ -7215,7 +7215,7 @@ export class AcpmuxDirectClient {
       this.promptIndex?.cancel?.();
       this.promptIndex = undefined;
       this.earlierShown = undefined;
-      this.earlierShownStore = undefined;
+      this.storePromptPartition = undefined;
       this.laterShown = undefined;
       this.usageFromSeq = Infinity;
       this.forkedAtSeq = undefined;
@@ -12578,6 +12578,7 @@ export class AcpmuxDirectClient {
       ? fromStore.canLoadOlder
       : this.seqHistoryLeft() || this.nativeBefore() !== undefined;
     const earlierPrompts = this.shownEarlierPrompts();
+    const storeLaterPrompts = fromStore ? this.shownStoreLaterPrompts(fromStore.rows) : NO_EARLIER_PROMPTS;
     const promptIndexPending = this.isPromptIndexPending(this.selectedSessionId);
     const promptCount = this.promptCountAwaited();
     const noOlderTurns = this.hasNoOlderTurns(canLoadOlder, shownRows, earlierPrompts.length);
@@ -12702,7 +12703,9 @@ export class AcpmuxDirectClient {
       heldFromAt: this.events[0]?.at,
       ...(this.newerLeft && !fromStore
         ? { canLoadNewer: true, historyThrough: this.newerLeft.after, laterPrompts: this.shownLaterPrompts() }
-        : {}),
+        : fromStore && storeLaterPrompts.length > 0
+          ? { ...(fromStore.canLoadNewer ? { canLoadNewer: true } : {}), laterPrompts: storeLaterPrompts }
+          : {}),
       missingSession: this.selectedSessionId ? undefined : this.missingSession,
       unavailable: this.unavailableNow(),
       openRefusal: this.selectedSessionId ? undefined : this.openRefusal,
@@ -15078,7 +15081,7 @@ export class AcpmuxDirectClient {
     this.promptIndex?.cancel?.();
     this.promptIndex = undefined;
     this.earlierShown = undefined;
-    this.earlierShownStore = undefined;
+    this.storePromptPartition = undefined;
     this.laterShown = undefined;
     this.lastPromptIndexStats = undefined;
     this.coldPromptIndexSessionId = sessionId;
@@ -17641,10 +17644,11 @@ export class AcpmuxDirectClient {
     withdrawn: number;
   };
 
-  private earlierShownStore?: {
+  private storePromptPartition?: {
     heads: PromptHeads;
     rows: readonly AcpmuxRow[];
-    list: PromptHeads;
+    earlier: PromptHeads;
+    later: PromptHeads;
   };
   private chatRowsPageWaiters: (() => void)[] = [];
   private resolveChatRowsPageWaiters(): void {
@@ -17679,25 +17683,55 @@ export class AcpmuxDirectClient {
     return this.firstSeq;
   }
 
-  /// True while the session has unloaded history (events or unadopted native transcripts) and the
-  /// full prompt index has not yet settled. Once settled (or after retries are exhausted), false so
-  /// the timeline scrubber mounts once at its exact final length instead of growing mid-scroll.
+  /// True until 100% of user messages for the active session have been collected via
+  /// `_acpmux/prompt_index` (or legacy fallback / exhausted retries). Keeps the timeline scrubber
+  /// hidden until the complete index settles so it fades in once at its exact final length.
   private isPromptIndexPending(sessionId: string | undefined): boolean {
-    if (!sessionId || !this.promptHistoryBefore(sessionId)) return false;
+    if (!sessionId || this.replayMode || this.peerCopy?.offline) return false;
     const index = this.promptIndex;
     const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
+    if (this.promptIndexEndpointSupported) {
+      if (!current) return true;
+      if (index.failed) return index.tries < PROMPT_INDEX_TRIES;
+      if (index.heads === undefined || index.olderCursor !== undefined) return true;
+      if (!this.chatRows.view(sessionId) && this.firstSeq === undefined && this.attachedGeneration !== this.selectionGeneration)
+        return true;
+      return false;
+    }
+    if (!this.promptHistoryBefore(sessionId)) return false;
     if (!current) return true;
     if (index.failed) return index.tries < PROMPT_INDEX_TRIES;
     return index.heads === undefined || index.olderCursor !== undefined;
   }
 
-  /// The indexed prompts older than every held row (the snapshot's `earlierPrompts`). The first ask
-  /// for a chat with older history starts the index's one read once the socket is open.
+  private storePartitions(heads: PromptHeads, rows: readonly AcpmuxRow[]): { earlier: PromptHeads; later: PromptHeads } {
+    if (heads === NO_EARLIER_PROMPTS) return { earlier: NO_EARLIER_PROMPTS, later: NO_EARLIER_PROMPTS };
+    const kept = this.storePromptPartition;
+    if (kept && kept.heads === heads && kept.rows === rows) return { earlier: kept.earlier, later: kept.later };
+    const next = partitionStoreRows(heads, rows);
+    this.storePromptPartition = { heads, rows, earlier: next.earlier, later: next.later };
+    return next;
+  }
+
+  private shownStoreLaterPrompts(rows: readonly AcpmuxRow[]): PromptHeads {
+    const sessionId = this.selectedSessionId;
+    if (!sessionId) return NO_EARLIER_PROMPTS;
+    const index = this.promptIndex;
+    const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
+    const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
+    return this.storePartitions(heads, rows).later;
+  }
+
+  /// The indexed prompts older than every held row (the snapshot's `earlierPrompts`). When the
+  /// daemon supports `_acpmux/prompt_index`, starts collection unconditionally once connected so
+  /// kept windows and truncated non-Claude sessions still collect 100% of prompts before fade-in.
   private shownEarlierPrompts(): PromptHeads {
     const sessionId = this.selectedSessionId;
-    const oldestSeq = sessionId ? this.promptHistoryBefore(sessionId) : undefined;
-    if (!sessionId || !oldestSeq) return NO_EARLIER_PROMPTS;
-    const before = Math.min(oldestSeq, this.turnOpener?.seq ?? Infinity);
+    if (!sessionId) return NO_EARLIER_PROMPTS;
+    const oldestSeq = this.promptHistoryBefore(sessionId);
+    if (!this.promptIndexEndpointSupported && !oldestSeq) return NO_EARLIER_PROMPTS;
+    const cursorSeq = oldestSeq ?? this.firstSeq ?? Number.MAX_SAFE_INTEGER;
+    const before = Math.min(cursorSeq, this.turnOpener?.seq ?? Infinity);
     const index = this.promptIndex;
     const current = index && index.sessionId === sessionId && index.generation === this.selectionGeneration;
     const connected = this.socket?.readyState === WebSocket.OPEN;
@@ -17705,9 +17739,9 @@ export class AcpmuxDirectClient {
     // `failed: true`. A failed read retries past its back-off; if backfill/loadOlder overtook the
     // initial 1-page index cursor, fetch the remaining prompt-index pages so earlier prompts appear.
     if (connected) {
-      if (!current) void this.readPromptIndex(sessionId, oldestSeq, 0, true);
+      if (!current) void this.readPromptIndex(sessionId, cursorSeq, 0, true);
       else if (index.failed && index.tries < PROMPT_INDEX_TRIES && Date.now() >= index.retryAt)
-        void this.readPromptIndex(sessionId, oldestSeq, index.tries);
+        void this.readPromptIndex(sessionId, cursorSeq, index.tries, true);
       else if (
         !index.failed &&
         !index.read &&
@@ -17723,13 +17757,9 @@ export class AcpmuxDirectClient {
     const heads = (current && !index.failed && index.heads) || NO_EARLIER_PROMPTS;
     const fromStore = this.chatRows.view(sessionId);
     if (fromStore) {
-      if (heads === NO_EARLIER_PROMPTS) return NO_EARLIER_PROMPTS;
-      const keptStore = this.earlierShownStore;
-      if (keptStore && keptStore.heads === heads && keptStore.rows === fromStore.rows) return keptStore.list;
-      const list = earlierForStoreRows(heads, fromStore.rows);
-      this.earlierShownStore = { heads, rows: fromStore.rows, list };
-      return list;
+      return this.storePartitions(heads, fromStore.rows).earlier;
     }
+    if (!oldestSeq && heads === NO_EARLIER_PROMPTS) return NO_EARLIER_PROMPTS;
     if (heads === NO_EARLIER_PROMPTS && this.shedPrompts.length === 0) return NO_EARLIER_PROMPTS;
     const indexSteers = current && !index.failed ? index.steerByPromptId : undefined;
     const hasSteers = (indexSteers?.size ?? 0) > 0 || this.shedSteerByPromptId.size > 0;
@@ -18146,7 +18176,12 @@ export class AcpmuxDirectClient {
             /method not found|unknown method|unsupported/i.test(msg)
           ) {
             this.promptIndexEndpointSupported = false;
-            readPage(cursor);
+            const fallbackBefore = this.promptHistoryBefore(entry.sessionId);
+            if (!fallbackBefore) {
+              finishWithHeads([], false, undefined);
+              return;
+            }
+            readPage(fallbackBefore);
             return;
           }
           failRead();
@@ -18401,11 +18436,20 @@ export class AcpmuxDirectClient {
         if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return false;
         const view = this.chatRows.view(sessionId);
         if (!view) return false;
-        const stillEarlier = earlierForStoreRows(heads, view.rows);
-        if (PromptHeads.indexOfSeq(stillEarlier, seq) < 0) return true;
-        if (!view.canLoadOlder) return false;
-        if (!this.chatRows.page(sessionId)) return false;
-        await this.waitForChatRowsPage();
+        const { earlier, later } = partitionStoreRows(heads, view.rows);
+        if (PromptHeads.indexOfSeq(earlier, seq) >= 0) {
+          if (!view.canLoadOlder) return false;
+          if (!this.chatRows.page(sessionId)) return false;
+          await this.waitForChatRowsPage();
+          continue;
+        }
+        if (PromptHeads.indexOfSeq(later, seq) >= 0) {
+          if (!view.canLoadNewer) return false;
+          if (!this.chatRows.pageNewer(sessionId)) return false;
+          await this.waitForChatRowsPage();
+          continue;
+        }
+        return true;
       }
       return false;
     }

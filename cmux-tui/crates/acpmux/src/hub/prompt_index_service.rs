@@ -1,34 +1,32 @@
 //! Dedicated `_acpmux/prompt_index` endpoint: a parallel, streaming, two-level cached index of
 //! every user prompt across a chat's full trajectory (adopted `events-index` + unadopted native
-//! Claude Code transcripts across compactions and resumed session chains).
+//! Claude Code and Codex transcripts across compactions and resumed session chains).
 //!
 //! Design invariants:
-//! 1. **Constant-memory streaming:** every native JSONL worker reads through a fixed 64 KiB
-//!    [`BufReader`] and never loads a multi-hundred-MB transcript into memory.
-//! 2. **SIMD pre-filtering:** raw lines are screened with [`memchr::memmem::Finder`] before
-//!    invoking `serde_json::from_slice`, discarding ~99% of assistant/progress/tool-result lines
-//!    without allocation while preserving prompts that mention `"tool_result"` in prose.
-//! 3. **Byte-range parallelism:** files above [`PARALLEL_THRESHOLD_BYTES`] are partitioned on exact
-//!    newline boundaries and scanned concurrently across cores via [`std::thread::scope`];
-//!    multi-file transcript chains and `events-index` run concurrently as well. Merging chunks in
-//!    order propagates compaction boundaries deterministically so parallel output is bit-for-bit
-//!    identical to a single-threaded scan.
-//! 4. **Reuse at every layer:**
+//! 1. **Constant-memory zero-DOM streaming:** delegated to [`super::prompt_index_scan`], where
+//!    every worker reads through a fixed 64 KiB `BufReader` and deserializes only the fields
+//!    needed via typed serde probes (`IgnoredAny` drops base64 image payloads without allocation).
+//! 2. **100% completeness across harnesses:**
+//!    - Locates `native_history` seeds via O(1) `kind_index` (`store.scan_kinds`) with no seq cap.
+//!    - Indexes full Claude Code transcript chains (`depth = N..0`) and full Codex rollout JSONL
+//!      files even past `adopt_replay`'s 200-turn / 64 MiB adoption cap, deduplicating cleanly
+//!      against `events-index`.
+//! 3. **Zero idle memory:**
 //!    - Process-wide singleflight coalescing shares one in-flight scan across concurrent callers.
-//!    - Bounded in-memory cache returns exact `(session_id, fingerprint)` hits in microseconds.
+//!    - Bounded 8-entry hot cache with 30 s sliding TTL + self-terminating reaper that calls
+//!      `shrink_to_fit()` so an idle daemon holds 0 bytes of prompt-index RAM and 0 timers.
 //!    - Atomic on-disk sidecar cache (`native-prompt-index.v1.json` in `session_dir`) verifies
 //!      `(dev, ino, scanned_len, tail_hash)` for <1 ms warm hits and incremental append-only tail
 //!      scans when a transcript grows.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use memchr::memmem::Finder;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -36,26 +34,22 @@ use tokio::sync::{Semaphore, watch};
 
 use super::native_history::{file_identity, transcript};
 use super::native_history_chain as chain;
-use super::paging::PROMPT_INDEX_TEXT_CHARS;
+#[path = "prompt_index_scan.rs"]
+mod prompt_index_scan;
 use super::{Hub, Session};
-use crate::adopt_replay::{self, PAGE_MAX_BYTES};
+use crate::adopt_replay::PAGE_MAX_BYTES;
 use crate::rpc::RpcError;
+use prompt_index_scan::{NativePromptEntry, TranscriptFamily, scan_claude_range, scan_codex_range};
+#[cfg(test)]
+use prompt_index_scan::{scan_claude_range_with_workers, scan_codex_range_with_workers};
 
 /// The `initialize` feature advertised by daemons that serve `_acpmux/prompt_index`.
 pub const FEATURE: &str = "promptIndexEndpoint";
 
-/// Cache schema version; bump if `NativePromptEntry` semantics change.
-const CACHE_SCHEMA: u32 = 1;
+/// Cache schema version; bumped to 2 for zero-DOM parser + image-only + pasted-JSON + Codex support.
+const CACHE_SCHEMA: u32 = 2;
 const CACHE_FILENAME: &str = "native-prompt-index.v1.json";
 
-/// Fixed per-worker streaming buffer (64 KiB) so memory stays O(workers) regardless of file size.
-const STREAM_BUF_BYTES: usize = 64 << 10;
-/// Only fan out across chunks when a byte range exceeds 4 MiB.
-const PARALLEL_THRESHOLD_BYTES: u64 = 4 << 20;
-/// Minimum chunk size per worker so thread overhead never dominates.
-const MIN_CHUNK_BYTES: u64 = 2 << 20;
-/// Cap worker threads per scan to stay polite under concurrent opens.
-const MAX_WORKERS: usize = 8;
 /// Cap concurrent full-index builds daemon-wide.
 static INDEX_SCANS: Semaphore = Semaphore::const_new(4);
 /// Bytes hashed at the cached scan boundary to validate append-only stability (matches `native_history`).
@@ -66,37 +60,12 @@ const TAIL_HASH_BYTES: u64 = 4096;
 const MEMORY_CACHE_CAP: usize = 8;
 /// Idle TTL for in-memory prompt-index cache entries before automatic eviction + capacity reclaim.
 const MEMORY_CACHE_IDLE_TTL: Duration = Duration::from_secs(30);
-/// Upper bound on a worker's reusable JSONL line buffer; oversized lines (e.g. base64 images) are
-/// released immediately after scanning so peak heap never stays pinned across the rest of a file.
-const MAX_RETAINED_LINE_BYTES: usize = 256 << 10;
-/// Maximum initial event records scanned when locating a session's `native_history` seed record.
-const SEED_SCAN_SEQ_LIMIT: u64 = 64;
-
-/// A single user prompt extracted from a native transcript JSONL file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct NativePromptEntry {
-    /// Byte offset of the start of this prompt's JSONL line.
-    pub offset: u64,
-    /// Byte offset immediately after this prompt's JSONL line (newline included when present).
-    pub end: u64,
-    /// Timestamp in epoch ms (0 when missing).
-    pub at: u64,
-    /// Truncated prompt preview (`<= PROMPT_INDEX_TEXT_CHARS` chars).
-    pub text: String,
-    /// Whether a Claude Code compaction summary preceded this prompt.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub after_compaction: bool,
-}
-
-fn is_false(v: &bool) -> bool {
-    !*v
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CachedNativeFile {
     schema: u32,
+    family: TranscriptFamily,
     dev: u64,
     ino: u64,
     scanned_len: u64,
@@ -104,6 +73,10 @@ struct CachedNativeFile {
     entries: Vec<NativePromptEntry>,
     #[serde(default)]
     ended_after_compaction: bool,
+    #[serde(default)]
+    codex_has_events: bool,
+    #[serde(default)]
+    codex_seen_annotated: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -118,7 +91,7 @@ struct DiskPromptCache {
 struct IndexFingerprint {
     last_seq: u64,
     native_seed_before: Option<u64>,
-    native_files: Vec<(u32, u64, u64, u64)>, // (depth, dev, ino, target_len)
+    native_files: Vec<(TranscriptFamily, u32, u64, u64, u64)>, // (family, depth, dev, ino, target_len)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -138,10 +111,8 @@ struct MemoryCache {
 
 impl MemoryCache {
     fn get(&mut self, session_id: &str, fp: &IndexFingerprint, now: Instant) -> Option<Arc<Value>> {
-        let expired = self
-            .entries
-            .get(session_id)
-            .is_some_and(|(_, _, expires_at)| now >= *expires_at);
+        let expired =
+            self.entries.get(session_id).is_some_and(|(_, _, expires_at)| now >= *expires_at);
         if expired {
             self.remove_id(session_id);
             return None;
@@ -211,10 +182,7 @@ pub(crate) struct PromptIndexService {
 impl PromptIndexService {
     /// Evicts a session's in-memory prompt index entry and reclaims capacity when empty.
     pub(crate) fn evict(&self, session_id: &str) {
-        self.memory
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove_id(session_id);
+        self.memory.lock().unwrap_or_else(|e| e.into_inner()).remove_id(session_id);
     }
 
     /// Schedules a self-terminating idle reaper task if one is not already active.
@@ -238,7 +206,8 @@ impl PromptIndexService {
                 let Some(deadline) = next_expiry else {
                     active.store(false, Ordering::Release);
                     // Guard against a concurrent insert right before clearing `active`.
-                    let has_more = !memory.lock().unwrap_or_else(|e| e.into_inner()).entries.is_empty();
+                    let has_more =
+                        !memory.lock().unwrap_or_else(|e| e.into_inner()).entries.is_empty();
                     if has_more && !active.swap(true, Ordering::AcqRel) {
                         continue;
                     }
@@ -261,16 +230,16 @@ impl PromptIndexService {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<Value, RpcError>>,
     {
-        if let Some(hit) = self
-            .memory
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(&session_id, &fingerprint, Instant::now())
-        {
+        if let Some(hit) = self.memory.lock().unwrap_or_else(|e| e.into_inner()).get(
+            &session_id,
+            &fingerprint,
+            Instant::now(),
+        ) {
             return Ok(hit);
         }
 
-        let key = SingleflightKey { session_id: session_id.clone(), fingerprint: fingerprint.clone() };
+        let key =
+            SingleflightKey { session_id: session_id.clone(), fingerprint: fingerprint.clone() };
         let (leader_tx, mut follower_rx) = {
             let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(rx) = map.get(&key) {
@@ -336,6 +305,7 @@ impl PromptIndexService {
 /// One native transcript file segment to index (`[0 .. target_len)`).
 #[derive(Debug, Clone)]
 struct NativeSourceSpec {
+    family: TranscriptFamily,
     cache_key: String,
     depth: u32,
     path: PathBuf,
@@ -344,8 +314,9 @@ struct NativeSourceSpec {
     target_len: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct NativeFileOutcome {
+    family: TranscriptFamily,
     depth: u32,
     target_len: u64,
     entries: Vec<NativePromptEntry>,
@@ -375,15 +346,14 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     let last_seq = meta.last_seq;
     let seed_before = find_native_seed_before(hub, &session.id);
 
-    // Resolve all native transcript files for this session (depth 0 up to `seed_before`, plus any
-    // chained earlier transcripts from `previous_agent_session_ids`).
+    // Resolve all native transcript files for this session (Claude depth 0..N or Codex rollout).
     let native_sources = resolve_native_sources(hub, &session, &meta, seed_before).await;
     let fingerprint = IndexFingerprint {
         last_seq,
         native_seed_before: seed_before,
         native_files: native_sources
             .iter()
-            .map(|s| (s.depth, s.dev, s.ino, s.target_len))
+            .map(|s| (s.family, s.depth, s.dev, s.ino, s.target_len))
             .collect(),
     };
 
@@ -391,10 +361,7 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     let session_id = session.id.clone();
 
     if cold {
-        let _permit = INDEX_SCANS
-            .acquire()
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?;
+        let _permit = INDEX_SCANS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
         let sid = session_id.clone();
         let value = tokio::task::spawn_blocking(move || {
             build_prompt_index(&hub_ref, &sid, session_dir.as_deref(), &native_sources, true)
@@ -402,17 +369,13 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         .await
         .map_err(|e| RpcError::internal(e.to_string()))??;
         let arc = Arc::new(value);
-        hub.prompt_index_service
-            .memory
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                session_id,
-                fingerprint,
-                Arc::clone(&arc),
-                Instant::now(),
-                MEMORY_CACHE_IDLE_TTL,
-            );
+        hub.prompt_index_service.memory.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            session_id,
+            fingerprint,
+            Arc::clone(&arc),
+            Instant::now(),
+            MEMORY_CACHE_IDLE_TTL,
+        );
         hub.prompt_index_service.ensure_reaper();
         return Ok((*arc).clone());
     }
@@ -420,12 +383,16 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     let result = hub
         .prompt_index_service
         .get_or_build(session_id.clone(), fingerprint, move || async move {
-            let _permit = INDEX_SCANS
-                .acquire()
-                .await
-                .map_err(|e| RpcError::internal(e.to_string()))?;
+            let _permit =
+                INDEX_SCANS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
             tokio::task::spawn_blocking(move || {
-                build_prompt_index(&hub_ref, &session_id, session_dir.as_deref(), &native_sources, false)
+                build_prompt_index(
+                    &hub_ref,
+                    &session_id,
+                    session_dir.as_deref(),
+                    &native_sources,
+                    false,
+                )
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
@@ -435,17 +402,52 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     Ok((*result).clone())
 }
 
-/// Reads the session's initial `native_history` seed cursor in O(1) (always written near seq 1..64).
+/// Reads the session's `native_history` seed cursor in O(1) via `kind_index` (no seq limit, so
+/// sessions with >64 setup/command records before their seed still resolve their full native log).
 fn find_native_seed_before(hub: &Hub, session_id: &str) -> Option<u64> {
     let mut found = None;
-    let _ = hub.store.scan(session_id, 0, &mut |rec| {
+    let _ = hub.store.scan_kinds(session_id, &["native_history"], &mut |rec| {
         if rec.dir == "mux" && rec.kind == "native_history" {
             found = rec.msg.get("before").and_then(Value::as_u64).filter(|&b| b > 0);
-            return false;
+            if found.is_some() {
+                return false;
+            }
         }
-        rec.seq < SEED_SCAN_SEQ_LIMIT
+        true
     });
     found
+}
+
+/// Resolves a Codex session's rollout file path (watched file or `<codex_home>/sessions/...`).
+async fn codex_transcript(hub: &Arc<Hub>, meta: &crate::store::SessionMeta) -> Option<PathBuf> {
+    if let Some(watching) = meta.watching.as_ref().filter(|w| w.family == "codex") {
+        return Some(watching.file.clone());
+    }
+    let is_codex = meta.agent_session_family.as_deref() == Some("codex")
+        || meta.family.as_deref() == Some("codex")
+        || meta.harness.eq_ignore_ascii_case("codex")
+        || meta.harness.to_ascii_lowercase().starts_with("codex-");
+    if !is_codex {
+        return None;
+    }
+    let id = meta.agent_session_id.clone().filter(|id| super::subagent_transcript::plain_id(id))?;
+    let launch_codex_home = hub
+        .launch_env(meta)
+        .await
+        .and_then(|(_, env)| crate::harness_config::config_dir("CODEX_HOME", ".codex", &[&env]));
+    let fallback_codex_home =
+        hub.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).codex.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Some(home) = launch_codex_home.as_deref()
+            && let Some(found) = crate::adopt::find_codex(home, &id)
+        {
+            return Some(found);
+        }
+        crate::adopt::find_codex(&fallback_codex_home, &id)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Resolves the ordered list of native transcript segments to index, oldest first (`depth = N..0`).
@@ -455,83 +457,155 @@ async fn resolve_native_sources(
     meta: &crate::store::SessionMeta,
     seed_before: Option<u64>,
 ) -> Vec<NativeSourceSpec> {
-    let Some(seed_before) = seed_before else {
-        return Vec::new();
-    };
-    let mut specs = Vec::new();
-    let home = super::subagent_transcript::claude_home(hub, meta).await;
-    let watched = meta.watching.as_ref().is_some_and(|w| w.family == "claude");
-    let seed_id = if watched {
-        None
-    } else {
-        meta.agent_session_id
-            .clone()
-            .filter(|_| meta.agent_session_family.as_deref().is_none_or(|f| f == "claude"))
-    };
+    if let Some(seed_before) = seed_before {
+        let mut specs = Vec::new();
+        let home = super::subagent_transcript::claude_home(hub, meta).await;
+        let watched = meta.watching.as_ref().is_some_and(|w| w.family == "claude");
+        let seed_id = if watched {
+            None
+        } else {
+            meta.agent_session_id
+                .clone()
+                .filter(|_| meta.agent_session_family.as_deref().is_none_or(|f| f == "claude"))
+        };
 
-    // Depth 0: seeded transcript up to `seed_before`.
-    if let Some(path) = transcript(hub, session).await
+        // Depth 0: seeded Claude transcript up to `seed_before`.
+        if let Some(path) = transcript(hub, session).await
+            && let Ok(fs_meta) = std::fs::metadata(&path)
+        {
+            let (dev, ino) = file_identity(&fs_meta);
+            let target_len = seed_before.min(fs_meta.len());
+            if target_len > 0 {
+                let cache_key = seed_id.clone().unwrap_or_else(|| format!("watched:{dev}:{ino}"));
+                specs.push(NativeSourceSpec {
+                    family: TranscriptFamily::Claude,
+                    cache_key,
+                    depth: 0,
+                    path,
+                    dev,
+                    ino,
+                    target_len,
+                });
+            }
+        }
+
+        // Depth 1..N: earlier chained Claude transcripts.
+        let older_ids = chain::older_ids(meta, seed_id.as_deref());
+        if let Some(home) = home
+            && !older_ids.is_empty()
+        {
+            let chained = tokio::task::spawn_blocking(move || {
+                let mut out = Vec::new();
+                for (idx, id) in older_ids.into_iter().enumerate() {
+                    let depth = (idx + 1) as u32;
+                    if depth > chain::MAX_DEPTH || !super::subagent_transcript::plain_id(&id) {
+                        break;
+                    }
+                    let Some(path) = crate::adopt::find_claude(&home, &id) else {
+                        continue;
+                    };
+                    let Ok(fs_meta) = std::fs::metadata(&path) else {
+                        continue;
+                    };
+                    let len = fs_meta.len();
+                    if len == 0 {
+                        continue;
+                    }
+                    let (dev, ino) = file_identity(&fs_meta);
+                    out.push(NativeSourceSpec {
+                        family: TranscriptFamily::Claude,
+                        cache_key: id,
+                        depth,
+                        path,
+                        dev,
+                        ino,
+                        target_len: len,
+                    });
+                }
+                out
+            })
+            .await
+            .unwrap_or_default();
+            specs.extend(chained);
+        }
+
+        // Oldest transcript first (highest depth down to depth 0).
+        specs.sort_by(|a, b| b.depth.cmp(&a.depth));
+        return specs;
+    }
+
+    // Codex sessions do not write a `native_history` cursor and `adopt_replay::read` caps at
+    // 200 turns / 64 MiB. Stream-index the full Codex rollout file so older turns are never lost.
+    if let Some(path) = codex_transcript(hub, meta).await
         && let Ok(fs_meta) = std::fs::metadata(&path)
     {
-        let (dev, ino) = file_identity(&fs_meta);
-        let target_len = seed_before.min(fs_meta.len());
-        if target_len > 0 {
-            let cache_key = seed_id
+        let len = fs_meta.len();
+        if len > 0 {
+            let (dev, ino) = file_identity(&fs_meta);
+            let cache_key = meta
+                .agent_session_id
                 .clone()
-                .unwrap_or_else(|| format!("watched:{dev}:{ino}"));
-            specs.push(NativeSourceSpec {
+                .map(|id| format!("codex:{id}"))
+                .unwrap_or_else(|| format!("codex-watched:{dev}:{ino}"));
+            return vec![NativeSourceSpec {
+                family: TranscriptFamily::Codex,
                 cache_key,
                 depth: 0,
                 path,
                 dev,
                 ino,
-                target_len,
-            });
+                target_len: len,
+            }];
         }
     }
 
-    // Depth 1..N: earlier chained Claude transcripts (resolved on blocking pool if `home` exists).
-    let older_ids = chain::older_ids(meta, seed_id.as_deref());
-    if let Some(home) = home
-        && !older_ids.is_empty()
-    {
-        let chained = tokio::task::spawn_blocking(move || {
-            let mut out = Vec::new();
-            for (idx, id) in older_ids.into_iter().enumerate() {
-                let depth = (idx + 1) as u32;
-                if depth > chain::MAX_DEPTH || !super::subagent_transcript::plain_id(&id) {
-                    break;
-                }
-                let Some(path) = crate::adopt::find_claude(&home, &id) else {
-                    continue;
-                };
-                let Ok(fs_meta) = std::fs::metadata(&path) else {
-                    continue;
-                };
-                let len = fs_meta.len();
-                if len == 0 {
-                    continue;
-                }
-                let (dev, ino) = file_identity(&fs_meta);
-                out.push(NativeSourceSpec {
-                    cache_key: id,
-                    depth,
-                    path,
-                    dev,
-                    ino,
-                    target_len: len,
-                });
-            }
-            out
-        })
-        .await
-        .unwrap_or_default();
-        specs.extend(chained);
-    }
+    Vec::new()
+}
 
-    // Oldest transcript first (highest depth down to depth 0).
-    specs.sort_by(|a, b| b.depth.cmp(&a.depth));
-    specs
+/// Finds how many leading Codex native rollout entries are strictly older than the oldest prompt
+/// already persisted in `events-index`, preventing duplicates while preserving turns past the
+/// 200-turn / 64 MiB adoption cap.
+fn codex_native_cutoff(
+    native: &[NativePromptEntry],
+    first_event_at: u64,
+    first_event_text: &str,
+) -> usize {
+    let want = first_event_text.trim();
+    let first_sec = first_event_at / 1000;
+    // 1. Exact text + close timestamp match (search newest -> oldest to land on the replay boundary).
+    if !want.is_empty() {
+        if first_sec > 0 {
+            for (idx, entry) in native.iter().enumerate().rev() {
+                if entry.at > 0
+                    && (entry.at / 1000).abs_diff(first_sec) <= 5
+                    && entry.text.trim() == want
+                {
+                    return idx;
+                }
+            }
+        }
+        // 2. Exact text match regardless of timestamp (handles missing/clock-skewed timestamps).
+        for (idx, entry) in native.iter().enumerate().rev() {
+            if entry.text.trim() == want {
+                return idx;
+            }
+        }
+    }
+    // 3. Strict timestamp boundary fallback (never `>=` so same-second earlier prompts are kept).
+    if first_sec > 0 {
+        for (idx, entry) in native.iter().enumerate() {
+            if entry.at > 0 && (entry.at / 1000) > first_sec {
+                return idx;
+            }
+        }
+    }
+    // If all native entries have timestamps <= first_event_at and none matched, avoid duplicating
+    // when native count <= 200 (likely completely replayed); only prepend strictly older entries.
+    if first_sec > 0 {
+        native.iter().take_while(|e| e.at > 0 && (e.at / 1000) < first_sec).count()
+    } else {
+        0
+    }
 }
 
 fn build_prompt_index(
@@ -552,11 +626,10 @@ fn build_prompt_index(
             .unwrap_or(DiskPromptCache { schema: CACHE_SCHEMA, files: HashMap::new() })
     };
 
-    // Run native file scans AND `events-index` read concurrently!
+    // Run native file scans AND `events-index` read concurrently.
     let (native_outcomes, events_res) = std::thread::scope(|scope| {
-        let events_handle = scope.spawn(|| {
-            hub.prompt_index_with_options(session_id, None, usize::MAX, None, false)
-        });
+        let events_handle = scope
+            .spawn(|| hub.prompt_index_with_options(session_id, None, usize::MAX, None, false));
 
         let file_handles: Vec<_> = native_sources
             .iter()
@@ -566,10 +639,8 @@ fn build_prompt_index(
             })
             .collect();
 
-        let outcomes: Vec<NativeFileOutcome> = file_handles
-            .into_iter()
-            .filter_map(|h| h.join().ok())
-            .collect();
+        let outcomes: Vec<NativeFileOutcome> =
+            file_handles.into_iter().filter_map(|h| h.join().ok()).collect();
         let events = events_handle
             .join()
             .map_err(|_| RpcError::internal("events prompt index worker panicked"))?;
@@ -577,6 +648,23 @@ fn build_prompt_index(
     })?;
 
     let event_page = events_res.map_err(|e| RpcError::internal(e.to_string()))?;
+
+    // Deduplicate `events-index` records by `promptId` (newest wins) before computing Codex cutoff.
+    let mut seen_pids: HashSet<String> = HashSet::new();
+    let mut deduped_events = Vec::with_capacity(event_page.events.len());
+    for rec in event_page.events.into_iter().rev() {
+        if let Some(pid) = rec.msg.get("promptId").and_then(Value::as_str).filter(|s| !s.is_empty())
+            && !seen_pids.insert(pid.to_owned())
+        {
+            continue;
+        }
+        deduped_events.push(rec);
+    }
+    deduped_events.reverse();
+
+    let first_event = deduped_events
+        .first()
+        .map(|rec| (rec.at, rec.msg.get("text").and_then(Value::as_str).unwrap_or("")));
 
     let mut total_native_bytes_scanned = 0u64;
     let mut cache_hits = 0usize;
@@ -593,10 +681,15 @@ fn build_prompt_index(
             disk_cache.files.insert(key, entry);
             cache_dirty = true;
         }
-        let entries = outcome.entries;
+
+        let slice_len = match (outcome.family, first_event) {
+            (TranscriptFamily::Codex, Some((ev_at, ev_text))) => {
+                codex_native_cutoff(&outcome.entries, ev_at, ev_text)
+            }
+            _ => outcome.entries.len(),
+        };
+        let entries = &outcome.entries[..slice_len];
         for (i, entry) in entries.iter().enumerate() {
-            // Jump cursor: byte right before the next prompt (or segment end), capped at one
-            // native_history page past this prompt so clicking jumps directly to this turn.
             let next_offset = entries.get(i + 1).map_or(outcome.target_len, |next| next.offset);
             let jump_before =
                 next_offset.min(entry.end.saturating_add(PAGE_MAX_BYTES)).min(outcome.target_len);
@@ -635,29 +728,12 @@ fn build_prompt_index(
         save_disk_cache_atomic(path, &disk_cache);
     }
 
-    // Append adopted + live prompts from `events-index`, deduplicating by `promptId` (newest wins).
-    let mut seen_pids: HashSet<String> = HashSet::new();
-    let mut deduped_events = Vec::with_capacity(event_page.events.len());
-    for rec in event_page.events.into_iter().rev() {
-        if let Some(pid) =
-            rec.msg.get("promptId").and_then(Value::as_str).filter(|s| !s.is_empty())
-            && !seen_pids.insert(pid.to_owned())
-        {
-            continue;
-        }
-        deduped_events.push(rec);
-    }
-    deduped_events.reverse();
-
     for rec in deduped_events {
         let mut obj = serde_json::Map::with_capacity(7);
         obj.insert("source".into(), json!("event"));
         obj.insert("seq".into(), json!(rec.seq));
         obj.insert("at".into(), json!(rec.at));
-        obj.insert(
-            "text".into(),
-            json!(rec.msg.get("text").and_then(Value::as_str).unwrap_or("")),
-        );
+        obj.insert("text".into(), json!(rec.msg.get("text").and_then(Value::as_str).unwrap_or("")));
         if let Some(pid) = rec.msg.get("promptId").and_then(Value::as_str).filter(|s| !s.is_empty())
         {
             obj.insert("promptId".into(), json!(pid));
@@ -686,25 +762,35 @@ fn build_prompt_index(
     }))
 }
 
-/// Indexes `[0 .. spec.target_len)` of one native JSONL file, reusing the cached prefix when
-/// `(dev, ino, tail_hash)` still matches.
+/// Indexes `[0 .. spec.target_len)` of one native JSONL file (Claude or Codex), reusing the
+/// cached prefix when `(schema, family, dev, ino, tail_hash)` still matches.
 fn index_native_source(
     spec: &NativeSourceSpec,
     cached: Option<&CachedNativeFile>,
 ) -> NativeFileOutcome {
     let Ok(mut file) = File::open(&spec.path) else {
-        return NativeFileOutcome { depth: spec.depth, target_len: spec.target_len, ..Default::default() };
+        return NativeFileOutcome {
+            family: spec.family,
+            depth: spec.depth,
+            target_len: spec.target_len,
+            entries: Vec::new(),
+            bytes_scanned: 0,
+            cache_hit: false,
+            updated_cache: None,
+        };
     };
 
     // Fast path 1: exact warm cache hit.
     if let Some(hit) = cached
         && hit.schema == CACHE_SCHEMA
+        && hit.family == spec.family
         && hit.dev == spec.dev
         && hit.ino == spec.ino
         && hit.scanned_len == spec.target_len
         && boundary_hash(&mut file, hit.scanned_len).as_deref() == Some(hit.tail_hash.as_str())
     {
         return NativeFileOutcome {
+            family: spec.family,
             depth: spec.depth,
             target_len: spec.target_len,
             entries: hit.entries.clone(),
@@ -715,273 +801,79 @@ fn index_native_source(
     }
 
     // Fast path 2: incremental append hit — reuse `[0 .. hit.scanned_len)` and scan only the tail.
-    let (mut entries, scan_from, initial_compaction) = if let Some(hit) = cached
-        && hit.schema == CACHE_SCHEMA
-        && hit.dev == spec.dev
-        && hit.ino == spec.ino
-        && hit.scanned_len > 0
-        && hit.scanned_len < spec.target_len
-        && boundary_hash(&mut file, hit.scanned_len).as_deref() == Some(hit.tail_hash.as_str())
-    {
-        (hit.entries.clone(), hit.scanned_len, hit.ended_after_compaction)
-    } else {
-        (Vec::new(), 0, false)
-    };
+    let incremental = cached.filter(|hit| {
+        hit.schema == CACHE_SCHEMA
+            && hit.family == spec.family
+            && hit.dev == spec.dev
+            && hit.ino == spec.ino
+            && hit.scanned_len > 0
+            && hit.scanned_len < spec.target_len
+            && boundary_hash(&mut file, hit.scanned_len).as_deref() == Some(hit.tail_hash.as_str())
+    });
 
-    let bytes_to_scan = spec.target_len.saturating_sub(scan_from);
-    let tail = scan_native_range(&spec.path, scan_from, spec.target_len, initial_compaction);
-    entries.extend(tail.entries);
+    let (entries, bytes_scanned, ended_after_compaction, codex_has_events, codex_seen_annotated) =
+        match spec.family {
+            TranscriptFamily::Claude => {
+                let (mut entries, scan_from, initial_compaction) = match incremental {
+                    Some(hit) => (hit.entries.clone(), hit.scanned_len, hit.ended_after_compaction),
+                    None => (Vec::new(), 0, false),
+                };
+                let bytes = spec.target_len.saturating_sub(scan_from);
+                let tail =
+                    scan_claude_range(&spec.path, scan_from, spec.target_len, initial_compaction);
+                entries.extend(tail.entries);
+                (entries, bytes, tail.trailing_compaction, false, false)
+            }
+            TranscriptFamily::Codex => {
+                let (mut entries, scan_from, init_ev, init_ann) = match incremental {
+                    Some(hit) => (
+                        hit.entries.clone(),
+                        hit.scanned_len,
+                        hit.codex_has_events,
+                        hit.codex_seen_annotated,
+                    ),
+                    None => (Vec::new(), 0, false, false),
+                };
+                let bytes = spec.target_len.saturating_sub(scan_from);
+                let tail =
+                    scan_codex_range(&spec.path, scan_from, spec.target_len, init_ev, init_ann);
+                if tail.needs_full_rescan {
+                    let full = scan_codex_range(&spec.path, 0, spec.target_len, false, false);
+                    (full.entries, spec.target_len, false, full.has_events, full.seen_annotated)
+                } else {
+                    entries.extend(tail.entries);
+                    (entries, bytes, false, tail.has_events, tail.seen_annotated)
+                }
+            }
+        };
 
     let updated_cache = boundary_hash(&mut file, spec.target_len).map(|tail_hash| {
         (
             spec.cache_key.clone(),
             CachedNativeFile {
                 schema: CACHE_SCHEMA,
+                family: spec.family,
                 dev: spec.dev,
                 ino: spec.ino,
                 scanned_len: spec.target_len,
                 tail_hash,
                 entries: entries.clone(),
-                ended_after_compaction: tail.trailing_compaction,
+                ended_after_compaction,
+                codex_has_events,
+                codex_seen_annotated,
             },
         )
     });
 
     NativeFileOutcome {
+        family: spec.family,
         depth: spec.depth,
         target_len: spec.target_len,
         entries,
-        bytes_scanned: bytes_to_scan,
+        bytes_scanned,
         cache_hit: false,
         updated_cache,
     }
-}
-
-#[derive(Debug, Default)]
-struct ChunkScanResult {
-    entries: Vec<NativePromptEntry>,
-    trailing_compaction: bool,
-}
-
-/// Scans `[start .. end)` of a Claude JSONL transcript, automatically fanning out across newline-
-/// aligned parallel chunks for large ranges while keeping O(1) streaming memory per worker.
-fn scan_native_range(
-    path: &Path,
-    start: u64,
-    end: u64,
-    initial_compaction: bool,
-) -> ChunkScanResult {
-    if end <= start {
-        return ChunkScanResult { entries: Vec::new(), trailing_compaction: initial_compaction };
-    }
-    let len = end - start;
-    let workers = if len < PARALLEL_THRESHOLD_BYTES {
-        1
-    } else {
-        let cores = std::thread::available_parallelism().map(usize::from).unwrap_or(4);
-        let by_size = (len / MIN_CHUNK_BYTES) as usize;
-        cores.min(MAX_WORKERS).min(by_size.max(1)).max(1)
-    };
-    scan_native_range_with_workers(path, start, end, initial_compaction, workers)
-}
-
-/// Exposed to unit tests to assert bit-for-bit equivalence between `workers = 1` and `workers > 1`.
-fn scan_native_range_with_workers(
-    path: &Path,
-    start: u64,
-    end: u64,
-    initial_compaction: bool,
-    workers: usize,
-) -> ChunkScanResult {
-    if end <= start {
-        return ChunkScanResult { entries: Vec::new(), trailing_compaction: initial_compaction };
-    }
-    let ranges = partition_newline_ranges(path, start, end, workers.max(1));
-    if ranges.len() <= 1 {
-        let Some(&(s, e)) = ranges.first() else {
-            return ChunkScanResult { entries: Vec::new(), trailing_compaction: initial_compaction };
-        };
-        return scan_chunk(path, s, e, initial_compaction);
-    }
-
-    let chunks: Vec<ChunkScanResult> = std::thread::scope(|scope| {
-        let handles: Vec<_> = ranges
-            .into_iter()
-            .enumerate()
-            .map(|(idx, (s, e))| {
-                let init = if idx == 0 { initial_compaction } else { false };
-                scope.spawn(move || scan_chunk(path, s, e, init))
-            })
-            .collect();
-        handles.into_iter().filter_map(|h| h.join().ok()).collect()
-    });
-
-    // Deterministic merge: propagate `trailing_compaction` across chunk boundaries onto the first
-    // prompt of the next non-empty chunk.
-    let total_entries: usize = chunks.iter().map(|c| c.entries.len()).sum();
-    let mut merged = Vec::with_capacity(total_entries);
-    let mut carry_compaction = false;
-    for mut chunk in chunks {
-        if carry_compaction {
-            if let Some(first) = chunk.entries.first_mut() {
-                first.after_compaction = true;
-                carry_compaction = false;
-            }
-        }
-        merged.extend(chunk.entries);
-        carry_compaction |= chunk.trailing_compaction;
-    }
-
-    ChunkScanResult { entries: merged, trailing_compaction: carry_compaction }
-}
-
-/// Splits `[start .. end)` into `<= workers` exact newline-aligned disjoint byte ranges.
-fn partition_newline_ranges(path: &Path, start: u64, end: u64, workers: usize) -> Vec<(u64, u64)> {
-    if end <= start {
-        return Vec::new();
-    }
-    if workers <= 1 {
-        return vec![(start, end)];
-    }
-    let Ok(mut file) = File::open(path) else {
-        return vec![(start, end)];
-    };
-    let len = end - start;
-    let step = len / (workers as u64);
-    if step == 0 {
-        return vec![(start, end)];
-    }
-
-    let mut boundaries = Vec::with_capacity(workers + 1);
-    boundaries.push(start);
-    let mut buf = [0u8; 4096];
-
-    for i in 1..workers {
-        let target = start + (i as u64) * step;
-        if target >= end {
-            break;
-        }
-        let last = *boundaries.last().unwrap_or(&start);
-        if target <= last {
-            continue;
-        }
-        let aligned = find_next_newline(&mut file, target, end, &mut buf);
-        if aligned > last && aligned < end {
-            boundaries.push(aligned);
-        }
-    }
-    boundaries.push(end);
-
-    boundaries.windows(2).map(|w| (w[0], w[1])).filter(|(s, e)| e > s).collect()
-}
-
-/// Advances from `from` to the byte immediately following the next `b'\n'`, clamped to `end`.
-fn find_next_newline(file: &mut File, mut pos: u64, end: u64, buf: &mut [u8]) -> u64 {
-    if file.seek(SeekFrom::Start(pos)).is_err() {
-        return end;
-    }
-    while pos < end {
-        let want = ((end - pos) as usize).min(buf.len());
-        match file.read(&mut buf[..want]) {
-            Ok(0) | Err(_) => return end,
-            Ok(n) => {
-                if let Some(rel) = memchr::memchr(b'\n', &buf[..n]) {
-                    return pos + (rel as u64) + 1;
-                }
-                pos += n as u64;
-            }
-        }
-    }
-    end
-}
-
-/// Streams a single newline-aligned byte slice `[start .. end)` in O(1) memory using SIMD
-/// pre-filtering before invoking `serde_json`.
-fn scan_chunk(path: &Path, start: u64, end: u64, initial_compaction: bool) -> ChunkScanResult {
-    let Ok(mut file) = File::open(path) else {
-        return ChunkScanResult { entries: Vec::new(), trailing_compaction: initial_compaction };
-    };
-    if file.seek(SeekFrom::Start(start)).is_err() {
-        return ChunkScanResult { entries: Vec::new(), trailing_compaction: initial_compaction };
-    }
-
-    let mut reader = BufReader::with_capacity(STREAM_BUF_BYTES, file.take(end - start));
-    let mut line = Vec::with_capacity(4096);
-    let mut offset = start;
-    let mut entries = Vec::new();
-    let mut pending_compaction = initial_compaction;
-
-    // Precompiled SIMD substring finders (reused for every line in this worker).
-    let find_user = Finder::new(b"\"user\"");
-    let find_compact = Finder::new(b"\"isCompactSummary\"");
-    // Match JSON block discriminator rather than bare `"tool_result"` so a user prompt that
-    // mentions the words "tool_result" in prose is never falsely skipped.
-    let find_tool_result_tight = Finder::new(b"\"type\":\"tool_result\"");
-    let find_tool_result_spaced = Finder::new(b"\"type\": \"tool_result\"");
-
-    loop {
-        if line.capacity() > MAX_RETAINED_LINE_BYTES {
-            line = Vec::with_capacity(4096);
-        } else {
-            line.clear();
-        }
-        let n = match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        let line_start = offset;
-        offset += n as u64;
-
-        let slice = trim_crlf(&line);
-        if slice.is_empty() {
-            continue;
-        }
-
-        let has_compact = find_compact.find(slice).is_some();
-        if !has_compact {
-            if find_user.find(slice).is_none() {
-                continue;
-            }
-            if find_tool_result_tight.find(slice).is_some()
-                || find_tool_result_spaced.find(slice).is_some()
-            {
-                continue;
-            }
-        }
-
-        let Ok(record) = serde_json::from_slice::<Value>(slice) else {
-            continue;
-        };
-        if record.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
-            pending_compaction = true;
-            continue;
-        }
-        let Some(prompt_text) = adopt_replay::claude_prompt_line(&record) else {
-            continue;
-        };
-        let cut: String = prompt_text.chars().take(PROMPT_INDEX_TEXT_CHARS).collect();
-        let at = adopt_replay::record_time(&record).unwrap_or(0);
-        entries.push(NativePromptEntry {
-            offset: line_start,
-            end: offset,
-            at,
-            text: cut,
-            after_compaction: std::mem::take(&mut pending_compaction),
-        });
-    }
-
-    ChunkScanResult { entries, trailing_compaction: pending_compaction }
-}
-
-fn trim_crlf(bytes: &[u8]) -> &[u8] {
-    let mut end = bytes.len();
-    if end > 0 && bytes[end - 1] == b'\n' {
-        end -= 1;
-    }
-    if end > 0 && bytes[end - 1] == b'\r' {
-        end -= 1;
-    }
-    &bytes[..end]
 }
 
 fn boundary_hash(file: &mut File, len: u64) -> Option<String> {

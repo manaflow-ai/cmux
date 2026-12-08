@@ -42,6 +42,34 @@ fn compaction_line(ts: &str) -> String {
     .to_string()
 }
 
+fn codex_event_user_line(text: &str, ts: &str) -> String {
+    json!({
+        "type": "event_msg",
+        "timestamp": ts,
+        "payload": { "type": "user_message", "message": text }
+    })
+    .to_string()
+}
+
+fn codex_item_user_line(text: &str, ts: &str, kinds: Option<&[&str]>) -> String {
+    let mut payload = json!({
+        "type": "message",
+        "role": "user",
+        "content": [{ "type": "input_text", "text": text }]
+    });
+    if let Some(kinds) = kinds {
+        payload["internal_chat_message_metadata_passthrough"] = json!({
+            "content_item_kinds": kinds
+        });
+    }
+    json!({
+        "type": "response_item",
+        "timestamp": ts,
+        "payload": payload
+    })
+    .to_string()
+}
+
 #[test]
 fn parallel_scan_matches_sequential_across_chunk_boundaries_and_compactions() {
     let dir = tempfile::tempdir().unwrap();
@@ -53,13 +81,11 @@ fn parallel_scan_matches_sequential_across_chunk_boundaries_and_compactions() {
             writeln!(f, "{}", compaction_line("2026-12-07T01:00:00.000Z")).unwrap();
         }
         let prompt = if i == 10 {
-            // Must NOT be dropped by SIMD pre-filter even though prose mentions tool_result!
             "why did the tool_result parser fail on line 42?"
         } else {
             &format!("user prompt number {i} with unicode café 日本語")
         };
         writeln!(f, "{}", user_line(prompt, "2026-12-07T01:00:01.000Z")).unwrap();
-        // Heavy noise between prompts
         for j in 0..5 {
             writeln!(
                 f,
@@ -73,7 +99,7 @@ fn parallel_scan_matches_sequential_across_chunk_boundaries_and_compactions() {
     f.flush().unwrap();
     let len = f.metadata().unwrap().len();
 
-    let seq = scan_native_range_with_workers(&path, 0, len, false, 1);
+    let seq = scan_claude_range_with_workers(&path, 0, len, false, 1);
     assert_eq!(seq.entries.len(), 80);
     assert_eq!(seq.entries[10].text, "why did the tool_result parser fail on line 42?");
     assert!(seq.entries[25].after_compaction);
@@ -82,13 +108,181 @@ fn parallel_scan_matches_sequential_across_chunk_boundaries_and_compactions() {
     assert!(!seq.entries[26].after_compaction);
 
     for workers in [2, 3, 4, 7, 8] {
-        let par = scan_native_range_with_workers(&path, 0, len, false, workers);
+        let par = scan_claude_range_with_workers(&path, 0, len, false, workers);
         assert_eq!(
             par.entries, seq.entries,
             "parallel scan with {workers} workers diverged from sequential scan"
         );
         assert_eq!(par.trailing_compaction, seq.trailing_compaction);
     }
+}
+
+#[test]
+fn claude_zero_dom_preserves_pasted_tool_result_json_and_image_only_prompts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("edge_cases.jsonl");
+    let mut f = File::create(&path).unwrap();
+
+    // 1. User pasted raw JSON containing `"type":"tool_result"` — must NOT be dropped!
+    writeln!(
+        f,
+        "{}",
+        user_line(
+            r#"fix this bug: {"type":"tool_result","tool_use_id":"abc","content":"err"}"#,
+            "2026-12-07T01:00:00.000Z",
+        )
+    )
+    .unwrap();
+    // 2. Genuine tool_result block — must be skipped!
+    writeln!(f, "{}", tool_result_line("2026-12-07T01:00:01.000Z")).unwrap();
+    // 3. Screenshot-only user message with large base64 payload — must emit `[image]` without DOM bloat!
+    let fake_b64 = "A".repeat(300_000);
+    writeln!(
+        f,
+        "{}",
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-07T01:00:02.000Z",
+            "message": {
+                "role": "user",
+                "content": [{
+                    "type": "image",
+                    "source": { "type": "base64", "media_type": "image/png", "data": fake_b64 }
+                }]
+            }
+        })
+    )
+    .unwrap();
+    // 4. Image + text user message — keeps the text!
+    writeln!(
+        f,
+        "{}",
+        json!({
+            "type": "user",
+            "timestamp": "2026-12-07T01:00:03.000Z",
+            "message": {
+                "role": "user",
+                "content": [
+                    { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "BBBB" } },
+                    { "type": "text", "text": "look at this screenshot" }
+                ]
+            }
+        })
+    )
+    .unwrap();
+    f.flush().unwrap();
+
+    let len = f.metadata().unwrap().len();
+    let scanned = scan_claude_range_with_workers(&path, 0, len, false, 4);
+    assert_eq!(scanned.entries.len(), 3);
+    assert!(scanned.entries[0].text.contains(r#""type":"tool_result""#));
+    assert_eq!(scanned.entries[1].text, "[image]");
+    assert_eq!(scanned.entries[2].text, "look at this screenshot");
+}
+
+#[test]
+fn codex_parallel_scan_matches_sequential_across_legacy_and_annotated_rollouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rollout-codex.jsonl");
+    let mut f = File::create(&path).unwrap();
+
+    // Legacy prefix: both event_msg and unannotated response_item exist; event_msg wins without duplicates.
+    for i in 0..30 {
+        writeln!(
+            f,
+            "{}",
+            codex_item_user_line(
+                "<environment_context>cwd=/tmp</environment_context>",
+                "2026-12-07T01:00:00.000Z",
+                None
+            )
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            codex_event_user_line(&format!("legacy prompt {i}"), "2026-12-07T01:00:01.000Z")
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            codex_item_user_line(&format!("legacy prompt {i}"), "2026-12-07T01:00:01.000Z", None)
+        )
+        .unwrap();
+    }
+    // Current Codex suffix: annotated response_item messages (no event_msg); injected context skipped.
+    for i in 0..30 {
+        writeln!(
+            f,
+            "{}",
+            codex_item_user_line(
+                "AGENTS.md",
+                "2026-12-07T02:00:00.000Z",
+                Some(&["agents_md.instructions"])
+            )
+        )
+        .unwrap();
+        writeln!(
+            f,
+            "{}",
+            codex_item_user_line(
+                &format!("current prompt {i}"),
+                "2026-12-07T02:00:01.000Z",
+                Some(&["user.text"])
+            )
+        )
+        .unwrap();
+    }
+    // Image-only Codex prompt
+    writeln!(
+        f,
+        "{}",
+        json!({
+            "type": "response_item",
+            "timestamp": "2026-12-07T02:00:05.000Z",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{ "type": "input_image", "image_url": "data:image/png;base64,AAAA" }],
+                "internal_chat_message_metadata_passthrough": { "content_item_kinds": ["user.image"] }
+            }
+        })
+    )
+    .unwrap();
+    f.flush().unwrap();
+
+    let len = f.metadata().unwrap().len();
+    let seq = scan_codex_range_with_workers(&path, 0, len, false, false, 1);
+    assert_eq!(seq.entries.len(), 61);
+    assert_eq!(seq.entries[0].text, "legacy prompt 0");
+    assert_eq!(seq.entries[29].text, "legacy prompt 29");
+    assert_eq!(seq.entries[30].text, "current prompt 0");
+    assert_eq!(seq.entries[59].text, "current prompt 29");
+    assert_eq!(seq.entries[60].text, "[image]");
+
+    for workers in [2, 3, 4, 8] {
+        let par = scan_codex_range_with_workers(&path, 0, len, false, false, workers);
+        assert_eq!(par.entries, seq.entries, "codex parallel scan with {workers} workers diverged");
+        assert_eq!(par.has_events, seq.has_events);
+        assert_eq!(par.seen_annotated, seq.seen_annotated);
+    }
+}
+
+#[test]
+fn codex_native_cutoff_deduplicates_without_dropping_turns_past_200_cap() {
+    let native: Vec<NativePromptEntry> = (0..300)
+        .map(|i| NativePromptEntry {
+            offset: (i as u64) * 100,
+            end: (i as u64) * 100 + 80,
+            at: 1_700_000_000_000 + (i as u64) * 1000,
+            text: format!("codex turn {i}"),
+            after_compaction: false,
+        })
+        .collect();
+    // `events-index` holds turns 100..300 (oldest event = turn 100).
+    let cut = codex_native_cutoff(&native, native[100].at, "codex turn 100");
+    assert_eq!(cut, 100);
 }
 
 #[test]
@@ -108,6 +302,7 @@ fn disk_cache_warm_hit_incremental_append_and_truncation_invalidation() {
     let len1 = meta1.len();
 
     let spec1 = NativeSourceSpec {
+        family: TranscriptFamily::Claude,
         cache_key: "s1".into(),
         depth: 0,
         path: path.clone(),
@@ -171,7 +366,7 @@ async fn singleflight_coalesces_concurrent_callers_into_one_build() {
     let fp = IndexFingerprint {
         last_seq: 42,
         native_seed_before: Some(1024),
-        native_files: vec![(0, 1, 2, 1024)],
+        native_files: vec![(TranscriptFamily::Claude, 0, 1, 2, 1024)],
     };
 
     let mut tasks = Vec::new();

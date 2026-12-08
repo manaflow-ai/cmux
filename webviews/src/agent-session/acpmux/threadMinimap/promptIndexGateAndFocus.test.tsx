@@ -44,6 +44,7 @@ const { ThreadMinimap } = await import("./ThreadMinimap");
 const { drawWaitingTicksForTests } = await import("./ticksFrame");
 const { FOCUS_MODALITY_ATTRIBUTE } = await import("../../../ui/focusModality");
 const { PromptHeads } = await import("../promptHeads");
+const { partitionStoreRows } = await import("../direct/promptHeadDedup");
 
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -112,14 +113,63 @@ test("ThreadMinimap stays unmounted while promptIndexPending is true and mounts 
       />,
     );
   });
-  await act(async () => {
-    drawWaitingTicksForTests();
-  });
+  const rail = host.querySelector<HTMLElement>(".acpmux-minimap__rail");
+  expect(rail).not.toBeNull();
+  // Arriving after 100% prompt collection must set `data-arrive` (fade-in) AND paint ticks in the same commit.
+  expect(rail!.dataset.arrive).toBe("true");
   const ticks = host.querySelectorAll("[data-tick]");
   expect(ticks.length).toBe(6);
 
   await act(async () => root.unmount());
   host.remove();
+});
+
+test("partitionStoreRows preserves constant total ticks as v2 ChatRowStore window slides and evicts bottom rows", () => {
+  const allHeads = PromptHeads.of(
+    Array.from({ length: 10 }, (_, i) => ({
+      seq: i < 4 ? -400 + i * 100 : (i - 3) * 10,
+      at: 1_700_000_000_000 + i * 1000,
+      text: i === 5 ? "[relay:chief] stripped body text" : `Prompt number ${i}`,
+      ...(i >= 4 ? { promptId: `pid-${i}` } : {}),
+    })),
+  );
+
+  // Window at bottom (prompts 6..9 loaded): earlier = 0..5 (6), later = [] (0). Total = 10.
+  const bottomWindow = [6, 7, 8, 9].map((i) => ({
+    kind: "user",
+    at: Math.floor((1_700_000_000_000 + i * 1000) / 1000) * 1000,
+    text: `Prompt number ${i}`,
+    promptId: `pid-${i}`,
+  }));
+  const pBottom = partitionStoreRows(allHeads, bottomWindow);
+  expect(pBottom.earlier.length).toBe(6);
+  expect(pBottom.later.length).toBe(0);
+  expect(pBottom.earlier.length + bottomWindow.length + pBottom.later.length).toBe(10);
+
+  // Scrolled up to middle (prompts 3..6 loaded; bottom 7..9 evicted by STORE_MAX_ROWS, row 5 stripped with `resend`):
+  // earlier = 0..2 (3), held = 3..6 (4), later = 7..9 (3). Total = 10!
+  const midWindow = [3, 4, 5, 6].map((i) => ({
+    kind: "user",
+    at: Math.floor((1_700_000_000_000 + i * 1000) / 1000) * 1000,
+    text: i === 5 ? "stripped body text" : `Prompt number ${i}`,
+    ...(i === 5 ? { resend: "[relay:chief] stripped body text" } : {}),
+  }));
+  const pMid = partitionStoreRows(allHeads, midWindow);
+  expect(pMid.earlier.length).toBe(3);
+  expect(pMid.later.length).toBe(3);
+  expect(pMid.earlier.length + midWindow.length + pMid.later.length).toBe(10);
+
+  // Scrolled to top (prompts 0..2 loaded; prompts 3..9 evicted):
+  // earlier = [] (0), held = 0..2 (3), later = 3..9 (7). Total = 10!
+  const topWindow = [0, 1, 2].map((i) => ({
+    kind: "user",
+    at: Math.floor((1_700_000_000_000 + i * 1000) / 1000) * 1000,
+    text: `Prompt number ${i}`,
+  }));
+  const pTop = partitionStoreRows(allHeads, topWindow);
+  expect(pTop.earlier.length).toBe(0);
+  expect(pTop.later.length).toBe(7);
+  expect(pTop.earlier.length + topWindow.length + pTop.later.length).toBe(10);
 });
 
 test("non-keyboard focus restoration never sticks a tick in active/focused magnification", async () => {

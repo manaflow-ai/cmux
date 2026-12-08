@@ -250,6 +250,12 @@ export class ChatSource {
     return shown?.chat === chat && shown.view !== undefined && this.host.page(shown.sid, "before");
   }
 
+  /// Pages newer rows forward when the store window is scrolled above the live tail.
+  pageNewer(chat: string): boolean {
+    const shown = this.shown;
+    return shown?.chat === chat && shown.view !== undefined && this.host.page(shown.sid, "after");
+  }
+
   /// Opens one closed row-store fold after its disclosure is clicked.
   pageFold(chat: string, fold: number): boolean {
     const shown = this.shown;

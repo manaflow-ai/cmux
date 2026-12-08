@@ -620,7 +620,6 @@ pub use model_options::{
     web_url_for_session,
 };
 pub use native_history::FEATURE as NATIVE_HISTORY_FEATURE;
-pub use prompt_index_service::FEATURE as PROMPT_INDEX_ENDPOINT_FEATURE;
 pub use outside_hooks::prompt_attribution_lead;
 #[cfg(test)]
 pub(crate) use outside_hooks::prompt_attribution_mark;
@@ -633,6 +632,7 @@ pub use pool::{
     PrewarmRequest, PrewarmShape, RssProbe, parse_home_shapes, person_spare_shapes, tree_rss_bytes,
 };
 pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
+pub use prompt_index_service::FEATURE as PROMPT_INDEX_ENDPOINT_FEATURE;
 pub(crate) use queue::approved_prompts_error;
 pub use queue::{Approver, QueuedPrompt, Withdrawn, supersede::key as supersede_key};
 pub use retention::RetentionRequest;
