@@ -36,9 +36,14 @@ import Testing
     func turns(_ rig: WorkspacesChannelLostTests.Rig, _ delays: [Duration], binds: Bool = true) async throws {
         for (index, delay) in delays.enumerated() {
             let before = rig.dialer.daemonOpens
-            try await lost.nextTry(rig, in: delay, "the loop's turn \(index + 1)")
+            // Only the test clock moves; the real-time budget is for a loaded simulator host.
+            let deadline = rig.clock.now.advanced(by: delay)
+            try await lost.eventually("the loop to sleep until its turn \(index + 1), \(delay) from now", within: .seconds(30)) {
+                rig.clock.isSleeping(until: deadline)
+            }
+            rig.clock.advance(by: delay)
             guard binds else { continue }
-            try await lost.eventually("turn \(index + 1)'s bind to open and end") {
+            try await lost.eventually("turn \(index + 1)'s bind to open and end", within: .seconds(30)) {
                 rig.dialer.daemonOpens == before + 1 && rig.session.workspacesLoadsInFlight == 0
             }
         }
@@ -47,7 +52,7 @@ import Testing
     /// The loop's next turn, `delay` away, binds the list.
     func untilLive(_ rig: WorkspacesChannelLostTests.Rig, in delay: Duration, _ what: String) async throws {
         try await turns(rig, [delay])
-        try await lost.eventually(what) { rig.phase == .live && rig.session.workspaces.daemon != nil }
+        try await lost.eventually(what, within: .seconds(30)) { rig.phase == .live && rig.session.workspaces.daemon != nil }
     }
 
     /// `unpaired`: said at once as needing pairing (no six silent tries), in the header and the status line in place
@@ -188,7 +193,21 @@ import Testing
         let kept = rig.session.link.dialGeneration
         rig.session.link.send(.probeFailed(generation: kept, reason: "probe timed out"))
         let opened = rig.dialer.daemonOpens(on: link)
-        try await turns(rig, [.seconds(1), .seconds(2), .seconds(4)], binds: false)
+        // The loop's turns go by while the link is down (whatever else sleeps on the clock meanwhile): the clock
+        // moves to each next deadline the loop or the link waits for, past the loop's 1, 2 and 4 s.
+        let downSince = rig.clock.now
+        while rig.clock.now < downSince.advanced(by: .seconds(8)) {
+            let now = rig.clock.now
+            try await lost.eventually("something to wait past now while the link is down", within: .seconds(30)) {
+                rig.clock.nextDeadline.map { now < $0 } ?? false
+            }
+            guard let next = rig.clock.nextDeadline else { break }
+            rig.clock.advance(by: now.duration(to: next))
+            try await lost.letWokenTasksRun()
+        }
+        try await lost.eventually("the loop to note a turn it waited out", within: .seconds(30)) {
+            rig.session.workspacesRefusalRetryMissed
+        }
         #expect(rig.session.currentLink === link, "the link was replaced")
         #expect(rig.dialer.daemonOpens(on: link) == opened, "a turn bound on a link that was down")
         #expect(rig.session.workspacesRefusalRetry != nil, "the loop gave up while the link was down")
