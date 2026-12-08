@@ -1,0 +1,15 @@
+# A job measured at 12 GiB or more never overflows to the bare CI_OVERFLOW_LINUX size (the acpmux cargo build's
+# rustc was SIGKILLed on an 8 GB overflow runner, run 48103587147, 2026-12-08).
+[step.overflow-memory-floor]
+job = "linux"
+timeout = 120
+title = "A job measured at 12 GiB or more reads CI_OVERFLOW_LINUX_L, not the bare overflow label"
+about = "scripts/ci/overflow_memory_floor.py: .github/job-size-classes.json mem_gib against each workflow job's runs-on"
+inputs = [
+  "scripts/ci/overflow_memory_floor.py",
+  ".github/job-size-classes.json",
+  ".github/workflows/*.yml",
+]
+run = '''
+python3 -I scripts/ci/overflow_memory_floor.py
+'''
