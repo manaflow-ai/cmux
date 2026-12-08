@@ -27,8 +27,9 @@ import Testing
 
     @Test func curvedCardUsesTheNamedRowToCardGapAndKeepsTheBandPlain() throws {
         let design = DesignSettings.shared
-        let before = design.chromeStyle
-        defer { design.chromeStyle = before }
+        let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
+        defer { design.chromeStyle = before.0; ChromeTunables.mainPaneGutter.override = before.1 }
+        ChromeTunables.mainPaneGutter.override = 6
         let (window, root) = root(style: .shell)
         defer { window.close() }
 
@@ -50,14 +51,16 @@ import Testing
         defer { window.close() }
 
         #expect(root.sidebar.paneReach == 0)
-        #expect(root.contentHost.frame.minX == root.sidebar.frame.maxX)
+        #expect(root.contentHost.frame.minX == root.sidebar.frame.maxX + (CornerFlush.current.sidebarGap ?? 0))
+        #expect(root.sidebar.handleLineFrameInRoot().midX == root.sidebar.frame.maxX)
         #expect(root.sidebar.handleFrameForTesting().minY == 0)
     }
 
     @Test func rightSidebarHitTestsUseSuperviewCoordinatesAndRespectVisibility() throws {
         let design = DesignSettings.shared
-        let before = design.chromeStyle
-        defer { design.chromeStyle = before }
+        let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
+        defer { design.chromeStyle = before.0; ChromeTunables.mainPaneGutter.override = before.1 }
+        ChromeTunables.mainPaneGutter.override = 6
         let (window, root) = root(style: .shell)
         defer { window.close() }
         root.sidebarSide = .right
@@ -83,8 +86,9 @@ import Testing
 
     @Test func rootRoutesOnlyUnclaimedReachPointsAndOccludesTheVisibleSurface() throws {
         let design = DesignSettings.shared
-        let before = design.chromeStyle
-        defer { design.chromeStyle = before }
+        let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
+        defer { design.chromeStyle = before.0; ChromeTunables.mainPaneGutter.override = before.1 }
+        ChromeTunables.mainPaneGutter.override = 6
         let (window, root) = root(style: .shell)
         defer { window.close() }
 
@@ -118,8 +122,9 @@ import Testing
 
     @Test func styleSwitchRemountsTheDividerAtTheNewSurfaceEdge() throws {
         let design = DesignSettings.shared
-        let before = design.chromeStyle
-        defer { design.chromeStyle = before }
+        let before = (design.chromeStyle, ChromeTunables.mainPaneGutter.override)
+        defer { design.chromeStyle = before.0; ChromeTunables.mainPaneGutter.override = before.1 }
+        ChromeTunables.mainPaneGutter.override = 6
         let (window, root) = root(style: .shell)
         defer { window.close() }
 
