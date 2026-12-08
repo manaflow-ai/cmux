@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import unittest
 
 import yaml
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -429,12 +433,16 @@ def runner_label_errors(runs_on: str) -> list[str]:
     except ExpressionSyntaxError as error:
         return [f"cannot parse {runs_on!r}: {error}"]
     blacksmith = re.compile(r"blacksmith-[a-z0-9-]+", re.IGNORECASE)
+    # A Namespace label (nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>): a fresh Namespace VM for one job, and no owned runner
+    # registers one (cmuxterm-hq runner_pool.py POOL_LABELS), so it is ephemeral like a Blacksmith label. It is the
+    # re-run rung of a one-job owned Linux label (scripts/ci/owned_linux_spill.py).
+    namespace = re.compile(r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+")
     errors: list[str] = []
     for index, operand in enumerate(chain):
         conditions, result = (operand[1][:-1], operand[1][-1]) if operand[0] == "and" else ([], operand)
         label = _string(result)
         if label is not None and (blacksmith.fullmatch(label) or label in FLEET_EPHEMERAL_LABELS
-                                  or label in OWNED_EPHEMERAL_LABELS):
+                                  or label in OWNED_EPHEMERAL_LABELS or namespace.fullmatch(label)):
             continue
         # A fork pull request's branch to a GitHub-hosted label: a one-job VM, and outside every
         # label the persistent pool registers (POOL_REGISTERED_LABELS).
@@ -1673,7 +1681,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertIn(WORKFLOWS / "cla.yml", roots)
         errors: list[str] = []
         for path in fork_exercised_workflows(roots):
-            errors.extend(outsider_runner_errors(path.name, path.read_text(encoding="utf-8")))
+            errors.extend(outsider_runner_errors(path.name, unrung(path.read_text(encoding="utf-8"))))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
 
     def test_outsider_runner_check_rejects_variables_and_self_hosted_labels(self) -> None:
@@ -1718,7 +1726,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
         for workflow, job in TRUSTED_RUNNER_JOBS:
             with self.subTest(workflow=workflow, job=job):
-                text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+                text = unrung((WORKFLOWS / workflow).read_text(encoding="utf-8"))
                 block = re.search(rf"(?ms)^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", text)
                 self.assertIsNotNone(block, f"{workflow} has no job {job}")
                 runs_on = [line for line in block.group(1).splitlines() if re.match(r"^    runs-on:", line)]
@@ -1841,7 +1849,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             self.assertTrue(runs_on.rstrip("} ").endswith("'cmux-gcp-secret-jit-x64'"), name)
 
     def test_key_holding_linux_jobs_follow_linux_runner_through_the_bounded_selector(self) -> None:
-        runs_on = {(workflow, job): line for workflow, job, line in app_key_jobs()}
+        runs_on = {(workflow, job): unrung(line) for workflow, job, line in app_key_jobs()}
         for key in sorted(BOUNDED_SELECTOR_JOBS):
             with self.subTest(job=key):
                 self.assertIn(key, runs_on)
