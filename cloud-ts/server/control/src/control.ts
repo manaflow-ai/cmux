@@ -1536,19 +1536,24 @@ export class Control {
     const o: TermOwner = { machineId, sub, queue: [], queued: 0 };
     this.termOwners.set(termId, o);
     this.termTouch(machineId);
-    let link: Link;
-    try {
-      link = await this.termLink(machineId);
-    } catch (e) {
-      if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
-      throw e;
-    }
-    // Closed, or asked for again, while its machine woke.
-    if (this.termOwners.get(termId) !== o) return;
-    const t = threadId ? this.threads.get(threadId) : undefined;
-    const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
-    o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
-    this.termDrain(termId, o, link);
+    const opening = (async () => {
+      let link: Link;
+      try {
+        link = await this.termLink(machineId);
+      } catch (e) {
+        if (this.termOwners.get(termId) === o) this.termOwners.delete(termId);
+        throw e;
+      }
+      // Closed, or asked for again, while its machine woke.
+      if (this.termOwners.get(termId) !== o) return;
+      const t = threadId ? this.threads.get(threadId) : undefined;
+      const place = t && t.machineId === machineId ? { sessionId: t.sessionId, ...(t.cwd ? { cwd: t.cwd } : {}) } : {};
+      o.open = o.reopen = { op: "term.open", termId, cols, rows, ...place };
+      this.termDrain(termId, o, link);
+    })();
+    // The answer comes on the machine's socket (it may be waking): stay in memory for it (a no-op on a long-lived process).
+    this.rt.waitUntil(opening.catch(() => {}));
+    return opening;
   }
   /**
    * Keys for a terminal. A machine its provider paused under an open terminal (`pausesIdle`) holds a link that

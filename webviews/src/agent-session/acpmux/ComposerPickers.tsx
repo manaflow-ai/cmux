@@ -17,7 +17,6 @@ import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
-import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
 import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
@@ -51,7 +50,7 @@ import { pendingSpeed } from "./pendingSpeed";
 import { fastModeIsOn, nextFastModeValue } from "./fastModeState";
 import { type StringKey, useT } from "./i18n";
 import { ModelPicker } from "./ModelPicker";
-import { pickerFaceHarness } from "./modelPickerModel";
+import { CLAUDE_STDIO_KIND, pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
 import { OnNewTab } from "./newTabComposer";
 import { listedNoDefault } from "./newtab/chipDefaults";
@@ -89,14 +88,7 @@ import {
 
 /// No included models: a picker that is not a new Cloud chat's.
 const NO_INCLUDED: readonly IncludedOffer[] = [];
-import {
-  cloudPickerEntries,
-  cloudServedEntries,
-  cloudSignedOut,
-  openCloudSettings,
-  pickerOnCloud,
-  useCloudFamilies,
-} from "./cloudPickerEntries";
+import { cloudPickerEntries, cloudServedEntries, openCloudSettings, pickerOnCloud } from "./cloudPickerEntries";
 import {
   cloudV2Agent,
   cloudV2InheritedForkMode,
@@ -123,6 +115,7 @@ import {
   heldOptionPick,
   isEffortOption,
   isFastModeOption,
+  ULTRACODE,
 } from "./heldOptions";
 import {
   type KeptStartMode,
@@ -448,9 +441,6 @@ export function ComposerPickers({
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
         : allEntries;
-  // On Cloud, Claude Code and Codex are pickable once a connection serves their family; the rest show signed out with Cloud's set up button (cloudPickerEntries.ts `useCloudFamilies`).
-  const cloudFamilies = useCloudFamilies(legacyCloud && !cloudSetup);
-  const cloudSetUpNeeded = legacyCloud ? cloudSignedOut(pickerEntries, cloudFamilies.families) : undefined;
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
   // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
   const profiles =
@@ -585,7 +575,10 @@ export function ComposerPickers({
     t,
   );
   // Claude Code's Ultracode: a switch beside the levels, offered where the model runs Extra High. It rides the free effort option (ultracode on, Extra High off): acpmux's own `ultracode` id is a mode switch the app would confirm with a sheet.
-  const ultracodeOption = summary?.configOptions?.find((option) => option.id === "ultracode");
+  // Before a session (a New Tab) the switch holds it as the effort pick and sends it once Claude Code's
+  // session offers the switch (heldOptions.ts `heldOptionPick`); the row shows where the harness's last
+  // session listed it or a pick holds it (harnessSwitch.ts).
+  const ultracodeOption = summary?.configOptions?.find((option) => option.id === ULTRACODE);
   const ultracode: SpeedSection | undefined =
     ultracodeOption && efforts.some((choice) => choice.id === "xhigh")
       ? {
@@ -656,6 +649,9 @@ export function ComposerPickers({
   >(undefined);
   const effortId = effort?.id;
   const hasUltracode = ultracodeOption !== undefined;
+  // The effort the session runs, Ultracode included: Claude Code reports Ultracode as Extra High with its
+  // switch on, so a pick of it is already in place there and is not sent again.
+  const runningEffort = ultracodeOption?.currentValue === "on" ? ULTRACODE : currentEffort;
   const effortValues = (effort?.options ?? []).map((option) => option.value).join("\u0000");
   useEffect(() => {
     const wanted = pending.current;
@@ -673,13 +669,13 @@ export function ComposerPickers({
     const resolvedEffort = takes ? wanted.effort : nearestLevel(wanted.effort, efforts);
     if (current !== wanted.model || !effortId || !resolvedEffort) return;
     pending.current = undefined;
-    if (resolvedEffort !== currentEffort) onEffort(effortId, resolvedEffort);
+    if (resolvedEffort !== runningEffort) onEffort(effortId, resolvedEffort);
   }, [
     summary?.sessionId,
     summary?.model,
     summary?.confirmedModel,
     current,
-    currentEffort,
+    runningEffort,
     effortId,
     effortValues,
     efforts,
@@ -826,8 +822,8 @@ export function ComposerPickers({
       pending.current = targetEffort ? { ...waiting, effort: targetEffort } : waiting;
     } else if (
       targetEffort &&
-      targetEffort !== currentEffort &&
-      (effort ? efforts.some((choice) => choice.id === targetEffort) : presession)
+      targetEffort !== runningEffort &&
+      (effort ? effortTakes(targetEffort, efforts.map((choice) => choice.id), hasUltracode) : presession)
     )
       pickEffort(targetEffort);
   };
@@ -876,15 +872,23 @@ export function ComposerPickers({
       return;
     }
     land(picked.model, picked.effort);
+    // Before a session the switch holds the chat's Fast: the combo holds the Fast its row showed, on, or
+    // off where its row showed the switch off (a menu pick names it), as the option drawn now names it
+    // (a catalog's priority tier, pendingSpeed.ts), else plain on or off; the switch maps either onto the
+    // session's names. On is held whatever is drawn (a typed Fast on a New Tab was lost, 2026-12-06).
+    if (presession) {
+      // No pick to hold: Fast not named, an option with no plain fast tier, or off where it is off.
+      if (picked.fast === undefined || (picked.fast && fastOption && !comboFast)) return;
+      if (!picked.fast && !(fastMode && fastModeIsOn(fastMode))) return;
+      const value = picked.fast ? (comboFast?.value ?? HELD_FAST_ON) : (fastMode?.offValue ?? "off");
+      sendOption(comboFast?.configId ?? fastOption?.id ?? HELD_FAST_ID, value);
+      return;
+    }
     if (!picked.fast) return;
     // The model already runs: change fast mode now; else once the agent reports the model.
     if (picked.model === current && fastMode) {
       if (comboFast && fastMode.currentValue !== comboFast.value) sendOption(comboFast.configId, comboFast.value);
-    } else if (presession)
-      // Held as the option drawn now (a catalog's priority tier, pendingSpeed.ts), else plain on; the
-      // switch maps either onto the session's names.
-      sendOption(comboFast?.configId ?? fastOption?.id ?? HELD_FAST_ID, comboFast?.value ?? HELD_FAST_ON);
-    else fastWanted.current = { sessionId: summary?.sessionId, model: picked.model };
+    } else fastWanted.current = { sessionId: summary?.sessionId, model: picked.model };
   };
   // A pick whose harness this Mac cannot run yet (Lawrence 2026-11-07: "search for any
   // model ... it needs to 'just work' aka download the relevant harness"): its CLI installs in
@@ -970,7 +974,9 @@ export function ComposerPickers({
     // acpmux whose attach named no options): now if the agent runs that model, else once it reports it.
     pending.current = undefined;
     if (wanted.effort && current === wanted.model) {
-      if (effort && wanted.effort !== currentEffort && efforts.some((choice) => choice.id === wanted.effort))
+      // Ultracode is no level row but rides the effort option where the session offers its switch.
+      const offered = efforts.map((choice) => choice.id);
+      if (effort && wanted.effort !== runningEffort && effortTakes(wanted.effort, offered, hasUltracode))
         onEffort(effort.id, wanted.effort);
     } else if (wanted.effort)
       pending.current = { sessionId: summary.sessionId, from: current, model: wanted.model, effort: wanted.effort };
@@ -1290,10 +1296,19 @@ export function ComposerPickers({
           shown ?? listedModel ?? predictedId,
         ))
       : undefined;
-  const heldLevels =
+  // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
+  // kind, as the menu's other models list it).
+  const heldUltracode = pickerEntries.some(
+    (entry) => entry.kind === CLAUDE_STDIO_KIND && (entry.id === chipHarness || entry.acpmuxHarness === chipHarness),
+  );
+  const baseHeldLevels =
     !reported && effortAwaited
       ? reasoningChoices(heldOption?.options ?? (heldModel?.efforts ?? []).map((value) => ({ value })), heldModel, t)
       : [];
+  const heldLevels =
+    heldUltracode && baseHeldLevels.some((choice) => choice.id === "xhigh")
+      ? [...baseHeldLevels, { id: ULTRACODE, name: t("effort.level.ultracode") }]
+      : baseHeldLevels;
   // With nothing kept or answered yet (the launch's first page), the chip names the model's own
   // default level, what acpmux starts on when no setting names one (hub/start_defaults.rs); acpmux's
   // answer replaces it only if different (Lucas 2026-10-24).
@@ -1878,6 +1893,7 @@ export function ComposerPickers({
       {picksModel ? (
         <ModelPicker
           catalog={pickerEntries}
+          {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
           harness={pickerHarness}
           model={shown}
           {...(predictedModel ? { predictedModel } : {})}
@@ -1913,20 +1929,10 @@ export function ComposerPickers({
           {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
           onSetUpPick={setUpPick}
           harnessFixed={forks}
-          // On Cloud this Mac's sign-in is irrelevant: the machine uses a Cloud-serving connection. A family
-          // with none lists as signed out, and its button runs Cloud's set up (cloudPickerEntries.ts).
-          {...(cloudSetUpNeeded
-            ? {
-                signedOut: pickableSignedOut(cloudSetUpNeeded, summary),
-                onLogIn: (_harness: string, family: string) => {
-                  const brand = family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND;
-                  if (claudeConnect.row?.brands.includes(brand)) claudeConnect.row.onConnect(brand);
-                  else cloudFamilies.setUp(family);
-                },
-              }
-            : !onCloud && !v2Chat && signIn
-              ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
-              : {})}
+          // On Cloud this Mac's sign-in is irrelevant: the machine uses a Cloud-serving connection.
+          {...(!onCloud && !v2Chat && signIn
+            ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
+            : {})}
           {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
           {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
             ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }

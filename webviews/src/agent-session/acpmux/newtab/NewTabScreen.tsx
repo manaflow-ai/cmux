@@ -21,6 +21,7 @@ import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
 import { githubFolder, githubFolderRepo, isCloneFolder } from "../githubRepos";
+import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { useSendAfterCheckout } from "../sendAfterCheckout";
 import { cloudRepositoryPick, cloudV2ChipFolder } from "../sourcePickerModel";
 import type { CloudMachine } from "../cloudMachines";
@@ -532,6 +533,20 @@ export function NewTabScreen(props: Props) {
   // choice drops it.
   const deferredGitHub = useRef<{ repo: string; candidates: string[] }>(undefined);
   const heldAsk = useRef<{ choice: number; ask: (folder: string) => void }>(undefined);
+  /// The held ask's prompt, shown with the clone as its first step while it waits (LocalCloneStart, cmux#76281): it
+  /// left the composer on Return. A checkout that does not land puts it back (`giveBackClone`).
+  const [heldClone, setHeldClone] = useState<HeldCloneDraft>();
+  const heldCloneRef = useRef<HeldCloneDraft | undefined>(undefined);
+  const showHeldClone = (draft: HeldCloneDraft | undefined) => {
+    heldCloneRef.current = draft;
+    setHeldClone(draft);
+  };
+  const giveBackClone = () => {
+    const held = heldCloneRef.current;
+    if (!held) return;
+    showHeldClone(undefined);
+    if (!(field.current?.value() ?? "").trim()) field.current?.type(held.text);
+  };
   // Latest askChat, so the held ask runs with the page as it is after the checkout lands.
   const askChatRef = useRef<(agent: string, prompt: string, cwd?: string, model?: string) => boolean | void>(
     () => undefined,
@@ -677,6 +692,7 @@ export function NewTabScreen(props: Props) {
     allowImages: snapshot.summary?.promptCapabilities?.image !== false,
     dropZone: () => fieldElement()?.closest(".acpmux-main") ?? null,
     dropTarget: () => fieldElement()?.closest(".nt-box") ?? null,
+    dropField: () => field.current,
     locked: () => props.cloudStarting === true,
     // Shell mode is a terminal and takes no attachment: the paste stays text.
     pasteTarget: (target) => (!shell && fieldElement()?.contains(target) ? { uploads: false } : undefined),
@@ -1168,8 +1184,14 @@ export function NewTabScreen(props: Props) {
       const github =
         deferredGitHub.current?.repo === checkoutRepo ? deferredGitHub.current : { repo: checkoutRepo, candidates: [] };
       const choice = newWorktreeHere(localAskFolder, github);
-      if (choice !== undefined)
+      if (choice !== undefined) {
         heldAsk.current = { choice, ask: (folder) => void askChatRef.current(agent, prompt, folder, model) };
+        // The prompt shows as sent, with the clone as its step; files stay in the composer, so the prompt does too.
+        if (prompt.trim() && attachments.length === 0 && reading.length === 0) {
+          showHeldClone({ text: prompt, attachments: [], repo: checkoutRepo });
+          field.current?.type("");
+        }
+      }
       return false;
     }
     if (cloudMode && !machine && props.onCloud) {
@@ -2081,6 +2103,7 @@ export function NewTabScreen(props: Props) {
     const held = heldAsk.current;
     setHeldReady(undefined);
     heldAsk.current = undefined;
+    showHeldClone(undefined);
     if (folder) held?.ask(folder);
   });
   /// A Cloud start is out (`cloudStarting`): dictation writes nothing, as typing doesn't.
@@ -2412,6 +2435,10 @@ export function NewTabScreen(props: Props) {
     // so the chip read the folder and the Cloud chat started in none.
     const cwd = typedCwd === undefined ? undefined : pickedFolderPath(typedCwd, home);
     placePicked.current = true;
+    if (!repository && heldAsk.current) {
+      heldAsk.current = undefined;
+      giveBackClone();
+    }
     setLocalGitHubPick(cwd && repository ? { cwd, name: repository } : undefined);
     // A folder here moves the chat off another machine onto This Mac, for the next new chat too.
     if (machine) rememberNewChatPlace({ kind: "local" });
@@ -2442,6 +2469,10 @@ export function NewTabScreen(props: Props) {
   // after a folder pick (the picker returns no focus itself).
   const pickMachine = (next?: { peer: string; folder?: string }) => {
     placePicked.current = true;
+    if (heldAsk.current) {
+      heldAsk.current = undefined;
+      giveBackClone();
+    }
     setLocalGitHubPick(undefined);
     // The next new chat, here or in a new workspace, starts on this machine too (cmux#46019).
     rememberNewChatPlace(next ? { kind: "machine", peer: next.peer } : { kind: "local" });
@@ -2557,8 +2588,10 @@ export function NewTabScreen(props: Props) {
     if (github) setLocalGitHubPick({ name: github.repo });
     // A later choice replaced this checkout: drop its pick still awaiting a folder, so Send never
     // stays held behind an unwanted checkout (e.g. a saved environment chosen meanwhile).
-    const dropReplaced = () =>
+    const dropReplaced = () => {
+      if (held()) giveBackClone();
       setLocalGitHubPick((pick) => (pick && !pick.cwd && pick.name === github?.repo ? undefined : pick));
+    };
     // The ask Return held for this checkout, if still the held one.
     const held = () => heldAsk.current?.choice === choice;
     void onNewWorktree(cwd, github).then(
@@ -2568,14 +2601,20 @@ export function NewTabScreen(props: Props) {
           pickProject(folder, github?.repo);
           if (held()) setHeldReady(folder);
         } else {
-          if (held()) heldAsk.current = undefined;
+          if (held()) {
+            heldAsk.current = undefined;
+            giveBackClone();
+          }
           setLocalGitHubPick(undefined);
         }
       },
       (error: unknown) => {
         console.warn("agent pane: New Worktree failed", error);
         if (choice !== projectChoice.current) return dropReplaced();
-        if (held()) heldAsk.current = undefined;
+        if (held()) {
+          heldAsk.current = undefined;
+          giveBackClone();
+        }
         setLocalGitHubPick(undefined);
         // retry-prompt-ok: New Worktree makes a git worktree and branch on disk; the person chooses to again.
         setWorktreeError({ retry: () => void newWorktreeHere(cwd, github) });
@@ -3017,6 +3056,7 @@ export function NewTabScreen(props: Props) {
         {props.cloudHint && props.runMode && props.runMode.mode !== "cloud" && (
           <CloudChatHint onUse={() => pickRunMode("cloud")} onClose={props.cloudHint.onClose} />
         )}
+        {heldClone && <LocalCloneStart draft={heldClone} />}
         {!pill && <div className="nt-above">{folderStrip}</div>}
         <div
           ref={setBox}
