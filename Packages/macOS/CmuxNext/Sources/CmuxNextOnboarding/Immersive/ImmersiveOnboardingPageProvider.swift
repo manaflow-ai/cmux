@@ -156,7 +156,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             completedShortcuts: Array(state.completedShortcuts).sorted(),
             featureFlags: state.featureFlags,
             activeStages: state.activeStages.map { .init(stageIndex: $0.rawValue, label: $0.shortLabel) },
-            mobileQRDataURI: state.featureFlags.mobileQR ? qrCode.dataURI(for: ImmersiveOnboardingQRCode.mobileTestFlightURL) : nil,
+            mobileQRDataURI: surface == .overlay && state.stage == .mobileQR ? qrCode.dataURI(for: ImmersiveOnboardingQRCode.mobileTestFlightURL) : nil,
             mobileQRURL: ImmersiveOnboardingQRCode.mobileTestFlightURL,
             isSignedInToCmux: state.isSignedInToCmux
         )

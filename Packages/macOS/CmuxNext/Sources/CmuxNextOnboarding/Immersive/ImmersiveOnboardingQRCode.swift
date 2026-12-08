@@ -8,7 +8,7 @@ import Foundation
 final class ImmersiveOnboardingQRCode {
     static let mobileTestFlightURL = "https://cmux.com/ios"
 
-    private let context = CIContext(options: [.useSoftwareRenderer: true])
+    private lazy var context = CIContext(options: [.useSoftwareRenderer: true])
     private var cache: [String: String] = [:]
 
     func dataURI(for payload: String) -> String? {
@@ -19,7 +19,7 @@ final class ImmersiveOnboardingQRCode {
         guard let output = filter.outputImage,
               // concurrency-allow: software-renderer CIContext on one onboarding QR code (at most ~180x180 modules); no GPU wait.
               let modules = context.createCGImage(output, from: output.extent) else { return nil }
-        let quiet = 2
+        let quiet = 4
         let side = modules.width + quiet * 2
         guard let bitmap = CGContext(
             data: nil,

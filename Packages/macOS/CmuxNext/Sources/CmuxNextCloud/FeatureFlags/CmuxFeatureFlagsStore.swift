@@ -34,7 +34,7 @@ public final class CmuxFeatureFlagsStore {
     @ObservationIgnored private let transport: CmuxFeatureFlagsTransport
     @ObservationIgnored private var reportedExposures: Set<String> = []
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var lastRefreshStartedAt: Date?
+    @ObservationIgnored private var lastRefreshStartedUptime: TimeInterval?
     @ObservationIgnored private var onUpdateHooks: [UUID: @MainActor () -> Void] = [:]
 
     public init(
@@ -119,16 +119,16 @@ public final class CmuxFeatureFlagsStore {
 
     /// Fires a non-blocking background refresh against `POST /v1/flags/evaluate`.
     public func refreshInBackground() {
-        lastRefreshStartedAt = Date()
+        lastRefreshStartedUptime = ProcessInfo.processInfo.systemUptime
         refreshTask?.cancel()
         refreshTask = Task { [weak self] in
             await self?.refresh()
         }
     }
 
-    /// Refreshes in the background if no refresh has started within `minInterval` seconds.
+    /// Refreshes in the background if no refresh has started within `minInterval` seconds (monotonic clock).
     public func refreshIfStale(minInterval: TimeInterval = 15) {
-        if let last = lastRefreshStartedAt, Date().timeIntervalSince(last) < minInterval {
+        if let last = lastRefreshStartedUptime, ProcessInfo.processInfo.systemUptime - last < minInterval {
             return
         }
         refreshInBackground()
@@ -142,7 +142,7 @@ public final class CmuxFeatureFlagsStore {
     /// Fetches fresh evaluations from Cloudflare Workers and caches them to `UserDefaults`.
     @discardableResult
     public func refresh() async -> Bool {
-        lastRefreshStartedAt = Date()
+        lastRefreshStartedUptime = ProcessInfo.processInfo.systemUptime
         guard let base = apiBaseURL(), Self.isAllowedOrigin(base) else {
             return false
         }

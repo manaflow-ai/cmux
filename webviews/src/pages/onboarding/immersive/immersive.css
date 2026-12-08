@@ -3188,21 +3188,16 @@ html.cmux-immersive cmux-live-note {
 }
 
 .imm-qr-box {
-  display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  justify-content: center;
+  gap: 8px;
   padding: 16px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 0.5px solid rgba(255, 255, 255, 0.12);
 }
 
 .imm-qr-img {
   width: 176px;
-  height: 176px;
+  aspect-ratio: 1;
   border-radius: 8px;
-  background: #ffffff; /* colour-allow: dark-on-white scannable QR code */
   image-rendering: pixelated;
   display: block;
 }

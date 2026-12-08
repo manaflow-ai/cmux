@@ -1160,11 +1160,9 @@ function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn 
           </p>
         </div>
 
-        <div className="imm-qr-box">
-          {state.mobileQRDataURI ? (
+        <div className="imm-row imm-qr-box">
+          {state.mobileQRDataURI && (
             <img className="imm-qr-img" src={state.mobileQRDataURI} alt={`QR code for ${qrUrl}`} />
-          ) : (
-            <span className="imm-row-detail">{qrUrl}</span>
           )}
           <span className="imm-row-detail">{qrUrl.replace(/^https?:\/\//, "")}</span>
         </div>
@@ -2420,6 +2418,7 @@ function PricingWallStage({ state, send }: { state: ImmersivePayload; send: Send
               <button
                 type="button"
                 className="imm-subtle-capsule"
+                aria-label={`Subscribe to ${plan.name}`}
                 onClick={() => send("openBilling", { plan: plan.id })}
               >
                 Subscribe

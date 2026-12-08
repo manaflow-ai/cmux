@@ -629,9 +629,8 @@ public final class ImmersiveOnboardingState {
     public func goTo(stage target: ImmersiveStage, beat: TourBeat? = nil, playSound: Bool = true) {
         guard classicImport.phase != .importing else { return }
         if target != .splash { ensureDeferredModelsStarted() }
-        let order = activeStages
-        let currentPos = order.firstIndex(of: stage) ?? stage.rawValue
-        let targetPos = order.firstIndex(of: target) ?? target.rawValue
+        let currentPos = Self.presentationIndex(of: stage)
+        let targetPos = Self.presentationIndex(of: target)
         let movingForward = targetPos >= currentPos
         let wasTour = (stage == .tour)
         expansionTask?.cancel(); expansionTask = nil
@@ -737,11 +736,7 @@ public final class ImmersiveOnboardingState {
                 return
             }
         }
-        if let next = nextActiveStage(after: stage) {
-            goTo(stage: next)
-        } else {
-            finish(completed: true)
-        }
+        goToNextStage()
     }
 
     /// True when the current Tour beat's primary `Continue` / `Next` button is visible and ready

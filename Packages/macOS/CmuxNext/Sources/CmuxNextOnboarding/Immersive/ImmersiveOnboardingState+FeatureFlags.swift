@@ -17,6 +17,20 @@ public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable
 }
 
 public extension ImmersiveStage {
+    /// Canonical presentation order across both base and feature-flagged stages.
+    static let presentationOrder: [ImmersiveStage] = [
+        .splash,
+        .tour,
+        .agents,
+        .permissions,
+        .mobileQR,
+        .importData,
+        .personalize,
+        .pricingWall,
+        .cloud,
+        .welcomeCard,
+    ]
+
     init?(name: String) {
         switch name.lowercased() {
         case "splash", "welcome", "0": self = .splash
@@ -35,26 +49,29 @@ public extension ImmersiveStage {
 }
 
 public extension ImmersiveOnboardingState {
+    static func presentationIndex(of stage: ImmersiveStage) -> Int {
+        ImmersiveStage.presentationOrder.firstIndex(of: stage) ?? stage.rawValue
+    }
+
+    func isStageEnabled(_ stage: ImmersiveStage) -> Bool {
+        switch stage {
+        case .mobileQR: featureFlags.mobileQR
+        case .pricingWall: featureFlags.pricingWall
+        case .cloud: featureFlags.cloud
+        default: true
+        }
+    }
+
     /// Ordered onboarding stages currently enabled by runtime feature flags.
     var activeStages: [ImmersiveStage] {
-        var stages: [ImmersiveStage] = [.splash, .tour, .agents, .permissions]
-        if featureFlags.mobileQR { stages.append(.mobileQR) }
-        stages.append(.importData)
-        stages.append(.personalize)
-        if featureFlags.pricingWall { stages.append(.pricingWall) }
-        if featureFlags.cloud { stages.append(.cloud) }
-        stages.append(.welcomeCard)
-        return stages
+        ImmersiveStage.presentationOrder.filter(isStageEnabled)
     }
 
     /// Updates runtime feature flags and steps off a gated stage cleanly if it was disabled live.
     func updateFeatureFlags(_ updated: OnboardingFeatureFlags) {
-        let previousOrder = activeStages
         featureFlags = updated
-        let nextOrder = activeStages
-        guard !nextOrder.contains(stage) else { return }
-        if let prevIdx = previousOrder.firstIndex(of: stage),
-           let fallback = previousOrder.dropFirst(prevIdx + 1).first(where: { nextOrder.contains($0) }) {
+        guard !isStageEnabled(stage) else { return }
+        if let fallback = nextActiveStage(after: stage) {
             goTo(stage: fallback, playSound: false)
         } else {
             goTo(stage: .welcomeCard, playSound: false)
@@ -62,23 +79,35 @@ public extension ImmersiveOnboardingState {
     }
 
     func nextActiveStage(after current: ImmersiveStage) -> ImmersiveStage? {
-        let order = activeStages
-        guard let idx = order.firstIndex(of: current) else { return nil }
-        return idx + 1 < order.count ? order[idx + 1] : nil
+        let idx = Self.presentationIndex(of: current)
+        return ImmersiveStage.presentationOrder.dropFirst(idx + 1).first(where: isStageEnabled)
     }
 
     func previousActiveStage(before current: ImmersiveStage) -> ImmersiveStage? {
-        let order = activeStages
-        guard let idx = order.firstIndex(of: current) else { return nil }
-        return idx > 0 ? order[idx - 1] : nil
+        let idx = Self.presentationIndex(of: current)
+        return ImmersiveStage.presentationOrder.prefix(idx).last(where: isStageEnabled)
     }
 
     /// Advances unconditionally to the next active stage (used by explicit Continue / Skip buttons).
+    /// Records branch-point exposures for both control (`false`) and treatment (`true`) evaluations.
     func goToNextStage() {
+        recordBranchPointExposure(leaving: stage)
         if let next = nextActiveStage(after: stage) {
             goTo(stage: next)
         } else {
             finish(completed: true)
+        }
+    }
+
+    func recordBranchPointExposure(leaving current: ImmersiveStage) {
+        switch current {
+        case .permissions:
+            onRecordFeatureFlagExposure?(.mobileQR)
+        case .personalize:
+            onRecordFeatureFlagExposure?(.pricingWall)
+            onRecordFeatureFlagExposure?(.cloud)
+        default:
+            break
         }
     }
 
@@ -110,9 +139,13 @@ public extension ImmersiveOnboardingState {
         }
         onRecordFeatureFlagExposure = recordExposure
         onOpenBilling = openBilling
+        var signInInFlight = false
         onSignInToCmux = { [weak self] in
+            guard !signInInFlight else { return }
+            signInInFlight = true
             // task-owner: one onboarding sign-in; ends when sign-in completes and flags refresh
             Task {
+                defer { signInInFlight = false }
                 await signIn()
                 self?.isSignedInToCmux = isSignedIn()
                 refresh()

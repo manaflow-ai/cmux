@@ -312,7 +312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ownLinks.closesHandoffTab = SignInPage.startedFlow
         ownLinks.isFlowReturn = { SettingsConnections.isReturn($0) }  // Connections' return, from the tab its Connect opened
         auth.openSignInInApp = { [weak services] url in  // a flow page (cmux sign-in, Connections) in a front-window tab its return closes
-            guard let services, let window = services.windows.active else { return false }
+            guard let services, services.onboarding.immersiveController?.isPresented != true, let window = services.windows.active else { return false }
             ownLinks.noteFlowPage(url); guard services.linkOpener.openWeb(url, from: window.focusedPane, background: false) else { return false }
             services.windows.bringToFront(window); return true }
         services.windows.onContentDidAppear = { [weak services] in services?.externalOpen.flush(); services?.pageHostPool.windowDidAppear($0.window) }
