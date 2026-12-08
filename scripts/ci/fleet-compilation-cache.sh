@@ -18,8 +18,8 @@ fleet_cache_setting=(
     # swift::FileSpecificDiagnosticConsumer::subconsumerForLocation under
     # replayCachedDiagnostics) when it replays the diagnostics of a cached
     # batch job, and the build fails with "The Xcode build system has
-    # crashed": 13 crash reports on cmux15 from 2026-11-30 to 2026-12-08,
-    # from CI jobs and the fleet writer's fill. Reproduced on cmux15: a
+    # crashed": 13 crash reports on one fleet Mac from 2026-11-30 to 2026-12-08,
+    # from CI jobs and the fleet writer's fill. Reproduced on that Mac: a
     # 60-file package with project prefix mapping and a generated source
     # batched with files that warn crashed on its second build every time;
     # with batch mode off it hit 62 of 62 jobs and did not crash. Per file,

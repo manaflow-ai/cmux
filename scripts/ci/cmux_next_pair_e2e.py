@@ -811,7 +811,7 @@ def main():
         with open(config, "w") as f:
             json.dump(settings, f)
         # Every run: the app's agent service refuses a state folder with a writable extended ACL, and an owned
-        # worker's step HOME passes one down to each new folder (cmux28, step aead92fb).
+        # worker's step HOME passes one down to each new folder (an owned Mac, step aead92fb).
         note(f"- agent service folder ({acpmux_why}): "
              f"{acpmux_root + ' (kept as it is: a hold)' if a.hold else private_acpmux_root()}")
         if read_on_phone:
@@ -3419,8 +3419,8 @@ def unsafe_state_ancestor(path, run=subprocess.run, lstat=os.lstat, uid=None):
     each of: an owner other than this user or root; a folder group or other may write that is not sticky; an
     extended ACL entry that allows a write (`ls -lde`). Then the daemon exits before it is ready, ten times, and the
     app's start cap says "it stopped too often". Two fleet layouts did it: an owned worker's step HOME holds a
-    writable ACL (cmux28, step aead92fb), and an AWS Mac's `/Volumes/ephemeral0` is 0777 without the sticky bit
-    (aws-m4pro-9, step 07ba98b3)."""
+    writable ACL (an owned Mac, step aead92fb), and an AWS Mac's `/Volumes/ephemeral0` is 0777 without the sticky bit
+    (step 07ba98b3)."""
     uid = os.getuid() if uid is None else uid
 
     def exists(folder):
@@ -3487,8 +3487,8 @@ def private_acpmux_root(root=None, run=subprocess.run, platform=None):
     acpmux refuses a state folder with a writable extended ACL (config.rs `refuse_writable_extended_acl`). An owned
     worker's step HOME (`/Library/Application Support/cmux-build-worker/work/steps/<id>/home`) holds an inheritable
     one, so each folder the app made below it had it too: `.acpmux/builds has a writable extended ACL`, the daemon
-    exited before it was ready ten times, and the app's start cap answered "it stopped too often" (cmux28, step
-    aead92fb). A root with no ACL passes none down. Returns what it did, for the note."""
+    exited before it was ready ten times, and the app's start cap answered "it stopped too often" (an owned Mac,
+    step aead92fb). A root with no ACL passes none down. Returns what it did, for the note."""
     root = app_acpmux_root() if root is None else root
     platform = sys.platform if platform is None else platform
     os.makedirs(root, mode=0o700, exist_ok=True)
