@@ -52,6 +52,7 @@ class Probe(threading.Thread):
     def __init__(self, sock: str):
         super().__init__(daemon=True)
         self.sock, self.stop, self.failed, self.answers, self.fails = sock, threading.Event(), 0, [], []
+        self.kinds: dict[str, int] = {}
 
     def run(self):
         conn, buf, n = None, bytearray(), 0
@@ -65,11 +66,19 @@ class Probe(threading.Thread):
                     buf = bytearray()
                 n += 1
                 pid = status_pid(conn, buf, n)
-            except OSError:
-                pid = None
+                kind = "no-answer"
+            except ConnectionRefusedError:
+                pid, kind = None, "refused"
+            except FileNotFoundError:
+                pid, kind = None, "no-socket"
+            except socket.timeout:
+                pid, kind = None, "timeout"
+            except OSError as e:
+                pid, kind = None, type(e).__name__
             if pid is None:
                 self.failed += 1
                 self.fails.append(time.monotonic())
+                self.kinds[kind] = self.kinds.get(kind, 0) + 1
                 if conn:
                     conn.close()
                 conn = None
@@ -132,7 +141,8 @@ def main() -> int:
         print(json.dumps({"path": "acpmux-daemon-restart", "n": len(gaps), "p50_ms": pct(s, 50), "p95_ms": pct(s, 95),
                           "max_ms": s[-1], "failed_requests": probe.failed, "gaps_ms": gaps, "start": a.start,
                           "failed_per_swap": [sum(t0 <= t < t1 for t in probe.fails) for t0, t1, _ in windows],
-                          "swap_ms": [ms for _, _, ms in windows]}))
+                          "swap_ms": [ms for _, _, ms in windows],
+                          "failed_kinds": probe.kinds, "home": home}))
         return 0
     finally:
         subprocess.run([a.acpmux, "daemon", "stop"], env=env, capture_output=True, timeout=30)
