@@ -291,6 +291,22 @@ class ScrollFrames(unittest.TestCase):
         clean = summary.scroll_gate(summary.summarize(scroll_runs([10.0], [12.5]))["metrics"], self.RULES)
         self.assertEqual((clean["carried_card"], clean["carried_card_gated"]), ([], []))
 
+    def test_a_side_whose_main_thread_sample_did_not_add_up_fails(self):
+        runs = scroll_runs([10.0], [10.2])
+        for run in runs:
+            lane = run["report"]["arms"]["large"]["competitors"]["scroll_frames"]
+            lane["summary"]["stress_still_late"] = {"frames": 10, "dropped_pct": 1.0, "sample_failed": 1 if run["side"] == "head" else 0}
+        made = summary.summarize(runs)
+        made["launch"] = {"launch_ok": True, "crash_reports": []}
+        check = summary.verify(made, None, None, "1", scroll=self.RULES)
+        self.assertEqual(check["scroll_frames"]["sample_failed"], ["large.scroll_frames.stress_still_late (head)"])
+        self.assertEqual(check["scroll_frames"]["worse"], [])  # nothing else is wrong with it: the sample alone fails the side
+        self.assertEqual(check["verdict"], "fail")
+        self.assertTrue(any("did not add up to its window" in reason for reason in check["reasons"]))
+        # A flag, never a threshold; a run whose samples all added up names no side.
+        self.assertEqual(summary.scroll_noise([{"large.scroll_frames.stress_still_late.sample_failed": [0, 0, 1]}]), {})
+        self.assertEqual(summary.scroll_gate(summary.summarize(scroll_runs([10.0], [10.2]))["metrics"], self.RULES)["sample_failed"], [])
+
     def test_a_check_without_the_lane_judges_no_scroll_frames(self):
         made = summary.summarize([{"side": "base", "n": 1, "report": report()}, {"side": "head", "n": 1, "report": report()}])
         gate = summary.scroll_gate(made["metrics"], self.RULES)
@@ -541,31 +557,120 @@ Binary Images:
         self.assertEqual(table["no_app_frame"], [{"frame": "CoreFoundation __CFRunLoopDoObservers > QuartzCore CA::Transaction::commit()", "ms": 200.0}])
         self.assertEqual(self.lane.sample_stacks("nothing here")["samples"], 0)
         self.assertIn("com.apple.main-thread", read["thread"])
+        self.assertEqual((read["chosen_by"], read["thread_index"], read["threads"], read["thread_samples"], read["process_samples"], read["accounted"]),
+                         ("stack", 0, 2, 1000, 1000, 1000))
+        # idle + busy is counted from the stacks read, not the window less the idle: it is what the guard checks.
+        self.assertEqual(table["idle_ms"] + table["busy_ms"], 2000.0)
 
-    def test_the_main_thread_of_an_app_that_embeds_chromium_is_the_one_chromium_renamed(self):
-        # As the bench app's report has it (run 20261208T061934Z-64565): the main thread is "CrBrowserMain" and names
-        # no dispatch queue; the app's watchdog thread has "main-thread" in its name and is not the main thread.
-        text = """Call graph:
-    700 Thread_25095306: CrBrowserMain
-    + 700 start  (in dyld) + 6652  [0x196240d7c]
-    +   700 -[NSApplication run]  (in AppKit) + 480  [0x19e91d0e0]
-    +     500 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1962cac34]
-    +     200 SidebarView.observe()  (in CmuxNextApp) + 400  [0x105000400]
+    THREADS = """Call graph:
     700 Thread_25095342: com.apple.NSEventThread
     + 700 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1962cac34]
     700 Thread_25095376: cmux-next main-thread watchdog
     + 700 MainThreadWatchdog.start()  (in CmuxNextApp) + 96  [0x105000900]
     +   700 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x1962ce000]
+    700 Thread_25095306: CrBrowserMain
+    + 700 start  (in dyld) + 6652  [0x196240d7c]
+    +   700 -[NSApplication run]  (in AppKit) + 480  [0x19e91d0e0]
+    +     500 mach_msg2_trap  (in libsystem_kernel.dylib) + 8  [0x1962cac34]
+    +     200 SidebarView.observe()  (in CmuxNextApp) + 400  [0x105000400]
+    350 Thread_25099999   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 350 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x1962ce000]
 
 Total number in stack (recursive counted multiple, when >=5):
 """
-        read = self.lane.sample_stacks(text)
-        self.assertEqual((read["samples"], read["thread"]), (700, "Thread_25095306: CrBrowserMain"))
+
+    def test_the_main_thread_is_the_one_whose_stack_runs_the_app_whatever_the_threads_are_named(self):
+        # As the bench app's report has it (run 20261208T061934Z-64565): the main thread is named "CrBrowserMain" by
+        # Chromium, and the app's watchdog thread has "main-thread" in its name; here the main thread is not even the
+        # first, and a later thread carries the main queue's name. Only the stack decides.
+        read = self.lane.sample_stacks(self.THREADS)
+        self.assertEqual((read["samples"], read["thread"], read["chosen_by"], read["thread_index"]), (700, "Thread_25095306: CrBrowserMain", "stack", 2))
         self.assertEqual(sorted(count for count, _ in read["stacks"]), [200, 500])
         self.assertFalse(any("MainThreadWatchdog" in frame for _, frames in read["stacks"] for frame in frames))
-        # With neither name the first thread is the main one, as the tool orders them.
-        plain = self.lane.sample_stacks(text.replace(": CrBrowserMain", ""))
-        self.assertEqual(plain["thread"], "Thread_25095306")
+        self.assertEqual((read["threads"], read["threads_running_the_app"], read["process_samples"], read["accounted"]), (4, 1, 700, 700))
+        named = self.lane.sample_stacks(self.THREADS.replace("-[NSApplication run]", "NSApplicationMain"))
+        self.assertEqual((named["thread"], named["chosen_by"]), ("Thread_25095306: CrBrowserMain", "stack"))
+        # A report in which no stack runs the app: the first thread of the process, said so, and warned of in the table.
+        none = self.lane.sample_stacks(self.THREADS.replace("-[NSApplication run]", "somethingElse"))
+        self.assertEqual((none["thread"], none["chosen_by"], none["thread_index"]), ("Thread_25095342: com.apple.NSEventThread", "first thread", 0))
+        self.assertIn("first thread of the process", self.lane.sample_read(none, 7.0, None)["thread_warning"])
+        self.assertNotIn("thread_warning", self.lane.sample_read(read, 7.0, None))
+
+    def test_a_thread_that_does_not_add_up_to_the_sample_s_window_fails_and_its_tables_are_withheld(self):
+        lane = self.lane
+        read = lane.sample_stacks(self.THREADS)
+        # 700 samples in 7 s, the tool timed at 7.07 s: 1% over what was asked, the tables stand.
+        good = lane.sample_read(read, 7.0, 7.07)
+        self.assertEqual((good["sum"]["ok"], good["sum"]["off_pct"], good["sum"]["window"], good["idle_ms"], good["busy_ms"]),
+                         (True, 1.0, "timed from the tool's own lines", 5050.0, 2020.0))
+        self.assertNotIn("failed", good)
+        self.assertEqual(good["by_first_app_frame"][0]["frame"], "SidebarView.observe")
+        self.assertEqual(lane.sample_read(read, 7.0, None)["sum"]["window"], "as asked, not timed")
+        # The tool sampled for half the time asked (it was cut, or the app left): the side fails.
+        cut = lane.sample_read(read, 7.0, 3.5)
+        self.assertEqual((cut["failed"], cut["sum"]["ok"], cut["sum"]["off_pct"]), (True, False, -50.0))
+        self.assertIn("does not add up to the sample's window", cut["error"])
+        for key in ("by_first_app_frame", "by_deepest_app_frame", "no_app_frame"):
+            self.assertNotIn(key, cut)  # nothing to quote from a read that failed
+        # A thread with half the samples of the process did not live through the window: never the main thread.
+        short = dict(read, process_samples=1400)
+        self.assertEqual((lane.sample_read(short, 7.0, 7.0)["failed"], lane.sample_read(short, 7.0, 7.0)["sum"]["off_pct"]), (True, -50.0))
+        # Stacks that lost samples (a report cut short while it was written) do not add up either.
+        lost = dict(read, stacks=[stack for stack in read["stacks"] if stack[0] != 200])
+        self.assertTrue(lane.sample_read(lost, 7.0, 7.0)["failed"])
+        # What the sum cannot see, said plainly: the watchdog thread adds up too. The stack rule is its guard.
+        watchdog = lane.sample_stacks("""Call graph:
+    700 Thread_25095376: cmux-next main-thread watchdog
+    + 700 MainThreadWatchdog.start()  (in CmuxNextApp) + 96  [0x105000900]
+    +   700 __semwait_signal  (in libsystem_kernel.dylib) + 8  [0x1962ce000]
+
+Total number in stack (recursive counted multiple, when >=5):
+""")
+        self.assertEqual((watchdog["thread"], watchdog["chosen_by"]), ("Thread_25095376: cmux-next main-thread watchdog", "first thread"))
+        self.assertTrue(lane.sample_read(watchdog, 7.0, 7.0)["sum"]["ok"])
+        self.assertIn("thread_warning", lane.sample_read(watchdog, 7.0, 7.0))
+        # The lane's own summary carries the flag the gate reads.
+        rows = {"late": {"frames": 10, "dropped_pct": 1.0, "main_thread_sample": cut}, "fine": {"frames": 10, "dropped_pct": 1.0, "main_thread_sample": good},
+                "none": {"frames": 10, "dropped_pct": 1.0, "main_thread_sample": {"error": "the sampler was not started"}}}
+        told = lane.summary(rows)
+        self.assertEqual((told["late"]["sample_failed"], told["fine"]["sample_failed"], "sample_failed" in told["none"]), (1, 0, False))
+        # And the page says which thread was read, how it was chosen and what it added up to; a failed one says so.
+        for sample, words in ((cut, ("FAILED its side", "does not add up")), (good, ("Thread_25095306: CrBrowserMain", "its stack holding AppKit", "1% off"))):
+            body = report()
+            body["arms"]["large"]["competitors"] = {"scroll_frames": {"scenarios": {"stress_still_late": {"frames": 10, "dropped_pct": 1.0, "main_thread_sample": sample}},
+                                                                      "summary": {"stress_still_late": {"frames": 10, "dropped_pct": 1.0}}}}
+            text = summary.page(dict(summary.summarize([{"side": "head", "n": 1, "report": body}]), launch={}))
+            for word in words:
+                self.assertIn(word, text)
+
+    def test_the_sampler_s_window_is_timed_from_its_own_lines(self):
+        lane = self.lane
+        said = [(10.0, "Sampling process 1 for 13 seconds with 1 millisecond of run time between samples"), (23.05, "Sampling completed, processing symbols..."),
+                (25.0, "Sample analysis of process 1 written to file /x")]
+        self.assertEqual(lane.sample_window(said), 13.05)
+        self.assertIsNone(lane.sample_window(said[:1]))
+        self.assertIsNone(lane.sample_window([]))
+        # The whole path with a stand-in for the tool: its lines are heard as it says them, the report is read, and a
+        # window far from the asked one fails the read (0.3 s of sampling against the 13 s asked).
+        script = ("import shutil, sys, time\n"
+                  "print('Sampling process 1 for 13 seconds with 1 millisecond of run time between samples', flush=True)\n"
+                  "time.sleep(0.3)\nprint('Sampling completed, processing symbols...', flush=True)\n"
+                  "shutil.copy(sys.argv[1], sys.argv[2])\nprint('Sample analysis of process 1 written to file', flush=True)\n")
+        real = lane.subprocess.Popen
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "report.txt"), "w") as handle:
+                handle.write(self.THREADS)
+            arm = type("Arm", (), {"out": folder, "bench": type("Bench", (), {"process": type("P", (), {"pid": 1})()})()})()
+            lane.subprocess.Popen = lambda command, **more: real([sys.executable, "-c", script, os.path.join(folder, "report.txt"), command[-1]], **more)
+            try:
+                out = lane.sample_finish(arm, lane.sample_start(arm, 13))
+            finally:
+                lane.subprocess.Popen = real
+        json.dumps(out)  # what the lane writes: nothing of the tool or its listener is left in it
+        self.assertEqual((out["thread"], out["chosen_by"], out["sum"]["window"]), ("Thread_25095306: CrBrowserMain", "stack", "timed from the tool's own lines"))
+        self.assertTrue(250 <= out["sum"]["window_ms"] <= 6000, out["sum"])
+        self.assertTrue(out["failed"])
+        self.assertNotIn("by_first_app_frame", out)
 
     def test_the_whole_lane_runs_its_block_in_order_and_appends_after_what_is_compared(self):
         lane, test = self.lane, self
@@ -680,6 +785,8 @@ Total number in stack (recursive counted multiple, when >=5):
             test.assertLessEqual(len(row["stall_stacks"][0]["frames"]), lane.STACK_FRAMES)
         late = out["scenarios"]["stress_still_late"]
         test.assertEqual(late["main_thread_sample"]["error"], "no sampler in a test")  # no sample never loses the still
+        test.assertNotIn("sample_failed", out)  # a sampler that gave nothing is "not read", not a failed side
+        test.assertNotIn("sample_failed", out["summary"]["stress_still_late"])
         test.assertEqual(late["sampled_slice"], 4)
         test.assertNotIn("appended_error", out)
         test.assertNotIn("ramp2_error", out)

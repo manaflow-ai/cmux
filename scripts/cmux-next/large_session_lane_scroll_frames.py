@@ -55,7 +55,10 @@ Scenarios (each: frames, counted sidebar work, stalls with their whole stacks):
                                  its window), then a minute with no scroll event, told per 15 s slice. During its last
                                  slice the app is sampled (`/usr/bin/sample`, 1 ms): the main thread's time by the
                                  app's function that started the work and by the one it was in (`main_thread_sample`),
-                                 which names the short intervals the stall journal does not record
+                                 which names the short intervals the stall journal does not record. The main
+                                 thread is the one whose stack holds AppKit's run of the app, never one chosen by
+                                 its name; a thread whose idle + busy is not the sampled window within 5% fails the
+                                 side (`sample_failed`: tables withheld, the check never passes; the frames stay)
   stress_wheel_fling_filmed      scroll-only runs: the stressed wheel fling once more with the app's own window recorder
                                  on (`debug.motion` `record_*`), the movie beside the report; told, never gated
   collapsed_flick                every group collapsed (`workspaceGroup.collapseAll`), then expanded again
@@ -96,6 +99,11 @@ OWNERS_KEPT = 12            # rows of a scenario's stall-owner table
 SLICE_S = 15.0              # a long still is told per slice of this length
 STILL_LATE_S, SAMPLE_S = 60.0, 13  # the late still; the seconds of its last slice the app is sampled for
 SAMPLE_ROWS = 15            # rows of the sample's tables
+# The main thread of a sample is the one whose stack holds AppKit's run of the app. Never a thread's name: a bench app's
+# main thread is named by Chromium ("CrBrowserMain") and its watchdog thread has "main-thread" in its own name, and a
+# parser that went by the name read the watchdog (run 20261208T061934Z-64565).
+APP_RUN = ("NSApplicationMain", "-[NSApplication run]")
+SAMPLE_SUM_PCT = 5.0        # the read thread's idle + busy must be the sample's window within this share, or the side fails
 # The app's own images: a frame of one of these is the app's code (named by the run's dSYMs, or `Image +0xoffset`).
 APP_IMAGES = ("CmuxNextApp", "libcmux_app_ffi.dylib", "cmux")
 # The app's frame scheduler and actor hops: every frame-driven piece of work enters through them, so they say nothing
@@ -309,7 +317,12 @@ def slice_rows(per_frame: list, refresh: float, stalls: list, began_ns: int | No
 def sample_stacks(text: str) -> dict:
     """The main thread of a `/usr/bin/sample` report as stacks (pure): {"samples", "stacks": [[count, [frame, ...]]]},
     frames outermost first, `count` the samples that ended in that frame. A frame is `Image symbol`, or
-    `Image +0xoffset` for one the tool could not name (a bench build is stripped; the run's dSYMs name it)."""
+    `Image +0xoffset` for one the tool could not name (a bench build is stripped; the run's dSYMs name it).
+    The main thread is chosen by its stack, never by its name: the thread that holds `NSApplicationMain` or
+    `-[NSApplication run]` (`chosen_by`: "stack"); a report in which no thread does gives the first thread of the
+    process (`chosen_by`: "first thread"), which is how the tool orders them. `thread_samples` is that thread's own
+    count, `process_samples` the most any thread has (the samples the tool took), `accounted` the samples the stacks
+    read here hold: `sample_sum` checks the three against the window."""
     import re
     graph = text.split("Call graph:", 1)[-1].split("\nTotal number in stack", 1)[0].splitlines()
     line_of = re.compile(r"^([ +!:|]*?)(\d+) (\S.*)$")
@@ -321,12 +334,10 @@ def sample_stacks(text: str) -> dict:
     threads = [i for i, (_, _, what) in enumerate(rows) if what.startswith("Thread_")]
     if not threads:
         return {"samples": 0, "stacks": [], "error": "no thread in the sample's call graph"}
-    # The main thread: the one on the main dispatch queue, or Chromium's name for it (an app that embeds Chromium has
-    # its main thread renamed CrBrowserMain and the header then names no queue); else the first, which is how the tool
-    # orders them. Never a thread that merely has "main-thread" in its name (the app's watchdog thread has).
-    first = next((i for i in threads if "com.apple.main-thread" in rows[i][2] or rows[i][2].split(":", 1)[-1].strip() == "CrBrowserMain"),
-                 threads[0])
-    last = next((i for i in threads if i > first), len(rows))
+    ends = {i: next((j for j in threads if j > i), len(rows)) for i in threads}
+    running_the_app = [i for i in threads if any(word in rows[k][2] for k in range(i + 1, ends[i]) for word in APP_RUN)]
+    first = running_the_app[0] if running_the_app else threads[0]
+    last = ends[first]
 
     def label(what: str) -> str:
         found = re.match(r"^(.*?)\s+\(in ([^)]+)\)(.*)$", what)
@@ -352,16 +363,21 @@ def sample_stacks(text: str) -> dict:
             path[-1][3] += count
         path.append([indent, count, label(what), 0])
     close(-1)
-    return {"samples": rows[first][1], "thread": rows[first][2][:80], "stacks": stacks}
+    return {"samples": rows[first][1], "thread": rows[first][2][:80], "stacks": stacks,
+            "chosen_by": "stack" if running_the_app else "first thread", "threads_running_the_app": len(running_the_app),
+            "thread_index": threads.index(first), "threads": len(threads), "thread_samples": rows[first][1],
+            "process_samples": max(rows[i][1] for i in threads), "accounted": sum(count for count, _ in stacks)}
 
 
 def sample_table(stacks: list, samples: int, seconds: float, rows: int = SAMPLE_ROWS) -> dict:
-    """The main thread's sampled time by the app's function (pure). Each sample is `seconds / samples` of the main
-    thread's time (the tool takes fewer samples than one a millisecond on a large process). `idle_ms`: parked in the
-    run loop with no function of the app above it. `by_first_app_frame`: the function that started the work (past the
-    frame scheduler's own); `by_deepest_app_frame`: the function the thread was in; `no_app_frame`: work under the run
-    loop with no frame of the app, by its two outermost frames under the loop. `waiting_ms` of a row is the part
-    parked in the kernel under that function (a wait, not work)."""
+    """The main thread's sampled time by the app's function (pure). `samples` is the samples the tool took in
+    `seconds` (the most any thread has), so each is `seconds / samples` of the thread's time (the tool takes about
+    0.55 samples a millisecond when asked for one). `idle_ms`: parked in the run loop with no function of the app above
+    it. `busy_ms`: every other sample read, counted (not the window less the idle), so `idle_ms + busy_ms` is what the
+    stacks read here account for and `sample_sum` can hold it against the window. `by_first_app_frame`: the function
+    that started the work (past the frame scheduler's own); `by_deepest_app_frame`: the function the thread was in;
+    `no_app_frame`: work under the run loop with no frame of the app, by its two outermost frames under the loop.
+    `waiting_ms` of a row is the part parked in the kernel under that function (a wait, not work)."""
     each = seconds * 1000 / samples if samples else 0.0
     idle = 0.0
     first: dict = {}
@@ -383,7 +399,7 @@ def sample_table(stacks: list, samples: int, seconds: float, rows: int = SAMPLE_
             row = table.setdefault(key, {"frame": key, "ms": 0.0, "waiting_ms": 0.0})
             row["ms"] += ms
             row["waiting_ms"] += ms if waiting else 0.0
-    busy = samples * each - idle
+    busy = sum(none.values()) + sum(r["ms"] for r in first.values())
     top = lambda table: [dict(frame=r["frame"], ms=round(r["ms"], 1), waiting_ms=round(r["waiting_ms"], 1),  # noqa: E731
                               pct_of_busy=round(r["ms"] * 100 / busy, 1) if busy else None)
                          for r in sorted(table.values(), key=lambda r: -r["ms"])[:rows]]
@@ -391,6 +407,31 @@ def sample_table(stacks: list, samples: int, seconds: float, rows: int = SAMPLE_
             "busy_ms": round(busy, 1), "app_ms": round(sum(r["ms"] for r in first.values()), 1),
             "by_first_app_frame": top(first), "by_deepest_app_frame": top(deep),
             "no_app_frame": [{"frame": k, "ms": round(v, 1)} for k, v in sorted(none.items(), key=lambda item: -item[1])[:8]]}
+
+
+def sample_window(said: list) -> float | None:
+    """The seconds the tool sampled for, by its own two lines as the lane heard them (pure): `said` is
+    [(monotonic seconds, line)]. None when either line was not heard."""
+    began = next((at for at, line in said if line.startswith("Sampling process")), None)
+    ended = next((at for at, line in said if line.startswith("Sampling completed")), None)
+    return round(ended - began, 3) if began is not None and ended is not None and ended > began else None
+
+
+def sample_sum(table: dict, asked_s: float, window_s: float | None, within_pct: float = SAMPLE_SUM_PCT) -> dict:
+    """Whether the thread that was read adds up to the sample's window (pure). `idle_plus_busy_ms` is the samples the
+    stacks account for, each worth the window the tool took (`window_s`, timed by the lane from the tool's own lines;
+    the asked one when not timed) over the samples the tool took. It is off the asked window when the stacks lost or
+    doubled samples, when the thread read has fewer samples than the process (it did not live through the window: not
+    the main thread), or when the tool sampled for another time than asked. `ok` is within `within_pct` of the asked
+    window. What it does NOT catch: a wrong thread that lived through the whole window (the watchdog thread adds up
+    too); `sample_stacks` choosing by the stack is the guard for that."""
+    asked = asked_s * 1000
+    total = (number(table.get("idle_ms")) or 0.0) + (number(table.get("busy_ms")) or 0.0)
+    off = round((total - asked) * 100 / asked, 2) if asked else None
+    return {"asked_ms": round(asked, 1), "window_ms": round(window_s * 1000, 1) if window_s else None,
+            "window": "timed from the tool's own lines" if window_s else "as asked, not timed",
+            "idle_plus_busy_ms": round(total, 1), "off_pct": off, "within_pct": within_pct,
+            "ok": off is not None and abs(off) <= within_pct}
 
 
 def name_frames(arm, value: dict) -> dict:
@@ -403,46 +444,83 @@ def name_frames(arm, value: dict) -> dict:
 
 
 def sample_start(arm, seconds: int) -> dict:
-    """Starts `/usr/bin/sample` on the app (its own PID, 1 ms) for `seconds`; the tool ends by itself."""
+    """Starts `/usr/bin/sample` on the app (its own PID, 1 ms) for `seconds`; the tool ends by itself. Its lines are
+    heard as it says them (`said`, each with the time it came), so the window it really sampled for is known."""
     path = os.path.join(arm.out, "scroll-still-sample.txt")
     try:
         pid = arm.bench.process.pid
         tool = subprocess.Popen(["/usr/bin/sample", str(pid), str(int(seconds)), "1", "-file", path],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        return {"path": path, "seconds": int(seconds), "tool": tool}
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        said: list = []
+
+        def hear() -> None:
+            for line in tool.stdout:
+                said.append((time.monotonic(), line.strip()))
+
+        ear = threading.Thread(target=hear, daemon=True)
+        ear.start()
+        return {"path": path, "seconds": int(seconds), "tool": tool, "said": said, "ear": ear}
     except Exception as failure:  # noqa: BLE001  no sample must not lose the scenario
         return {"path": path, "error": f"{type(failure).__name__}: {failure}"[:200]}
 
 
 def sample_finish(arm, started: dict) -> dict:
     """Waits for the sample's report (bounded), reads the main thread's stacks, names the app's frames and returns the
-    tables. Whatever fails is told as `error`; the report file stays beside the lane's own."""
-    out = {key: value for key, value in started.items() if key != "tool"}
+    tables. Whatever fails is told as `error`; the report file stays beside the lane's own. A thread that does not add
+    up to the window (`sample_sum`) is `failed`: its tables are withheld, so nothing read from it can be quoted."""
+    out = {key: value for key, value in started.items() if key not in ("tool", "said", "ear")}
     tool = started.get("tool")
     if not tool:
         out.setdefault("error", "the sampler was not started")
         return out
     try:
         try:
-            _, said = tool.communicate(timeout=180)
+            tool.wait(timeout=180)
         except subprocess.TimeoutExpired:
             tool.kill()  # the PID this script started
-            _, said = tool.communicate()
+            tool.wait()
             out["error"] = "the sampler had not written its report 180 s after its window"
+        if started.get("ear"):
+            started["ear"].join(timeout=10)
+            if not started["ear"].is_alive() and tool.stdout:
+                tool.stdout.close()
+        said = list(started.get("said") or [])
         with open(out["path"], errors="replace") as handle:
             read = sample_stacks(handle.read())
         if read.get("error") or not read["samples"]:
-            out["error"] = read.get("error") or f"the sample holds no main-thread sample ({(said or '').strip()[-160:]})"
+            out["error"] = read.get("error") or f"the sample holds no main-thread sample ({' / '.join(line for _, line in said)[-160:]})"
             return out
-        out["thread"] = read.get("thread")  # which thread of the report was read as the main one
-        held = {"frames": sorted({f for _, frames in read["stacks"] for f in frames})}
-        before = list(held["frames"])
-        out["symbols"] = name_frames(arm, held)
-        named = dict(zip(before, held["frames"]))
-        stacks = [[count, [named.get(f, f) for f in frames]] for count, frames in read["stacks"]]
-        out.update(sample_table(stacks, read["samples"], out["seconds"]))
+        out.update(sample_read(read, out["seconds"], sample_window(said), lambda held: name_frames(arm, held)))
     except Exception as failure:  # noqa: BLE001
         out["error"] = f"{type(failure).__name__}: {failure}"[:200]
+    return out
+
+
+def sample_read(read: dict, asked_s: float, window_s: float | None, name=None) -> dict:
+    """The tables of one read report, guarded (the lane's own path and an offline read of a kept report use this one
+    function). `name(held)` names `held["frames"]` in place and returns what it did. Tells which thread was read and
+    how it was chosen; `failed` with an `error` and no table when `sample_sum` is not ok."""
+    out = {key: read.get(key) for key in ("thread", "chosen_by", "thread_index", "threads", "threads_running_the_app",
+                                          "thread_samples", "process_samples", "accounted")}
+    held = {"frames": sorted({f for _, frames in read["stacks"] for f in frames})}
+    before = list(held["frames"])
+    if name:
+        out["symbols"] = name(held)
+    named = dict(zip(before, held["frames"]))
+    stacks = [[count, [named.get(f, f) for f in frames]] for count, frames in read["stacks"]]
+    table = sample_table(stacks, read.get("process_samples") or read["samples"], window_s or asked_s)
+    table["sum"] = total = sample_sum(table, asked_s, window_s)
+    if read.get("chosen_by") != "stack":
+        table["thread_warning"] = ("no thread of the report holds NSApplicationMain or -[NSApplication run]: the first thread of the "
+                                   "process was read as the main one")
+    if not total["ok"]:
+        out["failed"] = True
+        out["error"] = (f"the thread read as the main one ({out['thread']}) does not add up to the sample's window: idle + busy "
+                        f"{total['idle_plus_busy_ms']:g} ms against {total['asked_ms']:g} ms asked ({total['off_pct']:+g}%, allowed "
+                        f"{total['within_pct']:g}%); {out['accounted']} of {out['process_samples']} samples accounted for, the tool's window "
+                        f"{total['window_ms'] if total['window_ms'] is not None else 'not timed'} ms. Its tables are withheld")
+        table = {key: table[key] for key in ("samples", "ms_per_sample", "sampled_ms", "idle_ms", "busy_ms", "app_ms", "sum")}
+    out.update(table)
     return out
 
 
@@ -1022,9 +1100,14 @@ def run(arm) -> dict:
                     expected = sum(r["frames"] + r["dropped_slots"] for r in clean)
                     late["unsampled_dropped_pct"] = round(sum(r["dropped_slots"] for r in clean) * 100 / expected, 2) if expected else None
                     late["main_thread_sample"] = sample_finish(arm, sampling)  # before the film: the tool's own work is over
+                    if late["main_thread_sample"].get("failed"):
+                        # The side fails on it (large_session_summary: a failed sample never passes); the frames
+                        # counted by the app's own display link do not come from the sample and stay.
+                        out["sample_failed"] = late["main_thread_sample"].get("error")
+                        arm.say(f"scroll_frames SAMPLE FAILED: {out['sample_failed']}")
                     arm.say(f"scroll_frames stress_still_late: dropped % per slice {[r.get('dropped_pct') for r in late.get('slices') or []]} "
                             f"(the last sampled; the first three together {late['unsampled_dropped_pct']}%); main-thread sample: "
-                            f"{json.dumps({k: v for k, v in late['main_thread_sample'].items() if k in ('samples', 'idle_ms', 'busy_ms', 'app_ms', 'error')})}, "
+                            f"{json.dumps({k: v for k, v in late['main_thread_sample'].items() if k in ('thread', 'chosen_by', 'samples', 'idle_ms', 'busy_ms', 'app_ms', 'sum', 'error')})}, "
                             f"started by {[(r['frame'][:60], r['ms']) for r in (late['main_thread_sample'].get('by_first_app_frame') or [])[:5]]}")
                 except Exception as failure:  # noqa: BLE001
                     out["appended_error"] = f"{type(failure).__name__}: {failure}"[:300]
@@ -1114,7 +1197,9 @@ def run(arm) -> dict:
 
 def summary(rows: dict) -> dict:
     """The gated numbers of each scenario, flat (pure). None of a scenario with an error or one that does not apply.
-    `hover_card`: 1 when the scenario carried a hover card, 0 when it did not, absent when the app did not say."""
+    `hover_card`: 1 when the scenario carried a hover card, 0 when it did not, absent when the app did not say.
+    `sample_failed`: 1 when the scenario's main-thread sample did not add up to its window, 0 when it was read and
+    did, absent when the scenario has no sample or the sampler gave none."""
     out = {}
     for name, row in rows.items():
         if not isinstance(row, dict) or name == FILMED:
@@ -1126,6 +1211,9 @@ def summary(rows: dict) -> dict:
         carried = (row.get("hover_card") or {}).get("carried")
         if carried is not None:
             out[name]["hover_card"] = 1 if carried else 0
+        sample = row.get("main_thread_sample")
+        if isinstance(sample, dict) and (sample.get("failed") or not sample.get("error")):
+            out[name]["sample_failed"] = 1 if sample.get("failed") else 0
     return out
 
 

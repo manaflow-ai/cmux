@@ -210,9 +210,10 @@ def scroll_block(report: dict) -> dict:
             kept = {key: row[key] for key in SCROLL_SHOWN if row.get(key) is not None}
             sample = row.get("main_thread_sample")
             if isinstance(sample, dict):
-                kept["main_thread_sample"] = {key: sample.get(key) for key in ("samples", "ms_per_sample", "sampled_ms", "idle_ms", "busy_ms",
-                                                                              "app_ms", "error", "by_first_app_frame",
-                                                                              "by_deepest_app_frame", "no_app_frame") if sample.get(key) is not None}
+                kept["main_thread_sample"] = {key: sample.get(key) for key in ("thread", "chosen_by", "samples", "ms_per_sample", "sampled_ms",
+                                                                              "idle_ms", "busy_ms", "app_ms", "sum", "thread_warning", "failed",
+                                                                              "error", "by_first_app_frame", "by_deepest_app_frame",
+                                                                              "no_app_frame") if sample.get(key) is not None}
             if isinstance(row.get("movie"), dict):
                 kept["movie"] = row["movie"].get("path")
             rows[name] = kept
@@ -242,8 +243,8 @@ def scroll_noise(sides: list, factor: float = 1.5) -> dict:
     for side in sides:
         for metric, values in side.items():
             values = [v for v in values if number(v) is not None]
-            if ".scroll_frames." not in metric or metric.endswith(".hover_card") or len(values) < 3:
-                continue  # hover_card is a flag (a scenario that carried a card is not judged), never a threshold
+            if ".scroll_frames." not in metric or metric.endswith((".hover_card", ".sample_failed")) or len(values) < 3:
+                continue  # flags (a scenario that carried a card is not judged; a sample that failed fails its side), never thresholds
             mid, wide = statistics.median(values), max(values) - min(values)
             entry = seen.setdefault(metric, {"pct": 0.0, "abs": 0.0, "runs": 0, "medians": []})
             entry["abs"] = max(entry["abs"], wide)
@@ -270,7 +271,7 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
         arm, _, scenario, key = metric.split(".", 3)
         if base.get("n") and not head.get("n") and scenario in SCROLL_REQUIRED and key == "dropped_pct":
             missing.append(metric)
-        if not rule or scenario not in SCROLL_GATED or key == "hover_card" or not base.get("n") or not head.get("n"):
+        if not rule or scenario not in SCROLL_GATED or key in ("hover_card", "sample_failed") or not base.get("n") or not head.get("n"):
             continue
         judged.append(metric)
         delta = head["median"] - base["median"]
@@ -283,6 +284,9 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
     carried = sorted(f"{metric.rsplit('.', 1)[0]} ({side})" for metric in names if metric.endswith(".hover_card")
                      for side in ("base", "head") if ((metrics[metric].get(side) or {}).get("max") or 0) > 0)
     judged = [m for m in judged if not any(c.startswith(m.rsplit(".", 1)[0] + " ") for c in carried)]
+    # A side whose main-thread sample did not add up to its window (the lane's `sample_sum`) fails: never a pass.
+    sample_failed = sorted(f"{metric.rsplit('.', 1)[0]} ({side})" for metric in names if metric.endswith(".sample_failed")
+                           for side in ("base", "head") if ((metrics[metric].get(side) or {}).get("max") or 0) > 0)
     bad = [b for b in bad if b["metric"] in judged]
     headline = {}
     for metric in names:
@@ -292,7 +296,7 @@ def scroll_gate(metrics: dict, rules: dict) -> dict:
             headline[metric]["gated"] = scenario in SCROLL_GATED and metric in rules
     return {"ran": ran, "judged": len(judged), "thresholds": len(rules), "worse": sorted(bad, key=lambda r: -(r["delta_pct"] or 0)),
             "not_measured": missing, "headline": headline, "gated_scenarios": list(SCROLL_GATED), "carried_card": carried,
-            "carried_card_gated": [c for c in carried if c.split(" ")[0].split(".")[2] in SCROLL_GATED]}
+            "carried_card_gated": [c for c in carried if c.split(" ")[0].split(".")[2] in SCROLL_GATED], "sample_failed": sample_failed}
 
 
 HIGHER_IS_BETTER = ("steps_per_s", "turns_per_s")
@@ -360,6 +364,9 @@ def verify(summary: dict, stable: list | None, target: str | None, pr: str | Non
                        "the row holds a cost a person does not pay and is not judged; not judged never passes")
     elif frames["ran"] and not frames["judged"]:
         reasons.append("sidebar scroll frames ran and no threshold judged them (large_session_scroll_noise.json unread or empty)")
+    if frames["sample_failed"]:
+        reasons.append(f"sidebar scroll frames: the main thread's sample did not add up to its window ({', '.join(frames['sample_failed'][:3])}): "
+                       "the thread read may not be the main one or the report lost samples; the side fails, its sample tables are withheld")
     if target and not out["target"]["moved_as_claimed"]:
         reasons.append(f"the target row {target} did not move by more than the noise" if out["target"]["found"] else f"no metric named {target}")
     out["verdict"] = "pass" if not reasons else "fail"
@@ -490,10 +497,18 @@ def scroll_section(runs: list) -> str:
                 sample = row.get("main_thread_sample")
                 if sample:
                     if sample.get("error"):
-                        inner.append(f"<p>{fmt(name)}: the main thread's sample was not read: {fmt(sample['error'])}</p>")
+                        inner.append(f"<p>{fmt(name)}: the main thread's sample " + ("FAILED its side" if sample.get("failed") else "was not read")
+                                     + f": {fmt(sample['error'])}</p>")
                         continue
-                    inner.append(f"<p>{fmt(name)}: the main thread sampled for {fmt(sample.get('sampled_ms'))} ms ({fmt(sample.get('samples'))} samples): "
-                                 f"idle {fmt(sample.get('idle_ms'))} ms, busy {fmt(sample.get('busy_ms'))} ms, of it under a function of the app {fmt(sample.get('app_ms'))} ms.</p>")
+                    total = sample.get("sum") or {}
+                    inner.append(f"<p>{fmt(name)}: the main thread ({fmt(sample.get('thread'))}, chosen by "
+                                 + ("its stack holding AppKit's run of the app" if sample.get("chosen_by") == "stack" else
+                                    "being the first thread of the process" if sample.get("chosen_by") else "a parser before the choice was told")
+                                 + f") sampled for {fmt(sample.get('sampled_ms'))} ms ({fmt(sample.get('samples'))} samples; the window "
+                                 f"{fmt(total.get('window') or 'not checked')}): idle {fmt(sample.get('idle_ms'))} ms, busy {fmt(sample.get('busy_ms'))} ms"
+                                 + (f" (together {fmt(total.get('idle_plus_busy_ms'))} ms against {fmt(total.get('asked_ms'))} ms asked, {fmt(total.get('off_pct'))}% off)" if total else "")
+                                 + f", of the busy under a function of the app {fmt(sample.get('app_ms'))} ms."
+                                 + (f" {fmt(sample['thread_warning'])}." if sample.get("thread_warning") else "") + "</p>")
                     for title, key in (("by the app's function that started the work", "by_first_app_frame"),
                                        ("by the app's function the thread was in", "by_deepest_app_frame")):
                         inner.append(table([title, "ms", "of it waiting", "% of busy"],
