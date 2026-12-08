@@ -903,7 +903,7 @@ class WorkflowShapeTests(unittest.TestCase):
         steps = [step for step in steps if step.get("name") not in tooling]
         # Only an App mint comes first (it spends the App's budget, not GITHUB_TOKEN's), so the
         # freshness probe's one read is on the App's budget too: cmux-bot's, never the routing App's,
-        # whose installation mints the owned Linux runners (2026-12-08: 324 mints an hour refused).
+        # whose installation's hourly budget is for the runner mints.
         self.assertEqual(steps[0]["id"], "glaeda-token")
         self.assertEqual(steps[0]["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
         self.assertEqual(steps[1]["id"], "fresh")

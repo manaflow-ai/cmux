@@ -187,8 +187,8 @@ jobs:
 
       # Before the freshness gate, so its one read is on the App's budget too. Minting
       # spends the App's own requests, never GITHUB_TOKEN's.
-      # cmux-bot, not the routing App (manaflow-glaeda-route): that installation's 5,000 an hour mints the
-      # owned Linux runners, and on 2026-12-08 324 mints an hour were refused once it ran dry.
+      # cmux-bot, not the routing App (manaflow-glaeda-route): its installation's hourly budget is for
+      # the runner mints.
       - name: Mint the cmux-bot read token
         id: glaeda-token
         if: vars.CMUX_BOT_APP_ID != ''
