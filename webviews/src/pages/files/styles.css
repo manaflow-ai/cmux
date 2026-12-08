@@ -781,11 +781,7 @@ html[data-cmux-page="files"] body {
   padding: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  scrollbar-width: none;
   list-style: none;
-}
-.fv-outline-list::-webkit-scrollbar {
-  display: none;
 }
 .fv-outline-item {
   display: block;

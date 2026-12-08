@@ -2511,8 +2511,6 @@ body {
   padding: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
-  /* The fade says there is more; no scrollbar over the card. */
-  scrollbar-width: none;
   list-style: none;
 }
 
