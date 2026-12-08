@@ -3,10 +3,10 @@
 // - codex/sidebar: the Chats section, the thread hover card and the row decorations.
 // - codex/send-parity: the builder New Tab page.
 // Each part is that look's main.js in its own scope; the Chats section adds Active work and Recents.
-// codex/threads' Activity section is not here: an app implements cmux.section/1 once, so the Chats
-// section draws the reference app's Active work itself (the chats working or waiting on you).
+// codex/threads' Activity section is not here: the Chats list (now the whole workspace list, cmux.sidebar/1)
+// draws the reference app's Active work itself (the chats working or waiting on you).
 const __sidebar = (() => {
-// A chat sidebar after a desktop coding agent app. Public surfaces only: cmux.section/1 (the list),
+// A chat sidebar after a desktop coding agent app. Public surfaces only: cmux.sidebar/1 (the list),
 // cmux.hovercard/1 (the thread card) and cmux.sidebar.rows/1 (row decorations).
 // Numbers are the reference's: rows 36 high, 10 round, inset 6, 10 inside, 14 pt text, a 16 wide
 // status slot at the left, the age at the right. Chats come from the live chat.list signal (with
@@ -14,7 +14,7 @@ const __sidebar = (() => {
 // host's chat.pin and chat.archive. Only the sort, organize, collapsed and expanded choices are
 // kept in this app's storage.
 
-const ROW_HEIGHT = 36
+const ROW_HEIGHT = 31 // the reference app's row pitch at its window (r30d/r31 parity, proportions)
 const ROW_RADIUS = 10
 const ROW_INSET = 6
 const ROW_PAD = 10
@@ -222,17 +222,7 @@ const organizeMenu = () =>
 function renderChats() {
   follow()
   return VStack({ spacing: 2 }, [
-    HStack({ spacing: 8 }, [
-      Icon("square.and.pencil").size(TEXT),
-      Text("New chat").font(TEXT),
-      Spacer()
-    ])
-      .paddingHorizontal(ROW_PAD)
-      .frame({ height: ROW_HEIGHT })
-      .cornerRadius(ROW_RADIUS)
-      .hoverBackground("hover")
-      .cursor("pointer")
-      .onTap(() => run("palette.newAgentChat", {})),
+    // New thread is the sidebar's own nav row (sidebar.nav), above this list.
     () =>
       pinned().length
         ? VStack({ spacing: 0 }, [heading("Pinned"), ForEach({ items: pinned, key: chatKey }, thread)])
@@ -242,7 +232,7 @@ function renderChats() {
       prefs().organize === "list"
         ? VStack({ spacing: 0 }, [heading("Chats", [organizeMenu()]), limited("list", unpinned)])
         : VStack({ spacing: 0 }, [
-            heading("Projects", [organizeMenu()]),
+            heading("Threads", [organizeMenu()]),
             ForEach({ items: projects, key: (p) => p.name }, (p) =>
               VStack({ spacing: 0 }, [
                 HStack({ spacing: 8 }, [
