@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "build": "4794754868201",
+  "notes": "notes/4794754868201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 76834,
+      "title": "iOS App Review gate: the camera-denied walk taps the alert's first Don't Allow (iPad, Xcode 27.2)",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76837,
+      "title": "ci: tui-core step inputs cover mux/journal_maintenance; cargo-groups-memory test reads without a here-string",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76465,
+      "title": "cmux-next hibernation: measure only the browser pages, not every chat's agent (1,048 acpmux calls/min)",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76465/hv-6c532513fad2-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76582,
+      "title": "git-cache: identical upstream requests share one answer; a partial-only repository skips the mirror",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76582/hv-28a2258c9748-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76406,
+      "title": "acpmux: share the CLI prompt loop",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76406/hv-0a44f0cf30aa-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 70540,
+      "title": "acpmux: attach bench for a phone's cold open with and without a restore point",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75028,
+      "title": "acpmux guidance: inside a fork, start a fresh helper",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75028/hv-b512c46824ec-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76823,
+      "title": "ci: move refs/golden/compile by git push, leased on the read value",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76821,
+      "title": "test(next): New Tab's Cloud-pick tests pick Cloud as a signed-in person",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76821/hv-3b364d1d6a70-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76662,
+      "title": "Share ACP journal write deferral",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76662/hv-9052714d84b8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76417,
+      "title": "Share machine command and daemon wait setup",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76417/hv-35023abc04e1-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76410,
+      "title": "Share cloud watch and MCP stdio framing",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76410/hv-9baa498359d6-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 76702,
+      "title": "Follow moved chats for folder trust",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76050,
+      "title": "acpmux: log the source address of every direct peer connection",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76050/hv-49f9e2178400-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 76635,
+      "title": "ci(next): cap the Mac daemon seed fetch",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76781,
+      "title": "ci: clear a stale cmux-tui/linux-cross red when a rerun's cross build passes",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    }
+  ]
+}
