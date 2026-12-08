@@ -53,12 +53,15 @@ public final class AgentPaneParkedSpares {
         public var splits: @MainActor (AgentPaneView) -> Splits?
         /// Runs a turn's fit inside the App's bench span of that name (`pool.fit`).
         public var span: @MainActor (String, () -> Void) -> Void
+        /// The youngest page the pool holds over its capacity, out of its queue, or nil (``AgentPaneSpareSlot/takeSurplus()``).
+        public var surplus: @MainActor () -> AgentPaneView?
 
         public init(size: @escaping @MainActor () -> CGSize?, busy: @escaping @MainActor () -> Bool, inputs: @escaping @MainActor () -> Int,
                     whenInput: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { _ in },
                     views: @escaping @MainActor () -> [AgentPaneView], splits: @escaping @MainActor (AgentPaneView) -> Splits?,
-                    span: @escaping @MainActor (String, () -> Void) -> Void = { $1() }) {
+                    span: @escaping @MainActor (String, () -> Void) -> Void = { $1() }, surplus: @escaping @MainActor () -> AgentPaneView? = { nil }) {
             (self.size, self.busy, self.inputs, self.whenInput, self.views, self.splits, self.span) = (size, busy, inputs, whenInput, views, splits, span)
+            self.surplus = surplus
         }
     }
 
@@ -90,6 +93,9 @@ public final class AgentPaneParkedSpares {
     /// The turns at rest. Its owner name is the one the pool's fit had, so the watchdog's records compare.
     public private(set) lazy var work = AgentPaneParkedWork(
         on: scheduler, clock: clock, quiet: { [weak self] in self?.quiet ?? .zero }, held: { [weak self] in self?.host.busy() ?? true })
+
+    /// The closed pages the pool holds over its capacity: closed again one per turn at rest, never in a close's turn.
+    public private(set) lazy var surplus = AgentPaneSpareSurplus(on: work, clock: clock) { [weak self] in self?.retireOne() ?? false }
 
     private let scheduler: MainWorkScheduler
     private let clock: any Clock<Duration>
@@ -142,7 +148,7 @@ public final class AgentPaneParkedSpares {
             "chrome_layouts": Double(parked.chromeLayouts), "fit_ms": parked.fitMilliseconds, "flip_ms": parked.flipMilliseconds,
             "prefetch_starts": Double(splits.starts), "prefetch_renders": Double(splits.renders),
             "prefetch_restores": Double(splits.restores), "prefetch_finished": Double(splits.finished),
-            "prefetch_invalidated": Double(splits.invalidated), "frame_generation": Double(frames.generation),
+            "prefetch_invalidated": Double(splits.invalidated), "frame_generation": Double(frames.generation), "surplus_retired": Double(surplus.retired),
             "work_requests": Double(turns.requests), "work_turns": Double(turns.turns), "work_waits": Double(turns.waits),
             "work_pending": work.isPending ? 1 : 0, "content_rest": Double(content.level.rawValue),
             "covers_due": coversDue ? 1 : 0, "splits_due": splitsDue ? 1 : 0, "inputs": Double(host.inputs()),
@@ -224,9 +230,22 @@ public final class AgentPaneParkedSpares {
         if parking.frame != PageOffscreenParking.frame(in: content.bounds, size: size) { parking.fit(to: size) }
     }
 
+    /// Closes the youngest page over the pool's capacity: its cover goes, it leaves the window, its page and the
+    /// page's window are torn down. One call, one page. Whether there was one.
+    private func retireOne() -> Bool {
+        guard let view = host.surplus() else { return false }
+        host.span("pool.retire") {
+            covers.forget(view)
+            view.removeFromSuperview()
+            view.close()
+        }
+        return true
+    }
+
     /// The pool dropped its pages.
     public func forget() {
         prefetch.forget()
+        surplus.cancel()
         work.cancelAll()
         content.reset()
         (coversStale, covered, splitAt, prefetchValid) = (false, nil, nil, nil)

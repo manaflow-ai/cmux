@@ -38,13 +38,16 @@ import Testing
         var splits: AgentPaneParkedSpares.Splits?
         /// Pictures taken of the parked page (each one a show and a hide of a Chromium page).
         var pictures = 0
+        /// Closed pages that came back over the pool's one page, parked beside it.
+        var over: [AgentPaneView] = []
         let pictured = ParkedSignal()
         /// Each level of rest what the page draws reached.
         let rested = ParkedSignal()
         private var onInput: (@MainActor () -> Void)?
         private(set) lazy var parked = AgentPaneParkedSpares(parking: parking, frames: frames, on: turns.work, clock: turns.clock, host: .init(
             size: { [unowned self] in self.size }, busy: { [unowned self] in self.busy }, inputs: { [unowned self] in self.inputs },
-            whenInput: { [unowned self] in self.onInput = $0 }, views: { [unowned self] in [self.view] }, splits: { [unowned self] _ in self.splits }))
+            whenInput: { [unowned self] in self.onInput = $0 }, views: { [unowned self] in [self.view] + self.over }, splits: { [unowned self] _ in self.splits },
+            surplus: { [unowned self] in self.over.popLast() }))
 
         init() throws {
             _ = NSApplication.shared
@@ -75,7 +78,22 @@ import Testing
             }
         }
 
+        /// A closed New Tab page comes back while the pool holds its own: parked beside it, over the capacity.
+        func comesBack() throws -> AgentPaneView {
+            let file = try #require(AgentPageTestRoot.page)
+            let page = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent)),
+                                                  source: .bundled(file), pageHost: false))
+            parking.addSubview(page)
+            page.frame = parking.bounds
+            page.model.markPainted()
+            page.redraw.snapshotOverride = { NSImage(size: page.frame.size) }
+            over.append(page)
+            parked.surplus.returned()
+            return page
+        }
+
         func close() {
+            over.forEach { $0.redraw.snapshotOverride = { nil }; $0.close() }
             parked.forget()
             view.redraw.snapshotOverride = { nil }
             view.close()
@@ -250,5 +268,27 @@ import Testing
         try await rig.rest()
         #expect(rig.parking.counts.fits == rendering.fits + 1 && rig.parking.bounds.size == Rig.full, "one fit back, at rest: \(rig.parking.counts)")
         #expect(rig.parked.report()["prefetch_restores"] == 1)
+    }
+
+    /// A closed page that came back over the pool's own (Cmd-T, then Cmd-W of the untouched page a second later) is
+    /// not torn down in the close's turn, nor in the frames after it, nor while its keep lasts: it is there for the
+    /// next Cmd-T. After its keep, a turn at rest closes it, and the pool's own page stays.
+    @Test func aPageOverCapacityIsClosedAtRestAfterItsKeepAndNotBefore() async throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        rig.parked.surplus.keep = .seconds(30)
+        let back = try rig.comesBack()
+        #expect(back.superview === rig.parking, "the page was closed in the turn it came back in")
+        await rig.turns.frames(8)
+        rig.tabChange() // the close changed the pane's layout: a turn at rest follows it
+        try await rig.rest()
+        #expect(back.superview === rig.parking && rig.over.count == 1, "the page was closed in the rest after its close, before its keep ended")
+
+        // Its keep ends with the app still at rest: the turn that closes it, and one that finds no other.
+        try await rig.turns.advance(by: rig.parked.surplus.keep)
+        try await rig.turns.runQueued()
+        #expect(back.superview == nil && rig.over.isEmpty, "the page over capacity is still parked after its keep and a rest")
+        #expect(rig.parked.surplus.retired == 1)
+        #expect(rig.view.superview === rig.parking, "the pool's own page was closed with it")
     }
 }

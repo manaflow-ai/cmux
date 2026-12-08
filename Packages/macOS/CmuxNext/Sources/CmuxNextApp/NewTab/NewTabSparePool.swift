@@ -28,7 +28,7 @@ final class NewTabSparePool {
     static let maximumOpenings = 64
 
     unowned let services: AppServices
-    var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: 1)
+    var slot = AgentPaneSpareSlot<AgentPaneView>(capacity: 1, returns: 2) // it makes one page, and keeps up to two closed ones over it (`AgentPaneSpareSurplus`)
     private(set) lazy var refills = AgentPaneSpareRefiller(on: services.mainWork, inInput: { [weak self] in self?.services.inputDispatch.inputUnderWay == true }, loading: { [weak self] in self.map { $0.shownChats.loadingNow($0.services.agentTabs.views.values) } ?? [] }) { [weak self] in
         self?.prepareParked()
         self?.warmNow()
@@ -259,7 +259,7 @@ final class NewTabSparePool {
     /// A closed new tab page that never became a chat or a terminal: reset to
     /// the spare context (the page remounts its screen) and parked as the
     /// spare, so the close does no teardown and the pool builds nothing (R81).
-    /// False when the slot is full or no page is likely.
+    /// False when the slot holds its page and two closed ones already, or no page is likely.
     /// Why the last closed new tab page was not recycled (`debug.new_tab`).
     private(set) var lastRecycleRefusal: String?
 
@@ -269,8 +269,8 @@ final class NewTabSparePool {
         parked.acted() // a close's own turn: the page keeps its pane's size until a turn at rest
         guard returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = "not in the window"; slot.note("refused: not in the window"); return false }
         opening.removeValue(forKey: ObjectIdentifier(view))
-        BenchSpans.measure("pool.recycle") { view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.parked(view, as: "recycled"); view.parkOpenTiming() }
-        schedulePrepare(); parked.coversChanged(); scheduleWarm()
+        BenchSpans.measure("pool.recycle") { view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.returned(view); view.parkOpenTiming() }
+        schedulePrepare(); parked.coversChanged(); scheduleWarm(); parked.surplus.returned() // over capacity it stays a while, then is closed at rest
         return true
     }
     private let returns = AgentPaneSpareReturns()
@@ -280,7 +280,7 @@ final class NewTabSparePool {
         return returns.holds(view) ? .returning : nil
     }
     private func refusal(of view: AgentPaneView) -> String? { // memory pressure last: under it the question reads the level, once per close (a page `keepInWindow` let go is out of the window by `recycle`)
-        held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.shouldWarm ? "slot full" : view.model.newTab == nil ? "became a chat" : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")"
+        held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.takesBack ? "slot full" : view.model.newTab == nil ? "became a chat" : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")"
             : target == nil ? "no target window" : view.superview !== parking && view.window !== target ? "not in the window" : !memoryPressure.allowsWarming() ? "memory pressure" : nil
     }
     /// A closed tab's page the pool can take back waits for `recycle` in the parking view, inside its window (`AgentPaneSpareReturns`).

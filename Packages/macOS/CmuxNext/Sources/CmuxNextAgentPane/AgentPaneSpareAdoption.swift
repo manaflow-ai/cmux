@@ -129,18 +129,28 @@ public enum AgentPaneSpareOutcome: Sendable {
 /// The spare pool's pages (CmuxNextApp's `NewTabSparePool`), as a pure queue of at most ``capacity``: the oldest is
 /// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two, so a second Cmd-T right
 /// after the first also adopts a page that is loaded, as Chrome keeps a spare renderer ready for the next navigation.
+///
+/// ``capacity`` is how many pages the pool makes. A closed page that comes back (``returned(_:)``) is kept over it, up
+/// to ``returns`` more: that page exists already, so keeping it costs no web view and no window, where dropping it
+/// costs its window's teardown and the next Cmd-T a new one. The pool closes the pages over capacity later, one per
+/// turn at rest (``takeSurplus()``).
 public nonisolated struct AgentPaneSpareSlot<Spare> {
     private var spares: [Spare] = []
     /// At least 1. Lowering it keeps the spares already parked until they are handed out.
     public var capacity: Int { didSet { capacity = max(1, capacity) } }
+    /// How many closed pages are kept over ``capacity``. At least 0.
+    public var returns: Int { didSet { returns = max(0, returns) } }
     /// What the queue did, in order (`debug.new_tab state` gives it as `events`).
     public private(set) var journal = AgentPaneSpareJournal()
 
-    public init(capacity: Int = 1) {
+    public init(capacity: Int = 1, returns: Int = 0) {
         self.capacity = max(1, capacity)
+        self.returns = max(0, returns)
     }
 
     public var shouldWarm: Bool { spares.count < capacity }
+    /// Whether a closed page can come back: there is room under ``capacity`` plus ``returns``.
+    public var takesBack: Bool { spares.count < capacity + returns }
     public var count: Int { spares.count }
 
     /// Callers park only when ``shouldWarm``; a spare past ``capacity`` is refused. `kind`: what the journal calls it
@@ -149,6 +159,20 @@ public nonisolated struct AgentPaneSpareSlot<Spare> {
         guard shouldWarm else { return journal.note("over capacity", left: spares.count) }
         spares.append(value)
         journal.note(kind, left: spares.count)
+    }
+
+    /// A closed page comes back, behind the pages already parked; refused past ``capacity`` plus ``returns``.
+    public mutating func returned(_ value: Spare) {
+        guard takesBack else { return journal.note("over capacity", left: spares.count) }
+        spares.append(value)
+        journal.note("recycled", left: spares.count)
+    }
+
+    /// The youngest page over ``capacity``, out of the queue; nil when none is over it. The pool closes it.
+    public mutating func takeSurplus() -> Spare? {
+        guard spares.count > capacity else { return nil }
+        defer { journal.note("retired", left: spares.count) }
+        return spares.removeLast()
     }
 
     /// The next spare to hand out, out of the queue.
