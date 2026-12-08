@@ -18,9 +18,10 @@ bin=cmux-tui-aarch64-apple-darwin
 
 src="$TMP/src"
 git_q init "$src"
-mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
+mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci/nightly-steps"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$src/scripts/cmux-next/"
 cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/nightly-steps/"{resolve-tree-pending,resolve-cmux-tui-client-commit}.sh "$src/scripts/ci/nightly-steps/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
@@ -299,5 +300,48 @@ resolve CMUX_TUI_TREE_MAX_AGE_HOURS=48 CMUX_TUI_DOWNLOAD_BACKOFF_SECONDS=0 PATH=
 repeated=$(sed 's/?.*//' "$TMP/curl56.log" | sort | uniq -d)
 [[ -z "$repeated" ]] || fail "a 404 that curl reports as exit 56 must not be retried; read more than once:" "$repeated"
 if grep -q "retrying" < <(printf '%s\n' "$err"); then fail "a 404 is not a failed transfer:" "$err"; fi
+
+# A published tip and a verified older match both feed the resolve step without another CDN read.
+check_nightly_handoff() { # <attested publisher> <app source> <behind> <reuse yes/no>
+  local publisher="$1" source="$2" behind="$3" reuse="$4" checked_out first_reads total_reads pending resolution
+  checked_out=$(git -C "$src" rev-parse HEAD)
+  : > "$TMP/curl56.log"
+  : > "$TMP/pending.outputs"
+  : > "$TMP/resolve.outputs"
+  : > "$TMP/step-summary"
+  (
+    cd "$src"
+    export PATH="$TMP/bin56:$PATH" CMUX_TUI_TREE_DOWNLOAD_BACKOFF_SECONDS=0 NIGHTLY_TREE_MATCH=on
+    export TIP_SHA="$checked_out" GITHUB_STEP_SUMMARY="$TMP/step-summary"
+    export CMUX_TUI_TREE_SAME_PATHS="$nightly_same_paths" CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_DISPATCH=""
+    GITHUB_OUTPUT="$TMP/pending.outputs" bash scripts/ci/nightly-steps/resolve-tree-pending.sh
+    grep -qx 'tree_pending=false' "$TMP/pending.outputs"
+    pending=$(awk '/^resolved_tree<</ { end=substr($0,16); next } $0 == end { exit } end { print }' "$TMP/pending.outputs")
+    first_reads=$(wc -l < "$TMP/curl56.log")
+    RESOLVED_TREE="$pending" GITHUB_OUTPUT="$TMP/resolve.outputs" bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
+    total_reads=$(wc -l < "$TMP/curl56.log")
+    echo "nightly handoff: reuse=$reuse behind=$behind pending_reads=$((first_reads)) resolve_reads=$((total_reads - first_reads))"
+    if [[ "$reuse" == yes ]]; then
+      (( total_reads == first_reads )) || fail "the resolve step repeated $((total_reads - first_reads)) CDN reads for an already verified tree"
+    else
+      [[ -z "$pending" ]] && (( total_reads > first_reads )) || fail "the resolve step must search again after an unverifiable tree"
+    fi
+    resolution=$(cat "$TMP/resolve.outputs")
+    [[ "$resolution" == "$(printf 'commit=%s\nkey=%s\nsource_commit=%s\ntip_key=%s\nbehind=%s\nbehind_hours=0' \
+      "$publisher" "$(key "$source")" "$source" "$(key "$checked_out")" "$behind")" ]] \
+      || fail "the nightly's resolved outputs must retain the attested publisher and app source:" "$resolution"
+    grep -q "$publisher" "$TMP/step-summary" && grep -q "$source" "$TMP/step-summary" \
+      || fail "the nightly summary must retain the publishing commit and the app source"
+  )
+}
+publish "$legacy_commit" ""
+app_after_publication=$(git -C "$src" rev-parse HEAD)
+check_nightly_handoff "$legacy_commit" "$app_after_publication" 0 yes
+
+tip_unpublished=$(change eight "tui eight (unpublished)")
+check_nightly_handoff "$legacy_commit" "$app_after_publication" 1 yes
+publish "$tip_unpublished" "$(printf '0%.0s' {1..64})"
+check_nightly_handoff "$legacy_commit" "$app_after_publication" 1 no
+
 : "$old"
 echo "PASS: resolve-newest-published picks the newest verified published tree without waiting"
