@@ -50,7 +50,12 @@ OVERFLOW_SWITCH = re.compile(
     # A secret-free job on the pr-control, gate JIT, or Docker-requiring pool label overflows the same way
     # (tests/test_ci_overflow_holds_no_secret.py); overflow VMs carry Docker while cmux-has-netem keeps the owned
     # fallback off container/lane-host runners without Docker.
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*"
+    # A NIGHTLY job on nightly-next takes the secret-holding label before the owned default (3ae7079914): an event
+    # and ref arm, no variable.
+    r"(?:\(\s*github\.event_name\s*==\s*'[a-z_]+'(?:\s*\|\|\s*github\.event_name\s*==\s*'[a-z_]+')*\s*\)\s*&&\s*"
+    r"github\.ref\s*==\s*'refs/heads/nightly-next'\s*&&\s*'cmux-need-secret-nightly'\s*\|\|\s*)?"
+    r"(?:'(?:cmux-linux|cmux-need-gate(?:-control)?)'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r"\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
