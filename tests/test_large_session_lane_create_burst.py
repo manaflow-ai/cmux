@@ -35,6 +35,15 @@ class CreateBurstLane(unittest.TestCase):
     def test_the_lane_is_opt_in(self):
         self.assertIs(lane.DEFAULT, False)
 
+    def test_a_run_that_does_not_name_the_lane_plays_nothing(self):
+        class Arm:
+            opts = type("Opts", (), {"lanes": "all", "only_lanes": ""})()
+
+            def __getattr__(self, name):
+                raise AssertionError(f"an unnamed lane touched arm.{name}")
+
+        self.assertEqual(lane.run(Arm()), {"skipped": "opt-in: name it with --lanes or --only-lanes"})
+
     def test_its_own_checks_pass(self):
         self.assertEqual(lane.self_test(), 0)
 

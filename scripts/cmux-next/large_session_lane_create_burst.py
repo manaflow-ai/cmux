@@ -617,6 +617,9 @@ def run(arm) -> dict:
     """The lane: every command's rows with the session quiet, then while the mock chats stream. Narrowed by
     `CMUX_CREATE_BURST_COMMANDS`, `_ROWS` and `_PHASES` (see `plan`)."""
     import large_session_kinds
+    # Opt-in whatever the caller's loader does with `DEFAULT`: unnarrowed this is 84 rows, most of an hour an arm.
+    if "create_burst" not in f"{getattr(arm.opts, 'lanes', '')},{getattr(arm.opts, 'only_lanes', '')}".split(","):
+        return {"skipped": "opt-in: name it with --lanes or --only-lanes"}
     todo = plan(arm.opts)
     commands = todo["commands"]
     bursts = Bursts(lambda method, params=None, timeout=120: arm.call(method, params, timeout=timeout),
