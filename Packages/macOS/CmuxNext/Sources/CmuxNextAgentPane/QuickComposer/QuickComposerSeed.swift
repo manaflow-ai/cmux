@@ -13,11 +13,12 @@ public nonisolated struct QuickComposerSeed: Sendable {
         cloudStartedProject: String?,
         lastAgent: String?,
         lastPicks: AgentPaneLastPicks?,
-        homeFolder: String = NSHomeDirectory(),
+        homeFolder: String? = nil,
         agentHomes: AgentHome? = nil
     ) -> AgentPaneSeed {
-        let localFolder = (focusedIsLocal ? usableLocalFolder(focusedFolder, homeFolder: homeFolder, agentHomes: agentHomes) : nil)
-            ?? usableLocalFolder(startedProject, homeFolder: homeFolder, agentHomes: agentHomes)
+        let resolvedHome = homeFolder ?? NSHomeDirectory()
+        let localFolder = (focusedIsLocal ? usableLocalFolder(focusedFolder, homeFolder: resolvedHome, agentHomes: agentHomes) : nil)
+            ?? usableLocalFolder(startedProject, homeFolder: resolvedHome, agentHomes: agentHomes)
         if let startAs {
             switch startAs.place {
             case .cloud:
