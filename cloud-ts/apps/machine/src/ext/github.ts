@@ -105,7 +105,7 @@ rest=
 old_ifs=$IFS
 IFS=:
 for d in $PATH; do
-  [ "$d" = "$self_dir" ] && continue
+  [ "$d" = "$self_dir" ] || [ "$d" = "/opt/cmux/github/bin" ] && continue
   rest="\${rest:+$rest:}$d"
   if [ -z "$real" ] && [ -x "$d/gh" ]; then real="$d/gh"; fi
 done
@@ -117,7 +117,10 @@ if [ -z "$real" ]; then
   exit 127
 fi
 # A token or gh login the person explicitly set up on this machine wins.
-if [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}" ]; then exec "$real" "$@"; fi
+# Treat our own non-secret transparent-egress sentinel as a placeholder so Mac proxy sessions
+# can still intercept their scoped repos cleanly.
+if [ -n "\${GH_TOKEN:-}" ] && [ "\${GH_TOKEN}" != "${GITHUB_PROXY_PLACEHOLDER_TOKEN}" ]; then exec "$real" "$@"; fi
+if [ -n "\${GITHUB_TOKEN:-}" ]; then exec "$real" "$@"; fi
 hosts="\${GH_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
 if [ -f "$hosts" ] && grep -q "github.com" "$hosts" 2>/dev/null; then exec "$real" "$@"; fi
 case "\${1:-}" in ""|version|--version|help|--help|-h|completion) exec "$real" "$@" ;; esac
@@ -145,7 +148,8 @@ case "$ans" in
     # gh passes its local auth check while talking natively to https://api.github.com through TLS.
     GH_TOKEN="${GITHUB_PROXY_PLACEHOLDER_TOKEN}" exec "$real" "$@" ;;
   proxy=*)
-    # Keep GH_TOKEN unset for legacy loopback proxy mode (verified by github-security tests).
+    # Keep GH_TOKEN unset for legacy/Mac loopback proxy mode (verified by github-security tests).
+    unset GH_TOKEN
     proxy_url="\${ans#proxy=}"
     export CLOUD_TS_GITHUB_PROXY_URL="$proxy_url"
     export GITHUB_API_URL="\${proxy_url}/api"
@@ -255,6 +259,20 @@ export function isTransparentEgressEnv(env: Record<string, string | undefined> =
 }
 
 /**
+ * Keeps the non-secret `GH_TOKEN` sentinel populated on `env` under transparent network-boundary
+ * egress so interactive login shells / Cloud terminals (where `/etc/profile.d` may prepend the
+ * base image's `/opt/cmux/github/bin/gh` ahead of `~/.cloud-ts/github/bin`) bypass the legacy
+ * `cmux github gh --auto` token minter and talk natively to `https://api.github.com` through TLS.
+ */
+export function syncTransparentGhTokenEnv(env: Record<string, string | undefined>, enabled: boolean): void {
+  if (enabled) {
+    if (!env.GH_TOKEN && !env.GITHUB_TOKEN) env.GH_TOKEN = GITHUB_PROXY_PLACEHOLDER_TOKEN;
+    return;
+  }
+  if (env.GH_TOKEN === GITHUB_PROXY_PLACEHOLDER_TOKEN) delete env.GH_TOKEN;
+}
+
+/**
  * Writes the two scripts under `home` and points `env` (this process's environment) at
  * them. Safe to call again. Returns the paths.
  */
@@ -269,6 +287,7 @@ export function installGithubWiring(home: string, env: Record<string, string | u
   env.PATH = [p.binDir, ...path].join(":");
   env[GITHUB_ENV.sock] = p.sock;
   env.GH_CONFIG_DIR = p.ghConfigDir;
+  syncTransparentGhTokenEnv(env, isTransparentEgressEnv(env));
   const helper = helperCommand(p);
   let n = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
   const already = Array.from({ length: n }, (_, i) => env[`GIT_CONFIG_VALUE_${i}`]).includes(helper);
@@ -644,6 +663,7 @@ class GithubExt implements MachineExt {
   /** Updates git config to enable or disable loopback proxy rewrite based on active sessions / PlatformEdge. */
   private syncProxyWiring() {
     const transparent = this.transparentEgressEnabled();
+    syncTransparentGhTokenEnv(process.env, transparent);
     const needProxy = this.proxySessions.size > 0 || (!transparent && !!this.activeEdge());
     if (needProxy) {
       this.ensureLoopbackProxy();
