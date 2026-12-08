@@ -10,6 +10,10 @@ import unittest
 from pathlib import Path
 
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import allowlist_json  # noqa: E402  (tests/allowlist_json.py: refuses a key given twice)
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/check_short_timeouts.py"
 SPEC = importlib.util.spec_from_file_location("short_timeout_guard", SCRIPT)
@@ -20,7 +24,7 @@ SPEC.loader.exec_module(guard)
 
 class ShortTimeoutGuardTests(unittest.TestCase):
     def test_checked_in_tree_matches_its_ratchet(self) -> None:
-        allow = json.loads((ROOT / "tests/short-timeout-allowlist.json").read_text(encoding="utf-8"))
+        allow = allowlist_json.load(ROOT / "tests/short-timeout-allowlist.json")
         found = guard.scan_tree(ROOT)
         problems = guard.problems(found, allow)
         guard.report_guard_checks(problems)

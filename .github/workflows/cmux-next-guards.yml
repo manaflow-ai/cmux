@@ -1706,6 +1706,7 @@ jobs:
             /tests/test_egress_gate.py
             /tests/test_outbound_hosts.py
             /tests/test_classic_cloud_routes.py
+            /tests/allowlist_json.py
             /.gitmodules
             /scripts/ci/spec_checks.py
             /scripts/cmux-next/notices/check_ghostty_vt_notices.py

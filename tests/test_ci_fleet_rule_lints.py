@@ -37,6 +37,10 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import allowlist_json  # noqa: E402  (tests/allowlist_json.py: refuses a key given twice)
+
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = Path(__file__).resolve().parent / "fleet-rule-allowlist.json"
 SELF = {"tests/test_ci_fleet_rule_lints.py", "tests/fleet-rule-allowlist.json"}
@@ -326,7 +330,7 @@ def grown(base: dict, allow: dict, rule: str) -> list[str]:
 class FleetRuleLints(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.allow = json.loads(ALLOWLIST.read_text())
+        cls.allow = allowlist_json.load(ALLOWLIST)
         cls.base = base_allowlist()
         cls.found = scan()
 

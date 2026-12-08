@@ -48,6 +48,10 @@ import subprocess
 import unittest
 from pathlib import Path
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import allowlist_json  # noqa: E402  (tests/allowlist_json.py: refuses a key given twice)
+
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = Path(__file__).resolve().parent / "send-path-cap-allowlist.json"
 SOURCE_SUFFIXES = (".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".swift")
@@ -410,7 +414,7 @@ def base_allowlist(root: Path = ROOT) -> dict | None:
 
 class SendPathCaps(unittest.TestCase):
     def test_send_path_has_no_new_caps(self):
-        allow = json.loads(ALLOWLIST.read_text())
+        allow = allowlist_json.load(ALLOWLIST)
         found = scan(ROOT, config(allow))
         bad = problems(found, allow)
         base = base_allowlist()
@@ -420,7 +424,7 @@ class SendPathCaps(unittest.TestCase):
         self.assertEqual(bad, [], f"send-path cap guard ({HOW}):\n  " + "\n  ".join(bad))
 
     def test_paths_are_declared(self):
-        paths = config(json.loads(ALLOWLIST.read_text()))
+        paths = config(allowlist_json.load(ALLOWLIST))
         self.assertTrue(paths.get("include"))
         for prefix in list(paths["include"]) + list(paths.get("include_named", {})):
             with self.subTest(prefix=prefix):
@@ -518,7 +522,7 @@ class Matcher(unittest.TestCase):
         self.assertEqual(len(problems({"a.rs": hit}, {"files": {"a.rs": {"count": 1}}})), 1)
 
     def test_removed_chief_caps_are_in_scope_and_have_no_exemption(self):
-        allow = json.loads(ALLOWLIST.read_text())
+        allow = allowlist_json.load(ALLOWLIST)
         for rel, source in (
             ("cmux-tui/crates/cmux-tui/src/cli/chief/backend.rs", "const MAX_ATTACHMENT: u64 = 100_000_000;"),
             ("Native/OptChat/chief-kernel/src/tools.rs", "pub const MAX_SEND_ATTACHMENTS: usize = 10;"),

@@ -27,6 +27,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import allowlist_json  # noqa: E402
 from test_classic_cloud_routes import clean, in_scope  # noqa: E402
 from test_outbound_hosts import SCAN  # noqa: E402
 
@@ -91,17 +92,8 @@ def scan(root: Path = ROOT) -> dict[str, list[str]]:
 
 
 def load(path: Path = SEEDED) -> dict:
-    """The file, refusing a key given twice in any object: json.loads keeps only the last copy, so an edit to
-    the first copy would do nothing (cmux_relay::wake had two rows, from #73325 and #72626)."""
-    def unique_keys(pairs: list[tuple[str, object]]) -> dict:
-        out: dict = {}
-        for key, value in pairs:
-            if key in out:
-                raise ValueError(f"{path}: the key {key!r} is listed twice in one object; keep one")
-            out[key] = value
-        return out
-
-    return json.loads(path.read_text(), object_pairs_hook=unique_keys)
+    """The file, refusing a key given twice in any object (tests/allowlist_json.py)."""
+    return allowlist_json.load(path)
 
 
 def test_exists(ref: str, root: Path = ROOT) -> str | None:
