@@ -207,7 +207,7 @@ import Testing
 
         let header = try #require(menu.items.first)
         #expect(header.identifier == ActionRegistry.browserProfileHeaderID && header.title == "Work")
-        if #available(macOS 14.4, *) { #expect(header.subtitle == BrowserProfileStrings.reason(.workspace)) }
+        if #available(macOS 14.4, *) { #expect(header.subtitle == nil) }
         #expect(header.image != nil && header.view == nil)
         #expect(!header.isEnabled && ActionRegistry.menuRun(of: header) == nil)
         #expect(menu.items.filter { $0.state == .on }.isEmpty, "the header names the tab's profile: no checked row repeats it")
@@ -224,7 +224,7 @@ import Testing
                 "expected compact profile menu rows, got \(ids)")
         let manage = try #require(runs.last)
         #expect(manage.1.id == "openSettings" && manage.0 === menu.items.last)
-        #expect(manage.1.arguments["section"]?.stringValue == "rooms" && manage.1.arguments["setting"]?.stringValue == "card.browserProfiles")
+        #expect(manage.1.arguments["section"]?.stringValue == "profiles" && manage.1.arguments["setting"]?.stringValue == "card.browserProfiles")
         // No separator first, last or doubled.
         let separators = menu.items.map(\.isSeparatorItem)
         #expect(separators.first == false && separators.last == false)

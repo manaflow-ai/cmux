@@ -36,7 +36,7 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
   spaces: () =>
     import("./HostSections").then(({ SpacesSection }) => () => <SpacesSection />),
   browserProfiles: () =>
-    import("./HostSections").then(({ BrowserProfiles }) => () => <BrowserProfiles />),
+    import("./BrowserProfilesCard").then(({ BrowserProfilesCard }) => () => <BrowserProfilesCard />),
   machines: () =>
     import("./HostSections").then(({ MachinesSection }) => (_focus, _workspace, reveal) => (
       <MachinesSection title={machinesTitle()} reveal={reveal} />

@@ -277,7 +277,7 @@ public extension PageDescriptor {
         nativeOps: [PageNativeOp.actionRun, PageNativeOp.clipboardWrite],
         actions: Set<String>(["palette.openCmuxSettingsFile", "openSettings", "browserProfile.new", "browserProfile.rename",
                   "browserProfile.setColor", "browserProfile.clearColor", "browserProfile.setIcon", "browserProfile.clearIcon",
-                  "browserProfile.manageExtensions", "browserProfile.delete", "browserProfile.clearBrowsingData",
+                  "browserProfile.manageExtensions", "browserProfile.delete", "browserProfile.clearBrowsingData", "browserProfile.newTab", "browserProfile.setProxy", "browserProfile.clearProxy",
                   "reloadConfiguration",
                   // Machines > Add Server… opens the Add Server card (no code: the page never approves).
                   "server.addServer",

@@ -66,7 +66,7 @@ extension TabCell {
             case .loading: if !spinnerInSlot { end = layoutTrailingSpinner(end: end, midY: midY) }
             case .theme: end = layoutThemeBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .machine: end = layoutMachineBadge(titleX: titleX, titleEnd: end, midY: midY)
-            case .profile: end = layoutProfileBadge(titleX: titleX, titleEnd: end, midY: midY)
+            case .profile: end = layoutProfileBadge(titleX: titleX, titleEnd: end, midY: midY, animated: animated)
             case .presence: end = layoutPresenceDot(titleX: titleX, titleEnd: end, midY: midY)
             }
         }

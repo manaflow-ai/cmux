@@ -24,9 +24,18 @@ public struct SettingsDeepLink: Equatable, Sendable {
     /// Reads `section` (an unknown name is ignored, as before), `setting` (trimmed; blank is
     /// none) and `route` (a `#/settings/` route, else none).
     public init(_ invocation: ActionInvocation) {
-        section = Self.text(invocation["section"]).flatMap(SettingsSection.init(rawValue:))
+        let rawSection = Self.text(invocation["section"])
+        section = rawSection.flatMap(SettingsSection.init(rawValue:))
         setting = Self.text(invocation["setting"])
-        route = Self.text(invocation["route"]).flatMap { $0.hasPrefix("#/settings/") ? $0 : nil }
+        let explicitRoute = Self.text(invocation["route"]).flatMap { $0.hasPrefix("#/settings/") ? $0 : nil }
+        if let explicitRoute {
+            route = explicitRoute
+        } else if section == nil, let rawSection,
+                  SettingsPageLayout.sidebarSections.flatMap(\.categories).contains(where: { $0.id == rawSection }) {
+            route = "#/settings/\(rawSection)"
+        } else {
+            route = nil
+        }
     }
 
     /// Settings > Appearance's page route, on its background picker when `background` (Change
