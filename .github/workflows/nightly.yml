@@ -6367,12 +6367,42 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          # How often a run waiting on another run's reservation asks whether this source is already in the appcasts.
+          ADMIT_PUBLISHED_EVERY_S: "300"
+        # RFD 0021 (What a NEXT nightly waits on, Option 4: bounded queues). The reservation is per source, so the run it
+        # waits on is building this same commit, and once that run publishes, waiting has no purpose. Run 48146752548
+        # (2026-12-08) waited 72 min (19:54 to 21:06Z) on such a reservation, under the 6 h bound, and only then found its
+        # commit already published and skipped. So this checks the appcasts first, and again every ADMIT_PUBLISHED_EVERY_S
+        # while it waits, and stops the wait as soon as they carry this commit. The 6 h bound stays for an owner that
+        # fails, so that a retry still takes the source over. Detector: tests/test_nightly_admission_stops_when_published.py.
         run: |
           set -euo pipefail
-          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status
-          if [[ "$FORCE_BUILD" != 'true' ]] && bash scripts/ci/timeout.sh 6 python3 scripts/ci/nightly_next_same_sha.py "$BUILD_SHA"; then
+          same() { [[ "$FORCE_BUILD" != 'true' ]] && bash scripts/ci/timeout.sh 6 python3 scripts/ci/nightly_next_same_sha.py "$BUILD_SHA"; }
+          published() {
             echo "published=true" >> "$GITHUB_OUTPUT"
             python3 scripts/ci/nightly_next_signer_admission.py release || echo "::warning::Could not release the Nightly source reservation"
+          }
+          if same; then
+            echo "::notice title=Nightly source admission::${BUILD_SHA:0:12} is already in the appcasts; no reservation wait"
+            published
+            exit 0
+          fi
+          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status &
+          acquire=$!
+          every=${ADMIT_PUBLISHED_EVERY_S:-300}
+          while kill -0 "$acquire" 2>/dev/null; do
+            for ((i = 0; i < every; i++)); do kill -0 "$acquire" 2>/dev/null || break; sleep 1; done
+            if kill -0 "$acquire" 2>/dev/null && same; then
+              kill "$acquire" 2>/dev/null || true
+              wait "$acquire" 2>/dev/null || true
+              echo "::notice title=Nightly source admission::${BUILD_SHA:0:12} was published by the run that held its reservation; stopped waiting"
+              published
+              exit 0
+            fi
+          done
+          wait "$acquire"
+          if same; then
+            published
           else
             echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           fi
