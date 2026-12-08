@@ -14,13 +14,14 @@ It is built only from public surfaces, so you can copy any part of it.
 
 | Part | Drawn by |
 | --- | --- |
-| Sidebar top: New thread and Search rows, plain icon and label, no fill at rest | `sidebar.nav` (`palette.newAgentChat`, `search.chats`) |
+| Sidebar top: no Home/Chief or App Store section above it, then New thread and Search rows, plain icon and label, no fill at rest | `sidebar.sections.hidden: ["sec_top"]`, `sidebar.nav` (`palette.newAgentChat`, `search.chats`) |
 | Threads by project, each a card: project and age on the first line, the title under it, the agent's status and the PR at the right | `sidebar.groupBy: folder`, `sidebar.density: comfortable`, `sidebar.showTimestamps`, `sidebar.workspaceRow.*` (directory, PR and agent status on; icon, branch and last activity off), and `customize/` (regular-weight titles, a dot while a thread works) |
 | Chats you have read fold into a "Settled (N)" row at the end of their list until their next turn | `sidebar.settleFinished` |
 | The selected thread a gray card, while Send and links stay blue | `"appearance.selection": "neutral"` in each theme file |
 | Right-click and more-button menus in the theme's colors | `sidebar.drawnMenus` |
 | A hover card per thread: project and age, title, approval, branch, PR | `customize/` (`cmux.hovercard/1`) |
 | The composer: one rounded card, the prompt over a row of model, effort and access chips, the attach clip and a round accent send button at the right, the branch and checkout in a tray under it | `agentPane.composerLook: studio` |
+| The model chip opens a short list of models with a check on the current one; effort stays on its own chip, and the search field shows only once you type | `agentPane.display.modelPickerStyle: menu`, `agentPane.display.modelMenu.searchField: typed`, `agentPane.display.modelMenu.accountRow: false` |
 | A new, empty chat: the composer in the middle of the pane under its heading | `agentPane.emptyChatComposerPosition: center` |
 | The chat: system font, 14 px type in a 736 px column, no minimap, "Thinking" as the status verb | `agentPane.display.*` |
 | The filled, borderless 16 px prompt bubble, faint cards, muted secondary text, accent links | `agent-pane/theme.css` (`cmux.agentPane.style/1` tokens, every color mixed from the theme's own) |
