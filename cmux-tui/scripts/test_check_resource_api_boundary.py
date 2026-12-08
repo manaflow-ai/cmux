@@ -416,6 +416,17 @@ fn internal() { let surface_id: u64 = 4; }
             self.assertEqual(diagnostics[0].code, "boundary.surface")
             self.assertEqual(diagnostics[0].line, 1)
 
+    def test_a_cmux_theme_css_variable_is_not_a_resource_word(self) -> None:
+        # #77010: render_tool.rs's description lists the page's theme variables, `--cmux-surface` among them.
+        with tempfile.TemporaryDirectory() as directory:
+            tui = Path(directory)
+            path = tui / "crates/cmux-tui/src/cli/mcp/render_tool.rs"
+            write(path, 'const HELP: &str = "colors --cmux-text, --cmux-surface, --cmux-border";\nconst BAD: &str = "cmux-surface";\n')
+
+            diagnostics, _ = CHECKER.scan_public_boundaries(tui)
+
+            self.assertEqual([(item.code, item.line) for item in diagnostics], [("boundary.surface", 2)])
+
     def test_inline_test_module_preserves_public_diagnostics_on_both_sides(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)

@@ -27,7 +27,6 @@ mod daemon_idle;
 mod daemon_idle_chat_roots;
 mod daemon_idle_chats;
 mod daemon_list_guard;
-mod daemon_list_order_start;
 mod daemon_listener_handover;
 mod daemon_log_reads;
 mod daemon_restart_close;
