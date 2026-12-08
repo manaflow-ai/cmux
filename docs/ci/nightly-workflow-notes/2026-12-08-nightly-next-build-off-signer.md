@@ -4,7 +4,7 @@ Leo, 2026-12-08: "the signing how mcuh does it even take / cant we just move the
 the 80 seconds we need the trust for, we go there. the build the compile whatever we can just build on anything and
 everything and just keep building shit".
 
-Measured on cmux32 (2026-12-08): nightly-next-one held the signing Mac 38 min. Release build 893 s, codesign 80 s (the only
+Measured on a signing Mac (2026-12-08): nightly-next-one held the signing Mac 38 min. Release build 893 s, codesign 80 s (the only
 step that needs the Developer ID key), notarize through final DMG 493 s, smoke, verify, appcasts and uploads about 6 min.
 
 `nightly-next-build` runs nightly-next-prebuild's own steps (`*prebuild-steps`: the compile, the cmux-tui bundle, pack,
