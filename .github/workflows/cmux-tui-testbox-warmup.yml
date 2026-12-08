@@ -35,7 +35,7 @@ jobs:
     # A Blacksmith Testbox exists only in the manaflow-ai organization. Skip
     # elsewhere rather than queue forever for a runner a fork cannot have.
     if: github.repository_owner == 'manaflow-ai'
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: cmux-linux-32vcpu
     environment:
       # The environments API shows (2026-10-06): one custom deployment
       # protection rule, the cmux-ci-testbox-approver App; no required
@@ -179,8 +179,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 
       # No Zig or Cargo download cache: the hq Blacksmith pilot (2026-10-12)
       # measured no gain. A cold target built in 102.8 s with the Zig cache
@@ -283,7 +282,7 @@ jobs:
           SOURCE_SHA: ${{ github.sha }}
           SOURCE_REF: ${{ github.ref }}
           TESTBOX_ID: ${{ inputs.testbox_id }}
-          RUNNER_LABEL: blacksmith-32vcpu-ubuntu-2404
+          RUNNER_LABEL: cmux-linux-32vcpu
         shell: bash
         run: |
           set -euo pipefail

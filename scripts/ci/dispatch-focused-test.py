@@ -67,7 +67,7 @@ RUNNERS = (
     "blacksmith-6vcpu-macos-26",
     "blacksmith-12vcpu-macos-26",
     "blacksmith-6vcpu-macos-latest",
-    "glaeda-std-xcode-26.6",
+    "glaeda-std-xcode-27.2",
 )
 # An unpinned run takes 6vcpu or an owned Mac, as pull request CI's rule picks
 # among them (never 12vcpu). The rule lives in e2e_runner_pool.py, which
