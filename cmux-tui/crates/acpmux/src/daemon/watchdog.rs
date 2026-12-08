@@ -471,8 +471,7 @@ pub(crate) fn hello(socket: &Path, bound: Duration) -> Result<(), String> {
         "id": 1,
         "method": crate::rpc::method::INITIALIZE,
         "params": {"protocolVersion": 1, "clientCapabilities": {},
-                   "clientInfo": {"name": "acpmux-watchdog", "version": crate::hub::VERSION},
-                   "_meta": crate::abi_hello::meta()},
+                   "clientInfo": {"name": "acpmux-watchdog", "version": crate::hub::VERSION}},
     });
     (&stream).write_all(format!("{hello}\n").as_bytes()).map_err(|e| format!("write: {e}"))?;
     let mut reader = BufReader::new(&stream);

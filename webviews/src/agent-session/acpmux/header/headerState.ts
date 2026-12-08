@@ -137,55 +137,8 @@ const INITIAL: HeaderState = {
   terminalSwitch: false,
   version: 0,
 };
-/// The header's look as the App last pushed it (Session Info's toggle, the controls, icons, motion, layout), kept by the
-/// page so its first frame draws the row the App will push, not the defaults, which then moved every icon when the
-/// first `pane.tabState` reply landed (Leo, 2026-11-29: "briefly when loading these icons are mismtched alignment").
-const LOOK_KEY = "cmux.agentChat.headerLook";
-type HeaderLook = Pick<
-  HeaderState,
-  "sessionInfo" | "headerControls" | "headerMotion" | "headerIcons" | "topRightLayout"
->;
-const lookOf = (state: HeaderState): HeaderLook => ({
-  sessionInfo: state.sessionInfo,
-  headerControls: state.headerControls,
-  headerMotion: state.headerMotion,
-  headerIcons: state.headerIcons,
-  topRightLayout: state.topRightLayout,
-});
-const storage = (): Storage | undefined => {
-  try {
-    return globalThis.localStorage ?? undefined;
-  } catch {
-    return undefined;
-  }
-};
-/// The saved look, each field read as a push would read it; a missing or malformed one keeps the default.
-function savedLook(): Partial<HeaderLook> {
-  try {
-    const raw = JSON.parse(storage()?.getItem(LOOK_KEY) ?? "null") as Record<string, unknown> | null;
-    if (!raw || typeof raw !== "object") return {};
-    return {
-      ...(typeof raw.sessionInfo === "boolean" ? { sessionInfo: raw.sessionInfo } : {}),
-      ...(readHeaderControls(raw.headerControls) ? { headerControls: readHeaderControls(raw.headerControls) } : {}),
-      ...("headerMotion" in raw ? { headerMotion: headerMotionOf(raw.headerMotion) } : {}),
-      ...(readHeaderIconsStyle(raw.headerIcons) ? { headerIcons: readHeaderIconsStyle(raw.headerIcons) } : {}),
-      ...(readTopRightLayout(raw.topRightLayout) ? { topRightLayout: readTopRightLayout(raw.topRightLayout) } : {}),
-    };
-  } catch {
-    return {};
-  }
-}
-let lastLook = "";
-function saveLook(state: HeaderState): void {
-  const look = JSON.stringify(lookOf(state));
-  if (look === lastLook) return;
-  lastLook = look;
-  try {
-    storage()?.setItem(LOOK_KEY, look);
-  } catch {}
-}
 // One header a pane view (paneViewStore.ts); the page itself is the null view.
-const store = viewStore<HeaderState>({ ...INITIAL, ...savedLook() });
+const store = viewStore<HeaderState>(INITIAL);
 
 /// Tests: the header as a new page starts it, before the App's first push (version 0). A test that
 /// pushes header state calls it in teardown, so a later file's lower versions are not dropped as old.
@@ -269,8 +222,6 @@ export function setHeaderState(value: unknown, view: string | null = null): void
     version,
   };
   if (JSON.stringify(next) === JSON.stringify(current)) return;
-  // The App's own reply or push (version 1 and up) is what the next page load starts from.
-  if (version > 0) saveLook(next);
   const pr = next.pullRequest;
   if (pr && stateSince.get(pr.url)?.state !== pr.state) stateSince.set(pr.url, { state: pr.state, at: Date.now() });
   store.set(next, view);

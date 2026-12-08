@@ -239,38 +239,21 @@ open class CmuxFloatingDialogPanel: NSPanel {
 
 extension CmuxFloatingDialogPanel {
     /// Whether a press at `point` drags the card: on its glass, a label or an image, never on a control the person
-    /// works (a field, a choice, a button, a scroller) nor in the shadow band around it (`dialog.startsDrag`, on the
-    /// kinds of the views from the hit one up to the card).
+    /// works (a field, a choice, a button, a scroller) nor in the shadow band around it.
     func startsDrag(at point: NSPoint) -> Bool {
-        var chain: [String] = []
-        var inCard = false
-        if let card = dialogView, let root = contentView,
-           var view = (root.superview ?? root).hitTest(point), view.isDescendant(of: card) {
-            inCard = true
-            while view !== card, let parent = view.superview {
-                chain.append(Self.dragKind(view))
-                view = parent
+        guard let card = dialogView, let root = contentView,
+              var view = (root.superview ?? root).hitTest(point), view.isDescendant(of: card) else { return false }
+        while view !== card {
+            switch view {
+            case let field as NSTextField where field.isEditable: return false
+            case is NSTextField, is NSImageView: break
+            case is NSControl, is NSText, is NSScroller: return false
+            default: break
             }
+            guard let parent = view.superview else { return false }
+            view = parent
         }
-        return DesignCore.value("dialog.startsDrag", DragRequest(inCard: inCard, chain: chain), else: false)
-    }
-
-    /// panel.rs `ViewKind`'s name for `view`.
-    private static func dragKind(_ view: NSView) -> String {
-        switch view {
-        case let field as NSTextField where field.isEditable: "editableField"
-        case is NSTextField: "label"
-        case is NSImageView: "image"
-        case is NSControl: "control"
-        case is NSText: "text"
-        case is NSScroller: "scroller"
-        default: "other"
-        }
-    }
-
-    private nonisolated struct DragRequest: Encodable {
-        let inCard: Bool
-        let chain: [String]
+        return true
     }
 }
 
