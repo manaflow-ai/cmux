@@ -1,0 +1,80 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48034974898",
+  "recorded_at": "2026-12-08T11:04:08Z",
+  "reason": "cmux-tui 2b1264179b8b changes the image's cmux-tui (pinned c539a92c3c2e)",
+  "dry_run": false,
+  "cmux_tui": "2b1264179b8b0f1fb6e0436b320cb54606f019ea",
+  "fixes": [
+    {
+      "sha": "8be2270c5be0262e97d795aa1892176834e839d6",
+      "mergedAt": "2026-12-08T02:04:48-08:00",
+      "subject": "Particle-1 free for everyone signed in: cmux models built in on This Mac, Free · Non-ZDR, plans updated (#77275)"
+    },
+    {
+      "sha": "d5453f1b65d3c5de32bb8a0d638df614ac45da71",
+      "mergedAt": "2026-12-08T02:00:53-08:00",
+      "subject": "git-cache: partial-only only on a disk too small for a full mirror (#77222)"
+    },
+    {
+      "sha": "16eb7c6a783bc16fb76ea2e5b2862fd182e52514",
+      "mergedAt": "2026-12-08T09:59:18Z",
+      "subject": "Share Python SDK mutation handle construction (#76911)"
+    },
+    {
+      "sha": "fb9b386d7c27a515755d47b81f3e68d9b62e1403",
+      "mergedAt": "2026-12-08T09:58:29Z",
+      "subject": "Bring back a promoted partial folder into a new folder (RFD 0206 option 3, step 2) (#77002)"
+    },
+    {
+      "sha": "d29edf2a2eae290df3c83cd335facfb85e0f40a8",
+      "mergedAt": "2026-12-08T01:52:54-08:00",
+      "subject": "cmux NEXT: show Ghostty-style in-terminal error on PTY exhaustion (#77077) (#77162)"
+    },
+    {
+      "sha": "df96dbf57b8bb82d8b0255e08be3bebd398949db",
+      "mergedAt": "2026-12-08T01:52:24-08:00",
+      "subject": "fix(palette): rank global Theme first when searching theme (#77186)"
+    },
+    {
+      "sha": "58bc8d8ae0a358398cc650b97ec4f182bf027b03",
+      "mergedAt": "2026-12-08T01:48:03-08:00",
+      "subject": "Post-quantum: hybrid Ed25519 + ML-DSA-87 signed envelopes with a one-way ratchet, and CI that keeps it current (#75207)"
+    },
+    {
+      "sha": "ac9260072a44856583ad44e8cccd747d610f5c41",
+      "mergedAt": "2026-12-08T01:37:04-08:00",
+      "subject": "fix(next menus): move Focus Mode and Design Mode out of browser Options submenu (#77117) (#77130)"
+    },
+    {
+      "sha": "610cd6291f0425cea3f00c78d1949607c311aae2",
+      "mergedAt": "2026-12-08T09:08:39Z",
+      "subject": "screen-share-vs: a leg's rig stop leaves the pair's peer_relay running (#70192)"
+    },
+    {
+      "sha": "0dc20fec4c7fcf9ab46748b9c368c1c40b47283f",
+      "mergedAt": "2026-12-08T09:01:22Z",
+      "subject": "acpmux ci wait: read through the daemon's shared GitHub poller, not straight onto the caller's token (#73655)"
+    },
+    {
+      "sha": "2ebe5fed7fcac201167409136d2bad12992fc137",
+      "mergedAt": "2026-12-08T00:51:42-08:00",
+      "subject": "fix(next): agy/Kimi/Rovo Dev hooks reach cmux; one notification per finished turn (#76627)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-08T11:04:08Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
