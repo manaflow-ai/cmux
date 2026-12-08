@@ -224,7 +224,14 @@ import Testing
         // cmux on the Mac answers: the loop's turn 1 s after the link came back binds the list.
         rig.dialer.refusesDaemon = false
         rig.clock.advance(by: .seconds(1))
-        try await waitFor(rig, "the loop's bind 1 s after the link came back") {
+        // That turn binds the list. On a loaded host another timer of the link's may wake first and take the
+        // turn's moment (kit run 48144882582); the clock then moves on to whatever waits next, a few times at most.
+        for _ in 0..<6 where !(rig.phase == .live && rig.session.workspaces.daemon != nil) {
+            try await lost.letWokenTasksRun()
+            guard rig.phase != .live, rig.session.workspacesLoadsInFlight == 0, let next = rig.clock.nextDeadline else { continue }
+            rig.clock.advance(by: rig.clock.now.duration(to: next))
+        }
+        try await waitFor(rig, "the loop's bind after the link came back") {
             rig.phase == .live && rig.session.workspaces.daemon != nil
         }
         #expect(rig.session.currentLink === link)
