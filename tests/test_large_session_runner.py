@@ -327,7 +327,7 @@ class Script(unittest.TestCase):
             with open(os.path.join(tmp, "root", "no-build"), "w") as handle:
                 handle.write("apps are built on the build Mac\n")
             body = ('RUN="$TMP/run"; mkdir -p "$RUN"; worktree() { echo "$TMP/tree"; }; link_build() { :; }\n'
-                    'app_key() { echo "$KEY"; }\nbuild abc123abc123abc123; echo "rc=$?"')
+                    'app_key() { echo "$KEY"; }\nif build abc123abc123abc123; then echo rc=0; else echo "rc=$?"; fi')
             env = {"TMP": tmp, "LARGE_SESSION_ROOT": os.path.join(tmp, "root")}
             cached = shell(body, dict(env, KEY="k1-bench"))
             self.assertIn("cmux DEV t.app\nrc=0", cached.stdout, cached.stderr)
