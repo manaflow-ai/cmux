@@ -23,6 +23,8 @@ public final class BrowserSharedStores {
     public let siteSettings: SiteSettingsRegistry
     /// Zoom per site and profile (``SiteZoomLevels``).
     public let siteZoom: SiteZoomLevels
+    /// Persisted website top chrome colors per site, appearance, and profile (``SiteChromeColors``).
+    public let siteChrome: SiteChromeColors
     /// HTTP sign-ins the user chose to remember (the WebKit engine's).
     package let httpCredentials: any BrowserHTTPCredentialStoring
     /// The app's one login keychain guard (``application(loginKeychain:)``); nil in memory-only stores, which never
@@ -41,6 +43,7 @@ public final class BrowserSharedStores {
     ///   - httpCredentials: Remembered HTTP sign-ins.
     ///   - captureHelper: Finds the helper pages' screen shares run in; nil keeps them in cmux's process.
     package init(offTheRecord: OffTheRecordProfiles, siteSettings: SiteSettingsRegistry, siteZoom: SiteZoomLevels,
+                 siteChrome: SiteChromeColors? = nil,
                  httpCredentials: any BrowserHTTPCredentialStoring, loginKeychain: LoginKeychain? = nil,
                  captureHelper: BrowserCaptureHelper.Lookup? = nil) {
         self.loginKeychain = loginKeychain
@@ -48,6 +51,7 @@ public final class BrowserSharedStores {
         self.offTheRecord = offTheRecord
         self.siteSettings = siteSettings
         self.siteZoom = siteZoom
+        self.siteChrome = siteChrome ?? SiteChromeColors(directory: nil, offTheRecord: offTheRecord)
         self.httpCredentials = httpCredentials
     }
 
@@ -62,6 +66,7 @@ public final class BrowserSharedStores {
                 persistence: { profile in FileSitePermissionPersistence(fileURL: SiteSettingsRegistry.defaultFile(for: profile)) },
                 offTheRecord: offTheRecord),
             siteZoom: SiteZoomLevels(directory: SiteZoomLevels.defaultDirectory(), offTheRecord: offTheRecord),
+            siteChrome: SiteChromeColors(directory: SiteChromeColors.defaultDirectory(), offTheRecord: offTheRecord),
             httpCredentials: KeychainHTTPCredentialStore.standard(loginKeychain: loginKeychain), loginKeychain: loginKeychain,
             captureHelper: captureHelper)
     }
@@ -74,6 +79,7 @@ public final class BrowserSharedStores {
             offTheRecord: offTheRecord,
             siteSettings: SiteSettingsRegistry(persistence: { _ in MemorySitePermissionPersistence() }, offTheRecord: offTheRecord),
             siteZoom: SiteZoomLevels(directory: nil, offTheRecord: offTheRecord),
+            siteChrome: SiteChromeColors(directory: nil, offTheRecord: offTheRecord),
             httpCredentials: ForgettingHTTPCredentialStore())
     }
 }
