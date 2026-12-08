@@ -208,6 +208,28 @@ class CLAGuardAppTokenTests(unittest.TestCase):
         self.assertEqual(workflow["jobs"]["validate"]["permissions"],
                          {"contents": "read", "pull-requests": "read"})
 
+    def test_the_fork_head_mint_condition_is_admitted_and_nothing_wider(self):
+        # #77204: the guard may move its mint to the fork-head condition (a fork head's run mints only on a
+        # GitHub-hosted runner) in its own guard-only pull request; any other condition stays rejected.
+        # Detector (cmuxterm-hq docs/handbook/fork-head-on-an-owned-box.md).
+        candidate = GUARD.read_text()
+        old_if = "        if: vars.GLAEDA_ROUTE_APP_ID != ''\n"
+        self.assertIn(old_if, candidate)
+        fork_head = ("        if: vars.GLAEDA_ROUTE_APP_ID != '' && (runner.environment == 'github-hosted'"
+                     " || github.event.pull_request.head.repo.full_name == github.repository)\n")
+        variants = {
+            "fork head": candidate.replace(old_if, fork_head),
+            "no runner clause": candidate.replace(
+                old_if, "        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name"
+                " == github.repository\n"),
+            "PR-controlled": candidate.replace(old_if, "        if: github.event.pull_request.head.repo.fork == false\n"),
+        }
+        results = self.validate(*variants.values())["results"]
+        self.assertEqual(results[0], "ok")
+        for name, result in list(zip(variants, results))[1:]:
+            with self.subTest(variant=name):
+                self.assertNotEqual(result, "ok")
+
     def test_a_write_permission_or_another_action_is_rejected(self):
         candidate = GUARD.read_text()
         pinned = "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1"
