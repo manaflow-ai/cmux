@@ -4,9 +4,8 @@ import CmuxNextActions
 import CmuxNextDaemon
 import Testing
 
-/// Copy Workspace ID, Copy Pane ID and Copy IDs (#27709, classic parity): offered where classic
-/// offers them (the workspace row menu, the pane and tab menus, the terminal's right-click menu),
-/// and each copies classic's `key=value` text with the public id the CLI resolves: `ws_…`, not
+/// Copy Workspace ID, Copy Pane ID and Copy IDs (#27709, classic parity): palette actions since the
+/// menu redesign (#76346) gave the pointer menus contextual Copy <Object> Link rows instead, and each copies classic's `key=value` text with the public id the CLI resolves: `ws_…`, not
 /// the workspace's durable key.
 @MainActor @Suite(.serialized)
 struct CopyIdentifierActionsTests {
@@ -78,21 +77,27 @@ struct CopyIdentifierActionsTests {
         #expect(f.copied.text == "workspace_id=\(Self.workspaceID)\npane_id=\(Self.paneID)\nsurface_id=\(Self.tabID)")
     }
 
-    /// Classic's places: the workspace row menu (Copy Workspace ID, Copy Workspace Link), the pane
-    /// and tab menus (Copy Pane ID), the terminal's right-click menu (Copy IDs).
-    @Test func theMenusOfferThemWhereClassicDoes() {
+    /// The menu redesign (#76346, Leo: "PANE COPY PANE LINK WORKSPACE COPY WORKSPACE LINK THAT KIND OF
+    /// THING") gives each pointer menu one contextual Copy <Object> Link and moves the raw ids to the
+    /// palette: the workspace row, pane and tab menus copy their link, the terminal's right-click menu
+    /// keeps text editing, and Copy Workspace ID, Copy Pane ID and Copy IDs stay palette actions.
+    @Test func theMenusOfferTheObjectsLinkAndThePaletteKeepsTheIDs() {
         let f = Self.fixture()
         let registry = f.services.registry
         let row = Self.runs(registry.makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: f.workspace.id)))
-        #expect(row.contains("palette.copyWorkspaceID"))
         #expect(row.contains("palette.copyWorkspaceLink"))
+        #expect(!row.contains("palette.copyWorkspaceID"))
         let pane = Self.runs(registry.makeContextMenu(for: .pane, target: ActionTargetRef(kind: .pane, id: f.pane.id)))
-        #expect(pane.contains("palette.copyPaneID"))
+        #expect(pane.contains("palette.copyPaneLink"))
+        #expect(!pane.contains("palette.copyPaneID"))
         let tab = Self.runs(PaneController.tabMenu(f.tab.id, tab: f.tab, keepsTab: false, sameKind: .terminal, registry: registry))
-        #expect(tab.contains("palette.copyPaneID"))
-        #expect(tab.contains("palette.copyIdentifiers"))
+        #expect(tab.contains("palette.copySurfaceLink"))
+        #expect(!tab.contains("palette.copyPaneID"))
+        #expect(!tab.contains("palette.copyIdentifiers"))
         let terminal = Self.runs(registry.makeContextMenu(for: .terminalSelection, target: ActionTargetRef(kind: .tab, id: f.tab.id)))
-        #expect(terminal.contains("palette.copyIdentifiers"))
-        #expect(terminal.contains("palette.copySurfaceLink"))
+        #expect(!terminal.contains("palette.copyIdentifiers"))
+        for id: ActionID in ["palette.copyWorkspaceID", "palette.copyPaneID", "palette.copyIdentifiers"] {
+            #expect(registry.descriptors.first { $0.id == id }?.surfaces.contains(.palette) == true, "\(id) stays in the palette")
+        }
     }
 }

@@ -304,7 +304,9 @@ final class TerminalStatusBanner: NSView {
         case .connected:
             return nil
         case .restoring:
-            return strings.text("terminal.link.restoring", defaultValue: "Restoring…")
+            // An automatic restore says nothing, however long it takes, as a reattach on its way does below
+            // (Leo, 2026-11-16, of the Repairing/Reconnecting lines: "pls no messages like this"; #44800).
+            return nil
         case .starting:
             return strings.text("terminal.link.starting", defaultValue: "Starting…")
         case .exited:

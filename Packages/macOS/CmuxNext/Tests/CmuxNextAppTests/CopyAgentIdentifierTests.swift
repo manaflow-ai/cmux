@@ -4,9 +4,8 @@ import CmuxNextActions
 import CmuxNextDaemon
 import Testing
 
-/// Copy Agent Identifier (cx-s7004), the first slice of cross-session messaging: the palette and
-/// an agent chat's menus (its tab, its sidebar row, the chat itself, and the sidebar workspace row
-/// that shows its summary) copy the chat's acpmux session id, the id `acpmux send <id>` and
+/// Copy Agent Identifier (cx-s7004), the first slice of cross-session messaging: the palette (the
+/// pointer menus dropped it in the menu redesign, #76346) copies the chat's acpmux session id, the id `acpmux send <id>` and
 /// `cmux agent message <id>` take. Tabs and workspaces that are not a started chat leave the row out.
 @MainActor @Suite(.serialized)
 struct CopyAgentIdentifierTests {
@@ -75,16 +74,19 @@ struct CopyAgentIdentifierTests {
         services.registry.makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: id))
     }
 
-    @Test func aChatsTabMenuAndChatMenuOfferItAndOtherTabsDoNot() {
+    /// The menu redesign (#76346) trimmed the pointer menus (`pointerMenuTrim`): Copy Agent Identifier
+    /// left the chat's tab menu and its right-click menu, which offer Copy Chat Link instead; the palette
+    /// keeps it (`itCopiesTheChatsAcpmuxSessionID`).
+    @Test func thePaletteOffersItAndTheTrimmedMenusDoNot() {
         let f = Self.fixture()
         let (services, chat, newChat, terminal) = (f.services, f.chat, f.newChat, f.terminal)
         let descriptor = services.registry.descriptors.first { $0.id == Self.action }
         #expect(descriptor?.surfaces.contains(.palette) == true, "the palette lists Copy Agent Identifier")
         // The strip's tab and its sidebar row share this menu.
-        #expect(Self.runs(Self.tabMenu(chat, services)).contains(Self.action))
+        #expect(!Self.runs(Self.tabMenu(chat, services)).contains(Self.action), "the tab menu is trimmed")
         let chatBody = services.registry.makeContextMenu(for: .agentChat, target: ActionTargetRef(kind: .tab, id: chat.id))
-        #expect(Self.runs(chatBody).contains(Self.action), "right-click in the chat offers it")
-        #expect(!Self.runs(Self.tabMenu(newChat, services)).contains(Self.action), "a chat with no session yet has no id to copy")
+        #expect(!Self.runs(chatBody).contains(Self.action), "the chat's right-click menu is trimmed")
+        #expect(!Self.runs(Self.tabMenu(newChat, services)).contains(Self.action))
         #expect(!Self.runs(Self.tabMenu(terminal, services)).contains(Self.action))
     }
 
