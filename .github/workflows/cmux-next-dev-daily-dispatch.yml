@@ -137,11 +137,7 @@ jobs:
           POOL_READ_TOKEN: ${{ steps.pool-read.outputs.token }}
         with:
           script: |
-            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({
-              github,
-              core,
-              spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined,
-            });
+            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const { owner, repo } = context.repo;
             // `api` (the App token when minted) for reads and the publisher
             // dispatch. The DEV build dispatch below stays on GITHUB_TOKEN
