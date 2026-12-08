@@ -48,12 +48,26 @@ public final class SidebarRailView: NSView {
         MainActor.assumeIsolated { observation?.cancel() }
     }
 
-    /// Draws `model`'s workspaces and follows them.
+    /// Draws `model`'s workspaces and follows them while the rail can be seen.
     func bind(_ model: SidebarModel) {
         self.model = model
+        observation?.cancel()
+        observation = nil
+        follow()
+    }
+
+    /// Follows the model while the rail is shown and stops while it is hidden. The container keeps the rail hidden
+    /// whenever the full sidebar is shown, and a hidden rail still read every change of the model: a walk of every
+    /// workspace for its marks and a rail layout of them all, to draw nothing (85 ms of a 13 s still under load at
+    /// 1,500 workspaces). A rail that is shown reads the model as it is then, before its first display.
+    private func follow() {
+        let shown = model != nil && !isHiddenOrHasHiddenAncestor
+        guard shown != (observation != nil) else { return }
+        observation?.cancel()
+        observation = nil
+        guard shown, let model else { return }
         marks = Self.marks(model)
         relayout()
-        observation?.cancel()
         observation = Task { [weak self] in
             for await marks in ObservationStream({ Self.marks(model) }) {
                 guard let self, marks != self.marks else { continue }
@@ -61,6 +75,20 @@ public final class SidebarRailView: NSView {
                 self.relayout()
             }
         }
+    }
+
+    override public var isHidden: Bool {
+        didSet { follow() }
+    }
+
+    override public func viewDidHide() {
+        super.viewDidHide()
+        follow()
+    }
+
+    override public func viewDidUnhide() {
+        super.viewDidUnhide()
+        follow()
     }
 
     /// The marks of `model`, one array per group or run of loose workspaces.
