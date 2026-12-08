@@ -23,6 +23,8 @@ import Testing
         var nextID: Int
         var replies = 0
         var bytes = 0
+        /// The Mac's groups, as every reply carries them.
+        var groups: [[String: Any]] = []
         var requests: [[String: Any]] = []
         /// What the daemon sent: each reply's order, by its seq.
         var ordersSent: [Int: [Int]] = [:]
@@ -85,7 +87,7 @@ import Testing
             requests.append(params)
             let since = params["since"] as? [String: Any] ?? [:]
             var data: [String: Any] = [
-                "registry_id": "reg", "generation": "gen", "workspace_revision": seq, "groups": [] as [Any],
+                "registry_id": "reg", "generation": "gen", "workspace_revision": seq, "groups": groups,
                 "tree_revision": "t\(seq)", "epoch": epoch, "seq": seq, "sidebar_order": order, "workspaces": [] as [Any],
             ]
             ordersSent[seq] = order
@@ -222,7 +224,7 @@ import Testing
         #expect(Self.rows(list).first { $0.id == 42 }?.name == "one rename")
         #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
         let (_, again) = try await Self.read(daemon, from: after)
-        #expect(again.changes == after.changes, "nothing changed past the cursor")
+        #expect(!again.dirty, "nothing changed past the cursor")
     }
 
     /// `too_old` (the ring let the cursor go, or another daemon run): every held row is read again,
@@ -292,5 +294,75 @@ import Testing
         let tree = try await projection.reset(snapshot: list, macID: "mac")
         #expect(tree.workspaces.count == 50)
         #expect(await projection.known != nil, "the synced list holds a tree revision for `known`")
+    }
+
+    struct Dropped: Error {}
+
+    /// B1 of the #77177 review: the link drops two thirds of the way through a cold read. The next
+    /// line resumes from what was read (its rows and cursor), and reads none of those rows again.
+    @Test func aReadThatDropsMidwayResumesWithoutReadingItsRowsAgain() async throws {
+        let daemon = SyncDaemon(count: 1_500, perReply: 25)
+        let budget = Budget(40)
+        var resumed: WorkspaceListLoad?
+        do {
+            _ = try await WorkspaceSync.syncList(from: WorkspaceListLoad()) { body in
+                guard budget.take() else { throw Dropped() }
+                return daemon.answer(body)
+            }
+            Issue.record("the read should have dropped")
+        } catch let interrupted as WorkspaceSync.SyncInterrupted {
+            #expect(interrupted.underlying is Dropped)
+            resumed = interrupted.load
+        }
+        let held = try #require(resumed)
+        let had = held.heldIDs
+        #expect(had.count > 500, "\(had.count) rows read before the drop")
+        #expect(held.asked.isEmpty && held.cursor != nil)
+        let requestsBefore = daemon.requests.count
+        let (list, _) = try await Self.read(daemon, from: held)
+        let asked = daemon.requests.dropFirst(requestsBefore).flatMap { ($0["since"] as? [String: Any])?["ids"] as? [Int] ?? [] }
+        #expect(Set(asked).isDisjoint(with: had), "\(Set(asked).intersection(had).count) rows read twice")
+        #expect(Self.rows(list).map(\.id) == daemon.current.map(\.id))
+    }
+
+    /// B2: a group renamed on an idle Mac changes no row; the read still says the list changed.
+    @Test func aGroupsOnlyChangeIsAChange() async throws {
+        let daemon = SyncDaemon(count: 30, perReply: 30)
+        let (_, held) = try await Self.read(daemon)
+        daemon.groups = [["id": "g1", "name": "Renamed"]]
+        daemon.seq += 1
+        let (list, after) = try await Self.read(daemon, from: held)
+        #expect(after.dirty)
+        let data = try JSONSerialization.jsonObject(with: list) as! [String: Any]
+        #expect((data["groups"] as? [[String: Any]])?.first?["name"] as? String == "Renamed")
+    }
+
+    /// N8: a rows reply read before the cursor's `since` (handed over out of order) is not held.
+    @Test func rowsReadBeforeTheCursorAreReadAgain() throws {
+        let daemon = SyncDaemon(count: 10, perReply: 3)
+        var load = WorkspaceListLoad()
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        let early = daemon.answer(Self.body(load.rowsParams([5])))
+        daemon.rename(6, "later")
+        try load.apply(daemon.answer(Self.body(load.sinceParams)))
+        let held = load.heldIDs
+        try load.apply(early, asked: [5])
+        #expect(load.heldIDs == held && !held.contains(5), "the early read of 5 is not held over the cursor")
+    }
+
+    static func body(_ params: [String: Any]) -> Data {
+        try! JSONSerialization.data(withJSONObject: params)
+    }
+
+    final class Budget: @unchecked Sendable {
+        let lock = NSLock()
+        var left: Int
+        init(_ left: Int) { self.left = left }
+        func take() -> Bool {
+            lock.withLock {
+                left -= 1
+                return left >= 0
+            }
+        }
     }
 }

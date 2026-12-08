@@ -1519,17 +1519,27 @@ extension WorkspaceSync {
     /// tree. A daemon that answered a whole tree returns that tree.
     func syncedList(from seed: WorkspaceListLoad, first: Data? = nil, macID: String, client: DaemonClient,
                     unchangedReply: Bool = false) async throws -> Data? {
-        let result = try await Self.syncList(from: seed, first: first, prefix: firstRowsHandler(for: client)) { body in
-            let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
-            return try await client.requestReceiving("list-workspaces", params: fields).data
+        let result: SyncedList
+        do {
+            result = try await Self.syncList(from: seed, first: first, prefix: firstRowsHandler(for: client)) { body in
+                let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+                return try await client.requestReceiving("list-workspaces", params: fields).data
+            }
+        } catch let interrupted as SyncInterrupted {
+            // What was read stays for the next line, which resumes from its cursor. Only this
+            // line's: a line bound since (or `listWhole`) has its own.
+            if self.client === client, interrupted.load.cursor != nil { Self.heldLists.hold(interrupted.load, for: macID) }
+            throw interrupted.underlying
         }
+        // A line bound meanwhile holds the Mac's list now: this one's read is not kept.
+        guard self.client === client else { return nil }
         switch result {
         case .whole(let tree):
             Self.heldLists.forget(macID)
             return tree
         case .synced(let list, let load):
             Self.heldLists.hold(load, for: macID)
-            if unchangedReply, seed.isComplete, load.changes == seed.changes {
+            if unchangedReply, seed.isComplete, !load.dirty {
                 return Self.unchangedReply
             }
             return list
