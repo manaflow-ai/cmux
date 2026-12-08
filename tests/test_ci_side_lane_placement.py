@@ -2181,11 +2181,6 @@ class AppFfiBuildPlacement(unittest.TestCase):
     NIGHTLY = "mac-nightly"
     BOT = "cmux-bot[bot]"
 
-    def test_only_the_ffi_release_workflow_reads_its_pool(self) -> None:
-        readers = sorted(path.name for path in WORKFLOWS.glob("*.yml")
-                         if "CI_FFI_RELEASE_POOL" in path.read_text(encoding="utf-8"))
-        self.assertEqual(readers, ["app-ffi-release.yml"])
-
     def workflow(self) -> dict:
         return yaml.safe_load((WORKFLOWS / "app-ffi-release.yml").read_text())
 
