@@ -5,6 +5,7 @@
 // and not at all on the model chip. Menus mark the default choice with a small hint instead.
 import type { Translate } from "./i18n";
 import type { AcpmuxSnapshot } from "./model";
+import { currentModelCacheEpoch, readEpochCache, writeEpochCache } from "./modelCacheEpoch";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 
@@ -51,22 +52,14 @@ const STORAGE_KEY = "cmux.acpmux.resolvedDefaults";
 /// The model each harness's default last resolved to, so a new chat that has not started yet
 /// names it. Per viewer; a missing or blocked store only means "Default" until the chat starts.
 export function loadResolvedDefaults(): Record<string, string> {
-  try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}");
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
-  } catch {
-    return {};
-  }
+  const parsed = readEpochCache<Record<string, string>>(globalThis.localStorage, STORAGE_KEY, currentModelCacheEpoch());
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
 }
 
 export function rememberResolvedDefault(harness: string, model: string): void {
-  try {
-    const all = loadResolvedDefaults();
-    if (all[harness] === model) return;
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ ...all, [harness]: model }));
-  } catch {
-    // Storage unavailable: the next new chat says "Default" until it starts.
-  }
+  const all = loadResolvedDefaults();
+  if (all[harness] === model) return;
+  writeEpochCache(globalThis.localStorage, STORAGE_KEY, { ...all, [harness]: model }, currentModelCacheEpoch());
 }
 
 const ALIAS_STORAGE_KEY = "cmux.acpmux.resolvedAliases";
@@ -75,26 +68,23 @@ const ALIAS_STORAGE_KEY = "cmux.acpmux.resolvedAliases";
 /// is named by its version before its session reports what it runs. Per viewer; a missing or blocked
 /// store only means the alias's own name until then.
 export function loadResolvedAlias(harness: string, alias: string): string | undefined {
-  try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(ALIAS_STORAGE_KEY) ?? "{}");
-    const value =
-      parsed && typeof parsed === "object"
-        ? (parsed as Record<string, unknown>)[`${harness}\u0000${alias}`]
-        : undefined;
-    return typeof value === "string" && value ? value : undefined;
-  } catch {
-    return undefined;
-  }
+  const parsed = readEpochCache<Record<string, unknown>>(
+    globalThis.localStorage,
+    ALIAS_STORAGE_KEY,
+    currentModelCacheEpoch(),
+  );
+  const value = parsed && typeof parsed === "object" ? parsed[`${harness}\u0000${alias}`] : undefined;
+  return typeof value === "string" && value ? value : undefined;
 }
 
 export function rememberResolvedAlias(harness: string, alias: string, release: string): void {
-  try {
-    const key = `${harness}\u0000${alias}`;
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(ALIAS_STORAGE_KEY) ?? "{}");
-    const all = parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
-    if (all[key] === release) return;
-    globalThis.localStorage?.setItem(ALIAS_STORAGE_KEY, JSON.stringify({ ...all, [key]: release }));
-  } catch {
-    // Storage unavailable: the alias keeps its own name until its session reports the release.
-  }
+  const key = `${harness}\u0000${alias}`;
+  const parsed = readEpochCache<Record<string, string>>(
+    globalThis.localStorage,
+    ALIAS_STORAGE_KEY,
+    currentModelCacheEpoch(),
+  );
+  const all = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  if (all[key] === release) return;
+  writeEpochCache(globalThis.localStorage, ALIAS_STORAGE_KEY, { ...all, [key]: release }, currentModelCacheEpoch());
 }

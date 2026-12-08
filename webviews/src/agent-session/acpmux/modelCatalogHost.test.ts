@@ -27,14 +27,30 @@ afterAll(() => {
 test("a new page starts on the host's last catalog, still provisional so the host is asked again", () => {
   resetModelCatalogForTests();
   receiveModelCatalog({
-    catalog: { ...BUNDLED_MODEL_CATALOG, generatedAt: "2026-11-16T00:00:00Z" },
+    catalog: { ...BUNDLED_MODEL_CATALOG, generatedAt: "2099-01-01T00:00:00Z" },
     user: { overrides: {} },
   });
   resetModelCatalogForTests(true);
   const state = modelCatalogState();
-  expect(state.catalog.generatedAt).toBe("2026-11-16T00:00:00Z");
+  expect(state.catalog.generatedAt).toBe("2099-01-01T00:00:00Z");
   expect(state.user).toEqual({ overrides: {} });
   expect(state.provisional).toBe(true);
+});
+
+test("an older cached or host-delivered catalog never overrides the newer bundled catalog", () => {
+  resetModelCatalogForTests();
+  receiveModelCatalog({
+    catalog: { ...BUNDLED_MODEL_CATALOG, generatedAt: "2020-01-01T00:00:00Z" },
+  });
+  expect(modelCatalogState().catalog).toBe(BUNDLED_MODEL_CATALOG);
+
+  // Legacy unversioned localStorage entry from an older app version is discarded cleanly.
+  (scope.localStorage as Storage).setItem(
+    "cmux.acpmux.modelCatalog",
+    JSON.stringify({ catalog: { ...BUNDLED_MODEL_CATALOG, generatedAt: "2099-01-01T00:00:00Z" } }),
+  );
+  resetModelCatalogForTests(true);
+  expect(modelCatalogState().catalog).toBe(BUNDLED_MODEL_CATALOG);
 });
 
 test("with nothing remembered, or an unreadable entry, a new page starts on the bundled catalog", () => {
