@@ -136,6 +136,14 @@ import VideoToolbox
         await settle()
     }
 
+    /// Sends `units` one at a time, each once the page showed the one before (so anything the model
+    /// asks of the decoder after a picture lands before the next picture).
+    func playEach(_ units: [Data], from first: UInt32 = 0, into sink: any BrowserStreamSink, model: StreamedBrowserModel) async throws {
+        for (n, unit) in units.enumerated() {
+            try await play([unit], from: first + UInt32(n), into: sink, model: model)
+        }
+    }
+
     /// A page with a dark header that scrolls in and out over a white body (its frames' top rows
     /// alternate dark and white): the color around the page is the page's background, white, and it
     /// never takes the header's color.
@@ -180,6 +188,20 @@ import VideoToolbox
         #expect(log.values == ["#ffffff", "#202124"], "\(log.values)")
     }
 
+    /// A new tab's first frames can come before the Mac's first `rb.page`: nothing is read from
+    /// them, and the page's background is the first color the screen takes (not its header's, then
+    /// the background).
+    @Test(.timeLimit(.minutes(1))) func picturesBeforeTheFirstPageFactAreNotRead() async throws {
+        let (model, _, sink) = try await model()
+        let log = ColorLog()
+        log.watch(model)
+        try await playEach(try Self.encode(tops: [Self.header, Self.header, Self.white]), into: sink, model: model)
+        #expect(model.topColor == nil, "no color from the frames before the page's facts (\(Self.hex(model.topColor)))")
+        await host(sink, ##"{"t":"rb.page","url":"https://news.example.test/","title":"News","loading":false,"can_go_back":false,"can_go_forward":false,"background":"#ffffff"}"##)
+        try await play(try Self.encode(tops: [Self.header, Self.white]), from: 10, into: sink, model: model)
+        #expect(log.values == ["#ffffff"], "the page's background first and only: \(log.values)")
+    }
+
     /// `rb.page`'s `background`: `#rrggbb` either case; null (supported, not known yet) and a key
     /// that is not there (a Mac from before it) are told apart; anything else is no color.
     @Test func theWireColorParses() throws {
@@ -202,8 +224,8 @@ import VideoToolbox
     }
 
     /// A Mac from before `background` (its `rb.page` has no such key): the phone reads the page's top
-    /// once per navigation, from the first picture after the page loads, and holds that color while
-    /// the frames change; the next page loaded reads it once again.
+    /// once per page load, from its newest picture when the load ends (or the first picture, when
+    /// the load ended before any), and holds that color while the frames change.
     @Test(.timeLimit(.minutes(1))) func anOlderMacIsSampledOncePerNavigation() async throws {
         let (model, _, sink) = try await model()
         let log = ColorLog()
@@ -212,10 +234,41 @@ import VideoToolbox
         try await play(try Self.encode(tops: [Self.hero, Self.header, Self.white, Self.header, Self.white, Self.header]), into: sink, model: model)
         #expect(Self.near(model.topColor, Self.hero), "the first picture's top after the load (\(Self.hex(model.topColor)))")
         #expect(log.values.count == 1, "one sample while the frames changed: \(log.values)")
+        // The next page draws while it loads; its load ends with its top on screen.
         await host(sink, #"{"t":"rb.page","url":"https://old.example.test/next","title":"","loading":true,"can_go_back":true,"can_go_forward":false}"#)
+        try await play(try Self.encode(tops: [Self.header, Self.blue]), from: 20, into: sink, model: model)
         await host(sink, #"{"t":"rb.page","url":"https://old.example.test/next","title":"Next","loading":false,"can_go_back":true,"can_go_forward":false}"#)
-        try await play(try Self.encode(tops: [Self.blue, Self.header, Self.white, Self.header]), from: 20, into: sink, model: model)
+        try await play(try Self.encode(tops: [Self.header, Self.white, Self.header]), from: 30, into: sink, model: model)
         #expect(Self.near(model.topColor, Self.blue), "the next page's own sample (\(Self.hex(model.topColor)))")
         #expect(log.values.count == 2, "one sample per page: \(log.values)")
+    }
+
+    /// A page at rest sends no more frames: an older Mac's load that ends after the page's last
+    /// frame reads that frame at once, not the next one (which comes only when the person scrolls).
+    @Test(.timeLimit(.minutes(1))) func anOlderMacsLoadThatEndsAfterTheLastFrameReadsItAtOnce() async throws {
+        let (model, _, sink) = try await model()
+        await host(sink, #"{"t":"rb.page","url":"https://old.example.test/","title":"Old","loading":false,"can_go_back":false,"can_go_forward":false}"#)
+        try await play(try Self.encode(tops: [Self.hero, Self.hero]), into: sink, model: model)
+        await host(sink, #"{"t":"rb.page","url":"https://old.example.test/b","title":"","loading":true,"can_go_back":true,"can_go_forward":false}"#)
+        try await play(try Self.encode(tops: [Self.blue, Self.blue]), from: 10, into: sink, model: model)
+        await host(sink, #"{"t":"rb.page","url":"https://old.example.test/b","title":"B","loading":false,"can_go_back":true,"can_go_forward":false}"#)
+        for _ in 0..<100 where !Self.near(model.topColor, Self.blue) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(Self.near(model.topColor, Self.blue), "the page at rest's own top, with no frame after (\(Self.hex(model.topColor)))")
+    }
+
+    /// An older Mac's reload of the same address (a theme the page picks when it loads) is a load
+    /// too: read once more when it ends.
+    @Test(.timeLimit(.minutes(1))) func anOlderMacsReloadIsReadAgain() async throws {
+        let (model, _, sink) = try await model()
+        let log = ColorLog()
+        log.watch(model)
+        await host(sink, #"{"t":"rb.page","url":"https://old.example.test/","title":"Old","loading":false,"can_go_back":false,"can_go_forward":false}"#)
+        try await play(try Self.encode(tops: [Self.white, Self.white]), into: sink, model: model)
+        await host(sink, #"{"t":"rb.page","url":"https://old.example.test/","title":"Old","loading":true,"can_go_back":false,"can_go_forward":false}"#)
+        try await play(try Self.encode(tops: [Self.header, Self.header]), from: 10, into: sink, model: model)
+        await host(sink, #"{"t":"rb.page","url":"https://old.example.test/","title":"Old","loading":false,"can_go_back":false,"can_go_forward":false}"#)
+        for _ in 0..<100 where log.values.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(Self.near(model.topColor, Self.header), "the reloaded page's own top (\(Self.hex(model.topColor)))")
+        #expect(log.values.count == 2, "once per load: \(log.values)")
     }
 }
