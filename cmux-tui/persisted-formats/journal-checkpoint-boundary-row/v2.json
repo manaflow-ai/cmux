@@ -1,0 +1,9 @@
+{
+  "checkpoint_id": "checkpoint_85e502c8ed41fe458aba5cd921794ab5931facbd046eb967023affbf501568fe",
+  "source_sequence": 3,
+  "reducer_version": 2,
+  "state_json": "{\"boundary\":true}",
+  "content_refs_json": "[]",
+  "sha256": "85e502c8ed41fe458aba5cd921794ab5931facbd046eb967023affbf501568fe",
+  "created_at_ms": 1796700000000
+}
