@@ -25,6 +25,7 @@
 
 import {
   FIELD_GROWTH_EVENT,
+  FIELD_GROWTH_LANDED_EVENT,
   type FieldGrowthEvent,
   growthPendingIn,
   growthTranslate,
@@ -204,11 +205,20 @@ export function watchDockMotion(
     });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+  // The field's growth landed at once because frames dropped (fieldGrowth.ts): the rows land with it.
+  const landed = (event: Event) => {
+    if (growth?.field !== event.target) return;
+    growth = undefined;
+    rise?.cancel();
+    rise = undefined;
+  };
+  dock.addEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
   return {
     resized,
     toGrow,
     stop: () => {
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      dock.removeEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
       view.removeEventListener("wheel", wheeled, { capture: true });
       view.removeEventListener("scroll", scrolled);
       clearTimeout(held?.timer);

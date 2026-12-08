@@ -1,6 +1,13 @@
 import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
-import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
+import {
+  FIELD_GROWTH_EVENT,
+  FIELD_GROWTH_LANDED_EVENT,
+  TILE_SHAPE_EVENT,
+  markGrowthPending,
+  type FieldGrowthDetail,
+} from "./fieldGrowthEvent";
+import { FOLD_DROP_MS } from "../conversation/fold";
 import { experimentArm } from "../../../experiments/experiment";
 import { SETTLING_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../files-panel-motion";
@@ -182,6 +189,34 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
   };
 }
 
+/// Under load the growth lands in one step, as the transcript's folds do (conversation/fold.ts): a page
+/// that drops frames drew the field's height only on its late frames while the rows that move with it
+/// glided on the compositor, so the two parted and the composer jumped (Leo, 2026-12-08: "the composer
+/// growing animation loses frames under load"). Calls `onDrop` at the first gap of `FOLD_DROP_MS` or
+/// more between two of its frames; returns what stops watching. Counted from its first frame: the clock
+/// a motion started on (`document.timeline`) may be a frame read long ago when an edit starts it in an
+/// input task on an idle page. A frame that ran long before the motion began is `follow`'s `busy`.
+function watchDroppedFrames(onDrop: () => void): () => void {
+  if (typeof requestAnimationFrame !== "function") return () => {};
+  let last = -1;
+  let frame = 0;
+  const tick = (now: number) => {
+    // raf-read: none; only the frame's timestamp, against the last one's.
+    if (last >= 0 && now - last >= FOLD_DROP_MS) {
+      frame = 0;
+      onDrop();
+      return;
+    }
+    last = now;
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  return () => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+  };
+}
+
 /** The plugin. `external` is true while the field applies a value set from outside it. */
 export function fieldGrowth(external: () => boolean): Plugin {
   return new Plugin({
@@ -266,7 +301,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           const measured = entry?.target === field ? field.getBoundingClientRect().height : undefined;
           if (editWaitingForResize && measured !== undefined) {
             endEditWait();
-            follow(measured);
+            follow(measured, false, false, true);
           } else if (measured !== undefined) {
             shown = measured;
           }
@@ -303,6 +338,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
         motion.release();
         motion.animation.cancel();
       };
+      /** Lands a growth whose frames dropped, and what moves with it in the same task. */
+      const drop = (field: HTMLElement) => {
+        if (!moving.has(field)) return;
+        land(field);
+        field.dispatchEvent(new CustomEvent(FIELD_GROWTH_LANDED_EVENT, { bubbles: true }));
+      };
       /** Runs `motion` as `animation`, and lets the field rest when it ends. */
       const run = (field: HTMLElement, motion: Motion, animation: Animation) => {
         motion.animation = animation;
@@ -330,9 +371,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
           if (field.style.height === height) field.style.removeProperty("height");
         });
       };
-      const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
+      // `inFrame`: told in a frame's observers, where the time since the frame began says how long it ran.
+      const follow = (measuredTo?: number, tile = false, afterLayout = false, inFrame = afterLayout) => {
         const field = scroller;
         if (!field) return;
+        const frameStart = field.ownerDocument.timeline?.currentTime;
+        // This frame already ran past the drop budget before its observers told the edit (the page is
+        // busy): the growth lands in the frame its edit draws, field and rows together, as Reduce Motion's.
+        const busy = inFrame && typeof frameStart === "number" && performance.now() - frameStart >= FOLD_DROP_MS;
         const running = moving.get(field);
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
@@ -361,7 +407,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // lands a running growth instead of playing it on.
         const outside = external();
         const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
-        const moves = full && !outside;
+        const moves = full && !outside && !busy;
         if (running && moves && Math.abs(to - running.to) < 0.5) {
           // The same end (a second edit on the same line, the text's observer's first call): the
           // motion goes on where it was, on the same curve and clock. A started animation given its
@@ -438,7 +484,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
           holdsTop,
           tile: tileMove,
           observer,
-          unwatch: watchMotionGate(field, () => land(field)),
+          unwatch: ((gate, frames) => () => {
+            gate();
+            frames();
+          })(
+            watchMotionGate(field, () => land(field)),
+            // A collapse the send rides is on the send's clock; that motion lands its own way.
+            outside ? () => {} : watchDroppedFrames(() => drop(field)),
+          ),
           // The text fits the height it lands on: a growth holds its end on the bottom edge by the scroll,
           // which reaches 0 as the field lands; a shrink (and New Tab's growth) holds it on the top.
           release: reveal ? () => {} : holdsTop ? holdTop(field) : holdBottom(field),

@@ -119,6 +119,7 @@ import { rowsDrawnNow } from "./liveThought";
 import { followTrace } from "./followTrace";
 import {
   FIELD_GROWTH_EVENT,
+  FIELD_GROWTH_LANDED_EVENT,
   growthTranslate,
   type FieldGrowthEvent,
   growthPendingIn,
@@ -2074,6 +2075,14 @@ function TranscriptView({
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+    // The field's growth landed at once because frames dropped (fieldGrowth.ts): the rows land with it, in this task, so both draw home in the same frame.
+    const landed = (event: Event) => {
+      if (growth?.field !== event.target) return;
+      growth = undefined;
+      rowsMove?.cancel();
+      rowsMove = undefined;
+    };
+    dock.addEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
     observer.observe(dock);
     noteQueue();
     const space = over();
@@ -2089,6 +2098,7 @@ function TranscriptView({
       observer.disconnect();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      dock.removeEventListener(FIELD_GROWTH_LANDED_EVENT, landed);
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
       rowsMove?.cancel();
       for (const move of stackMoves) move.cancel();
