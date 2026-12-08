@@ -263,7 +263,7 @@ impl Unanswered {
     /// acceptance (the daemon's own prompts), or for a Cloud turn whose fence must see it run in
     /// place: it waits on.
     pub(super) fn of(blocks: &[Value], client: &str, opts: &mut PromptOptions) -> Option<Self> {
-        if opts.on_accepted.is_none() || opts.cloud_turn.is_some() {
+        if opts.on_accepted.is_none() {
             return None;
         }
         if opts.steer_only {
